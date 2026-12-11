@@ -3,11 +3,8 @@
  * the install stopped. GitHub gives unauthenticated requests 60 an hour per IP (403/429 beyond), so many people behind
  * one address exhaust it; `wsl --update` itself uses the Microsoft Store unless `--web-download` asks for GitHub
  * (learn.microsoft.com/windows/wsl/basic-commands). The installer now:
- * - reads the installed WSL's version from %ProgramFiles%\WSL\wsl.exe's file version (never running it) and skips the
- *   update at 2.0.0 or later ("WSL 2.x.y 已安裝，略過更新");
- * - still updates an older or inbox WSL: the Store first, GitHub only as the fallback;
- * - goes on with a warning when an update fails but a usable WSL (2.0.0+) is there;
- * - says in plain zh-TW what happened when GitHub refused (rate limit) or the network failed, and what to try.
+ * M-4404 raises the minimum to 3.0.1 and keeps the Store and --web-download first. The final two paths use the GitHub
+ * latest-release redirect and a pinned, hash-checked backup MSI. The installed version still comes from the file.
  * The stage is the installer's own Invoke-WslUpdateStage, run in one pwsh batch with its steps stubbed. Real WSL, Store
  * and GitHub are the user's Windows checklist.
  */
@@ -28,6 +25,7 @@ describe("the WSL update stage (static)", () => {
     const fn = code.slice(code.indexOf("function Invoke-WslUpdateStage"));
     expect(fn.indexOf('-Arguments @("--update")')).toBeLessThan(fn.indexOf('-Arguments @("--update", "--web-download")'));
     expect(code).not.toMatch(/Get-InstalledWslVersion[^\n]*wsl(\.exe)? --version/);   // the version is read from the file
+    expect(fn).not.toContain("api.github.com/repos/microsoft/WSL");
   });
 });
 
@@ -35,40 +33,53 @@ const pwsh = spawnSync("pwsh", ["-NoProfile", "-c", "1"], { encoding: "utf8" }).
 
 /**
  * One Invoke-WslUpdateStage run. `versions`: what the installed wsl.exe's file version reads, in turn (null: no
- * Store/MSI WSL at all). `codes`: the exit codes of the watched wsl --update calls, in turn; `lines`: what the GitHub
- * one prints. `rest`: "ok" or an error message Invoke-RestMethod throws.
+ * Store/MSI WSL at all). `codes` and `lines` are the watched update commands' exit codes and output.
  */
 interface StageOpts {
   versions: (string | null)[];
   codes?: number[];
   lines?: string[];
-  rest?: string;
+  arch?: "x64" | "arm64";
+  redirect?: string;
+  lookupError?: string;
+  githubDownloadError?: boolean;
+  backupDownloadError?: boolean;
+  hashMismatch?: boolean;
   msi?: number;
+  msiLaunchError?: boolean;
   verify?: number;
 }
 
 const STAGES: [string, StageOpts][] = [
-  ["skip-2.6.1", { versions: ["2.6.1.0"] }],
+  ["update-2.6.1", { versions: ["2.6.1.0"], codes: [0] }],
+  ["update-3.0.0", { versions: ["3.0.0.0"], codes: [0] }],
+  ["skip-3.0.1", { versions: ["3.0.1.0"] }],
+  ["skip-newer", { versions: ["3.1.0.0"] }],
   ["old-1.2.5", { versions: ["1.2.5.0"], codes: [0] }],
   ["none-store-ok", { versions: [null], codes: [0] }],
   ["store-fails-web-ok", { versions: [null], codes: [1, 0] }],
-  ["usable", { versions: ["1.2.5.0", "2.3.26.0"], codes: [1, 1] }],
+  ["usable", { versions: ["1.2.5.0", "3.0.1.0"], codes: [1, 1] }],
   ["rate-limit-wsl", { versions: [null], codes: [1, 1], lines: ["Error: API rate limit exceeded for 118.0.0.1. (403)"] }],
-  ["msi-rate-limited", { versions: [null], codes: [1, 1], rest: "The remote server returned an error: (403) Forbidden. API rate limit exceeded" }],
-  ["msi-timeout", { versions: [null], codes: [1, 1], rest: "The operation has timed out." }],
+  ["msi-rate-limited", { versions: [null], codes: [1, 1], lookupError: "The remote server returned an error: (403) Forbidden.", backupDownloadError: true }],
+  ["msi-timeout", { versions: [null], codes: [1, 1], lookupError: "The operation has timed out.", backupDownloadError: true }],
   ["msi-ok", { versions: [null], codes: [1, 1] }],
   ["msi-reboot", { versions: [null], codes: [1, 1], msi: 3010 }],
+  ["msi-launch-error", { versions: [null], codes: [1, 1], msiLaunchError: true }],
   ["msi-verify", { versions: [null], codes: [1, 1], verify: 1 }],
   ["version-1.9.9", { versions: ["1.9.9.0"], codes: [0] }],
   ["version-garbage", { versions: ["garbage"], codes: [0] }],
-  ["version-2.0.0", { versions: ["2.0.0.0"] }],
+  ["backup-x64", { versions: [null], codes: [1, 1], githubDownloadError: true }],
+  ["backup-arm64", { versions: [null], codes: [1, 1], arch: "arm64", redirect: "https://github.com/microsoft/WSL/releases/tag/3.0.5", githubDownloadError: true }],
+  ["bad-redirect", { versions: [null], codes: [1, 1], redirect: "https://example.invalid/microsoft/WSL/releases/tag/3.0.5" }],
+  ["stale-redirect", { versions: [null], codes: [1, 1], redirect: "/microsoft/WSL/releases/tag/3.0.0" }],
+  ["hash-mismatch", { versions: ["3.0.0.0"], codes: [1, 1], githubDownloadError: true, hashMismatch: true }],
 ];
 
 function stageCase(batch: string, name: string, o: StageOpts): PsCase {
   const ps = (v: string | null) => (v === null ? "$null" : psq(v));
-  const rest = o.rest && o.rest !== "ok"
-    ? `throw ${psq(o.rest)}`
-    : `return [PSCustomObject]@{ tag_name = '2.6.1'; assets = @([PSCustomObject]@{ name = 'wsl.2.6.1.0.x64.msi'; browser_download_url = 'https://example.invalid/wsl.msi' }) }`;
+  const arch = o.arch ?? "x64";
+  const hash = arch === "x64" ? "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa"
+    : "0596d4e3f4df1d7c78eed39ac83576863a9fd663c90fac35f76ba7d2c8d79157";
   return {
     name,
     body: `$env:ProgramFiles = ${psq(join(batch, name, "pf"))}; $env:TEMP = ${psq(join(batch, name))}
@@ -76,15 +87,45 @@ $script:versions = [System.Collections.ArrayList]@(${o.versions.map(ps).join(","
 $script:codes = [System.Collections.ArrayList]@(${(o.codes ?? []).join(",")})
 $script:log = @()
 function Get-FileVersionString([string]$path) { $v = $script:versions[0]; if ($script:versions.Count -gt 1) { $script:versions.RemoveAt(0) }; return $v }
-function Invoke-Watched { param($Label, $Usually, $File, [string[]]$Arguments, $UpperMinutes, $Encoding, $OnLine)
+function Invoke-Watched { param($Label, $Usually, $File, [string[]]$Arguments, $UpperMinutes, $Encoding, $OnLine, $TimeoutSeconds, $NoProgressSeconds)
+  if ($File -eq 'msiexec.exe') {
+    if ($Arguments[0] -ne '/i' -or -not (Test-Path -LiteralPath $Arguments[1])) { throw 'MSI was not downloaded' }
+    $script:log += 'msiexec'
+    ${o.msiLaunchError ? "throw 'MSI failed to start'" : ""}
+    return ${o.msi ?? 0}
+  }
   $script:log += ($File + ' ' + ($Arguments -join ' '))
-  if ($File -eq 'msiexec.exe') { return ${o.msi ?? 0} }
   if ($OnLine) { foreach ($l in @(${(o.lines ?? []).map(l => psq(l)).join(",")})) { & $OnLine $l } }
   $c = $script:codes[0]; $script:codes.RemoveAt(0); return $c }
-function Invoke-RestMethod { $script:log += 'github-api'; ${rest} }
-function Invoke-InstallDownload { $script:log += 'download' }
+function Get-WindowsArch { '${arch}' }
+function Invoke-RestMethod { throw 'GitHub API must not be called' }
+function New-InstallDownloadRequest([string]$Uri) {
+  $script:log += ('lookup ' + $Uri)
+  $request = [PSCustomObject]@{ Method = ''; Timeout = 0; AllowAutoRedirect = $true }
+  $request | Add-Member ScriptMethod GetResponse {
+    if ($this.Method -ne 'HEAD' -or $this.Timeout -ne 30000 -or $this.AllowAutoRedirect) { throw 'unexpected lookup' }
+    ${o.lookupError ? `throw ${psq(o.lookupError)}` : ""}
+    $response = [PSCustomObject]@{ StatusCode = 302; Headers = @{ Location = ${psq(o.redirect ?? "/microsoft/WSL/releases/tag/3.1.7")} } }
+    $response | Add-Member ScriptMethod Dispose {}
+    return $response
+  }
+  return $request
+}
+function Invoke-InstallDownload([string]$Uri, [string]$OutFile, [int]$TimeoutSec) {
+  $script:log += ('download ' + $Uri)
+  if ($Uri -like 'https://github.com/*') { ${o.githubDownloadError ? "throw 'asset unavailable'" : ""} }
+  elseif ($Uri -like 'https://storage.airobot01.org/*') { ${o.backupDownloadError ? "throw 'backup unavailable'" : ""} }
+  else { throw 'unexpected download destination' }
+  [IO.File]::WriteAllText($OutFile, 'fixture')
+}
+function Get-FileHash([string]$LiteralPath, [string]$Algorithm) {
+  if (-not (Test-Path -LiteralPath $LiteralPath)) { throw 'hash before download' }
+  $script:log += ('verify ' + $Algorithm)
+  ${o.hashMismatch ? "Microsoft.PowerShell.Utility\\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm" : `@{ Hash = '${hash.toUpperCase()}' }`}
+}
 function Invoke-BoundedWsl { return @{Code=${o.verify ?? 0};Text=''} }
 $r = Invoke-WslUpdateStage
+if (Get-ChildItem -LiteralPath $env:TEMP -Filter 'agend-wsl-*.msi') { throw 'MSI left behind' }
 Write-Output ("RESULT=" + $r + " LOG=" + ($script:log -join ' | '))`,
   };
 }
@@ -109,45 +150,71 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
   });
   afterAll(() => { if (batch) rmSync(batch, { recursive: true, force: true }); });
 
-  it("WSL 2 or later installed: no update at all, one line", () => {
-    const out = caseOut(results, "skip-2.6.1");
-    expect(out).toContain("WSL 2.6.1.0 已安裝，略過更新");
-    expect(out).toContain("RESULT=skipped LOG=\n");
+  const lookup = "lookup https://github.com/microsoft/WSL/releases/latest";
+  const source = (tag: string, arch: string) => `download https://github.com/microsoft/WSL/releases/download/${tag}/wsl.${tag}.0.${arch}.msi`;
+  const backup = (arch: string) => `download https://storage.airobot01.org/installer/wsl/3.0.5/wsl.3.0.5.0.${arch}.msi`;
+  const update = "wsl.exe --update | wsl.exe --update --web-download";
+
+  it("skips 3.0.1 and newer and explains why", () => {
+    for (const [name, version] of [["skip-3.0.1", "3.0.1.0"], ["skip-newer", "3.1.0.0"]]) {
+      const out = caseOut(results, name);
+      expect(out).toContain(`WSL ${version} 已符合 AgEnD 的最低版本要求（3.0.1），略過更新。`);
+      expect(out).toContain("RESULT=skipped LOG=\n");
+    }
   });
-  it("an older WSL (1.2.5) or none at all: updated, from the Store first", () => {
+  it("updates 2.6.x, 3.0.0, older WSL and unknown versions from the Store first", () => {
+    for (const version of ["2.6.1", "3.0.0"]) {
+      const out = caseOut(results, `update-${version}`);
+      expect(out).toContain(`WSL ${version}.0 低於 3.0.1`);
+      expect(out).toContain("RESULT=updated LOG=wsl.exe --update\n");
+    }
     expect(caseOut(results, "old-1.2.5")).toContain("RESULT=updated LOG=wsl.exe --update\n");
     expect(caseOut(results, "none-store-ok")).toContain("RESULT=updated LOG=wsl.exe --update\n");
   });
   it("the Store fails: GitHub as the fallback; that works: updated", () => {
     expect(caseOut(results, "store-fails-web-ok")).toContain("RESULT=updated LOG=wsl.exe --update | wsl.exe --update --web-download\n");
   });
-  it("both fail, but a usable WSL is there now: a warning and on — no GitHub API call", () => {
+  it("both fail, but a usable WSL is there now: a warning and on", () => {
     const out = caseOut(results, "usable");
-    expect(out).toContain("WSL 更新沒有完成，但這台電腦已經有可以用的 WSL 2.3.26.0，繼續安裝。");
+    expect(out).toContain("WSL 更新沒有完成，但這台電腦已經有可以用的 WSL 3.0.1.0，繼續安裝。");
     expect(out).toContain("RESULT=usable LOG=wsl.exe --update | wsl.exe --update --web-download\n");
   });
-  it("GitHub said rate limit (wsl's own output): the plain reason, and no API call that would only be refused again", () => {
+  it("a rate limit from web-download still tries the GitHub redirect without the API", () => {
     const out = caseOut(results, "rate-limit-wsl");
-    expect(out).toContain("GitHub 暫時限制了這個網路的下載次數");
-    expect(out).toContain("請過一小時左右再執行同一行安裝指令，或換一個網路（例如手機熱點）再試。");
-    expect(out).toContain("RESULT=failed LOG=wsl.exe --update | wsl.exe --update --web-download\n");
+    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
   });
   it("the MSI fallback refused by GitHub (403) or timing out: the matching plain reason, and failed", () => {
     const limited = caseOut(results, "msi-rate-limited");
     expect(limited).toContain("GitHub 暫時限制了這個網路的下載次數");
-    expect(limited).toContain("RESULT=failed LOG=wsl.exe --update | wsl.exe --update --web-download | github-api\n");
+    expect(limited).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${backup("x64")}\n`);
     const slow = caseOut(results, "msi-timeout");
     expect(slow).toContain("連不上 GitHub（逾時、連線失敗，或被防火牆擋住）。");
     expect(slow).toContain("RESULT=failed");
   });
-  it("the MSI fallback works: installed (or asks for a reboot on 3010)", () => {
-    expect(caseOut(results, "msi-ok")).toContain("RESULT=updated LOG=wsl.exe --update | wsl.exe --update --web-download | github-api | download | msiexec.exe /i ");
+  it("builds the official URL from the discovered release and keeps the MSI reboot outcomes", () => {
+    expect(caseOut(results, "msi-ok")).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
     expect(caseOut(results, "msi-reboot")).toContain("RESULT=reboot");
     expect(caseOut(results, "msi-verify")).toContain("RESULT=verify-reboot");
   });
-  it("the version read: a file version below 2, odd text or none is not 'current'", () => {
+  it("cleans up if Windows cannot start MSI and does not try a second installer", () => {
+    const out = caseOut(results, "msi-launch-error");
+    expect(out).toContain("Windows 無法啟動 WSL 安裝程式。請再執行一次 AgEnD 安裝程式。");
+    expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
+  });
+  it("a malformed or old file version still takes the update path", () => {
     expect(caseOut(results, "version-1.9.9")).toContain("RESULT=updated");
     expect(caseOut(results, "version-garbage")).toContain("RESULT=updated");
-    expect(caseOut(results, "version-2.0.0")).toContain("RESULT=skipped");
+  });
+  it.each([["x64", "3.1.7"], ["arm64", "3.0.5"]])("verifies the pinned %s backup before MSI install", (arch, tag) => {
+    const out = caseOut(results, `backup-${arch}`);
+    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source(tag, arch)} | ${backup(arch)} | verify SHA256 | msiexec\n`);
+  });
+  it.each(["bad-redirect", "stale-redirect"])("does not download the invalid GitHub target (%s)", name => {
+    expect(caseOut(results, name)).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${backup("x64")} | verify SHA256 | msiexec\n`);
+  });
+  it("refuses and cleans up an unverified backup MSI before executing it", () => {
+    const out = caseOut(results, "hash-mismatch");
+    expect(out).toContain("備用來源下載的檔案沒有通過驗證，所以沒有用它安裝 WSL。請確認網路連線後，再執行安裝程式。");
+    expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | ${backup("x64")} | verify SHA256\n`);
   });
 });
