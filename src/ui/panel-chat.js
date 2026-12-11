@@ -1738,7 +1738,7 @@ register("chatDelete", {
   en: {
     topicDeleted: "{0}'s topic was deleted too.",
     topicGeneral: "The General topic was kept.",
-    topicShared: "The topic was kept because another Agent uses it.",
+    topicShared: "The topic was kept because another agent uses it.",
     topicUnavailable: "The topic was kept because its bot connection was unavailable.",
     topicPermission: "The topic was kept because its bot doesn't have permission to delete it.",
     topicKept: "The topic was kept.",
