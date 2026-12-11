@@ -4,8 +4,9 @@
  * ROOM_PINS_MAX per person per room. A pin is a reference — the message stays the one copy and its visibility applies at
  * every read — to a view id the page holds: a question (`<id>`), its answer (`<id>:answer`) or an owner's post (`<id>`).
  *
- * Additive only: one new table, nothing else changes, so an older build that opens the database still works (it never
- * reads the table) and a rollback needs no restore.
+ * Additive only: one new table and its index; no existing table changes. As with every registered Hub migration, a build
+ * older than this one refuses the upgraded database (applyHubMigrations: an unknown component), so going back below this
+ * version means restoring the backup taken before the upgrade.
  */
 import type Database from "better-sqlite3";
 import type { HubHttpMigration } from "./http/schema.js";
@@ -29,6 +30,27 @@ export function directPinRows(db: Database.Database, roomId: string, person: str
   if (!directPinsAvailable(db)) return [];
   return (db.prepare("SELECT message_id,pinned_at FROM hub_direct_room_pins WHERE room_id=? AND person=? ORDER BY pinned_at DESC,rowid DESC")
     .all(roomId, person) as Array<{ message_id: string; pinned_at: number }>).map((r) => ({ messageId: r.message_id, pinnedAt: r.pinned_at }));
+}
+
+/**
+ * #5153 review: whether a pin's target is still something the room shows its asker — the projection's own rules
+ * (rooms.ts readCurrent): a question not deleted and its content kept; an answer that exists, not deleted (by its owner
+ * or with its question) and kept; an owner's post not deleted and kept. Retention removes content, never the rows: a
+ * target whose content is gone is a tombstone, never shown, so it holds no pin slot.
+ */
+export function directPinLive(db: Database.Database, content: { get(ref: string): unknown }, roomId: string, viewId: string): boolean {
+  const answer = viewId.endsWith(":answer"), id = answer ? viewId.slice(0, -7) : viewId;
+  const m = db.prepare("SELECT question_ref,answer_ref,deleted_at,answer_deleted_at FROM hub_messages WHERE id=? AND room_id=?").get(id, roomId) as
+    { question_ref: string; answer_ref: string | null; deleted_at: number | null; answer_deleted_at: number | null } | undefined;
+  if (m) {
+    if (m.deleted_at != null) return false;
+    if (!answer) return content.get(m.question_ref) !== undefined;
+    return m.answer_ref != null && m.answer_deleted_at == null && content.get(m.answer_ref) !== undefined;
+  }
+  if (answer) return false;
+  const post = db.prepare("SELECT content_ref,deleted_at FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId) as
+    { content_ref: string; deleted_at: number | null } | undefined;
+  return !!post && post.deleted_at == null && content.get(post.content_ref) !== undefined;
 }
 
 /** The messages that went (a deleted question takes its answer with it): their pins go, whoever made them. */

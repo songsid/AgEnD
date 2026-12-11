@@ -19,7 +19,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
  * - Reads re-check both people and the grant on every poll, and are paced.
  */
 import { directPostsAvailable, nextDirectSequence, type DirectPostRow } from "./direct-posts.js";
-import { DIRECT_PIN_ID, directPinRows, directPinsAvailable, dropDirectPins } from "./direct-pins.js";
+import { DIRECT_PIN_ID, directPinLive, directPinRows, directPinsAvailable, dropDirectPins } from "./direct-pins.js";
 import { HubRoomRefusal, ROOM_PINS_MAX } from "./rooms/service.js";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -95,7 +95,7 @@ export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
-type RoomPageSelection = { before: string | null; limit: number; messageId?: string };
+type RoomPageSelection = { before: string | null; limit: number; messageId?: string; messageIds?: readonly string[] };
 const FILES = "attachments-v1";
 const b64 = (data: string): Buffer => { const b = Buffer.from(data, "base64"); if (b.toString("base64") !== data) throw new HubProtocolError("invalid"); return b; };
 
@@ -635,9 +635,11 @@ export class HubRoomsService {
     return this.core.atomic((db) => directPinRows(db, roomId, me));
   }
   /**
-   * M-4395: pin (on) or unpin a message of the asker's one-to-one chat, for the asker only. `shown`: the route found it
-   * among what the room shows the asker now (readStreamMessage), so a pin never points at something they cannot see.
-   * At most ROOM_PINS_MAX per person per room (409 pins-full), as in a group room.
+   * M-4395: pin (on) or unpin a message of the asker's one-to-one chat, for the asker only. The route found it among what
+   * the room shows the asker (readStreamMessage); #5153 review: the target is checked again here, inside the write, so a
+   * delete that finished meanwhile (and cleaned up its pins) is never pinned after it. At most ROOM_PINS_MAX live pins per
+   * person per room (409 pins-full): a pin whose target is gone (deleted, or its content past retention) holds no slot and
+   * is cleared when the cap is reached.
    */
   async setDirectPin(ctx: HubRequestContext, roomId: string, messageId: string, on: boolean): Promise<void> {
     if (ctx.application) throw new HubProtocolError("denied");
@@ -647,9 +649,14 @@ export class HubRoomsService {
     this.core.atomic((db) => {
       if (!directPinsAvailable(db)) throw new HubProtocolError("unavailable");
       if (!on) { db.prepare("DELETE FROM hub_direct_room_pins WHERE room_id=? AND person=? AND message_id=?").run(roomId, me, messageId); return; }
+      const content = this.core.deps.content;
+      if (!directPinLive(db, content, roomId, messageId)) throw new HubProtocolError("not-found");
       if (db.prepare("SELECT 1 FROM hub_direct_room_pins WHERE room_id=? AND person=? AND message_id=?").get(roomId, me, messageId)) return;
-      if ((db.prepare("SELECT COUNT(*) AS n FROM hub_direct_room_pins WHERE room_id=? AND person=?").get(roomId, me) as { n: number }).n >= ROOM_PINS_MAX) {
-        throw new HubRoomRefusal(409, "pins-full");
+      const held = directPinRows(db, roomId, me);
+      if (held.length >= ROOM_PINS_MAX) {
+        const gone = held.filter((p) => !directPinLive(db, content, roomId, p.messageId)).map((p) => p.messageId);
+        if (gone.length) db.prepare(`DELETE FROM hub_direct_room_pins WHERE room_id=? AND person=? AND message_id IN (${gone.map(() => "?").join(",")})`).run(roomId, me, ...gone);
+        if (held.length - gone.length >= ROOM_PINS_MAX) throw new HubRoomRefusal(409, "pins-full");
       }
       db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)").run(roomId, me, messageId, this.core.now());
     });
@@ -700,6 +707,15 @@ export class HubRoomsService {
     return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageId });
   }
 
+  /**
+   * #5153 review: the messages a person pinned in their one-to-one chat, in one read — readStreamMessage's fences (both
+   * people and the grant re-checked, nothing retained, not charged to the polling allowance) once for the whole set.
+   */
+  async readPinned(ctx: HubRequestContext, roomId: string, viewIds: readonly string[]): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem }> {
+    this.core.check();
+    return this.readCurrent(ctx, roomId, 0, { before: null, limit: 100, messageIds: viewIds });
+  }
+
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
   async preparePreviewShare(ctx: HubRequestContext, roomId: string, answerId: string, page: PreviewPage) {
     const id = validated(uuid, answerId.endsWith(":answer") ? answerId.slice(0, -7) : undefined);
@@ -733,6 +749,9 @@ export class HubRoomsService {
   private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
+    // #5153 review: a set of messages at once (a person's pins: at most ROOM_PINS_MAX), under the same single authorization.
+    if (page?.messageIds !== undefined && (!Array.isArray(page.messageIds) || page.messageIds.length < 1 || page.messageIds.length > ROOM_PINS_MAX
+      || page.before !== null || page.messageId !== undefined || !page.messageIds.every((id) => typeof id === "string" && DIRECT_PIN_ID.test(id)))) throw new HubProtocolError("invalid");
     const { asker, room, permit } = await this.ownerEligible(ctx, roomId);
     const view = await this.view(ctx, roomId);
     let ownRows:DirectPostRow[]=[];
@@ -757,7 +776,10 @@ export class HubRoomsService {
         if(page.before.endsWith(":answer")&&(target.own||!db.prepare("SELECT 1 FROM hub_messages WHERE id=? AND answer_id IS NOT NULL").get(id)))throw new HubProtocolError("not-found");
         before=target.sequence;
       }
-      const selections=(page?.messageId !== undefined
+      const picked = page?.messageIds !== undefined ? [...new Set(page.messageIds.map((id) => id.replace(/:answer$/, "")))] : null;
+      const selections=(picked
+        ? db.prepare(`SELECT * FROM (${timeline}) WHERE id IN (${picked.map((_, i) => `@p${i}`).join(",")})`).all(Object.fromEntries([["room", roomId], ...picked.map((id, i) => [`p${i}`, id])]))
+        : page?.messageId !== undefined
         ? db.prepare(`SELECT * FROM (${timeline}) WHERE id=@id`).all({room:roomId,id:page.messageId.replace(/:answer$/, "")})
         : db.prepare(`SELECT * FROM (${timeline}) WHERE sequence ${page?(page.before?.endsWith(":answer")?"<=":"<"):">"} @bound ORDER BY sequence ${page?"DESC":"ASC"} LIMIT @limit`).all({room:roomId,bound:page?before:after,limit:page?page.limit+1:100})) as {id:string;own:number}[];
       selectedCount=selections.length;if(page)selections.splice(page.limit);

@@ -421,18 +421,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     const guard = async <T>(work: () => Promise<T>): Promise<T> => {
       try { return await work(); } catch (e) { if (e instanceof HubProtocolError && e.code === "revoked" && !sessions.session(ctx.token)) throw new SignedOut(); throw e; }
     };
-    // M-4395: a direct room's pins as its asker sees them now — each through the room's own single-message read (its
-    // fences: both people, the grant), left out when the room no longer shows it (removed, or out of reach).
+    // M-4395: a direct room's pins as its asker sees them now — all of them through one read of the room (readPinned:
+    // both people and the grant re-checked once for the set), each left out when the room no longer shows it (removed,
+    // past retention, or gone).
     const directPinsView = async (roomId: string, displayName: string) => {
-      const out: Array<{ messageId: string; pinnedAt: number; message: ReturnType<typeof directMessages>[number] }> = [];
-      for (const pin of await guard(() => rooms.directPins(ctx, roomId))) {
-        let page: Awaited<ReturnType<typeof rooms.readStreamMessage>>;
-        try { page = await guard(() => rooms.readStreamMessage(ctx, roomId, pin.messageId)); }
-        catch (e) { if (e instanceof HubProtocolError && e.code === "not-found") continue; throw e; }
-        const message = directMessages(page.room, page.entries, displayName).find((x) => x.id === pin.messageId);
-        if (message && !message.removed) out.push({ messageId: pin.messageId, pinnedAt: pin.pinnedAt, message });
-      }
-      return out;
+      const pins = await guard(() => rooms.directPins(ctx, roomId));
+      if (!pins.length) return [];
+      const page = await guard(() => rooms.readPinned(ctx, roomId, pins.map((p) => p.messageId)));
+      const shown = new Map(directMessages(page.room, page.entries, displayName).map((x) => [x.id, x]));
+      return pins.flatMap((pin) => { const message = shown.get(pin.messageId); return message && !message.removed ? [{ messageId: pin.messageId, pinnedAt: pin.pinnedAt, message }] : []; });
     };
     const m = (re: RegExp) => re.exec(path);
     if (previewShares && previewPolicy && (path === "/hub/v1/preview-shares" || path.startsWith("/hub/v1/preview-shares/") ||
@@ -1349,7 +1346,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "PUT" && method !== "DELETE") throw new HttpError(405, "method");
       csrf(); const s = signedIn(); const roomId = uuid(r[1]);
       if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.pin(ctx, roomId, r![2], method === "PUT")));
-      const messageId = r[2];
+      // A browser sends an answer's id with its colon encoded (`<id>%3Aanswer`): one path segment, decoded once, then checked.
+      let messageId: string;
+      try { messageId = decodeURIComponent(r[2]); } catch { throw new HubProtocolError("invalid"); }
       if (!DIRECT_PIN_ID.test(messageId)) throw new HubProtocolError("invalid");
       if (method === "PUT") {
         // Only what the room shows the asker now: a question, its answer or a post — never a room line or a removed one.

@@ -3,10 +3,11 @@
  * The asker's own, as M-3340's are in a group room: only the asker reads or changes them (the owner and anyone else: 404,
  * as the group routes hide rooms); each shown as the room shows it now; at most 50; a pin goes with its question or post.
  */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { ROOM_PINS_MAX } from "../src/hub/rooms/service.js";
+import { HubRoomsService } from "../src/hub/rooms.js";
 import type { HubExposure } from "../src/hub/types.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -14,8 +15,8 @@ let r: Rig | null = null;
 afterEach(async () => { await r?.close(); r = null; });
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
-async function world() {
-  r = await s3bRig({ realAudit: true });
+async function world({ realAudit = true } = {}) {
+  r = await s3bRig({ realAudit });
   const owner = r.addPerson("olivia", "Olivia"); r.addPerson("alex", "Alex"); r.addPerson("bob", "Bob");
   const fleetId = randomUUID(), link = r.link(fleetId, owner, 1);
   const exposure: HubExposure = { id: randomUUID(), fleetId, owner, displayName: "Sales", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) };
@@ -71,14 +72,15 @@ it("refuses an unknown or malformed message, an answer that does not exist yet, 
   expect((await pin(w.a, w.room, "not-a-uuid")).status).toBe(400);
   const q = await w.ask("no answer yet");
   expect((await pin(w.a, w.room, `${q}:answer`)).status).toBe(404);
-  // 50 pins already (the Hub limits open questions per agent, so they are put in place here): the 51st is refused.
-  const person = (r!.db.prepare("SELECT asker FROM hub_rooms WHERE id=?").get(w.room) as { asker: string }).asker;
-  const put = r!.db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)");
-  for (let i = 0; i < ROOM_PINS_MAX; i++) put.run(w.room, person, randomUUID(), i);
+  // 50 live pins (each question answered, so the Hub's open-question limit never stands in the way): the 51st is refused.
+  await w.answer(q, "answered");
+  for (let i = 0; i < ROOM_PINS_MAX; i++) {
+    const id = await w.ask(`question ${i}`);
+    await w.answer(id, `answer ${i}`);
+    expect((await pin(w.a, w.room, id)).status).toBe(200);
+  }
   const full = await pin(w.a, w.room, q);
   expect([full.status, full.json.code]).toEqual([409, "pins-full"]);
-  r!.db.prepare("DELETE FROM hub_direct_room_pins WHERE room_id=? AND message_id<>? AND pinned_at=0").run(w.room, q);
-  expect(ids(await pin(w.a, w.room, q))).toEqual([q]);                               // room again: pinned (the 49 others are gone from view)
 });
 
 it("a pin goes with its message: the asker deletes a question (its answer's pin too); the owner deletes an answer", async () => {
@@ -100,4 +102,62 @@ it("additive: the migration adds one table and its index, and nothing else in th
   const objects = r!.db.prepare("SELECT type,name FROM sqlite_master WHERE name LIKE '%direct_room_pins%' ORDER BY name").all();
   expect(objects).toEqual([{ type: "table", name: "hub_direct_room_pins" }, { type: "index", name: "hub_direct_room_pins_person" }, { type: "index", name: "sqlite_autoindex_hub_direct_room_pins_1" }].sort((x, y) => x.name.localeCompare(y.name)));
   expect(w.room).toBeTruthy();
+});
+
+it("#5153 review: an answer's id as a browser sends it (`%3Aanswer`): Pin and Unpin both work", async () => {
+  const w = await world();
+  const q = await w.ask("encoded?");
+  await w.answer(q, "yes");
+  const put = await r!.call(w.a, "PUT", `/hub/v1/rooms/${w.room}/pins/${encodeURIComponent(`${q}:answer`)}`);
+  expect([put.status, ids(put)]).toEqual([200, [`${q}:answer`]]);
+  const del = await r!.call(w.a, "DELETE", `/hub/v1/rooms/${w.room}/pins/${encodeURIComponent(`${q}:answer`)}`);
+  expect([del.status, ids(del)]).toEqual([200, []]);
+  expect((await r!.call(w.a, "PUT", `/hub/v1/rooms/${w.room}/pins/${q}%3Aquestion`)).status).toBe(400);
+  expect((await r!.call(w.a, "PUT", `/hub/v1/rooms/${w.room}/pins/${q}%E0%A4%A`)).status).toBe(400);   // not decodable
+});
+
+it("#5153 review: a delete that finishes between the route's check and the write is never pinned after it", async () => {
+  const w = await world();
+  const q = await w.ask("about to go");
+  const real = HubRoomsService.prototype.readStreamMessage;
+  const spy = vi.spyOn(HubRoomsService.prototype, "readStreamMessage").mockImplementation(async function (this: HubRoomsService, ...args) {
+    const shown = await real.apply(this, args);
+    r!.db.prepare("UPDATE hub_messages SET deleted_at=? WHERE id=?").run(Date.now(), q);   // the asker's delete lands now
+    return shown;
+  });
+  try {
+    expect((await pin(w.a, w.room, q)).status).toBe(404);
+  } finally { spy.mockRestore(); }
+  expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_direct_room_pins").get()).toEqual({ n: 0 });
+});
+
+it("#5153 review: pins whose content is past retention are not shown and hold no slot — a full cap of them still lets a new pin in", async () => {
+  const w = await world({ realAudit: false });
+  const q = await w.ask("kept"), gone = await w.ask("expires");
+  await pin(w.a, w.room, gone);
+  const ref = (r!.db.prepare("SELECT question_ref FROM hub_messages WHERE id=?").get(gone) as { question_ref: string }).question_ref;
+  r!.contents.delete(ref);                                                            // retention removed its content
+  expect(ids(await pins(w.a, w.room))).toEqual([]);                                   // not shown
+  const person = (r!.db.prepare("SELECT asker FROM hub_rooms WHERE id=?").get(w.room) as { asker: string }).asker;
+  const put = r!.db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)");
+  for (let i = 0; i < ROOM_PINS_MAX - 1; i++) put.run(w.room, person, randomUUID(), i);   // 50 rows, none of them live
+  const res = await pin(w.a, w.room, q);
+  expect([res.status, ids(res)]).toEqual([200, [q]]);
+  expect((r!.db.prepare("SELECT COUNT(*) AS n FROM hub_direct_room_pins WHERE room_id=? AND person=?").get(w.room, person) as { n: number }).n).toBe(1);
+});
+
+it("#5153 review: a full list is one authorization — 50 pins read with one room view, not one per pin", async () => {
+  const w = await world();
+  const q = await w.ask("pinned");
+  await pin(w.a, w.room, q);
+  const person = (r!.db.prepare("SELECT asker FROM hub_rooms WHERE id=?").get(w.room) as { asker: string }).asker;
+  const put = r!.db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)");
+  for (let i = 0; i < ROOM_PINS_MAX - 1; i++) put.run(w.room, person, randomUUID(), i);
+  const views = vi.spyOn(HubRoomsService.prototype, "view"), single = vi.spyOn(HubRoomsService.prototype, "readStreamMessage");
+  try {
+    const list = await pins(w.a, w.room);
+    expect(ids(list)).toEqual([q]);                                                   // the 49 others point at nothing: not shown
+    expect(views.mock.calls.length).toBeLessThanOrEqual(2);                           // directPins' check + the one batched read
+    expect(single).not.toHaveBeenCalled();
+  } finally { views.mockRestore(); single.mockRestore(); }
 });
