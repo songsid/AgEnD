@@ -290,3 +290,57 @@ test("fetch-assets never writes through a symlinked directory and replaces a sym
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test("fetch-assets checks the folders again after the download and removes only its own temporary files", async () => {
+  let duringDownload = () => {};
+  const server = createServer((request, response) => {
+    duringDownload();
+    response.writeHead(200).end(STAND_INS.png);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const temp = mkdtempSync(join(tmpdir(), "scene-example-race-"));
+  const root = join(temp, "example"), outside = join(temp, "outside");
+  const entry = { path: "assets/sub/a.png", bytes: STAND_INS.png.length, sha256: createHash("sha256").update(STAND_INS.png).digest("hex") };
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "assets-manifest.json"),
+    JSON.stringify({ files: [entry], mirrors: [`http://127.0.0.1:${server.address().port}/`] }));
+  const logs = [];
+  const fetchHere = (options = {}) => fetchAssets({ root, log: (line) => logs.push(line), ...options });
+  const swap = (folder) => () => { rmSync(folder, { recursive: true, force: true }); symlinkSync(outside, folder); duringDownload = () => {}; };
+  const reset = () => { rmSync(join(root, "assets"), { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); mkdirSync(outside); writeFileSync(join(outside, "victim.png"), "keep"); };
+  try {
+    for (const [label, prepare, folder] of [
+      ["an existing folder", () => mkdirSync(join(root, "assets/sub"), { recursive: true }), "assets/sub"],
+      ["a folder that did not exist yet", () => mkdirSync(join(root, "assets")), "assets/sub"],
+      ["the assets folder itself", () => mkdirSync(join(root, "assets/sub"), { recursive: true }), "assets"],
+    ]) {
+      reset();
+      prepare();
+      duringDownload = swap(join(root, folder));
+      logs.length = 0;
+      expect(await fetchHere(), label).toEqual({ downloaded: 0, present: 0, failed: ["assets/sub/a.png"] });
+      expect(logs.join("\n"), label).toContain(`refusing to write through ${folder}`);
+      expect(readdirSync(outside), label).toEqual(["victim.png"]);
+      expect(readFileSync(join(outside, "victim.png"), "utf8"), label).toBe("keep");
+    }
+
+    reset();
+    mkdirSync(join(root, "assets/sub"), { recursive: true });
+    writeFileSync(join(root, "assets/sub/a.png.fixed.tmp"), "someone else's file");
+    logs.length = 0;
+    expect(await fetchHere({ tempSuffix: () => "fixed" })).toEqual({ downloaded: 0, present: 0, failed: ["assets/sub/a.png"] });
+    expect(logs.join("\n")).toContain("could not be written");
+    expect(readFileSync(join(root, "assets/sub/a.png.fixed.tmp"), "utf8")).toBe("someone else's file");
+
+    rmSync(join(root, "assets/sub/a.png.fixed.tmp"));
+    mkdirSync(join(root, "assets/sub/a.png"));
+    expect(await fetchHere({ tempSuffix: () => "fixed" })).toEqual({ downloaded: 0, present: 0, failed: ["assets/sub/a.png"] });
+    expect(readdirSync(join(root, "assets/sub"))).toEqual(["a.png"]);
+    rmSync(join(root, "assets/sub/a.png"), { recursive: true });
+    expect(await fetchHere()).toEqual({ downloaded: 1, present: 0, failed: [] });
+    expect(readdirSync(join(root, "assets/sub"))).toEqual(["a.png"]);
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

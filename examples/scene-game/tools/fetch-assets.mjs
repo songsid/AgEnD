@@ -2,7 +2,7 @@
 // Node.js only, no dependencies. Run it from anywhere: node examples/scene-game/tools/fetch-assets.mjs
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const directory = fileURLToPath(new URL("../", import.meta.url));
@@ -39,16 +39,39 @@ function matches(file, target) {
   } catch { return false; }
 }
 
-// Returns the first existing directory from assets/ down to the file's folder that is a symlink or not a directory.
-function unsafeDirectory(root, path) {
+// Checks each folder from assets/ down to the file's folder and returns the first one that is a symlink or not a
+// directory. With create, missing folders are made one level at a time, each checked again after it exists.
+function unsafeDirectory(root, path, create = false) {
   const parts = path.split("/").slice(0, -1);
   for (let depth = 1; depth <= parts.length; depth++) {
     const folder = join(root, ...parts.slice(0, depth));
-    let stat;
-    try { stat = lstatSync(folder); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    let stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (!stat) {
+      if (!create) return null;
+      try { mkdirSync(folder); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      stat = lstatSync(folder);
+    }
     if (stat.isSymbolicLink() || !stat.isDirectory()) return parts.slice(0, depth).join("/");
   }
   return null;
+}
+
+// Writes verified bytes to a new temporary file and renames it into place. The folders are checked again after the
+// download, just before each write, and only a temporary file this call created is ever removed.
+function writeChecked(root, file, target, bytes, tempSuffix) {
+  const before = unsafeDirectory(root, file.path, true);
+  if (before) return before;
+  const temp = `${target}.${tempSuffix()}.tmp`;
+  let created = false;
+  try {
+    writeFileSync(temp, bytes, { flag: "wx" });
+    created = true;
+    const after = unsafeDirectory(root, file.path);
+    if (after) return after;
+    renameSync(temp, target);
+    created = false;
+    return null;
+  } finally { if (created) rmSync(temp, { force: true }); }
 }
 
 async function download(url, limit) {
@@ -64,30 +87,34 @@ async function download(url, limit) {
   return Buffer.concat(chunks);
 }
 
-async function fetchOne(file, mirrors, root, log) {
+async function fetchOne(file, mirrors, root, log, tempSuffix) {
   const target = resolve(root, file.path);
   const inside = relative(resolve(root, "assets"), target);
   if (!inside || inside.startsWith("..") || inside.startsWith(sep)) throw new Error(`Refusing path outside assets/: ${file.path}`);
-  const blocked = unsafeDirectory(root, file.path);
-  if (blocked) {
-    log(`${file.path}: refusing to write through ${blocked}, which is a symlink or not a directory`);
+  const refuse = (folder) => {
+    log(`${file.path}: refusing to write through ${folder}, which is a symlink or not a directory`);
     return "failed";
-  }
+  };
+  const blocked = unsafeDirectory(root, file.path);
+  if (blocked) return refuse(blocked);
   if (matches(file, target)) return "present";
   const reasons = [];
   for (const mirror of mirrors) {
     const url = new URL(file.path.split("/").map(encodeURIComponent).join("/"), mirror.endsWith("/") ? mirror : `${mirror}/`);
-    const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+    let bytes;
     try {
-      const bytes = await download(url, file.bytes);
+      bytes = await download(url, file.bytes);
       if (bytes.length !== file.bytes || sha256(bytes) !== file.sha256) throw new Error("size or sha256 does not match");
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(temp, bytes);
-      renameSync(temp, target);
-      return "downloaded";
     } catch (error) {
-      rmSync(temp, { force: true });
       reasons.push(`${url.host}: ${error.message}`);
+      continue;
+    }
+    try {
+      const changed = writeChecked(root, file, target, bytes, tempSuffix);
+      return changed ? refuse(changed) : "downloaded";
+    } catch (error) {
+      log(`${file.path}: could not be written (${error.message})`);
+      return "failed";
     }
   }
   log(`${file.path}: no mirror gave matching bytes (${reasons.join("; ")})`);
@@ -95,13 +122,14 @@ async function fetchOne(file, mirrors, root, log) {
 }
 
 // Returns the counts and the paths no mirror could supply; throws before any download if the manifest is invalid.
-export async function fetchAssets({ root = directory, log = console.error, concurrency = 4 } = {}) {
+// tempSuffix names the temporary files; tests replace it to check that only the script's own files are removed.
+export async function fetchAssets({ root = directory, log = console.error, concurrency = 4, tempSuffix = () => randomBytes(6).toString("hex") } = {}) {
   const manifest = readManifest(root);
   const result = { downloaded: 0, present: 0, failed: [] };
   const queue = [...manifest.files];
   const worker = async () => {
     for (let file = queue.shift(); file; file = queue.shift()) {
-      const outcome = await fetchOne(file, manifest.mirrors, root, log);
+      const outcome = await fetchOne(file, manifest.mirrors, root, log, tempSuffix);
       if (outcome === "failed") result.failed.push(file.path);
       else result[outcome]++;
     }
