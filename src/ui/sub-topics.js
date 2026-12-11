@@ -151,7 +151,8 @@ export function SubTopicChip({ name, inst }) {
       : [{ key: "none", label: ts("none"), disabled: true }]),
     { key: "new", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
   ];
-  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" label=${ts("chip", open.length)} items=${items}
+  // M-4429: its list in the top layer, placed to fit — the header clips what it holds (the chip's list was cut off).
+  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" fit=${true} topLayer=${true} label=${ts("chip", open.length)} items=${items}
     trigger=${html`<span>${ts("chip", open.length)}</span>`} />`;
 }
 /** The chat ⋯ menu's Archived sub-topics (only when there are some). */
