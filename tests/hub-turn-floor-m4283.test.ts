@@ -117,6 +117,13 @@ describe("H1: what the floor refuses", () => {
     expect(policy("react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" })).toBeNull();
     expect(policy("react", { message_id: "web-1", emoji: "👍" })).toBe("hubturn");
     expect(policy("react", { message_id: "hub-room-not-a-uuid", emoji: "👍" })).toBe("hubturn");
+    // …and only for a Hub person: the same react in a Hub-ingress context whose actor is unknown (the only other actor
+    // Hub ingress takes) is refused by hubOperation.
+    const other: RequestContextV1 = { ...context, initiatingActor: { kind: "unknown", reason: "unidentified" } };
+    const otherLease = captureRequestContextCall({ token: randomUUID(), inputId: "admitted", context: other, wireSha256: requestContextDigest("input"),
+      owner: { instance: "demo-source", incarnation: "v1", workGeneration: "work", daemonBootId: "boot", spawnGeneration: 1, launchFenceEpoch: 0, deliveryEpoch: 0 } }, () => true);
+    expect(() => assertRequestContextOperation({ instance: "demo-source", tool: "react", args: { message_id: `hub-room-${randomUUID()}`, emoji: "👍" }, admission: { coverage: "covered", lease: otherLease } }, "en"))
+      .toThrow(expect.objectContaining({ reason: "uncovered" }));
   });
 });
 
