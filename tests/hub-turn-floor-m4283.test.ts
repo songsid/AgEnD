@@ -345,6 +345,30 @@ describe("H2: teardown_deployment is for General or the agent that deployed it",
     expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
   });
 
+  it("General's teardown refuses a same-name member replacement before its turn", async () => {
+    const { ctx, deleted } = ctxFor({ admin: { general_topic: true }, a: { tags: tag }, b: { tags: tag } });
+    const replacement = { agent_nonce: "b".repeat(32) };
+    ctx.lifecycle.handleDelete.mockImplementationOnce(async ({ name }: { name: string }, respond: (r: unknown) => void) => {
+      expect(name).toBe("a");
+      await Promise.resolve();
+      deleted.push(name);
+      delete ctx.fleetConfig.instances[name];
+      ctx.fleetConfig.instances.b = replacement;
+      respond({});
+    });
+
+    const out = await teardown(ctx, "admin");
+    expect(out.error).toBeUndefined();
+    expect(out.result).toMatchObject({
+      success: false, deleted: ["a"], team_deleted: false,
+      errors: [expect.stringMatching(/^b: teardown_deployment denied/)],
+    });
+    expect(ctx.fleetConfig.instances.b).toBe(replacement);
+    expect(ctx.lifecycle.handleDelete).toHaveBeenCalledTimes(1);
+    expect(ctx.fleetConfig.teams.pack).toBeDefined();
+    expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
+  });
+
   it("keeps a different team created under the same name during teardown", async () => {
     const { ctx } = ctxFor({ lead: { agent_nonce: nonce }, a: { ...deployed } });
     const replacement = { members: ["other"] };
