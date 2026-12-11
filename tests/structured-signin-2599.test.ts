@@ -27,7 +27,7 @@ function harness(backend: StructuredBackend = "codex", lock = new LoginWindowLoc
   const transport = {
     start: vi.fn<StructuredSignInTransport["start"]>().mockResolvedValue(undefined),
     capture: vi.fn(async () => state.pane),
-    status: vi.fn(async () => ({ alive: state.alive, exitCode: 0 })),
+    status: vi.fn<StructuredSignInTransport["status"]>(async () => ({ alive: state.alive, exitCode: 0 })),
     write: vi.fn<StructuredSignInTransport["write"]>().mockResolvedValue(undefined),
     close: vi.fn<StructuredSignInTransport["close"]>().mockResolvedValue(undefined),
   };
@@ -210,6 +210,16 @@ describe("#2599 structured login: authority, episode and cleanup", () => {
       await h.session.poll();
       expect(h.view()).toMatchObject({ phase: "failed", reason: "auth_unconfirmed" });
     }
+  });
+  it("reports an unavailable Claude executable without reusing existing credentials", async () => {
+    const h = harness("claude-code");
+    h.state.pane = "";
+    h.transport.status.mockResolvedValue({ alive: false, exitCode: 126, launchFailure: "cli_unavailable" });
+    h.checkAuth.mockResolvedValueOnce("invalid").mockResolvedValue("valid");
+    await h.session.start();
+    expect(h.view()).toMatchObject({ phase: "failed", reason: "cli_unavailable" });
+    expect(h.checkAuth).toHaveBeenCalledOnce();
+    expect(h.transport.close).toHaveBeenCalledOnce();
   });
   it("completion waits for confirmed teardown and does not release the shared slot early", async () => {
     const h = harness(); await h.session.start(); h.checkAuth.mockResolvedValue("valid"); h.state.pane = "Successfully logged in";

@@ -10,11 +10,21 @@ import { FleetManager } from "../src/fleet-manager.js";
 
 let dir = "";
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; factory.mockClear(); });
-it("a named account's transport is created for its backend and this host's data dir; the default account's is not given either", () => {
+it("only the named account transport gets a backend and data dir, and both get the host's Claude switch check", async () => {
   dir = mkdtempSync(join(tmpdir(), "agend-profile-wiring-"));
   const fm = new FleetManager(dir) as any;
+  const detected = vi.spyOn(fm, "claudeInstall").mockResolvedValue({ kind: "npm-global", npmPackageDir: "/fixture/claude" });
   fm.profileSignIns.deps.transport({ backend: "claude-code", profile: "CHY" });
-  expect(factory).toHaveBeenCalledTimes(1); expect(factory.mock.calls[0]![0]).toEqual({ backend: "claude-code", dataDir: dir });
   fm.browserBackendSignIns.deps.transport("claude-code");
-  expect(factory).toHaveBeenCalledTimes(2); expect(factory.mock.calls[1]![0]).toBeUndefined();
+  expect(factory.mock.calls).toEqual([
+    [{ backend: "claude-code", dataDir: dir, claudeNativeSwitchOffered: expect.any(Function) }],
+    [{ claudeNativeSwitchOffered: expect.any(Function) }],
+  ]);
+  for (const [options] of factory.mock.calls) {
+    const { claudeNativeSwitchOffered } = options as { claudeNativeSwitchOffered: () => Promise<boolean> };
+    expect(await claudeNativeSwitchOffered()).toBe(true);
+  }
+  detected.mockResolvedValue({ kind: "native" });
+  const fallback = factory.mock.calls[1]![0] as { claudeNativeSwitchOffered: () => Promise<boolean> };
+  expect(await fallback.claudeNativeSwitchOffered()).toBe(false);
 });
