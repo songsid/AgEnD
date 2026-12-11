@@ -60,8 +60,6 @@
   function csrf() { return session().then((s) => (s ? s.csrf : null)); }
 
   let bannerShown = false;
-  // M-4381 PR2: the app adds what it keeps (its words, and a call that keeps the unsent text) once it has loaded.
-  let signInPrep = null;
   function sessionEndedBanner() {
     if (bannerShown || !document.body) return;
     bannerShown = true;
@@ -76,11 +74,7 @@
     link.href = "/signin?next=" + encodeURIComponent(location.pathname + location.search);
     link.textContent = zh ? "重新登入" : "Sign in again";
     link.style.cssText = "color:#fff;font-weight:600;text-decoration:underline";
-    link.onclick = () => { try { signInPrep?.before(); } catch { /* the sign-in still goes */ } };
     bar.append(link);
-    let kept = null;
-    try { kept = signInPrep ? signInPrep.kept() : null; } catch { kept = null; }
-    if (kept) bar.append(document.createTextNode(" " + kept));
     document.body.prepend(bar);
   }
 
@@ -119,8 +113,6 @@
     /** Display hint from the same server session response; Start still reauthorizes. No CSRF is exposed here. */
     trialSession() { return session().then(s => !ended && s?.handle && /^[a-f0-9]{16}$/.test(s.handle) ? Object.freeze({ epoch: s.handle, localAdmin: s.localAdmin === true }) : null); },
     sessionEnded() { return ended !== null; },
-    /** M-4381 PR2: `{ kept() → words, before() }` from the app, for the session-ended banner's Sign in again. */
-    prepareSignIn(prep) { if (prep && typeof prep.kept === "function" && typeof prep.before === "function") signInPrep = prep; },
     /** A same-origin request made outside fetch (an upload's XHR, for its progress) was answered 401: the same end. */
     unauthorized() { endSession("unauthorized"); sessionEndedBanner(); },
     /** #1568: the session handle of this page's sign-in, or null when there is none. */

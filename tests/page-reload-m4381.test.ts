@@ -4,8 +4,6 @@
  * unsent text crosses it in this tab's sessionStorage, read once as the next page loads and removed at once (no stale
  * draft can come back). With files attached, a reload the person asks for asks first, and a quiet one never happens.
  */
-import { readFileSync } from "node:fs";
-import vm from "node:vm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, type AppPage } from "./helpers/app-harness.js";
 
@@ -19,12 +17,13 @@ afterAll(() => p.restore());
 
 const KEY = "agend.reload.v1";
 /** A composer as the chat and the Hub's are, with what it holds now. */
-function composer(id: string, held: { text?: string; files?: boolean; saved?: unknown } = {}) {
+function composer(id: string, held: { text?: string; files?: boolean; saved?: unknown; who?: string | null } = {}) {
   const got: unknown[] = [];
   const src = { id, save: () => held.saved ?? (held.text ? { text: held.text } : null), restore: (v: unknown) => got.push(v),
-    unsent: () => ({ text: !!held.text, files: !!held.files }) };
+    unsent: () => ({ text: !!held.text, files: !!held.files }), who: async () => (held.who === undefined ? "session:A" : held.who) };
   return { src, got, held, off: R.registerDraftSource(src) as () => void };
 }
+const tick = () => new Promise((r) => setTimeout(r, 0));
 let offs: Array<() => void> = [];
 beforeEach(() => {
   for (const o of offs) o(); offs = [];
@@ -34,27 +33,51 @@ beforeEach(() => {
 });
 
 describe("M-4381 PR2: unsent text crosses a reload once, and is gone after", () => {
-  it("kept before the reload, handed back to its composer on the next page, and the stored copy removed as it is read", () => {
+  it("kept before the reload with who it is for, handed back on the next page, and the stored copy removed as it is read", async () => {
     const a = composer("chat", { text: "half a thought" }); offs.push(a.off);
+    await tick();                                                      // who the page is signed in as: known
     R.keepForNextPage();
     a.off();
-    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: { chat: { text: "half a thought" } } });
+    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: { chat: { who: "session:A", v: { text: "half a thought" } } } });
     R.takeCarried();                                                   // the next page loads
     expect(sessionStorage.getItem(KEY)).toBeNull();                    // removed at once, before anything is restored
     const b = composer("chat"); offs.push(b.off);
+    await tick();
     expect(b.got).toEqual([{ text: "half a thought" }]);
     const c = composer("chat"); offs.push(c.off);                      // the same composer again (a remount): nothing twice
+    await tick();
     expect(c.got).toEqual([]);
     R.takeCarried();                                                   // and a later page in this tab: nothing comes back
     const d = composer("chat"); offs.push(d.off);
+    await tick();
     expect(d.got).toEqual([]);
   });
-  it("sent before any reload: nothing was stored, so nothing can come back", () => {
+  it("#5160 leader: only the same signed-in person gets it back — another sign-in drops it, and an unknown one keeps nothing", async () => {
+    const a = composer("chat", { text: "mine", who: "session:A" }); offs.push(a.off);
+    await tick();
+    R.keepForNextPage(); a.off();
+    R.takeCarried();                                                   // the next page: signed in again (a new session)
+    const b = composer("chat", { who: "session:B" }); offs.push(b.off);
+    await tick();
+    expect([b.got, sessionStorage.getItem(KEY)]).toEqual([[], null]); // dropped, and gone from storage
+    b.off();
+    const c = composer("chat", { who: "session:A" }); offs.push(c.off); // the same one after it: nothing left to come back
+    await tick();
+    expect(c.got).toEqual([]);
+    c.off();
+    const u = composer("chat", { text: "nobody known", who: null }); offs.push(u.off);
+    await tick();
+    R.keepForNextPage();
+    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: {} });   // no person: nothing is kept
+  });
+  it("sent before any reload: nothing was stored, so nothing can come back", async () => {
     const a = composer("chat", { text: "" }); offs.push(a.off);       // the message went: the composer holds nothing
+    await tick();
     R.keepForNextPage();
     expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: {} });
     R.takeCarried();
     const b = composer("chat"); offs.push(b.off);
+    await tick();
     expect(b.got).toEqual([]);
   });
   it("a broken stored copy is dropped, never thrown", () => {
@@ -79,14 +102,26 @@ describe("M-4381 PR2: idle, and the two kinds of reload", () => {
     box.blur(); box.remove();
     expect(R.pageIdle()).toBe(true);
   });
+  it("#5160 leader: files a Hub room or a Hub 1:1 question holds count too: never a quiet reload, and Reload asks", async () => {
+    const holder = {};
+    R.holdFiles(holder, 2);
+    expect(R.pageIdle()).toBe(false);
+    expect(R.quietReload("version", { reload: vi.fn() })).toBe(false);
+    const asked: any[] = [];
+    expect(await R.reloadPage({ reload: vi.fn(), ask: async (q: any) => { asked.push(q.message); return false; } })).toBe(false);
+    expect(asked).toEqual(["Reloading removes the files you attached. Reload now?"]);
+    R.holdFiles(holder, 0);                                            // sent, removed, or the room left
+    expect(R.pageIdle()).toBe(true);
+  });
   it("Reload with files attached asks first, in the approved words: Later keeps the page as it is; Reload keeps the text and reloads", async () => {
     const c = composer("chat", { text: "note", files: true }); offs.push(c.off);
+    await tick();
     const reload = vi.fn(), asked: any[] = [];
     expect(await R.reloadPage({ reload, ask: async (q: any) => { asked.push(q); return false; } })).toBe(false);
     expect(asked).toEqual([{ message: "Reloading removes the files you attached. Reload now?", confirmLabel: "Reload", cancelLabel: "Later" }]);
     expect([reload.mock.calls.length, sessionStorage.getItem(KEY)]).toEqual([0, null]);
     expect(await R.reloadPage({ reload, ask: async () => true })).toBe(true);
-    expect([reload.mock.calls.length, JSON.parse(sessionStorage.getItem(KEY)!).drafts]).toEqual([1, { chat: { text: "note" } }]);
+    expect([reload.mock.calls.length, JSON.parse(sessionStorage.getItem(KEY)!).drafts]).toEqual([1, { chat: { who: "session:A", v: { text: "note" } } }]);
     c.held.files = false;
     const quiet = vi.fn(async () => true);
     await R.reloadPage({ reload, ask: quiet });
@@ -127,7 +162,6 @@ describe("M-4381 PR2: idle, and the two kinds of reload", () => {
       const shown: string[] = []; R.showCarriedNotice((s: string) => shown.push(s));
       R.quietReload("gap", { reload: vi.fn() }); R.takeCarried(); R.showCarriedNotice((s: string) => shown.push(s));
       expect(shown).toEqual(["已更新到最新版本。", "已重新載入，補上你錯過的內容。"]);
-      expect(i18n.t("pageReload.keptOnSignIn")).toBe("重新登入後，未送出的訊息會保留。");
     } finally { i18n.setLang("en"); }
   });
 });
@@ -146,20 +180,5 @@ describe("M-4381 PR2: the chat store's unsent work", () => {
     next.setDraft("x", "typed since");
     next.restoreDrafts({ w: "draft in w", x: "failed send" });
     expect([next.state.drafts.w, next.state.drafts.x]).toEqual(["draft in w", "typed since"]);
-  });
-});
-
-describe("M-4381 PR2: the session-ended banner says what is kept, and keeps it on Sign in again", () => {
-  it("its line in the page's words, and the unsent text kept as the link is followed", () => {
-    const w = globalThis.window as any;
-    if (typeof w.fetch !== "function") w.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
-    vm.runInThisContext(readFileSync(new URL("../src/ui/shared/agend-auth.js", import.meta.url), "utf8"));
-    const before = vi.fn();
-    w.AgendAuth.prepareSignIn({ kept: () => "Your unsent messages are kept when you sign in again.", before });
-    w.AgendAuth.unauthorized();
-    const bar = document.querySelector('[data-trust="session-ended"]') as any;
-    expect(bar.textContent).toContain("Sign in again Your unsent messages are kept when you sign in again.");
-    bar.querySelector("a").onclick();                                    // Sign in again is followed
-    expect(before).toHaveBeenCalledTimes(1);
   });
 });

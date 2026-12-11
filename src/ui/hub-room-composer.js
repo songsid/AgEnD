@@ -230,10 +230,13 @@ export function keepHubDraft(key, draft) {
   if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
   draftVersions.set(key, hubDraftVersion(key) + 1);
 }
-// M-4381 PR2: a reload (or signing in again) keeps the rooms' unsent text, and a quiet one waits while there is any.
-// Each draft is kept under its own key, which names the account it was typed under: another account never sees it.
+// M-4381 PR2: a reload keeps the rooms' unsent text, and a quiet one waits while there is any. #5160 leader: only for the
+// same person. Each draft's key names who typed it: the Hub login and that sign-in's session (signedInAs: login + CSRF),
+// so a kept draft is only ever read back by the same person in the same Hub session; any other sign-in drops it with
+// the rest (forgetHubDrafts at every session boundary).
 registerDraftSource({
   id: "hub",
+  who: () => "hub-keys-bind-the-session",
   save: () => { const out = {}; for (const [k, d] of hubDrafts) if (d && (d.text || "").trim()) out[k] = d; return Object.keys(out).length ? out : null; },
   restore: (kept) => { if (kept && typeof kept === "object") for (const [k, d] of Object.entries(kept)) if (d && typeof d.text === "string" && !hubDraft(k)) keepHubDraft(k, d); },
   unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()), files: false }),

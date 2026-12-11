@@ -50,6 +50,7 @@ import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
+import { holdFiles } from "/assets/page-reload.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
@@ -1305,7 +1306,9 @@ function HubRoomView({ room: given }) {
   // #3226 D: files chosen for the next question (uploaded at once; Send names the uploaded ids).
   const [files, setFilesState] = useState([]);
   const filesRef = useRef([]);
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); };
+  // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
+  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next.length); };
+  useEffect(() => () => holdFiles(filesRef, 0), []);
   // Uploads still queued when the room is left are not started.
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
