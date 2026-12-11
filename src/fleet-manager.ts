@@ -22775,10 +22775,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (this.fleetConfig?.teams) {
         for (const [teamName, team] of Object.entries(this.fleetConfig.teams)) {
           const idx = team.members.indexOf(name);
-          if (idx !== -1) {
-            team.members.splice(idx, 1);
-            this.logger.info({ team: teamName, instance: name }, "Removed deleted instance from team");
-          }
+          if (idx === -1) continue;
+          team.members.splice(idx, 1);
+          this.logger.info({ team: teamName, instance: name }, "Removed deleted instance from team");
           if (team.members.length === 0) {
             delete this.fleetConfig.teams[teamName];
             this.logger.info({ team: teamName }, "Deleted empty team");

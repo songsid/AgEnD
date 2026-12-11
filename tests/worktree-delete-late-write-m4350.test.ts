@@ -276,6 +276,7 @@ describe("without consent: what was checked is what is deleted", () => {
   it("deletes a topic-less agent's schedules by name without touching other topic-less schedules", async () => {
     const s = await setup();
     delete s.fm.fleetConfig!.instances[s.name]!.topic_id;
+    s.fm.fleetConfig!.teams!.unrelated = { members: [] };
     const scheduler = new Scheduler(join(temp("agend-m4373-schedules-"), "scheduler.db"), () => {},
       { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
     (s.fm as unknown as { scheduler: Scheduler }).scheduler = scheduler;
@@ -286,6 +287,7 @@ describe("without consent: what was checked is what is deleted", () => {
       expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBeUndefined();
       expect(scheduler.db.get(deleted.id)).toBeNull();
       expect(scheduler.db.get(kept.id)).not.toBeNull();
+      expect(s.fm.fleetConfig!.teams!.unrelated).toEqual({ members: [] });
     } finally { scheduler.db.close(); }
   });
 
