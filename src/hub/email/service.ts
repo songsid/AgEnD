@@ -197,8 +197,14 @@ export class HubEmail {
       .all(person, through) as MailEvent[]);
   }
   private remove(db: Database.Database, events: readonly MailEvent[]) {
+    // A room mention can win over the answer notice for this person. Finish both candidates together.
     const drop = db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=? AND room_id=? AND message_id=?");
-    for (const e of events) drop.run(e.person, e.kind, e.room_id, e.message_id);
+    for (const e of events) {
+      drop.run(e.person, e.kind, e.room_id, e.message_id);
+      if (e.grant_id === null && e.kind !== "direct") {
+        drop.run(e.person, e.kind === "mention" ? "answer" : "mention", e.room_id, e.message_id);
+      }
+    }
   }
   private content(person: string, p: PrefRow, events: readonly MailEvent[], to: string): HubEmailMessage {
     const copy = words[p.lang], hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
