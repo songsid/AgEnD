@@ -155,7 +155,8 @@ export class SettingsHttpConfirmation {
       const status = err instanceof SettingsConfirmationError ? err.status : 409, error = err instanceof SettingsConfirmationError ? err.code : "settings_confirmation_unavailable";
       // M-4266: a company join refused before it is even proposed (private_session_required…) is said in the Fleet log.
       if (url.pathname.startsWith("/api/hub/member/company-join/")) { try { this.options.companyJoinRefused?.(url.pathname.slice("/api/hub/member/company-join/".length), status, error); } catch { /* logging only */ } }
-      json(res, status, { error });
+      const message = err instanceof SettingsConfirmationError ? err.detail : undefined;
+      json(res, status, { error, ...(message ? { message } : {}) });
     });
     return true;
   }

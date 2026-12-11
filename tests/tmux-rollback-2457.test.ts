@@ -61,7 +61,7 @@ describe("agend rollback", () => {
 
   it.each<[string, Parameters<typeof world>[0], RegExp]>([
     ["no record and no provable pid", { record: false }, /can't be verified: no record of the server AgEnD started/],
-    ["a surviving recorded process with a missing socket", { alive: false }, /socket is unreachable/],
+    ["a surviving recorded process with a missing socket", { alive: false }, /the tmux server it recorded last time \(process \d+\) can't be reached/],
     ["a server that does not exit", { serverExits: false }, /did not exit after kill-server/],
     ["agent processes still running after the server went", { panesExit: false }, /agent processes 5001, 5002 from AgEnD's tmux are still running/],
   ])("a failed or unknown close stops before npm: %s", async (_why, o, msg) => {

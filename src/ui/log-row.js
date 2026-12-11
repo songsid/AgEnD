@@ -2,7 +2,7 @@ import { modelSwitchText, modelName, observationLabel } from "/assets/model-obse
 // AGEND-181: one step of an instance's work as a row — shared by the Log tab (panel-log.js) and the chat's activity
 // timeline (chat-activity.js), so a step looks and behaves the same in both: its icon, words, status, and its arguments
 // and output on demand. Masking and cutting are the server's (log-steps.ts); this only shows what it is given.
-import { html, useState } from "/assets/app-html.js";
+import { createContext, html, useContext, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import "/assets/chat-strings.js";
@@ -234,9 +234,21 @@ export function stepLine(x, paths) {
  * AGEND-197): no time column and no "done" word — a step line is its icon, its words, and only what is unusual about it
  * (running, failed, interrupted, a non-zero exit); `latest` marks the newest step of a block still running.
  */
+/**
+ * M-4381 (#5135 review): where a row's opened/closed choices live when its owner may unmount it — the chat's activity
+ * block draws its rows only while it is open, and a reader who opened a step, closed the block and opened it again finds
+ * the step as they left it. Without a provider (the Log panel), a row keeps them itself, as before.
+ */
+export const KeptChoices = createContext(null);
+export function useKept(key, init = false) {
+  const kept = useContext(KeptChoices);
+  const [v, setV] = useState(() => (kept && kept.has(key) ? kept.get(key) : init));
+  return [v, (next) => { if (kept) kept.set(key, next); setV(next); }];
+}
+
 export function LogRow({ x, prev, paths, chat, compact, latest }) {
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState(false);
+  const [open, setOpen] = useKept(`row:${x.kind}:${x.id}:open`);
+  const [full, setFull] = useKept(`row:${x.kind}:${x.id}:full`);
   const short = (v) => shortenPaths(v, paths);
   const time = x.ts ? chatTime(x.ts, { yesterday: (hm) => t("chat.yesterdayAt", hm) }) : "";
   const title = x.ts ? chatTimeFull(x.ts) : "";

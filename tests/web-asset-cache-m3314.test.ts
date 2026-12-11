@@ -33,8 +33,9 @@ type Got = { status: number; headers: Record<string, string | string[] | undefin
 function get(port: number, path: string, headers: Record<string, string> = {}): Promise<Got> {
   return new Promise((resolve, reject) => {
     const r = request({ host: "127.0.0.1", port, method: "GET", path, headers }, res => {
-      let text = ""; res.on("data", (c: Buffer) => { text += c.toString(); });
-      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: text }));
+      // Decoded once at the end: a character split across two chunks (an em dash) is not two broken halves (M-4381).
+      const parts: Buffer[] = []; res.on("data", (c: Buffer) => { parts.push(c); });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts).toString("utf8") }));
     });
     r.on("error", reject); r.end();
   });

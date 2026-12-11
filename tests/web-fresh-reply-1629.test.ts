@@ -137,6 +137,7 @@ describe("#1629 actual stream → chat-store live receipt wiring", () => {
   });
   it("a fresh accepted SSE pair pulses once; replayed/duplicate pairs and evicted identities do not", async () => {
     vi.useFakeTimers(); const h = await browser();
+    h.store.setReadingUp(INSTANCE, true);   // M-4381: a reader scrolled up holds the live 500 (at the newest end, a reload's 200)
     for (let id = 1; id <= 501; id++) { h.sources[0].frame("message", message(id), `${BOOT}-${id}`); h.sources[0].frame("agent_reply_live", receipt(id)); }
     expect(h.store.state.msgs[INSTANCE]).toHaveLength(500); expect(h.fn).toHaveBeenCalledTimes(501);
     h.sources[0].frame("message", message(1), `${BOOT}-1`); h.sources[0].frame("agent_reply_live", receipt(1)); expect(h.fn).toHaveBeenCalledTimes(501);

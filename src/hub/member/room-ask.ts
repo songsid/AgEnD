@@ -66,6 +66,8 @@ export interface RoomAskLink {
 export interface RoomAskOptions {
   ownerGate?: OwnerQuestionGate;
   sharingPolicyMissing?(exposureId: string): boolean;
+  /** M-4370: the share has a sharing policy, so its question's turn answers only with report_result (a react is refused). */
+  sharingAnswerOnly?(exposureId: string): boolean;
   policyWait?(messageId: string, exposureId: string, consentId: string, admittedAt?: number): void;
   endPolicyWait?(messageId: string): void;
   hubId?:string;
@@ -407,7 +409,7 @@ export class HubRoomAskAdapter {
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
-        text: formatRoomAskPrompt({ ...saved.ask, context: admission.context }, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function", reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
+        text: formatRoomAskPrompt({ ...saved.ask, context: admission.context }, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function" && !this.answerOnly(saved.ask.exposureId), reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
         inputCurrent:()=>{if(this.closed)return false;const latest=this.row(id);return !!latest&&["input","delivered"].includes(latest.state)&&this.read(latest).cid===saved.cid&&this.usable(source)&&this.current(saved)&&this.provenanceReady(saved);},
         beforeInput: async () => {
           if (!current() || this.row(id)?.state !== "dispatching" || this.options.updateHeld?.()) return false;
@@ -528,9 +530,12 @@ export class HubRoomAskAdapter {
     const zh=this.options.locale==="zh-TW",age=Math.max(0,Math.floor((Date.now()-(saved.inputAt??Date.now()))/60000)),q=JSON.stringify;
     const body=zh?`你還沒有回答 Hub 房間 ${q(saved.ask.roomName)} 的提問（${q(saved.ask.asker.name)}，${age} 分鐘前）。請用 report_result 回答，target_instance="agend-hub"，correlation_id="${saved.cid}"。如果剛才那則就是你的回答，請現在用這個方式再送一次相同的內容。`:
       `You still owe an answer in Hub room ${q(saved.ask.roomName)} (asked by ${q(saved.ask.asker.name)}, ${age}m ago). Send it with report_result, target_instance="agend-hub", correlation_id="${saved.cid}". If this reply was your answer, send the same text that way now.`;
-    const ack = this.link?.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY) ? (zh ? ` 如果只是確認或道謝，也可以用 react，message_id="${saved.cid}"；Hub 接受後就完成回應，不再提醒。需要工作結論仍請用 report_result。` : ` For an acknowledgement or thanks only, react with message_id="${saved.cid}" instead; once accepted by the Hub it completes this ask and stops reminders. Work needing a conclusion still needs report_result.`) : "";
+    const ack = this.answerOnly(saved.ask.exposureId) ? (zh ? ` 依照這個 Agent 的分享原則，確認或道謝也要用 report_result 送出，react 會被拒絕。` : ` Under this agent's sharing policy, send an acknowledgement or thanks with report_result too. A react is refused.`)
+      : this.link?.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY) ? (zh ? ` 如果只是確認或道謝，也可以用 react，message_id="${saved.cid}"；Hub 接受後就完成回應，不再提醒。需要工作結論仍請用 report_result。` : ` For an acknowledgement or thanks only, react with message_id="${saved.cid}" instead; once accepted by the Hub it completes this ask and stops reminders. Work needing a conclusion still needs report_result.`) : "";
     return (sent?(zh?"已傳到你自己的頻道，沒有傳到 Hub。":"Sent to your own chat, not to the Hub. "):(zh?"Hub 房間回答提醒：":"Hub room answer reminder: "))+body+ack;
   }
+  /** M-4370: a share with a sharing policy answers only with report_result, so no react advice there (unknown counts as one). */
+  private answerOnly(exposureId:string):boolean{try{return this.options.sharingAnswerOnly?.(exposureId)??false;}catch{return true;}}
   replyWarning(agent:string):string|undefined{const first=this.obligations(agent)[0];return first?this.owedText(first.saved,true):undefined;}
   async turnEnded(agent:string,generation:string,turn:string):Promise<void>{
     if(!turn||turn.length>256||this.options.generation?.(agent)!==generation)return;
