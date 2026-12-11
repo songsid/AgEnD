@@ -55,12 +55,14 @@ describe("MuseDoorTokens.markUsed (M-4378)", () => {
 });
 
 // #5111 review (Prism): read() refuses a file over 64 KiB, and then no token reads. Revoked rows stay in the file, so one
-// near the cap must not be pushed over it by a last-use time or a new token. A revoke still writes.
+// near the cap must not be pushed over it: a last-use time or a new token is written only with room left to revoke every
+// live token, and a revoke on a file already too full reclaims room (last-use times, then the oldest revoked rows).
 describe("the token file never crosses its read limit (M-4378)", () => {
   const MAX = 64 * 1024;
-  function nearCap(spare: number) {
+  /** `live` real tokens, then revoked filler rows to exactly MAX - spare bytes. */
+  function nearCap(spare: number, live = 1) {
     const tokens = new MuseDoorTokens(dir);
-    const { record, secret } = tokens.create("live", "person:test:1", "Owner");
+    const made = Array.from({ length: live }, (_, i) => tokens.create(`live ${i}`, "person:test:1", "Owner"));
     const file = JSON.parse(readFileSync(museDoorTokensPath(dir), "utf8"));
     const filler = (i: number) => ({ id: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, verifier: `sha256:${"a".repeat(64)}`,
       label: "x".repeat(64), personId: "person:test:1", personLabel: "Owner", createdAt: "2026-12-01T00:00:00.000Z", revokedAt: "2026-12-01T00:00:00.000Z" });
@@ -71,35 +73,61 @@ describe("the token file never crosses its read limit (M-4378)", () => {
     for (const r of fillers) { const gap = target - size(); if (gap <= 0) break; r.personLabel += "x".repeat(Math.min(gap, 128 - r.personLabel.length)); }
     expect(size()).toBe(target);
     writeFileSync(museDoorTokensPath(dir), JSON.stringify(file) + "\n");
-    return { record, secret, bytes: size() };
+    return { made, bytes: size() };
   }
-  it("a last-use time that would cross the limit is skipped; the file stays readable and the token still verifies", () => {
-    const { record, secret, bytes } = nearCap(10);
-    expect(bytes).toBeLessThanOrEqual(MAX);
-    expect(bytes).toBeGreaterThan(MAX - 60);                                  // a timestamp (~40 bytes) would not fit
+  const fileBytes = () => readFileSync(museDoorTokensPath(dir)).length;
+
+  it("a last-use time that would leave no room to revoke is skipped; the file is unchanged and the token verifies", () => {
+    const { made: [a], bytes } = nearCap(50);                                  // room for the time (~40), not for it and a revoke
+    expect(new MuseDoorTokens(dir).markUsed(a!.record.id)).toBe(false);
+    expect(fileBytes()).toBe(bytes);
+    expect(new MuseDoorTokens(dir).verify(a!.secret)?.id).toBe(a!.record.id);
+  });
+  it("with room for the time and every revoke, the time is written", () => {
+    const { made: [a] } = nearCap(200);
+    expect(new MuseDoorTokens(dir).markUsed(a!.record.id)).toBe(true);
+    expect(fileBytes()).toBeLessThanOrEqual(MAX);
+  });
+  it("two live tokens near the cap: mark and revoke the first; the second still verifies and the list shows the first revoked", () => {
+    const { made: [a, b] } = nearCap(50, 2);
     const tokens = new MuseDoorTokens(dir);
-    expect(tokens.markUsed(record.id)).toBe(false);
-    expect(readFileSync(museDoorTokensPath(dir)).length).toBe(bytes);
-    expect(new MuseDoorTokens(dir).verify(secret)?.id).toBe(record.id);
-    expect(new MuseDoorTokens(dir).list().find(t => t.id === record.id)!.lastUsedAt).toBeUndefined();
+    tokens.markUsed(a!.record.id);
+    expect(tokens.revoke(a!.record.id)).toBe(true);
+    expect(fileBytes()).toBeLessThanOrEqual(MAX);
+    const after = new MuseDoorTokens(dir);
+    expect(after.verify(b!.secret)?.id).toBe(b!.record.id);
+    expect(after.verify(a!.secret)).toBeNull();
+    expect(after.list().find(t => t.id === a!.record.id)!.revokedAt).toEqual(expect.any(String));
+    expect(after.revoke(b!.record.id)).toBe(true);                            // and a further revoke still works
+    expect(new MuseDoorTokens(dir).verify(b!.secret)).toBeNull();
   });
-  it("with room for it, the time is written as usual", () => {
-    const { record } = nearCap(200);
-    expect(new MuseDoorTokens(dir).markUsed(record.id)).toBe(true);
-    expect(readFileSync(museDoorTokensPath(dir)).length).toBeLessThanOrEqual(MAX);
+  it("a file already too full to revoke in place (written before the headroom): the revoke reclaims room and stays readable", () => {
+    const { made: [a, b] } = nearCap(50, 2);
+    const file = JSON.parse(readFileSync(museDoorTokensPath(dir), "utf8"));
+    file.tokens.find((t: { id: string }) => t.id === b!.record.id).lastUsedAt = "2026-12-10T00:00:00.000Z";   // ~40 bytes
+    writeFileSync(museDoorTokensPath(dir), JSON.stringify(file) + "\n");
+    expect(fileBytes()).toBeGreaterThan(MAX - 22);                            // a revoke in place would cross the limit
+    expect(new MuseDoorTokens(dir).revoke(a!.record.id)).toBe(true);
+    expect(fileBytes()).toBeLessThanOrEqual(MAX);
+    const after = new MuseDoorTokens(dir);
+    expect(after.verify(b!.secret)?.id).toBe(b!.record.id);
+    expect(after.verify(a!.secret)).toBeNull();
+    expect(after.list().find(t => t.id === a!.record.id)!.revokedAt).toEqual(expect.any(String));
   });
-  it("a new token that would cross the limit is refused; the file stays readable", () => {
-    const { record, secret, bytes } = nearCap(10);
+  it("…and with no last-use times to drop, the oldest revoked rows make the room", () => {
+    const { made: [a, b] } = nearCap(10, 2);                                  // a revoke in place (22 bytes) would cross
+    const before = new MuseDoorTokens(dir).list().length;
+    expect(new MuseDoorTokens(dir).revoke(a!.record.id)).toBe(true);
+    expect(fileBytes()).toBeLessThanOrEqual(MAX);
+    const after = new MuseDoorTokens(dir);
+    expect(after.list().length).toBeLessThan(before);                         // an old revoked filler row went
+    expect(after.verify(b!.secret)?.id).toBe(b!.record.id);
+    expect(after.list().find(t => t.id === a!.record.id)!.revokedAt).toEqual(expect.any(String));
+  });
+  it("a new token that would leave no room to revoke is refused; the file is unchanged", () => {
+    const { made: [a], bytes } = nearCap(200);
     expect(() => new MuseDoorTokens(dir).create("another", "person:test:1", "Owner")).toThrow(/too large/);
-    expect(readFileSync(museDoorTokensPath(dir)).length).toBe(bytes);
-    expect(new MuseDoorTokens(dir).verify(secret)?.id).toBe(record.id);
-  });
-  it("a revoke near the limit still takes effect", () => {
-    const { record, secret } = nearCap(10);
-    expect(new MuseDoorTokens(dir).revoke(record.id)).toBe(true);
-    // Whatever the size now, the token no longer verifies: a revoke is never refused for room.
-    let verified: unknown = "threw";
-    try { verified = new MuseDoorTokens(dir).verify(secret); } catch { verified = "threw"; }
-    expect(verified === null || verified === "threw").toBe(true);
+    expect(fileBytes()).toBe(bytes);
+    expect(new MuseDoorTokens(dir).verify(a!.secret)?.id).toBe(a!.record.id);
   });
 });

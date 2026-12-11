@@ -36,6 +36,8 @@ export function museDoorTokensPath(dataDir: string): string {
 }
 
 const MAX_FILE = 64 * 1024;
+/** What a revoke adds to a row: `"revokedAt":null` becomes a quoted ISO time (22 bytes), with margin. */
+const REVOKE_GROWTH = 32;
 const TOKEN_BYTES = 32;
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
@@ -92,11 +94,28 @@ export class MuseDoorTokens {
   }
 
   private serialize(file: TokenFile): string { return JSON.stringify(file) + "\n"; }
+  private bytes(file: TokenFile): number { return Buffer.byteLength(this.serialize(file), "utf8"); }
   /**
-   * M-4378 (#5111 review): read() refuses a file over MAX_FILE, and then no token reads (verify, list, revoke). An optional
-   * write (a last-use time) and a new token check this first. A revoke does not: it must take effect even there.
+   * M-4378 (#5111 review): read() refuses a file over MAX_FILE, and then no token reads (verify, list, revoke). A new token
+   * and an optional last-use time are written only if the file still fits with room left to revoke every live token
+   * (REVOKE_GROWTH each), so they never use up the room a revoke needs.
    */
-  private fits(file: TokenFile): boolean { return Buffer.byteLength(this.serialize(file), "utf8") <= MAX_FILE; }
+  private fits(file: TokenFile): boolean {
+    return this.bytes(file) + file.tokens.filter(t => t.revokedAt === null).length * REVOKE_GROWTH <= MAX_FILE;
+  }
+  /**
+   * A revoke always takes effect and leaves the file readable. On a file already too near the cap (written before the
+   * headroom existed), room is reclaimed first from optional last-use times, then from the oldest revoked rows (inert).
+   */
+  private reclaim(file: TokenFile): void {
+    if (this.bytes(file) <= MAX_FILE) return;
+    for (const t of file.tokens) delete t.lastUsedAt;
+    const revoked = file.tokens.filter(t => t.revokedAt !== null).sort((a, b) => String(a.revokedAt).localeCompare(String(b.revokedAt)));
+    for (const old of revoked) {
+      if (this.bytes(file) <= MAX_FILE) return;
+      file.tokens.splice(file.tokens.indexOf(old), 1);
+    }
+  }
 
   private write(file: TokenFile): void {
     try { atomicWriteFileSync(this.path, this.serialize(file), { mode: 0o600 }); }
@@ -129,6 +148,7 @@ export class MuseDoorTokens {
     const found = file.tokens.find(t => t.id === id && t.revokedAt === null);
     if (!found) return false;
     found.revokedAt = new Date().toISOString();
+    this.reclaim(file);
     this.write(file);
     return true;
   }
@@ -144,7 +164,7 @@ export class MuseDoorTokens {
     const last = found.lastUsedAt ? Date.parse(found.lastUsedAt) : NaN;
     if (Number.isFinite(last) && nowMs >= last && nowMs - last < MUSE_DOOR_LAST_USED_WRITE_MS) return false;
     found.lastUsedAt = new Date(nowMs).toISOString();
-    if (!this.fits(file)) return false;                             // optional: skipped near the size cap
+    if (!this.fits(file)) return false;                             // optional: skipped near the size cap (revoke headroom)
     this.write(file);
     return true;
   }

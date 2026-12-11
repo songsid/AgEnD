@@ -2,7 +2,7 @@
 // Muse door tokens — list, create (the secret shows once), revoke. Local
 // dashboard only: over a public link the tab shows the refused note instead
 // (the API answers 403 there). All words in the module's own table.
-import { html, useEffect, useState } from "/assets/app-html.js";
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
@@ -106,11 +106,17 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
   const [name, setName] = useState("");
   const [fresh, setFresh] = useState(null);
   const [busy, setBusy] = useState(false);
+  // #5111 review: a poll, a tab activation and the refresh after create or revoke can overlap. Only the latest read is
+  // shown, so an older reply (sampled before a revoke) never puts a revoked token back as live.
+  const reads = useRef(0);
   const load = async () => {
+    const mine = ++reads.current;
+    let next;
     try {
       const r = await api("/api/settings/muse-door");
-      setRows(r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false);
-    } catch { setRows(false); }
+      next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
+    } catch { next = false; }
+    if (mine === reads.current) setRows(next);
   };
   useEffect(() => {
     if (!active) return undefined;

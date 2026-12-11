@@ -11,10 +11,19 @@ import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 
 const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, i18n: any, museTokens: unknown[] = [], museReads = 0;
+/** When set, the next muse-door read samples the tokens now and answers only once this resolves. */
+let holdNextRead: Promise<void> | null = null;
 const copied: string[] = [];
 const realFetch = (globalThis as any).fetch;
 const fakeFetch = async (path: string, init: { method?: string } = {}) => {
   const method = init.method ?? "GET";
+  if (method === "GET" && path === "/api/settings/muse-door" && holdNextRead) {
+    museReads++;
+    const sampled = { tokens: museTokens }, hold = holdNextRead;
+    holdNextRead = null;
+    await hold;
+    return { ok: true, status: 200, json: async () => sampled };
+  }
   const body = (() => {
     if (method !== "GET") return { ok: true };
     if (path === "/api/settings/schema") return schema;
@@ -35,7 +44,7 @@ beforeAll(async () => {
   i18n = await import("/assets/app-i18n.js");
 });
 afterAll(() => { i18n.setLang("en"); p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; i18n.setLang("en"); });
+beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; holdNextRead = null; i18n.setLang("en"); });
 afterEach(async () => { await p.unmount(); });
 
 async function openMuse(hostname?: string, lang = "en", link: Record<string, unknown> = {}) {
@@ -145,6 +154,35 @@ describe("M-4378: the card follows a connection while it is open", () => {
       expect(lastUsed()[0]).toMatch(/^Last used /);
       fire(tabNamed(/Public/), "click"); await settle(6);
       expect(live(), "no timer while another tab is shown").toHaveLength(0);
+    } finally { (globalThis as any).setInterval = realSet; (globalThis as any).clearInterval = realClear; }
+  });
+});
+
+// #5111 review (Prism): a poll that sampled before a revoke must not land after the newer read and show the token live.
+describe("M-4378: only the latest read of the list is shown", () => {
+  const row = (over: Record<string, unknown>) => ({ id: "a", label: "my Muse", person: "Han", created_at: "2026-12-10T08:00:00.000Z", revoked_at: null, last_used_at: null, ...over });
+  it("an older reply held until a newer one has rendered is dropped", async () => {
+    const { MUSE_REFRESH_MS } = await import("/ui/js/settings-muse-door.js");
+    const timers: Array<{ fn: () => void; live: boolean }> = [];
+    const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+    (globalThis as any).setInterval = (fn: () => void, ms: number) => { if (ms === MUSE_REFRESH_MS) { const t = { fn, live: true }; timers.push(t); return t; } return realSet(fn, ms); };
+    (globalThis as any).clearInterval = (t: any) => { if (t && timers.includes(t)) t.live = false; else realClear(t); };
+    try {
+      museTokens = [row({})];
+      const w = await openMuse();
+      const revokeButtons = () => w.$("museDoor").querySelectorAll("button.btn-danger").length;
+      expect(revokeButtons()).toBe(1);
+      const poll = timers.filter(t => t.live)[0]!;
+      let release!: () => void;
+      holdNextRead = new Promise<void>(r => { release = r; });
+      poll.fn();                                                              // the older read: samples the token live, held
+      await settle(2);
+      museTokens = [row({ revoked_at: "2026-12-11T02:00:00.000Z" })];
+      poll.fn(); await settle(6);                                             // the newer read: revoked, rendered
+      expect(revokeButtons()).toBe(0);
+      expect(w.text()).toContain("Token revoked.");
+      release(); await settle(6);                                             // the older reply lands last
+      expect(revokeButtons(), "the revoked token is not shown live again").toBe(0);
     } finally { (globalThis as any).setInterval = realSet; (globalThis as any).clearInterval = realClear; }
   });
 });
