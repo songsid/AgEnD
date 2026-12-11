@@ -1819,6 +1819,8 @@ img.amb-p { object-fit: contain; }
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
   font-size: var(--fs-xs); line-height: 20px; cursor: pointer; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .sub-topic-hd:hover { background: var(--surface); color: var(--text); }
+/* M-4429: the chip's menu (a block .menu) sits in the header's one-line subtitle: inline, or it breaks the line in rows. */
+.panel-sub .sub-topic-chip { display: inline-block; vertical-align: middle; }
 .ws-pane-head .panel-sub .sub-topic-new, .ws-pane-head .panel-sub .sub-topic-chip { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sub-topic-hd { max-width: 9em; } }
 @media (max-width: 479px) { .sub-topic-new, .sub-topic-chip { display: none; } }   /* the parent's chip, as .hd-chip; a sub-topic's own Close stays */
