@@ -2,8 +2,8 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-let HubEmailAdmin: typeof import("/ui/js/hub-email.js").HubEmailAdmin;
-let setLang: typeof import("/assets/app-i18n.js").setLang;
+let HubEmailAdmin: (props: { client: unknown; scope: string }) => unknown;
+let setLang: (locale: "en" | "zh-TW", options: { store: boolean }) => void;
 let mounted: AppPage | undefined;
 beforeAll(async () => {
   const setup = page();
