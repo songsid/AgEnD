@@ -1,5 +1,5 @@
 /**
- * M-4378 (the user, 12-11): Settings › Access & security › Muse access showed only http://localhost:19280/mcp/fleet,
+ * M-4378 (the user, 12-11): Settings › Access & security › Personal assistant showed only http://localhost:19280/mcp/fleet,
  * which a Muse in the cloud cannot reach. With a saved fixed hostname (web.public_link.hostname) the card shows
  * https://<hostname>/mcp/fleet first, with Copy, and says the cloud app needs it; without one it says a cloud Muse needs
  * a fixed named link and where it is set. As rendered (the real Settings panel in the mini DOM, a fake fetch).
@@ -54,14 +54,25 @@ async function openMuse(hostname?: string, lang = "en", link: Record<string, unk
   await p.unmount();
   await p.mount(h(SettingsPanel, { route: { panel: "settings", section: "access" }, navKey: "settings:access" }));
   await settle(12);
-  const tab = [...(p.root.querySelectorAll("[role=tab]") as any)].find((b: any) => /Muse/.test(b.textContent));
-  if (tab) { fire(tab, "click"); await settle(6); }
+  const label = lang === "zh-TW" ? "個人助理" : "Personal assistant";
+  const tab = [...p.root.querySelectorAll("[role=tab]")].find(b => b.textContent === label);
+  expect(tab).toBeDefined();
+  fire(tab!, "click");
+  await settle(6);
   const $ = (id: string) => p.root.querySelector(`#${id}`) as any;
   const text = () => ($("museDoor")?.textContent ?? "").replace(/\s+/g, " ");
   return { $, text };
 }
 
-describe("M-4378: the Muse access card's address", () => {
+describe("M-4378: the Personal assistant card's address", () => {
+  it.each([
+    ["en", "Personal assistant", "Connect your personal assistant (for example Muse, Grok Bot, Dot, Claude Duet) to this Fleet's agents."],
+    ["zh-TW", "個人助理", "連接你的個人助理（例如 Muse、Grok Bot、Dot、Claude Duet），讓它呼叫這個 Fleet 的 Agent。"],
+  ])("names the tab and card in %s and introduces all four examples", async (lang, label, lead) => {
+    const w = await openMuse(undefined, lang);
+    expect(w.$("museDoor").querySelector("h3").textContent).toBe(label);
+    expect(w.text()).toContain(lead);
+  });
   it("with a fixed hostname: https://<hostname>/mcp/fleet first, with Copy, and the cloud note; localhost after it", async () => {
     const w = await openMuse("https://Agend.Example.net/");
     expect(w.$("museCloudAddress").textContent).toBe("https://agend.example.net/mcp/fleet");
@@ -133,7 +144,7 @@ describe("M-4378: the card follows a connection while it is open", () => {
     museTokens = [row({ last_used_at: "2026-12-11T01:00:00.000Z" })];
     fire(tabNamed(/Public/), "click"); await settle(6);
     const reads = museReads;
-    fire(tabNamed(/Muse/), "click"); await settle(6);
+    fire(tabNamed(/^Personal assistant$/), "click"); await settle(6);
     expect(museReads).toBe(reads + 1);
     expect(lastUsed()[0]).toMatch(/^Last used /);
   });
