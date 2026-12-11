@@ -103,7 +103,8 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
   });
 
   it("checks tool calls before dispatch for live, restored and unreadable answer turns", async () => {
-    const first = rig(), cid = `hub-${randomUUID()}`;
+    // A room question's correlation id, so the react below targets this turn's own question (Prism P3).
+    const first = rig(), cid = `hub-room-${randomUUID()}`;
     first.setQuiet(true);
     first.d.pushChannelMessage("Hub question", { ...first.hub(cid), hub_sharing_policy: "answer-only" });
     await vi.advanceTimersByTimeAsync(3_000);
@@ -122,7 +123,7 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
       }
       // M-4370: under a sharing policy the turn answers only with report_result: even a react on the Hub room question is
       // refused (the prompt and owed-answer warning say so), and a reply gets the Hub-turn sentence.
-      const react = call(daemon, "react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" });
+      const react = call(daemon, "react", { message_id: cid, emoji: "👍" });
       expect(react.dispatch).not.toHaveBeenCalled();
       expect(react.send).toHaveBeenCalledWith(expect.objectContaining({ error: REQUEST_CONTEXT_POLICY_COPY.en.settings }));
       const reply = call(daemon, "reply", { text: "to my owner" });
