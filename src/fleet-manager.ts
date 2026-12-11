@@ -19228,12 +19228,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
           let told = false;
           for (;;) {
+            // Idle as the Fleet's idle gate reads it (the state the daemon reports), and the daemon's own queue empty.
             const daemon = this.daemons.get(name);
-            if (daemon && (daemon.deliveryQuiet ? daemon.deliveryQuiet() : daemon.getInstanceState() === "idle")) { opts.onInput!(Date.now()); return true; }
+            if (daemon && this.instanceStateCache.get(name)?.state === "idle" && daemon.deliveryQueueEmpty?.() !== false) { opts.onInput!(Date.now()); return true; }
             if (!told && performance.now() - began > 10_000) {
               told = true;
-              const seen = (daemon as { requestContextLaunchObservation?: () => { queuedInputs?: number; paneWriteBusy?: boolean } } | undefined)?.requestContextLaunchObservation?.();
-              this.logger.info({ instance: name, state: daemon?.getInstanceState(), queued: seen?.queuedInputs, writing: seen?.paneWriteBusy },
+              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queueEmpty: daemon?.deliveryQueueEmpty?.() },
                 "The sub-topic's conclusion prompt is waiting for the child to be quiet");
             }
             if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {

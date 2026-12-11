@@ -145,7 +145,9 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     let opts: any;
     vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: unknown) => { opts = o; return await opts.beforeInput() ? true : false; }) as any);
     let quiet = false, stamped: number | null = null;
-    h.fm.daemons.set("dev-sub1", { deliveryQuiet: () => quiet, getInstanceState: () => "idle" });
+    // Idle in the Fleet's state cache, and the daemon's queue empty: both, or it waits.
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
+    h.fm.daemons.set("dev-sub1", { deliveryQueueEmpty: () => quiet, getInstanceState: () => "idle" });
     const host = (h.fm as any).subTopicHost();
     // Never quiet within its wait: not sent, no stamp.
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
@@ -156,6 +158,12 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     setTimeout(() => { quiet = true; }, 120);
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
     expect(stamped! - before).toBeGreaterThanOrEqual(100);
+    // The queue empty but the child working (the Fleet's state cache): it waits too.
+    stamped = null;
+    h.fm.instanceStateCache.set("dev-sub1", { state: "working", observedAt: Date.now() });
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
     // No longer closing (reopened, or archived another way): it stops holding and sends nothing.
     quiet = false; stamped = null;
     setTimeout(() => { h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" }; }, 50);
