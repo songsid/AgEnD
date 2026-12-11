@@ -93,8 +93,8 @@ export async function agentFileScope(opts: AgentFileContext): Promise<{ workspac
     let fleet: unknown, rosterRead = false;
     try {
       const text = await readFile(resolve(state, "fleet.yaml"), "utf8");
-      const { default: yaml } = await import("js-yaml");
-      rosterRead = true; fleet = yaml.load(text);
+      const { loadYamlKeepingIds } = await import("./yaml-id-safe.js");
+      rosterRead = true; fleet = loadYamlKeepingIds(text);
     }
     catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
     if (rosterRead && (!fleet || typeof fleet !== "object" || Array.isArray(fleet))) throw new Error("invalid fleet configuration");

@@ -5,8 +5,8 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import yaml from "js-yaml";
 import { isSetupComplete } from "../../setup-marker.js";
+import { loadYamlKeepingIds } from "../../yaml-id-safe.js";
 
 export interface FleetProbe {
   /** True when the pid in fleet.pid is a live process. */
@@ -19,7 +19,7 @@ export function existingFleetEvidence(home: string, probe: FleetProbe): string[]
   if (existsSync(fleetYaml)) {
     let cfg: Record<string, unknown> | undefined;
     try {
-      const loaded = yaml.load(readFileSync(fleetYaml, "utf8"));
+      const loaded = loadYamlKeepingIds(readFileSync(fleetYaml, "utf8"));
       cfg = loaded && typeof loaded === "object" ? (loaded as Record<string, unknown>) : undefined;
     } catch {
       evidence.push("fleet.yaml (unreadable)");
