@@ -208,3 +208,17 @@ export async function requestSettingsConfirmation(dataDir: string, request: { ac
     });
   });
 }
+
+/** Read back only the same inspected change if the decision reply did not arrive. Never send a second decision. */
+export async function confirmInspectedSettingsChange(dataDir: string, inspected: SettingsInspection,
+  env: NodeJS.ProcessEnv = process.env): Promise<SettingsPendingView> {
+  try {
+    return (await requestSettingsConfirmation(dataDir, { action: "confirm", ticket: inspected.ticket }, env)).pending_change;
+  } catch (error) {
+    // A web or chat approval can win between inspection and the CLI decision. Read its recorded outcome.
+    const latest = await requestSettingsConfirmation(dataDir, { action: "inspect", id: inspected.ticket.id }, env).catch(() => null);
+    if (!latest || !("ticket" in latest) || latest.pending_change.state === "pending"
+      || settingsFingerprint(latest.ticket) !== settingsFingerprint(inspected.ticket)) throw error;
+    return latest.pending_change;
+  }
+}
