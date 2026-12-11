@@ -50,6 +50,22 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     expect(s.posts).toEqual([{ confirm: "delete dev", discard_changes: true }]);
     expect(d.deleted).toHaveBeenCalledOnce();
   });
+  it("does not close or notify an unmounted standalone dialog when its immediate delete finishes", async () => {
+    let finish!: () => void;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/delete")) {
+        await new Promise<void>(resolve => { finish = resolve; });
+        return { ok: true, status: 200, json: async () => ({ deleted: "dev" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ worktree: false, changes: 0 }) };
+    }));
+    const d = await dialog();
+    await d.go();
+    await d.p.unmount();
+    finish(); await settle();
+    expect(d.closed).not.toHaveBeenCalled();
+    expect(d.deleted).not.toHaveBeenCalled();
+  });
   it.each([0, "none"] as const)("a clean worktree (%s), or none: no line, and the delete never asks to discard", async (c) => {
     const s = server([c]); const d = await dialog();
     expect(d.warning()).toBeNull();
