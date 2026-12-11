@@ -24830,7 +24830,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const now = Date.now();
     this.ensureDeliveryOutbox?.();
     // Every hour of the kept history: the report places each on a local date and keeps the range's own.
-    const messages = this.deliveryOutbox?.deliveredMessageHours(now - 401 * 86_400_000, now + 3_600_000) ?? [];
+    const messages = params.range.kind === "hours" ? [] : this.deliveryOutbox?.deliveredMessageHours(now - 401 * 86_400_000, now + 3_600_000) ?? [];
     const keep = (name: string) => params.only === undefined || name === params.only;
     return buildUsageReport({
       now, zone: this.usageZone(), range: params.range, group: params.group, scanning: data.scanning,

@@ -25,7 +25,7 @@ const LEAVE_MS = 150;
  * (M-4002): a selector of an ancestor the bubble opens under (or over) instead of the ⓘ itself — a usage row's, so the
  * row's own figures stay in view while it is open.
  */
-export function InfoTip({ text, label, cls = "", below = "" }) {
+export function InfoTip({ text, label, cls = "", below = "", details }) {
   const [at, setAt] = useState(null);
   const [pinned, setPinned] = useState(false);
   const btn = useRef(null), bubble = useRef(null), id = useRef(null), wrap = useRef(null), leaving = useRef(null);
@@ -72,6 +72,19 @@ export function InfoTip({ text, label, cls = "", below = "" }) {
     document.addEventListener("keydown", esc, true); document.addEventListener("click", away); window.addEventListener("scroll", scrolled, true);
     return () => { document.removeEventListener("keydown", esc, true); document.removeEventListener("click", away); window.removeEventListener("scroll", scrolled, true); };
   }, [!!at]);
+  useEffect(() => {
+    if (!details || !at || typeof ResizeObserver !== "function" || !bubble.current) return;
+    const observer = new ResizeObserver(() => {
+      const scroll = bubble.current;
+      const height = scroll?.scrollHeight;
+      if (!height || height === observerHeight) return;
+      observerHeight = height;
+      setAt(previous => previous ? { ...previous, measured: false } : null);
+    });
+    let observerHeight = bubble.current.scrollHeight;
+    observer.observe(bubble.current);
+    return () => observer.disconnect();
+  }, [!!details, !!at]);
   // M-4002: a bounded bubble fades at its foot while more of it is below (any language, any content); scrolled to its end,
   // the fade goes.
   const atEnd = (e) => { const b = e && e.currentTarget; if (b && b.classList) b.classList.toggle("at-end", b.scrollTop + b.clientHeight >= b.scrollHeight - 2); };
@@ -81,9 +94,11 @@ export function InfoTip({ text, label, cls = "", below = "" }) {
   // The hover is the whole tip's (the ⓘ, its bubble, the gap between): leaving starts a short wait that coming back cancels.
   const enter = () => { stay(); if (!at && canHover()) show(); };
   const leave = () => { if (pinned) return; stay(); leaving.current = setTimeout(() => { leaving.current = null; setAt(null); }, LEAVE_MS); };
-  return html`<span class=${`info-tip${cls ? ` ${cls}` : ""}`} ref=${wrap} onMouseEnter=${enter} onMouseLeave=${leave}><button type="button" class="info-tip-btn" ref=${btn} aria-label=${label}
-      aria-expanded=${at ? "true" : "false"} aria-describedby=${id.current}
-      onFocus=${show} onBlur=${hide} onClick=${press}><${Icon} name="info" size=${14} /></button><span
-      id=${id.current} ref=${bubble} role="tooltip" class=${`info-tip-body${at && at.above ? " above" : ""}${at && at.max ? " is-capped" : ""}`} hidden=${!at}
-      onScroll=${atEnd}>${text}</span></span>`;
+  const focusOut = (event) => { if (!wrap.current?.contains(event.relatedTarget)) hide(); };
+  return html`<span class=${`info-tip${cls ? ` ${cls}` : ""}`} ref=${wrap} onMouseEnter=${enter} onMouseLeave=${leave}
+      onFocusOut=${details ? focusOut : undefined}><button type="button" class="info-tip-btn" ref=${btn} aria-label=${label}
+      aria-expanded=${at ? "true" : "false"} aria-describedby=${details ? undefined : id.current} aria-controls=${details ? id.current : undefined}
+      onFocus=${show} onBlur=${details ? undefined : hide} onClick=${press}><${Icon} name="info" size=${14} /></button><span
+      id=${id.current} ref=${bubble} role=${details ? "region" : "tooltip"} aria-label=${details ? label : undefined} class=${`info-tip-body${at && at.above ? " above" : ""}${at && at.max ? " is-capped" : ""}`} hidden=${!at}
+      onScroll=${atEnd}>${text}${at && details ? details() : null}</span></span>`;
 }

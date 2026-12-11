@@ -5505,14 +5505,17 @@ export function handleWebRequest(
     if (first) { answer(first); return true; }
     const admitted = admissionOf(req, url, ctx);
     if (!admitted) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return true; }
-    void import("./usage-report.js").then(({ usageRange, usageGroup }) => ctx.usageReport!({
-      range: usageRange(url.searchParams.get("range"), url.searchParams.get("from") ?? undefined, url.searchParams.get("to") ?? undefined),
-      group: usageGroup(url.searchParams.get("group")),
-    })).then(
+    void import("./usage-report.js").then(({ usageRange, usageGroup, usageHourRange }) => {
+      const kind = url.searchParams.get("range");
+      const range = kind === "hours" ? usageHourRange(url.searchParams)
+        : usageRange(kind, url.searchParams.get("from") ?? undefined, url.searchParams.get("to") ?? undefined);
+      return range ? ctx.usageReport!({ range, group: usageGroup(url.searchParams.get("group")) }) : null;
+    }).then(
       (report) => {
         const now = refusal();
         if (now) return answer(now);
         if (admissionOf(req, url, ctx) !== admitted) return json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE });
+        if (report === null) return json(res, 400, { error: "Invalid hourly usage range" });
         json(res, 200, report);
       },
       (err) => { ctx.logger.error({ err }, "usage report failed"); json(res, 500, { error: "Usage report failed" }); },
