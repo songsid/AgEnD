@@ -29,7 +29,7 @@ import { MachineSlotLimitError } from "./windows-agents.js";
 import { daemonTopicMode } from "./web-only-fleet.js";
 import { webHumanOrigin, type HumanOrigin, type WebSessionIdentity } from "./human-delivery-receipts.js";
 import { classifyWebPeer, confirmAfterBody, noAuthority, type HumanAuthority, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
-import { guestChatRefusal, guestCommandText, guestDeliveries, GUEST_PREF_MAX_BYTES, GUEST_SEARCHES, guestFrameData, guestHistory, guestMessages, guestOwnPrefs, guestPollBody, guestPrefs, guestRequestOf, guestSeesMessage, guestStatus, type GuestRequest } from "./web-guest-access.js";
+import { guestChatRefusal, guestCommandText, guestRecentDeliveries, GUEST_PREF_MAX_BYTES, GUEST_SEARCHES, guestFrameData, guestHistory, guestMessages, guestOwnPrefs, guestPollBody, guestPrefs, guestRequestOf, guestSeesMessage, guestStatus, type GuestRequest } from "./web-guest-access.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { binaryProbe } from "./binary-probe.js";
 import type { CachedImage } from "./web-images.js";
@@ -2989,7 +2989,7 @@ export function handleWebRequest(
       const refused = () => {
         if (res.destroyed) return;
         res.setHeader("WWW-Authenticate", `Bearer realm="fleet-muse-door"`);
-        json(res, 401, { error: "invalid_token", message: "Create a new token in Settings › Access & security › Muse access." });
+        json(res, 401, { error: "invalid_token", message: "Create a new token in Settings › Access & security › Personal assistant." });
       };
       if (!checkMuseDoorCall(tokens, bearer, link, bindingOk)) { refused(); return; }
       let message: unknown;
@@ -3440,22 +3440,36 @@ export function handleWebRequest(
     const statusFrame = () => { const status = recentUiStatus(ctx); return `event: status\ndata: ${JSON.stringify(guest ? guestStatus(status, guest.scope()) : status)}\n\n`; };
     res.write(`${statusFrame()}${sseClock()}`);
     // An EventSource that reconnects says what it last saw: send what it missed, before anything new.
+    // M-4381: within a poll's catch-up budget (CATCH_UP_MAX), the newest; when older ones were left out, `gap` follows
+    // them — the page reads its chats' newest history again, as after a truncated poll (M-2260), never a silent hole.
     const lastSeen = parseLastEventId(req.headers["last-event-id"]);
+    // #5157 review: one `gap` for the connect, after the replay and the deliveries, whichever of them was cut (each gap
+    // makes every shown chat read its history again).
+    let cut = false;
     if (lastSeen !== null && ctx.webChatHistory) {
       const history = ctx.webChatHistory;
       if (guest) {
         // Its own projection, with no cursor: an admin's ids are not a guest's to hold (it reloads its history instead).
-        for (const m of guestMessages(history.replayFor(lastSeen), guest, guest.scope())) res.write(sseFrame("message", m));
+        const w = catchUpWindow(guestMessages(history.replayFor(lastSeen), guest, guest.scope()));
+        for (const m of w.messages) res.write(sseFrame("message", m));
+        cut ||= w.truncated;
       } else {
-        for (const m of history.replayFor(lastSeen)) res.write(sseFrame("message", m, history.cursorOf(m)));
+        const w = catchUpWindow(history.replayFor(lastSeen));
+        for (const m of w.messages) res.write(sseFrame("message", m, history.cursorOf(m)));
+        cut ||= w.truncated;
       }
     }
     // Ticks change messages already sent and carry no cursor: every (re)connect gets where each one is now, so a
     // report that fell into a gap is not lost until a reload (#1253 review). No id: it is not a message.
+    // M-4381: the most recently moved within the budget, an admin's or a guest's own. When older ones were cut, `gap`
+    // follows (#5157 review), as /ui/poll does for its ticks: the chats read their newest history again, which carries
+    // where each message is now — a cut tick is never a silent stale state.
     if (ctx.webChatHistory) {
-      const ticks = guest ? guestDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.deliveries();
-      res.write(`event: deliveries\ndata: ${JSON.stringify(ticks)}\n\n`);
+      const ticks = guest ? guestRecentDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries();
+      res.write(`event: deliveries\ndata: ${JSON.stringify(ticks.deliveries)}\n\n`);
+      cut ||= ticks.truncated;
     }
+    if (cut) res.write(sseFrame("gap", {}));
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.
     if (!guest && ctx.projectWebPrompts) { lastPromptsFrame = promptsSnapshot(); res.write(lastPromptsFrame); }
     // #1386: and "Needs you" as it is now; changes follow as `needs` events.

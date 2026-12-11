@@ -6713,6 +6713,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
       connectorsOverLink: req => this.connectorsOverLink(req),
+      verifiedNamedLinkAdmin: req => {
+        if (gatewayRequestContext(req)?.named !== true) return false;
+        const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
+        return auth.kind === "ok" && this.settingsRole(req).role.ok &&
+          this.webAuthority({ session: auth.session, gateway: true, peer: "named_link" }).authority.kind === "web-verified";
+      },
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -24699,6 +24705,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     send.sent.then(() => { this.logger.info({ instanceName, notice: noticePreview(text) }, "Notice delivered"); ack?.(true); },
       e => { this.logger.warn({ err: e, instanceName }, send.failure); ack?.(false); });
     return true;
+  }
+
+  /**
+   * M-4417 (Prism #5144): where notifyInstanceTopic would post for this instance right now, by the same branches as the
+   * send below: the web chat (a web-only fleet), its own fleet topic (a topic id AND a group), its ClassicBot room, the
+   * fleet-wide fallback, or nowhere. A notice that names something private chooses its words by this.
+   */
+  instanceNoticeRoute(instanceName: string): "web" | "topic" | "classic" | "fallback" | "none" {
+    if (this.webOnlyPromptPlace()) return "web";
+    if (this.classicHubPrivateBlocked(instanceName)) return "none";
+    if (!(this.getAdapterForInstance(instanceName) ?? this.adapter)) return "none";
+    const groupId = this.getChannelConfig(this.getInstanceAdapterId(instanceName))?.group_id;
+    if (this.fleetConfig?.instances[instanceName]?.topic_id != null && groupId) return "topic";
+    if (this.classicChannels?.getChannelIdByInstance(instanceName)) return "classic";
+    return this.fleetNoticeTarget(this.getInstanceAdapterId(instanceName)) ? "fallback" : "none";
   }
 
   /**

@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { join, basename, resolve, sep as pathSep } from "node:path";
 import { homedir } from "node:os";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 const MINIMAL_FILES = ["fleet.yaml", ".env", "scheduler.db", "classicBot.yaml"];
 const ARCHIVE_STATE_LOCKS = [STATE_LEASE_FILE, STATE_LEASE_FILE + "-journal"];
@@ -221,8 +222,7 @@ export async function importConfig(
   // Validate paths in fleet.yaml
   const fleetPath = join(dataDir, "fleet.yaml");
   if (existsSync(fleetPath)) {
-    const yaml = await import("js-yaml");
-    const config = yaml.load(readFileSync(fleetPath, "utf-8")) as any;
+    const config = loadYamlKeepingIds(readFileSync(fleetPath, "utf-8")) as any;
     const missing: string[] = [];
 
     // Check project_roots

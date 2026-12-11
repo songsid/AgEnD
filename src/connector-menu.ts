@@ -4,10 +4,10 @@
  * Fleet process or a server and never starts one. Its own module so the connector's module tree stays small.
  */
 import { readFileSync } from "node:fs";
-import yaml from "js-yaml";
 import { fleetConfigPath } from "./web-experimental.js";
 import { connectorSelectionFromRaw } from "./connector-registry.js";
 import { connectorToolName, readConnectorTools } from "./connector-tools.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 export interface ConnectorMenuTool { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface ConnectorMenu {
@@ -24,7 +24,7 @@ export interface ConnectorMenu {
  */
 export function readConnectorMenu(dataDir: string, instance: string, reserved: ReadonlySet<string>): ConnectorMenu | null {
   let raw: unknown;
-  try { raw = yaml.load(readFileSync(fleetConfigPath(dataDir), "utf8")); } catch { return null; }
+  try { raw = loadYamlKeepingIds(readFileSync(fleetConfigPath(dataDir), "utf8")); } catch { return null; }
   const { ids } = connectorSelectionFromRaw(raw, instance);
   const tools: ConnectorMenuTool[] = [], parts: string[] = [], seen = new Set<string>();
   for (const id of ids) {

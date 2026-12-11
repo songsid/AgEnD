@@ -28,6 +28,7 @@ import { HUB_MCP_DOOR_MIGRATION, HUB_MCP_FILE_LINKS_MIGRATION, HUB_MCP_UPLOAD_LI
  */
 import type Database from "better-sqlite3";
 import { HUB_DIRECT_POSTS_MIGRATION } from "../direct-posts.js";
+import { HUB_DIRECT_PINS_MIGRATION } from "../direct-pins.js";
 import { HUB_ADMIN_DASHBOARD_MIGRATION } from "../admin-dashboard.js";
 import { HUB_PERSON_PREFS_MIGRATION } from "../person-prefs.js";
 import { HUB_BUTTONS_MIGRATION } from "../buttons.js";
@@ -248,4 +249,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), everyone INTEGER NOT NULL CHECK(everyone IN (0,1)), subjects TEXT NOT NULL
     ); INSERT INTO hub_preview_share_settings VALUES(1,1,0,1,'[]');`);
   } }),
+  HUB_DIRECT_PINS_MIGRATION,   // M-4395: one new table (hub_direct_room_pins), nothing else changes
 ]);

@@ -1836,11 +1836,15 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDelet
     let res, error, handedOver = false;
     const outcome = (result) => [t("chat.instanceDeleted", name), deleteTopicNote(name, result)].filter(Boolean).join(" · ");
     try {
-      res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
+      // #5149: a Windows agent takes the same typed POST route (the public gateway routes no bare DELETE); 2.5's
+      // discard-changes choice is for a worktree, which a Windows agent never had.
+      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed, ...(inst?.runtime !== "windows" && discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
         displayOutcome: outcome,
         onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
       if (!res.ok) error = refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()
-        : refusedRunning(res.body) ? runningText() : res.body?.error || `HTTP ${res.status}`;
+        : refusedRunning(res.body) ? runningText()
+        : res.body?.error === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink")   // #5149
+        : res.body?.error || `HTTP ${res.status}`;
       // A refusal for changes made while the dialog was open gives us the new count. Keep Delete held until the re-read.
       if (refusedForChanges(res.body) && lease.current()) {
         setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });

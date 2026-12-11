@@ -192,10 +192,18 @@ describe("company-join actual Hub boundary", () => {
     expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(200);
     expect(r.deps.store.read().fleets).toHaveLength(1);
   });
-  it("first redemption expires at60s without issuance and never restarts the operation clock", async () => {
+  it.each([60_001, 299_999])("allows first redemption %i ms after approval", async delay => {
     const { r } = prepared; let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => clock);
     const a = await attempt(r), carol = await a.browser(); expect((await a.approve(carol)).status).toBe(200);
-    clock += 60_000;
+    clock += delay;
+    expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(200);
+    expect(r.deps.store.read().fleets).toHaveLength(1);
+  });
+  it("first redemption expires at exactly five minutes without issuance and never restarts the operation clock", async () => {
+    const { r } = prepared; let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const a = await attempt(r), carol = await a.browser(); expect((await a.approve(carol)).status).toBe(200);
+    clock += 300_000;
+    expect(r.deps.companyJoin!.retained()).toBe(0);
     expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(410);
     expect((await a.command("tombstone")).body).toMatchObject({ state: "ended", issued: false, reason: "expired" });
     expect(r.deps.store.read().fleets).toEqual([]);
@@ -203,7 +211,7 @@ describe("company-join actual Hub boundary", () => {
     expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(410);
     expect(r.deps.store.read().fleets).toEqual([]);
   });
-  it("same-result retrieval outlives the old60s redeem window but stops at exactly2min delivery", async () => {
+  it("same-result retrieval stops at exactly two minutes after issuance", async () => {
     const { r } = prepared; let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => clock);
     const a = await attempt(r), carol = await a.browser(); expect((await a.approve(carol)).status).toBe(200);
     const first = await a.command("redeem", { verifier: a.verifier }); expect(first.status).toBe(200);
@@ -219,12 +227,23 @@ describe("company-join actual Hub boundary", () => {
     const { r } = prepared; let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => clock);
     const a = await attempt(r), carol = await a.browser(); clock += 590_000;
     expect((await a.approve(carol)).status).toBe(200); clock += 9_000;
+    const approved = await a.command("status");
+    expect(approved.body.state).toBe("identity-approved");
+    expect(approved.body.redeemDeadline).toBe(approved.body.outerDeadline);
     const first = await a.command("redeem", { verifier: a.verifier }); expect(first.status).toBe(200);
     expect(first.body.deliveryDeadline).toBe(first.body.outerDeadline);
     clock += 1000;
     expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(410);
     expect((await a.command("tombstone")).body.issued).toBe(true);
     expect(r.deps.store.read().fleets).toHaveLength(1);
+  });
+  it("a late approval cannot be redeemed for the first time at the outer deadline", async () => {
+    const { r } = prepared; let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const a = await attempt(r), carol = await a.browser(); clock += 590_000;
+    expect((await a.approve(carol)).status).toBe(200);
+    clock += 10_000;
+    expect((await a.command("redeem", { verifier: a.verifier })).status).toBe(410);
+    expect(r.deps.store.read().fleets).toEqual([]);
   });
   it("post-commit cancellation erases delivery, keeps the exact retained result and cannot issue again", async () => {
     const { r } = prepared, a = await attempt(r), carol = await a.browser(); expect((await a.approve(carol)).status).toBe(200);

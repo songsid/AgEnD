@@ -156,7 +156,7 @@ export const SETTINGS_REGISTRY = Object.freeze([
   // dev-claude2's Guests section (#2348): its entries, brought to the same shape (the card itself is the target).
   ...GUESTS_SETTINGS.map((g) => Object.freeze({ id: g.id, section: g.section, target: g.target || (g.id === "guests.enabled" ? "#guestsEnabled" : g.id === "guests.chat" ? "#guestsChat" : "#guests"),
     labelKey: null, label: g.label, key: g.key || null, words: g.words })),
-  // M-4320: the Muse access card (the card itself is the target).
+  // M-4320: the Personal assistant card (the card itself is the target).
   ...MUSE_DOOR_SETTINGS.map((g) => Object.freeze({ id: g.id, section: g.section, target: g.target || "#museDoor",
     labelKey: null, label: g.label, key: g.key || null, words: g.words })),
 ]);
