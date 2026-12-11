@@ -11,6 +11,7 @@
 // carries neither field: the row then shows only what it did before (the "no agents" ⓘ the server marked).
 // Words are registered here (a new module: an older cached strings file never leaves a raw key).
 import { html, useEffect, useMemo, useState } from "./app-html.js";
+import { createLease } from "./app-ctx.js";
 import { register, t } from "./app-i18n.js";
 import { appStore, guestPage, useStore } from "./app-store.js";
 import { InfoTip } from "./info-tip.js";
@@ -75,29 +76,26 @@ function LocalAccountUsage({ p, lease }) {
   const windows = useMemo(() => accountWindows(p, Date.now()), [p]);
   const [answers, setAnswers] = useState(null);
   useEffect(() => {
-    let live = true;
-    const controller = new AbortController();
+    const reads = createLease();
     for (const window of windows) {
       if (!window.hours) continue;
       const query = accountUsageQuery(window.hours);
       void (async () => {
         let result = null;
         try {
-          const response = await lease.fetch(`/ui/usage-report?${query}`, { signal: controller.signal });
+          const response = await reads.fetch(`/ui/usage-report?${query}`);
           if (response.ok) {
             const report = await response.json();
             const range = report.range?.hours;
             if (range && accountUsageQuery(range) === query && Array.isArray(report.rows)) result = report;
           }
         } catch { /* A denied or unavailable report has no local totals. */ }
-        if (live && lease.current()) setAnswers(old => ({ ...old, [query]: result }));
+        if (reads.current() && lease.current()) setAnswers(old => ({ ...old, [query]: result }));
       })();
     }
     const reset = Math.min(...windows.map(w => w.hours ? w.reset : Infinity));
-    const timer = Number.isFinite(reset) ? setTimeout(() => {
-      if (live) setAnswers(old => ({ ...old }));
-    }, Math.max(1, reset - Date.now())) : null;
-    return () => { live = false; controller.abort(); if (timer) clearTimeout(timer); };
+    if (Number.isFinite(reset)) reads.timeout(() => setAnswers(old => ({ ...old })), Math.max(1, reset - Date.now()));
+    return () => reads.dispose();
   }, [lease, windows]);
   return html`<span class="u-local-usage">
     <strong class="u-agents-title">${windowWord("tokens")}</strong>
