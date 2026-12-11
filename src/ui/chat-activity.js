@@ -14,12 +14,12 @@
 // Nothing here runs unless this is an admin session (M-3278: on any listener, the public link too) (<body data-chat-activity="1">; the server
 // refuses anyone else), the agent's tool_progress is not off (the answer's `level`), and this browser has Show activity on
 // (the ⋯ menu). The server decides what a step holds (tool_progress) and who gets thinking (an admin, switch on).
-import { html, render, useEffect, useState } from "/assets/app-html.js";
+import { html, render, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { createStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
 import { unitText } from "/assets/clock-text.js";
-import { CAT_ICON, KIND_ICON, LogRow, collapse, mergeSteps, stepLine, tl } from "./log-row.js";
+import { CAT_ICON, KIND_ICON, KeptChoices, LogRow, collapse, mergeSteps, stepLine, tl, useKept } from "./log-row.js";
 import { composeRows, groupSteps } from "./chat-activity-groups.js";
 
 register("act", {
@@ -79,7 +79,7 @@ export function foldRuns(items, keep = () => false) {
 
 /** A folded run: one line "Read · 5 calls" that opens to its calls (each a line of its own). */
 function StepGroup({ g, paths }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`group:${g.items[0].id}`);
   const n = countOf(g.items);
   return html`<li class="log-item k-group compact"><button type="button" class="log-head log-fold log-toggle" aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen(!open)}>
     <span class="log-icon" aria-hidden="true"><${Icon} name=${CAT_ICON[g.cat] || CAT_ICON.other} size=${14} /></span>
@@ -141,6 +141,7 @@ function useNow(live) {
 export function ActivityBlock({ group, ctx, now: clock }) {
   const [user, setUser] = useState(null);          // the reader's own open/closed, once they chose
   const [more, setMore] = useState(0);             // extra rows shown above the newest SHOWN_MAX
+  const kept = useRef(new Map());                  // M-4381: the rows' own choices, kept while the block is shut
   const hide = !ctx.thinking;
   const live = !group.ended;
   const tick = useNow(live);
@@ -184,12 +185,12 @@ export function ActivityBlock({ group, ctx, now: clock }) {
       ${live && icon ? html`<span class="act-ic" aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>` : null}
       <span class=${`act-title${live ? " act-now" : ""}`}>${summary.title}</span>
       ${summary.meta ? html`<span class="act-meta">${summary.meta}</span>` : null}</summary>
-    ${open ? html`<div class="act-body">
+    ${open ? html`<${KeptChoices.Provider} value=${kept.current}><div class="act-body">
       ${group.partial ? html`<p class="note act-partial">${ta("partial")}</p>` : null}
       ${inferred ? html`<p class="note act-lvl">${ta("noteInferred", inferred)}</p>` : null}
       ${skipped ? html`<button type="button" class="btn btn-sm act-earlier" onClick=${() => setMore(more + EARLIER_STEP)}>${ta("earlier", Math.min(skipped, EARLIER_STEP))}</button>` : null}
       ${shown.length ? list(shown) : live ? html`<p class="note act-waiting">${ta(group.statusOnly ? "statusOnly" : "waiting")}</p>` : null}
-    </div>` : null}</details>`;
+    </div></${KeptChoices.Provider}>` : null}</details>`;
 }
 
 /** Nothing worth a block: no row of the kinds shown once thinking is hidden (a turn with no step shows no block). */

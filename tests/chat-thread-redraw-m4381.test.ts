@@ -98,6 +98,26 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     await settle();
     expect(blocks(list)[1].querySelector(".act-body")).toBeNull();
   });
+  it("#5135 review: a step the reader opened inside a block is still open after the block is shut and opened again", async () => {
+    const { list, th } = mount();
+    draw(th, ledger, steps());
+    await settle();
+    const summary = () => blocks(list)[1].querySelector("summary");
+    const rowToggles = () => [...blocks(list)[1].querySelectorAll("button.log-toggle")] as Mod[];
+    fire(summary(), "click");
+    await settle();
+    expect(rowToggles().length).toBeGreaterThan(1);
+    fire(rowToggles()[0], "click");                                       // the reader opens the first step
+    await settle();
+    const opened = () => rowToggles().map((b) => b.getAttribute("aria-expanded"));
+    const was = opened();
+    expect(was[0]).toBe("true");
+    fire(summary(), "click"); await settle();                            // shuts the block: its rows go
+    expect(rowToggles()).toHaveLength(0);
+    draw(th, ledger, steps()); await settle();                           // a redraw meanwhile
+    fire(summary(), "click"); await settle();                            // opens it again
+    expect(opened()).toEqual(was);
+  });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };
     const g = { key: "act:t:0", ended: true, items: [s1, s2], trailing: [], from: 1, to: 2 };
