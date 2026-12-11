@@ -1816,7 +1816,56 @@ const dangerPromptUnknown = (pane: string): boolean => {
   return state !== null && (state.cursor === "unknown" || !claudeShellCommandCardProven(pane));
 };
 
-/** This text is code-owned and intentionally never includes the command. */
+/**
+ * M-4433 (leader copy PASS 12-12): the notice to the main agent after AgEnD answered a dangerous-command prompt No (or Esc),
+ * built from that prompt's own screen — who ran it (the main agent, or its subagent from the card's title), the card's
+ * description line and Claude Code's warning (its `│` rows after the command box), each one line, control characters stripped, at most 200 characters. Never the
+ * command: it can carry tokens or secret paths. The description is read only between the title and the command box's
+ * dashed rule, the warning only after the box; a line that isn't there is left out.
+ */
+const DANGER_NOTICE_LINE_MAX = 200;
+const dangerNoticeLine = (s: string): string => s.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, DANGER_NOTICE_LINE_MAX).trim();
+export function claudeDangerousBlockedNotice(pane: string): string {
+  const rows = claudeRows(pane);
+  let question = -1, top = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i]!)) { question = i; break; }
+  for (let i = question - 1; i >= 0; i--) if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i]!)) { top = i; break; }
+  const card = question > 0 && top >= 0 ? rows.slice(top + 1, question) : [];
+  const titleAt = card.findIndex(row => row.trim() !== "");
+  const title = titleAt >= 0 ? card[titleAt]!.replace(/[ \t]{2,}ctrl\+x r to report unwanted prompt[ \t]*$/, "") : "";
+  const agent = / · from the ([A-Za-z0-9][A-Za-z0-9 _.-]{0,39}) agent[ \t]*$/.exec(title);
+  const who = agent ? `your ${agent[1]} subagent` : / · from /.test(title) ? "your subagent" : "you";
+  const dashed = (row: string) => /^[ \t]*╌{10,}[ \t]*$/.test(row);
+  const boxOpen = card.findIndex(dashed), boxClose = boxOpen >= 0 ? card.findIndex((row, i) => i > boxOpen && dashed(row)) : -1;
+  const description = titleAt >= 0 && boxOpen > titleAt
+    ? dangerNoticeLine(card.slice(titleAt + 1, boxOpen).filter(row => row.trim() !== "").join(" ")) : "";
+  // The warning is the `│` block after the box (never the countdown row, "⚠ Claude Code will automatically block …").
+  const warning = boxClose > 0 ? dangerNoticeLine(card.slice(boxClose + 1).filter(row => /^[ \t]*│/.test(row)).map(row => row.replace(/^[ \t]*│[ \t]?/, "")).join(" ")) : "";
+  return ["[system:dangerous-command-blocked]",
+    `AgEnD's safety guard refused a dangerous command from ${who}. The person did not decline it, and it did not run.`,
+    ...(description ? [`What it was doing: ${description}`] : []),
+    ...(warning ? [`Claude Code's warning: ${warning}`] : []),
+    "Do not retry it or rewrite it to get past the guard. Delete with literal paths in a separate command, move the files to the trash or recycle bin, or ask the person to run it themselves."].join("\n");
+}
+
+/**
+ * M-4433: the Esc fallback is for a dangerous-command prompt only. Claude's warning above the question says so in its own
+ * words ("Dangerous rm operation on …", "… so it can't rule out a dangerous removal."); an MCP or other tool's permission
+ * card shows the same question and footer, and is told by its own rows ("Tool use", "… (MCP)", "About the … Tool:") —
+ * those stay held, no key (#4745), even clipped (the "About" rows sit right above the question).
+ */
+const dangerWarningShown = (pane: string): boolean => {
+  const rows = claudeRows(pane);
+  let question = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i]!)) { question = i; break; }
+  if (question <= 0) return false;
+  const tool = rows.slice(Math.max(0, question - 40), question)
+    .some(row => /^[ \t]*Tool use[ \t]*$/.test(row) || /\(MCP\)[ \t]*$/.test(row) || /^[ \t]*About the .+ Tool:[ \t]*$/.test(row));
+  return !tool && rows.slice(Math.max(0, question - 12), question).some(row => /\bdangerous\b/i.test(row));
+};
+const dangerPromptUnreadable = (pane: string): boolean => dangerPromptUnknown(pane) && dangerWarningShown(pane);
+
+/** The static fallback (a notice that cannot be built): code-owned, never the command. */
 export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
   "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it or rewrite it to get past the guard: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.";
 
@@ -1839,6 +1888,37 @@ export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
  * "Background work is running", "Switch model?"), as a card to answer from the dashboard of a web-only fleet.
  */
 const claudeSelectionCard = (pane: string) => selectionCard(pane, "Claude Code");
+/**
+ * M-4414: a dangerous-command prompt held for a person whose choices cannot be read as a selection card (an unknown cursor,
+ * a card not proven a shell command's) still gets its safe way out on Needs you — Cancel, which presses Esc, the prompt's own
+ * "esc to cancel" (the command does not run) — instead of only "Open chat". The question is the prompt's own words (title
+ * hint, rules and box edges dropped). Never Yes: a person who wants it run opens the chat.
+ */
+export function claudeDangerousCancelCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX || !dangerPromptCandidate(pane)) return null;
+  const rows = claudeRows(pane);
+  let question = -1, top = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i]!)) { question = i; break; }
+  for (let i = question - 1; i >= 0; i--) if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i]!)) { top = i; break; }
+  if (question < 0 || top < 0) return null;
+  const body = rows.slice(top + 1, question + 1);
+  if (body.some(row => /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(row))) return null;
+  const paragraphs: string[] = [];
+  let open = false;
+  for (const raw of body) {
+    if (/^[ \t]*[─╌]{10,}[ \t]*$/.test(raw)) { open = false; continue; }
+    const text = raw.replace(/[ \t]{2,}ctrl\+x r to report unwanted prompt[ \t]*$/, "").replace(/^[ \t]*│[ \t]?/, "").trim();
+    if (!text) { open = false; continue; }
+    if (open) paragraphs[paragraphs.length - 1] += ` ${text}`; else paragraphs.push(text);
+    open = true;
+  }
+  const question_ = paragraphs.join("\n");
+  return {
+    kind: "question", identity: `claude-dangerous-cancel\n${question_}`, title: "Claude Code", question: question_, page: "options",
+    options: [{ n: 1, title: "Cancel", recommended: true, description: null, submitKey: "Escape" }],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
 
 function claudeConfirmDialogEntries(
   pattern: RegExp,
@@ -2299,7 +2379,7 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice },
         autoResolutionKey: "claude-dangerous-command-yes",
         // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
         // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
@@ -2316,11 +2396,31 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice },
         autoResolutionKey: "claude-dangerous-command-no",
         // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
         // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
         // ignored, it is a person's again. The hold-only entry below (unknown cursor, unproven card) is a person's at once.
+        answeredByAgend: true,
+      },
+      // M-4433 (user rule: a dangerous command is always answered No by AgEnD, and the main agent is told): a danger prompt
+      // (its own "Dangerous … operation" warning on screen) whose choices cannot be read (an unknown cursor, a card not
+      // proven a shell command's) is cancelled with its own Esc
+      // ("esc to cancel": the command does not run) — never Yes, never a cursor walk — once, on the poll that sees it (every
+      // 5 s), and the agent gets the same blocked notice. Still on screen after that (the key ignored), the hold below
+      // describes it, with Cancel on Needs you.
+      {
+        pattern: CLAUDE_DANGEROUS_COMMAND_PROMPT,
+        isActive: dangerPromptUnreadable,
+        requestIdentity: claudeCommandRequestIdentity,
+        interactionKind: "dangerous_command",
+        keys: ["Escape"],
+        description: "Claude dangerous-command prompt (choices not readable) — cancel with Esc, never Yes",
+        blocksDelivery: true,
+        inputBlocked: true,
+        verifyAfterKeys: true,
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice },
+        autoResolutionKey: "claude-dangerous-command-unread",
         answeredByAgend: true,
       },
       {
@@ -2336,7 +2436,8 @@ export class ClaudePaneDetectors {
         autoResolutionKey: "claude-dangerous-command",
         // M-4130: a held card offers its own options to a person (the whole command shown, keyed on a verified cursor,
         // never an Esc), as every other Claude hold does; before, Needs you showed only "Open chat".
-        remoteCard: claudeSelectionCard,
+        // M-4414: when its options cannot be read, Cancel (Esc) at least — never only "Open chat".
+        remoteCard: (pane: string) => claudeSelectionCard(pane) ?? claudeDangerousCancelCard(pane),
       },
       {
         // #1217: never answered here. A delivery's Enter would pick "Exit and

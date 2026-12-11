@@ -367,12 +367,14 @@ describe("runtime dangerous-command self-heal", () => {
     daemon.freezeRuntimeMonitors();
   });
 
-  it("holds an unknown cursor and never risks selecting Yes", async () => {
+  // M-4433 (user rule 12-12): an unknown cursor is cancelled with its own Esc — once (the one-shot fence), never a cursor
+  // walk, never Yes. Here the screen stays (the fake ignores Esc), so no notice: the hold describes it for a person.
+  it("cancels an unknown cursor with one Esc and never risks selecting Yes", async () => {
     vi.useFakeTimers();
     const { daemon, keys } = makeDaemon(DANGER_UNKNOWN);
     daemon.startErrorMonitor();
     await vi.advanceTimersByTimeAsync(11_000);
-    expect(keys).toEqual([]);
+    expect(keys).toEqual(["Escape"]);
     expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
     daemon.freezeRuntimeMonitors();
   });

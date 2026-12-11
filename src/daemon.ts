@@ -5658,8 +5658,11 @@ export class Daemon extends EventEmitter {
                 // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
                 // while one is owed replaces it; the text is the same).
                 if (notice?.retryAfterDismissal) {
+                  // M-4433: the text as the answered screen gives it (the build reads that screen only), else the static one.
+                  let text = notice.text;
+                  if (notice.build) { try { text = notice.build(keyScreen) || notice.text; } catch { text = notice.text; } }
                   this.pendingDialogNotice = {
-                    ...notice, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
+                    ...notice, text, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
                   };
                 }
               }

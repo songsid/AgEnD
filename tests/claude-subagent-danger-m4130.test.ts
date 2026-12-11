@@ -18,6 +18,8 @@ const LIVE = fx("claude-2.1.335-subagent-danger-live");
 const backend = new ClaudeCodeBackend("/tmp/agend-test-m4130-nonexistent");
 const dialogs = () => backend.getRuntimeDialogs!();
 const hit = (pane: string) => dialogs().find(d => { d.pattern.lastIndex = 0; return d.isActive ? d.isActive(pane) : d.pattern.test(pane); });
+/** M-4433: the hold that describes a danger prompt once AgEnD's one Esc has been sent (what Needs you shows if it stays). */
+const hold = (pane: string) => dialogs().find(d => { d.pattern.lastIndex = 0; return !!d.holdOnly && (d.isActive ? d.isActive(pane) : d.pattern.test(pane)); });
 const TITLE = " Bash command · from the general-purpose agent";
 const onNo = (pane: string) => pane.replace(" ❯ 1. Yes", "   1. Yes").replace("   2. No", " ❯ 2. No");
 const titled = (title: string) => LIVE.replace(TITLE, title);
@@ -69,16 +71,18 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
     " Read Bash command",
     " Tool use",
     " Read rooms section markup and email card styles",
-  ])("anything else as the first row stays unproven and held for a person, no keys: %s", title => {
+  ])("anything else as the first row stays unproven: cancelled with Esc, never Yes (M-4433), then held for a person: %s", title => {
     const pane = titled(title);
     expect(claudeShellCommandCardProven(pane)).toBe(false);
-    expect(hit(pane)).toMatchObject({ keys: [], holdOnly: true, interactionKind: "dangerous_command" });
+    // M-4433: Claude's own danger warning is on this card, so its choices unread mean Esc — except a tool's card ("Tool use").
+    expect(hit(pane)).toMatchObject({ keys: title.trim() === "Tool use" ? [] : ["Escape"], interactionKind: "dangerous_command" });
+    expect(hold(pane)).toMatchObject({ keys: [], holdOnly: true, interactionKind: "dangerous_command" });
   });
 
   it("an MCP row inside the card still keeps it unproven (#4745), the subagent title notwithstanding", () => {
     const pane = LIVE.replace(" Read rooms section markup and email card styles", " mcp__agend__delete (MCP)");
     expect(claudeShellCommandCardProven(pane)).toBe(false);
-    expect(hit(pane)?.holdOnly).toBe(true);
+    expect(hit(pane)?.holdOnly).toBe(true);                     // M-4433: an MCP card is never keyed, not even Esc
   });
 
   it("two subagent requests with different commands are different requests (identity starts at the title)", () => {
@@ -91,7 +95,7 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
   it("a held dangerous-command card offers its own buttons (1. Yes / 2. No) with the whole command, never an Esc", () => {
     // Held: a row that keeps the proof from passing; the card is still a parseable shell card.
     const held = LIVE.replace(" Read rooms section markup and email card styles", " Tool use");
-    const d = hit(held)!;
+    const d = hold(held)!;
     expect(d).toMatchObject({ holdOnly: true, interactionKind: "dangerous_command" });
     const card = d.remoteCard!(held)!;
     expect(card).toMatchObject({ kind: "question", title: "Claude Code", cursor: 0, noSkip: true, webOnly: true });
