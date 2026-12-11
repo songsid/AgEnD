@@ -150,6 +150,28 @@ describe("group audit on HTTP lists", () => {
     expect(suspended.events).toContainEqual({ action: "group-policy.pair-fleet", result: "allowed", companion: 1 });
     expect(w.audit.verifyChain()).toMatchObject({ ok: true });
   });
+
+  it("keeps the allowed check if the Fleet is suspended during the listing's directory read", async () => {
+    const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
+    const list = () => w.r.call(w.a, "GET", "/hub/v1/exposures");
+    expect((await list()).status).toBe(200);
+    const fleet = { kind: "fleet" as const, id: w.fleetId, revision: 1, owner: w.owner };
+    const read = w.read.getMockImplementation()!;
+    w.read.mockImplementation(async person => {
+      if (person.objectId === w.owner.objectId) {
+        w.r.db.transaction(() => w.resources.suspend(fleet, w.r.admin, { requestId: randomUUID(), current: () => true }))();
+      }
+      return read(person);
+    });
+    const raced = await observe(list);
+    expect(raced.response.status).toBe(503);
+    expect(w.resources.read(fleet)).toMatchObject({ state: "suspended" });
+    expect(raced.events).toEqual([
+      { action: "group-resource.suspended", result: "completed", companion: 0 },
+      { action: "group-policy.pair-fleet", result: "allowed", companion: 1 },
+    ]);
+    expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+  });
 });
 
 describe("group permits at message effects", () => {
