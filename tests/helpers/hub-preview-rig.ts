@@ -1,3 +1,4 @@
+import { personKeyString } from "../../src/hub/identity.js";
 /** A sealed scratch Hub with real HTTPS/S3/D storage; only directory and member delivery are fakes. */
 import { request } from "node:https";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -63,10 +64,11 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
         return p?.eligible ? { eligible: true, person: p.person } : { eligible: false, reason: "disabled" };
       }, close: async () => {},
     };
+    let httpDeps!: Parameters<typeof createHubHttp>[0];
     let http!: ReturnType<typeof createHubHttp>, pairing!: HubPairingService, certificate: HubBrowserCertificateControl | null = null;
     const webRequests: string[] = [];
     const factory = createHubServerFactory({ home, components: { http: async () => ({ migrations: HUB_HTTP_MIGRATIONS,
-      createHubHttp: deps => { pairing = deps.pairing; const entry = http = createHubHttp(deps, hubTxDatabase); return { ...entry,
+      createHubHttp: deps => { httpDeps = deps; pairing = deps.pairing; const entry = http = createHubHttp(deps, hubTxDatabase); return { ...entry,
         handle: (req, res) => { webRequests.push(req.url ?? ""); return entry.handle(req, res); } }; } }) },
       createDirectory: () => directory, report: () => {}, log: () => {},
       browserCertificateReady: control => { certificate = control; return () => { certificate = null; }; } });
@@ -122,13 +124,38 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
       const room = (await call(asker, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.id })).json.room;
       const upload = await call(asker, "POST", `/hub/v1/rooms/${room.id}/files`, Buffer.from(html), { "X-File-Name": "preview.html" });
       if (upload.status !== 200) throw Error(`HTML upload failed: ${upload.status} ${upload.text}`);
-      return { owner, asker, other, grant, revokeGrant, room, file: upload.json.file, link };
+      return { owner, asker, other, grant, revokeGrant, room, file: upload.json.file, link, exposureId };
     };
     return { home, config, factory, service, webOrigin, previewOrigin, webPort, previewPort, memberPort, certs, call, signIn, htmlWorld, people, webRequests,
+      write: <T>(work: (db: import("better-sqlite3").Database, add: (value: { question?: string; answer?: string }) => string) => T) =>
+        httpDeps.uow.atomic(tx => work(hubTxDatabase(tx), value => {
+          const contentRef = httpDeps.content.put(tx, value);
+          httpDeps.audit.append(tx, { id: randomUUID(), at: Date.now(), sequence: 0, requestId: randomUUID(),
+            actor: { kind: "local-host" }, action: "preview.fixture", result: "completed", policyVersion: 0, contentRef });
+          return contentRef;
+        })),
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },
       /** M-4143/M-4150: the Hub's background re-check (or an admin's check) reaches `login` now. */
       refreshPerson: async (login: string) => { await http.checkPerson!(people.get(login)!.person.key); },
       // Explicit occupied-port negatives must abandon only their unclaimed reservations.
       releasePort: ports.release, close };
   } catch (error) { await close(); throw error; }
+}
+
+/** Published test answer, sealed by the real audit store and read by the real room and preview routes. */
+export function seedPreviewAnswer(rig: Awaited<ReturnType<typeof hubPreviewRig>>,
+  world: Awaited<ReturnType<Awaited<ReturnType<typeof hubPreviewRig>>["htmlWorld"]>>, answer: string) {
+  const message = randomUUID(), now = Date.now();
+  const { room, grant, exposureId, link } = world;
+  const person = personKeyString(rig.people.get("asker")!.person.key);
+  rig.write((db, put) => {
+    const questionRef = put({ question: "Please make a page" }), answerRef = put({ answer });
+    db.prepare(`INSERT INTO hub_messages
+      (id,room_id,idempotency_key,sequence,fleet_id,exposure_id,exposure_revision,grant_id,grant_revision,asker,owner,
+      content_digest,question_ref,stage,stage_at,answer_id,answer_digest,answer_ref,created_at,expires_at)
+      VALUES (?,?,?,?,?,?,1,?,?,?,?,'ask',?,'answered',?,?,'answer',?,?,?)`).run(
+      message, room.id, randomUUID(), 1 + Number(db.prepare("SELECT COALESCE(MAX(sequence),0) FROM hub_messages WHERE room_id=?").pluck().get(room.id)), link.fleetId,
+      exposureId, grant.id, grant.revision, person, personKeyString(link.owner), questionRef, now, randomUUID(), answerRef, now, now + 86_400_000);
+  });
+  return message;
 }

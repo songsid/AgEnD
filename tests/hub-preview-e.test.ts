@@ -72,14 +72,14 @@ describe("what the Hub page reaches", () => {
     }
     return seen;
   }
-  it("only Hub modules and /assets/: the panel's core, never Files & changes or Share", () => {
+  it("only Hub modules, shared strings and /assets/ for the panel", () => {
     const urls = [...closure().keys()];
     for (const u of urls) {
       if (u.startsWith("/assets/")) expect([u, isServedAsset(u.slice(8))]).toEqual([u, true]);
       else expect([u, HUB_UI_MODULES.includes(u.replace(/^\/ui\/js\//, ""))]).toEqual([u, true]);
     }
-    expect(urls).toEqual(expect.arrayContaining(["/ui/js/hub-preview.js", "/assets/preview-panel.js", "/assets/preview-panel-actions.js"]));
-    expect(urls.filter((u) => /workspace-panel|page-share/.test(u))).toEqual([]);
+    expect(urls).toEqual(expect.arrayContaining(["/ui/js/hub-preview.js", "/assets/preview-panel.js", "/assets/preview-panel-actions.js", "/assets/page-share-strings.js"]));
+    expect(urls.filter((u) => /workspace-panel|page-share-dialog/.test(u))).toEqual([]);
   });
 });
 
@@ -144,6 +144,24 @@ describe("a Hub room's HTML page in the side panel", () => {
   const $ = (pg: AppPage, sel: string) => pg.root.querySelector(sel) as any;
   /** A card's button: chat-thread sets its onclick (the mini DOM's click() runs listeners only). */
   const press = async (el: any) => { if (typeof el.onclick === "function") el.onclick(); else el.click(); await settle(10); };
+
+  it("binds a completed direct answer to its server message ID for sharing", async () => {
+    const { toThreadMessages } = await import("/ui/js/hub-room-thread.js");
+    const { roomPreviewSharing } = await import("/ui/js/hub-preview.js");
+    const answerId = `${R1}:answer`;
+    const thread: Array<{ roomMessage?: string; shareablePreview?: boolean }> = toThreadMessages([
+      { id: R1, author: { kind: "person", id: "member", name: "Asker" }, text: "Please make a page", at: 1 },
+      { id: answerId, author: { kind: "agent", id: "agent", name: "Atlas" }, text: "<p>Page</p>", replyTo: R1, at: 2 },
+      { id: R2, author: { kind: "agent", id: "agent", name: "Atlas" }, text: "<p>Room post</p>", at: 3 },
+    ], { meId: "member", ids: new Map(), direct: true });
+    const client = { previewShareScope: () => "test-scope" };
+    const open = { key: "page", n: 0 };
+    const resolve = roomPreviewSharing(client, R1, "direct", true)!;
+    expect(resolve(open, thread.find(message => message.roomMessage === answerId))?.input).toEqual({
+      kind: "direct", room: R1, answer: answerId, page: { kind: "fence", index: 0 },
+    });
+    expect(resolve(open, thread.find(message => message.roomMessage === R2))).toBeNull();
+  });
 
   it("Open in panel: the room's panel where the rail was, without Share; Reply about this page fills the composer once; info brings the rail back", async () => {
     const pg = await openRoom();
