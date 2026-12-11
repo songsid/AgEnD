@@ -22,6 +22,25 @@ function useEmailSettings(client, scope, admin) {
   return { saved, setSaved, form, setForm };
 }
 
+function EmailActivity({ activity }) {
+  const time = at => html`<time datetime=${new Date(at).toISOString()}>${dateTimeText(at)}</time>`;
+  const empty = he("noneRecorded"), failure = activity.lastFailure;
+  const number = new Intl.NumberFormat(lang() === "zh-TW" ? "zh-TW" : "en-US");
+  return html`<section aria-labelledby="hub-email-activity-title">
+    <h4 id="hub-email-activity-title">${he("activity")}</h4>
+    <dl class="hub-ov-kv">
+      <div><dt>${he("lastSent")}</dt><dd>${activity.lastSentAt == null ? empty : time(activity.lastSentAt)}</dd></div>
+      <div><dt>${he("lastFailure")}</dt><dd>${failure ? html`${time(failure.at)} ${he(`reason_${failure.reason}`)}` : empty}</dd></div>
+    </dl>
+    <h5>${he("sent7")}</h5>
+    <dl class="hub-ov-kv">
+      ${["mention", "direct", "answer", "test"].map(kind => html`<div key=${kind}>
+        <dt>${he(kind === "test" ? "testEmails" : kind)}</dt><dd>${number.format(activity.sentLast7Days[kind] ?? 0)}</dd>
+      </div>`)}
+    </dl>
+  </section>`;
+}
+
 export function HubEmailAdmin({ client, scope }) {
   const { saved, setSaved, form, setForm } = useEmailSettings(client, scope, true);
   const [busy, setBusy] = useState(false);
@@ -46,6 +65,8 @@ export function HubEmailAdmin({ client, scope }) {
     setBusy(true);
     const result = await client.testEmailAdmin(scope);
     setFeedback({ ok: result.ok, text: he(result.ok ? "sent" : result.reason ? `reason_${result.reason}` : "sendFailed") });
+    const refreshed = await client.emailAdmin(scope);
+    if (refreshed.ok) setSaved(refreshed);
     setBusy(false);
   };
   const input = (key, type = "text", opts = {}) => html`<label class="field"><span>${he(key)}</span>
@@ -73,6 +94,7 @@ export function HubEmailAdmin({ client, scope }) {
         <button class="btn" type="button" disabled=${busy || changed || !saved.host || !saved.sender} onClick=${test}>${he("test")}</button>
       </div>
     </form>
+    ${saved.activity ? html`<${EmailActivity} activity=${saved.activity} />` : null}
   </section>`;
 }
 
