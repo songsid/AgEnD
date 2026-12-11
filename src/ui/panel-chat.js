@@ -460,10 +460,7 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
-  // #5160 leader: kept for this sign-in only. The page knows no person, only its session's handle (new at every sign-in),
-  // so the text comes back after a plain reload in the same session, never after another sign-in.
-  registerDraftSource({ id: "chat", save: () => store.keptDrafts(), restore: (kept) => store.restoreDrafts(kept), unsent: () => store.unsentWork(),
-    who: async () => { const h = await globalThis.AgendAuth?.sessionHandle?.(); return h ? `fleet-session:${h}` : null; } });
+  registerDraftSource(store.draftSource());
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
   // #1554: its words in the page's language (chat.pv*); a key the dictionary does not have keeps preview.js's English.

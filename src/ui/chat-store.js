@@ -620,14 +620,14 @@ export function createChatStore(deps) {
   // or riding on a message not sent yet. Sending: a message out and not answered (#5160 review: its text is in no draft
   // until it is — a reload waits for it).
   function unsentWork() {
-    let text = false, files = false, sending = false;
+    let text = false, files = 0, sending = false;
     for (const v of Object.values(s.drafts)) if (typeof v === "string" && v.trim()) text = true;
-    for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v) && v.length) files = true;
+    for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v)) files += v.length;
     for (const list of Object.values(s.outgoing)) for (const e of list || []) {
       const st = e.outgoing?.state;
       if (st === "sent") continue;
       if (st === "sending") sending = true; else text = true;
-      if (e.files?.length) files = true;
+      files += e.files?.length || 0;
     }
     return { text, files, sending };
   }
@@ -640,6 +640,15 @@ export function createChatStore(deps) {
       if (text) out[name] = text;
     }
     return Object.keys(out).length ? out : null;
+  }
+  /**
+   * M-4381 PR2: this store as page-reload.js's source. #5160 leader: kept for this sign-in only — the page knows no person,
+   * only its session's handle (new at every sign-in), so the text comes back after a plain reload in the same session,
+   * never after another sign-in; no handle, nothing kept.
+   */
+  function draftSource(auth = () => globalThis.AgendAuth) {
+    return { id: "chat", save: () => keptDrafts(), restore: (kept) => restoreDrafts(kept), unsent: () => unsentWork(),
+      who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
   }
   /** M-4381 PR2: the text a reload kept, back in its chats (never over something typed since). */
   function restoreDrafts(kept) {
@@ -982,7 +991,7 @@ export function createChatStore(deps) {
     setReadingUp, quoteSettled,
     show,
     onAgentReply: liveReplies.subscribe,
-    unsentWork, keptDrafts, restoreDrafts,
+    unsentWork, keptDrafts, restoreDrafts, draftSource,
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,

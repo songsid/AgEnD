@@ -49,7 +49,10 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
-import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, setHubDraftSession, watchHubDraft } from "./hub-room-composer.js";
+import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
+// #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
+// an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
+import * as hubComposer from "./hub-room-composer.js";
 import { holdFiles, holdSend } from "/assets/page-reload.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
@@ -261,7 +264,7 @@ function setSession(next) {
   // still out under the old session: a refusal that lands later restores nothing).
   if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) forgetHubDrafts();
   session = next;
-  setHubDraftSession(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
+  hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
   if (!next || !was || was.login !== next.login) retireRooms();

@@ -251,11 +251,13 @@ registerDraftSource({
     for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
     return Object.keys(out).length ? out : null;
   },
-  restore: (kept) => {
-    if (!hubSession || !kept || typeof kept !== "object") return;
+  restore: (kept, owner) => {
+    // One snapshot of the session: the owner is proved against it, and every key is built from it (#5160 review).
+    const snap = hubSession;
+    if (!snap || !kept || typeof kept !== "object" || owner !== `hub-login:${snap.split("\n")[0]}`) return;
     for (const [k, d] of Object.entries(kept)) {
       const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
-      const key = `${k.slice(0, at)}\n${hubSession}\n${k.slice(at + 1)}`;
+      const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
       if (!hubDraft(key)) keepHubDraft(key, d);
     }
   },

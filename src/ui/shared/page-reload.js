@@ -74,7 +74,12 @@ export function registerDraftSource(source) {
       if (carried?.drafts?.[source.id] !== saved) return;
       delete carried.drafts[source.id];
       if (!w || !saved || saved.who !== w || sources.get(source.id) !== entry) return;           // not the same person: dropped
-      try { source.restore(saved.v); } catch { /* a composer that changed shape: its text is lost, never the page */ }
+      // #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
+      // composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
+      let now = w;
+      try { if (typeof source.whoNow === "function") now = source.whoNow() || null; } catch { now = null; }
+      if (now !== saved.who) return;
+      try { source.restore(saved.v, saved.who); } catch { /* a composer that changed shape: its text is lost, never the page */ }
     });
   }
   return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
@@ -97,11 +102,12 @@ export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sen
 
 /** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
 function unsent() {
-  let text = false, files = fileHolders.size > 0, sending = sendHolders.size > 0;
+  let text = false, files = 0, sending = sendHolders.size > 0;
+  for (const n of fileHolders.values()) files += n;
   for (const { source: s } of sources.values()) {
-    try { const u = s.unsent() || {}; text ||= !!u.text; files ||= !!u.files; sending ||= !!u.sending; } catch { text = true; }
+    try { const u = s.unsent() || {}; text ||= !!u.text; files += typeof u.files === "number" ? u.files : u.files ? 1 : 0; sending ||= !!u.sending; } catch { text = true; }
   }
-  return { text, files, sending };
+  return { text, files, sending };   // files: how many (attached or uploading) — a new one is asked about again
 }
 
 /** Idle: nothing unsent or sending, no dialog open, and no one typing (focus in no text field). */
@@ -152,22 +158,51 @@ async function sendsSettled(ms = SEND_WAIT_MS, sleep = (n) => new Promise((r) =>
  * in no composer until it is answered); then the unsent text is kept. When it can't be kept, the page stays and says
  * so — never a reload that loses it. False: not reloaded.
  */
-export async function reloadPage({ reload = () => globalThis.location?.reload(), ask = confirmDialog, say = toast, waitMs = SEND_WAIT_MS, sleep } = {}) {
-  if (unsent().files) {
-    const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
-    if (!yes) return false;
-  }
-  if (!(await sendsSettled(waitMs, sleep))) { say(t("pageReload.stillSending"), false); return false; }
-  if (!keepForNextPage() && unsent().text) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } say(t("pageReload.notKept"), false); return false; }
+export function reloadPage(opts = {}) {
+  // Nothing to ask or wait for (the usual case): kept and reloaded at once, in the click itself.
+  const u = unsent();
+  if (!u.files && !u.sending) return Promise.resolve(leave(opts.reload ?? defaultReload, opts.say ?? toast));
+  return reloadAfterChecks(opts);
+}
+/** The page goes — when its text is kept (or there is none to keep). */
+function leave(reload, say) {
+  if (!keepForNextPage() && (unsent().text || carriedPending())) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } say(t("pageReload.notKept"), false); return false; }
   reload();
   return true;
 }
+/** A reload the browser can do: a test page (or an odd embedding) may have none. */
+function defaultReload() { const l = globalThis.location; if (l && typeof l.reload === "function") l.reload(); }
+async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, say = toast, waitMs = SEND_WAIT_MS, sleep } = {}) {
+  // #5160 review: files and sends are checked again right before leaving — a file attached while a send was waited for
+  // (or while the question was open) is asked about too. Each answer holds only until something else had to be waited for.
+  let agreed = 0;                                           // files the person agreed to lose (0: none asked about)
+  for (let round = 0; round < 5; round++) {
+    const files = unsent().files;
+    if (files > agreed) {
+      const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
+      if (!yes) return false;
+      agreed = files;
+      continue;                                              // the dialog took time: look again
+    }
+    if (unsent().sending) {
+      if (!(await sendsSettled(waitMs, sleep))) { say(t("pageReload.stillSending"), false); return false; }
+      continue;                                              // time passed: look again before going
+    }
+    break;
+  }
+  if (unsent().sending || unsent().files > agreed) return false;     // still moving after five rounds: stay
+  // Text the page can't keep — a composer's, or one carried for a composer not loaded yet — keeps the page.
+  return leave(reload, say);
+}
+
+/** Text a reload carried for a composer that hasn't taken it yet (not loaded, or its person not known yet). */
+function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0; }
 
 /**
  * The page can't be trusted (`reason`: "version" or "gap"): reload now when idle, with its notice after. Only when the
  * notice (the loop guard) is committed: storage that refuses it keeps the page, and its line offers Reload.
  */
-export function quietReload(reason, { reload = () => globalThis.location?.reload(), doc = globalThis.document } = {}) {
+export function quietReload(reason, { reload = defaultReload, doc = globalThis.document } = {}) {
   if (reason === cameFor || !pageIdle(doc)) return false;      // this page came from that reload: its line offers Reload
   if (!keepForNextPage(reason)) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
   reload();

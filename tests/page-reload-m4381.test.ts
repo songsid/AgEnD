@@ -170,11 +170,11 @@ describe("M-4381 PR2: the chat store's unsent work", () => {
   it("drafts and messages not sent yet are kept (as put back); something typed since is never overwritten", async () => {
     const { createChatStore } = await import("/ui/js/chat-store.js") as any;
     const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
-    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: false, sending: false }, null]);
+    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: 0, sending: false }, null]);
     st.setDraft("w", "draft in w");
     st.state.outgoing.x = [{ text: "failed send", outgoing: { state: "failed" }, files: [] }, { text: "delivered", outgoing: { state: "sent" }, files: [] }];
     st.state.pendingFiles.y = [{ name: "a.txt" }];
-    expect(st.unsentWork()).toEqual({ text: true, files: true, sending: false });
+    expect(st.unsentWork()).toEqual({ text: true, files: 1, sending: false });
     expect(st.keptDrafts()).toEqual({ w: "draft in w", x: "failed send" });
     const next = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     next.setDraft("x", "typed since");
@@ -240,7 +240,7 @@ describe("#5160 review: a reload keeps the page when the text can't be committed
     const { createChatStore } = await import("/ui/js/chat-store.js") as any;
     const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     st.state.outgoing.w = [{ text: "on its way", outgoing: { state: "sending" }, files: [] }];
-    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: false, sending: true }, null]);
+    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: 0, sending: true }, null]);
   });
 });
 
@@ -269,6 +269,88 @@ describe("#5160 review: only a newer version reloads quietly; going back stays t
   });
 });
 
+describe("#5160 review round 2", () => {
+  it("a file attached while Reload waits for a send is asked about before leaving", async () => {
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    const hold = {}, file = {};
+    R.holdSend(hold, true);
+    const asked: string[] = [], reload = vi.fn();
+    const sleep = async () => { R.holdFiles(file, 1); R.holdSend(hold, false); };    // attached during the wait
+    expect(await R.reloadPage({ reload, sleep, ask: async (q: any) => { asked.push(q.message); return false; } })).toBe(false);
+    expect([asked, reload.mock.calls.length]).toEqual([["Reloading removes the files you attached. Reload now?"], 0]);
+    R.holdFiles(file, 0);
+  });
+  it("a file attached while the question is open is asked about again", async () => {
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    const a1 = {}, a2 = {};
+    R.holdFiles(a1, 1);
+    let n = 0;
+    const reload = vi.fn();
+    expect(await R.reloadPage({ reload, ask: async () => { if (++n === 1) R.holdFiles(a2, 1); return true; } })).toBe(true);
+    expect([n, reload.mock.calls.length]).toEqual([2, 1]);
+    R.holdFiles(a1, 0); R.holdFiles(a2, 0);
+  });
+  it("text carried for a composer not loaded yet, and storage refusing the next write: Reload keeps the page", async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr1": { text: "waiting" } } } } }));
+    R.takeCarried();
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    const real = sessionStorage.setItem.bind(sessionStorage);
+    (sessionStorage as any).setItem = () => { throw new Error("QuotaExceededError"); };
+    try {
+      const reload = vi.fn(), said: string[] = [];
+      expect(await R.reloadPage({ reload, say: (s: string) => said.push(s) })).toBe(false);
+      expect([reload.mock.calls.length, said]).toEqual([0, ["Your unsent text can't be kept right now, so the page wasn't reloaded."]]);
+    } finally { (sessionStorage as any).setItem = real; }
+  });
+  it("(#4676) the Hub panel still links against an older composer: the new export is only called through the namespace", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/ui/panel-hub.js", import.meta.url), "utf8");
+    const named = [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/hub-room-composer\.js"/g)].flatMap((m) => m[1]!.split(",").map((x) => x.trim()).filter(Boolean));
+    expect(named).not.toContain("setHubDraftSession");
+    expect(src).toMatch(/import \* as hubComposer from "\.\/hub-room-composer\.js";/);
+    expect(src).toMatch(/hubComposer\.setHubDraftSession\?\.\(/);
+  });
+});
+
+describe("#5160 Fable: the owner guards, each pinned", () => {
+  it("the chat's own source: its owner is the session's handle — another sign-in's page gets nothing, the same session's gets it", async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const store = (handle: string | null) => {
+      const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
+      return { st, src: st.draftSource(() => ({ sessionHandle: async () => handle })) };
+    };
+    const a = store("handle-one"); a.st.setDraft("w", "mine");
+    const offA = R.registerDraftSource(a.src); await tick();
+    R.keepForNextPage(); offA();
+    const stored = sessionStorage.getItem(KEY)!;
+    expect(JSON.parse(stored).drafts.chat.who).toBe("fleet-session:handle-one");
+    R.takeCarried();
+    const b = store("handle-two");                                     // signed in again: a new handle
+    const offB = R.registerDraftSource(b.src); await tick(); offB();
+    expect(b.st.state.drafts.w).toBeUndefined();
+    sessionStorage.setItem(KEY, stored); R.takeCarried();
+    const c = store("handle-one");                                     // a plain reload in the same session
+    const offC = R.registerDraftSource(c.src); await tick(); offC();
+    expect(c.st.state.drafts.w).toBe("mine");
+    const none = store(null); none.st.setDraft("w", "x");              // no handle known: nothing kept, the page stays
+    const offN = R.registerDraftSource(none.src); await tick();
+    expect(await R.reloadPage({ reload: vi.fn(), say: () => {} })).toBe(false);
+    offN();
+  });
+  it("an unknown person on the next page: nothing restored, and the copy is gone", async () => {
+    const a = composer("chat", { text: "x", who: "session:A" }); offs.push(a.off);
+    await tick();
+    R.keepForNextPage(); a.off();
+    R.takeCarried();
+    const b = composer("chat", { who: null }); offs.push(b.off);
+    await tick();
+    expect([b.got, sessionStorage.getItem(KEY)]).toEqual([[], null]);
+  });
+});
+
 // Last: it loads fresh modules (vi.resetModules), as the next page does.
 describe("#5160 review: the Hub's drafts are carried with no credential, for the same login only", () => {
   let C: any;
@@ -293,8 +375,33 @@ describe("#5160 review: the Hub's drafts are carried with no credential, for the
       void R2;
       return C2;
     };
+    // Fable: signed in as Ann, then as Bob in the same page, Bob types, then a reload: Bob's draft is Bob's.
+    {
+      sessionStorage.removeItem(KEY);
+      vi.resetModules();
+      const R3 = await import("/assets/page-reload.js") as any, C3 = await import("/ui/js/hub-room-composer.js") as any;
+      C3.setHubDraftSession("ann\ncsrf-a"); await tick();
+      C3.forgetHubDrafts(); C3.setHubDraftSession("bob\ncsrf-b");
+      C3.keepHubDraft("room\nbob\ncsrf-b\nr2", { text: "bob's" });
+      expect(R3.keepForNextPage()).toBe(true);
+      const bobs = sessionStorage.getItem(KEY)!;
+      expect(JSON.parse(bobs).drafts.hub.who).toBe("hub-login:bob");
+      const ann = await (async () => { sessionStorage.setItem(KEY, bobs); vi.resetModules(); await import("/assets/page-reload.js"); const m = await import("/ui/js/hub-room-composer.js") as any; m.setHubDraftSession("ann\ncsrf-c"); await tick(); await tick(); return m; })();
+      expect(ann.hubDraft("room\nann\ncsrf-c\nr2")).toBeNull();
+      const bob = await (async () => { sessionStorage.setItem(KEY, bobs); vi.resetModules(); await import("/assets/page-reload.js"); const m = await import("/ui/js/hub-room-composer.js") as any; m.setHubDraftSession("bob\ncsrf-d"); await tick(); await tick(); return m; })();
+      expect(bob.hubDraft("room\nbob\ncsrf-d\nr2")).toEqual({ text: "bob's" });
+    }
     const same = await next("ann\ncsrf-two");                            // the same person, signed in again
     expect(same.hubDraft("room\nann\ncsrf-two\nr1")).toEqual({ text: "for the team" });
+    // #5160 review: the session switches after the owner was found and before the restore runs: nothing lands anywhere.
+    sessionStorage.setItem(KEY, stored);
+    vi.resetModules();
+    await import("/assets/page-reload.js");
+    const sw = await import("/ui/js/hub-room-composer.js") as any;
+    sw.setHubDraftSession("ann\ncsrf-four");                            // who() answers "ann"…
+    sw.setHubDraftSession("bob\ncsrf-five");                            // …and Bob signs in before the restore runs
+    await tick(); await tick();
+    expect([sw.hubDraft("room\nbob\ncsrf-five\nr1"), sw.hubDraft("room\nann\ncsrf-four\nr1")]).toEqual([null, null]);
     const other = await next("bob\ncsrf-three");                         // another person in this tab
     expect([other.hubDraft("room\nbob\ncsrf-three\nr1"), other.hubDraft("room\nann\ncsrf-three\nr1")]).toEqual([null, null]);
   });
