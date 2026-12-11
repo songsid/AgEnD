@@ -83,7 +83,7 @@ export interface SubTopicHost {
 
 /** How the Fleet hands the conclusion prompt over: past an archived/closing child's delivery gate, after its running
  *  turn (waitForIdle), and `onInput` with the moment it goes into the pane, the fence for the conclusion reply. */
-export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void }
+export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void; /** How long the hand-off waits for the child to be quiet. */ quietWaitMs?: number }
 
 export interface SubTopicStart {
   parent: string;
@@ -361,15 +361,10 @@ export class SubTopicController {
       try {
         await this.host.wake(child);
         const deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
-        const sleep = this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms)));
-        // The prompt goes in only when the child is quiet (idle, nothing queued for its pane): until then the Fleet drops
-        // it unsent, and it is asked again. A message the person sent before Close is answered first, never taken for
-        // the conclusion.
-        let told = false;
-        while (!told && this.host.now() < deadline && this.record(child)?.state === "closing") {
-          told = await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; } });
-          if (!told) await sleep(5000);
-        }
+        // The Fleet holds the prompt at the hand-off until the child is quiet (idle, nothing queued for its pane), within
+        // the conclusion's time: a message the person sent before Close is answered first, never taken for the conclusion.
+        const told = await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; },
+          quietWaitMs: Math.max(0, deadline - this.host.now()) });
         if (told && since !== null) {
           while (this.host.now() < deadline) {
             conclusion = this.host.replyAfter(child, since!);

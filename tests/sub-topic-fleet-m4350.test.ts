@@ -139,7 +139,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect((h.fm.subTopics() as any).notes.get("dev")).toBeUndefined();
   });
 
-  it("the conclusion prompt goes in only while the child is quiet (idle, nothing queued, nothing being written) (Prism #5126 r2, 3 and 6)", async () => {
+  it("the conclusion prompt is held at the hand-off until the child is quiet (idle, nothing queued, nothing being written), then stamped (Prism #5126 r2, 3 and 6)", async () => {
     const h = fleet();
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
     let opts: any;
@@ -147,12 +147,20 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     let quiet = false, stamped: number | null = null;
     h.fm.daemons.set("dev-sub1", { deliveryQuiet: () => quiet, getInstanceState: () => "idle" });
     const host = (h.fm as any).subTopicHost();
-    expect(await host.tell("dev-sub1", "conclude", { system: true, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    // Never quiet within its wait: not sent, no stamp.
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
     expect(stamped).toBeNull();
     expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: true });
-    quiet = true;
-    expect(await host.tell("dev-sub1", "conclude", { system: true, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
-    expect(typeof stamped).toBe("number");
+    // Quiet a moment later (the handoff's paste done): held until then, then stamped and sent.
+    const before = Date.now();
+    setTimeout(() => { quiet = true; }, 120);
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(stamped! - before).toBeGreaterThanOrEqual(100);
+    // No longer closing (reopened, or archived another way): it stops holding and sends nothing.
+    quiet = false; stamped = null;
+    setTimeout(() => { h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" }; }, 50);
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
   });
 
   it("an archived or closing sub-topic takes no delivery but the Fleet's own sub-topic work, at entry and at the input boundary (Prism #5126 r1, 7)", async () => {

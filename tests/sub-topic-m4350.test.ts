@@ -645,20 +645,20 @@ describe("Prism #5126 r2: the remaining fences", () => {
     expect(h.instances["dev-sub1"]).toBeDefined();
   });
 
-  it("3: the conclusion prompt is asked again until it goes in (the child quiet); only a reply after that is the conclusion", async () => {
+  it("3: the conclusion prompt is handed over once, held by the Fleet until the child is quiet within the conclusion's time; only a reply after its stamp is the conclusion", async () => {
     const h = harness();
     await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
     const asked = h.state.now;
-    let refusals = 2;
-    (h.ctl as any).host.tell = async (n: string, t: string, opts?: { onInput?: (ms: number) => void }) => {
-      h.calls.told.push([n, t]);
-      if (refusals-- > 0) return false;               // busy: the Fleet dropped it unsent
-      opts?.onInput?.(h.state.now); return true;
+    let waited: number | undefined;
+    (h.ctl as any).host.tell = async (n: string, t: string, opts?: { onInput?: (ms: number) => void; quietWaitMs?: number }) => {
+      h.calls.told.push([n, t]); waited = opts?.quietWaitMs;
+      opts?.onInput?.(asked + 10_000); return true;          // held 10 s at the hand-off: the earlier turn ended first
     };
     h.state.replies = [{ at: asked + 3000, text: "the earlier turn's answer" }, { at: asked + 60_000, text: "We chose X." }];
     h.ctl.close("dev-sub1");
     await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
-    expect(h.calls.told.filter(([n]) => n === "dev-sub1").length).toBe(4);   // the handoff, then three tries
+    expect(h.calls.told.filter(([n]) => n === "dev-sub1").length).toBe(2);   // the handoff, then the prompt once
+    expect(waited).toBe(10 * 60_000);
     expect(h.calls.lines.at(-1)).toMatchObject({ kind: "closed", meta: { conclusion: "We chose X." } });
   });
 

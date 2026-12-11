@@ -19219,12 +19219,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
-        // Dropped unsent (the controller asks again) unless the child is quiet right then: idle, nothing queued for its
-        // pane, nothing being written. No earlier turn's reply can then come after the stamp.
+        // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
+        // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
+        // turn's reply can come after the stamp. Not quiet by `quietWaitMs` (or no longer closing): dropped unsent.
         ...(opts?.onInput ? { waitForIdle: true, beforeInput: async () => {
-          const daemon = this.daemons.get(name);
-          if (!daemon || (daemon.deliveryQuiet ? !daemon.deliveryQuiet() : daemon.getInstanceState() !== "idle")) return false;
-          opts.onInput!(Date.now()); return true;
+          const until = performance.now() + (opts.quietWaitMs ?? 9 * 60_000);
+          for (;;) {
+            const daemon = this.daemons.get(name);
+            if (daemon && (daemon.deliveryQuiet ? daemon.deliveryQuiet() : daemon.getInstanceState() === "idle")) { opts.onInput!(Date.now()); return true; }
+            if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
+              this.logger.info({ instance: name, state: daemon?.getInstanceState() }, "The sub-topic's conclusion prompt was not sent: the child did not become quiet");
+              return false;
+            }
+            await new Promise<void>(res => setTimeout(res, 500));
+          }
         } } : {}),
       })) !== false,
       carryState: key => {
