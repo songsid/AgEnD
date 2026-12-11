@@ -1785,12 +1785,13 @@ function DeleteDialog({ name, inst, onClose }) {
     const outcome = (result) => [t("chat.instanceDeleted", name), deleteTopicNote(name, result)].filter(Boolean).join(" · ");
     // The confirmation card follows the delete after the dialog closes. Keep the original route's stamp independently.
     try {
-      res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed }, label: t("chat.deleteTitle", name),
+      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed }, label: t("chat.deleteTitle", name),
         displayOutcome: outcome,
         onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
     } catch (err) { res = { ok: false, body: { error: err?.message || t("chat.disconnected") } }; }
     if (!handedOver) {
-      toast(res.ok ? outcome(res.body) : res.body?.error || `HTTP ${res.status}`, res.ok);
+      const error = res.body?.error;
+      toast(res.ok ? outcome(res.body) : error === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink") : error || `HTTP ${res.status}`, res.ok);
       if (lease.current()) { setBusy(false); if (res.ok) onClose(); }
     }
     if (!res.ok || navStore.get().seq !== requestedFrom.seq

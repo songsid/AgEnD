@@ -113,6 +113,7 @@ const APPLY_ERRORS = new Set(["unsupported_sensitive_effect", "confirmation_diff
 // #2726: a code or words of the setup host (the wizard's commit) in the page's language; anything else as it came.
 // M-4386: a long ID the server cannot keep is said in the server's own sentence, which names the ID and the fix.
 export const applyErrorText = (code, message) => (code === "unsupported_sensitive_identity" && typeof message === "string" && message ? message
+  : code === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink")
   : APPLY_ERRORS.has(code) ? tn(`applyError_${code}`) : tn("applyErrorOther", hostText(String(code), lang())));
 const ICONS = { preferences: "user", look: "palette", agents: "bot", notifications: "sliders", runtimes: "view", accounts: "idcard", connectors: "link", "agent-defaults": "sliders", chat: "chat", "web-dashboard": "globe", access: "key", hub: "plug", advanced: "code" };
 
@@ -841,7 +842,7 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       const native = fleet.instances?.[name]?.runtime === "windows";
       edit((d) => { delete d.fleet.instances[name]; });
       stage(`agent:${name}`, { label: tn("deleteAgentLabel", name), impact: native ? "now" : impactOf(schema, "instance.delete"),
-        request: { method: "DELETE", url: native ? `/ui/instances/${encodeURIComponent(name)}` : `/api/settings/fleet/instances/${encodeURIComponent(name)}` } });
+        request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}` } });
     },
     stageChannels(key, nextChannels, meta) {
       edit((d) => { d.fleet.channels = nextChannels; delete d.fleet.channel; });
