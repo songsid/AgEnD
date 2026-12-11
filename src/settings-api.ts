@@ -2239,7 +2239,7 @@ export function handleSettingsRequest(
       if (typeof body !== "object" || body === null || Array.isArray(body)) return json(res, 400, { error: "expected an object" });
       const restored = restoreRedactedSecrets(body, cfg.defaults);
       if ("path" in restored) return json(res, 400, { error: `redacted value has no stored credential: defaults.${restored.path}` });
-      // M-4349 / M-4367: door_operation and deployed_by are never fleet defaults (getEffectiveInstanceDefaults strips them too).
+      // M-4349, M-4372: door_operation and deployed_by are never fleet defaults (getEffectiveInstanceDefaults strips them too).
       const { door_operation: _doorOperation, deployed_by: _deployedBy, ...defaultsPatch } = officeInputPatch(restored.value) as Record<string, unknown>;
       const merged = { ...cfg.defaults, ...defaultsPatch };
       // A backend-only edit must not relabel the previous backend's model as a
@@ -2715,8 +2715,8 @@ export function handleSettingsRequest(
     const base = (exists ? cfg!.instances[name] : {}) as Record<string, unknown>;
     const restored = restoreRedactedSecrets(body as Record<string, unknown>, base);
     if ("path" in restored) { json(res, 400, { error: `redacted value has no stored credential: instances.${name}.${restored.path}` }); return; }
-    // M-4349: door_operation is written only by a Fleet door create; M-4367: deployed_by only by deploy_template. A Settings
-    // write keeps the stored ones, whatever it sends.
+    // M-4349, M-4372: door_operation and deployed_by are written only by the Fleet; a Settings write keeps the stored
+    // ones, whatever it sends.
     const { door_operation: _doorOperation, deployed_by: _deployedBy, ...patch } = officeInputPatch(restored.value) as Record<string, unknown>;
     let mergedInst: Record<string, any>;
     try { mergedInst = normalizeSettingsInstancePatch(base, patch); }

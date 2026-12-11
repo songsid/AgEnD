@@ -15,6 +15,8 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { getEffectiveInstanceDefaults } from "../src/config.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
+import { normalizeSettingsInstancePatch } from "../src/settings-instance-patch.js";
+import { prepareSettingsEffect } from "../src/settings-effect.js";
 
 const dirs: string[] = [];
 const managers: FleetManager[] = [];
@@ -71,6 +73,24 @@ describe("deployed_by is written only by deploy_template (M-4367)", () => {
     expect(fm.fleetConfig!.instances["dev"]).toMatchObject({ description: "y", deployed_by: "lead" });
     expect(saved(path).instances.plain.deployed_by).toBeUndefined();
     expect(saved(path).instances.dev.deployed_by).toBe("lead");
+  });
+
+  it("the shared instance patch (persistence and a held change's summary) keeps the stored values and gives a new agent none", () => {
+    const base = { working_directory: "/w", deployed_by: "lead", door_operation: "tok-1:op-1" };
+    expect(normalizeSettingsInstancePatch(base, { description: "y", deployed_by: "other", door_operation: "tok-9:op-9" }))
+      .toMatchObject({ description: "y", deployed_by: "lead", door_operation: "tok-1:op-1" });
+    const fresh = normalizeSettingsInstancePatch({}, { working_directory: "/w", deployed_by: "other", door_operation: "tok-9:op-9" });
+    expect([fresh.deployed_by, fresh.door_operation]).toEqual([undefined, undefined]);
+  });
+
+  it("a change held for confirmation shows neither key: its summary matches what the apply saves (Fable, #5108)", () => {
+    const { fm } = fixture(work => `instances:\n  dev:\n    working_directory: ${work}\n    deployed_by: lead\n`);
+    const { diff } = prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/dev",
+      { office_access: true, deployed_by: "other", door_operation: "tok-9:op-9" }, { config: fm.fleetConfig!, classic: {} } as never);
+    expect(diff).not.toBeNull();                                            // office_access is held for confirmation
+    const shown = JSON.stringify(diff);
+    expect(shown).toMatch(/office\\*_access/);                                // the summary escapes "_" for Markdown
+    expect(shown).not.toMatch(/deployed\\*_by|door\\*_operation|tok-9/);
   });
 
   it("a defaults.deployed_by in fleet.yaml reaches no agent, so it lets no one tear down a deployment", async () => {

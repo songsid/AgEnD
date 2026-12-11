@@ -180,7 +180,7 @@ export function getEffectiveInstanceDefaults(
     task_board: _taskBoard,
     // M-4349: an operation's own marker, written only on the agent its create made; never a default for every agent.
     door_operation: _doorOperation,
-    // M-4367: who deployed an agent (teardown_deployment's check), written only by deploy_template; never a default.
+    // M-4372: deploy_template's caller, written only on the agents it deployed (teardown's authority); never a default.
     deployed_by: _deployedBy,
     ...instanceDefaults
   } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown };
