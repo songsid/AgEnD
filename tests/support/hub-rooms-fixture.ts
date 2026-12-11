@@ -299,7 +299,8 @@ export function createHubRoomsFixture({ now = () => minutes(120), csrf = "fixtur
         return { status: 200, body: { message: msg } };
       }
       // M-3340: my own pins in a group room (a Hub with room-pins-v1): newest first, each with its message; at most 50.
-      if (sub === "pins" && features.includes("room-pins-v1") && room.kind === "group") {
+      // M-4395: the Hub assistant's one-to-one too (the Hub keeps it as a room); an agent's one-to-one has none (404).
+      if (sub === "pins" && features.includes("room-pins-v1") && (room.kind === "group" || (room.kind === "direct" && room.assistant))) {
         const mine = pinsOf(room.id);
         const view = () => ({ pins: mine.map(x => ({ messageId: x.id, pinnedAt: x.at, message: room.messages.find(y => y.id === x.id) })).filter(x => x.message) });
         if (!m[3] && method === "GET") return { status: 200, body: view() };
