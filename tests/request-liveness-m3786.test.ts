@@ -51,7 +51,7 @@ function deliver(id: string, outcome: "delivered" | "failed" = "delivered") {
   expect(outbox.complete(id, target, attemptNo, outcome)).toBe(true);
 }
 
-function rig() {
+function rig(isInstance: (name: string) => boolean = () => true) {
   const cards: LivenessCard[] = [];
   const facts: AssigneeFacts = { process: "running", execution: { state: "idle", since: start } };
   const sent: string[] = [];
@@ -59,11 +59,11 @@ function rig() {
   const deps = {
     settings: () => settings, plannedRestart: () => false, startedAt: () => start - 10 * minute,
     claimedCards: () => cards, facts: (name: string) => name === "reviewer" ? facts : null,
-    backgroundBusy, isInstance: () => true,
-    deliver: (to: string, content: string, key: string) => {
+    backgroundBusy, isInstance,
+    deliver: vi.fn((to: string, content: string, key: string) => {
       if (outbox.admitSystemNotice(to, key, content)) sent.push(content);
       return true;
-    },
+    }),
     withdraw: (key: string) => outbox.withdrawWaitingNotices(key, item => item === key, "withdrawn").length,
     noticeState: (key: string) => outbox.noticeStateByKey(key),
     ledger: scheduler.liveness,
@@ -97,6 +97,7 @@ it("notifies once at the prompt threshold even while the request is queued, then
     requests: { ...r.deps.requests, ledger: scheduler.requestLiveness } });
   await restarted.tick();
   expect(r.sent).toEqual([promptText]);
+  expect(r.deps.deliver).toHaveBeenCalledTimes(1);
   r.facts.prompt = null;
   await restarted.tick();
   expect(outbox.noticeStateByKey(episode.noticeKey!)).toBe("cancelled");
@@ -154,4 +155,32 @@ it("covers the wait with a claimed card for the same pair and ignores failed req
   deliver(request.deliveryId, "failed");
   await r.sweep.tick();
   expect(r.sent).toHaveLength(1);
+});
+
+it.each(["prompt", "quiet"])("keeps a %s notice from a non-instance sender", async kind => {
+  const r = rig(name => name !== "agend-hub");
+  const request = admit("agend-hub", "reviewer", "person-request", true);
+  if (kind === "prompt") r.facts.prompt = { since: start };
+  else deliver(request.deliveryId);
+  vi.setSystemTime(start + 4 * minute);
+  expect(outbox.requestLivenessWaits()).toEqual([{
+    sender: "agend-hub", target: "reviewer", deliveredAt: kind === "prompt" ? null : start,
+  }]);
+
+  await r.sweep.tick();
+  expect(r.deps.deliver).not.toHaveBeenCalled();
+  expect(scheduler.requestLiveness.listOpen()).toEqual([]);
+});
+
+it("ignores a pending request when its reply arrived before the sweep", async () => {
+  const r = rig();
+  r.facts.prompt = { since: start };
+  const request = admit("sender", "reviewer", "early-answer", true);
+  admit("reviewer", "sender", "early-answer", false);
+  vi.setSystemTime(start + 4 * minute);
+  expect(outbox.get(request.deliveryId)?.state).toBe("queued");
+
+  await r.sweep.tick();
+  expect(r.deps.deliver).not.toHaveBeenCalled();
+  expect(scheduler.requestLiveness.listOpen()).toEqual([]);
 });
