@@ -1,5 +1,5 @@
 // Offline scene build: editable public data and images, plus a presealed optional start.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -32,14 +32,22 @@ export function readContent(root = directory) {
   return content;
 }
 
-function inlineCss(root, name) {
+// The images are downloaded separately; stop before building if any image listed in assets-manifest.json is absent.
+export function checkAssets(root = directory, assets = join(root, "assets")) {
+  const missing = json(join(root, "assets-manifest.json")).files.map(({ path }) => path.replace(/^assets\//, ""))
+    .filter((name) => { try { return !statSync(join(assets, name)).isFile(); } catch { return true; } });
+  if (missing.length) throw new Error(`${missing.length} image(s) listed in assets-manifest.json are missing, starting with assets/${missing[0]}. Run \`node tools/fetch-assets.mjs\` first`);
+}
+
+function inlineCss(root, assets, name) {
   return read(root, name).replace(/scene-asset:([a-z0-9/._-]+\.(?:png|webp))/g, (_, source) => {
-    const image = picture(join(root, "assets"), source);
+    const image = picture(assets, source);
     return `data:image/${source.endsWith(".webp") ? "webp" : "png"};base64,${image.bytes.toString("base64")}`;
   });
 }
 
-export function buildGame({ root = directory, publicOnly = false } = {}) {
+export function buildGame({ root = directory, assets = join(root, "assets"), publicOnly = false } = {}) {
+  checkAssets(root, assets);
   const content = readContent(root);
   const config = json(join(root, "build.json"));
   const protectedStart = json(join(root, "content/protected-start.json"));
@@ -50,13 +58,13 @@ export function buildGame({ root = directory, publicOnly = false } = {}) {
     content.pack.startKey = protectedStart.key;
     content.pack.sealed = protectedStart.sealed;
   }
-  const packs = buildPacks(config, { layout: content.artwork.layout, avatars: content.artwork.avatars, aliases: content.artwork.aliases }, join(root, "assets"));
+  const packs = buildPacks(config, { layout: content.artwork.layout, avatars: content.artwork.avatars, aliases: content.artwork.aliases }, assets);
   const suite = { legacyId: config.id, members: packs.map((pack) => pack.member) };
   Object.assign(content.artwork, { packId: packs[0].member.id, title: config.title, versionTag: packs[0].member.versionTag,
     files: suite.members.flatMap((member) => member.files), packageSet: suite });
   const sources = modules.map((name) => read(root, `src/${name}`).replace(/^import .*\n/gm, "")
     .replace(/^export (?=function |const |let |async function )/gm, "").replace(/^export\s*\{[^}]*\};?\s*$/gm, "")).join("\n");
-  const css = ["style.css", "battle.css", "realtime.css", "operations.css", "ui-overrides.css"].map((name) => inlineCss(root, name)).join("\n");
+  const css = ["style.css", "battle.css", "realtime.css", "operations.css", "ui-overrides.css"].map((name) => inlineCss(root, assets, name)).join("\n");
   if (/<\/script/i.test(sources) || /<\/style/i.test(css)) throw new Error("Script or style contains an HTML end tag");
   if (!/^[a-z][a-z0-9-]*$/.test(content.world.mainWorld)) throw new Error("Invalid main-world ID");
   const html = read(root, "shell.html").replace('<script id="content" type="application/json">',

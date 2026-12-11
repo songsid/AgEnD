@@ -1,4 +1,5 @@
-// Chromium smoke test with real image bytes and a stand-in host; no fleet or real login credentials.
+// Chromium smoke test with the downloaded images (run tools/fetch-assets.mjs first) and a stand-in host;
+// no fleet or real login credentials.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { buildGame } from "../build.mjs";

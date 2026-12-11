@@ -1,19 +1,35 @@
-// Real offline build and host-format checks; no live fleet, credentials or model processes.
-import { beforeAll, expect, test } from "vitest";
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+// Real offline build and host-format checks; no live fleet, network, credentials or model processes.
+// The downloaded images are not needed: every image listed in assets-manifest.json is replaced by a 1x1 stand-in.
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createCipheriv, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import { createCipheriv, createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { Script, createContext } from "node:vm";
-import { buildGame, directory, readContent } from "../build.mjs";
+import { buildGame, checkAssets, directory, readContent } from "../build.mjs";
 import { buildPacks, LIMITS, picture, sourceFile } from "../tools/pack.mjs";
+import { fetchAssets } from "../tools/fetch-assets.mjs";
 import { SKIN_LIMITS, checkSkinUpload } from "../../../src/web-office-skins.ts";
 import { parseSceneManifest } from "../../../src/scene-actions.ts";
 import { parseSceneFeaturePatch } from "../../../src/ui/test-room-features.js";
 import { checkPackSet } from "../../../src/web-office-pack-sets.ts";
 
+const STAND_INS = {
+  png: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"),
+  webp: Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64"),
+};
+const manifest = JSON.parse(readFileSync(join(directory, "assets-manifest.json"), "utf8"));
+const assets = mkdtempSync(join(tmpdir(), "scene-example-assets-"));
+for (const { path } of manifest.files) {
+  const file = join(assets, path.replace(/^assets\//, ""));
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, STAND_INS[path.endsWith(".webp") ? "webp" : "png"]);
+}
+
 let built;
-beforeAll(() => { built = buildGame(); }, 60_000);
+beforeAll(() => { built = buildGame({ assets }); }, 60_000);
+afterAll(() => rmSync(assets, { recursive: true, force: true }));
 
 test("all three packs pass the host's real upload checker with matching hashes and budgets", () => {
   const records = new Map();
@@ -65,7 +81,7 @@ test("public character data and pictures exclude the protected character; the se
 });
 
 test("the optional public scene omits the sealed start and its login metadata", () => {
-  const publicBuild = buildGame({ publicOnly: true });
+  const publicBuild = buildGame({ assets, publicOnly: true });
   const content = JSON.parse(publicBuild.html.match(/<script id="content"[^>]*>([^]*?)<\/script>/)[1]);
   expect(content.pack.startKey).toBeUndefined();
   expect(content.pack.sealed).toBeUndefined();
@@ -80,20 +96,20 @@ test("asset paths cannot escape through traversal or symlinks", () => {
     symlinkSync(join(temp, "outside.png"), join(temp, "assets/link.png"));
     expect(() => sourceFile(join(temp, "assets"), "../outside.png")).toThrow();
     expect(() => sourceFile(join(temp, "assets"), "link.png")).toThrow("outside its source directory");
-    expect(sourceFile(join(directory, "assets"), "build-marker.png")).toContain("build-marker.png");
+    expect(sourceFile(assets, "build-marker.png")).toContain("build-marker.png");
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
 test("duplicated source assets are refused before an invalid pack set can be written", () => {
   const config = JSON.parse(readFileSync(join(directory, "build.json"), "utf8"));
   config.groups[1].files.push(config.groups[0].files[0]);
-  expect(() => buildPacks(config, {}, join(directory, "assets"))).toThrow("Duplicate or reserved asset");
+  expect(() => buildPacks(config, {}, assets)).toThrow("Duplicate or reserved asset");
 });
 
 test("image dimension checks reject a header above the official limit", () => {
   const temp = mkdtempSync(join(tmpdir(), "scene-example-size-"));
   try {
-    const bytes = Buffer.from(readFileSync(join(directory, "assets/build-marker.png")));
+    const bytes = Buffer.from(readFileSync(join(assets, "build-marker.png")));
     bytes.writeUInt32BE(LIMITS.side + 1, 16);
     writeFileSync(join(temp, "large.png"), bytes);
     expect(() => picture(temp, "large.png")).toThrow("Invalid image dimensions");
@@ -123,4 +139,65 @@ test("the browser's crypto opens a synthetic account and ciphertext, refusing a 
   expect(JSON.parse(JSON.stringify(await context.cryptoTest.openSealedJson(opened, sealed)))).toEqual({ example: "synthetic protected dialogue" });
   box.data[box.data.length - 1] ^= 1;
   expect(await context.cryptoTest.openSealedJson(opened, { ...sealed, data: box.data.toString("base64") })).toBeNull();
+});
+
+test("the asset manifest lists exactly the images the build reads, and a missing one stops the build early", () => {
+  const config = JSON.parse(readFileSync(join(directory, "build.json"), "utf8"));
+  const used = new Set(["build-marker.png", ...config.groups.flatMap((group) => group.files)]);
+  for (const name of readdirSync(directory).filter((file) => file.endsWith(".css"))) {
+    for (const [, source] of readFileSync(join(directory, name), "utf8").matchAll(/scene-asset:([a-z0-9/._-]+\.(?:png|webp))/g)) used.add(source);
+  }
+  expect(manifest.files.map(({ path }) => path).sort()).toEqual([...used].map((name) => `assets/${name}`).sort());
+  const temp = mkdtempSync(join(tmpdir(), "scene-example-missing-"));
+  try {
+    expect(() => buildGame({ assets: temp })).toThrow("Run `node tools/fetch-assets.mjs` first");
+    expect(() => checkAssets(directory, assets)).not.toThrow();
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("fetch-assets checks size and sha256, falls back to the next mirror, skips good files and refuses unsafe paths", async () => {
+  const good = { "assets/a.png": STAND_INS.png, "assets/sub/b.webp": STAND_INS.webp };
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    const [, mirror, ...rest] = request.url.split("/");
+    const body = good[decodeURIComponent(rest.join("/"))];
+    if (!body) return response.writeHead(404).end();
+    // The first mirror serves damaged bytes; the second serves the real ones.
+    response.writeHead(200).end(mirror === "bad" ? Buffer.concat([body.subarray(0, -1), Buffer.from([body.at(-1) ^ 1])]) : body);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const root = mkdtempSync(join(tmpdir(), "scene-example-fetch-"));
+  const entry = (path, bytes) => ({ path, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+  const write = (files) => writeFileSync(join(root, "assets-manifest.json"), JSON.stringify({ files, mirrors: [`${base}/bad/`, `${base}/good/`] }));
+  const logs = [];
+  const fetchHere = () => fetchAssets({ root, log: (line) => logs.push(line) });
+  try {
+    write(Object.entries(good).map(([path, bytes]) => entry(path, bytes)));
+    expect(await fetchHere()).toEqual({ downloaded: 2, present: 0, failed: [] });
+    for (const [path, bytes] of Object.entries(good)) expect(readFileSync(join(root, path))).toEqual(bytes);
+    expect(requests.filter((url) => url.startsWith("/bad/"))).toHaveLength(2);
+    requests.length = 0;
+    expect(await fetchHere()).toEqual({ downloaded: 0, present: 2, failed: [] });
+    expect(requests).toEqual([]);
+
+    writeFileSync(join(root, "assets/a.png"), "changed");
+    write([entry("assets/a.png", good["assets/a.png"]), entry("assets/missing.png", STAND_INS.png), entry("assets/sub/b.webp", STAND_INS.png)]);
+    expect(await fetchHere()).toEqual({ downloaded: 1, present: 0, failed: ["assets/missing.png", "assets/sub/b.webp"] });
+    expect(logs.join("\n")).toContain("assets/missing.png: no mirror gave matching bytes");
+    expect(readFileSync(join(root, "assets/sub/b.webp"))).toEqual(STAND_INS.webp);
+    expect(readdirSync(join(root, "assets/sub")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    requests.length = 0;
+    for (const path of ["../outside.png", "assets/../build.mjs", "/etc/passwd", "C:/x.png", "assets\\x.png", "build.mjs", "assets//x.png"]) {
+      write([entry(path, STAND_INS.png)]);
+      await expect(fetchHere()).rejects.toThrow(/Refusing/);
+    }
+    expect(requests).toEqual([]);
+    expect(existsSync(join(root, "outside.png")) || existsSync(join(dirname(root), "outside.png"))).toBe(false);
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(root, { recursive: true, force: true });
+  }
 });

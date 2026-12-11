@@ -2,19 +2,36 @@
 
 A complete sample tavern scene with Chinese dialogue, 33 public characters, maps, character portraits, a messenger,
 casting, saves and an optional protected start. It is intended as a starting point for replacing the artwork and
-resources with your own. The contributor-generated AI artwork is included under MIT; see [NOTICE](NOTICE).
+resources with your own. The contributor-generated AI artwork is distributed under MIT; see [NOTICE](NOTICE).
 
-The example is self-contained. Building uses Node.js and local files only: no fleet, network, image converter,
-credentials or secret file. The generated scene contains its scripts, styles and interface artwork inline;
-the larger scene images are delivered by the host from three asset packs.
+The images are not stored in the repository. `assets-manifest.json` lists each one with its size and SHA-256, and
+a one-time download fetches them into the ignored `assets/` directory. After that, building uses Node.js and local
+files only: no fleet, network, image converter, credentials or secret file. The generated scene contains its
+scripts, styles and interface artwork inline; the larger scene images are delivered by the host from three asset
+packs.
 
-## Build
+## Download the images
 
 From the repository root, using a Node.js version supported by the repository:
 
 ```bash
+node examples/scene-game/tools/fetch-assets.mjs
+```
+
+This needs no packages. It reads `assets-manifest.json`, skips images already present with the listed size and
+SHA-256, and downloads the rest from the listed mirrors in order, keeping a file only when its size and SHA-256
+match. It exits with an error naming any file that no mirror could supply. Running it again downloads nothing.
+It also restores any listed image you have changed, so do not run it after replacing images unless you want the
+originals back.
+
+## Build
+
+```bash
 node examples/scene-game/build.mjs
 ```
+
+The build stops with "Run `node tools/fetch-assets.mjs` first" when an image listed in `assets-manifest.json` is
+missing.
 
 The ignored `examples/scene-game/dist/` directory contains:
 
@@ -55,7 +72,8 @@ re-uploading the scene. The scene checks its image inventory and version markers
 
 ## Replace art and resources
 
-- `assets/` holds the editable PNG/WebP source images used by the build. `build.json` lists each pack's files.
+- `assets/` holds the editable PNG/WebP source images used by the build, downloaded as described above.
+  `build.json` lists each pack's files.
   Replace a public image at the same path, keeping its format, dimensions and transparent padding so existing crop
   rectangles and positions still match. Metadata is removed when building.
 - `content/artwork.json` contains portrait framing, map positions, aliases and avatar cells. Update it when an
@@ -91,7 +109,10 @@ npx vitest run examples/scene-game
 node examples/scene-game/test/scene.harness.mjs
 ```
 
-The unit checks build the scene without any secret file, validate all three packs with the host's real upload
-checker, compare version hashes and limits, compile the inline JavaScript, validate the scene declaration, check
-source-path isolation, and exercise the browser's crypto with synthetic test credentials only. The browser harness
-uses Chromium through `playwright-core` (or `CHROME=<path>`) and a stand-in host; it starts no fleet or model.
+The unit checks need neither the downloaded images nor a network: they build the scene from 1x1 stand-ins for
+every image listed in `assets-manifest.json`, without any secret file. They check that the manifest lists exactly
+the images the build reads, run the download script against a local test server, validate all three packs with the
+host's real upload checker, compare version hashes and limits, compile the inline JavaScript, validate the scene
+declaration, check source-path isolation, and exercise the browser's crypto with synthetic test credentials only.
+The browser harness uses the downloaded images, Chromium through `playwright-core` (or `CHROME=<path>`) and a
+stand-in host; it starts no fleet or model.
