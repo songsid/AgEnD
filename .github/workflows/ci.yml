@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -102,7 +102,7 @@ jobs:
       - name: Skip typecheck and build on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — typecheck and build skipped."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only != 'true'
         with:
           node-version: 22
@@ -136,7 +136,7 @@ jobs:
       - name: Skip shard on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — shard ${{ matrix.shard }}/4 skipped."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only != 'true'
         with:
           node-version: 22
@@ -170,7 +170,7 @@ jobs:
       - name: Skip integration on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — integration skipped."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only != 'true'
         with:
           node-version: 22
@@ -200,7 +200,7 @@ jobs:
       - name: Skip installer tests on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — installer tests skipped."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only != 'true'
         with:
           node-version: 22
@@ -245,7 +245,7 @@ jobs:
       - name: Skip when shards already cover these tests
         if: needs.detect-changes.outputs.text-only != 'true'
         run: echo "Not text-only — the four shards run the docs-reading tests."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only == 'true'
         with:
           node-version: 22
@@ -276,7 +276,7 @@ jobs:
       - name: Skip the UI gate on a text-only PR
         if: needs.detect-changes.outputs.text-only == 'true'
         run: echo "Text-only PR — UI gate skipped."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.text-only != 'true'
         with:
           node-version: 22
@@ -523,7 +523,7 @@ jobs:
       - name: Skip unless packaging changed
         if: needs.detect-changes.outputs.packaging != 'true'
         run: echo "Not a packaging change — skipping install smoke."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.packaging == 'true'
         with:
           node-version: ${{ matrix.node }}
@@ -622,7 +622,7 @@ jobs:
       - name: Skip unless packaging changed
         if: needs.detect-changes.outputs.packaging != 'true'
         run: echo "Not a packaging change — previous-release rollback proof not needed."
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.detect-changes.outputs.packaging == 'true'
         with:
           node-version: '22'
