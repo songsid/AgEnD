@@ -41,8 +41,8 @@ const lookup: LookupFunction = (_host, options, callback) => options.all
   : callback(null, "127.0.0.1", 4);
 const MIN = 60_000;
 
-async function hub() {
-  const r = await companyJoinRig(port => { dc.port = port; }); cleanup.push(r.close);
+async function hub(now?: () => number) {
+  const r = await companyJoinRig(port => { dc.port = port; }, { now }); cleanup.push(r.close);
   const admin = await r.signIn("alice"); await r.enable(admin);
   expect((await r.call(admin, "PUT", "/hub/v1/admin/company-join", { enabled: true, expectedRevision: 1 })).status).toBe(200);
   return r;
@@ -85,6 +85,21 @@ describe("a Fleet clock off from the Hub's: the join judges the Hub's windows in
         expect(Math.abs(Number(l.fields.clockOffsetMs) + skew), String(l.fields.request)).toBeLessThan(1_000);
       }
     }, 30_000);
+
+  it("finishes a skewed Fleet's first redeem after the former one-minute deadline", async () => {
+    let elapsed = 0;
+    const r = await hub(() => Date.now() + elapsed), f = fleet(r, () => elapsed - 2_500);
+    const pending = await f.controller.start(startInput(r), f.authority);
+    const bridge = f.controller.bridge(pending.operationId, f.session);
+    const opened = await r.call(null, "POST", "/hub/join/open", new URLSearchParams({ requestId: bridge.requestId, state: bridge.state }).toString(),
+      { "Content-Type": "application/x-www-form-urlencoded", Origin: startInput(r).fleetOrigin });
+    expect(opened.status).toBe(303);
+    const browser = await r.signIn("carol"); browser.cookie += "; " + opened.cookie;
+    expect((await r.call(browser, "POST", "/hub/v1/join/approve", { requestId: bridge.requestId })).status).toBe(200);
+    elapsed = 75_000;
+    expect(await f.controller.status(pending.operationId, f.session)).toMatchObject({ state: "saved", issued: true });
+    expect(f.lines.some(l => l.event === "request" && l.fields.request === "redeem" && l.fields.result === "ok")).toBe(true);
+  }, 30_000);
 
   it.each([[-6 * MIN, "behind"], [6 * MIN, "ahead"]] as const)("%i ms off (past 5 minutes): the lookup says so before any sign-in, and Start is refused as the clock", async (skew, way) => {
     const r = await hub(), f = fleet(r, skew);

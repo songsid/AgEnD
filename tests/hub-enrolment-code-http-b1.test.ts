@@ -215,16 +215,50 @@ describe("B1 enrolment-code protected routes and actual join", () => {
     expect(r.db.prepare("SELECT count(*) n FROM hub_enrolment_code_uses").get()).toEqual({ n: 0 });
   });
   it("expired redemption reservations release code capacity without any Fleet status poll", async () => {
-    // This tests a one-minute reservation, not the code's end-of-day expiry (CI can cross midnight).
+    // This tests a five-minute reservation, not the code's end-of-day expiry (CI can cross midnight).
     const nearMidnight = new Date(); nearMidnight.setHours(23, 59, 30, 0); let now = nearMidnight.getTime();
     const { r, admin } = await world(false, () => now), code = await make(r, admin, { maxUses: 1, expires: "1h" }), a = await begin(r, code.code);
     expect((await a.approve("carol")).status).toBe(200);
-    now += 60_001;
+    now += 300_000;
     const b = await begin(r, code.code); expect((await b.approve("dan")).status).toBe(200);
     const old = JSON.parse((r.db.prepare("SELECT body FROM hub_company_join_requests WHERE id=?").get(a.binding.requestId) as any).body);
     expect(old).toMatchObject({ stage: "ended", reason: "expired" });
     expect((await b.redeem()).status).toBe(200);
     expect((await a.redeem()).status).toBeGreaterThanOrEqual(400);
+    expect(r.db.prepare("SELECT uses FROM hub_enrolment_codes WHERE id=?").get(code.id)).toEqual({ uses: 1 });
+  });
+  it("code expiry retires an approved reservation before its redeem deadline", async () => {
+    let now = Date.now();
+    const { r, admin } = await world(false, () => now), code = await make(r, admin, { expires: "1h", maxUses: 1 });
+    now = code.expiresAt - 30_000;
+    const a = await begin(r, code.code);
+    expect((await a.approve("carol")).status).toBe(200);
+    expect(r.deps.companyJoin!.records.retained(true)).toBe(1);
+    now = code.expiresAt;
+    expect((await a.redeem()).status).toBe(410);
+    expect((await a.command("status")).body).toMatchObject({ state: "ended", reason: "code-ended", issued: false });
+    expect(r.deps.companyJoin!.records.retained(true)).toBe(0);
+    expect(r.db.prepare("SELECT uses FROM hub_enrolment_codes WHERE id=?").get(code.id)).toEqual({ uses: 0 });
+  });
+  it.each(["cancel", "sign out", "policy deny", "directory recheck"])("%s releases the last code reservation", async reason => {
+    const { r, admin } = await world(), code = await make(r, admin, { maxUses: 1 });
+    const first = await begin(r, code.code), browser = await first.openBrowser("carol");
+    expect((await r.call(browser, "POST", "/hub/v1/join/approve", { requestId: first.binding.requestId })).status).toBe(200);
+    const service = r.deps.companyJoin!;
+    expect(service.records.retained(true)).toBe(1);
+    if (reason === "cancel") expect((await first.command("cancel")).status).toBe(200);
+    if (reason === "sign out") expect((await r.call(browser, "DELETE", "/hub/v1/session")).status).toBe(200);
+    if (reason === "policy deny") await exclude(r, admin, "carol");
+    if (reason === "directory recheck") {
+      r.people.find(p => p.login === "carol")!.eligible = false;
+      expect((await first.redeem()).status).toBe(403);
+    }
+    expect(service.records.get(first.binding.requestId).stage).toBe("ended");
+    expect(service.records.retained(true)).toBe(0);
+    const next = await begin(r, code.code);
+    expect((await next.approve("dan")).status).toBe(200);
+    expect((await first.redeem()).status).toBeGreaterThanOrEqual(400);
+    expect((await next.redeem()).status).toBe(200);
     expect(r.db.prepare("SELECT uses FROM hub_enrolment_codes WHERE id=?").get(code.id)).toEqual({ uses: 1 });
   });
   it("the approval audit cannot retire the code and leave an approved reservation", async () => {
