@@ -15,6 +15,7 @@ import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
 import { presenceDot } from "./hub-room-presence.js";
 import { pasteToAttach } from "./hub-attachments.js";
+import { registerDraftSource } from "/assets/page-reload.js";
 
 const ONLINE = new Set(["online", "idle", "working"]);
 const agentsOf = (detail) => (detail?.members || []).filter((m) => m.kind === "agent" || m.kind === "later");
@@ -229,6 +230,14 @@ export function keepHubDraft(key, draft) {
   if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
   draftVersions.set(key, hubDraftVersion(key) + 1);
 }
+// M-4381 PR2: a reload (or signing in again) keeps the rooms' unsent text, and a quiet one waits while there is any.
+// Each draft is kept under its own key, which names the account it was typed under: another account never sees it.
+registerDraftSource({
+  id: "hub",
+  save: () => { const out = {}; for (const [k, d] of hubDrafts) if (d && (d.text || "").trim()) out[k] = d; return Object.keys(out).length ? out : null; },
+  restore: (kept) => { if (kept && typeof kept === "object") for (const [k, d] of Object.entries(kept)) if (d && typeof d.text === "string" && !hubDraft(k)) keepHubDraft(k, d); },
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()), files: false }),
+});
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended
  * (`epoch`). #5146 review: the box shown for that room now (this composer, or the one of the room opened again before the

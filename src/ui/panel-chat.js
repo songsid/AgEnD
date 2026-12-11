@@ -237,6 +237,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
+import { registerDraftSource } from "/assets/page-reload.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
@@ -458,6 +459,8 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
+  // M-4381 PR2: a reload (or signing in again) keeps each chat's unsent text, and waits while there is any.
+  registerDraftSource({ id: "chat", save: () => store.keptDrafts(), restore: (kept) => store.restoreDrafts(kept), unsent: () => store.unsentWork() });
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
   // #1554: its words in the page's language (chat.pv*); a key the dictionary does not have keeps preview.js's English.
