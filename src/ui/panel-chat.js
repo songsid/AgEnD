@@ -231,7 +231,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
   return html`<${Menu} items=${all} label=${t("app.more")} />`;
 }
 import "/assets/chat-strings.js";
-import { confirmedWrite, selfConfirmed } from "./settings-confirm.js";
+import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
@@ -542,11 +542,14 @@ const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${s
 const composerLabel = (inst, name) => (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
 /** #2478: a touch screen (a coarse pointer) — Return is a new line there and only the Send button sends. Asked each time. */
 
+const deletingChats = createStore([]);
+
 export function ChatPanel({ route, navKey }) {
   const pane = paneContext.usePane?.();
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
+  const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
   // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
     exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
@@ -574,7 +577,7 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
-  if (!app.ready) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
+  if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
   return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
@@ -1732,10 +1735,47 @@ function FileChip({ f, i, name, bindings }) {
 
 // ── Dialogs ──
 
-export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }) {
-  // The dialog's own lease: it ends when the dialog goes (closed, or the chat left for another page). The delete
-  // may still finish on the server, and says so, but a dialog that is gone never closes or navigates the page the
-  // person is on now (#1425 review).
+register("chatDelete", {
+  en: {
+    topicDeleted: "{0}'s topic was deleted too.",
+    topicGeneral: "The General topic was kept.",
+    topicShared: "The topic was kept because another agent uses it.",
+    topicUnavailable: "The topic was kept because its bot connection was unavailable.",
+    topicPermission: "The topic was kept because its bot doesn't have permission to delete it.",
+    topicKept: "The topic was kept.",
+  },
+  "zh-TW": {
+    topicDeleted: "{0} 的主題也已一併刪除。",
+    topicGeneral: "General 主題已保留。",
+    topicShared: "這個主題仍有其他 Agent 使用，因此已保留。",
+    topicUnavailable: "這個主題的機器人連線無法使用，因此已保留。",
+    topicPermission: "這個主題的機器人沒有刪除權限，因此已保留。",
+    topicKept: "主題已保留。",
+  },
+});
+
+function deleteTopicNote(name, result) {
+  if (result?.topic_deleted === true) return t("chatDelete.topicDeleted", name);
+  if (result?.topic_deleted !== false) return "";
+  // The current API returns English reasons. Use them only to choose localized copy.
+  const reason = typeof result.topic_reason === "string" ? result.topic_reason : "";
+  if (reason.startsWith("the agent has no topic") || reason === "topic not found") return "";
+  if (reason === "the General topic is never deleted") return t("chatDelete.topicGeneral");
+  if (reason.startsWith("the topic is also used by ")) return t("chatDelete.topicShared");
+  if (/^the agent's bot (?:is not connected|changed)|^the Telegram bot is not connected to its group$/.test(reason)) return t("chatDelete.topicUnavailable");
+  if (/^the (?:Telegram|Discord) bot lacks the |^this (?:telegram|discord) bot cannot delete topics$/.test(reason)) return t("chatDelete.topicPermission");
+  return t("chatDelete.topicKept");
+}
+
+function leaveDeletedChat(name) {
+  const route = navStore.get().route;
+  if (route?.panel !== "chat" || route.instance !== name) return;
+  try { if (localStorage.getItem("agend_last_instance") === name) localStorage.removeItem("agend_last_instance"); } catch { /* storage blocked */ }
+  navigate("/ui", { replace: true });
+}
+
+export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDeletedChat(name) }) {
+  // The dialog lease owns its form. The route stamp owns navigation after the card takes over.
   const lease = useLease(`delete:${name}`);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1755,31 +1795,36 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("
     if (typed !== want || busy) return;
     setBusy(true);
     asked.current++;                                   // what was asked before now is no longer news
-    let r, handedOver = false;
-    // Deleting an instance may need a fleet admin's confirmation (#1423): then the dialog goes at once and the shell
-    // follows the request. From then on the dialog is done: the decision is said in a toast, and it never closes or
-    // navigates anything (the person may be anywhere by then).
+    const requestedFrom = navStore.get();
+    const request = { name };
+    deletingChats.set((requests) => [...requests, request]);
+    try { await remove(requestedFrom); }
+    finally { deletingChats.set((requests) => requests.filter((pending) => pending !== request)); }
+  }
+  async function remove(requestedFrom) {
+    let res, error, handedOver = false;
+    const outcome = (result) => [t("chat.instanceDeleted", name), deleteTopicNote(name, result)].filter(Boolean).join(" · ");
     try {
-      const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
-        onPending: (_id, view) => { handedOver = true; toast(t(selfConfirmed(view) ? "app.pendingSelfSent" : "app.pendingSent")); if (lease.current()) { setBusy(false); onClose(); } } });
-      r = res.ok ? res.body || {} : { error: refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()
-        : refusedRunning(res.body) ? runningText() : (res.body && res.body.error) || `HTTP ${res.status}` };
-      // Changed while the dialog was open: the refusal's own count is shown at once, then what is there now (a failed
-      // re-read keeps the refusal's). Delete stays held until then, so the next one is an informed one.
-      if (refusedForChanges(res.body)) {
-        if (lease.current()) setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });
+      res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
+        displayOutcome: outcome,
+        onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
+      if (!res.ok) error = refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()
+        : refusedRunning(res.body) ? runningText() : res.body?.error || `HTTP ${res.status}`;
+      // A refusal for changes made while the dialog was open gives us the new count. Keep Delete held until the re-read.
+      if (refusedForChanges(res.body) && lease.current()) {
+        setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });
         const mine = ++asked.current, now = await worktreeChangesOf(name);
         if (now && lease.current() && asked.current === mine) setWorktree(now);
       }
-    } catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
-    if (r && r.error) { toast(r.error, false); if (!handedOver && lease.current()) setBusy(false); return; }
-    toast(t("chat.instanceDeleted", name));
-    // The agent's own topic went too, or stayed with the reason (the server's own words: no new string here).
-    if (r.topic_note) toast(r.topic_note, r.topic_deleted !== false);
-    if (handedOver || !lease.current()) return;
-    setBusy(false);
-    onClose();
-    onDeleted();
+    } catch (err) { error = err?.message || t("chat.disconnected"); }
+    const dialogCurrent = !handedOver && lease.current();
+    if (!handedOver) {
+      toast(error || outcome(res?.body), !error);
+      if (dialogCurrent) { setBusy(false); if (!error) onClose(); }
+    }
+    if (error || !res?.ok || navStore.get().seq !== requestedFrom.seq) return;
+    const originalChat = requestedFrom.route?.panel === "chat" && requestedFrom.route.instance === name;
+    if (dialogCurrent || originalChat) onDeleted();
   }
   return html`<${Dialog} title=${t("chat.deleteTitle", name)} onClose=${onClose} busy=${busy}
     actions=${html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${t("chat.cancel")}</button>
@@ -1822,8 +1867,7 @@ export function SidebarChatMenu({ inst, context, onClose, favorite = null }) {
     ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${inst.display_name || name}
         verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} onUsage=${() => setPhase("usage")} onClose=${dismiss} />`
     : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", inst.display_name || name)} />` : null}
-    ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss}
-      onDeleted=${() => { if (navStore.get().route?.instance === name) navigate("/ui"); }} />` : null}
+    ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss} />` : null}
     ${phase === "pins" ? html`<${PinsDialog} name=${name} onClose=${dismiss} onJump=${pin => { dismiss(); navigate(`${chatPath(name)}#m=${encodeURIComponent(pin.key)}`); }} />` : null}
     ${phase === "usage" ? html`<${UsageDialog} owner=${`chat:${name}`} onClose=${dismiss} />` : null}
     ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}
