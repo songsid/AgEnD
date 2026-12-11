@@ -150,7 +150,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     // Never quiet within its wait: not sent, no stamp.
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
     expect(stamped).toBeNull();
-    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: true });
+    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: false });
     // Quiet a moment later (the handoff's paste done): held until then, then stamped and sent.
     const before = Date.now();
     setTimeout(() => { quiet = true; }, 120);

@@ -19222,7 +19222,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
         // turn's reply can come after the stamp. Not quiet by `quietWaitMs` (or no longer closing): dropped unsent.
-        ...(opts?.onInput ? { waitForIdle: true, beforeInput: async () => {
+        // Not the Fleet's idle-gated queue: this hold is the gate (idle, and the daemon's own queue empty), right at the
+        // connected hand-off — a gated queue behind the child's handoff kept it from ever reaching here (rule 3).
+        ...(opts?.onInput ? { waitForIdle: false, beforeInput: async () => {
           const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
           let told = false;
           for (;;) {
