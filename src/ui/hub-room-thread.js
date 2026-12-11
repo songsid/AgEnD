@@ -73,6 +73,9 @@ const freshPostKey = () => {
   const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
+/** A row of mine carrying this post key (the Hub scopes a key to the room and its author); never my own local stand-in. */
+const mineWithKey = (m, key, me) => !!m && !!key && m.idempotencyKey === key && !!me && m.author?.id === me && !String(m.id).startsWith("local:");
+const sameAuthor = (a, b) => (a?.author?.id || "") === (b?.author?.id || "");
 export function hubChatWide() { try { return localStorage.getItem(WIDE_KEY) === "on"; } catch { return false; } }
 function setHubChatWide(on) { try { if (on) localStorage.setItem(WIDE_KEY, "on"); else localStorage.removeItem(WIDE_KEY); } catch { /* this tab only */ } }
 /** The Fleet chat's narrow screen (panel-chat.js narrowScreen): no 「全寬」 there — the column is the screen's already. */
@@ -355,7 +358,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // stream, or is in a page read after the room was opened again, even when the send's own answer was lost) is retired
     // in favour of that copy: reconciled before it is ever shown as failed.
     if (st.loaded) {
-      for (const e of outbox.list()) if (st.messages.some((m) => m.idempotencyKey === e.key && !String(m.id).startsWith("local:"))) outbox.retire(e.clientId, { quiet: true });
+      // Prism on #5159: the Hub scopes a post's key to the room and its author — only my own row with the key confirms it.
+      const me = st.detail?.me?.id || meId;
+      if (me) for (const e of outbox.list()) if (st.messages.some((m) => mineWithKey(m, e.key, me))) outbox.retire(e.clientId, { quiet: true });
       const outs = outbox.list();
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
@@ -363,7 +368,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
-    const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
+    // A key is the author's (the Hub scopes it to the room and author): another person's row with the same key is another post.
+    const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey && sameAuthor(x, m)));
     // The server always sends the whole message: one without reactions has none left (M-3127), never the old ones.
     // M-3951: my message drawn at send (`local:`) is replaced whole: its optimistic stage never outlives the Hub's copy.
     if (i >= 0 && (m.removed || st.messages[i].removed === "with-question" || st.messages[i].id.startsWith("local:"))) st.messages[i] = m;
@@ -423,7 +429,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     askAt.set(parent.id, ++liveTick); liveAsk.set(parent.id, parent.ask);
     const p = st.messages.find((x) => x.id === parent.id); if (p) p.ask = parent.ask;
   };
-  const sameRow = (x, m) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey);
+  const sameRow = (x, m) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey && sameAuthor(x, m));
   /** What to keep of a page row `m` (read from `since`) next to the held copy `x`: the held row when the stream sent a
    *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
   const pageRow = (m, since, x) => {
@@ -496,7 +502,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
           // M-4031: a whole live copy newer than this read stays; a live `ask` alone is laid over the page's row.
           return pageRow(m, since, st.messages.find((y) => sameRow(y, m)));
         });
-        const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
+        const inFresh = (x) => fresh.some((m) => m.id === x.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey && sameAuthor(x, m)));
         // Held before the read and not in it: older than the page (it reaches back to a held row). Arrived during the read,
         // or still being sent: after it.
         // M-4127 (Prism #4776): a held answer-to-come whose question is in the page but which the page no longer has is gone
@@ -603,7 +609,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       // M-3951: my message shows at once, as the Fleet chat's does: in a 1:1 with its ◷ until the Hub's copy replaces it.
       // Files keep today's path (their chips stay in the composer until the Hub has them).
       // Prism #4676 (3): a retry whose first try the stream already delivered (only its answer was lost) draws nothing new.
-      const confirmed = st.messages.some((m) => m.idempotencyKey === idempotencyKey && !m.id.startsWith("local:"));
+      const confirmed = st.messages.some((m) => mineWithKey(m, idempotencyKey, st.detail?.me?.id || meId));
       // M-4396: `draw: false` — the room page already shows this message as its sending bubble.
       const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = draw && !files?.length && !!text && !!me && !confirmed;
       if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
@@ -623,6 +629,18 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       if (ok && sent && st.detail?.room?.kind === "direct" && sent.receiptStage === "queued") void catchUp();
       // M-4027: the key this send carried (a retry must repeat the key of exactly what it sends).
       return r && typeof r === "object" ? { ...r, sentKey: idempotencyKey } : r;
+    },
+    /**
+     * M-4396 (Prism on #5159): a send's answer, applied to the room's store open when it comes (not the one open when the
+     * send started): the stored message drawn at once, as send() does, even with no stream event for it.
+     */
+    acceptSent(r) {
+      if (!st.live || !r || !r.ok) return;
+      const { ok, ...bare } = r;
+      const sent = r.message ? r.message : typeof bare.id === "string" && typeof bare.roomId === "string" ? bare : null;
+      if (!sent || st.messages.some((m) => m.id === sent.id)) return;
+      upsert(sent); changed();
+      if (st.detail?.room?.kind === "direct" && sent.receiptStage === "queued") void catchUp();
     },
     older, findQuoted,
     /**
@@ -762,18 +780,21 @@ const outboxes = new Map();
 let outboxEpoch = 0;
 const freeOutFiles = (e) => { for (const f of e?.files || []) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } } };
 export function forgetHubOutbox() {
-  const all = [...outboxes.values()];
-  outboxes.clear(); outboxEpoch++;
-  for (const o of all) o.drop();
+  outboxEpoch++;
+  for (const o of outboxes.values()) o.drop();
 }
 function makeOutbox() {
-  const epoch = outboxEpoch, subs = new Set();
-  let list = [], turn = Promise.resolve(), dead = false, store = null;
+  const subs = new Set();
+  // `gen`: the session generation this outbox serves now. A session boundary empties it and moves it on (a mounted room
+  // keeps its outbox: what is sent after the boundary is admitted in the new generation); a send in flight from before
+  // carries its own generation and stops at the next step.
+  let list = [], turn = Promise.resolve(), gen = outboxEpoch, store = null;
   const notify = () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   return {
     list: () => list,
     take: (clientId) => list.find((e) => e.clientId === clientId) || null,
-    add(e) { if (dead) return; list = [...list, e]; notify(); },
+    /** Admitted into the session's generation now: false only when it could not be (the caller keeps the words). */
+    add(e) { if (gen !== outboxEpoch) { for (const x of list) freeOutFiles(x); list = []; turn = Promise.resolve(); gen = outboxEpoch; } list = [...list, { ...e, gen }]; notify(); return true; },
     patch(clientId, fn) { let hit = false; list = list.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) notify(); return hit; },
     /** Out of the outbox (sent, stored, deleted, put back): its local previews go with it. */
     retire(clientId, { quiet = false } = {}) {
@@ -783,11 +804,16 @@ function makeOutbox() {
       if (!quiet) notify();
       return e;
     },
-    drop() { dead = true; for (const e of list) freeOutFiles(e); list = []; notify(); },
+    drop() { for (const e of list) freeOutFiles(e); list = []; turn = Promise.resolve(); gen = outboxEpoch; notify(); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
-    /** A send's place in the room's post order, taken when it is sent: `before` settles when every earlier post has. */
-    queue() { const before = turn; let done = () => {}; turn = new Promise((r) => { done = r; }); return { before, done }; },
-    current: () => !dead && epoch === outboxEpoch,
+    /**
+     * A send's place in the room's post order, taken when it is sent: `before` settles when every earlier send has.
+     * Prism on #5159: the tail stands for every earlier attempt — a send that ends early (its upload refused, deleted)
+     * settles its place only after those before it, so a later send never passes one still waiting.
+     */
+    queue() { const before = turn; let mine = () => {}; const own = new Promise((r) => { mine = r; }); turn = Promise.all([before, own]).then(() => {}); return { before, done: mine, gen }; },
+    /** Still this send's session generation (a boundary since: it stops). */
+    current: (g) => g === gen && gen === outboxEpoch,
     /** The room's store while its page is open (its send draws the Hub's copy at once; its rows tell a lost answer). */
     get store() { return store; }, set store(s) { store = s; },
   };
@@ -817,14 +843,15 @@ async function reuploadOut(box, client, roomId, f) {
  * Hub, and its outcome stays in the outbox for when the room is opened again).
  */
 async function deliverOut(box, client, roomId, clientId, ticket) {
+  const g = ticket.gen;
   try {
     let e = box.take(clientId);
-    if (!e) return;
+    if (!e || !box.current(g)) return;
     box.patch(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
     for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reuploadOut(box, client, roomId, f);
     for (;;) {
       e = box.take(clientId);
-      if (!e || !box.current()) return;
+      if (!e || !box.current(g)) return;
       const bad = e.files.find((f) => f.state === "failed");
       if (bad) { box.patch(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
       if (!e.files.some((f) => f.state !== "done")) break;
@@ -832,26 +859,28 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     }
     await ticket.before;                                    // the room's earlier sends post first
     e = box.take(clientId);
-    if (!e || !box.current()) return;
+    if (!e || !box.current(g)) return;
     const ids = e.files.map((f) => f.id);
     // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
     let key = e.key;
     if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
     noteKeyFiles(key, ids.join(","));
     const body = { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key };
-    const store = box.store;
     let r;
-    try { r = store ? await store.send(e.text, { ...body, draw: false }) : await client.sendRoomMessage(roomId, { text: e.text, ...body }); }
+    try { r = await client.sendRoomMessage(roomId, { text: e.text, ...body }); }
     catch { r = { ok: false, status: 0, code: "unreachable" }; }
-    if (!box.current()) return;
-    const sentKey = typeof r?.sentKey === "string" ? r.sentKey : key;
-    // Stored after all (its key came back on the stream though the answer was lost): sent. With the room left, the room
-    // read when it is opened again settles it the same way (createRoomStore's changed).
-    const stored = !r?.ok && !!box.store?.raw().some((m) => m.idempotencyKey === sentKey && !String(m.id).startsWith("local:"));
+    if (!box.current(g)) return;
+    // Prism on #5159: the answer goes to the room's store open now — the room may have been left and opened again while
+    // the post was out, and its new store may have read the room before the Hub stored it (no stream event comes after).
+    if (r?.ok) box.store?.acceptSent(r);
+    // Stored after all (my own row with its key came back on the stream though the answer was lost): sent. With the room
+    // left, the room read when it is opened again settles it the same way (createRoomStore's changed).
+    const st0 = box.store, me = st0?.detail()?.me?.id || "";
+    const stored = !r?.ok && !!st0?.raw().some((m) => mineWithKey(m, key, me));
     if (!box.take(clientId)) return;                        // deleted meanwhile
     if (r?.ok || stored) { box.retire(clientId); return; }
-    box.patch(clientId, (x) => ({ ...x, key: sentKey, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
-  } finally { ticket.done(); }
+    box.patch(clientId, (x) => ({ ...x, key, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
+  } finally { void ticket.before.then(ticket.done); }
 }
 export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
@@ -975,7 +1004,6 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     failed: (key, text) => !inBox(key) && outPatchFile(key, { state: "failed", error: text }),
   };
   const deliver = (clientId) => void deliverOut(outbox, client, roomId, clientId, outbox.queue());
-  const outSeq = useRef(0);
   const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") deliver(clientId); };
   const deleteOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state !== "failed") return; outbox.retire(clientId); };
   /** A failed send back in the box: its words before what is typed there now, its mentions, its reply (if none is started), its files. */
@@ -1037,14 +1065,15 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     const chips = filesRef.current;
     const clientId = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : freshPostKey();
     const r0 = opts.reply || null;
-    const e = { boot: "out", id: ++outSeq.current, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key: clientId,
+    const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key: clientId,
       ts: new Date().toISOString(), ...(r0 ? { replyTo: { boot: r0.boot, id: r0.id, sender: r0.sender, text: r0.text } } : {}),
       files: chips.map(outFile), outgoing: { state: "sending" },
       ask: { mentions: opts.mentions || [], replyTo: opts.replyTo, bindings: (opts.bindings || []).map((b) => ({ ...b })), reply: r0, source: typeof opts.source === "string" ? opts.source : text,
         draftKey: typeof opts.draftKey === "string" ? opts.draftKey : draftKey, since: opts.since, epoch: opts.epoch } };
+    // Prism on #5159: acknowledged (the composer clears) only once the outbox has taken it.
+    if (!outbox.add(e)) return { ok: false, status: 0, code: "unavailable", sentKey: clientId };
     if (chips.length) setFiles([]);
     setFileMsg("");
-    outbox.add(e);
     deliver(clientId);
     return { ok: true, sentKey: clientId };
   } }), [store]);

@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
-import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any;
 const mounted: AppPage[] = [];
@@ -30,22 +30,32 @@ afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); 
 const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
 /**
  * A room page whose message posts fail `fail` times (refused, never stored), then go through; files are taken.
- * `holdUploads`: each upload waits for releaseUploads(). `lostOnce`: the first post waits for releasePost(), is stored by
- * the Hub, and its answer is lost (the network fails).
+ * `holdUploads`: each upload waits for releaseUploads() (all) or releaseUpload(i, "ok" | "refuse") (the i-th asked).
+ * `lostOnce`: the first post waits for releasePost(), is stored by the Hub, and its answer is lost (the network fails).
+ * `quietOnce`: the first post waits for releasePost(), then succeeds with no stream event and nothing in the room's
+ * reads (the Hub's answer is the only word of it).
  */
-async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnce = false } = {}) {
-  const fx = createHubRoomsFixture(), posts: any[] = [], heldUploads: Array<() => void> = [];
-  let left = fail, lost = lostOnce, heldPost: (() => void) | null = null;
+async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnce = false, quietOnce = false } = {}) {
+  const fx = createHubRoomsFixture(), posts: any[] = [], heldUploads: Array<{ go: (how: string) => void; done: boolean }> = [];
+  let left = fail, lost = lostOnce, quiet = quietOnce, heldPost: (() => void) | null = null;
   const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
   g.fetch = async (url: string, init?: any) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, "");
     if (path === `/hub/v1/rooms/${roomId}/files` && init?.method === "POST") {
-      if (holdUploads) await new Promise<void>((r) => heldUploads.push(r));
+      if (holdUploads) {
+        const how = await new Promise<string>((r) => heldUploads.push({ go: r, done: false }));
+        if (how === "refuse") return json(413, { error: "too-large", code: "too-large" });
+      }
       return json(200, { file: { id: FILE_ID, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${FILE_ID}` } });
     }
     if (path === `/hub/v1/rooms/${roomId}/messages` && init?.method === "POST") {
       posts.push(JSON.parse(init.body));
       if (lost) { lost = false; await new Promise<void>((r) => { heldPost = r; }); await fx.fetch(url, init); throw new TypeError("Failed to fetch"); }
+      if (quiet) {
+        quiet = false; await new Promise<void>((r) => { heldPost = r; });
+        const b = JSON.parse(init.body);
+        return json(200, { message: { id: "msg-quiet-1", roomId, at: Date.now(), author: { kind: "person", id: FIXTURE_ME.id, name: FIXTURE_ME.name }, text: b.text, mentions: [], idempotencyKey: b.idempotencyKey } });
+      }
       if (left > 0) { left--; return json(503, { error: "busy", code: "busy" }); }
     }
     const res: any = await fx.fetch(url, init);
@@ -60,7 +70,9 @@ async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnc
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
   await until(() => pg.root.querySelector(".hub-room-page #msgIn"));
   const box = pg.root.querySelector(".hub-room-page #msgIn") as any;
-  return { pg, fx, posts, box, releaseUploads: () => { for (const r of heldUploads.splice(0)) r(); }, releasePost: () => { const r = heldPost; heldPost = null; r?.(); } };
+  const go = (u: { go: (how: string) => void; done: boolean }, how: string) => { if (!u.done) { u.done = true; u.go(how); } };
+  return { pg, fx, posts, box, releaseUploads: () => { for (const u of heldUploads) go(u, "ok"); }, releaseUpload: (i: number, how = "ok") => go(heldUploads[i]!, how),
+    uploadsAsked: () => heldUploads.length, releasePost: () => { const r = heldPost; heldPost = null; r?.(); } };
 }
 const msgIn = (pg: AppPage) => pg.root.querySelector(".hub-room-page #msgIn") as any;
 const openRoom = async (pg: AppPage, roomId: string) => {
@@ -281,5 +293,80 @@ describe("M-4396: the Hub's sending bubble", () => {
     const src = readFileSync(new URL("../src/ui/panel-hub.js", import.meta.url), "utf8");
     expect(src).toContain('import * as hubRoomThread from "./hub-room-thread.js";');
     expect(src).toMatch(/was\.login !== next\.login \|\| was\.csrf !== next\.csrf\)\) \{ forgetHubDrafts\(\); hubRoomThread\.forgetHubOutbox\?\.\(\); \}/);
+  });
+
+  // ── Prism on #5159, round 2 ──────────────────────────────────────────────────────────────────────────────────────
+  const bubbles = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg.out")] as any[];
+  it("bubbles kept across leaving the room and new ones stay apart: each its own row and its own buttons", async () => {
+    const { pg, posts } = await roomPage("room-weekly", 2);
+    await type(msgIn(pg), "First, refused"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    await openRoom(pg, "room-rd"); await openRoom(pg, "room-weekly");
+    await type(msgIn(pg), "Second, refused"); sendBtn(pg);
+    await until(() => bubbles(pg).length === 2 && bubbles(pg).every((b) => b.classList.contains("out-failed")));
+    const ids = bubbles(pg).map((b) => b.getAttribute("data-out"));
+    expect(new Set(ids).size).toBe(2);
+    fire(bubbles(pg)[0].querySelector('[data-act="deleteOut"]'), "click");   // the first goes; the second is untouched
+    await until(() => bubbles(pg).length === 1);
+    expect(bubbles(pg)[0].textContent).toContain("Second, refused");
+    fire(bubbles(pg)[0].querySelector('[data-act="retryOut"]'), "click");
+    await until(() => bubbles(pg).length === 0);
+    expect(posts.map((x) => x.text)).toEqual(["First, refused", "Second, refused", "Second, refused"]);
+  });
+
+  it("the post order holds when a send in the middle ends early: A held by its upload, B's upload refused, C waits for A", async () => {
+    const { pg, posts, releaseUpload, uploadsAsked } = await roomPage("room-weekly", 0, { holdUploads: true });
+    choose(pg); await until(() => uploadsAsked() === 1);
+    await type(msgIn(pg), "A, with a file"); sendBtn(pg);
+    choose(pg); await until(() => uploadsAsked() === 2);
+    await type(msgIn(pg), "B, with a file"); sendBtn(pg);
+    await type(msgIn(pg), "C, words only"); sendBtn(pg);
+    await until(() => bubbles(pg).length === 3);
+    releaseUpload(1, "refuse");                                         // B ends early, before A
+    await until(() => bubbles(pg).some((b) => b.classList.contains("out-failed")));
+    await settle(80);
+    expect(posts).toHaveLength(0);                                      // C still waits for A
+    releaseUpload(0);
+    await until(() => posts.length === 2);
+    expect(posts.map((x) => x.text)).toEqual(["A, with a file", "C, words only"]);
+  });
+
+  it("a session renewed while the room is open: a send after it is taken, shown and posted (never dropped as acknowledged)", async () => {
+    const { pg, fx, posts } = await roomPage("room-weekly", 0);
+    (await import("/ui/js/hub-room-thread.js" as string)).forgetHubOutbox();   // what panel-hub.js does on a new csrf, same login
+    await type(msgIn(pg), "After the renewal"); sendBtn(pg);
+    await until(() => posts.length === 1);
+    await until(() => bubbles(pg).length === 0);
+    expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "After the renewal")).toHaveLength(1);
+  });
+
+  it("a post answered after the room was left and opened again, with no stream event: the room open now shows it", async () => {
+    const { pg, posts, releasePost } = await roomPage("room-weekly", 0, { quietOnce: true });
+    await type(msgIn(pg), "Answered while away"); sendBtn(pg);
+    await until(() => posts.length === 1);
+    await openRoom(pg, "room-rd"); await openRoom(pg, "room-weekly");   // the new store reads the room before the post is stored
+    await until(() => bubble(pg));
+    releasePost();
+    await until(() => bubbles(pg).length === 0);
+    expect([...pg.root.querySelectorAll(".hub-room-page .thread .msg")].some((m: any) => m.textContent.includes("Answered while away") && !m.classList.contains("out"))).toBe(true);
+  });
+
+  it("another person's row with my bubble's key is not my send: the bubble stays; both posts are drawn", async () => {
+    const { pg, fx, posts } = await roomPage("room-weekly", 1);
+    await type(msgIn(pg), "My own words"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    const key = posts[0].idempotencyKey, room = fx.rooms.find((r: any) => r.id === "room-weekly")!;
+    const other = room.messages.find((m: any) => m.author?.kind === "person" && m.author.id !== FIXTURE_ME.id)!;
+    room.messages.push({ ...other, id: "msg-other-same-key", at: Date.now(), text: "Someone else's words", idempotencyKey: key, mentions: [] });
+    await openRoom(pg, "room-rd"); await openRoom(pg, "room-weekly");
+    await until(() => pg.root.textContent.includes("Someone else's words"));
+    expect(bubble(pg)?.classList.contains("out-failed")).toBe(true);    // not confirmed by another author's row
+    const mine = room.messages.find((m: any) => m.author?.id === FIXTURE_ME.id)!;
+    room.messages.push({ ...mine, id: "msg-mine-same-key", at: Date.now() + 1, text: "My own words", idempotencyKey: key, mentions: [] });
+    await openRoom(pg, "room-rd"); await openRoom(pg, "room-weekly");
+    await until(() => !bubble(pg));                                     // my own row with the key: confirmed
+    const texts = [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].map((m: any) => m.textContent);
+    expect(texts.some((t) => t.includes("Someone else's words"))).toBe(true);
+    expect(texts.some((t) => t.includes("My own words"))).toBe(true);
   });
 });
