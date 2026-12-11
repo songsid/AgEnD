@@ -852,7 +852,7 @@ function threadEntry(name, doc) {
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
     startReply: (x) => { store.startReply(name, x); composerField(name)?.focus(); },
-    findQuoted: (key) => store.findQuoted(name, key),
+    findQuoted: (key) => store.findQuoted(name, key), quoteSettled: (key, shown) => store.quoteSettled(name, key, shown),
     // M-3272: scroll-back — older at the very top, the unloaded newest end again at the bottom (chat-store.js loadOlder).
     onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
     onBottom: () => { void store.loadNewer(name); },

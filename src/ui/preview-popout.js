@@ -46,8 +46,9 @@ export function previewSpecFromHistory(name, locator, messages) {
 export async function readPreviewSpec(chat, name, locator, current) {
   if (!validPreviewLocator(locator) || !current()) return null;
   await chat.store.findQuoted(name, locator.msgKey); // Existing endpoint, archive limits and audience checks.
+  let spec = current() ? previewSpecFromHistory(name, locator, chat.store.state.msgs[name]) : null;
+  chat.store.quoteSettled?.(name, locator.msgKey, false);   // #5135 review: read what it needed; the chat's own hold goes
   if (!current()) return null;
-  let spec = previewSpecFromHistory(name, locator, chat.store.state.msgs[name]);
   if (spec?.att) {
     // Read through the existing same-origin attachment loader. Launch still has its own size/opt-in gate.
     const read = await loadHtmlAttachment(spec.att, undefined, { anyway: true });

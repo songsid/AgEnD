@@ -676,19 +676,21 @@ export function createChatStore(deps) {
   async function findQuoted(name, key) {
     const has = () => (s.msgs[name] || []).some(m => `${m.boot}-${m.id}` === key);
     if (has()) return true;
+    // #5135 review: this lookup owns a hold on the live 500 from its read until its quote is shown (quoteSettled) — a
+    // guest's or a read-only page has no archive to fall back on, so what the read brought must stay to be shown, whatever
+    // the reader scrolls or the thread redraws meanwhile. Its own merge keeps the full window regardless.
+    holdQuote(name, key);
     try {
       if (!s.paging[name]?.detached) {
-        // #5135 review: the reader is taken up to the quote — the live 500 hold until they are (a guest's or a read-only
-        // page has no archive to fall back on: what this read brought must stay to be shown).
-        quoteHold.add(name);
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
-        if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, capOf(name)); settleOutgoing(name); changed(name, "msgs"); }
+        if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, Math.max(capOf(name), 500)); settleOutgoing(name); changed(name, "msgs"); }
       }
       // M-3272: past the newest 500 — the archive's page around it (a search or pin jump to an older message).
       if (!has()) await loadAround(name, key);
     } catch { /* the jump says it is not there */ }
-    if (!has()) quoteHold.delete(name);
-    return has();
+    const found = has();
+    if (!found) quoteSettled(name, key, false);
+    return found;
   }
 
   // ── M-3272: scroll-back. Older pages come only when the reader reaches the very top (loadOlder, no prefetch); at most
@@ -715,17 +717,29 @@ export function createChatStore(deps) {
    */
   function capOf(name) {
     if (s.paging[name]?.olderMore !== undefined || s.paging[name]?.detached) return SCREEN_MAX;
-    return readingUp.has(name) || quoteHold.has(name) ? 500 : LIVE_HELD;
+    return readingUp.has(name) || quoteHolds.has(name) ? 500 : LIVE_HELD;
   }
   /** M-4381: the chats whose reader is scrolled up from the newest (the thread says so as it reports its Jump pill). */
   const readingUp = new Set();
+  function setReadingUp(name, up) { if (up) readingUp.add(name); else readingUp.delete(name); }
   /**
-   * #5135 review: a quote being looked up holds the live 500 whatever the thread says meanwhile — a redraw while the read
-   * is out still finds the reader at the bottom (show: false). Kept until the reveal takes the reader up (show: true),
-   * the quote is not found, or the chat is left.
+   * #5135 review: each quote lookup's own hold on the live 500 (name → key → how many lookups of it are out), from its read
+   * until its quote is shown or given up. Scrolling and redraws never touch it; one lookup never releases another's.
    */
-  const quoteHold = new Set();
-  function setReadingUp(name, up) { if (up) { readingUp.add(name); quoteHold.delete(name); } else readingUp.delete(name); }
+  const quoteHolds = new Map();
+  function holdQuote(name, key) {
+    const m = quoteHolds.get(name) || new Map();
+    m.set(key, (m.get(key) || 0) + 1); quoteHolds.set(name, m);
+  }
+  /** A lookup's quote was shown (`shown`: the reader is up there now — the scroll state holds from here) or given up. */
+  function quoteSettled(name, key, shown) {
+    const m = quoteHolds.get(name);
+    if (shown) readingUp.add(name);
+    if (!m || !m.has(key)) return;
+    const n = m.get(key) - 1;
+    if (n > 0) m.set(key, n); else m.delete(key);
+    if (!m.size) quoteHolds.delete(name);
+  }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
   async function loadOlder(name) {
@@ -931,8 +945,8 @@ export function createChatStore(deps) {
     state: s,
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     rev: () => rev,
-    setCurrent(name) { if (s.current !== name) quoteHold.delete(s.current); focused = null; s.current = name; },
-    setReadingUp,
+    setCurrent(name) { focused = null; s.current = name; },
+    setReadingUp, quoteSettled,
     show,
     onAgentReply: liveReplies.subscribe,
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,

@@ -183,12 +183,13 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.ingest(msg(601));                                               // a live message while the reader is up there: nothing goes
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
   });
-  it("#5135 review: a redraw while the quote's read is out (the thread reporting the reader at the bottom) does not drop the quote", async () => {
+  it("#5135 review: redraws, scrolling up and down, and another lookup failing while the quote's read is out do not drop the quote", async () => {
     const store = await import("/ui/js/chat-store.js") as Mod;
     const msg = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
-    let release: (() => void) | null = null;
+    let release: (() => void) | null = null, reads = 0;
     const fetch = async (path: string) => {
       if (path.startsWith("/ui/history/around")) return { ok: false, status: 403, json: async () => ({ error: "refused" }) };   // a guest's
+      if (++reads > 1) return { ok: true, status: 200, json: async () => ({ messages: [] }) };                                  // the other lookup's read
       await new Promise<void>((r) => { release = r; });
       return { ok: true, status: 200, json: async () => ({ messages: Array.from({ length: 500 }, (_, i) => msg(i + 101)) }) };
     };
@@ -209,15 +210,42 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     const found = st.findQuoted("w", "bb-300");
     await vi.waitFor(() => expect(release).not.toBeNull());
     st.ingest(msg(601));                                               // a live message redraws the thread, still at the bottom
+    st.setReadingUp("w", true); st.setReadingUp("w", false);           // the reader scrolls up and back down meanwhile
+    expect(st.findQuoted("w", "bb-99999")).toBeInstanceOf(Promise);    // another lookup, of a quote that is gone, comes and fails
+    await settle(5);
     release!();
     expect(await found).toBe(true);
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
     st.ingest(msg(602));                                               // and another redraw before the reveal
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
-    st.setReadingUp("w", true);                                        // the reveal takes the reader up: the scroll state holds now
-    st.setReadingUp("w", false);                                       // back to the newest end: the next message trims again
+    st.quoteSettled("w", "bb-300", true);                              // shown: the reader is up there, the scroll state holds now
     st.ingest(msg(603));
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+    st.setReadingUp("w", false);                                       // back to the newest end: the next message trims again
+    st.ingest(msg(604));
     expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+  });
+  it("#5135 review: the thread settles a lookup's hold where it shows the quote, and gives it up when it cannot", async () => {
+    const settled: Array<[string, boolean]> = [];
+    let have = false;
+    pg = page({ storage: { agend_tour_done: "1" } });
+    const doc = pg.document as any;
+    const scroller = doc.createElement("div"), list = doc.createElement("div");
+    scroller.append(list); doc.body.append(scroller);
+    const row = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
+    let th: Mod = null;
+    th = thread.createThread(list, scroller, {
+      t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: () => false, onEmpty() {}, onJump() {}, notice() {},
+      setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+      findQuoted: async () => { if (have) th.render([row(1), row(2)]); return have; },
+      quoteSettled: (key: string, shown: boolean) => settled.push([key, shown]),
+    });
+    th.render([row(2)]);
+    expect(await th.jumpTo("bb-1")).toBe(false);                        // not found: the store gave it up itself
+    expect(settled).toEqual([]);
+    have = true;
+    expect(await th.jumpTo("bb-1")).toBe(true);                         // found and shown
+    expect(settled).toEqual([["bb-1", true]]);
   });
   it("#5135 review: a chat holding its full 200 still announces each new reply once, and a replay of one it holds not at all", async () => {
     const store = await import("/ui/js/chat-store.js") as Mod;
