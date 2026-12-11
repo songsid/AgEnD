@@ -105,6 +105,8 @@ export const LOG_EVENT_TYPES: ReadonlySet<string> = new Set([
   "malformed_tool_call", "health_check_error", "context_lost", "remote_card", "remote_card_answer",
   // M-4238: AgEnD answered Claude's account question after its own profile switch (copied to the new account).
   "claude_account_copied",
+  // M-4417 (Prism #5144): AgEnD answered it (copy and continue), but the screen never proved a new copy.
+  "claude_account_copy_unconfirmed",
 ]);
 
 export type LogAnswer =

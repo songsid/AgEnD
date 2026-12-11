@@ -11491,40 +11491,53 @@ export class Daemon extends EventEmitter {
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
-      this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
-      let proves: ((pane: string) => boolean) | null = null;
-      try { proves = dialog.answerConfirmed?.() ?? null; } catch { proves = null; }
-      if (proves) this.watchAnswerConfirmed(proves, logged);
+      let proof: { count(pane: string): number; newest(pane: string): boolean } | null = null;
+      try { proof = dialog.answerConfirmed?.() ?? null; } catch { proof = null; }
+      // M-4417 (Prism #5144): an answer with a proof is put on the Log tab and in the chat only once proved.
+      if (proof) this.watchAnswerConfirmed(proof, logged);
+      else this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
     }
   }
 
   /**
-   * M-4417 (Prism #5144): the screen's proof that a logged answer took effect, read for up to ANSWER_CONFIRM_MS after the
-   * key (read only; never a key). Proof → `dialog_answer_confirmed`; none in time → `dialog_answer_unconfirmed` (said in the
-   * daemon log only). A capture that fails is no proof.
+   * M-4417 (Prism #5144): proof that a logged answer took effect, read only. The baseline is how many proof rows the
+   * scrollback holds now; proof is one more than that AND the newest of them on screen, within ANSWER_CONFIRM_MS. An old
+   * row coming back into view, or a dismissed dialog, adds none. The answering pane's tmux, spawn and launch fence are
+   * checked again after every capture. Proof → `dialog_answer_confirmed`; none in time → `dialog_answer_unconfirmed`
+   * (said in the daemon log only). A capture that fails is no proof; no baseline is no proof.
    */
-  private watchAnswerConfirmed(proves: (pane: string) => boolean, logged: { event: string; detail: Record<string, unknown> }): void {
+  private watchAnswerConfirmed(proof: { count(pane: string): number; newest(pane: string): boolean }, logged: { event: string; detail: Record<string, unknown> }): void {
     const tmux = this.tmux, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
-    // The pane that answered: the same tmux, spawn and launch fence, checked again after every capture (Prism #5144).
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
     const ours = () => !!tmux && this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
-    const check = async (): Promise<void> => {
-      if (!ours()) return;
-      let pane: string | null = null;
-      try { pane = await tmux!.capturePane(); } catch { pane = null; }
-      if (!ours()) return;
-      let ok = false;
-      try { ok = pane !== null && proves(pane); } catch { ok = false; }
-      if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
-      if (performance.now() >= until) {
-        this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed on screen in time; nothing is said in the chat");
-        this.emit("dialog_answer_unconfirmed", { name: this.name, event: logged.event });
-        return;
-      }
-      setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+    const history = async (): Promise<string | null> => { try { return await tmux!.capturePaneWithHistory(Daemon.ANSWER_CONFIRM_HISTORY); } catch { return null; } };
+    const give_up = () => {
+      this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed on screen in time; nothing is said in the chat");
+      this.emit("dialog_answer_unconfirmed", { name: this.name, event: logged.event, detail: logged.detail });
     };
-    setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+    void (async () => {
+      if (!ours()) return;
+      const before = await history();
+      if (!ours()) return;
+      if (before === null) { give_up(); return; }
+      let baseline = 0;
+      try { baseline = proof.count(before); } catch { give_up(); return; }
+      const check = async (): Promise<void> => {
+        if (!ours()) return;
+        let screen: string | null = null;
+        try { screen = await tmux!.capturePane(); } catch { screen = null; }
+        const scroll = screen === null ? null : await history();
+        if (!ours()) return;
+        let ok = false;
+        try { ok = screen !== null && scroll !== null && proof.count(scroll) > baseline && proof.newest(screen); } catch { ok = false; }
+        if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
+        if (performance.now() >= until) { give_up(); return; }
+        setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+      };
+      setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+    })();
   }
+  static ANSWER_CONFIRM_HISTORY = 2_000;
   static ANSWER_CONFIRM_MS = 20_000;
   static ANSWER_CONFIRM_POLL_MS = 500;
 

@@ -26,7 +26,10 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-m4238-")); dirs.push(d); return d; };
 
-const fixture = (name: string) => readFileSync(new URL(`./fixtures/claude-2.1.339-account-m4238/${name}.pane.txt`, import.meta.url), "utf8");
+const fixture = (name: string): string => name === "blank" ? "\n" : name === "copied-old-view"
+  // The old success view back on screen: the same rows as after a copy (what an earlier copy left), no new row printed.
+  ? fixture("copied")
+  : readFileSync(new URL(`./fixtures/claude-2.1.339-account-m4238/${name}.pane.txt`, import.meta.url), "utf8");
 const ACCOUNT = "new-user@example.test (Example Org)";
 /** M-4417: an unrecorded switch to another organization — the captures with the account replaced. */
 const CROSS = "someone@other-org.test (Other Org)";
@@ -188,6 +191,22 @@ describe("M-4417 (Prism #5144) the chat line: after proof, and the account only 
     daemon.emit("dialog_answer_confirmed", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
     return String(notifyInstanceTopic.mock.calls.at(-1)?.[1] ?? "");
   }
+  it("no fresh proof: the Log tab says the answer was given but the copy not confirmed; nothing in the chat", () => {
+    const notifyInstanceTopic = vi.fn(), insert = vi.fn();
+    const ctx = {
+      fleetConfig: { instances: { worker: { backend: "claude-code", topic_id: 42 } }, defaults: {} },
+      logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert }, isPlannedRestart: () => false, notifyInstanceTopic,
+      instanceNoticeRoute: () => "topic", webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
+      getInstanceDir: (n: string) => `/nonexistent/${n}`,
+    } as unknown as LifecycleContext;
+    const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
+    new InstanceLifecycle(ctx).attachIncidentHandlers("worker", daemon as any);
+    daemon.emit("dialog_answer_unconfirmed", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
+    expect(insert).toHaveBeenCalledWith("worker", "claude_account_copy_unconfirmed", { account: CROSS, recorded: false });
+    expect(notifyInstanceTopic).not.toHaveBeenCalled();
+    expect(LOG_EVENT_TYPES.has("claude_account_copy_unconfirmed")).toBe(true);
+  });
+
   it("the notice really goes to the agent's own fleet topic: the account is named", () => {
     expect(lifecycle({ topic_id: 42 }, false, "topic")).toContain(`AgEnD copied it to ${CROSS} and continued there`);
   });
@@ -217,12 +236,12 @@ describe("M-4417 (Prism #5144) the copy's proof is bound to this answer and is t
   });
   it("the check is bound when the answer is logged: a later question naming another account does not change it", () => {
     const { backend } = withRecord();
-    const confirmEntry = () => (backend.getRuntimeDialogs!() as Array<Entry & { answerConfirmed?: () => ((p: string) => boolean) | null }>).find(d => d.answerConfirmed)!;
+    const confirmEntry = () => (backend.getRuntimeDialogs!() as Array<Entry & { answerConfirmed?: () => { count(p: string): number; newest(p: string): boolean } | null }>).find(d => d.answerConfirmed)!;
     first(backend.getRuntimeDialogs!() as Entry[], fixture("confirm-up"));
-    const proves = confirmEntry().answerConfirmed!()!;
+    const proof = confirmEntry().answerConfirmed!()!;
     first(backend.getRuntimeDialogs!() as Entry[], cross("confirm-up"));         // the next question names CROSS
-    expect(proves(fixture("copied"))).toBe(true);
-    expect(proves(cross("copied"))).toBe(false);
+    expect([proof.newest(fixture("copied")), proof.count(fixture("copied"))]).toEqual([true, 1]);
+    expect([proof.newest(cross("copied")), proof.count(cross("copied"))]).toEqual([false, 0]);
   });
 });
 
@@ -301,7 +320,7 @@ describe("M-4238 the switch record", () => {
  */
 describe("M-4238 one key per screen through the real daemon", () => {
   const NEXT: Record<string, string> = { "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up", "confirm-up|Enter": "copied" };
-  function rig(opts: { advance: boolean; unrecorded?: true }) {
+  function rig(opts: { advance: boolean; unrecorded?: true; oldCopyInHistory?: true; copyFails?: true }) {
     const dir = scratch();
     writeFileSync(join(dir, "window-id"), "@9");
     if (!opts.unrecorded) writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
@@ -316,10 +335,20 @@ describe("M-4238 one key per screen through the real daemon", () => {
     const keys: string[] = [];
     daemon.tmux = {
       capturePane: vi.fn(async () => (opts.unrecorded ? cross : fixture)(state.screen)),
+      // M-4417 (Prism #5144): the scrollback — an earlier copy's row above, when the test says so.
+      // The old view back on screen is those same rows, not new ones: the scrollback holds the earlier row once.
+      capturePaneWithHistory: vi.fn(async () => state.screen === "copied-old-view" ? fixture("copied")
+        : (opts.oldCopyInHistory ? `${fixture("copied")}\n` : "") + (opts.unrecorded ? cross : fixture)(state.screen)),
       isWindowAlive: vi.fn(async () => true),
       sendSpecialKey: vi.fn(async (key: string) => {
         keys.push(key);
-        if (opts.advance) state.screen = NEXT[`${state.screen}|${key}`] ?? `unexpected ${key} on ${state.screen}`;
+        if (opts.advance) {
+          const next = NEXT[`${state.screen}|${key}`] ?? `unexpected ${key} on ${state.screen}`;
+          // Claude prints its success row a moment after the confirming Enter (never at the key), or — the copy failed and
+          // the dialog went away — goes back to what was on screen before.
+          if (next === "copied") { state.screen = "blank"; setTimeout(() => { state.screen = opts.copyFails ? "copied-old-view" : "copied"; }, 300); }
+          else state.screen = next;
+        }
         return true;
       }),
       sendKeys: vi.fn(async () => true), pasteText: vi.fn(async () => true), pasteBuffer: vi.fn(async () => true),
@@ -329,7 +358,8 @@ describe("M-4238 one key per screen through the real daemon", () => {
     daemon.submitSystemPaste = vi.fn(async () => true);
     vi.spyOn(daemon, "paneLiveness").mockResolvedValue("alive");
     const logged: unknown[] = [];
-    daemon.on("dialog_answer_logged", (e: unknown) => logged.push(e));
+    // M-4417 (Prism #5144): an answer with a proof is reported once proved (the Log tab's line and the chat's).
+    daemon.on("dialog_answer_confirmed", (e: unknown) => logged.push(e));
     return { daemon, dir, state, keys, logged };
   }
   async function startupScan(daemon: any, budgetMs: number) {
@@ -380,10 +410,26 @@ describe("M-4238 one key per screen through the real daemon", () => {
     const respawned = rig({ advance: true });
     const after: unknown[] = [];
     respawned.daemon.on("dialog_answer_confirmed", (e: unknown) => after.push(e));
-    respawned.daemon.on("dialog_answer_logged", () => { setTimeout(() => { respawned.daemon.spawnGeneration++; }, 100); });
+    // A respawn right after the answer: as soon as the watcher has its baseline, the pane is another launch's.
+    const baselineRead = respawned.daemon.tmux.capturePaneWithHistory;
+    let bumped = false;
+    respawned.daemon.tmux.capturePaneWithHistory = vi.fn(async () => {
+      const text = await baselineRead();
+      if (!bumped) { bumped = true; respawned.daemon.spawnGeneration++; }
+      return text;
+    });
     await startupScan(respawned.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect([respawned.logged.length, after]).toEqual([1, []]);
+    expect([respawned.logged.length, after]).toEqual([0, []]);
+
+    // The dialog goes away back to an earlier copy's success view (its row already in the scrollback): no new row — no proof.
+    const old = rig({ advance: true, oldCopyInHistory: true, copyFails: true });
+    const oldSeen: string[] = [];
+    old.daemon.on("dialog_answer_confirmed", () => oldSeen.push("confirmed"));
+    old.daemon.on("dialog_answer_unconfirmed", () => oldSeen.push("unconfirmed"));
+    await startupScan(old.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(oldSeen).toEqual(["unconfirmed"]);
 
     // The Enter is accepted by tmux, but the confirmation stays on screen: logged (the claim is spent), never confirmed.
     const stuck = rig({ advance: true });
@@ -399,7 +445,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
     stuck.daemon.on("dialog_answer_unconfirmed", () => seen.push("unconfirmed"));
     await startupScan(stuck.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(25_000);
-    expect(stuck.logged).toHaveLength(1);
+    expect(stuck.logged).toHaveLength(0);
     expect(seen).toEqual(["unconfirmed"]);
   });
 

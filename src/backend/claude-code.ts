@@ -1079,6 +1079,12 @@ export function claudeAccountCopiedNow(pane: string, account: string): boolean {
   return i >= 0 && /^[●⏺∷][ \t]/.test(rows[i]!) && rows[i]!.replace(/^[●⏺∷][ \t]+/, "").startsWith(head);
 }
 
+/** M-4417: how many of Claude's success rows for a copy to `account` the text holds (the freshness baseline counts these). */
+export function claudeAccountCopiedRows(text: string, account: string): number {
+  const head = `Copied to ${account}. The original stays with`;
+  return claudeRows(text).filter(r => /^[●⏺∷][ \t]/.test(r) && r.replace(/^[●⏺∷][ \t]+/, "").startsWith(head)).length;
+}
+
 /** M-4417: per backend, the account its account question last named (the lists are rebuilt per scan; this outlives them). */
 const accountNamed = new WeakMap<object, string>();
 const ACCOUNT_NAMED_NO_BACKEND = {};
@@ -1126,7 +1132,7 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
       // on screen — the last non-blank row right above the composer box, so an older copy line or a quote never counts.
       answerConfirmed: () => {
         const account = accountNamed.get(owner);
-        return account ? (pane: string) => claudeAccountCopiedNow(pane, account) : null;
+        return account ? { count: (pane: string) => claudeAccountCopiedRows(pane, account), newest: (pane: string) => claudeAccountCopiedNow(pane, account) } : null;
       },
       onAnswered: () => { const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
     },

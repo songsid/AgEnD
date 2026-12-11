@@ -505,11 +505,12 @@ export interface RuntimeDialog {
    */
   answerLog?: { event: "claude_account_copied"; detail: () => Record<string, unknown> };
   /**
-   * M-4417: positive evidence on screen that the logged answer took effect. Called once when the answer is logged, it binds
-   * what it proves to that answer (null: nothing to prove); the daemon then watches the pane for a short while and emits
-   * `dialog_answer_confirmed` only once the bound check holds (the key's acceptance is not proof). Never runs a key.
+   * M-4417: positive evidence that the logged answer took effect. Called once when the answer is logged, it binds what it
+   * proves to that answer (null: nothing to prove). The daemon counts `count` in the scrollback at once (the baseline),
+   * then watches for a short while: proof is one MORE such row than the baseline, and `newest` holding on the screen —
+   * the key's acceptance, or an old row back in view, is not proof. Only then `dialog_answer_confirmed`. Never runs a key.
    */
-  answerConfirmed?: () => ((pane: string) => boolean) | null;
+  answerConfirmed?: () => { count(pane: string): number; newest(pane: string): boolean } | null;
   /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with

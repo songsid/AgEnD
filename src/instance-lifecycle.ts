@@ -1534,6 +1534,8 @@ export class InstanceLifecycle {
     // the line without it.
     daemon.on("dialog_answer_confirmed", safeHandler((data: { name: string; event: string; detail: Record<string, unknown> }) => {
       if (data.event !== "claude_account_copied") return;
+      // The Log tab's "copied" line is the proved completion too (Prism #5144); the key alone is in the daemon log.
+      this.ctx.eventLog?.insert(name, data.event, data.detail);
       const label = this.ctx.fleetConfig?.instances[name]?.display_name?.trim() || name;
       const account = typeof data.detail.account === "string" ? data.detail.account : "";
       // The routing decision itself (Prism #5144): a topic id with no group would fall back to the fleet-wide place.
@@ -1541,6 +1543,10 @@ export class InstanceLifecycle {
       this.ctx.notifyInstanceTopic(name, account && ownTopic ? t("inst.claude_account_copied", label, noPlaceMarkers(account))
         : t("inst.claude_account_copied_unnamed", label));
     }, this.ctx.logger, `daemon.dialog_answer_confirmed[${name}]`));
+    // M-4417 (Prism #5144): answered, but no fresh proof of the copy: the Log tab says so; nothing in the chat.
+    daemon.on("dialog_answer_unconfirmed", safeHandler((data: { name: string; event: string; detail?: Record<string, unknown> }) => {
+      if (data.event === "claude_account_copied") this.ctx.eventLog?.insert(name, "claude_account_copy_unconfirmed", data.detail ?? {});
+    }, this.ctx.logger, `daemon.dialog_answer_unconfirmed[${name}]`));
 
     // #2897: the held dialog is gone (closed, answered, auto-answered) — its notices go with it.
     daemon.on("dialog_unparked", safeHandler(() => this.ctx.resolveParkedNotice?.(name), this.ctx.logger, `daemon.dialog_unparked[${name}]`));
