@@ -29,7 +29,7 @@ import { MachineSlotLimitError } from "./windows-agents.js";
 import { daemonTopicMode } from "./web-only-fleet.js";
 import { webHumanOrigin, type HumanOrigin, type WebSessionIdentity } from "./human-delivery-receipts.js";
 import { classifyWebPeer, confirmAfterBody, noAuthority, type HumanAuthority, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
-import { guestChatRefusal, guestCommandText, guestDeliveries, GUEST_PREF_MAX_BYTES, GUEST_SEARCHES, guestFrameData, guestHistory, guestMessages, guestOwnPrefs, guestPollBody, guestPrefs, guestRequestOf, guestSeesMessage, guestStatus, type GuestRequest } from "./web-guest-access.js";
+import { guestChatRefusal, guestCommandText, guestRecentDeliveries, GUEST_PREF_MAX_BYTES, GUEST_SEARCHES, guestFrameData, guestHistory, guestMessages, guestOwnPrefs, guestPollBody, guestPrefs, guestRequestOf, guestSeesMessage, guestStatus, type GuestRequest } from "./web-guest-access.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { binaryProbe } from "./binary-probe.js";
 import type { CachedImage } from "./web-images.js";
@@ -3458,10 +3458,13 @@ export function handleWebRequest(
     }
     // Ticks change messages already sent and carry no cursor: every (re)connect gets where each one is now, so a
     // report that fell into a gap is not lost until a reload (#1253 review). No id: it is not a message.
-    // M-4381: an admin's, the most recently moved within the budget (recentDeliveries says why the rest needs no gap).
+    // M-4381: the most recently moved within the budget, an admin's or a guest's own. When older ones were cut, `gap`
+    // follows (#5157 review), as /ui/poll does for its ticks: the chats read their newest history again, which carries
+    // where each message is now — a cut tick is never a silent stale state.
     if (ctx.webChatHistory) {
-      const ticks = guest ? guestDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries().deliveries;
-      res.write(`event: deliveries\ndata: ${JSON.stringify(ticks)}\n\n`);
+      const ticks = guest ? guestRecentDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries();
+      res.write(`event: deliveries\ndata: ${JSON.stringify(ticks.deliveries)}\n\n`);
+      if (ticks.truncated) res.write(sseFrame("gap", {}));
     }
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.
     if (!guest && ctx.projectWebPrompts) { lastPromptsFrame = promptsSnapshot(); res.write(lastPromptsFrame); }

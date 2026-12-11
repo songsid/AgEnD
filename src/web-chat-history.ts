@@ -1049,10 +1049,11 @@ export class WebChatHistory {
    * every page load and every reconnect. A tick that moved long ago was seen long ago: the page's history read carries
    * where each message is now, and a reconnect's catch-up (/ui/poll, its own budget and `gap`) brings the rest.
    */
-  recentDeliveries(bytes: number = CATCH_UP_MAX.bytes): { deliveries: ReturnType<WebChatHistory["deliveries"]>; truncated: boolean } {
+  recentDeliveries(bytes: number = CATCH_UP_MAX.bytes, keep?: (instance: string, m: WebChatMessage) => boolean): { deliveries: ReturnType<WebChatHistory["deliveries"]>; truncated: boolean } {
     const moved: Array<[number, ReturnType<WebChatHistory["deliveries"]>[number]]> = [];
     for (const [instance, slot] of this.byInstance) {
-      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined) moved.push([this.tickAt.get(m) ?? 0, { instance, messageId: m.messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) }]);
+      // #5157 review: `keep` projects before the budget (a guest's own), so what is cut is measured on what it may see.
+      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined && (!keep || keep(instance, m))) moved.push([this.tickAt.get(m) ?? 0, { instance, messageId: m.messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) }]);
     }
     moved.sort((a, b) => a[0] - b[0]);
     const w = catchUpWindow(moved.map(([, d]) => d), { messages: Number.MAX_SAFE_INTEGER, bytes });

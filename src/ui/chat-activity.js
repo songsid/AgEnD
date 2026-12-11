@@ -410,9 +410,10 @@ export function observeActivity(name, opts) {
     running = true;
     // M-4321: steps held from an earlier showing, while no other feed kept them current, are stale until the first read.
     if (s.watchers++ === 0 && s.steps.length) s.stale = true;
-    if (streamOn) offs.push(streamOn("steps_tick", (d) => { if (d && d.instance === name) void pull(); }));
-    { const h = setTimer(() => { if (polling() && shown()) void pull(); }, POLL_MS); offs.push(() => clearTimer(h)); }
-    const r = setTimer(() => { if (shown()) void pull(); }, RENEW_MS); offs.push(() => clearTimer(r));
+    // #5157 review: a tick or an overdue timer inside a showing's settle window rides on its read (nudge), never a second one.
+    if (streamOn) offs.push(streamOn("steps_tick", (d) => { if (d && d.instance === name) nudge(); }));
+    { const h = setTimer(() => { if (polling() && shown()) nudge(); }, POLL_MS); offs.push(() => clearTimer(h)); }
+    const r = setTimer(() => { if (shown()) nudge(); }, RENEW_MS); offs.push(() => clearTimer(r));
     const doc = globalThis.document;
     if (doc && doc.addEventListener) { const v = () => { if (shown()) settled(); }; doc.addEventListener("visibilitychange", v); offs.push(() => doc.removeEventListener("visibilitychange", v)); }
     offs.push(() => { if (soon !== null) { undefer(soon); soon = null; } });

@@ -15,6 +15,7 @@ import { ServerResponse, type IncomingMessage } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { CATCH_UP_MAX, WebChatHistory } from "../src/web-chat-history.js";
+import { guestRecentDeliveries } from "../src/web-guest-access.js";
 import { page, settle, type AppPage } from "./helpers/app-harness.js";
 import { installDom } from "./helpers/mini-dom.js";
 
@@ -62,6 +63,30 @@ describe("M-4381 the server: what a stream (re)connect sends is bounded like a p
     expect(sent.map((d) => d.messageId)).toContain("web-24-249");      // the newest round's
     expect(sent.map((d) => d.messageId)).not.toContain("web-1-0");     // an early one that moved early: left out
   });
+  it("#5157 review: a cut delivery frame is followed by `gap`, with no message missed (a tick-only cut), so the chats reread their history", () => {
+    const h = busyFleet(25, 250);
+    const c = connect(h);                                              // a reconnect that missed no message: no Last-Event-ID replay
+    expect(c.of("message")).toEqual([]);
+    const at = (e: string) => c.frames.findIndex((f) => f.event === e);
+    expect(at("gap")).toBeGreaterThan(at("deliveries"));               // the history read after it carries every message's tick
+  });
+  it("#5157 review: a guest's deliveries are its own, within the same budget, measured on what it may see", () => {
+    const h = new WebChatHistory({ boot: "bb" });
+    let i = 0;
+    for (let n = 0; n < 250; n++) for (let a = 0; a < 25; a++) {
+      const instance = `a${a}`, mine = a % 2 === 0, messageId = `web-${a}-${n}`;
+      h.record({ instance, sender: mine ? "Guest" : "Han", from: mine ? "tg:7" : "tg:1", role: "user", text: `round ${++i}`, ts: ts(i), messageId } as never);
+      h.setDelivery(instance, messageId, "delivered");
+    }
+    const guest = { owner: { adapterId: "tg", userId: "7" }, scope: () => new Set(Array.from({ length: 25 }, (_, a) => `a${a}`)), current: () => true } as never;
+    const w = guestRecentDeliveries(h, guest, (guest as any).scope());
+    expect(w.truncated).toBe(true);
+    expect(JSON.stringify(w.deliveries).length).toBeLessThanOrEqual(CATCH_UP_MAX.bytes + w.deliveries.length + 1);
+    expect(w.deliveries.every((d) => Number(d.instance.slice(1)) % 2 === 0)).toBe(true);   // only its own messages
+    expect(w.deliveries.at(-1)).toMatchObject({ messageId: "web-24-249" });
+    const few = guestRecentDeliveries(busyFleet(2, 2), guest, (guest as any).scope());
+    expect(few).toEqual({ deliveries: [], truncated: false });          // none of them its own: nothing, and nothing cut
+  });
   it("a small fleet: every delivery, as before, and no gap", () => {
     const h = busyFleet(3, 5);
     const c = connect(h);
@@ -107,8 +132,30 @@ describe("M-4381 the page: a catch-up in one hand-over, the stream's gap heard",
     const read = s.catchUp();
     e.reads[0]!.open(snap({ messages: [{ id: 7 }, { id: 8 }, { id: 9 }], truncated: true }));
     await expect(read).resolves.toBe(true);
-    expect(seen).toEqual(["messages:7,8,9:poll", "gap"]);
+    expect(seen).toEqual(["messages:7,8,9:poll", "message:7", "message:8", "message:9", "gap"]);
     s.close();
+  });
+  it("#5157 review: with a batch listener and a per-message one (the Test Room's dialogue) on one stream, each hears every message", async () => {
+    const { createStream } = await import("/assets/app-stream.js") as any;
+    const e = streamEnv(), s = createStream({ mode: "full", env: e.env });
+    const batch: number[][] = [], single: Array<[number, boolean]> = [];
+    s.on("messages", (list: any[]) => batch.push(list.map((m) => m.id)));
+    s.on("message", (m: any, extra: any) => single.push([m.id, !!extra?.batched]));
+    s.start();
+    const read = s.catchUp();
+    e.reads[0]!.open(snap({ messages: [{ id: 1 }, { id: 2 }] }));
+    await expect(read).resolves.toBe(true);
+    expect(batch).toEqual([[1, 2]]);
+    expect(single).toEqual([[1, false], [2, false]]);                  // each as before: `{ source: "poll" }`, nothing added
+    s.close();
+    const e2 = streamEnv(), s2 = createStream({ mode: "full", env: e2.env }), alone: Array<[number, boolean]> = [];
+    s2.on("message", (m: any, extra: any) => alone.push([m.id, !!extra?.batched]));
+    s2.start();
+    const read2 = s2.catchUp();
+    e2.reads[0]!.open(snap({ messages: [{ id: 3 }] }));
+    await read2;
+    expect(alone).toEqual([[3, false]]);                               // no batch listener: no mark, as before
+    s2.close();
   });
   it("`gap` on the stream (a reconnect's replay was cut) reaches the chats, in order after the replayed messages", async () => {
     const { createStream } = await import("/assets/app-stream.js") as any;
@@ -134,8 +181,13 @@ describe("M-4381 the page: a catch-up in one hand-over, the stream's gap heard",
     expect(drawn).toEqual(["w", "x"]);
     expect(st.state.msgs.w).toHaveLength(100);
     expect(announce).toHaveBeenCalledTimes(1);
+    const late = msg(104);
+    st.ingestMany([late]);                                             // a catch-up of one; the stream then hands the same
+    drawn.length = 0; announce.mockClear();
+    st.ingest(late, { source: "poll" });                               // object to `message`: this store's already, skipped
+    expect([drawn, announce.mock.calls.length, st.state.msgs.w.filter((m: any) => m.id === 104).length]).toEqual([[], 0, 1]);
     st.ingest(msg(103));                                               // a live message: drawn at once, as before
-    expect(drawn).toEqual(["w", "x", "w"]);
+    expect(drawn).toEqual(["w"]);
   });
 });
 
@@ -166,6 +218,29 @@ describe("M-4381 the steps of the chat on screen: one read for being shown and w
     feed.nudge();                                                      // later, a live message: read at once, as before
     await settle(5);
     expect([fetcher.mock.calls.length, timers.length]).toEqual([3, 0]);
+    feed.stop(); act.forgetActivity();
+  });
+  it("#5157 review: a steps tick and an overdue renewal inside the settle window ride on its read too", async () => {
+    const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ enabled: true, supported: true, key: "1-2", steps: [], before: null, after: 10, ev: 0 }) }));
+    const timers: Array<() => void> = [], intervals: Array<() => void> = [];
+    let tick: ((d: unknown) => void) | null = null;
+    const feed = act.observeActivity("w", { fetcher, changed: () => {}, streamOn: (n: string, f: (d: unknown) => void) => { if (n === "steps_tick") tick = f; return () => {}; },
+      setTimer: (fn: () => void) => { intervals.push(fn); return intervals.length; }, clearTimer: () => {}, shown: () => true, polling: () => true,
+      defer: (fn: () => void) => { timers.push(fn); return timers.length; }, undefer: () => {} });
+    feed.start();
+    await settle(5);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    globalThis.document.dispatchEvent(new Event("visibilitychange"));
+    tick!({ instance: "w" });                                          // a buffered steps tick…
+    for (const f of intervals) f();                                    // …and the overdue poll and renewal timers
+    await settle(5);
+    expect([fetcher.mock.calls.length, timers.length]).toEqual([1, 1]);
+    timers.shift()!();
+    await settle(5);
+    expect(fetcher).toHaveBeenCalledTimes(2);                          // one read for all of them
+    tick!({ instance: "w" });                                          // outside the window: a tick reads at once, as before
+    await settle(5);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     feed.stop(); act.forgetActivity();
   });
 });

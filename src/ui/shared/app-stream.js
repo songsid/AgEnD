@@ -159,9 +159,11 @@ export function createStream(opts) {
         if (closed || mine !== pollSeq) return false;
         if (typeof d.now === "number") emit("clock", { now: d.now });   // #1823: read just now, handed over at once
         if (d.status) emit("status", d.status);
-        // M-4381: a catch-up's messages in one hand-over (`messages`, one redraw per chat) where a listener takes them so.
-        if (listeners.get("messages")?.size) { if ((d.messages || []).length) emit("messages", d.messages, { source: "poll" }); }
-        else for (const m of d.messages || []) emit("message", m, { source: "poll" });
+        // M-4381: a catch-up's messages in one hand-over first (`messages`, one redraw per chat) for a listener that takes
+        // them so; then each one to every `message` listener, as before (#5157 review: the Test Room's dialogue). A listener
+        // of both knows the batch's own objects (the chat store skips them).
+        if ((d.messages || []).length && listeners.get("messages")?.size) emit("messages", d.messages, { source: "poll" });
+        for (const m of d.messages || []) emit("message", m, { source: "poll" });
         if (typeof d.cursor === "string") state.cursor = d.cursor;
         // M-2260: the server sent only the newest messages of a long absence (its catch-up budget): the chats read their
         // newest history again, as a reload would, instead of this read carrying everything that was missed.

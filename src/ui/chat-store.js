@@ -153,7 +153,11 @@ export function createChatStore(deps) {
   function noteServerClock(c) {
     if (c && typeof c.now === "number" && Number.isFinite(c.now)) s.clockSkew = c.now - Date.now();
   }
+  // M-4381 (#5157 review): the objects of the last catch-up taken as one `messages`; the stream hands each to `message`
+  // listeners after it, and those copies are this store's already.
+  let batch = new WeakSet();
   function ingest(m, extra) {
+    if (batch.has(m)) return;                          // M-4381: this catch-up's message, taken already as one `messages`
     const touched = new Map();
     take(m, extra, touched);
     settle(touched);
@@ -163,6 +167,7 @@ export function createChatStore(deps) {
    * announced) once, after the last of them — not once per message (a hundred redraws of the chat on screen).
    */
   function ingestMany(list, extra) {
+    batch = new WeakSet(Array.isArray(list) ? list.filter((m) => m && typeof m === "object") : []);
     if (!Array.isArray(list)) return;
     const touched = new Map();
     for (const m of list) take(m, extra, touched);
