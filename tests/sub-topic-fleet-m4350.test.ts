@@ -62,6 +62,8 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "propose_sub_topic")).toEqual({ allowed: false, message: SUB_TOPIC_DEPTH_REFUSAL });
     expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "reply").allowed).toBe(true);
     expect(h.fm.checkToolPermission("ipc-outbound", "dev", "propose_sub_topic").allowed).toBe(true);
+    // §12: never shared on the Hub — not even offered.
+    expect(h.fm.hubMemberAgents().map((a: { name: string }) => a.name)).toEqual(["dev"]);
   });
 
   it("a child's reply goes to its web chat on a channel fleet, never to the group (and not 'retry shortly')", async () => {

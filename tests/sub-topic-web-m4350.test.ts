@@ -1,0 +1,99 @@
+/**
+ * M-4350 PR 2: the sub-topic web routes — an admin session's (a guest's or a read-only session's: refused), the person's
+ * name as who started it, the controller's refusals as 409; a message to an archived or closing sub-topic refused; the
+ * public link lets them through as it lets creating an agent.
+ */
+import { createServer, type Server } from "node:http";
+import { once } from "node:events";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import { handleWebRequest } from "../src/web-api.js";
+import { isPublicWebRoute } from "../src/public-web-gateway.js";
+
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise<void>((r) => s.close(() => r())); }
+});
+
+async function rig() {
+  const token = "a".repeat(48), sessions = new WebSessionStore();
+  const admin = sessions.create({ tier: "admin", surface: "local", label: "admin", tokenEpoch: tokenEpoch(token) });
+  const calls: any[] = [];
+  const ctl = {
+    start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 3 open sub-topics." } : { child: "dev-sub1" }; },
+    close: (child: string) => { calls.push(["close", child]); return { ok: true }; },
+    reopen: async (child: string) => { calls.push(["reopen", child]); return { ok: true }; },
+    answer: async (id: string, parent: string, action: string, person: string) => { calls.push(["answer", id, parent, action, person]); return {}; },
+    resolvePendingDelete: async (child: string, action: string) => { calls.push(["pending", child, action]); return { ok: true }; },
+    proposalsOf: (parent: string) => parent === "dev" ? [{ id: "p1", parent, title: "Idea", brief: "", summary: "", at: 1, state: "pending" }] : [],
+    pendingDeletions: () => [],
+  };
+  const ctx: any = {
+    webToken: token, webSessions: sessions,
+    fleetConfig: { instances: { dev: { working_directory: "/w" },
+      "dev-sub1": { working_directory: "/w2", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "archived", folder: "folder" } },
+      "dev-sub2": { working_directory: "/w3", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "closing", folder: "folder" } } } },
+    instanceIpcClients: new Map([["dev", {}], ["dev-sub1", {}], ["dev-sub2", {}]]),
+    subTopics: () => ctl, emitSseEvent: () => {}, markStatusDirty: () => {}, getUiStatus: () => ({}),
+    logger: { error() {}, info() {}, warn() {}, debug() {} },
+  };
+  const s = createServer((req, res) => { handleWebRequest(req, res, new URL(req.url!, `http://${req.headers.host}`), ctx); });
+  servers.push(s); s.listen(0, "127.0.0.1"); await once(s, "listening");
+  const base = `http://127.0.0.1:${(s.address() as any).port}`;
+  const as = (sessionId: string) => (path: string, body?: unknown) => fetch(base + path, {
+    method: body === undefined ? "GET" : "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { "content-type": "application/json", cookie: `agend_session=${sessionId}`, origin: base, "x-agend-csrf": csrfTokenFor(sessionId) } });
+  return { calls, sessions, token, call: as(admin.sessionId), as };
+}
+
+describe("sub-topic web routes", () => {
+  it("an admin starts, closes, reopens and answers; the person's name is who started it", async () => {
+    const r = await rig();
+    const started = await r.call("/ui/sub-topics/start", { parent: "dev", title: "Fix", brief: "b", branch_message: "boot1-7" });
+    expect([started.status, await started.json()]).toEqual([200, { ok: true, child: "dev-sub1" }]);
+    expect(r.calls[0][1]).toMatchObject({ parent: "dev", title: "Fix", brief: "b", branchMessage: "boot1-7" });
+    expect(typeof r.calls[0][1].startedBy).toBe("string");
+    expect((await r.call("/ui/sub-topics/close", { child: "dev-sub1" })).status).toBe(200);
+    expect((await r.call("/ui/sub-topics/reopen", { child: "dev-sub1" })).status).toBe(200);
+    expect((await r.call("/ui/sub-topics/proposal", { parent: "dev", id: "p1", action: "decline" })).status).toBe(200);
+    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", action: "keep" })).status).toBe(200);
+    expect(r.calls.map(c => c[0])).toEqual(["start", "close", "reopen", "answer", "pending"]);
+    const listed = await r.call("/ui/sub-topics?parent=dev");
+    expect(await listed.json()).toEqual({ proposals: [{ id: "p1", title: "Idea", state: "pending" }], pending: [] });
+  });
+
+  it("the controller's refusal is a 409 with its words; bad bodies are 400, an unknown parent 404", async () => {
+    const r = await rig();
+    const full = await r.call("/ui/sub-topics/start", { parent: "dev", title: "full" });
+    expect([full.status, await full.json()]).toEqual([409, { error: "dev already has 3 open sub-topics." }]);
+    expect((await r.call("/ui/sub-topics/start", { parent: "nobody", title: "x" })).status).toBe(404);
+    expect((await r.call("/ui/sub-topics/close", {})).status).toBe(400);
+    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", action: "burn" })).status).toBe(400);
+    expect((await r.call("/ui/sub-topics/proposal", { parent: "dev", id: "p1", action: "maybe" })).status).toBe(400);
+  });
+
+  it("a guest or a read-only session is refused, and nothing is called", async () => {
+    const r = await rig();
+    const guest = r.sessions.create({ tier: "guest", surface: "local", label: "g", tokenEpoch: tokenEpoch(r.token), owner: { adapterId: "telegram", userId: "7" } });
+    const read = r.sessions.create({ tier: "read", surface: "local", label: "r", tokenEpoch: tokenEpoch(r.token) });
+    for (const who of [guest, read]) {
+      expect((await r.as(who.sessionId)("/ui/sub-topics/start", { parent: "dev", title: "x" })).status, who.record.tier).toBeGreaterThanOrEqual(403);
+      expect((await r.as(who.sessionId)("/ui/sub-topics?parent=dev")).status, who.record.tier).toBeGreaterThanOrEqual(403);
+    }
+    expect(r.calls).toEqual([]);
+  });
+
+  it("a message to an archived or closing sub-topic is refused (409, with its state)", async () => {
+    const r = await rig();
+    const archived = await r.call("/ui/send", { instance: "dev-sub1", message: "hi" });
+    expect([archived.status, (await archived.json()).code]).toEqual([409, "sub_topic_archived"]);
+    const closing = await r.call("/ui/send", { instance: "dev-sub2", message: "hi" });
+    expect([closing.status, (await closing.json()).code]).toEqual([409, "sub_topic_closing"]);
+  });
+
+  it("the public link lets them through as it lets creating an agent (the handlers' own checks apply)", () => {
+    expect(isPublicWebRoute("GET", "/ui/sub-topics")).toBe(true);
+    for (const a of ["start", "close", "reopen", "proposal", "pending"]) expect(isPublicWebRoute("POST", `/ui/sub-topics/${a}`), a).toBe(isPublicWebRoute("POST", "/ui/instances"));
+    expect(isPublicWebRoute("POST", "/ui/sub-topics/other")).toBe(false);
+  });
+});

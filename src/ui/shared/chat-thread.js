@@ -354,6 +354,9 @@ export function createThread(list, scroller, opts) {
    * start with "agend". A long one is folded until it is opened.
    */
   function statusHtml(x, time) {
+    // M-4350 PR 2: a sub-topic line is the Fleet chat's card (opts.statusCard: its HTML, every value escaped); a Hub passes none.
+    const card = typeof opts.statusCard === "function" ? String(opts.statusCard(x) || "") : "";
+    if (card) return `<div class="msg status-line sub-topic-line" data-sub-topic="${escAttr(x.subTopic?.kind || "")}"><div class="meta">${time}</div>${card}</div>`;
     const text = String(x.text == null ? "" : x.text);
     // Rows split on any line break (a CRLF is one break, never a row and a stray CR); the text itself is not changed.
     const lines = R().lineCount(text.replace(/\r\n?/g, "\n"));
@@ -1087,6 +1090,7 @@ export function createThread(list, scroller, opts) {
     if (act === "copyMsg") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) copyFrom(el, x.text); }
     else if (act === "copyCode") { const pre = el.closest(".codeblock")?.querySelector("pre"); if (pre) copyFrom(el, pre.textContent); }
     else if (act === "statusAction") opts.statusAction?.(el.dataset.arg);
+    else if (act === "subTopic") void opts.subTopicAction?.(el.dataset.arg, el);   // M-4350 PR 2: a sub-topic card's button
     else if (act === "toggleFold") {
       const box = el.closest(".codeblock, .msg.status-line"); if (!box) return;
       const folded = box.classList.toggle("folded");

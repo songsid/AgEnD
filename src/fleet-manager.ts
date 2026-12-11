@@ -4902,7 +4902,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private hubMemberAgents(): import("./hub/member/exposure-api.js").HubMemberAgent[] {
     const classicNames=new Set((this.classicChannels?.getAll()??[]).map(ch=>ch.instanceName));
-    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name)).map(name => ({ name, display: this.shownInstanceName(name) }));
+    // M-4350 PR 2 (§12): a sub-topic is never shared on the Hub — not listed, so a share of it is an unknown agent.
+    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name) && !subTopicOf(this.fleetConfig?.instances[name]))
+      .map(name => ({ name, display: this.shownInstanceName(name) }));
     return [...fleet, ...(this.classicChannels?.getAll() ?? []).filter(ch => !Object.hasOwn(this.fleetConfig?.instances ?? {}, ch.instanceName))
       .map(ch => ({ name: ch.instanceName, display: ch.displayName || ch.name, kind: "classic-room" as const }))];
   }

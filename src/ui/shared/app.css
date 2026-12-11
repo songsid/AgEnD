@@ -995,6 +995,13 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
    Its class is `status-line`, never `status`: that is the header's inline-flex badge class, and on a message it turned
    the meta, body and tools into one flex row. */
 .msg.status-line { align-self: stretch; font-size: var(--fs-sm); color: var(--text-3); }
+/* M-4350 PR 2: a sub-topic line's card (sub-topics.js) — its conclusion kept as written; a proposal's buttons. */
+.msg.sub-topic-line .sub-topic-conclusion { margin-top: 4px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.sub-topic-line .sub-topic-uncommitted, .msg.sub-topic-line .sub-topic-answer { margin: 4px 0 0; }
+.msg.sub-topic-line .sub-topic-actions { display: flex; gap: 8px; margin-top: 6px; }
+.sub-topic-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; color: var(--text-2); }
+.sub-topic-notice p { margin: 0; }
+.sub-topic-of { display: inline-flex; gap: 6px; align-items: center; }
 /* Each line is a row (.st-ln); the line breaks between rows are text for copying, not extra rows. */
 .msg.status-line .st-text { border-left: 2px solid var(--border); padding-left: var(--s-3); }
 .msg.status-line .st-ln { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1806,6 +1813,8 @@ img.amb-p { object-fit: contain; }
 .v-li[data-reporting-depth="3"] { margin-inline-start: var(--s-4); }
 .v-li[data-reporting-depth="4"] { margin-inline-start: var(--s-5); }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
+/* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
+.inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
 .inst-star, .inst-move { flex: none; width: 28px; height: 28px; padding: 0; color: var(--text-3); }
 .inst-star.on { color: var(--warn); }
 .inst-star.on svg, .fav-mark { fill: currentColor; }
