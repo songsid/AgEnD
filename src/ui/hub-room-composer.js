@@ -241,6 +241,25 @@ export function keepHubDraft(key, draft) {
 // no CSRF — and it comes back under the key of that login's session now (setHubDraftSession). Another login: dropped.
 let hubSession = null, hubSessionKnown = null, knownNow = () => {};
 hubSessionKnown = new Promise((r) => { knownNow = r; });
+/**
+ * #5160 (leader): the Hub's session changed in this page (`login\nCSRF` before and now, null for none). Every draft goes
+ * as before (forgetHubDrafts: in-flight sends stay fenced), but the old login's are parked in memory — without the
+ * CSRF — and come back under the new key when that same login is signed in next; another login, never.
+ */
+let parked = null;   // { login, drafts: [[kind, id, draft]] }
+export function hubDraftsSessionChanged(was, next) {
+  if (was) {
+    const login = was.split("\n")[0], drafts = [];
+    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && (d.text || "").trim()) drafts.push([p[0], p.slice(3).join("\n"), d]); }
+    parked = drafts.length ? { login, drafts } : parked && parked.login === login ? parked : null;
+    forgetHubDrafts();
+  }
+  if (next) {
+    const login = next.split("\n")[0];
+    if (parked && parked.login === login) for (const [kind, id, d] of parked.drafts) { const key = `${kind}\n${next}\n${id}`; if (!hubDraft(key)) keepHubDraft(key, d); }
+    parked = null;                                            // restored for that login, or another person's: never shown
+  }
+}
 /** panel-hub.js: who the Hub page is signed in as now (`login\nCSRF`, or null). */
 export function setHubDraftSession(signedIn) {
   hubSession = signedIn || null;

@@ -137,7 +137,8 @@ export function pageIdle(doc = globalThis.document) {
  * (quota, blocked) — false, and the caller keeps the page. What the last reload carried for a composer not loaded since
  * (the Hub panel loads late) goes on with it.
  */
-export function keepForNextPage(notice = null) {
+let goingFor = null;   // the notice of a quiet reload under way: the pagehide save below keeps it
+export function keepForNextPage(notice = goingFor) {
   const drafts = {};
   for (const [id, saved] of Object.entries(carried?.drafts || {})) drafts[id] = saved;   // not restored yet: carried on
   let complete = true;
@@ -216,6 +217,14 @@ function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0
 export function quietReload(reason, { reload = defaultReload, doc = globalThis.document } = {}) {
   if (reason === cameFor || !pageIdle(doc)) return false;      // this page came from that reload: its line offers Reload
   if (!keepForNextPage(reason)) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
+  goingFor = reason;
   reload();
   return true;
 }
+
+// #5160 (leader, Lumen's read): a reload the page didn't start (F5, an installed app restarting in this tab) keeps the
+// text too — saved as the page goes, into the same session-keyed copy. A closed tab drops sessionStorage with it. A page
+// the browser keeps and shows again (the back/forward cache) is still this page: its copy goes, so none comes back later.
+const pageWindow = globalThis.window || globalThis;
+pageWindow.addEventListener?.("pagehide", () => { keepForNextPage(); });
+pageWindow.addEventListener?.("pageshow", (e) => { if (e && e.persisted) { goingFor = null; try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } } });

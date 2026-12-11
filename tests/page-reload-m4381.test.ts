@@ -335,6 +335,8 @@ describe("#5160 review round 2", () => {
     const src = readFileSync(new URL("../src/ui/panel-hub.js", import.meta.url), "utf8");
     const named = [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/hub-room-composer\.js"/g)].flatMap((m) => m[1]!.split(",").map((x) => x.trim()).filter(Boolean));
     expect(named).not.toContain("setHubDraftSession");
+    expect(named).not.toContain("hubDraftsSessionChanged");
+    expect(src).toMatch(/typeof hubComposer\.hubDraftsSessionChanged === "function"/);
     expect(src).toMatch(/import \* as hubComposer from "\.\/hub-room-composer\.js";/);
     expect(src).toMatch(/hubComposer\.setHubDraftSession\?\.\(/);
   });
@@ -373,6 +375,44 @@ describe("#5160 Fable: the owner guards, each pinned", () => {
     const b = composer("chat", { who: null }); offs.push(b.off);
     await tick();
     expect([b.got, sessionStorage.getItem(KEY)]).toEqual([[], null]);
+  });
+});
+
+describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-in inside the page", () => {
+  const fire = (type: string, extra: Record<string, unknown> = {}) => { const e: any = new Event(type); Object.assign(e, extra); (globalThis as any).window.dispatchEvent(e); };
+  it("F5 or an app restart: the text is saved as the page goes (pagehide); a page shown again from the back/forward cache drops the copy", async () => {
+    const c = composer("chat", { text: "typed, then F5" }); offs.push(c.off);
+    await tick();
+    fire("pagehide");
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts.chat).toEqual({ who: "session:A", v: { text: "typed, then F5" } });
+    fire("pageshow", { persisted: true });                            // the same page, kept and shown again
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    fire("pageshow", { persisted: false });
+  });
+  it("a quiet reload's notice survives the pagehide save that follows it", async () => {
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    expect(R.quietReload("version", { reload: () => fire("pagehide") })).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).notice).toBe("version");
+    fire("pageshow", { persisted: true });                            // (resets the module's going-for state for later tests)
+  });
+  it("the Hub session ends and the same login signs in again in this page: its drafts come back; another login's never do", async () => {
+    const C = await import("/ui/js/hub-room-composer.js") as any;
+    C.forgetHubDrafts();
+    C.keepHubDraft("room\nann\ncsrf-1\nr1", { text: "ann's draft" });
+    C.hubDraftsSessionChanged("ann\ncsrf-1", null);                   // signed out (the session ended), no reload
+    expect(C.hubDraft("room\nann\ncsrf-1\nr1")).toBeNull();
+    C.hubDraftsSessionChanged(null, "ann\ncsrf-2");                   // Ann again
+    expect(C.hubDraft("room\nann\ncsrf-2\nr1")).toEqual({ text: "ann's draft" });
+    C.hubDraftsSessionChanged("ann\ncsrf-2", "ann\ncsrf-3");         // a new CSRF in the same page
+    expect(C.hubDraft("room\nann\ncsrf-3\nr1")).toEqual({ text: "ann's draft" });
+    C.hubDraftsSessionChanged("ann\ncsrf-3", null);
+    C.hubDraftsSessionChanged(null, "bob\ncsrf-4");                   // someone else signs in
+    expect(C.hubDraft("room\nbob\ncsrf-4\nr1")).toBeNull();
+    C.hubDraftsSessionChanged("bob\ncsrf-4", null);
+    C.hubDraftsSessionChanged(null, "ann\ncsrf-5");                   // Ann after Bob: hers went when Bob signed in
+    expect(C.hubDraft("room\nann\ncsrf-5\nr1")).toBeNull();
+    C.forgetHubDrafts();
   });
 });
 
