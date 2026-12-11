@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "zhuaigen",
+  "name": "跩亙",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/zhuaigen/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/zhuaigen/default/normal.webp",
+        "happy": "chars/zhuaigen/default/happy.webp",
+        "angry": "chars/zhuaigen/default/angry.webp",
+        "shy": "chars/zhuaigen/default/shy.webp",
+        "sleepy": "chars/zhuaigen/default/sleepy.webp",
+        "surprised": "chars/zhuaigen/default/surprised.webp",
+        "troubled": "chars/zhuaigen/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 147,
+      "y": 54,
+      "w": 266,
+      "h": 266
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "啊，你好！我是跩亙，一個……應該還算稱職的術士。",
+            "expression": "happy"
+          },
+          {
+            "text": "酒就免了，我喝了會起疹子——給我一杯果汁就好。",
+            "expression": "normal"
+          },
+          {
+            "text": "我會再精進自己，變成更值得信任的人——這話我可是認真的。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

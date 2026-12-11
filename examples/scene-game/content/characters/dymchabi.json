@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "dymchabi",
+  "name": "迪姆恰比",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/dymchabi/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/dymchabi/default/normal.webp",
+        "happy": "chars/dymchabi/default/happy.webp",
+        "angry": "chars/dymchabi/default/angry.webp",
+        "shy": "chars/dymchabi/default/shy.webp",
+        "sleepy": "chars/dymchabi/default/sleepy.webp",
+        "surprised": "chars/dymchabi/default/surprised.webp",
+        "troubled": "chars/dymchabi/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 199,
+      "y": 154,
+      "w": 282,
+      "h": 282
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "迪姆霹靂碰模式——ON！……啊，只是打個招呼啦。",
+            "expression": "happy"
+          },
+          {
+            "text": "我可是征服世界的預言之子喔！不過今天先休息一下。",
+            "expression": "happy"
+          },
+          {
+            "text": "別動別動——讓我畫一張速寫！",
+            "expression": "surprised"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

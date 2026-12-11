@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "id": "selena",
+  "name": "瑟琳娜",
+  "affiliation": "附魔師兼飾品攤主",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "morning",
+    "night"
+  ],
+  "idleImage": "chars/selena/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/selena/default/normal.webp",
+        "happy": "chars/selena/default/happy.webp",
+        "angry": "chars/selena/default/angry.webp",
+        "shy": "chars/selena/default/shy.webp",
+        "sleepy": "chars/selena/default/sleepy.webp",
+        "surprised": "chars/selena/default/surprised.webp",
+        "troubled": "chars/selena/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 120,
+      "y": 88,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "歡迎光臨～隨便看看，不買也沒關係喔。",
+            "expression": "happy"
+          },
+          {
+            "text": "來～這個配你。要不要試戴看看？",
+            "expression": "happy"
+          },
+          {
+            "text": "哎呀，新面孔。想找什麼樣的小東西呢～",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "哎呀，又來啦～我就知道你會回來看那條項鍊。",
+            "expression": "happy"
+          },
+          {
+            "text": "來，手伸出來，這次換這款試戴～不買也行。",
+            "expression": "normal"
+          },
+          {
+            "text": "你上次問的『怎麼做的』，我整理好了喔～要聽嗎？",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（收起笑容，很認真）……你誇我手藝的那天，我很開心。",
+            "expression": "shy"
+          },
+          {
+            "text": "這個我照你的品味做的。不是商品，送你試戴。……別笑我！",
+            "expression": "happy"
+          },
+          {
+            "text": "你是少數分得出哪句是真心話的人。這句也是。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哎呀～初次見面就摸頭？手藝可不能亂摸喔～",
+            "expression": "surprised"
+          },
+          {
+            "text": "（眨眼）頭髮會亂啦！",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "好啦好啦～看在你誇過我手藝的份上～",
+            "expression": "happy"
+          },
+          {
+            "text": "（笑著拍開手）一次就好喔。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（笑容收起一點點）……其實有點開心。別說出去。",
+            "expression": "shy"
+          },
+          {
+            "text": "你這人～真是的。（別開眼）",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "這是怎麼做的？",
+      "answer": [
+        "哎呀，你問的是『怎麼做的』？……好，我喜歡你。",
+        "坐，我慢慢講給你聽。"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q2",
+      "ask": "有推薦的飾品嗎？",
+      "answer": [
+        "暖心石，帶著就不怕冷～",
+        "夜燈耳環也不錯，晚上會微微亮。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你跟格琳達熟嗎？",
+      "answer": [
+        "暴力矮子？同門師姐啦～",
+        "她打外殼，我做附魔，缺一不可。"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q4",
+      "ask": "附魔很難嗎？",
+      "answer": [
+        "難～要把心思縫進石頭裡。",
+        "手抖一下，整顆就廢了喔。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "那條項鍊的寶石？",
+      "answer": [
+        "淡紫光的？月石磨的～",
+        "對著燈看，會有一圈細紋。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你為什麼當附魔師？",
+      "answer": [
+        "因為……我想被當成工匠。",
+        "不是漂亮的人，是做東西的人。",
+        "……好啦，這句別傳出去～"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你的手藝跟誰學的？",
+      "answer": [
+        "以前的老師。……不太想提。",
+        "你問得這麼認真，我晚點再說。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+Scene game example
+
+Code and supplied art are distributed under the repository's MIT license.
+Copyright (c) 2026 AgEnD contributors.
+
+A contributor generated the supplied artwork with AI for use as a complete
+starter pack. These images are sample assets; you are welcome to replace them
+with your own artwork and resources. Retain the license notices required by
+any replacement assets you distribute.
+
+The image header and metadata helper in tools/image-metadata.mjs is adapted
+from this repository's src/web-image-meta.ts, under the same MIT license.
+
+The optional protected start is supplied as presealed data and encrypted
+image payloads. No account password or unwrapped content key is included.

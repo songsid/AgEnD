@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "seresael",
+  "name": "瑟雷賽爾",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/seresael/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/seresael/default/normal.webp",
+        "happy": "chars/seresael/default/happy.webp",
+        "angry": "chars/seresael/default/angry.webp",
+        "shy": "chars/seresael/default/shy.webp",
+        "sleepy": "chars/seresael/default/sleepy.webp",
+        "surprised": "chars/seresael/default/surprised.webp",
+        "troubled": "chars/seresael/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 132,
+      "y": 51,
+      "w": 276,
+      "h": 276
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我的好朋友～有件事想問你。相信你會如實相告～",
+            "expression": "happy"
+          },
+          {
+            "text": "瑟雷賽爾。高等精靈。盜賊。騙徒。……別緊張，今天不騙你。",
+            "expression": "normal"
+          },
+          {
+            "text": "我不信任何神。……除了她。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

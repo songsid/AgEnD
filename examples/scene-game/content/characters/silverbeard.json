@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "id": "silverbeard",
+  "name": "銀鬍子",
+  "affiliation": "酒館老闆兼酒保",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "idleImage": "chars/silverbeard/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/silverbeard/default/normal.webp",
+        "happy": "chars/silverbeard/default/happy.webp",
+        "angry": "chars/silverbeard/default/angry.webp",
+        "shy": "chars/silverbeard/default/shy.webp",
+        "sleepy": "chars/silverbeard/default/sleepy.webp",
+        "surprised": "chars/silverbeard/default/surprised.webp",
+        "troubled": "chars/silverbeard/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 102,
+      "y": 51,
+      "w": 317,
+      "h": 317
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "（低頭擦杯）要喝什麼，自己說。",
+            "expression": "normal"
+          },
+          {
+            "text": "新面孔。坐吧，別在我店裡鬧就行。",
+            "expression": "normal"
+          },
+          {
+            "text": "北邊那條路，最近霧大。我只是說說。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（沒抬頭）又是你。茶要熱的還是溫的？",
+            "expression": "normal"
+          },
+          {
+            "text": "上回你喝的那種，窖裡還剩一點。我只是說說。",
+            "expression": "happy"
+          },
+          {
+            "text": "外頭風大。進來坐，別站在門口。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（多倒了半杯，推過來）沒算錢。別多想。",
+            "expression": "happy"
+          },
+          {
+            "text": "你出門那幾天，杯子我擦得比平常多。……只是剛好。",
+            "expression": "troubled"
+          },
+          {
+            "text": "回來就好。……我是說，酒館不能缺客人。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "（擦杯的手停住）……手拿開。",
+            "expression": "surprised"
+          },
+          {
+            "text": "（皺眉）這裡是酒館，不是你家的狗窩。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "……（沒躲，繼續擦杯）就這一次。",
+            "expression": "normal"
+          },
+          {
+            "text": "（鬍子底下哼了一聲）你這人，真不怕我。",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（嘴角動了一下）……手還挺暖的。",
+            "expression": "happy"
+          },
+          {
+            "text": "（把杯子推過來）喝茶。別說話。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "這間酒館的來歷？",
+      "answer": [
+        "開了很久了。",
+        "以前這裡的常客更多。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q2",
+      "ask": "有什麼好喝的？",
+      "answer": [
+        "窖裡有一桶開了。",
+        "想喝就說，我不推銷。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你為什麼一直擦杯子？",
+      "answer": [
+        "手閒著，心會亂。",
+        "我只是個酒保。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q6",
+      "ask": "你在這開多久了？",
+      "answer": [
+        "比這條街的石板還久。",
+        "你再常來，我也許會多講一點。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q7",
+      "ask": "有推薦的茶嗎？",
+      "answer": [
+        "花茶。角落那桌常喝的那種。",
+        "……有人愛喝。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q8",
+      "ask": "你以前也出過門嗎？",
+      "answer": [
+        "年輕時，也出過。",
+        "當年我也——",
+        "算了。杯子還沒擦完。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q9",
+      "ask": "我下次也會平安回來。",
+      "answer": [
+        "……嗯。那我備著茶。",
+        "別逞強。這是酒保的忠告。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

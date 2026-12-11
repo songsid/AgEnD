@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "daku",
+  "name": "達克",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/daku/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/daku/default/normal.webp",
+        "happy": "chars/daku/default/happy.webp",
+        "angry": "chars/daku/default/angry.webp",
+        "shy": "chars/daku/default/shy.webp",
+        "sleepy": "chars/daku/default/sleepy.webp",
+        "surprised": "chars/daku/default/surprised.webp",
+        "troubled": "chars/daku/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 60,
+      "y": 123,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "嘿~是你，好久不見了呀~~~",
+            "expression": "happy"
+          },
+          {
+            "text": "又有熱鬧？算我一個~",
+            "expression": "happy"
+          },
+          {
+            "text": "唉~好歹我也是有鍛造技能耶",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

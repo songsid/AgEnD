@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "id": "thorn",
+  "name": "索恩",
+  "affiliation": "冒險者（小雀的伴侶）",
+  "npc": true,
+  "homeLocationId": "star-tavern-room-201",
+  "schedule": {
+    "noon": "star-tavern-hall",
+    "evening": "star-tavern-hall",
+    "night": "star-tavern-hall"
+  },
+  "idleImage": "chars/thorn/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/thorn/default/normal.webp",
+        "happy": "chars/thorn/default/happy.webp",
+        "angry": "chars/thorn/default/angry.webp",
+        "shy": "chars/thorn/default/shy.webp",
+        "sleepy": "chars/thorn/default/sleepy.webp",
+        "surprised": "chars/thorn/default/surprised.webp",
+        "troubled": "chars/thorn/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 105,
+      "y": 16,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "新來的冒險者？歡迎。……別被我的外表嚇到。",
+            "expression": "normal"
+          },
+          {
+            "text": "（轉著黑傘）有緣再會，我先去找小雀了。",
+            "expression": "happy"
+          },
+          {
+            "text": "公會的茶不錯。算我推薦。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "又見面了。這次的茶，你喝了嗎？",
+            "expression": "normal"
+          },
+          {
+            "text": "（轉著黑傘）喔？你還活著。很好，我欣賞這點。",
+            "expression": "happy"
+          },
+          {
+            "text": "小雀今天又在碎唸我。……別笑。",
+            "expression": "shy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "你是少數我肯並肩站著的人。……別讓這話傳出去。",
+            "expression": "shy"
+          },
+          {
+            "text": "（把傘收起）要不要喝一杯？我請。理由嘛……不需要。",
+            "expression": "happy"
+          },
+          {
+            "text": "如果我哪天太晚回來，替我跟小雀說一聲。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……我不是小孩。這動作請免了。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（輕咳一聲）請注意分寸。",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（摸了摸耳朵）……你這人，真不拘小節。",
+            "expression": "shy"
+          },
+          {
+            "text": "哼，今天心情好，不計較。",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（別過臉）……別讓小雀看到，她會笑我一個月。",
+            "expression": "shy"
+          },
+          {
+            "text": "（嘴角微揚）好吧。算你特例。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你是冒險者嗎？",
+      "answer": [
+        "算是。出遠門的時候居多。",
+        "不過總是會回來。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "你和小雀？",
+      "answer": [
+        "她是我伴侶。這裡是我們回來的地方。",
+        "……別笑，我只是說實話。"
+      ],
+      "expression": "shy"
+    },
+    {
+      "id": "q3",
+      "ask": "那把黑傘是？",
+      "answer": [
+        "一把精緻的傘。",
+        "別碰，它脾氣不太好。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q4",
+      "ask": "黑傘會變什麼？",
+      "answer": [
+        "……只是一把傘。",
+        "你要試試它的脾氣嗎？"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "這身打扮是？",
+      "answer": [
+        "自己設計的。",
+        "冷一點，才沒人看穿我其實愛耍嘴皮子。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你為什麼出遠門？",
+      "answer": [
+        "有些地方，總得有人去。",
+        "然後，總得有人回來。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你和小雀怎麼樣？",
+      "answer": [
+        "她把我寫進了日記，我只好認命。",
+        "……別笑。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    }
+  ]
+}

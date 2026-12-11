@@ -1,0 +1,20 @@
+{
+  "star-tavern": {
+    "version": 1,
+    "id": "star-tavern",
+    "name": "星象酒館",
+    "mapImage": "regions/star-tavern.webp",
+    "worldPin": {
+      "x": 0.5,
+      "y": 0.5
+    },
+    "mapRoutes": {
+      "rooms": {
+        "locations": [
+          "star-tavern-room-215",
+          "star-tavern-room-201"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "id": "nightwhisper",
+  "name": "夜語",
+  "affiliation": "情報販兼收藏家",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/nightwhisper/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/nightwhisper/default/normal.webp",
+        "happy": "chars/nightwhisper/default/happy.webp",
+        "angry": "chars/nightwhisper/default/angry.webp",
+        "shy": "chars/nightwhisper/default/shy.webp",
+        "sleepy": "chars/nightwhisper/default/sleepy.webp",
+        "surprised": "chars/nightwhisper/default/surprised.webp",
+        "troubled": "chars/nightwhisper/default/troubled.webp"
+      }
+    },
+    "unmasked": {
+      "name": "脫下面具",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/nightwhisper/unmasked/normal.webp",
+        "happy": "chars/nightwhisper/unmasked/happy.webp",
+        "angry": "chars/nightwhisper/unmasked/angry.webp",
+        "shy": "chars/nightwhisper/unmasked/shy.webp",
+        "sleepy": "chars/nightwhisper/unmasked/sleepy.webp",
+        "surprised": "chars/nightwhisper/unmasked/surprised.webp",
+        "troubled": "chars/nightwhisper/unmasked/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 150,
+      "y": 107,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "有意思。……你在看我，還是在看我手上的東西？",
+            "expression": "normal"
+          },
+          {
+            "text": "不買。我只是在看——誰會買。",
+            "expression": "normal"
+          },
+          {
+            "text": "放心。你想找我——找得到。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "id": "ironwall",
+  "name": "鐵壁",
+  "affiliation": "公會大門警衛",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "idleImage": "chars/ironwall/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/ironwall/default/normal.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 134,
+      "y": 16,
+      "w": 284,
+      "h": 284
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……",
+            "expression": "normal"
+          },
+          {
+            "text": "（微微側身，讓出了路）",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（微微點頭）",
+            "expression": "normal"
+          },
+          {
+            "text": "（側身，讓你先過）",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（在你經過時，輕輕敲了一下盾牌）",
+            "expression": "normal"
+          },
+          {
+            "text": "（多站穩了一步，像是在等你說完）",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "（一動也不動，面甲的窺縫微微轉向你）……",
+            "expression": "normal"
+          },
+          {
+            "text": "（伸手擋住你的手，搖了一下頭）",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（沒有動作，只是站著）",
+            "expression": "normal"
+          },
+          {
+            "text": "（面甲微微低了一點）",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（輕輕點了一下頭）",
+            "expression": "normal"
+          },
+          {
+            "text": "（盾上的手指敲了一下）",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你是誰？",
+      "answer": [
+        "……",
+        "（沒有回答）"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "有什麼要注意的嗎？",
+      "answer": [
+        "（伸手指向公會內側）",
+        "（搖頭，示意別往另一邊去）"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你今天站幾個小時？",
+      "answer": [
+        "（沒有回答）",
+        "（面甲的窺縫微微轉向你）"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q4",
+      "ask": "謝謝你守著大門。",
+      "answer": [
+        "（微微點頭）",
+        "（盾上的手指動了一下）"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 6
+    },
+    {
+      "id": "q5",
+      "ask": "你守在這多久了？",
+      "answer": [
+        "……",
+        "（沒有回答，但站得更直了）"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 6
+    }
+  ]
+}

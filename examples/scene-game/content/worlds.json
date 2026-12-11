@@ -1,0 +1,9 @@
+{
+  "star-tavern": {
+    "version": 1,
+    "id": "star-tavern",
+    "name": "星象酒館",
+    "mapMode": "regions",
+    "mapImage": "maps/star-tavern.webp"
+  }
+}
