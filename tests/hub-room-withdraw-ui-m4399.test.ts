@@ -206,3 +206,30 @@ for (const order of ["response first", "events first"] as const) {
     st.stop();
   });
 }
+
+// Prism #5154 round 2: a history read started before the withdraw lands after the stream's event — with the waiting row
+// already held, and with the page the first to bring it. Either way the tab ends settled: no Working, no Withdraw.
+for (const loaded of [true, false]) {
+  it(`1:1: a pre-withdraw history page landing after the event cannot bring the waiting row back (placeholder ${loaded ? "loaded" : "not loaded yet"})`, async () => {
+    const { thread } = await load();
+    let reads = 0, releasePage: (v: any) => void = () => {};
+    const c = streamClient(() => [], { kind: "direct" });
+    c.client.roomMessages = (async () => {
+      if (++reads === 1) return { ok: true, messages: loaded ? directRows() : [], more: false };
+      const stale = directRows();                       // read before the withdraw: the question still working
+      return new Promise((done) => { releasePage = () => done({ ok: true, messages: stale, more: false }); });
+    }) as any;
+    const st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+    await until(() => st.loaded());
+    if (loaded) expect(st.myOpenQuestion()).toBe("q");
+    const page = st.refresh();                          // its history read is now out, holding the old rows
+    await new Promise((d) => setTimeout(d, 5));
+    c.emit("message.updated", { roomId: "r", message: { ...withdrawnQuestion } });
+    releasePage(undefined); await page; await new Promise((d) => setTimeout(d, 5));
+    expect(st.myOpenQuestion()).toBeNull();
+    expect(st.working()).toEqual([]);
+    expect(lines(st)).toBe(1);
+    expect(st.messages().find((m: any) => m.roomMessage === "q")).toMatchObject({ text: "Running", delivery: "cancelled" });
+    st.stop();
+  });
+}

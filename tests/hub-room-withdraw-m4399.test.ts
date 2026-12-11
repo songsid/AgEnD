@@ -138,10 +138,18 @@ it("never withdraws an agent's reply that already finished without answering (al
   const out = await r.call(a, "POST", `${messages}/${mixed}/withdraw`, {});
   expect(out.json).toEqual({ ok: true, withdrawn: 1 });
   expect(r.db.prepare("SELECT exposure_id,state,reason_code FROM hub_room_deliveries WHERE parent_id=? ORDER BY exposure_id=?").all(mixed, e2.id)).toEqual([
-    { exposure_id: e1.id, state: "sent", reason_code: "finished-without-answer" }, { exposure_id: e2.id, state: "retired", reason_code: "asker-withdrawn" }]);
+    { exposure_id: e1.id, state: "retired", reason_code: "finished-without-answer" }, { exposure_id: e2.id, state: "retired", reason_code: "asker-withdrawn" }]);
   const list = (await r.call(a, "GET", messages)).json.messages as any[];
   const replies = list.filter(m => m.answerTo === mixed);
   expect(replies.map(m => m.reasonCode).sort()).toEqual(["asker-withdrawn", "finished-without-answer"]);
+  // Its progress still reads as one miss and one withdrawn (never blocked).
+  expect(list.find(m => m.id === mixed).ask).toEqual({ total: 2, answered: 0, working: 0, later: 0, failed: 1, withdrawn: 1 });
+  // Fable #5154: the finished agent's late answer after the withdraw is discarded, not posted.
+  const d1 = r.db.prepare("SELECT id,reply_id FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=?").get(mixed, e1.id) as { id: string; reply_id: string };
+  const sentAsk = r.sent.filter(s => s.frame.type === "room.ask" && (s.frame.payload as any).exposureId === e1.id).at(-1);
+  const messageId = (sentAsk?.frame.payload as any)?.messageId ?? d1.id;
+  await r.http.receive(r.frame("room.answer", { messageId, roomId: id, exposureId: e1.id, answerId: randomUUID(), text: "Late after finishing" }, link) as never, link);
+  expect(JSON.stringify((await r.call(a, "GET", messages)).json)).not.toContain("Late after finishing");
 });
 
 async function direct() {

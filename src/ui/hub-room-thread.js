@@ -357,7 +357,23 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
   const closedNow = () => st.removed || st.detail?.room?.archived === true;
   const ordered = () => { if (st.messages.length && st.messages.every((m) => Number.isSafeInteger(m.sequence))) st.messages.sort((a, b) => a.sequence - b.sequence); };
-  const changed = () => { ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  // M-4399 (Prism #5154, rounds 1–2): a 1:1 question that has ended unanswered (withdrawn here, in another tab or device)
+  // has no answer still coming, so its waiting row goes — derived from the question each time the thread is drawn, not
+  // stamped once: a history page read before the withdraw that lands after it (and brings the old working row back, or
+  // brings it for the first time) is settled the same way, as is the stream's own `:answer` event that projects nothing.
+  // M-4399 (Prism #5154): a person's 1:1 chat with an agent (not the Hub assistant's 1:1, which is a group room on the Hub).
+  const agentDirect = () => st.detail?.room?.kind === "direct" && !st.detail?.room?.assistant;
+  const settleEnded = () => {
+    if (!agentDirect()) return;
+    for (let i = 0; i < st.messages.length; i++) {
+      const row = st.messages[i];
+      if (!row?.answerTo || row.text || row.removed || (row.stage !== "working" && row.stage !== "queued") || row.id !== `${row.answerTo}:answer`) continue;
+      const q = st.messages.find((x) => x.id === row.answerTo);
+      if (q && q.stage === "not-answered")
+        st.messages[i] = { id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" };
+    }
+  };
+  const changed = () => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
@@ -408,22 +424,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       } }));
   };
   const rowAt = new Map();
-  // M-4399 (Prism #5154): a person's 1:1 chat with an agent (not the Hub assistant's 1:1, which is a group room on the Hub).
-  const agentDirect = () => st.detail?.room?.kind === "direct" && !st.detail?.room?.assistant;
   const live = (m) => {
     if (m && typeof m.id === "string") {
       rowAt.set(m.id, ++liveTick);
       if (m.removed && st.pins) st.pins = st.pins.filter(pin => pin.messageId !== m.id);
     }
     upsert(m);
-    // M-4399 (Prism #5154): a 1:1 question that has ended unanswered (withdrawn here, in another tab or device) has no
-    // answer still coming: its waiting row goes (the Hub's own `:answer` event projects nothing for it), so no working line
-    // or Withdraw is left behind for it, whichever of the response and the stream arrives first, or if one never does.
-    if (agentDirect() && m && typeof m.id === "string" && !m.answerTo && m.stage === "not-answered") {
-      const row = st.messages.find((x) => x.id === `${m.id}:answer`);
-      if (row && !row.text && !row.removed && (row.stage === "working" || row.stage === "queued"))
-        upsert({ id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" });
-    }
   };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
   // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while

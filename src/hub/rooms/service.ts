@@ -1365,6 +1365,9 @@ export class HubGroupRooms {
       const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
       for (const reply of replies) db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(reply);
       db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE ${OPEN}`).run(post.id);
+      // Fable #5154: a reply that already finished without an answer keeps that outcome (its reason, its "not answered"
+      // line), but its delivery is retired too, so a late answer from that agent is discarded after the withdraw.
+      db.prepare("UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND state IN ('queued','sent') AND reason_code='finished-without-answer'").run(post.id);
       db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='withdrawn' WHERE parent_id=? AND state IN ('queued','working')").run(post.id);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
         action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
