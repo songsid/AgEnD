@@ -240,8 +240,9 @@ The candidate is **3.8** (2026-09-09), the latest stable. The leader's note: 3.7
      recorded server, with the way out named (which file to delete, and when that is safe). After a reboot the pid is
      often reused by another program whose start time a hardened `/proc` hides, so two facts prove it is not ours and
      start fresh: a readable boot id different from the recorded one, or a known owner uid other than AgEnD's. A
-     refused signal 0 (EPERM) only takes the pid fallback away, since it rests on AgEnD's tmux server always running as
-     AgEnD's own uid and proves nothing when AgEnD runs as root. None of these adds a kill.
+     refused signal 0 (EPERM) only takes the pid fallback away, for any uid including root (the kernel checks CAP_KILL in
+     the target's user namespace): it rests on AgEnD's tmux server always running as AgEnD's own uid, and it never adds
+     or releases a hold, since the start and executable comparison still runs. None of these adds a kill.
    - Two CLIs never resume one conversation: the old window is gone, positively, before the new one starts.
 3. **The 2.3.x → 2.4 hop** (the old server, run by the system tmux on **2.3's socket for this home**: the **default**
    socket for the real home, `agend-<hash6>` for an isolated one — "the default server" below means that socket):
