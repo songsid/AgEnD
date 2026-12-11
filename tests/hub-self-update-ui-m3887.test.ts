@@ -223,9 +223,27 @@ describe("the mount on Administration → Overview (Fable #4867 F3)", () => {
   });
 });
 
-it.each([["en", /^Last checked \d{2}:\d{2}( [AP]M)?$/], ["zh-TW", /^上次檢查：\d{2}:\d{2}$/]])("%s: today's check time is hours and minutes, as Overview's Updated line (no seconds)", async (language, shape) => {
-  const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ checkedAt: Date.now() - 60_000 })) });
-  expect(text(p, ".hub-self-update-checked .note")).toMatch(shape);
+it.each([
+  { zone: "UTC", now: "2026-12-11T00:01:00Z", checked: "2026-12-11T00:00:49Z", en: "Last checked 12:00 AM", zh: "上次檢查：00:00" },
+  { zone: "UTC", now: "2026-12-11T00:01:00Z", checked: "2026-12-10T23:59:49Z", en: "Last checked Dec 10, 11:59 PM", zh: "上次檢查：12月10日 23:59" },
+  // Across UTC midnight, both instants are still on the same day in Taipei.
+  { zone: "Asia/Taipei", now: "2026-12-11T00:01:00Z", checked: "2026-12-10T23:59:49Z", en: "Last checked 07:59 AM", zh: "上次檢查：07:59" },
+  // Taipei's own midnight falls on the same UTC date for both instants.
+  { zone: "Asia/Taipei", now: "2026-12-11T16:01:00Z", checked: "2026-12-11T15:59:49Z", en: "Last checked Dec 11, 11:59 PM", zh: "上次檢查：12月11日 23:59" },
+].flatMap(({ zone, now, checked, en, zh }) => [
+  { zone, now, checked, language: "en", label: en },
+  { zone, now, checked, language: "zh-TW", label: zh },
+]))("$language in $zone at $now formats the check at $checked relative to local midnight", async ({ zone, now, checked, language, label }) => {
+  vi.stubEnv("TZ", zone);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(now));
+  try {
+    const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ checkedAt: Date.parse(checked) })) });
+    expect(text(p, ".hub-self-update-checked .note")).toBe(label);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
 
 it("the pause label is a plain label (not bold), and the folded line opens with the app's chevron icon", async () => {
