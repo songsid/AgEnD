@@ -149,7 +149,7 @@ describe("a Hub room's HTML page in the side panel", () => {
     const { toThreadMessages } = await import("/ui/js/hub-room-thread.js");
     const { roomPreviewSharing } = await import("/ui/js/hub-preview.js");
     const answerId = `${R1}:answer`;
-    const thread = toThreadMessages([
+    const thread: Array<{ roomMessage?: string; shareablePreview?: boolean }> = toThreadMessages([
       { id: R1, author: { kind: "person", id: "member", name: "Asker" }, text: "Please make a page", at: 1 },
       { id: answerId, author: { kind: "agent", id: "agent", name: "Atlas" }, text: "<p>Page</p>", replyTo: R1, at: 2 },
       { id: R2, author: { kind: "agent", id: "agent", name: "Atlas" }, text: "<p>Room post</p>", at: 3 },
