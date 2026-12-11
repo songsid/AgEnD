@@ -4,7 +4,6 @@ import {parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-a
 import { applyUpdatesPatch } from "./update-settings.js";
 import { monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
 import { clearReportingParent } from "./reporting-lines.js";
-import { officeInputPatch } from "./dashboard-permissions.js";
 import { addsSecondGeneral, generalNames, isWebOnlyFleetConfig } from "./web-only-fleet.js";
 
 /**
@@ -20,7 +19,7 @@ function assertOneGeneral(before: unknown, after: unknown): void {
 }
 import { setNoticeMode } from "./notice-delivery.js";
 import { PUBLIC_TUNNEL_SECRET_ID } from "./public-tunnel-config.js";
-import { normalizeSettingsInstancePatch } from "./settings-instance-patch.js";
+import { normalizeSettingsDefaultsPatch, normalizeSettingsInstancePatch } from "./settings-instance-patch.js";
 import { basename } from "node:path";
 import { agentConflict, draftQuickstart, draftWebOnly, newConnectionConflict, planQuickstart, validateWizardInput, webOnlyConflict, withExistingAgent, withWorkingDirectory, wizardChannels, type WizardPlanInput } from "./quickstart-api.js";
 import type { FleetConfig } from "./types.js";
@@ -449,7 +448,7 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     before.fleet.channels = cfg.channels ?? (cfg.channel ? [cfg.channel] : []); delete before.fleet.channel;
   } else if (path === "/api/settings/fleet/defaults") {
     if (!cfg) throw new SettingsConfirmationError(503, "fleet_unavailable");
-    after.fleet.defaults = { ...cfg.defaults, ...officeInputPatch(record(body)) };
+    after.fleet.defaults = { ...cfg.defaults, ...normalizeSettingsDefaultsPatch(record(body)) };
     if (typeof record(body).tips === "boolean" || record(body).tips === "dm") setNoticeMode(after.fleet, "tips", record(body).tips);
     if (after.fleet.defaults.locale === null || after.fleet.defaults.locale === "") delete after.fleet.defaults.locale;
     if (after.fleet.defaults.tool_set === null || after.fleet.defaults.tool_set === "") delete after.fleet.defaults.tool_set;
