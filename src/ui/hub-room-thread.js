@@ -29,6 +29,7 @@ import { hroom, styleName } from "./hub-room-strings.js";
 import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomComposer } from "./hub-room-composer.js";
+import { holdFiles } from "/assets/page-reload.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { useStore } from "/assets/app-store.js";
 import { notifyStore, notifySupport } from "/assets/app-needs.js";
@@ -808,8 +809,9 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
   // M-3125: the room's pending files, as in a 1:1 chat (hub-attachments.js): Attach left of the box, chips inside it.
   // The ref moves with every set, not on the next render: uploadChosen reads it between its own sets (as panel-hub.js does).
   const [files, setFilesState] = useState([]), filesRef = useRef([]), alive = useRef(true), [fileMsg, setFileMsg] = useState("");
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); };
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
+  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
+  useEffect(() => { alive.current = true; return () => { alive.current = false; holdFiles(filesRef, 0); }; }, []);
   useEffect(() => { setFiles([]); setFileMsg(""); }, [roomId]);
   const wide = useRailWide();
   const input = useRef(null), threadRef = useRef(null), insert = useRef(null), editDraft = useRef(null);
