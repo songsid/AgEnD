@@ -26,7 +26,7 @@ function read(instanceDir: string): Record<string, string[]> {
 }
 
 /** Record that AgEnD wrote `bytes` at `file` (inside `workDir`). */
-export function recordAgendWrite(instanceDir: string, workDir: string, file: string, bytes: string): void {
+export function recordAgendWrite(instanceDir: string, workDir: string, file: string, bytes: string | Buffer): void {
   try {
     const key = relative(workDir, file);
     if (!key || key.startsWith("..")) return;

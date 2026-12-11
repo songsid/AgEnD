@@ -33,6 +33,8 @@ export type ToolSetName = "full" | "standard" | "worker" | "coordinator" | "mini
 const WORKER: readonly string[] = [
   // Talking to people.
   "reply", "react", "edit_message", "download_attachment", "close_poll",
+  // M-4350 PR 2: a card proposing a sub-topic of itself, in its own chat (a person's click starts it).
+  "propose_sub_topic",
   // Talking to peers. `report_result` is why `standard` was never usable as a
   // worker profile: without it the delegate → work → report protocol has no
   // last step. `delegate_task` is here because it creates nothing and needs a
@@ -120,7 +122,7 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
   worker: WORKER,
   coordinator: [...WORKER, ...ORCHESTRATION],
   general: [
-    "reply", "react", "edit_message", "download_attachment", "close_poll",
+    "reply", "react", "edit_message", "download_attachment", "close_poll", "propose_sub_topic",
     "list_teams", "list_instances", "describe_instance", "get_fleet_status", "get_usage", "get_effort", "list_models", "get_cache_report", "get_usage_report",
     "get_instance_logs", "get_fleet_config", "validate_config", "list_deployments",
     // Read-only runtime status, plus General-only requests that require a separate human confirmation.
@@ -152,7 +154,7 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
   ],
   standard: [
-    "reply", "react", "edit_message", "close_poll",
+    "reply", "react", "edit_message", "close_poll", "propose_sub_topic",
     "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
     "send_to_instance", "broadcast", "list_instances", "describe_instance", "delivery_status",
     "list_decisions", "post_decision", "task", "set_display_name", "set_description", "list_emojis", "set_persona_emoji", "preview_emojis",

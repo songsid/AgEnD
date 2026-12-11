@@ -31,6 +31,7 @@ import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, 
 import { NATIVE_CATEGORIES, NativeFields, useNativeForm } from "./native-instance-settings.js";
 import { ca } from "./contact-auth-strings.js";
 import { wc } from "./agent-who-can-use-strings.js";
+import { SubTopicSettingsNote } from "./sub-topics.js";   // M-4350 PR 2: a sub-topic takes its settings from its parent (D9)
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
 
@@ -340,6 +341,7 @@ export function AgentSettingsPanels({ name, kind, cat, sess, onDirty }) {
         : `/api/settings/fleet/instances/${encodeURIComponent(name)}${discards(worktree) ? "?discard_changes=1" : ""}` } }, false);
   };
   return html`${kind === "classic" ? html`<p class="s-info"><span aria-hidden="true">ⓘ</span><span>${pt("classicNote")}</span></p>` : null}
+    ${kind === "fleet" ? html`<${SubTopicSettingsNote} name=${name} />` : null}
     ${deleting ? html`<p class="feedback warning" role="status">${tn("deleteAgentLabel", name)}</p>` : null}
     <${AgentForms} key=${sess.epoch} name=${name} kind=${kind} cat=${cat} sess=${sess} inst=${inst} room=${room} onDirty=${onDirty} onDelete=${onDelete} deleting=${deleting} />`;
 }

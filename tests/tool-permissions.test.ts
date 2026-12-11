@@ -125,7 +125,9 @@ describe("tool profiles include durable delivery lookup", () => {
       const hubAnswer = ["standard", "minimal"].includes(name) ? ["report_result"] : [];
       // #4657: the person's own Test Room scene, in the profiles that carry the office tools (off until scene_access is on).
       const scene = name === "minimal" ? [] : ["scene_actions", "scene_act"];
-      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...hubAnswer, ...scene, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
+      // M-4350 PR 2: an agent proposes a sub-topic of itself (a card; a person's click starts it), in every profile but minimal.
+      const subTopic = name === "minimal" ? [] : ["propose_sub_topic"];
+      expect([...toolsFor(name as never)].sort(), name).toEqual([...tools, ...hubAnswer, ...scene, ...subTopic, ...(name === "minimal" ? [] : ["hub_policy","hub_offer_policy","hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search"])].sort());
     }
   });
 

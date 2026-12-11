@@ -458,6 +458,31 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
       toast(ok ? tn("ownerDecided") : t("app.failed"), ok);
     }
   };
+  // M-4350 PR 2 (§8): a sub-topic due for deletion holds uncommitted work — Keep, Commit to the branch or Discard (F1–F5).
+  const pendingKey = `sub-topic:${item.id}`, pendingAck = c.acks[pendingKey];
+  const resolvePending = async (action) => {
+    if (claims.get().acks[pendingKey]) return;
+    setClaim("acks", pendingKey, "busy");
+    let res = null, body = {};
+    try {
+      res = await fetch("/ui/sub-topics/pending", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ child: item.subTopicPending.child, id: item.subTopicPending.id, action }) });   // this card's decision, not whichever card has the name now
+      body = await res.json().catch(() => ({}));
+    } catch { /* the generic failure below */ }
+    setClaim("acks", pendingKey, res?.ok ? "done" : null);
+    if (res?.ok && action === "keep") toast(t("subTopicNeeds.kept", item.subTopicPending.path));
+    else if (!res?.ok) toast(typeof body.error === "string" && body.error ? body.error : t("app.failed"), false);
+  };
+  if (item.subTopicPending) return html`<article data-trust="permission" class="n-item" data-sub-topic-pending=${item.subTopicPending.child}>
+    <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
+    <div class="n-body"><div class="n-title"><strong>${itemReason(item)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
+      ${item.subTopicPending.branch ? html`<p class="n-detail">${t("subTopicNeeds.body", item.subTopicPending.branch)}</p>` : null}
+      <div class="n-actions">
+        <button type="button" class="btn btn-sm btn-primary" disabled=${!!pendingAck} onClick=${() => resolvePending("keep")}>${t("subTopicNeeds.keep")}</button>
+        ${item.subTopicPending.branch ? html`<button type="button" class="btn btn-sm" disabled=${!!pendingAck} onClick=${() => resolvePending("commit")}>${t("subTopicNeeds.commit")}</button>` : null}
+        <button type="button" class="btn btn-sm btn-danger" disabled=${!!pendingAck} onClick=${() => resolvePending("discard")}>${t("subTopicNeeds.discard")}</button>
+        <a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn("open")}</a>
+      </div></div></article>`;
   if (item.ownerQuestion) return html`<article class="n-item">
     <div class="n-body"><div class="n-title"><strong>${tn("ownerQuestion")}</strong><time dateTime=${new Date(item.since).toISOString()}>${dateTimeText(item.since)}</time></div>
     <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>

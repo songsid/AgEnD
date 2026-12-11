@@ -178,6 +178,14 @@ export interface InstanceConfig {
    * handleCreate's exact-id path, never from tool args; the operation's settle and its first task require it.
    */
   door_operation?: string;
+  /**
+   * M-4350 PR 2 (sub-topic chats): this agent is a sub-topic of `parent`, a copy of it in its own web chat and folder
+   * (sub-topic.ts). Both written only by the Fleet; never from tool args or Settings (FLEET_WRITTEN_INSTANCE_KEYS).
+   */
+  parent?: string;
+  sub_topic?: import("./sub-topic.js").SubTopicRecord;
+  /** Phase 2 (sub-topic chats §4.1), reserved: the per-agent "card sub-chats" switch. Phase 1 reads it as off. */
+  card_sub_chats?: boolean;
   restart_policy: {
     max_retries: number;
     backoff: "exponential" | "linear";

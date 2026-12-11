@@ -103,6 +103,8 @@ export interface NeedsYouHubContext {
   hubHolds?(): import("./needs-you.js").HubHoldInput[];
   runtimeUpdates?(): import("./needs-you.js").RuntimeUpdateAttentionInput[];
   tmuxHolds?(): import("./needs-you.js").TmuxHoldInput[];
+  /** M-4350 PR 2: sub-topics whose deletion waits on a person (SubTopicController.pendingDeletions). */
+  subTopicDeletes?(): import("./sub-topic-controller.js").SubTopicPendingDelete[];
   /**
    * The person's move on a card from the chat: confirm it, send it back with `text` (the reason), or answer its blocked
    * question with `text`. Checked against the version the button showed; the answer is said to the clicker.
@@ -284,7 +286,7 @@ export class NeedsYouHub {
     }
     let hubHolds: import("./needs-you.js").HubHoldInput[] = [];
     try { hubHolds = this.ctx.hubHolds?.() ?? []; } catch { /* the holds are also in the fleet log */ }
-    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
+    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
     try { this.items.push(...(this.ctx.contactSuggestions?.() ?? [])); }
     catch (error) { this.ctx.log("warn", "Could not read Classic contact suggestions", { reason: error instanceof Error ? error.message : "unavailable" }); }
 

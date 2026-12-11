@@ -105,6 +105,8 @@ export const LOG_EVENT_TYPES: ReadonlySet<string> = new Set([
   "malformed_tool_call", "health_check_error", "context_lost", "remote_card", "remote_card_answer",
   // M-4238: AgEnD answered Claude's account question after its own profile switch (copied to the new account).
   "claude_account_copied",
+  // M-4350 PR 2: a sub-topic's lifecycle (sub-topic-controller.ts).
+  "sub_topic_started", "sub_topic_closed", "sub_topic_archived", "sub_topic_reopened", "sub_topic_deleted",
 ]);
 
 export type LogAnswer =

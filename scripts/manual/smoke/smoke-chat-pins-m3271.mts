@@ -1,7 +1,7 @@
 // M-3271 (the user: 「右鍵可以釘選訊息，這樣比較好找」): pin web chat messages, in the real app on the shared fixture
 // (in-process FleetManager, scratch home, loopback only; the agent is a stub at the IPC boundary — no CLI, tmux, vendor or
 // account). Headless. Per case (a desk: light, en, right-click; a phone: dark, zh-TW, a long press):
-//   1-menu    — the message menu: Reply / Pin / Copy text / Copy link
+//   1-menu    — the message menu: Reply / Pin / Branch into a sub-topic (M-4350, an admin page) / Copy text / Copy link
 //   2-header  — Pin → the header's 📌 with its count (1, then 2 with a second message pinned)
 //   3-list    — the 📌 → the list, newest first; a row → the message, flashed
 //   4-copy    — 500 newer messages push the pinned one out of the chat's history; after a reload the row opens the copy
@@ -66,7 +66,7 @@ try {
         await page.keyboard.press("Escape"); await page.waitForTimeout(200); await shot("2-header");
         results.push({ name: tag, ok: true, failed }); await p.ctx.close(); continue;
       }
-      need(JSON.stringify(items) === (c.lang === "en" ? '["Reply","Pin","Copy text","Copy link"]' : '["回覆","釘選","複製文字","複製連結"]'), `1. the menu: ${JSON.stringify(items)}`);
+      need(JSON.stringify(items) === (c.lang === "en" ? '["Reply","Pin","Branch into a sub-topic","Copy text","Copy link"]' : '["回覆","釘選","從這裡開子主題","複製文字","複製連結"]'), `1. the menu: ${JSON.stringify(items)}`);
       await menu.locator('[data-item="pin"]').click();
       await page.waitForFunction(() => document.querySelector(".chat-pins-btn .chat-pins-count")?.textContent === "1", undefined, { timeout: 5000 }).catch(() => {});
       need(await count() === "1", `2. Pin → the header's 📌 counts 1 (${await count()})`);

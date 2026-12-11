@@ -197,7 +197,12 @@ describe("the app builds its markup from templates and props; the thread's strin
     // M-3127: a Hub room's reactions — Add reaction (reactPick), a quick pick (reactAdd), a chip (reactToggle).
     // M-4302 P2: an agent's ask for a secret — its Save (secretAnswer).
     expect(named).toEqual(["copyCode", "copyMsg", "deleteOut", "jumpQuote", "putBackOut", "reactAdd", "reactPick", "reactToggle", "reply", "replyButton", "resend", "retryOut", "secretAnswer", "showButtons", "statusAction", "toggleFold", "toggleWrap"]);   // M-3092: a Hub room line's one action
-    expect(handled).toEqual(named);
+    // M-4350: the Fleet chat's status-line card (opts.statusCard, src/ui/sub-topics.js) names its own buttons' action, escaped as here.
+    const CARD = readFileSync(join(UI, "sub-topics.js"), "utf8");
+    expect(CARD.match(/data-[\w-]+="\$\{(?!esc\()/g) ?? [], "an unescaped data-* value in the sub-topic card").toEqual([]);
+    const cardNamed = [...new Set([...CARD.matchAll(/data-act="([^"]+)"/g)].map(m => m[1]!))];
+    expect(cardNamed).toEqual(["subTopic"]);
+    expect(handled).toEqual([...new Set([...named, ...cardNamed])].sort());
     expect(THREAD).toContain('e.target.closest("[data-act]")');
   });
 

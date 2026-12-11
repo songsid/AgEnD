@@ -1,4 +1,5 @@
 import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
+import { subTopicOf } from "./sub-topic.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
 import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
@@ -664,7 +665,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
    * `pending_reactions` meta a person's message carries — "[Recent reactions: …]" — and `consume`, called only once the
    * message was accepted (a failed delivery keeps them for the next one). As a platform message's (fleet-manager).
    */
-  pendingReactionsMeta?(instanceName: string): { meta: Record<string, string>; consume: () => void };
+  pendingReactionsMeta?(instanceName: string, content?: string): { meta: Record<string, string>; consume: () => void };
   getUiStatus(): unknown;
   /** S-351: the status changed — one coalesced frame to every stream (FleetManager.markStatusDirty); absent: emit it now. */
   markStatusDirty?(): void;
@@ -727,6 +728,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly officeActs?: Pick<OfficeActs, "live">;
   /** M-3293: an Office pat or feed for the instance's next real message (FleetManager.officeTell); whether it was stored. */
   officeTell?(instance: string, person: string, kind: "pat" | "feed"): boolean;
+  /** M-4350 PR 2: the sub-topic lifecycle (sub-topic-controller.ts). */
+  subTopics?(): import("./sub-topic-controller.js").SubTopicController;
   /** #2636: Office share links (office-share-service.ts): the open ones, making and ending one. */
   readonly officeShares?: {
     enabled(): boolean;
@@ -3803,6 +3806,74 @@ export function handleWebRequest(
     return true;
   }
 
+  // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md §4, §9) ──
+  // A signed-in admin's (a guest's or a read-only session's: 403), as the Office's tell; the session asked again once the
+  // body is in. GET lists a parent's sub-topic proposals and the children whose deletion waits on a person.
+  if (path === "/ui/sub-topics" && method === "GET") {
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    const parent = url.searchParams.get("parent") ?? "";
+    const ctl = ctx.subTopics?.();
+    if (!ctl) { json(res, 404, { error: "sub-topics are not available" }); return true; }
+    json(res, 200, {
+      proposals: parent ? ctl.proposalsOf(parent).map(p => ({ id: p.id, title: p.title, state: p.state, ...(p.child ? { child: p.child } : {}), ...(p.by ? { by: p.by } : {}) })) : [],
+      pending: ctl.pendingDeletions(),
+    });
+    return true;
+  }
+  const subTopicAction = /^\/ui\/sub-topics\/(start|close|reopen|proposal|pending)$/.exec(path);
+  if (method === "POST" && subTopicAction) {
+    const admission = adminAdmissionOf(req, url, ctx);
+    if (!admission || guestRequestOf(req)) { req.resume(); json(res, 403, { error: "admin_only" }); return true; }
+    (async () => {
+      let raw: Record<string, unknown>;
+      try { raw = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (adminAdmissionOf(req, url, ctx) !== admission || guestRequestOf(req)) { json(res, 403, { error: "admin_only" }); return; }
+      const person = webPersonOf(req, new URL(req.url ?? "/", "http://localhost"), ctx);
+      if (!person) { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+      const ctl = ctx.subTopics?.();
+      if (!ctl) { json(res, 404, { error: "sub-topics are not available" }); return; }
+      const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      // The admission this request came in on, asked again at a start's commit (after its git and create waits).
+      const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
+      const name = (k: string): string => { const v = b[k]; return typeof v === "string" && v.length <= 128 && safeInstanceSegment(v) ? v : ""; };
+      const done = (r: { error: string } | object): void => {
+        if ("error" in r && typeof r.error === "string") { json(res, 409, { error: r.error }); return; }
+        statusChanged(ctx);
+        json(res, 200, { ok: true, ...r });
+      };
+      try {
+        switch (subTopicAction[1]) {
+          case "start": {
+            const parent = name("parent");
+            if (!parent || !registeredChatInstance(ctx, parent)) { json(res, 404, { error: "Instance not found" }); return; }
+            const branchMessage = typeof b.branch_message === "string" && /^[\w-]{1,80}$/.test(b.branch_message) ? b.branch_message : undefined;
+            done(await ctl.start({ parent, title: b.title, brief: b.brief, startedBy: person.name, ...(branchMessage ? { branchMessage } : {}), stillAdmitted }));
+            return;
+          }
+          case "close": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(ctl.close(child)); return; }
+          case "reopen": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(await ctl.reopen(child)); return; }
+          case "proposal": {
+            const parent = name("parent"), id = typeof b.id === "string" ? b.id : "", action = b.action;
+            if (!parent || !id || (action !== "start" && action !== "decline")) { json(res, 400, { error: "parent, id and action (start or decline) required" }); return; }
+            done(await ctl.answer(id, parent, action, person.name, stillAdmitted));
+            return;
+          }
+          case "pending": {
+            const child = name("child"), action = b.action, id = typeof b.id === "string" && /^[\w-]{1,32}$/.test(b.id) ? b.id : "";
+            if (!child || !id || (action !== "keep" && action !== "commit" && action !== "discard")) { json(res, 400, { error: "child, id and action (keep, commit or discard) required" }); return; }
+            done(await ctl.resolvePendingDelete(child, action, id, stillAdmitted));
+            return;
+          }
+        }
+      } catch (err) {
+        ctx.logger.error({ err, action: subTopicAction[1] }, "Sub-topic action failed");
+        json(res, 500, { error: (err as Error).message });
+      }
+    })();
+    return true;
+  }
+
   // ── Files (C2): upload one file for an instance; fetch a file by the id the fleet issued for it ──
 
   if (method === "POST" && path === "/ui/upload") {
@@ -5730,6 +5801,14 @@ function webSendDedupeOf(ctx: WebApiContext): WebSendDedupe {
 }
 
 /** Resend only retained server content, with one new attempt on the same bubble. */
+/** M-4350 PR 2: an archived or closing sub-topic takes no person's message (send and resend alike). */
+function subTopicClosedRefusal(ctx: WebApiContext, instance: string): { error: string; code: string } | null {
+  const subTopic = subTopicOf(ctx.fleetConfig?.instances[instance]);
+  if (!subTopic || subTopic.state === "open") return null;
+  return { error: subTopic.state === "closing" ? "This sub-topic is writing its conclusion." : "This sub-topic is archived. Reopen it to continue.",
+    code: `sub_topic_${subTopic.state}` };
+}
+
 async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost"), arrival = webAuthorityOf(req, url, ctx);
   let raw: unknown;
@@ -5745,6 +5824,10 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   if (refused) { json(res, refused.status, { error: refused.error }); return; }
   const native = isWindowsInstance(ctx.fleetConfig?.instances[instance]);
   if (native && !nativeCliAuthorization(req, url, ctx)) { json(res, 403, { error: "Windows runtime requires an administrator on the local dashboard" }); return; }
+  // M-4350 (Prism #5126 r1, 7): a resend to an archived or closing sub-topic is refused as a send is (the Fleet's
+  // delivery gate refuses it too, at the input boundary).
+  const subTopicClosed = subTopicClosedRefusal(ctx, instance);
+  if (subTopicClosed) { json(res, 409, subTopicClosed); return; }
   const row = history?.find(instance, boot, id);
   if (!row || row.role !== "user" || row.retry?.owner !== person.voterKey || (guest && !guestSeesMessage(row, guest, guest.scope()))) {
     json(res, 404, { error: "Message is not available to resend" }); return;
@@ -5790,7 +5873,7 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   update();
   const delivery = attachmentDelivery(row.text, files);
   const adapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
-  const reactions = ctx.pendingReactionsMeta?.(instance) ?? { meta: {}, consume: () => {} };   // #4336
+  const reactions = ctx.pendingReactionsMeta?.(instance, delivery.text) ?? { meta: {}, consume: () => {} };   // #4336 (M-4350: and notes)
   const payload = { type: "fleet_inbound", content: delivery.text, ...(nativeRequestId ? { requestId: nativeRequestId } : {}), targetSession: instance, meta: {
     chat_id: ctx.getGroupIdForInstance?.(instance) ?? String(ctx.fleetConfig?.channel?.group_id ?? ""),
     thread_id: String(ctx.fleetConfig?.instances[instance]?.topic_id ?? ""), message_id: messageId,
@@ -6029,6 +6112,12 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 404, { error: `Instance not found: ${instance}` });
         return;
       }
+      // M-4350 PR 2: an archived sub-topic is reopened first (D6), and one writing its conclusion is left to finish it.
+      const subTopicClosed = subTopicClosedRefusal(ctx, instance);
+      if (subTopicClosed) {
+        json(res, 409, subTopicClosed);
+        return;
+      }
       // #1827: who is writing — the name agents and chats see, and the id they tell people apart by. Asked now that the
       // body is in: a session revoked meanwhile sends nothing (not as the operator).
       const person = webPersonOf(req, new URL(req.url ?? "/", "http://localhost"), ctx);
@@ -6162,7 +6251,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // #4336 (M-3516): the reactions waiting for the agent ride this message, as a platform message's do (one line,
       // "[Recent reactions: …]"); they are consumed below only once it was accepted. The room's or topic's echo of it is
       // a bot copy the agent is never handed, so they are delivered exactly once.
-      const reactions = ctx.pendingReactionsMeta?.(instance) ?? { meta: {}, consume: () => {} };
+      const reactions = ctx.pendingReactionsMeta?.(instance, deliveredText) ?? { meta: {}, consume: () => {} };
       try {
         const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
           ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, { stillCurrent, ...(native ? { authorityCurrent } : {}) })

@@ -222,6 +222,36 @@ export interface WebChatMessage {
    * link withholds the line while one of them is hidden there (web-api.ts visibleMessages). Kept on disk with the row.
    */
   cards?: string[];
+  /** M-4350 PR 2: a status line about a sub-topic (sub-topic-controller.ts), for the page's card. Kept on disk. */
+  subTopic?: WebChatSubTopic;
+}
+
+/** M-4350 PR 2: what a sub-topic status line carries for the page. Only the server's own lines; validated on the way in. */
+export interface WebChatSubTopic {
+  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal";
+  title: string;
+  child?: string;
+  /** "closed": the conclusion was written (false: the turn didn't finish). */
+  concluded?: boolean;
+  /** "proposal": its id. */
+  proposal?: string;
+  /** "closed": its worktree, when it holds uncommitted changes. */
+  path?: string;
+}
+const SUB_TOPIC_KINDS: ReadonlySet<string> = new Set(["started", "closed", "archived_idle", "reopened", "proposal"]);
+export function webChatSubTopic(v: unknown): WebChatSubTopic | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const r = v as Record<string, unknown>;
+  if (typeof r.kind !== "string" || !SUB_TOPIC_KINDS.has(r.kind) || typeof r.title !== "string" || !r.title) return undefined;
+  const name = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(x) ? x : undefined;
+  const child = name(r.child), proposal = name(r.proposal);
+  // eslint-disable-next-line no-control-regex
+  const path = typeof r.path === "string" && r.path.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(r.path) ? r.path : undefined;
+  return {
+    kind: r.kind as WebChatSubTopic["kind"], title: r.title.slice(0, 200),
+    ...(child ? { child } : {}), ...(typeof r.concluded === "boolean" ? { concluded: r.concluded } : {}), ...(proposal ? { proposal } : {}),
+    ...(path ? { path } : {}),
+  };
 }
 
 /** #2341: a status line's card numbers (M-3, S-34), each once, at most this many; anything else is dropped. */
@@ -378,6 +408,8 @@ export interface StoredWebChatMessage {
   reactions?: string[];
   /** #2341: a status line's card numbers (see WebChatMessage). */
   cards?: string[];
+  /** M-4350 PR 2: a sub-topic line's card (see WebChatMessage). */
+  subTopic?: WebChatSubTopic;
   /** #2281: where it is on a platform (see WebChatPost) — on disk only, never in a row. */
   posts?: WebChatPost[];
 }
@@ -495,7 +527,7 @@ export class WebChatHistory {
   private stored(m: WebChatMessage): StoredWebChatMessage {
     const row: StoredWebChatMessage = { boot: m.boot, id: m.id, instance: m.instance, role: m.role, sender: m.sender, text: m.text, ts: m.ts, ...(m.anchor ? { anchor: m.anchor } : {}), ...(m.character ? { character: m.character } : {}), ...(m.click ? { click: { label: m.click.label } } : {}), ...(m.links ? { links: m.links } : {}),
       ...(m.channel ? { channel: true as const } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
-      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
     if (retired?.length) row.retiredNativeIds = [...retired];
@@ -609,7 +641,7 @@ export class WebChatHistory {
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -662,6 +694,9 @@ export class WebChatHistory {
     // #2341: only a status line (the server's own text) names board cards.
     const cards = entry.role === "status" ? webCardCodes(msg.cards) : undefined;
     if (cards) entry.cards = cards;
+    // M-4350 PR 2: only a status line (the server's own text) is a sub-topic card.
+    const subTopic = entry.role === "status" ? webChatSubTopic(msg.subTopic) : undefined;
+    if (subTopic) entry.subTopic = subTopic;
     // #1920: only `true` marks a channel's message; only a person's message names its account.
     if (msg.channel === true) entry.channel = true;
     if (entry.role === "user" && typeof msg.from === "string" && FROM.test(msg.from)) entry.from = msg.from;
@@ -838,7 +873,7 @@ export class WebChatHistory {
       const ids = new Set(group.map(m => m.messageId));
       const candidates = slot.messages.filter(m => fingerprint(m) === key && (!m.messageId || ids.has(m.messageId))
         && !m.delivery && !m.attachments?.length && !m.buttons && !m.click && !m.links?.length && !m.channel && !m.from && !m.replyTo
-        && !m.reactions?.length && !m.cards?.length && !this.posts.has(m));
+        && !m.reactions?.length && !m.cards?.length && !m.subTopic && !this.posts.has(m));
       const kept = candidates.slice(0,group.length), assigned = new Set<string>();
       const reserved = new Set(kept.flatMap(m => m.messageId ? [m.messageId] : []));
       for (const message of kept) {
@@ -1245,6 +1280,8 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (links) message.links = links;
   const cards = role === "status" ? webCardCodes(r.cards) : undefined;
   if (cards) message.cards = cards;
+  const subTopic = role === "status" ? webChatSubTopic(r.subTopic) : undefined;
+  if (subTopic) message.subTopic = subTopic;
   // #1920: as recorded — a row from before these were written has neither, so a guest is never shown it.
   if (r.channel === true) message.channel = true;
   // #2085 (made the channel's late) and #1774 (recorded late): either way, where it stands in its boot's sequence.
