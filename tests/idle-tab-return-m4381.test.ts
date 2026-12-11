@@ -191,6 +191,30 @@ describe("M-4381 the page: a catch-up in one hand-over, the stream's gap heard",
   });
 });
 
+describe("M-4381 a long absence: both reconnect frames cut, one recovery (#5157 review)", () => {
+  it("the replay and the deliveries both over the budget: one `gap` after both, and the shown chat reads its history once", async () => {
+    const h = busyFleet(25, 250);
+    for (let i = 1; i <= 400; i++) h.record({ instance: "w", sender: "a", role: "agent", text: `reply ${i} ${"x".repeat(3000)}`, ts: ts(10_000 + i) });
+    const c = connect(h, "bb-1");
+    expect(c.of("gap")).toHaveLength(1);
+    expect(c.frames.findIndex((f) => f.event === "gap")).toBeGreaterThan(c.frames.findIndex((f) => f.event === "deliveries"));
+    const { createStream } = await import("/assets/app-stream.js") as any;
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const e = streamEnv(), s = createStream({ mode: "full", env: e.env });
+    const reads: string[] = [];
+    const st = createChatStore({ fetch: vi.fn(async (u: string) => { reads.push(String(u)); return { ok: true, status: 200, json: async () => ({ messages: [] }) }; }),
+      t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
+    st.setCurrent("w");
+    st.attach(s);
+    s.start();
+    const L = e.sources[0].listeners;
+    for (const f of c.frames) if (f.event && L[f.event]) L[f.event]({ data: f.data, lastEventId: "" });
+    await settle(5);
+    expect(reads.filter((u) => u.startsWith("/ui/history?instance=w"))).toHaveLength(1);
+    s.close();
+  });
+});
+
 describe("M-4381 the steps of the chat on screen: one read for being shown and what the catch-up brought", () => {
   let act: any;
   beforeAll(async () => {

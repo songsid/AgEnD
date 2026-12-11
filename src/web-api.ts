@@ -3443,17 +3443,20 @@ export function handleWebRequest(
     // M-4381: within a poll's catch-up budget (CATCH_UP_MAX), the newest; when older ones were left out, `gap` follows
     // them — the page reads its chats' newest history again, as after a truncated poll (M-2260), never a silent hole.
     const lastSeen = parseLastEventId(req.headers["last-event-id"]);
+    // #5157 review: one `gap` for the connect, after the replay and the deliveries, whichever of them was cut (each gap
+    // makes every shown chat read its history again).
+    let cut = false;
     if (lastSeen !== null && ctx.webChatHistory) {
       const history = ctx.webChatHistory;
       if (guest) {
         // Its own projection, with no cursor: an admin's ids are not a guest's to hold (it reloads its history instead).
         const w = catchUpWindow(guestMessages(history.replayFor(lastSeen), guest, guest.scope()));
         for (const m of w.messages) res.write(sseFrame("message", m));
-        if (w.truncated) res.write(sseFrame("gap", {}));
+        cut ||= w.truncated;
       } else {
         const w = catchUpWindow(history.replayFor(lastSeen));
         for (const m of w.messages) res.write(sseFrame("message", m, history.cursorOf(m)));
-        if (w.truncated) res.write(sseFrame("gap", {}));
+        cut ||= w.truncated;
       }
     }
     // Ticks change messages already sent and carry no cursor: every (re)connect gets where each one is now, so a
@@ -3464,8 +3467,9 @@ export function handleWebRequest(
     if (ctx.webChatHistory) {
       const ticks = guest ? guestRecentDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries();
       res.write(`event: deliveries\ndata: ${JSON.stringify(ticks.deliveries)}\n\n`);
-      if (ticks.truncated) res.write(sseFrame("gap", {}));
+      cut ||= ticks.truncated;
     }
+    if (cut) res.write(sseFrame("gap", {}));
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.
     if (!guest && ctx.projectWebPrompts) { lastPromptsFrame = promptsSnapshot(); res.write(lastPromptsFrame); }
     // #1386: and "Needs you" as it is now; changes follow as `needs` events.
