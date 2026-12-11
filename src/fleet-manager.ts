@@ -28280,7 +28280,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
-      transport: () => createStructuredSignInTransport(),
+      transport: () => createStructuredSignInTransport({ claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered() }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_backend_signin", event); } catch { /* safe metadata only */ }
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
@@ -28331,7 +28331,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (hostFacts(backend, "namedAccounts")?.home !== "launch-argument") return true;
         return proveFolderIsolation(backend, launch => checkAuthSignedOut(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args));
       },
-      transport: target => createStructuredSignInTransport({ backend: target.backend, dataDir: this.dataDir }),
+      transport: target => createStructuredSignInTransport({
+        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(),
+      }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_profile_signin", event); } catch { /* safe metadata only */ }
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
@@ -28571,6 +28573,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async claudeInstall(path: string | null = this.backendAvailabilityRows().find(row => row.backend === "claude-code")?.path ?? null): Promise<ClaudeInstall | null> {
     if (!path) return null;
     try { return claudeInstallKind(await realpath(path), process.env, homedir()); } catch { return null; }
+  }
+
+  private async claudeNativeSwitchOffered(): Promise<boolean> {
+    const installed = await this.claudeInstall();
+    return installed?.kind === "npm-global" && !!installed.npmPackageDir;
   }
 
   /**
@@ -30183,14 +30190,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const present = await checkBinaryInstalledAsync(base.binary);
     if (mode === "install" && present) { this.loginWindow.release(claim); return { refused: "already" }; }
     // An update needs the CLI where the Accounts page found it: on the fleet's PATH, else (a fresh login shell, then) the installer's own directories (~/.grok/bin, ~/.opencode/bin …).
-    if (mode !== "install" && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
+    if ((mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
     // M-3307: the switch is offered only over an npm-global install; the removal only once `claude` resolves to the native install (else nothing would be left).
-    if (mode === "native" || mode === "remove-npm") {
+    let nativeSwitchPath: string | undefined;
+    if (mode === "native") {
+      // Prefer the copy shown in Accounts. If only the login shell finds it, still version-check that same copy.
+      nativeSwitchPath = (await resolveBackendBinary(backend) ?? await this.locateBinaryOnLoginShell(base.binary)) ?? undefined;
+      if (!nativeSwitchPath) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
+      const installed = await this.claudeInstall(nativeSwitchPath);
+      if (installed?.kind !== "npm-global") { this.loginWindow.release(claim); return { refused: "not_npm" }; }
+      this.claudeNpmCopy = installed.npmPackageDir ?? null;
+    } else if (mode === "remove-npm") {
       const now = await this.claudeInstallAfter(base.binary, null);
-      if (mode === "native" && now.kind !== "npm-global") { this.loginWindow.release(claim); return { refused: "not_npm" }; }
-      if (mode === "native") this.claudeNpmCopy = (await this.claudeInstall(now.path))?.npmPackageDir ?? null;
       // The removal needs a native install to fall back on: `claude` resolves to it already, or it is there behind the npm copy on PATH (the switch's "still npm" case).
-      if (mode === "remove-npm" && now.kind !== "native" && !(await this.nativeClaudePresent())) { this.loginWindow.release(claim); return { refused: "still_npm" }; }
+      if (now.kind !== "native" && !(await this.nativeClaudePresent())) { this.loginWindow.release(claim); return { refused: "still_npm" }; }
     }
     if (!asker()) { this.loginWindow.release(claim); return { refused: "failed" }; }
     let versionBefore: string | null = null;
@@ -30202,7 +30215,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // AGEND-148 (Prism R3 on #3539, P2-3): the admission's reading comes AFTER the other awaited preparation (the forced refresh publishes a probe of its own), so it is the newest
       // observation — a version published while this update was being prepared is never discarded for an earlier one.
       await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
-      const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
+      const fresh = await this.backendAvailability.freshVersion(backend, nativeSwitchPath).catch(() => null);
       versionBefore = fresh?.version ?? null;
       if (!this.loginWindow.isCurrent(claim)) { this.loginWindow.release(claim); return { refused: "shutting_down" }; }
       if (!asker()) { this.loginWindow.release(claim); return { refused: "failed" }; }
