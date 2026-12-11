@@ -4,34 +4,54 @@ export const AGENT_SECRET_FIELD = /^[a-z][a-z0-9_]{0,31}$/;
 export const AGENT_SECRET_FIELD_LIMIT = 12;
 export const AGENT_SECRET_EXPECTED_LABEL = /^[\p{L}][\p{L}\p{N} _-]{0,63}$/u;
 
-const PROVIDER_LABELS = [
+// Only the fields Cloudflare exports are anchors for glued pastes. Generic words such as "Password"
+// can occur inside a credential and are only labels when written explicitly at the start of a line.
+const CLOUDFLARE_LABELS = [
   "S3 Access Key ID", "S3 Secret Access Key", "Account ID", "Access Key ID", "Secret Access Key", "API Token",
-  "Token value", "Endpoint", "Username", "Password", "Access Token", "Refresh Token", "Client ID", "Client Secret",
-  "帳戶 ID", "帳號 ID", "存取金鑰 ID", "秘密存取金鑰", "API 權杖", "權杖值", "端點",
+  "Token value", "Endpoint", "帳戶 ID", "帳號 ID", "存取金鑰 ID", "存取金鑰識別碼", "秘密存取金鑰", "API 權杖", "權杖值", "端點",
+];
+const PROVIDER_LABELS = [
+  ...CLOUDFLARE_LABELS, "Username", "Password", "Access Token", "Refresh Token", "Client ID", "Client Secret",
   "使用者名稱", "密碼", "存取權杖", "重新整理權杖", "用戶端 ID", "用戶端密鑰",
 ];
 const PUBLIC_MARKERS = ["github_pat_", "cfat_", "ghp_", "sk-", "xoxb-", "AKIA"];
-const quote = (text: string): string => text.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&");
-const canonicalLabels = new Map(PROVIDER_LABELS.map(label => [label.toLowerCase(), label]));
-const providerLabel = new RegExp(`(${[...PROVIDER_LABELS].sort((a, b) => b.length - a.length).map(quote).join("|")})`, "giu");
+const quote = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const alternatives = (labels: string[]): string => [...labels].sort((a, b) => b.length - a.length).map(quote).join("|");
+const gluedLabel = new RegExp(`(${alternatives(CLOUDFLARE_LABELS)})`, "gu");
+const labelAtStart = new RegExp(`^(${alternatives(PROVIDER_LABELS)})(?=[:：\\s]|$)`, "u");
 
 type Segment = { kind: "label"; label: string } | { kind: "value"; text: string };
+
+function values(text: string): Segment[] {
+  return text.split(/(?:\t| {2,})+/u).flatMap<Segment>(part => {
+    const value = part.trim();
+    return value ? [{ kind: "value", text: value }] : [];
+  });
+}
+
 function segments(raw: string, expects: readonly string[]): Segment[] {
   const expected = new Map(expects.map(label => [label.toLowerCase(), label]));
-  return raw.split(providerLabel).flatMap<Segment>((piece, index) => {
-    if (index % 2 === 1) return [{ kind: "label", label: canonicalLabels.get(piece.toLowerCase())! }];
-    return piece.replace(/^\s*:\s*/, "")
-      .split(/(?:\r\n|[\r\n\t]| {2,})+/)
-      .flatMap<Segment>(line => {
-        const parts = line.split(/^([\p{L}][\p{L}\p{N} _-]{0,63}):\s*/u);
-        // Caller-supplied anchors match complete, explicit labels. Only built-in public labels split glued text.
-        return parts.flatMap<Segment>((part, position) => {
-          const text = part.trim();
-          if (!text) return [];
-          const label = position === 1 ? expected.get(text.toLowerCase()) : undefined;
-          return [label ? { kind: "label", label } : { kind: "value", text }];
-        });
+  const lines = raw.trim().split(/\r\n|[\r\n]/u);
+  return lines.flatMap<Segment>((rawLine, lineIndex) => {
+    const line = rawLine.trim();
+    const glued = [...line.matchAll(gluedLabel)];
+    if (glued.length >= 2 && glued[0]?.index === 0 && new Set(glued.map(match => match[0])).size === glued.length) {
+      const fields = glued.map<Segment[]>((match, index) => {
+        const afterLabel = match.index + match[0].length;
+        const text = line.slice(afterLabel, glued[index + 1]?.index).replace(/^\s*[:：]\s*/u, "");
+        return [{ kind: "label", label: match[0] }, ...values(text)];
       });
+      if (fields.every(field => field.length > 1)) return fields.flat();
+    }
+    const publicLabel = labelAtStart.exec(line)?.[0];
+    if (publicLabel) {
+      const field = values(line.slice(publicLabel.length).replace(/^\s*[:：]\s*/u, ""));
+      return field.length || lineIndex < lines.length - 1 ? [{ kind: "label", label: publicLabel }, ...field] : values(line);
+    }
+    const explicit = /^([\p{L}][\p{L}\p{N} _-]{0,63})[:：]\s*/u.exec(line);
+    if (!explicit) return values(line);
+    const label = expected.get(explicit[1]!.toLowerCase());
+    return [...(label ? [{ kind: "label" as const, label }] : values(explicit[1]!)), ...values(line.slice(explicit[0].length))];
   });
 }
 
