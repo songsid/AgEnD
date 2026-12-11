@@ -254,22 +254,35 @@ describe("without consent: what was checked is what is deleted", () => {
     untouched(s);
   });
 
-  it("preserves Kiro MCP arguments edited alongside an AgEnD wrapper", async () => {
+  it.each(["args", "env", "legacy key"])("preserves a person's change to Kiro MCP %s", async field => {
     const s = await setup();
     s.fm.fleetConfig!.instances[s.name]!.backend = "kiro-cli";
     const instanceDir = s.fm.getInstanceDir(s.name);
     const spec = { workingDirectory: s.wt, instance: s.name, fleet: kiroFleetTag(getAgendHome()),
       instanceDir, serverNames: ["agend"] };
-    expect(writeSharedKiroMcpEntries(spec)).toBe("written");
     const path = join(s.wt, ".kiro", "settings", "mcp.json");
+    const key = `agend-${s.name}`;
+    if (field === "legacy key") {
+      mkdirSync(join(s.wt, ".kiro", "settings"), { recursive: true });
+      writeFileSync(path, JSON.stringify({ mcpServers: { [key]: { command: join(instanceDir, "kiro-mcp-wrapper") } } }));
+    } else {
+      expect(writeSharedKiroMcpEntries(spec)).toBe("written");
+    }
+    let edited = "";
     const stop = vi.spyOn(s.fm.lifecycle, "stop").mockImplementation(async () => {
       const config = JSON.parse(readFileSync(path, "utf8"));
-      config.mcpServers[`agend-${s.name}`].args = ["user's argument"];
-      writeFileSync(path, JSON.stringify(config));
+      if (field === "args") config.mcpServers[key].args = ["user's argument"];
+      else if (field === "env") config.mcpServers[key].env = { USER_SETTING: "custom" };
+      else {
+        config.mcpServers.custom = config.mcpServers[key];
+        delete config.mcpServers[key];
+      }
+      edited = JSON.stringify(config);
+      writeFileSync(path, edited);
     });
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
     expect(stop).toHaveBeenCalledOnce();
-    expect(readFileSync(path, "utf8")).toContain("user's argument");
+    expect(readFileSync(path, "utf8")).toBe(edited);
     untouched(s);
   });
 
@@ -278,17 +291,23 @@ describe("without consent: what was checked is what is deleted", () => {
     delete s.fm.fleetConfig!.instances[s.name]!.topic_id;
     s.fm.fleetConfig!.teams!.unrelated = { members: [] };
     const scheduler = new Scheduler(join(temp("agend-m4373-schedules-"), "scheduler.db"), () => {},
-      { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
+      { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, name => name === s.name || name === "lead");
     (s.fm as unknown as { scheduler: Scheduler }).scheduler = scheduler;
     try {
       const schedule = { cron: "0 7 * * *", message: "check", source: "web", reply_chat_id: "", reply_thread_id: null };
-      const deleted = scheduler.db.create({ ...schedule, target: s.name });
-      const kept = scheduler.db.create({ ...schedule, target: "lead" });
+      const deleted = scheduler.create({ ...schedule, target: s.name });
+      const kept = scheduler.create({ ...schedule, target: "lead" });
+      const { jobs } = scheduler as unknown as { jobs: ReadonlyMap<string, unknown> };
+      const keptJob = jobs.get(kept.id);
+      expect(keptJob).toBeDefined();
+      expect(jobs.has(deleted.id)).toBe(true);
       expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBeUndefined();
       expect(scheduler.db.get(deleted.id)).toBeNull();
       expect(scheduler.db.get(kept.id)).not.toBeNull();
+      expect(jobs.has(deleted.id)).toBe(false);
+      expect(jobs.get(kept.id)).toBe(keptJob);
       expect(s.fm.fleetConfig!.teams!.unrelated).toEqual({ members: [] });
-    } finally { scheduler.db.close(); }
+    } finally { scheduler.shutdown(); }
   });
 
   it("#5082 r5: a shell inside that writes and quits right after the last look is found before that look: refused, the file never lost", async () => {
