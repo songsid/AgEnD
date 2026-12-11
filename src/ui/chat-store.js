@@ -616,14 +616,20 @@ export function createChatStore(deps) {
   const isPasted = (f) => pastedTexts.has(f);
   /** Typing stays local. */
   function setDraft(target, value) { editDraft(target); s.drafts[target] = value; }
-  // M-4381 PR2: what a reload would lose. Text: a draft, or a message not sent yet (queued, sending, failed). Files: ones
-  // attached, or riding on a message not sent yet.
+  // M-4381 PR2: what a reload would lose. Text: a draft, or a message not sent yet (queued, failed). Files: ones attached,
+  // or riding on a message not sent yet. Sending: a message out and not answered (#5160 review: its text is in no draft
+  // until it is — a reload waits for it).
   function unsentWork() {
-    let text = false, files = false;
+    let text = false, files = false, sending = false;
     for (const v of Object.values(s.drafts)) if (typeof v === "string" && v.trim()) text = true;
     for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v) && v.length) files = true;
-    for (const list of Object.values(s.outgoing)) for (const e of list || []) if (e.outgoing?.state !== "sent") { text = true; if (e.files?.length) files = true; }
-    return { text, files };
+    for (const list of Object.values(s.outgoing)) for (const e of list || []) {
+      const st = e.outgoing?.state;
+      if (st === "sent") continue;
+      if (st === "sending") sending = true; else text = true;
+      if (e.files?.length) files = true;
+    }
+    return { text, files, sending };
   }
   /** M-4381 PR2: each chat's text to keep across a reload: its draft, after any message not sent yet (as put back). */
   function keptDrafts() {

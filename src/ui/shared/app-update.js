@@ -336,7 +336,9 @@ export function UpdateLine() {
   // M-4381 PR2: a tab on an older version than AgEnD now can't be trusted. The line below offers Reload; while the tab
   // is hidden and the page idle (nothing unsent, no dialog, no one typing) it reloads by itself, and says so after.
   // Dismissing the line puts off the button only: the page still runs the older code, so the quiet reload stays.
-  const newer = info && s.loadedVersion && info.current !== s.loadedVersion ? info.current : null;
+  // #5160 review: a fleet that went back to an older version stays a Reload the person chooses (its line says it went
+  // back); only a newer one reloads quietly, with "Updated to the latest version."
+  const newer = info && s.loadedVersion && info.current !== s.loadedVersion && !isOlderVersion(info.current, s.loadedVersion) ? info.current : null;
   useEffect(() => {
     const doc = globalThis.document;
     if (!newer || !doc?.addEventListener) return undefined;
