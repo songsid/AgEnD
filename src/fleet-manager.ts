@@ -19193,6 +19193,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return row ? row.text : null;
       },
       pause: name => this.lifecycle.pause(name, "operator"),
+      paused: name => this.lifecycle.isPaused(name) || !this.daemons.has(name),
       wake: name => this.explicitWake(name, 30_000, true),
       // Activity seen by this process, else the last message of its chat (kept across a restart).
       lastActive: name => {

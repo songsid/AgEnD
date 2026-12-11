@@ -59,7 +59,10 @@ export interface SubTopicHost {
   history(instance: string, upTo?: string): HandoffMessage[];
   /** The agent's first reply after `sinceMs`, or null. */
   replyAfter(instance: string, sinceMs: number): string | null;
+  /** Pause an agent. A busy agent's pause takes no effect (the daemon pauses only an idle one): check `paused`. */
   pause(name: string): Promise<void>;
+  /** Whether the agent is paused (or not running at all). */
+  paused(name: string): boolean;
   wake(name: string): Promise<void>;
   lastActive(name: string): number;
   /** Delete a child by the clean-only rule; throws UncommittedWorktreeError (and the other refusals) as a delete does. */
@@ -97,6 +100,7 @@ export class SubTopicController {
   private proposals = new Map<string, SubTopicProposal>();
   private pendingDeletes = new Map<string, SubTopicPendingDelete>();
   private closing = new Set<string>();
+  private pausing = new Set<string>();
   private sweeping = false;
 
   constructor(private readonly host: SubTopicHost) {
@@ -319,9 +323,26 @@ export class SubTopicController {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
     }
-    await this.host.pause(child).catch(err => this.host.logger.warn({ err, child }, "The closed sub-topic could not be paused"));
     this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
     this.host.event(child, "sub_topic_closed", { parent, title: r.title, conclusion: conclusion !== null });
+    // The conclusion reply is seen while the child's turn is still ending, and a busy agent's pause takes no effect.
+    void this.pauseArchived(child);
+  }
+
+  /** Pause an archived child once it is idle: every 5 s for up to 2 minutes, until paused or reopened; the sweep retries. */
+  private async pauseArchived(child: string): Promise<void> {
+    if (this.pausing.has(child)) return;
+    this.pausing.add(child);
+    const sleep = this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms)));
+    try {
+      for (let attempt = 0; attempt < 24; attempt++) {
+        if (subTopicOf(this.config(child))?.state !== "archived" || this.host.paused(child)) return;
+        await this.host.pause(child).catch(err => this.host.logger.warn({ err, child }, "An archived sub-topic could not be paused"));
+        if (this.host.paused(child)) return;
+        await sleep(5000);
+      }
+      this.host.logger.info({ child }, "An archived sub-topic is still busy; the next sweep pauses it");
+    } finally { this.pausing.delete(child); }
   }
 
   // ── reopen ──────────────────────────────────────────────────────────────────
@@ -356,14 +377,16 @@ export class SubTopicController {
           continue;
         }
         if (r.state === "open" && (orphan || now - activeSince(r, this.host.lastActive(name)) >= SUB_TOPIC_IDLE_ARCHIVE_MS)) {
-          await this.host.pause(name).catch(err => this.host.logger.warn({ err, child: name }, "An idle sub-topic could not be paused"));
           this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
+          void this.pauseArchived(name);
           if (!orphan) {
             this.host.chatLine(config.parent!, `Sub-topic archived after 24 hours idle: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: r.title });
             this.hold(config.parent!, { kind: "archived_idle", title: r.title, child: name });
           }
           this.host.event(name, "sub_topic_archived", { parent: config.parent, reason: orphan ? "orphan" : "idle" });
+          continue;
         }
+        if (r.state === "archived" && !this.host.paused(name)) void this.pauseArchived(name);
       }
       // Retention: an orphan at once; else 30 days after archiving, and the oldest archived over 20 per agent.
       const due = new Set<string>();

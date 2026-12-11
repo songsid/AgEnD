@@ -141,7 +141,8 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
   const instances: Record<string, InstanceConfig> = opts.instances ?? { dev: { working_directory: "/repo/dev", backend: "claude-code", model: "opus", tool_set: "worker", topic_id: 7 } as InstanceConfig };
   const calls: Calls = { told: [], lines: [], paused: [], woken: [], removed: [], events: [], git: [], created: [] };
   const state = { now: T0, reply: null as string | null, tell: true, active: {} as Record<string, number>, history: {} as Record<string, Array<{ from: string; text: string }>>,
-    removeError: null as (Error & { code?: string; path?: string; changes?: number | null }) | null, gitFail: new Set<string>() };
+    removeError: null as (Error & { code?: string; path?: string; changes?: number | null }) | null, gitFail: new Set<string>(),
+    paused: new Set<string>(), busyPauses: {} as Record<string, number> };
   const host: SubTopicHost = {
     instances: () => instances, save: () => {}, dataDir: home, agendHome: home, instanceDir: n => join(home, "instances", n), now: () => state.now,
     create: async (args, sub) => {
@@ -156,7 +157,9 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
     chatLine: (i, t, link, meta) => { calls.lines.push({ i, t, route: link?.route, kind: meta.kind, meta: meta as unknown as Record<string, unknown> }); },
     history: i => state.history[i] ?? [],
     replyAfter: () => state.reply,
-    pause: async n => { calls.paused.push(n); },
+    // A busy agent's pause takes no effect (daemon.pause): `busyPauses[n]` attempts are ignored first.
+    pause: async n => { calls.paused.push(n); if ((state.busyPauses[n] ?? 0) > 0) state.busyPauses[n]!--; else state.paused.add(n); },
+    paused: n => state.paused.has(n),
     wake: async n => { calls.woken.push(n); },
     lastActive: n => state.active[n] ?? 0,
     remove: async (n, discard) => { if (state.removeError && !discard) throw state.removeError; calls.removed.push([n, discard]); delete instances[n]; },
@@ -254,6 +257,33 @@ describe("SubTopicController", () => {
     expect(h.ctl.heldNotes("dev").block).toContain("- Closed: A (dev-sub1). Conclusion: We chose X.");
     expect(h.calls.paused).toContain("dev-sub1");
     expect(h.instances["dev-sub1"]?.sub_topic).toMatchObject({ state: "archived", archived_by: "close" });
+  });
+
+  it("close: a child still ending its turn is paused once idle (rule 3 4c: a busy agent's pause takes no effect); reopen stops the retries; the sweep pauses one still running", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    h.state.reply = "We chose X.";
+    h.state.busyPauses["dev-sub1"] = 3;   // the conclusion reply is seen while its turn is still ending
+    h.ctl.close("dev-sub1");
+    await viWait(() => h.state.paused.has("dev-sub1"));
+    expect(h.calls.paused.filter(n => n === "dev-sub1")).toHaveLength(4);
+    expect(h.instances["dev-sub1"]?.sub_topic?.state).toBe("archived");
+    // Reopened while the retries run: they stop and leave it running.
+    expect(await h.ctl.reopen("dev-sub1")).toEqual({ ok: true });
+    h.state.paused.delete("dev-sub1");
+    h.state.reply = "Y.";
+    h.state.busyPauses["dev-sub1"] = 1000;   // busy through every retry
+    h.ctl.close("dev-sub1");
+    await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived" && h.calls.paused.filter(n => n === "dev-sub1").length > 8);
+    expect(await h.ctl.reopen("dev-sub1")).toEqual({ ok: true });
+    const tries = h.calls.paused.length;
+    await new Promise(res => setTimeout(res, 20));
+    expect(h.calls.paused.length - tries).toBeLessThanOrEqual(1);
+    // Archived and still running (every retry spent, or archived before a restart): the next sweep pauses it.
+    h.instances["dev-sub1"]!.sub_topic = { ...h.instances["dev-sub1"]!.sub_topic!, state: "archived", archived_at: new Date(h.state.now).toISOString(), archived_by: "close" };
+    h.state.busyPauses["dev-sub1"] = 0;
+    await h.ctl.sweep();
+    await viWait(() => h.state.paused.has("dev-sub1"));
   });
 
   it("close with no reply in 10 minutes: closed without a conclusion (C7)", async () => {
