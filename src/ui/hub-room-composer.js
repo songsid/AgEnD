@@ -8,7 +8,7 @@ import {hp} from "./hub-personal-agent-strings.js";
 // - with @所有 Agent in the text, a line above says how many answer now and how many after they come back;
 // - under the box, always: messages with no @agent are seen only by the people in the room;
 // - `/` is plain text here (no slash commands); a refusal is worded where the Fleet chat words "Not sent: …".
-import { html, useEffect, useState, useRef } from "/assets/app-html.js";
+import { html, useEffect, useLayoutEffect, useMemo, useState, useRef } from "/assets/app-html.js";
 import { ComposerInput, touchScreen } from "/assets/chat-composer.js";
 import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -205,11 +205,30 @@ export function retryable(r) {
  * M-4170: a read still out after SLOW_READ_MS (not one that failed: `readFailed`) says so in the held box ("Loading…").
  */
 const SLOW_READ_MS = 1000;
-export function RoomComposer({ store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
-  const [value, setValue] = useState(""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
+/**
+ * M-4394: what was typed in each room and ask chat — its text, the bound mentions and the message it replies to — kept
+ * for the page's life, as the Fleet chat keeps its drafts (chat-store.js). Keyed by the caller (`draftKey`: the signed-in
+ * account and the room), so a draft is only ever its own room's; a successful send empties it.
+ */
+const hubDrafts = new Map();
+export function hubDraft(key) { return key ? hubDrafts.get(key) || null : null; }
+/** A Hub session reset (signed out, another account): its drafts go with it. */
+export function forgetHubDrafts() { hubDrafts.clear(); }
+export function keepHubDraft(key, draft) {
+  if (!key) return;
+  if (draft && (draft.text || draft.reply)) hubDrafts.set(key, draft); else hubDrafts.delete(key);
+}
+export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
+  const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
+  const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
   // range (editRange: the selection when it began, the caret after), never by guessing from the text.
-  const bindings = useRef([]), edit = useRef({ input: null, key: null, ime: null, composing: false });
+  const bindings = useRef(saved?.bindings ? saved.bindings.map((b) => ({ ...b })) : []), edit = useRef({ input: null, key: null, ime: null, composing: false });
+  // M-4394: back in a room — the message its draft replied to comes back with it (unless the page already set one).
+  useEffect(() => { if (saved?.reply && !reply) onReply(saved.reply); }, [draftKey]);
+  // …and what is in the box now is the room's draft (the send empties the box at once, so a sent draft is gone). Kept as
+  // each change is drawn (a layout effect), not after the next paint: a room left within that frame keeps its last state.
+  useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply }); }, [draftKey, value, reply]);
   const own = useRef(null), input = inputRef || own;
   // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying
   // that same draft sends the same key, so a post the Hub stored before its answer was lost is not stored twice; a changed

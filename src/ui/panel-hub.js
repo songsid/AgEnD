@@ -49,6 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
+import { forgetHubDrafts, hubDraft, keepHubDraft } from "./hub-room-composer.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
@@ -1094,7 +1095,7 @@ function HubChats() {
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
   // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
+  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
     rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
@@ -1288,7 +1289,10 @@ function HubRoomView({ room: given }) {
   const room = store.room();
   const [rail, setRail] = useState(railOpen);
   const [sheet, setSheet] = useState(false);
-  const [draft, setDraft] = useState("");
+  // M-4394: the question typed here stays for the page's life when another chat is opened (the Fleet chat's drafts).
+  const draftKey = `ask\n${signedInAs() || ""}\n${given.id}`;
+  const [draft, setDraft] = useState(() => hubDraft(draftKey)?.text || "");
+  useLayoutEffect(() => { keepHubDraft(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
   // S-353: the box as it is now, for a refusal that lands after the person typed something new (see send).
   const draftRef = useRef(""); draftRef.current = draft;
   const [sending, setSending] = useState(false);
@@ -1427,6 +1431,17 @@ function HubWorkBar({ name, since }) {
   return html`<${WorkBarView} kind="working" label=${hc("working", name)} elapsed=${R && since ? R.formatElapsed(Math.max(0, Date.now() - since)) : ""} elapsedTitle=${hc("elapsed")} />`;
 }
 
+// M-4394: code wrap — this browser's choice (agend_code_wrap, the Fleet chat's own key: one choice per browser), held here
+// so every Hub thread on the page follows it at once. A Hub module: no import from the Fleet chat.
+const storedCodeWrap = () => { try { return localStorage.getItem("agend_code_wrap") === "1"; } catch { return false; } };
+let hubCodeWrap = storedCodeWrap();
+const hubWrapListeners = new Set();
+export function toggleHubCodeWrap() {
+  hubCodeWrap = !hubCodeWrap;
+  try { localStorage.setItem("agend_code_wrap", hubCodeWrap ? "1" : "0"); } catch { /* this page only */ }
+  for (const fn of [...hubWrapListeners]) fn(hubCodeWrap);
+}
+
 /** The thread: the fleet chat's own (createThread), fed by the room's store. */
 function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView = null }) {
   const scroller = useRef(null), host = useRef(null);
@@ -1437,11 +1452,11 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
   useLayoutEffect(() => {
     const doc = host.current.ownerDocument;
     const list = doc.createElement("div");
-    list.className = "thread"; list.setAttribute("role", "log"); list.setAttribute("aria-live", "off"); list.setAttribute("aria-label", name);
+    list.className = "thread"; list.classList.toggle("wrap-code", hubCodeWrap); list.setAttribute("role", "log"); list.setAttribute("aria-live", "off"); list.setAttribute("aria-label", name);
     const thread = createThread(list, doc.createElement("div"), {
       t: threadT, tf: threadT, isUser: (x) => x.role === "user", onJump: setJump, onEmpty: setEmpty, canReply: () => false,
       // #3226 E: an HTML page opens in the room's side panel, at the Hub's own preview address (hub-preview.js).
-      setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: () => {}, notice: (text) => toast(text, false),
+      setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, notice: (text) => toast(text, false),
       panel: roomPanelOpts(panelKey),
       clickReplyButton: (id, index) => { void store.clickButton(id, index).then((r) => {
         if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
@@ -1472,6 +1487,9 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       void store.older();
     };
     const off = store.subscribe(() => { thread.render(store.messages()); maybeOlder(); });
+    // M-4394: Wrap on any code block wraps this thread's code (and every other Hub thread's), as the Fleet chat does.
+    const onWrap = (on) => list.classList.toggle("wrap-code", on);
+    hubWrapListeners.add(onWrap);
     requestAnimationFrame(() => requestAnimationFrame(maybeOlder));
     // A card shows whether this browser allows previews and whether the panel has its page.
     const P = globalThis.AgendPreview;
@@ -1527,7 +1545,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     return () => {
       offActions(); offQuote(); offCells();
       paging = false;
-      off(); offOpt(); offPanel(); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
+      off(); offOpt(); offPanel(); hubWrapListeners.delete(onWrap); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
       thread.dispose(true); list.remove(); th.current = null; if (threadRef && threadRef.current === thread) threadRef.current = null;
     };
   }, [store]);
@@ -2261,4 +2279,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); }
