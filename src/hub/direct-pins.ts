@@ -34,18 +34,20 @@ export function directPinRows(db: Database.Database, roomId: string, person: str
 
 /**
  * #5153 review: whether a pin's target is still something the room shows its asker — the projection's own rules
- * (rooms.ts readCurrent): a question not deleted and its content kept; an answer that exists, not deleted (by its owner
- * or with its question) and kept; an owner's post not deleted and kept. Retention removes content, never the rows: a
+ * (rooms.ts readCurrent): a question not deleted and its content kept; an answer that exists, not deleted by its owner
+ * nor taken with its question (a derived deletion, or its content cleared with it), and kept — so the late answer to a
+ * question deleted while its agent was already working, which the room shows, can be pinned; an owner's post not
+ * deleted and kept. Retention removes content, never the rows: a
  * target whose content is gone is a tombstone, never shown, so it holds no pin slot.
  */
 export function directPinLive(db: Database.Database, content: { get(ref: string): unknown }, roomId: string, viewId: string): boolean {
   const answer = viewId.endsWith(":answer"), id = answer ? viewId.slice(0, -7) : viewId;
-  const m = db.prepare("SELECT question_ref,answer_ref,deleted_at,answer_deleted_at FROM hub_messages WHERE id=? AND room_id=?").get(id, roomId) as
-    { question_ref: string; answer_ref: string | null; deleted_at: number | null; answer_deleted_at: number | null } | undefined;
+  const m = db.prepare("SELECT question_ref,answer_ref,deleted_at,answer_deleted_at,reason_code FROM hub_messages WHERE id=? AND room_id=?").get(id, roomId) as
+    { question_ref: string; answer_ref: string | null; deleted_at: number | null; answer_deleted_at: number | null; reason_code: string | null } | undefined;
   if (m) {
-    if (m.deleted_at != null) return false;
-    if (!answer) return content.get(m.question_ref) !== undefined;
-    return m.answer_ref != null && m.answer_deleted_at == null && content.get(m.answer_ref) !== undefined;
+    if (!answer) return m.deleted_at == null && content.get(m.question_ref) !== undefined;
+    const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
+    return !derived && m.answer_ref != null && m.answer_deleted_at == null && content.get(m.answer_ref) !== undefined;
   }
   if (answer) return false;
   const post = db.prepare("SELECT content_ref,deleted_at FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId) as

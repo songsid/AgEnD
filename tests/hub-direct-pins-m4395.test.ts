@@ -35,7 +35,8 @@ async function world({ realAudit = true } = {}) {
     const ok = await r!.http.receive(r!.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer", answer: { answerId, contentDigest: digest(text) } }, link) as never, link) as any;
     await r!.http.receive(r!.frame("answer", { messageId, answerId, text, contentDigest: digest(text), releaseLease: ok.payload.lease }, link) as never, link);
   };
-  return { o, a, b, room, ask, answer };
+  const begin = (messageId: string) => r!.http.receive(r!.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "begin" }, link) as never, link);
+  return { o, a, b, room, ask, answer, begin };
 }
 const pins = (who: any, room: string) => r!.call(who, "GET", `/hub/v1/rooms/${room}/pins`);
 const pin = (who: any, room: string, id: string, on = true) => r!.call(who, on ? "PUT" : "DELETE", `/hub/v1/rooms/${room}/pins/${id}`);
@@ -183,10 +184,12 @@ it("#5153 review (Fable): an app acting for the asker gets nothing — list, pin
 it("#5153 review (Fable): pins.changed reaches the asker's own stream (which room only), never the agent's owner", async () => {
   const w = await world(), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 5000);
   try {
+    // #5153 review: each stream is read all the time (a pump), so whatever reaches it during the window is seen.
     const open = async (cookie: string) => {
       const res = await fetch(`${r!.base}/hub/v1/rooms/events`, { headers: { Cookie: cookie }, signal: stop.signal });
       const reader = res.body!.getReader(); let text = "";
-      const until = async (needle: string) => { while (!text.includes(needle)) { const c = await reader.read(); if (c.done) throw new Error("ended"); text += new TextDecoder().decode(c.value); } return text; };
+      void (async () => { try { for (;;) { const c = await reader.read(); if (c.done) return; text += new TextDecoder().decode(c.value); } } catch { /* aborted */ } })();
+      const until = async (needle: string) => { for (let i = 0; i < 200 && !text.includes(needle); i++) await new Promise((d) => setTimeout(d, 10)); if (!text.includes(needle)) throw new Error(`never saw ${needle}`); return text; };
       await until(": connected");
       return { until, text: () => text };
     };
@@ -195,11 +198,25 @@ it("#5153 review (Fable): pins.changed reaches the asker's own stream (which roo
     await pin(w.a, w.room, q);
     await pin(w.a, w.room, q, false);
     const seen = await asker.until("event: pins.changed");
-    await new Promise((done) => setTimeout(done, 300));
+    await new Promise((done) => setTimeout(done, 500));                               // an observation window for both streams
     const events = (t: string) => t.split("\n\n").filter((e) => e.startsWith("event: pins.changed"));
     expect(events(asker.text()).length).toBeGreaterThanOrEqual(1);
     for (const e of events(asker.text())) expect(JSON.parse(e.split("\ndata: ")[1]!)).toEqual({ roomId: w.room });
     expect(seen).toContain("event: pins.changed");
     expect(events(owner.text()), "the owner hears nothing of the asker's pins").toEqual([]);
   } finally { clearTimeout(timer); stop.abort(); }
+});
+
+it("#5153 review: the late answer to a question deleted while its agent was already working is shown, so it can be pinned", async () => {
+  const w = await world();
+  const q = await w.ask("deleted while working");
+  await w.begin(q);                                                                    // the agent has started on it
+  expect((await r!.call(w.a, "DELETE", `/hub/v1/rooms/${w.room}/messages/${q}`)).status).toBe(200);
+  await w.answer(q, "the late answer");
+  const shown = (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.room}/messages`)).json.messages.find((m: any) => m.id === `${q}:answer`);
+  expect(shown).toMatchObject({ text: "the late answer" });
+  expect(shown.removed).toBeUndefined();
+  const res = await pin(w.a, w.room, `${q}:answer`);
+  expect([res.status, ids(res)]).toEqual([200, [`${q}:answer`]]);
+  expect((await pin(w.a, w.room, q)).status).toBe(404);                              // the deleted question itself: not pinnable
 });
