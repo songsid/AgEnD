@@ -95,6 +95,8 @@ import { readCurrent as readUpdateAttempt } from "../../update-journal.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
+import { HubPreviewShares } from "../preview-shares.js";
+import { installPreviewShareInvalidation } from "../preview-share-invalidation.js";
 import { createHubPreviewHandler, hubPreviewSettings, hubPreviewView, type HubPreviewSettings, type HubPreviewView } from "../preview.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../attachments/store.js";
 import { HUB_COMPANY_JOIN_MIGRATION } from "../join/store.js";
@@ -122,6 +124,7 @@ export { SERVER_SET } from "./storage.js";
 /** What S3b's createHubHttp receives (agreed in cid-hub-s3b-deps). */
 export interface HubHttpDeps {
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
+  previewShares?: import("../http/deps.js").HubHttpDeps["previewShares"];
   emailKey?: Buffer;
   ownerConversationKey?: import("../http/deps.js").HubHttpDeps["ownerConversationKey"];
   contentRetentionDays?(): number;
@@ -677,7 +680,20 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         } catch { options.log("warn", "Hub room stream authority could not be mounted"); }
         return streamAuthority ?? undefined;
       };
+      const previewShares = (() => {
+        if (!settings.preview) return undefined;
+        try {
+          const store = new HubPreviewShares();
+          const current = installPreviewShareInvalidation(db, store);
+          teardown.add("preview shares", () => store.endAll());
+          return { store, origin: settings.preview.origin, current };
+        } catch {
+          options.log("warn", "Hub preview sharing could not be mounted");
+          return undefined;
+        }
+      })();
       const http = httpEntry.createHubHttp({
+        previewShares,
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
         contentRetentionDays: () => retention.read().contentDays,
@@ -855,7 +871,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             directoryBarrier.assertCurrent();
             if (settings.preview) {
               const server = createHttpsServer({ ...browserCertificate.material(), minVersion: "TLSv1.2" },
-                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAliases));
+                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAliases, previewShares?.store));
               preview = server;
               teardown.add("the Hub preview listener", () => {
                 server.closeAllConnections?.();

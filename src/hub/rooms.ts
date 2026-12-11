@@ -1,3 +1,6 @@
+import { uuid } from "./validation.js";
+import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
+import { previewSharePage, type PreviewPage } from "./preview-share-source.js";
 import { effectiveExposureState, exposureShared } from "./exposure-state.js";
 import { ownerPreview, type OwnerMessagePreview } from "./rooms/owner-preview.js";
 import { sharingWaitReason, expiredSharingWait, type HubSharingWait } from "./sharing-wait-model.js";
@@ -663,6 +666,27 @@ export class HubRoomsService {
   }
 
   /** Keep the HTTP room projection under the same physical-work and disclosure fences as its history. */
+  async preparePreviewShare(ctx: HubRequestContext, roomId: string, answerId: string, page: PreviewPage) {
+    const id = validated(uuid, answerId.endsWith(":answer") ? answerId.slice(0, -7) : undefined);
+    const { asker, permit } = await this.ownerEligible(ctx, roomId);
+    return (db: RoomDb) => {
+      permit.assertCurrent();
+      const { grant, exposure } = this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant);
+      const row = readMessage(db, id);
+      if (exposure.state !== "published" || !row?.answer_ref || row.room_id !== roomId ||
+          row.asker !== personKeyString(asker) || db.prepare("SELECT 1 FROM hub_mcp_direct_questions WHERE message_id=?").get(id) || row.deleted_at != null || row.answer_deleted_at != null || row.deleted_answer)
+        throw new HubProtocolError("not-found");
+      const content = [row.question_ref, row.answer_ref];
+      if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
+      const result = previewSharePage(db, this.core.deps, roomId, id, row.answer_ref, "answer", page);
+      const kept = grant.subject.kind === "group" ? db.prepare("SELECT observed_at FROM hub_people_groups WHERE person=? AND nested=?")
+        .pluck().get(personKeyString(asker), grant.subject.includeNested ? grant.subject.group.objectId : "") : Infinity;
+      if (typeof kept !== "number") throw new HubProtocolError("revoked");
+      return { ...result, title: result.title || exposure.displayName, exposure: exposure.id, grant: grant.id, posts: [id], content,
+        expiresAt: Math.min(grant.expiresAt, kept + HUB_ELIGIBILITY_STALE_MS) };
+    };
+  }
+
   async readPage(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (!Number.isSafeInteger(after) || after < 0) throw new HubProtocolError("invalid");
     this.core.check();

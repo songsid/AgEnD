@@ -45,8 +45,11 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
     text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), ...(!noReply&&!deliveredLine?{delivery:stageMark(stage)}:{}),
     ...files(entry.questionFiles), ...(entry.questionFiles?.length ? { htmlFileCards: true } : {}), ...(entry.quote ? { quote: entry.quote } : {}) });
   if (entry.answer !== undefined) {
+    const source = entry.ownPost !== true && typeof entry.messageId === "string"
+      ? { roomMessage: entry.messageId + ":answer", shareablePreview: true }
+      : {};
     out.push({ boot: "hub", id: id + 1, role: "agent", sender: (room && room.exposureName) || "", ts: iso(at), text: String(entry.answer),
-      ...files(entry.answerFiles), ...(entry.buttons ? { buttons: entry.buttons } : {}) });
+      ...source, ...files(entry.answerFiles), ...(entry.buttons ? { buttons: entry.buttons } : {}) });
   } else if ((stage === "queued" && ["sharing-policy-wait","sharing-owner-decision"].includes(entry.receipt?.reasonCode)) || stage === "rejected" || stage === "cancelled" || stage === "failed" || stage === "uncertain") {
     out.push({ boot: "hub", id: id + 1, role: "status", sender: "", ts: iso(at), text: reason(entry.receipt && entry.receipt.reasonCode, stage, (room&&room.exposureName)||""), ...(noReply?{bare:true}:{}) });
   }

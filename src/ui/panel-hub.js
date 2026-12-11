@@ -63,7 +63,7 @@ import { ht } from "./hub-teams-strings.js";
 import { ho, linkHubOwnerCss } from "./hub-owner-strings.js";
 import { createHubChatStore } from "./hub-chat-store.js";
 import { QuotaBanner, QuotaCard, QuotaChip } from "./hub-quota.js";
-import { bindRoomFeedback, bootHubPreview, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, roomPanelOpts, setHubPreviewOptIn } from "./hub-preview.js";
+import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, roomPanelOpts, setHubPreviewOptIn } from "./hub-preview.js";
 import { DropOverlay, MAX_FILES, PendingFiles, hf, pageCarriesFiles, pasteToAttach, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
 import { composerCaret, insertQuote, installQuoteSelection, showCaret } from "/assets/chat-quote.js";
 import { installTableSelection } from "/assets/chat-table-select.js";
@@ -1312,6 +1312,7 @@ function HubRoomView({ room: given }) {
     setPanelOpen(panelOpenFor(panelKey));
     const off = panelStore.subscribe(() => setPanelOpen(panelOpenFor(panelKey)));
     const release = bindRoomFeedback({
+      sharePage: roomPreviewSharing(hubClient(), given.id, "direct", s?.features?.includes("preview-shares-v1")),
       findMsg: (key) => store.messages().find((x) => msgKey(x) === key) || null,
       addLine: (line) => setDraft((d) => draftWithLine(d, line)),
       focus: () => {
@@ -1745,6 +1746,7 @@ function HubOwnerFleetList({ client }) {
       <h2 id="my-ai-apps-title">${hApps("title")}</h2>
       <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client }} />
     </section>` : null}
+    ${session?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-preview-sharing.js")} name="SharedPreviewPages" props=${{ client }} />` : null}
     <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">
       <h2 id="hub-shared-agents-title">${pointer("title")}</h2>
       ${ownerAsk ? html`<${HubSharedAgentList} client=${client} />` : null}
@@ -2084,6 +2086,7 @@ function HubAdminFeatures({ session: s }) {
       ${roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-admin-rooms.js")} name="AdminRooms" props=${{ client: hubClient() }} />` : null}
       ${assistantLive(s) ? html`<${LazyAssistantAdmin} />` : null}
       ${s?.features?.includes("mcp-apps-v1") ? html`<${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AiAppsAdminCard" props=${{client:hubClient()}}/>` : null}
+      ${s?.features?.includes("preview-shares-v1") ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-preview-sharing.js")} name="PreviewSharingAdmin" props=${{ client: hubClient() }} />` : null}
     </div></div>`;
 }
 /** S-297 (S-293 §3): People and Fleets opens with who can sign in — read-only; the AD connection is edited under This Hub. */

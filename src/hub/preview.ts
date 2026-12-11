@@ -1,7 +1,9 @@
-/** Optional authority-free preview origin: HTML arrives only through the fleet shim's postMessage. */
+/** Optional preview origin: the static shim and explicitly shared, sandboxed snapshots. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { previewFrameResponse } from "../web-preview.js";
 import { HubStateError } from "./db.js";
+import { PAGE_ENDED, PAGE_SHARE_CSP, PAGE_SHARE_PERMISSIONS, PAGE_WRAPPER_CSP, pageWrapperForFrame } from "../page-share.js";
+import type { HubPreviewShares } from "./preview-shares.js";
 
 export interface HubPreviewSettings { host: string; port: number; origin: string }
 export interface HubPreviewView {
@@ -46,16 +48,40 @@ export function hubPreviewView(webOrigin: string, settings: HubPreviewSettings |
   return Object.freeze(view);
 }
 
-/** No session, file, token, Cookie, Origin or Referer is read. Exact Host + GET /frame is the entire surface. */
-export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin: string, bootId: string, current: () => boolean, webAliases: readonly string[] = []) {
+/** The configured preview Host serves only the shim and the two share paths. It never handles a session or cookie. */
+export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin: string, bootId: string,
+  current: () => boolean, webAliases: readonly string[] = [], shares?: HubPreviewShares) {
   // M-4300: a preview opened from a page on one of the Hub's other addresses is framed there too.
   const response = previewFrameResponse(bootId, [new URL(webOrigin).origin, ...webAliases], { cdn: false });
   const host = new URL(settings.origin).host;
   return (req: IncomingMessage, res: ServerResponse): void => {
     if (!current()) { res.writeHead(503, { "Cache-Control": "no-store" }).end(); return; }
-    if (req.method !== "GET" || req.url !== "/frame" || typeof req.headers.host !== "string" || req.headers.host.toLowerCase() !== host) {
+    if (req.method !== "GET" || typeof req.headers.host !== "string" || req.headers.host.toLowerCase() !== host) {
       res.writeHead(404, { "Cache-Control": "no-store" }).end(); return;
     }
-    res.writeHead(200, response.headers); res.end(response.body);
+    if (req.url === "/frame") { res.writeHead(200, response.headers).end(response.body); return; }
+    const raw = req.url ?? "";
+    const wrapper = /^\/p\/([A-Za-z0-9_-]{43})$/.exec(raw);
+    const frame = /^\/p\/f\/([A-Za-z0-9_-]{43})$/.exec(raw);
+    if (!shares || (!wrapper && !frame)) { res.writeHead(404, { "Cache-Control": "no-store" }).end(); return; }
+    const headers = {
+      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff", "X-DNS-Prefetch-Control": "off", "Permissions-Policy": PAGE_SHARE_PERMISSIONS,
+      "Cross-Origin-Resource-Policy": "same-origin",
+    };
+    if (!shares.admit()) { res.writeHead(429, { "Cache-Control": "no-store" }).end(); return; }
+    const page = wrapper ? shares.issueFrame(wrapper[1]!) : null;
+    const snapshot = frame && req.headers["sec-fetch-dest"] === "iframe" ? shares.takeFrame(frame[1]!) : null;
+    const id = page?.share.id ?? snapshot?.share.id;
+    if (!id) {
+      res.writeHead(404, { ...headers, "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" })
+        .end(wrapper ? PAGE_ENDED : undefined);
+      return;
+    }
+    if (!shares.admitShare(id)) { res.writeHead(429, { "Cache-Control": "no-store" }).end(); return; }
+    const body = page ? pageWrapperForFrame(`/p/f/${page.ticket}`, page.share.title) : snapshot!.html;
+    shares.sent(id, Buffer.byteLength(body, "utf8"));
+    res.writeHead(200, { ...headers, "X-Frame-Options": page ? "DENY" : "SAMEORIGIN",
+      "Content-Security-Policy": page ? PAGE_WRAPPER_CSP : PAGE_SHARE_CSP }).end(body);
   };
 }
