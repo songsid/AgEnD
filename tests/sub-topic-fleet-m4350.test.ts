@@ -182,17 +182,19 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
     expect(await tell(300)).toBe(false);
     h.fm.lastDeliveryAt.delete("dev-sub1");
-    // A reconnect after the child's last delivery (Prism #5126 r6): that delivery may still be buffered on the old client,
-    // and no probe on the new one can order it. No conclusion.
+    // A reconnect after a write to this daemon (Prism #5126 r6, r7): write A may still be buffered on the old client, and
+    // no probe on the new one can order it — even after a later write B on the new client. No conclusion.
     const oldClient = h.fm.instanceIpcClients.get("dev-sub1");
-    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() - 1000);
-    h.fm.ipcClientSince.set("dev-sub1", Date.now());
+    const proc = h.fm.daemons.get("dev-sub1");
+    h.fm.wroteToDaemon.set("dev-sub1", proc);                                     // write A
+    h.fm.ipcStreamUncertain.set("dev-sub1", proc);                                // the client replaced (as the install does)
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() - 1000);                       // write B, later, on the new client
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
     expect(await tell(5000)).toBe(false);
     expect(stamped).toBeNull();
-    // The client in place before the last delivery: proven, stamped — and the hand-off is bound to that client: a swap
-    // after the proof makes the send's own check refuse.
-    h.fm.ipcClientSince.set("dev-sub1", Date.now() - 5000);
-    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
+    // A new daemon process never sees the old stream: proven again, stamped — and the hand-off is bound to the probe's
+    // client: a swap after the proof makes the send's own check refuse.
+    h.fm.daemons.set("dev-sub1", { getInstanceState: () => "idle" });
     expect(await tell(5000)).toBe(true);
     expect(opts.stillCurrent()).toBe(true);
     h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: () => true });

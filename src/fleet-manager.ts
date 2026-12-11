@@ -12657,7 +12657,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? async () => true : undefined));
     if (!sent) return false;
     if (this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) {
-      this.lastDeliveryAt.set(instanceName, Date.now());
+      this.lastDeliveryAt.set(instanceName, Date.now()); this.wroteToDaemon?.set(instanceName, this.daemons?.get(instanceName));
     }
     return true;
   }
@@ -13668,7 +13668,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // A cross-instance item arriving before the daemon observes this turn as
       // working must not trust the stale idle snapshot from before the send.
       if (this.deliveryCurrent(instanceName, deliveryEpoch, options.stillCurrent)) {
-        this.lastDeliveryAt.set(instanceName, Date.now());
+        this.lastDeliveryAt.set(instanceName, Date.now()); this.wroteToDaemon?.set(instanceName, this.daemons?.get(instanceName));
       }
       return true;
     }
@@ -18743,7 +18743,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
-      this.ipcClientSince.set(name, Date.now());   // M-4350: a sub-topic's conclusion fence needs one proven stream
+      // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
+      // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
+      { const wrote = this.wroteToDaemon.get(name); if (wrote && wrote === this.daemons.get(name)) this.ipcStreamUncertain.set(name, wrote); }
       this.observeRequestContextResponses(name,ipc);
       ipc.on("message", safeHandler(async (msg: Record<string, unknown>) => {
         if ((msg.type === "fleet_outbound" || toolForIpcType(msg.type) !== null) && !this.captureRequestContextIpcCall(name, msg, ipc)) {
@@ -19172,8 +19174,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
   private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
-  /** When each instance's current IPC client was installed (epoch ms): a write before that went on an earlier stream. */
-  private ipcClientSince = new Map<string, number>();
+  /** The daemon each instance's last Fleet write went to (M-4350). */
+  private wroteToDaemon = new Map<string, unknown>();
+  /** A daemon whose IPC client was replaced after a write to it: its stream can't be proven while it runs (M-4350). */
+  private ipcStreamUncertain = new Map<string, unknown>();
   /**
    * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
    * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
@@ -19261,10 +19265,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // after the last input finished (and after its last delivery). Every earlier turn then ended before this
             // stamp, so a reply after it is the conclusion turn's.
             const ipc = this.instanceIpcClients.get(name);
-            // One proven stream: the child's last delivery went on this client (installed before it). A delivery on an
-            // earlier client may still be buffered there, and no probe on this one can order it: no conclusion then.
-            if (ipc && (this.ipcClientSince.get(name) ?? 0) > (this.lastDeliveryAt.get(name) ?? 0) && this.lastDeliveryAt.has(name)) {
-              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after its last delivery");
+            // One proven stream: no client of this daemon was replaced after a write to it. A write on an earlier client
+            // may still be buffered there, and no probe on this one can order it — a later write doesn't change that.
+            // No conclusion then.
+            if (this.ipcStreamUncertain.has(name) && this.ipcStreamUncertain.get(name) === this.daemons.get(name)) {
+              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
               return false;
             }
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
