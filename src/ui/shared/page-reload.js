@@ -97,17 +97,27 @@ export function showCarriedNotice(show = toast) {
  * attached or uploading; #5160 review: a Hub send not answered yet). `holder`: any object unique to that component.
  */
 const fileHolders = new Map(), sendHolders = new Set();
-export function holdFiles(holder, count) { if (count > 0) fileHolders.set(holder, count); else fileHolders.delete(holder); }
+/** `files`: the component's file entries now (objects; #5160 review: consent is to these very entries), or 0/[] for none. */
+export function holdFiles(holder, files) {
+  // An entry with a `key` (the Hub's chips: replaced by a new object as their upload ends) is the same file by that key.
+  const list = Array.isArray(files) ? files.filter((f) => f && typeof f === "object").map((f) => (typeof f.key === "string" ? `file:${f.key}` : f)) : [];
+  if (list.length) fileHolders.set(holder, list); else fileHolders.delete(holder);
+}
 export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sendHolders.delete(holder); }
 
 /** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
 function unsent() {
-  let text = false, files = 0, sending = sendHolders.size > 0;
-  for (const n of fileHolders.values()) files += n;
+  let text = false, sending = sendHolders.size > 0;
+  const items = [];
+  for (const list of fileHolders.values()) items.push(...list);
   for (const { source: s } of sources.values()) {
-    try { const u = s.unsent() || {}; text ||= !!u.text; files += typeof u.files === "number" ? u.files : u.files ? 1 : 0; sending ||= !!u.sending; } catch { text = true; }
+    try {
+      const u = s.unsent() || {}; text ||= !!u.text; sending ||= !!u.sending;
+      if (Array.isArray(u.fileItems)) items.push(...u.fileItems.filter((f) => f && typeof f === "object"));
+      else if (u.files) items.push(s);                       // a source that only says it has some: itself stands for them
+    } catch { text = true; }
   }
-  return { text, files, sending };   // files: how many (attached or uploading) — a new one is asked about again
+  return { text, files: items.length, items, sending };   // items: the very entries — one not asked about is asked about
 }
 
 /** Idle: nothing unsent or sending, no dialog open, and no one typing (focus in no text field). */
@@ -175,13 +185,14 @@ function defaultReload() { const l = globalThis.location; if (l && typeof l.relo
 async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, say = toast, waitMs = SEND_WAIT_MS, sleep } = {}) {
   // #5160 review: files and sends are checked again right before leaving — a file attached while a send was waited for
   // (or while the question was open) is asked about too. Each answer holds only until something else had to be waited for.
-  let agreed = 0;                                           // files the person agreed to lose (0: none asked about)
+  const agreed = new Set();                                 // the file entries the person agreed to lose
+  const unasked = () => unsent().items.filter((f) => !agreed.has(f));
   for (let round = 0; round < 5; round++) {
-    const files = unsent().files;
-    if (files > agreed) {
+    const fresh = unasked();
+    if (fresh.length) {
       const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
       if (!yes) return false;
-      agreed = files;
+      for (const f of fresh) agreed.add(f);
       continue;                                              // the dialog took time: look again
     }
     if (unsent().sending) {
@@ -190,7 +201,7 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
     }
     break;
   }
-  if (unsent().sending || unsent().files > agreed) return false;     // still moving after five rounds: stay
+  if (unsent().sending || unasked().length) return false;            // still moving after five rounds: stay
   // Text the page can't keep — a composer's, or one carried for a composer not loaded yet — keeps the page.
   return leave(reload, say);
 }

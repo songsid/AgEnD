@@ -1311,7 +1311,7 @@ function HubRoomView({ room: given }) {
   const [files, setFilesState] = useState([]);
   const filesRef = useRef([]);
   // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next.length); };
+  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
   useEffect(() => () => holdFiles(filesRef, 0), []);
   // Uploads still queued when the room is left are not started.
   const alive = useRef(true);

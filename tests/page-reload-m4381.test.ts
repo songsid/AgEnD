@@ -104,7 +104,7 @@ describe("M-4381 PR2: idle, and the two kinds of reload", () => {
   });
   it("#5160 leader: files a Hub room or a Hub 1:1 question holds count too: never a quiet reload, and Reload asks", async () => {
     const holder = {};
-    R.holdFiles(holder, 2);
+    R.holdFiles(holder, Array.from({ length: 2 }, () => ({})));
     expect(R.pageIdle()).toBe(false);
     expect(R.quietReload("version", { reload: vi.fn() })).toBe(false);
     const asked: any[] = [];
@@ -170,11 +170,11 @@ describe("M-4381 PR2: the chat store's unsent work", () => {
   it("drafts and messages not sent yet are kept (as put back); something typed since is never overwritten", async () => {
     const { createChatStore } = await import("/ui/js/chat-store.js") as any;
     const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
-    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: 0, sending: false }, null]);
+    expect([st.unsentWork(), st.keptDrafts()]).toMatchObject([{ text: false, files: 0, fileItems: [], sending: false }, null]);
     st.setDraft("w", "draft in w");
     st.state.outgoing.x = [{ text: "failed send", outgoing: { state: "failed" }, files: [] }, { text: "delivered", outgoing: { state: "sent" }, files: [] }];
     st.state.pendingFiles.y = [{ name: "a.txt" }];
-    expect(st.unsentWork()).toEqual({ text: true, files: 1, sending: false });
+    expect(st.unsentWork()).toMatchObject({ text: true, files: 1, sending: false });
     expect(st.keptDrafts()).toEqual({ w: "draft in w", x: "failed send" });
     const next = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     next.setDraft("x", "typed since");
@@ -240,7 +240,7 @@ describe("#5160 review: a reload keeps the page when the text can't be committed
     const { createChatStore } = await import("/ui/js/chat-store.js") as any;
     const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     st.state.outgoing.w = [{ text: "on its way", outgoing: { state: "sending" }, files: [] }];
-    expect([st.unsentWork(), st.keptDrafts()]).toEqual([{ text: false, files: 0, sending: true }, null]);
+    expect([st.unsentWork(), st.keptDrafts()]).toMatchObject([{ text: false, files: 0, sending: true }, null]);
   });
 });
 
@@ -276,19 +276,44 @@ describe("#5160 review round 2", () => {
     const hold = {}, file = {};
     R.holdSend(hold, true);
     const asked: string[] = [], reload = vi.fn();
-    const sleep = async () => { R.holdFiles(file, 1); R.holdSend(hold, false); };    // attached during the wait
+    const sleep = async () => { R.holdFiles(file, Array.from({ length: 1 }, () => ({}))); R.holdSend(hold, false); };    // attached during the wait
     expect(await R.reloadPage({ reload, sleep, ask: async (q: any) => { asked.push(q.message); return false; } })).toBe(false);
     expect([asked, reload.mock.calls.length]).toEqual([["Reloading removes the files you attached. Reload now?"], 0]);
     R.holdFiles(file, 0);
+  });
+  it("Prism r3: a file replaced by another during a held send (the same count) is asked about before leaving", async () => {
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    const holder = {}, hold = {}, a = { key: "a" }, b = { key: "b" };
+    R.holdFiles(holder, [a]);
+    R.holdSend(hold, true);
+    const asked: number[] = [], reload = vi.fn();
+    const sleep = async () => { R.holdFiles(holder, [b]); R.holdSend(hold, false); };   // A removed, B attached: still 1
+    expect(await R.reloadPage({ reload, sleep, ask: async () => { asked.push(asked.length + 1); return asked.length === 1; } })).toBe(false);
+    expect([asked, reload.mock.calls.length]).toEqual([[1, 2], 0]);   // asked for A, then for B (refused: the page stays)
+    R.holdFiles(holder, 0);
+  });
+  it("a Hub chip that finishes uploading (a new object, the same key) is the file already agreed to", async () => {
+    const c = composer("chat"); offs.push(c.off);
+    await tick();
+    const holder = {}, hold = {};
+    R.holdFiles(holder, [{ key: "k1", state: "uploading" }]);
+    R.holdSend(hold, true);
+    let n = 0;
+    const reload = vi.fn();
+    const sleep = async () => { R.holdFiles(holder, [{ key: "k1", state: "ready" }]); R.holdSend(hold, false); };
+    expect(await R.reloadPage({ reload, sleep, ask: async () => { n++; return true; } })).toBe(true);
+    expect([n, reload.mock.calls.length]).toEqual([1, 1]);
+    R.holdFiles(holder, 0);
   });
   it("a file attached while the question is open is asked about again", async () => {
     const c = composer("chat"); offs.push(c.off);
     await tick();
     const a1 = {}, a2 = {};
-    R.holdFiles(a1, 1);
+    R.holdFiles(a1, Array.from({ length: 1 }, () => ({})));
     let n = 0;
     const reload = vi.fn();
-    expect(await R.reloadPage({ reload, ask: async () => { if (++n === 1) R.holdFiles(a2, 1); return true; } })).toBe(true);
+    expect(await R.reloadPage({ reload, ask: async () => { if (++n === 1) R.holdFiles(a2, Array.from({ length: 1 }, () => ({}))); return true; } })).toBe(true);
     expect([n, reload.mock.calls.length]).toEqual([2, 1]);
     R.holdFiles(a1, 0); R.holdFiles(a2, 0);
   });

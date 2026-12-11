@@ -748,7 +748,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
   // The ref moves with every set, not on the next render: uploadChosen reads it between its own sets (as panel-hub.js does).
   const [files, setFilesState] = useState([]), filesRef = useRef([]), alive = useRef(true), [fileMsg, setFileMsg] = useState("");
   // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next.length); };
+  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
   useEffect(() => { alive.current = true; return () => { alive.current = false; holdFiles(filesRef, 0); }; }, []);
   useEffect(() => { setFiles([]); setFileMsg(""); }, [roomId]);
   const wide = useRailWide();

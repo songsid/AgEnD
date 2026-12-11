@@ -620,16 +620,17 @@ export function createChatStore(deps) {
   // or riding on a message not sent yet. Sending: a message out and not answered (#5160 review: its text is in no draft
   // until it is — a reload waits for it).
   function unsentWork() {
-    let text = false, files = 0, sending = false;
+    let text = false, sending = false;
+    const fileItems = [];
     for (const v of Object.values(s.drafts)) if (typeof v === "string" && v.trim()) text = true;
-    for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v)) files += v.length;
+    for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v)) fileItems.push(...v);
     for (const list of Object.values(s.outgoing)) for (const e of list || []) {
       const st = e.outgoing?.state;
       if (st === "sent") continue;
       if (st === "sending") sending = true; else text = true;
-      files += e.files?.length || 0;
+      if (e.files?.length) fileItems.push(...e.files);
     }
-    return { text, files, sending };
+    return { text, files: fileItems.length, fileItems, sending };
   }
   /** M-4381 PR2: each chat's text to keep across a reload: its draft, after any message not sent yet (as put back). */
   function keptDrafts() {
