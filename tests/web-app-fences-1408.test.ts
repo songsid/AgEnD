@@ -675,7 +675,7 @@ describe("6. #1423: a write waiting for a fleet admin's confirmation", () => {
   });
 
   // (#2347 §10: Fleet → Config and its save are gone — its settings are saved by Settings' bar, covered there.)
-  it("Delete, then confirmed while the page is still on that chat: the dialog that handed over does not navigate", async () => {
+  it("Delete, then confirmed while the page is still on that chat: it returns to Chat once", async () => {
     let decided = "pending";
     handler = async (path) => {
       if (path.endsWith("/delete")) return pending;
@@ -693,8 +693,8 @@ describe("6. #1423: a write waiting for a fleet admin's confirmation", () => {
     decided = "applied";
     await vi.waitFor(() => expect(app.appStore.get().pendingChanges[0]?.state).toBe("applied"), { timeout: 5000 });
     await settle(4);
-    expect(nav.navStore.get().seq).toBe(seq);
-    expect(p.window.location.pathname).toBe("/ui/chat/alpha");
+    expect(nav.navStore.get().seq).toBe(seq + 1);
+    expect(p.window.location.pathname).toBe("/ui");
   }, 10_000);
 });
 
