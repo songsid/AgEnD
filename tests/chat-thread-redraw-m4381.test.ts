@@ -205,9 +205,10 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
       t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: () => false, onEmpty() {},
       onJump: (j: Mod) => st.setReadingUp("w", !!j.show), setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
     });
-    st.subscribe((name: string, kind: string) => { if (name === "w" && kind === "msgs") th.render(st.state.msgs.w); });
-    for (let id = 101; id <= 600; id++) st.ingest(msg(id));
+    for (let id = 101; id <= 600; id++) st.ingest(msg(id));             // the chat as it was before (drawn once below)
     expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+    st.subscribe((name: string, kind: string) => { if (name === "w" && kind === "msgs") th.render(st.state.msgs.w); });
+    th.render(st.state.msgs.w);
     const own = {};
     const found = st.findQuoted("w", "bb-300", own);
     await vi.waitFor(() => expect(release).not.toBeNull());
