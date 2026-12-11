@@ -595,49 +595,61 @@ export function createThread(list, scroller, opts) {
       }
     };
     // #2053: as an HTML card's read (cardDrop), one still waiting when the chat left is dropped, the card not left Loading.
-    cardDrop.set(ph, () => { if (reading) { reading = 0; note.textContent = ""; } });
-    // One read for Show and Copy: the file's raw text, or null (the note says why). A read dropped because the chat left
-    // resolves null too, so a new click reads again.
+    // Prism #5140: the dropped read is forgotten too, so a click after coming back reads again (a hung fetch never blocks it).
+    cardDrop.set(ph, () => { if (reading) { reading = 0; pending = null; note.textContent = ""; } });
+    // One read for Show and Copy: the file's raw text, or null (the note says why). Only the newest read may settle the card
+    // (its text, its note, the shared promise); an older one, dropped or overtaken, resolves null and changes nothing.
     const read = () => {
       if (raw !== null) return Promise.resolve(raw);
       if (pending) return pending;
       const mine = reading = ++reads; note.textContent = tr("chat.pvLoading");
-      pending = loadHtmlAttachment({ id: att.id, name: att.name, size: att.size, url: att.url }, undefined, { ask: TEXT_CARD_MAX, max: TEXT_CARD_MAX }).then((r) => {
-        pending = null;
-        if (reading !== mine) return null;               // dropped (its chat left meanwhile): a new click reads again
-        reading = 0;
+      const current = () => reading === mine;
+      const p = loadHtmlAttachment({ id: att.id, name: att.name, size: att.size, url: att.url }, undefined, { ask: TEXT_CARD_MAX, max: TEXT_CARD_MAX }).then((r) => {
+        if (!current()) return null;                     // dropped (its chat left meanwhile): a new click reads again
+        reading = 0; pending = null;
         if (!r.ok) { note.textContent = r.reason === "over" ? tr("chat.tcOver") : attReason(r.reason); return null; }
         note.textContent = "";
         raw = r.code;
         return raw;
-      }, () => { pending = null; reading = 0; note.textContent = attReason("failed"); return null; });
-      return pending;
+      }, () => {
+        if (!current()) return null;
+        reading = 0; pending = null; note.textContent = attReason("failed");
+        return null;
+      });
+      pending = p;
+      return p;
     };
+    let showing = false;
     show.onclick = async () => {
-      if (reading) return;
       if (text !== null) { body.hidden = !body.hidden; show.textContent = tr(body.hidden ? "chat.tcShow" : "chat.tcHide"); return; }
-      const got = await read();
-      if (got === null || !ph.isConnected) return;       // not read, or the card left the page while it was read
-      text = got;
-      if (type === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* shown as written */ } }
-      draw();
-      body.hidden = false; show.textContent = tr("chat.tcHide");
+      if (showing) return;                               // Show's own action is single-flight; it joins a read Copy started
+      showing = true;
+      try {
+        const got = await read();
+        if (got === null || !ph.isConnected || text !== null) return;   // not read, the card left the page, or drawn meanwhile
+        text = got;
+        if (type === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* shown as written */ } }
+        draw();
+        body.hidden = false; show.textContent = tr("chat.tcHide");
+      } finally { showing = false; }
     };
     copy.onclick = async () => {
       if (raw !== null) { copyFrom(copy, raw); return; }
-      // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to this
-      // click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy as usual.
+      // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to
+      // this click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy.
       const C = globalThis.ClipboardItem, clip = globalThis.navigator?.clipboard;
+      const got = read();
       if (typeof C === "function" && clip && typeof clip.write === "function" && globalThis.isSecureContext) {
-        const got = read();
+        const blob = got.then((t) => { if (t === null) throw new Error("unread"); return new Blob([t], { type: "text/plain" }); });
+        blob.catch(() => { /* observed: the clipboard gets the rejection; a write refused before reading it leaves it unhandled otherwise */ });
         let ok = false;
-        try { await clip.write([new C({ "text/plain": got.then((t) => { if (t === null) throw new Error("unread"); return new Blob([t], { type: "text/plain" }); }) })]); ok = true; }
-        catch { ok = (await got) !== null && await opts.copyText(raw); }   // a write refused for another reason: the usual way, now the text is here
+        try { await clip.write([new C({ "text/plain": blob })]); ok = true; }
+        catch { const t = await got; ok = t !== null && await opts.copyText(t); }   // a write refused for another reason: the usual way, now the text is here
         flashCopy(copy, ok);
         return;
       }
-      const got = await read();
-      if (got !== null) copyFrom(copy, got);
+      const t = await got;
+      if (t !== null) copyFrom(copy, t); else flashCopy(copy, false);
     };
   }
   /** How many elements an HTML string would build: its opening tags (escaped text has none). */

@@ -122,3 +122,35 @@ describe("#2053: a read held when the chat left starts nothing when it is shown 
     }
   });
 });
+
+// M-4385 (Prism #5140): a Copy read held when the chat left is forgotten; coming back, Copy reads again and copies the new
+// read, and the old fetch, settling late, changes nothing (no copy, no note, no text for Show).
+describe("M-4385: a text card's Copy after its held read was dropped", () => {
+  it("reads again, copies the new read; the old read settling later cannot overwrite it", async () => {
+    const calls: Array<(body: string) => void> = [];
+    globalThis.fetch = vi.fn((url: string) => /^\/ui\/file\//.test(url)
+      ? new Promise(r => calls.push((body) => r({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(body).buffer })))
+      : new Promise(() => {})) as any;
+    const doc = await chat([file(ID2, "notes.md")]);
+    const copied: string[] = [];
+    Object.defineProperty(globalThis.navigator, "clipboard", { value: { async writeText(t: string) { copied.push(t); } }, configurable: true });
+    delete (globalThis as any).ClipboardItem;
+    (globalThis as any).isSecureContext = true;
+    if ((globalThis as any).window) (globalThis as any).window.isSecureContext = true;
+    const card = doc.querySelector(".text-card");
+    await click(card.querySelector(".tc-copy"));
+    expect([calls.length, card.querySelector(".pv-note").textContent]).toEqual([1, "Reading the file…"]);
+    await show("x", "two");
+    await show("w", "three");
+    expect(doc.querySelector(".text-card")).toBe(card);
+    expect(card.querySelector(".pv-note").textContent).toBe("");
+    await click(card.querySelector(".tc-copy"));
+    expect(calls.length).toBe(2);                           // a new read: the dropped one does not hold the card
+    calls[1]!("NEW body"); await settle(); await settle(); await settle();
+    expect([copied, card.querySelector(".tc-copy").textContent]).toEqual([["NEW body"], "Copied"]);
+    calls[0]!("OLD body"); await settle(); await settle(); await settle();
+    expect([copied, card.querySelector(".pv-note").textContent]).toEqual([["NEW body"], ""]);
+    await click(card.querySelector(".tc-show"));
+    expect([calls.length, card.querySelector(".tc-body").textContent.includes("NEW body"), card.querySelector(".tc-body").textContent.includes("OLD")]).toEqual([2, true, false]);
+  });
+});

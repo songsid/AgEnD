@@ -106,14 +106,49 @@ describe("M-4385: Copy on a text card copies the whole raw file", () => {
     expect([...got]).toEqual(["# Title\nbody"]);
   });
 
-  it("over 1 MiB, or gone: nothing is copied, the card says why, the button says Copy failed", async () => {
+  it.each([[true], [false]])("over 1 MiB, or gone, ClipboardItem %s: nothing is copied, the card says why, the button says Copy failed", async (item) => {
     serve({});
     const doc = await chat([att(4, "huge.txt", 2 * 1024 * 1024), att(5, "missing.txt")]);
-    const got = clipboard({ item: true });
+    const got = clipboard({ item });
     const [huge, missing] = [...doc.querySelectorAll(".text-card")] as any[];
     await click(huge.querySelector(".tc-copy"));
     expect([[...got], huge.querySelector(".pv-note").textContent, huge.querySelector(".tc-copy").textContent]).toEqual([[], "This file is over 1 MiB; download it to read it.", "Copy failed"]);
     await click(missing.querySelector(".tc-copy"));
-    expect([got.length, missing.querySelector(".pv-note").textContent]).toEqual([0, expect.stringMatching(/no longer available/)]);
+    expect([got.length, missing.querySelector(".pv-note").textContent, missing.querySelector(".tc-copy").textContent]).toEqual([0, expect.stringMatching(/no longer available/), "Copy failed"]);
+  });
+
+  it("Prism #5140: Show pressed while Copy's read is on its way joins it, and opens when it lands", async () => {
+    let release!: (body: string) => void;
+    const f = vi.fn((url: string) => /^\/ui\/file\//.test(url)
+      ? new Promise(r => { release = (body) => r({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(body).buffer }); })
+      : Promise.resolve({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
+    globalThis.fetch = f as any;
+    const doc = await chat([att(6, "notes.md")]);
+    const got = clipboard({ item: false });
+    const card = doc.querySelector(".text-card");
+    card.querySelector(".tc-copy").onclick(); await settle();
+    card.querySelector(".tc-show").onclick(); await settle();
+    release("# Joined\nbody"); await settle(); await settle(); await settle();
+    expect([[...got], card.querySelector(".tc-body").hidden, card.querySelector(".tc-show").textContent]).toEqual([["# Joined\nbody"], false, "Hide"]);
+    expect(f.mock.calls.filter((c: any) => String(c[0]).startsWith("/ui/file/"))).toHaveLength(1);
+  });
+
+  it("Prism #5140: a write refused at once, then a read that fails later, leaves no unhandled rejection; Copy failed", async () => {
+    let fail!: () => void;
+    globalThis.fetch = vi.fn((url: string) => /^\/ui\/file\//.test(url)
+      ? new Promise(r => { fail = () => r({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }); })
+      : Promise.resolve({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) })) as any;
+    const doc = await chat([att(7, "notes.md")]);
+    clipboard({ item: true });
+    (globalThis.navigator as any).clipboard.write = async () => { throw new Error("NotAllowedError"); };   // refuses before reading the blob
+    const unhandled: unknown[] = [], on = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", on);
+    try {
+      const card = doc.querySelector(".text-card");
+      card.querySelector(".tc-copy").onclick(); await settle();
+      fail(); await settle(); await settle(); await settle();
+      await new Promise(r => setTimeout(r, 20));
+      expect([unhandled, card.querySelector(".tc-copy").textContent]).toEqual([[], "Copy failed"]);
+    } finally { process.off("unhandledRejection", on); }
   });
 });
