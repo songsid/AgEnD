@@ -23,6 +23,22 @@ describe("Prism #5128 P2: the Configuration editor keeps long IDs as written", (
     const flow = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      allowed_users: [${ID}, "${ID2}", 'x, y', 42]   # owner\n`);
     expect(flow.channels[0].access.allowed_users).toEqual([ID, ID2, "x, y", 42]);
     expect(model.fromYaml("a: [[1], 2]").a).toBe("[[1], 2]");              // a nested flow is not a list this reader parses
+  });
+
+  // Prism #5128 (80734f8a): the editor reads a flat flow list as YAML does, or leaves the text for validation to refuse.
+  it.each([
+    [`[${ID},]`, [ID]],                                   // a trailing comma ends the list
+    ["[ ]", []], ["[]", []],                              // whitespace only: empty
+    [`["a\\", b", c]`, ['a", b', "c"]],                 // an escaped quote stays inside its item
+    ["['it''s', x]", ["it's", "x"]],
+    [`[!!int ${ID}, !!int "12", !!str 5]`, [ID, 12, "5"]],
+    ["[http://x, y]", ["http://x", "y"]],
+    // Not read: an empty item, an open quote, another tag, a non-decimal !!int, a flow mapping — the text is staged and
+    // the settings validation refuses it (an ID list must be a list).
+    ["[,]", "[,]"], ["[a,,b]", "[a,,b]"], ['["open, x]', '["open, x]'], ["[!foo x]", "[!foo x]"], ["[!!int 0x1F]", "[!!int 0x1F]"], ["[a: b]", "[a: b]"],
+  ])("%s", async (text, expected) => {
+    const model = await import("/ui/js/settings-model.js");
+    expect(model.fromYaml(`k: ${text}`).k).toEqual(expected);
     const fleet = { channels: [{ id: "main", type: "discord", access: { mode: "locked", allowed_users: [ID] } }], defaults: {}, instances: {} };
     const edited = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      mode: locked\n      allowed_users: [${ID}, ${ID2}]\ndefaults: {}\ninstances: {}\n`);
     const requests = model.fullModelRequests(edited, fleet);

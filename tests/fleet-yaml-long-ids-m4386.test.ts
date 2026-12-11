@@ -159,6 +159,13 @@ describe("M-4386: through the settings gate, on a fleet.yaml with an unquoted ID
     expect([r.status, r.body.result], JSON.stringify(r.body)).toEqual([202, "pending_confirmation"]);
   });
 
+  it("an ID list the editor left as text (`[,]`) is refused before anything is written", async () => {
+    const h = harness();
+    const r = await h.request(h.channels(`"[,]"`));
+    expect([r.status, r.body.error]).toEqual([400, "invalid_settings_effect"]);
+    expect(h.fm.fleetConfig.channels[0].access.allowed_users).toEqual([ID]);
+  });
+
   it("a long ID sent as a JSON number is refused with a sentence the requester can act on", async () => {
     const h = harness();
     const r = await h.request(h.channels(`["${ID}",${ID2}]`));

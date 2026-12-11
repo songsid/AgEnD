@@ -348,9 +348,42 @@ export function toYaml(value, indent = 0) {
   return pad + scalar(value);
 }
 // M-4386: a bare integer of 16+ digits is a platform ID (a Discord snowflake): kept as its text, as fleet.yaml's loader
-// keeps it, never rounded by parseInt. A flat flow list (`[a, "b", 3]`) is read item by item.
-function flowItems(inner) { const out = []; let cur = "", q = ""; for (const c of inner) { if (q) { cur += c; if (c === q) q = ""; } else if (c === '"' || c === "'") { q = c; cur += c; } else if (c === ",") { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out; }
-function parseScalar(s) { s = s.trim(); if (s === "" || s === "~" || s === "null") return null; if (s === "true") return true; if (s === "false") return false; if (/^[-+]?\d{16,}$/.test(s)) return s.replace(/^\+/, ""); if (/^-?\d+$/.test(s)) return parseInt(s, 10); if (/^-?\d+\.\d+$/.test(s)) return parseFloat(s); if (s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\"); if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1); if (s === "[]") return []; if (s === "{}") return {}; if (/^\[[^\[\]{}]*\]$/.test(s)) return flowItems(s.slice(1, -1)).map(parseScalar); return s; }
+// keeps it, never rounded by parseInt. `!!int` / `!!str` read as the loader reads them. A flat flow list (`[a, "b", 3]`)
+// is read item by item as YAML reads it (a trailing comma ends it, `[ ]` is empty, a quote escaped inside quotes stays in
+// its item); anything else (an empty item, nesting, another tag, a flow mapping) stays the text it was, which the
+// settings validation then refuses before anything is written.
+function flowItems(inner) {
+  const out = []; let cur = "", q = "";
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (q === '"' && c === "\\") { cur += c + (inner[i + 1] ?? ""); i++; }
+    else if (q) { cur += c; if (c === q) q = ""; }
+    else if (c === '"' || c === "'") { q = c; cur += c; }
+    else if (c === ",") { out.push(cur.trim()); cur = ""; }
+    else cur += c;
+  }
+  if (q || out.some((item) => item === "")) return null;      // an open quote, or an empty item before a comma (`[,]`, `[a,,b]`)
+  const last = cur.trim();
+  if (last !== "") out.push(last);                              // `[a, b,]` ends at b; `[ ]` is empty
+  return out.some((item) => /^[\[{&*]/.test(item) || /^![^!]|^!!(?!int\s|str\s)/.test(item) || /^[^"'].*:(\s|$)/.test(item)) ? null : out;
+}
+const unquote = (s) => (s.startsWith('"') && s.endsWith('"') && s.length > 1 ? s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\")
+  : s.startsWith("'") && s.endsWith("'") && s.length > 1 ? s.slice(1, -1).replace(/''/g, "'") : null);
+function parseScalar(s) {
+  s = s.trim();
+  if (/^!!int\s/.test(s)) { const v = s.slice(5).trim(), digits = unquote(v) ?? v; return /^[-+]?\d+$/.test(digits) ? parseScalar(digits) : s; }
+  if (/^!!str\s/.test(s)) { const v = s.slice(5).trim(); return unquote(v) ?? v; }
+  if (s === "" || s === "~" || s === "null") return null; if (s === "true") return true; if (s === "false") return false;
+  if (/^[-+]?\d{16,}$/.test(s)) return s.replace(/^\+/, ""); if (/^-?\d+$/.test(s)) return parseInt(s, 10); if (/^-?\d+\.\d+$/.test(s)) return parseFloat(s);
+  const quoted = unquote(s); if (quoted !== null) return quoted;
+  if (s === "[]") return []; if (s === "{}") return {};
+  if (/^\[[^\[\]{}]*\]$/.test(s)) {
+    const items = flowItems(s.slice(1, -1)), values = items && items.map(parseScalar);
+    // A `!!int` that is not a decimal (`!!int 0x1F`) is left as its text by parseScalar: the list is then not read either.
+    if (values && !values.some((v, i) => /^!!int\s/.test(items[i]) && v === items[i])) return values;
+  }
+  return s;
+}
 export function fromYaml(text) {
   const lines = [];
   for (const raw of text.replace(/\r/g, "").split("\n")) { let inS = false, inD = false, out = ""; for (let i = 0; i < raw.length; i++) { const c = raw[i]; if (c === "'" && !inD) inS = !inS; else if (c === '"' && !inS) inD = !inD; else if (c === "#" && !inS && !inD) break; out += c; } if (out.trim() === "") continue; lines.push({ indent: out.match(/^ */)[0].length, text: out.trim() }); }
