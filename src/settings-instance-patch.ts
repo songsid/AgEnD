@@ -8,6 +8,14 @@ export function removesInstanceOverride(key: string, value: unknown): boolean {
 }
 /** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker. */
 export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation"] as const;
+
+/** Fleet-written fields never enter a defaults patch, including provenance keys sent by a newer client. */
+export function normalizeSettingsDefaultsPatch(body: Record<string, unknown>): Record<string, unknown> {
+  const patch = officeInputPatch(body);
+  for (const key of [...FLEET_WRITTEN_INSTANCE_KEYS, "agent_nonce", "created_by", "creator_nonce"]) delete patch[key];
+  return patch;
+}
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** Projection and persistence share exactly the same null/inheritance rules. */
 export function normalizeSettingsInstancePatch(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
