@@ -14,8 +14,8 @@
  * A create pins its caller at admission (`pinCreator`): the caller's entry object (the Fleet keeps an agent's entry
  * object across saves; a replace, a removal or a reload makes a new one) and its nonce. The child is stamped at the
  * commit only while that pin still holds (`stampChild`), so a caller replaced meanwhile is credited with nothing. A
- * deploy pins once for all its members. A creator delete carries a grant (`creatorGrant`) pinned the same way to both
- * agents and asked again before every destructive step.
+ * deploy pins once for all its members. A creator delete carries a grant (`creatorGrant`) pinned to the target's entry
+ * and the caller's nonce, asked again before every destructive step.
  */
 import { randomBytes } from "node:crypto";
 
@@ -79,16 +79,16 @@ export function renewProvenance(entry: Entry): void {
 }
 
 /**
- * A creator delete's grant: asked again before every destructive step of the removal. It holds only while both agents
- * are the ones it was granted on (the same entries) and `caller` is still `target`'s creator. Null when there is no
- * grant to begin with.
+ * A creator delete's grant: asked again before every destructive step of the removal. It holds only while the target
+ * is the agent it was granted on (the same entry) and `caller` is still its creator. The caller needs no entry pin of
+ * its own: a caller replaced, or removed and made again, never has the nonce its child recorded.
  */
 export function creatorGrant(instances: () => Instances, caller: string, target: string): (() => boolean) | null {
   const now = instances();
   if (!isCreator(now, caller, target)) return null;
-  const callerEntry = entryOf(now, caller), targetEntry = entryOf(now, target);
+  const targetEntry = entryOf(now, target);
   return () => {
     const live = instances();
-    return entryOf(live, caller) === callerEntry && entryOf(live, target) === targetEntry && isCreator(live, caller, target);
+    return entryOf(live, target) === targetEntry && isCreator(live, caller, target);
   };
 }

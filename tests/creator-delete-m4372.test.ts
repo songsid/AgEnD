@@ -18,7 +18,7 @@ import { outboundHandlers } from "../src/outbound-handlers.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { getEffectiveInstanceDefaults } from "../src/config.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
-import { isCreator, PROVENANCE_KEYS } from "../src/instance-provenance.js";
+import { isCreator, pinCreator, PROVENANCE_KEYS, stampChild } from "../src/instance-provenance.js";
 import { authorizeExplicitInstanceRemoval, RemovalGrantEndedError } from "../src/instance-removal.js";
 
 const dirs: string[] = [];
@@ -151,6 +151,25 @@ describe("bound by nonce, not name (#5104 review)", () => {
     expect(isCreator(undefined, "lead", "kid")).toBe(false);
   });
 
+  it("stampChild: drops what the child carried; credits only while the pinned entry keeps its nonce, the one it minted included", () => {
+    const lead: Record<string, unknown> = {}, instances: Record<string, Record<string, unknown>> = { lead };
+    const carried = () => ({ ...PLANTED });
+    const none = carried();
+    expect(stampChild(instances as never, none, null)).toBe(false);
+    for (const k of PROVENANCE_KEYS) expect(none[k as keyof typeof none], k).toBeUndefined();
+    const pin = pinCreator(instances as never, "lead")!;
+    const first = carried();
+    expect(stampChild(instances as never, first, pin)).toBe(true);           // mints lead's nonce
+    expect(first).toMatchObject({ created_by: "lead", creator_nonce: lead.agent_nonce });
+    lead.agent_nonce = "f".repeat(32);                                       // the same entry, another nonce
+    const second = carried();
+    expect(stampChild(instances as never, second, pin)).toBe(false);
+    for (const k of PROVENANCE_KEYS) expect(second[k as keyof typeof second], k).toBeUndefined();
+    const pinned = pinCreator(instances as never, "lead")!;                  // a pin taken with a nonce
+    lead.agent_nonce = "9".repeat(32);
+    expect(stampChild(instances as never, carried(), pinned)).toBe(false);
+  });
+
   it("an agent with none of the keys, or only created_by, has no creator", async () => {
     const f = fleet({ planted: { working_directory: temp("agend-4372-w-"), created_by: "other", deployed_by: "other" } });
     expect((await f.call("delete_instance", { name: "planted" }, "other")).error).toBe(denied("other"));
@@ -238,17 +257,18 @@ describe("P2-2: a create credits the caller pinned at admission", () => {
   it("(a) a deploy pins its caller once: a caller replaced between two members credits it with the first only", async () => {
     const f = fleet();
     f.fm.fleetConfig!.templates = { pair: { instances: { a: {}, b: {} } } } as never;
-    const gates = holdTopics(f);
+    // Member a is committed and starting; member b isn't admitted yet. Then lead is replaced.
+    const gate = held<void>(), entered = held<void>();
+    vi.mocked(f.fm.lifecycle.start).mockImplementationOnce(async () => { entered.release(); await gate.promise; });
     const deploying = f.call("deploy_template", { template: "pair", name: "d1", directory: repo(), branch: "main" }, "lead");
-    await until(() => gates.length === 1);
-    gates[0]!.release(String(903));
-    await until(() => gates.length === 2);                                   // the first member is committed
+    await entered.promise;
+    const oldLead = f.entry("lead").agent_nonce;
     expect((await replace(f, "lead")).result).toMatchObject({ success: true });
-    gates[1]!.release(String(904));
+    gate.release();
     expect((await deploying).error).toBeUndefined();
     const [first, second] = ["a", "b"].map(role => Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes(`role:${role}`))!);
-    expect(f.entry(first!).created_by).toBe("lead");                         // the old lead's: no authority for the new one
-    expect(f.entry(second!).created_by).toBeUndefined();
+    expect(f.entry(first!)).toMatchObject({ created_by: "lead", creator_nonce: oldLead });   // the old lead's
+    expect(f.entry(second!).created_by).toBeUndefined();                     // pinned once: never the replacement's
     for (const m of [first!, second!]) expect((await f.call("delete_instance", { name: m }, "lead")).error).toBe(denied("lead"));
   });
 
@@ -415,6 +435,20 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     const auth = authorizeExplicitInstanceRemoval("delete-instance-tool", { stillGranted: () => granted });
     await expect(f.fm.removeInstance("pane", auth)).rejects.toBeInstanceOf(RemovalGrantEndedError);
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("(b) a creator delete of a worktree agent hands its grant to the worktree helper, from both removal steps", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    f.fm.fleetConfig!.instances[kid]!.worktree_source = temp("agend-4372-src-");
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown>;
+    vi.spyOn(lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    vi.spyOn(f.fm.lifecycle, "refuseUncommittedWork").mockResolvedValue(undefined);
+    const grants: unknown[] = [];
+    vi.spyOn(lifecycle, "removeWorktreeKeepingWork").mockImplementation(async (...a: unknown[]) => { grants.push((a[3] as { stillGranted?: unknown } | undefined)?.stillGranted); });
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
+    expect(grants).toHaveLength(2);                                          // FleetManager's step, then the lifecycle's
+    for (const g of grants) expect(typeof g).toBe("function");
   });
 
   it("General and self deletes carry no grant", async () => {
