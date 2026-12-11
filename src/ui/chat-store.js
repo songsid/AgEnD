@@ -673,13 +673,15 @@ export function createChatStore(deps) {
    * #2272: the quoted message, drawn for a jump: in what this chat holds, or after reading the longest history the
    * server keeps for it (the newest 500). false: no longer kept.
    */
-  async function findQuoted(name, key) {
+  async function findQuoted(name, key, own) {
     const has = () => (s.msgs[name] || []).some(m => `${m.boot}-${m.id}` === key);
     if (has()) return true;
-    // #5135 review: this lookup owns a hold on the live 500 from its read until its quote is shown (quoteSettled) — a
-    // guest's or a read-only page has no archive to fall back on, so what the read brought must stay to be shown, whatever
-    // the reader scrolls or the thread redraws meanwhile. Its own merge keeps the full window regardless.
-    holdQuote(name, key);
+    // #5135 review: this lookup owns a hold on the live 500 from its read — a guest's or a read-only page has no archive to
+    // fall back on, so what the read brought must stay to be shown, whatever the reader scrolls or the thread redraws
+    // meanwhile. `own`: the caller's token — it keeps the hold past the lookup until it settles it (quoteSettled, at the
+    // reveal); without one, the hold ends with the lookup. Its own merge keeps the full window regardless.
+    const token = own || {};
+    holdQuote(name, token);
     try {
       if (!s.paging[name]?.detached) {
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
@@ -689,7 +691,7 @@ export function createChatStore(deps) {
       if (!has()) await loadAround(name, key);
     } catch { /* the jump says it is not there */ }
     const found = has();
-    if (!found) quoteSettled(name, key, false);
+    if (!found || !own) quoteSettled(name, token, false);
     return found;
   }
 
@@ -723,22 +725,20 @@ export function createChatStore(deps) {
   const readingUp = new Set();
   function setReadingUp(name, up) { if (up) readingUp.add(name); else readingUp.delete(name); }
   /**
-   * #5135 review: each quote lookup's own hold on the live 500 (name → key → how many lookups of it are out), from its read
-   * until its quote is shown or given up. Scrolling and redraws never touch it; one lookup never releases another's.
+   * #5135 review: each quote lookup's own hold on the live 500 (name → the lookups' tokens), from its read until its quote
+   * is shown or given up. Scrolling and redraws never touch it; a token releases only its own hold.
    */
   const quoteHolds = new Map();
-  function holdQuote(name, key) {
-    const m = quoteHolds.get(name) || new Map();
-    m.set(key, (m.get(key) || 0) + 1); quoteHolds.set(name, m);
+  function holdQuote(name, token) {
+    const held = quoteHolds.get(name) || new Set();
+    held.add(token); quoteHolds.set(name, held);
   }
   /** A lookup's quote was shown (`shown`: the reader is up there now — the scroll state holds from here) or given up. */
-  function quoteSettled(name, key, shown) {
-    const m = quoteHolds.get(name);
+  function quoteSettled(name, token, shown) {
     if (shown) readingUp.add(name);
-    if (!m || !m.has(key)) return;
-    const n = m.get(key) - 1;
-    if (n > 0) m.set(key, n); else m.delete(key);
-    if (!m.size) quoteHolds.delete(name);
+    const held = quoteHolds.get(name);
+    if (!held || !token || !held.delete(token)) return;
+    if (!held.size) quoteHolds.delete(name);
   }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */

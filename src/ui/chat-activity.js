@@ -280,7 +280,23 @@ export function composeActivity(name, rows, now = Date.now(), opts = {}) {
   if (s.dead || !s.steps.length) return rows;
   // M-4321: `stale` — held from an earlier showing, not yet read again: an unfinished turn in it is live only if the page
   // knows the agent is busy (else it may have ended since: a switch back drew a finished turn as working until the read).
-  return composeRows(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true }));
+  const steps = heldTurns(rows, s.steps);
+  return composeRows(rows, groupSteps(rows, steps, { now, complete: s.complete || steps !== s.steps,   /* whole turns were left out before it: the first kept turn is whole */ busy, phase: s.phase, stale: s.stale === true }));
+}
+
+/**
+ * M-4381 run 6b: the steps of turns the chat still holds — a turn whose last step came before the oldest message held is
+ * left out. A chat open for long keeps up to STEPS_MAX steps while its messages go back to what a reload holds; the turns
+ * of messages it no longer holds were drawn as blocks stacked at its top (184 against a reload's 34), and laid out on every
+ * redraw. The same step objects (sameGroup still finds them unchanged); `steps` itself when nothing is left out.
+ */
+export function heldTurns(rows, steps) {
+  const first = rows.length ? Date.parse(String(rows[0].ts || "")) : NaN;
+  if (!Number.isFinite(first) || !steps.length) return steps;
+  const last = new Map();
+  for (const x of steps) if (x.ts) last.set(x.turn, Math.max(last.get(x.turn) || 0, x.ts));
+  const kept = steps.filter((x) => !last.has(x.turn) || last.get(x.turn) >= first);
+  return kept.length === steps.length ? steps : kept;
 }
 
 /**

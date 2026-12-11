@@ -1138,10 +1138,11 @@ export function createThread(list, scroller, opts) {
   async function jumpTo(key, { onGone } = {}) {
     if (typeof key !== "string" || !key) return false;
     if (reveal(key)) return true;
-    const found = opts.findQuoted ? await opts.findQuoted(key) : false;
-    // #5135 review: the lookup holds what it read until its quote is shown or given up — said here, where that happens.
-    if (found && reveal(key)) { opts.quoteSettled?.(key, true); return true; }
-    if (found) opts.quoteSettled?.(key, false);
+    // #5135 review: this jump's own token — the lookup holds what it read until the quote is shown or given up, here.
+    const own = {};
+    const found = opts.findQuoted ? await opts.findQuoted(key, own) : false;
+    if (found && reveal(key)) { opts.quoteSettled?.(own, true); return true; }
+    if (found) opts.quoteSettled?.(own, false);
     // M-3271: a pin's jump shows the copy it kept instead of the notice (onGone).
     if (typeof onGone === "function") onGone(); else opts.notice?.(tr("chat.replyGone"));
     return false;

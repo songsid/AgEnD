@@ -177,7 +177,8 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.setCurrent("w");
     for (let id = 101; id <= 600; id++) st.ingest(msg(id));
     expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);             // at the newest end: 401–600
-    expect(await st.findQuoted("w", "bb-300")).toBe(true);             // outside the 200, inside the 500 read
+    const own = {};                                                    // the jump's token: it holds until the jump shows the quote
+    expect(await st.findQuoted("w", "bb-300", own)).toBe(true);        // outside the 200, inside the 500 read
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
     expect(reads.some((r) => r.startsWith("/ui/history/around"))).toBe(false);
     st.ingest(msg(601));                                               // a live message while the reader is up there: nothing goes
@@ -207,7 +208,8 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.subscribe((name: string, kind: string) => { if (name === "w" && kind === "msgs") th.render(st.state.msgs.w); });
     for (let id = 101; id <= 600; id++) st.ingest(msg(id));
     expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
-    const found = st.findQuoted("w", "bb-300");
+    const own = {};
+    const found = st.findQuoted("w", "bb-300", own);
     await vi.waitFor(() => expect(release).not.toBeNull());
     st.ingest(msg(601));                                               // a live message redraws the thread, still at the bottom
     st.setReadingUp("w", true); st.setReadingUp("w", false);           // the reader scrolls up and back down meanwhile
@@ -218,7 +220,15 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
     st.ingest(msg(602));                                               // and another redraw before the reveal
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
-    st.quoteSettled("w", "bb-300", true);                              // shown: the reader is up there, the scroll state holds now
+    // A preview popout's lookups meanwhile (no token: their holds end with them) — of the same quote, and a miss.
+    expect(await st.findQuoted("w", "bb-300")).toBe(true);
+    expect(await st.findQuoted("w", "bb-77777")).toBe(false);
+    st.ingest(msg(602.5));
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);  // the jump's hold is its own
+    st.quoteSettled("w", {}, false);                                   // a token that holds nothing releases nothing
+    st.ingest(msg(602.7));
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+    st.quoteSettled("w", own, true);                                   // shown: the reader is up there, the scroll state holds now
     st.ingest(msg(603));
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
     st.setReadingUp("w", false);                                       // back to the newest end: the next message trims again
@@ -226,7 +236,7 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
   });
   it("#5135 review: the thread settles a lookup's hold where it shows the quote, and gives it up when it cannot", async () => {
-    const settled: Array<[string, boolean]> = [];
+    const settled: Array<[Mod, boolean]> = [], tokens: Mod[] = [];
     let have = false;
     pg = page({ storage: { agend_tour_done: "1" } });
     const doc = pg.document as any;
@@ -237,15 +247,18 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     th = thread.createThread(list, scroller, {
       t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: () => false, onEmpty() {}, onJump() {}, notice() {},
       setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
-      findQuoted: async () => { if (have) th.render([row(1), row(2)]); return have; },
-      quoteSettled: (key: string, shown: boolean) => settled.push([key, shown]),
+      findQuoted: async (_key: string, own: Mod) => { tokens.push(own); if (have) th.render([row(1), row(2)]); return have; },
+      quoteSettled: (own: Mod, shown: boolean) => settled.push([own, shown]),
     });
     th.render([row(2)]);
     expect(await th.jumpTo("bb-1")).toBe(false);                        // not found: the store gave it up itself
     expect(settled).toEqual([]);
     have = true;
     expect(await th.jumpTo("bb-1")).toBe(true);                         // found and shown
-    expect(settled).toEqual([["bb-1", true]]);
+    expect(settled).toHaveLength(1);
+    expect(settled[0][0]).toBe(tokens[1]);                              // the token this jump gave its lookup
+    expect(settled[0][1]).toBe(true);
+    expect(tokens[0]).not.toBe(tokens[1]);                              // each jump its own
   });
   it("#5135 review: a chat holding its full 200 still announces each new reply once, and a replay of one it holds not at all", async () => {
     const store = await import("/ui/js/chat-store.js") as Mod;
@@ -261,6 +274,19 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.ingest(msg(store.LIVE_HELD + 1));                               // the same row again (a replay)
     st.ingest(msg(150));                                               // one it holds
     expect(announced.length).toBe(n + 1);
+  });
+  it("run 6b: only the turns the chat still holds are composed (a turn that ended before its oldest message is left out, whole)", () => {
+    const at = (iso: string) => Date.parse(iso);
+    const rows = [{ ts: "2026-11-11T07:00:00Z" }, { ts: "2026-11-11T08:00:00Z" }];
+    const old = [{ id: "a", turn: "t1", ts: at("2026-11-11T06:00:00Z") }, { id: "b", turn: "t1", ts: at("2026-11-11T06:30:00Z") }];
+    const across = [{ id: "c", turn: "t2", ts: at("2026-11-11T06:50:00Z") }, { id: "d", turn: "t2", ts: at("2026-11-11T07:10:00Z") }];
+    const late = [{ id: "e", turn: "t3", ts: at("2026-11-11T07:30:00Z") }];
+    const kept = act.heldTurns(rows, [...old, ...across, ...late]);
+    expect(kept.map((x: Mod) => x.id)).toEqual(["c", "d", "e"]);          // t1 ended before 07:00; t2 runs across it: whole
+    expect(kept[0]).toBe(across[0]);                                      // the same step objects
+    const none = [...across, ...late];
+    expect(act.heldTurns(rows, none)).toBe(none);                          // nothing left out: the same list
+    expect(act.heldTurns([], none)).toBe(none);
   });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };
