@@ -171,13 +171,13 @@ export class InstanceProvenance {
    */
   beforeSave(before: { instances?: Record<string, unknown> } | null | undefined, after: { instances?: Record<string, unknown> } | null | undefined): void {
     const { added, removed } = changedNames(before, after);
-    if (added.some(name => this.mayHold(name))) this.dropDurably([...added, ...removed], "the change is not saved");
+    if (added.some(name => this.mayHold(name))) this.dropDurably([...added, ...removed], "the change isn't saved");
     else this.forget(...removed);
   }
 
   /** `replace_instance`, before its save: the replacement is a new agent. Throws when that can't be made durable. */
   drop(name: string): void {
-    if (this.mayHold(name)) this.dropDurably([name], "the agent is not replaced");
+    if (this.mayHold(name)) this.dropDurably([name], "the agent isn't replaced");
   }
 
   /** Drops `names` and writes the file, or throws with memory as it was (the step it refuses changes nothing). */
@@ -189,7 +189,7 @@ export class InstanceProvenance {
     if (this.save()) return;
     for (const [name, record] of kept) records.set(name, record);
     for (const name of names) if (!wasUndurable.has(name)) this.undurable.delete(name);
-    throw new Error(`instance provenance could not be updated durably; ${refusal}`);
+    throw new Error(`AgEnD couldn't write which agent created which, so ${refusal}`);
   }
 
   /** Best effort: drops `names`' records (memory first; a failed write is retried at the next write). */

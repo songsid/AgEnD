@@ -166,7 +166,7 @@ describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", 
     expect((await f.call("delete_instance", { name: "lead" }, "admin")).error).toBeUndefined();
     expect(Object.keys(f.ledgerFile())).toContain("lead");                    // the removal wasn't written
     f.fm.fleetConfig!.instances.lead = lead as never;
-    expect(() => f.fm.saveFleetConfig()).toThrow(/instance provenance could not be updated durably; the change is not saved/);
+    expect(() => f.fm.saveFleetConfig()).toThrow(/AgEnD couldn't write which agent created which, so the change isn't saved/);
     expect(f.saved().lead).toBeUndefined();
     // A restart, the writes still failing from the start: lead isn't in fleet.yaml, so the reconcile drops it from
     // memory, but the file keeps it, and a re-add is refused again.
@@ -175,7 +175,7 @@ describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", 
     expect(again.fm.instanceProvenance.get("lead")).toBeUndefined();
     expect(Object.keys(again.ledgerFile())).toContain("lead");
     again.fm.fleetConfig!.instances.lead = lead as never;
-    expect(() => again.fm.saveFleetConfig()).toThrow(/the change is not saved/);
+    expect(() => again.fm.saveFleetConfig()).toThrow(/the change isn't saved/);
     expect(again.saved().lead).toBeUndefined();
     saving.mockRestore();
     again.fm.saveFleetConfig();
@@ -191,7 +191,7 @@ describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", 
     p.beforeSave({ instances: { lead: {}, kid: {} } }, { instances: { kid: {} } });      // removal: best effort
     expect(p.get("lead")).toBeUndefined();
     expect(Object.keys(onDisk())).toContain("lead");
-    expect(() => p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } })).toThrow(/not saved/);
+    expect(() => p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } })).toThrow(/isn't saved/);
     failing.on = false;
     p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } });
     expect(Object.keys(onDisk())).not.toContain("lead");
@@ -201,7 +201,7 @@ describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", 
     const { p, failing, path } = ledger();
     writeFileSync(path, "{ not json");
     failing.on = true;
-    expect(() => p.beforeSave({ instances: {} }, { instances: { lead: {} } })).toThrow(/not saved/);
+    expect(() => p.beforeSave({ instances: {} }, { instances: { lead: {} } })).toThrow(/isn't saved/);
     failing.on = false;
     p.beforeSave({ instances: {} }, { instances: { lead: {} } });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({});
@@ -330,7 +330,7 @@ describe("replace_instance (Fable's condition 3)", () => {
     const f = fleet();
     const kid = await f.create("lead");
     failLedgerWrites(f.fm, true);
-    expect((await replace(f, "lead")).error).toMatch(/instance provenance could not be updated durably; the agent is not replaced/);
+    expect((await replace(f, "lead")).error).toMatch(/AgEnD couldn't write which agent created which, so the agent isn't replaced/);
     failLedgerWrites(f.fm, false);
     expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
   });
