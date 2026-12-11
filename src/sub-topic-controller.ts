@@ -68,6 +68,8 @@ export interface SubTopicHost {
   git(cwd: string, args: string[]): Promise<string>;
   event(instance: string, kind: "sub_topic_started" | "sub_topic_closed" | "sub_topic_archived" | "sub_topic_reopened" | "sub_topic_deleted", data: Record<string, unknown>): void;
   needsYouChanged(): void;
+  /** Tests: the conclusion turn's poll interval without real time. */
+  sleep?(ms: number): Promise<void>;
   logger: { info(o: unknown, m: string): void; warn(o: unknown, m: string): void };
 }
 
@@ -287,7 +289,7 @@ export class SubTopicController {
           while (this.host.now() < deadline) {
             conclusion = this.host.replyAfter(child, since);
             if (conclusion !== null || this.record(child)?.state !== "closing") break;
-            await new Promise(res => setTimeout(res, 2000));
+            await (this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms))))(2000);
           }
         }
       } catch (err) { this.host.logger.warn({ err, child }, "The sub-topic's conclusion turn failed"); }

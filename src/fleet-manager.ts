@@ -326,6 +326,7 @@ import {
   checkBinaryInstalled,
   checkBinaryInstalledAsync,
   type LifecycleContext,
+  EXACT_NAME_TAKEN,
 } from "./instance-lifecycle.js";
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
@@ -19157,7 +19158,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         lifecycle.handleCreate(args, (result, error) => {
           if (error) { resolve({ error: error.replace(/^Failed to create instance: /, "") }); return; }
           this.markStatusDirty();
-          resolve({ name: String((result as { name?: unknown } | null)?.name ?? sub.name) });
+          // Exactly the asked name, or nothing: a handoff must never reach another agent.
+          const made = (result as { name?: unknown; status?: unknown } | null);
+          resolve(made?.name === sub.name && made.status !== "already_exists" ? { name: sub.name } : { error: EXACT_NAME_TAKEN });
         }, undefined, undefined, sub.parent, sub.parent, undefined, undefined, undefined, sub)
           .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
       }),

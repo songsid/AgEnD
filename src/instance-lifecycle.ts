@@ -3199,6 +3199,8 @@ export class InstanceLifecycle {
       if (existingInstance) {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
+        // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3311,6 +3313,8 @@ export class InstanceLifecycle {
       if (existingInstance) {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
+        // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",

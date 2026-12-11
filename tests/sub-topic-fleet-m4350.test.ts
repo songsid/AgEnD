@@ -1,0 +1,113 @@
+/**
+ * M-4350 PR 2: sub-topics inside FleetManager — the create path (no topic on any fleet, the parent's settings, the
+ * record), what a child is refused, where its reply goes, the notes riding a person's message, the chat row's card,
+ * and the status row.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FleetManager } from "../src/fleet-manager.js";
+import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
+
+const dirs: string[] = [];
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+const CHANNEL = "channel:\n  type: telegram\n  mode: topic\n  bot_token_env: T\n  group_id: -100\n  access: { mode: locked, allowed_users: [1] }\n";
+const record: SubTopicRecord = { title: "Fix", started_by: "Ann", started_at: "2026-12-11T00:00:00.000Z", state: "open", folder: "folder" };
+
+function fleet(extra = CHANNEL) {
+  const dataDir = mkdtempSync(join(tmpdir(), "agend-m4350-")); dirs.push(dataDir);
+  vi.stubEnv("AGEND_HOME", dataDir);
+  const configPath = join(dataDir, "fleet.yaml");
+  const parentDir = join(dataDir, "parent"); mkdirSync(parentDir);
+  writeFileSync(configPath, `instances:\n  dev:\n    working_directory: ${parentDir}\n    topic_id: 5\n    model: opus\n    tool_set: worker\n${extra}`);
+  const fm = new FleetManager(dataDir) as any;
+  fm.loadConfig(configPath);
+  const topic = vi.spyOn(fm, "createForumTopic").mockResolvedValue("901");
+  vi.spyOn(fm.lifecycle, "start").mockResolvedValue(undefined);
+  vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
+  vi.spyOn(fm, "saveFleetConfig").mockImplementation(() => {});
+  return { fm, dataDir, topic, parentDir };
+}
+
+describe("M-4350 PR 2: sub-topics in the Fleet", () => {
+  it("handleCreate makes the child as asked: exact name, no topic on a channel fleet, the parent's settings, the record, its creator", async () => {
+    const h = fleet();
+    const folder = join(h.dataDir, "sub-topics", "dev-sub1"); mkdirSync(folder, { recursive: true });
+    let result: any, error: string | undefined, startedIn: string | undefined;
+    await h.fm.lifecycle.handleCreate({ topic_name: "dev-sub1", description: "Fix", directory: folder }, (r: unknown, e?: string) => { result = r; error = e; },
+      undefined, undefined, "dev", "dev", undefined, undefined, undefined,
+      { parent: "dev", name: "dev-sub1", record, inherited: { model: "opus", tool_set: "worker" }, beforeStart: (dir: string) => { startedIn = dir; } });
+    expect(error).toBeUndefined();
+    expect(result).toMatchObject({ success: true, name: "dev-sub1" });
+    expect(h.topic).not.toHaveBeenCalled();
+    const c = h.fm.fleetConfig.instances["dev-sub1"];
+    expect(c).toMatchObject({ parent: "dev", sub_topic: record, model: "opus", tool_set: "worker", created_by: "dev" });
+    expect(c.topic_id).toBeUndefined();
+    expect(startedIn).toBe(folder);
+    // A taken name is refused, never renamed.
+    let again: string | undefined;
+    await h.fm.lifecycle.handleCreate({ topic_name: "dev-sub1", directory: folder }, (_r: unknown, e?: string) => { again = e; },
+      undefined, undefined, "dev", "dev", undefined, undefined, undefined, { parent: "dev", name: "dev-sub1", record, inherited: {} });
+    expect(again).toBeTruthy();
+  });
+
+  it("a child may not create agents or start sub-topics, whatever its tool set; its parent may propose", () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record, tool_set: "full" };
+    for (const tool of ["create_instance", "deploy_template", "replace_instance"]) {
+      expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", tool), tool).toEqual({ allowed: false, message: SUB_TOPIC_CREATE_REFUSAL });
+    }
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "propose_sub_topic")).toEqual({ allowed: false, message: SUB_TOPIC_DEPTH_REFUSAL });
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "reply").allowed).toBe(true);
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev", "propose_sub_topic").allowed).toBe(true);
+  });
+
+  it("a child's reply goes to its web chat on a channel fleet, never to the group (and not 'retry shortly')", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record };
+    const sent: Array<{ error?: string; result?: unknown }> = [];
+    h.fm.instanceIpcClients.set("dev-sub1", { send: (m: { error?: string }) => { sent.push(m); return true; } });
+    await h.fm.handleOutboundFromInstance("dev-sub1", { type: "fleet_outbound", tool: "reply", args: { text: "conclusion" }, requestId: 1 });
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    expect(sent.at(-1)?.error).toBeUndefined();
+    expect(h.fm.webChatHistory.list("dev-sub1").map((m: { role: string; text: string }) => [m.role, m.text])).toEqual([["agent", "conclusion"]]);
+    // The parent's own reply on the same fleet still waits for its adapter.
+    h.fm.instanceIpcClients.set("dev", { send: (m: { error?: string }) => { sent.push(m); return true; } });
+    await h.fm.handleOutboundFromInstance("dev", { type: "fleet_outbound", tool: "reply", args: { text: "x" }, requestId: 2 });
+    expect(sent.at(-1)?.error).toBe("Channel adapters are not ready — retry shortly");
+  });
+
+  it("held notes ride a person's eligible message (with the reactions), never exact-byte input; consumed only when told", async () => {
+    const h = fleet();
+    const notes = h.fm.subTopics();
+    // A note, held as the controller does on a start.
+    (notes as any).hold("dev", { kind: "started", title: "Fix", child: "dev-sub1" });
+    expect(h.fm.pendingReactionsMeta("dev").meta).toEqual({});                    // no content: no notes
+    expect(h.fm.pendingReactionsMeta("dev", "/raw y").meta).toEqual({});           // exact bytes: they wait
+    const carried = h.fm.pendingReactionsMeta("dev", "hello");
+    expect(carried.meta.sub_topic_notes).toContain("- Started: Fix (dev-sub1)");
+    expect(h.fm.pendingReactionsMeta("dev", "again").meta.sub_topic_notes).toBeDefined();   // not consumed by a read
+    carried.consume();
+    expect(h.fm.pendingReactionsMeta("dev", "hello").meta).toEqual({});
+  });
+
+  it("a status row keeps its sub-topic card; an agent's or a person's row never has one", () => {
+    const h = fleet();
+    h.fm.emitSseEvent("message", { instance: "dev", role: "status", sender: "AgEnD", text: "Sub-topic started: Fix", ts: new Date().toISOString(),
+      links: [{ offset: 19, length: 3, url: "/ui/chat/dev-sub1" }], subTopic: { kind: "started", title: "Fix", child: "dev-sub1" } });
+    h.fm.emitSseEvent("message", { instance: "dev", role: "agent", sender: "dev", text: "x", ts: new Date().toISOString(), subTopic: { kind: "started", title: "Fix" } });
+    const rows = h.fm.webChatHistory.list("dev");
+    expect(rows[0]).toMatchObject({ role: "status", subTopic: { kind: "started", title: "Fix", child: "dev-sub1" }, links: [{ offset: 19, length: 3, url: "/ui/chat/dev-sub1" }] });
+    expect(rows[1].subTopic).toBeUndefined();
+  });
+
+  it("the status names a child's parent and state (the sidebar nests it)", () => {
+    const h = fleet("");
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, folder: "worktree", branch: "sub/dev/fix" } };
+    const row = h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev-sub1");
+    expect(row).toMatchObject({ parent: "dev", sub_topic: { title: "Fix", state: "open", folder: "worktree", branch: "sub/dev/fix", started_by: "Ann" } });
+    expect(h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev").sub_topic).toBeUndefined();
+  });
+});
