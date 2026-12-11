@@ -684,12 +684,15 @@ export function createChatStore(deps) {
    * M-4381 PR2: the text a reload kept, back in its chats. Never over something typed since: a chat that already holds
    * text keeps it, and the kept text goes below it (#5163 review: both survive the next reload), unless it is in it.
    */
+  const restoredChat = new Set();   // `<chat>\0<text>` put back by a reload already (never twice)
   function restoreDrafts(kept) {
     if (!kept || typeof kept !== "object") return;
     for (const [name, text] of Object.entries(kept)) {
       if (typeof text !== "string" || !text.trim()) continue;
-      const have = s.drafts[name] || "";
-      if (have.includes(text)) continue;
+      // Not that very text again, nor text put back here already (#5163 review: identity, not a substring).
+      const have = s.drafts[name] || "", mark = `${name}\u0000${text}`;
+      if (have === text || restoredChat.has(mark)) continue;
+      restoredChat.add(mark);
       s.drafts[name] = have.trim() ? `${have}\n\n${text}` : text; changed(name);
     }
   }

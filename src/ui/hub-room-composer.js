@@ -247,6 +247,7 @@ hubSessionKnown = new Promise((r) => { knownNow = r; });
  * CSRF — and come back under the new key when that same login is signed in next; another login, never.
  */
 let parked = null;   // { login, drafts: [[kind, id, draft]] }
+const restoredHub = new Set();   // `<key>\0<text>` put back by a reload already (never twice)
 export function hubDraftsSessionChanged(was, next) {
   if (was) {
     const login = was.split("\n")[0], drafts = [];
@@ -284,13 +285,18 @@ registerDraftSource({
     for (const [k, d] of Object.entries(kept)) {
       const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
       const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
-      // #5163 review: never over something typed since — the kept text goes below it, unless it is already in it.
-      const have = hubDraft(key);
-      if (!have || !(have.text || "").trim()) keepHubDraft(key, d);
-      else if (!have.text.includes(d.text)) keepHubDraft(key, { ...have, text: `${have.text}\n\n${d.text}` });
+      // #5163 review: never over something typed since — the kept text goes below it (unless it is that very text, or
+      // was put back here already), and a box already on screen gets it through its watcher, as a refused send does.
+      const have = hubDraft(key), mark = `${key}\u0000${d.text}`;
+      if (restoredHub.has(mark) || (have && have.text === d.text)) continue;
+      restoredHub.add(mark);
+      const next = !have || !(have.text || "").trim() ? d : { ...have, text: `${have.text}\n\n${d.text}` };
+      keepHubDraft(key, next);
+      for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(next); } catch { /* one box's failure stops no other */ } }
     }
   },
-  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || !!parked?.drafts.length, files: false }),
+  // Parked drafts count only while signed out — what `save` keeps then (signed in, they're back in hubDrafts or dropped).
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || (!hubSession && !!parked?.drafts.length), files: false }),
 });
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended

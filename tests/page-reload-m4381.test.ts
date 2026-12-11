@@ -5,7 +5,8 @@
  * draft can come back). With files attached, a reload the person asks for asks first, and a quiet one never happens.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, type AppPage } from "./helpers/app-harness.js";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
 
 let p: AppPage, R: any, i18n: any;
 beforeAll(async () => {
@@ -25,8 +26,12 @@ function composer(id: string, held: { text?: string; files?: boolean; saved?: un
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 let offs: Array<() => void> = [];
-beforeEach(() => {
+beforeEach(async () => {
   for (const o of offs) o(); offs = [];
+  // The Hub's drafts and session are module state: each test starts with none (a Back test's snapshot would otherwise be
+  // restored into a later test's session).
+  const hub = await import("/ui/js/hub-room-composer.js") as any;
+  hub.forgetHubDrafts(); hub.setHubDraftSession?.(null);
   sessionStorage.removeItem(KEY); R.takeCarried();                   // a clean page each time
   document.querySelectorAll("dialog[open]").forEach((d: any) => d.remove());
   (document.activeElement as any)?.blur?.();
@@ -418,6 +423,38 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     expect(R.keepForNextPage()).toBe(true);                            // A's next reload keeps both
     expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts.chat.v).toEqual({ x: "draft A\n\ndraft B" });
     sessionStorage.removeItem(KEY);
+  });
+  it("#5163 review 4: a distinct draft that is part of the other (\"plan\" and \"planning\") is kept, not taken for it", async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
+    st.setDraft("x", "planning");
+    st.restoreDrafts({ x: "plan" });
+    expect(st.state.drafts.x).toBe("planning\n\nplan");
+    st.restoreDrafts({ x: "plan" });                                   // the same restored entry again: not twice
+    expect(st.state.drafts.x).toBe("planning\n\nplan");
+  });
+  it("#5163 review 4: a Hub room's box already on screen shows the merged text after Back, and keeps it through an edit and a save", async () => {
+    const C = await import("/ui/js/hub-room-composer.js") as any;
+    const fx = createHubRoomsFixture(), detail = { ok: true, ...(await (await fx.fetch("/hub/v1/rooms/room-weekly")).json()) };
+    C.forgetHubDrafts();
+    C.setHubDraftSession("ann\ncsrf-m4");
+    const key = "room\nann\ncsrf-m4\nroom-weekly";
+    await p.mount(h(C.RoomComposer, { draftKey: key, store: { send: async () => ({ ok: true }) }, detail })); await settle(5);
+    const box = p.root.querySelector("#msgIn") as any;
+    const input = (v: string) => { box.value = v; box.dispatchEvent(new Event("input", { bubbles: true })); };
+    input("draft A"); await settle(5);
+    expect(C.hubDraft(key)?.text).toBe("draft A");
+    fire("pagehide", { persisted: true });
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nroom-weekly": { text: "draft B" } } } }, w: "b-write" }));
+    fire("pageshow", { persisted: true });                             // Back: the same mounted page
+    await tick(); await settle(5);
+    expect(box.value).toBe("draft A\n\ndraft B");                    // the box on screen, not only the map
+    input("draft A\n\ndraft B!"); await settle(5);                   // the next edit keeps both
+    expect(R.keepForNextPage()).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts.hub.v["room\nroom-weekly"].text).toBe("draft A\n\ndraft B!");
+    sessionStorage.removeItem(KEY);
+    await p.unmount(); await settle(5);
+    C.forgetHubDrafts(); sessionStorage.removeItem(KEY);
   });
   it("#5163 review 3: an older page's snapshot (#5160's format, no write id) is taken in on Back, not thrown away", async () => {
     const a = composer("chat"); offs.push(a.off);
