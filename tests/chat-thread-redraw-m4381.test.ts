@@ -1,0 +1,111 @@
+/**
+ * M-4381 (the user, 12-11): back from lunch, typing in the local dashboard's chat lagged; F5 cured it. A chat left open
+ * holds up to 500 messages (F5 starts from 200), each reply with its turn's activity block ("Tool history · used N tools"),
+ * and every redraw of the thread — each message, delivery tick or steps read while an agent works — drew every block
+ * again, the shut ones' rows included. Now:
+ *  - a block is drawn again only when its group or its drawing context changed (sameGroup: the feed's step objects);
+ *  - a shut block holds its one-line summary only; its rows are drawn when it is opened.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { page, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire, installDom } from "./helpers/mini-dom.js";
+import { ClaudeStepParser, type LogStep } from "../src/log-steps.js";
+
+type Mod = any;
+let thread: Mod, act: Mod, groups: Mod, i18n: Mod;
+beforeAll(async () => {
+  // @ts-expect-error — a JS module of the app, with no types
+  await import("../src/ui/chat-render.js");
+  const base = installDom({ storage: { agend_tour_done: "1" } });
+  thread = await import("/ui/js/chat-thread.js");
+  act = await import("/ui/js/chat-activity.js");
+  groups = await import("/ui/js/chat-activity-groups.js");
+  await import("/ui/js/chat-strings.js");
+  i18n = await import("/assets/app-i18n.js");
+  base.restore();
+});
+let pg: AppPage | null = null;
+afterEach(async () => { await pg?.unmount(); pg?.restore(); pg = null; act.forgetActivity(); });
+
+const FIX = join(import.meta.dirname, "fixtures", "chat-activity-3648");
+const ledger = JSON.parse(readFileSync(join(FIX, "claude-web-chat.ledger.json"), "utf8")) as Array<Record<string, any>>;
+const records = readFileSync(join(FIX, "claude-web-chat.jsonl"), "utf8").split("\n").filter(Boolean);
+const steps = (): LogStep[] => { const p = new ClaudeStepParser({ thinking: true }); records.forEach((r, i) => p.push(r, i * 1000)); return p.steps; };
+const NOW = Date.parse("2026-11-11T07:00:00Z");
+
+function mount(ctx: () => Mod = () => ({ paths: { cwd: "/srv/w", home: "/home/me" }, thinking: true })) {
+  pg = page({ storage: { agend_tour_done: "1" } });
+  const doc = pg.document as any;
+  const scroller = doc.createElement("div"), list = doc.createElement("div");
+  scroller.append(list); doc.body.append(scroller);
+  const th = thread.createThread(list, scroller, {
+    t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: (x: any) => x.role === "user", onJump() {}, onEmpty() {},
+    setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+    activity: { mount: (node: unknown, g: unknown) => act.mountActivity(node, g, ctx) },
+  });
+  return { list, th };
+}
+/** As the chat composes its thread on every redraw: new row and group objects each time, the feed's own steps inside. */
+const draw = (th: Mod, rows: Mod[], s: LogStep[]) => th.render(groups.composeRows(rows.map((r) => ({ ...r })), groups.groupSteps(rows, s, { now: NOW, complete: true })));
+const blocks = (list: Mod) => [...list.querySelectorAll(".activity-row")] as Mod[];
+
+describe("M-4381 the chat's activity blocks after a long stay", () => {
+  it("a redraw whose steps did not change draws no block again; a step that changed draws its block only", async () => {
+    const { list, th } = mount();
+    const held = steps();
+    draw(th, ledger, held);
+    await settle();
+    expect(blocks(list)).toHaveLength(2);
+    const before = act.activityDraws.n;
+    for (let i = 0; i < 5; i++) draw(th, ledger, held);                // five redraws: a message, ticks, a steps read…
+    await settle();
+    expect(act.activityDraws.n).toBe(before);
+    // One step of the second turn changed (a read brought its outcome): a new object for it, the rest the same objects.
+    const last = held.map((s) => s.kind === "tool").lastIndexOf(true);
+    const changed = held.map((s, i) => (i === last ? { ...s, status: "failed" as const } : s));
+    draw(th, ledger, changed);
+    await settle();
+    expect(act.activityDraws.n).toBe(before + 1);
+  });
+  it("the drawing context changing (Show thinking) draws the blocks again", async () => {
+    let thinking = true;
+    const { list, th } = mount(() => ({ paths: null, thinking }));
+    const held = steps();
+    draw(th, ledger, held);
+    await settle();
+    const before = act.activityDraws.n;
+    thinking = false;
+    draw(th, ledger, held);
+    await settle();
+    expect(act.activityDraws.n).toBe(before + blocks(list).length);
+  });
+  it("a shut block holds only its summary; opened, its rows; shut again, the summary only", async () => {
+    const { list, th } = mount();
+    draw(th, ledger, steps());
+    await settle();
+    const b = blocks(list)[1];
+    expect(b.querySelector(".act-title").textContent).toBe(`${i18n.t("act.history")} · ${i18n.t("act.usedTools", 3)}`);
+    expect([b.querySelector(".act-body"), b.querySelectorAll(".log-item").length]).toEqual([null, 0]);
+    fire(b.querySelector("summary"), "click");
+    await settle();
+    expect(b.querySelectorAll(".log-item").length).toBeGreaterThan(0);
+    draw(th, ledger, steps());                                           // a redraw keeps the reader's choice
+    await settle();
+    expect(blocks(list)[1].querySelectorAll(".log-item").length).toBeGreaterThan(0);
+    fire(blocks(list)[1].querySelector("summary"), "click");
+    await settle();
+    expect(blocks(list)[1].querySelector(".act-body")).toBeNull();
+  });
+  it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
+    const s1 = { id: "a" }, s2 = { id: "b" };
+    const g = { key: "act:t:0", ended: true, items: [s1, s2], trailing: [], from: 1, to: 2 };
+    expect(act.sameGroup(g, { ...g, items: [s1, s2], trailing: [] })).toBe(true);
+    expect(act.sameGroup(g, { ...g, items: [s1, { id: "b" }] })).toBe(false);
+    expect(act.sameGroup(g, { ...g, items: [s1] })).toBe(false);
+    expect(act.sameGroup(g, { ...g, ended: false })).toBe(false);
+    expect(act.sameGroup(g, { ...g, partial: true })).toBe(false);
+    expect(act.sameGroup(g, null)).toBe(false);
+  });
+});

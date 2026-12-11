@@ -184,12 +184,12 @@ export function ActivityBlock({ group, ctx, now: clock }) {
       ${live && icon ? html`<span class="act-ic" aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>` : null}
       <span class=${`act-title${live ? " act-now" : ""}`}>${summary.title}</span>
       ${summary.meta ? html`<span class="act-meta">${summary.meta}</span>` : null}</summary>
-    <div class="act-body">
+    ${open ? html`<div class="act-body">
       ${group.partial ? html`<p class="note act-partial">${ta("partial")}</p>` : null}
       ${inferred ? html`<p class="note act-lvl">${ta("noteInferred", inferred)}</p>` : null}
       ${skipped ? html`<button type="button" class="btn btn-sm act-earlier" onClick=${() => setMore(more + EARLIER_STEP)}>${ta("earlier", Math.min(skipped, EARLIER_STEP))}</button>` : null}
       ${shown.length ? list(shown) : live ? html`<p class="note act-waiting">${ta(group.statusOnly ? "statusOnly" : "waiting")}</p>` : null}
-    </div></details>`;
+    </div>` : null}</details>`;
 }
 
 /** Nothing worth a block: no row of the kinds shown once thinking is hidden (a turn with no step shows no block). */
@@ -199,16 +199,41 @@ export function isEmptyGroup(group, ctx) {
   return !group.items.some(shown) && !group.trailing.some(shown);
 }
 
-/** Put a group into `node` (a node of the chat's thread) as a Preact island; update it in place. */
+/**
+ * M-4381: the same group and drawing context as the block already shows. The thread composes new group objects on every
+ * redraw (a message, a delivery tick, a steps read), so every block of the chat was drawn again each time: hundreds after
+ * a long stay (a live chat holds up to 500 messages; F5 starts from 200), and typing waited behind them. A group holds
+ * the feed's own step objects (mergeSteps keeps those that did not change): the same steps are the same objects.
+ */
+const sameSteps = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
+export function sameGroup(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => (k === "items" || k === "trailing" ? sameSteps(a[k], b[k]) : Object.is(a[k], b[k])));
+}
+const sameCtx = (a, b) => !!a && !!b && a.thinking === b.thinking && (a.paths === b.paths || (!!a.paths && !!b.paths && a.paths.cwd === b.paths.cwd && a.paths.home === b.paths.home));
+
+/** Tests only: how many times a block was drawn. */
+export const activityDraws = { n: 0 };
+/** Put a group into `node` (a node of the chat's thread) as a Preact island; update it in place — only when it changed. */
 export function mountActivity(node, group, ctx) {
-  let cur = group;
+  let cur = group, drawn = null;
   const draw = () => {
     const c = ctx();
+    drawn = c; activityDraws.n++;
     node.hidden = isEmptyGroup(cur, c);
     render(html`<${ActivityBlock} group=${cur} ctx=${c} />`, node);
   };
   draw();
-  return { update(g) { cur = g; draw(); }, unmount() { render(null, node); } };
+  return {
+    update(g) {
+      if (sameGroup(cur, g) && sameCtx(drawn, ctx())) { cur = g; return; }
+      cur = g; draw();
+    },
+    unmount() { render(null, node); },
+  };
 }
 
 // ── the feed: the steps of one instance, read as the Log reads them ─────────────────────────────────────────────

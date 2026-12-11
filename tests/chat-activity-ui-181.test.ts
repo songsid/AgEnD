@@ -170,6 +170,9 @@ describe("what a block shows", () => {
     // replies that name no id (R4: one that names an id never falls back to its words): the text match is the one shown
     draw(th, noAnchor, steps().map((s) => (s.anchor?.messageId && s.kind === "tool" ? { ...s, anchor: { replyText: s.anchor.replyText } } : s)));
     await settle();
+    // M-4381: a shut block holds only its summary — opened, what it says
+    for (const b of blocks(list)) fire(b.querySelector("summary"), "click");
+    await settle();
     expect(blocks(list)[0].querySelector(".act-lvl").textContent).toBe(i18n.t("act.noteInferred", tr("act.lvl_text")));
     draw(th, ledger, steps());
     await settle();
