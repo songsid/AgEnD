@@ -15557,7 +15557,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
     let result: CarryResult;
     try {
-      result = await carryClaudeConversation({ sessionId, workingDirectory: sw.workingDirectory ?? "", fromConfigDir: dir(sw.from), toConfigDir: dir(sw.to) });
+      const workingDirectory = sw.workingDirectory ?? "";
+      const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
+      const request = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
+        ? await this.cacheServiceFor().withClaudeProfileSwitch({
+          name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
+          claudeConfigDir: fromConfigDir, profile: sw.from ?? "default",
+        }, sessionId, onTranscriptPlaced => carryClaudeConversation({ ...request, onTranscriptPlaced }))
+        : await carryClaudeConversation(request);
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
     }
@@ -25086,7 +25094,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const now = Date.now();
     this.ensureDeliveryOutbox?.();
     // Every hour of the kept history: the report places each on a local date and keeps the range's own.
-    const messages = this.deliveryOutbox?.deliveredMessageHours(now - 401 * 86_400_000, now + 3_600_000) ?? [];
+    const messages = params.range.kind === "hours" ? [] : this.deliveryOutbox?.deliveredMessageHours(now - 401 * 86_400_000, now + 3_600_000) ?? [];
     const keep = (name: string) => params.only === undefined || name === params.only;
     return buildUsageReport({
       now, zone: this.usageZone(), range: params.range, group: params.group, scanning: data.scanning,

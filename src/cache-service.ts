@@ -16,7 +16,7 @@
  * Kiro (#2122 §10): its stores hold no token counts, so its turns are estimated (kiro-usage.ts) by a scan on a worker
  * thread (kiro-usage-run.ts) — for the usage report only; the cache analysis leaves Kiro out.
  */
-import { mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { scanJsonl } from "./cache-scan.js";
@@ -353,6 +353,68 @@ export class CacheService {
     return run;
   }
 
+  /**
+   * Finish one bounded read of the old profile's project while the old process is stopped. The active
+   * conversation is first. A carried file is an exact copy up to its placed size, so the new profile's
+   * cursor starts there even if the old directory had more pending bytes than this read could cover.
+   */
+  withClaudeProfileSwitch<T>(inst: CacheInstance, sessionId: string | null,
+    carry: (placed: (copy: { path: string; ino: number; size: number }) => void) => Promise<T>): Promise<T> {
+    const run = this.passing.then(async () => {
+      const at = this.now(), cutoff = at - KEEP_DAYS * DAY;
+      const ledger = await this.ledgerFor(inst);
+      try { await this.readOldClaudeProfile(inst, sessionId, ledger, at, cutoff); }
+      catch { this.o.log?.("warn", "usage: old Claude profile catch-up unavailable", { instance: inst.name }); }
+      try {
+        return await carry(({ path, ino, size }) => { ledger.files[path] = { kind: "claude", ino, offset: size, profileSwitchAt: at }; });
+      } finally {
+        this.changes++;
+        try {
+          if (await writeAtomic(inst.ledgerPath, JSON.stringify(ledger))) this.dirty.delete(inst.name);
+          else this.dirty.add(inst.name);
+        } catch { this.dirty.add(inst.name); }
+      }
+    });
+    this.passing = run.catch(() => {});
+    return run;
+  }
+
+  private async readOldClaudeProfile(inst: CacheInstance, sessionId: string | null, ledger: Ledger, at: number, cutoff: number): Promise<void> {
+    if (!inst.claudeConfigDir || !inst.workingDirectory || !inst.profile || inst.backend !== "claude-code") return;
+    const key = this.o.claudeKey(inst.workingDirectory);
+    if (this.o.instances().some(i => i.name !== inst.name && i.backend === "claude-code" && this.o.claudeKey(i.workingDirectory) === key)) return;
+    const canonical = join(await realpath(inst.claudeConfigDir), "projects", key);
+    if (canonical !== await realpath(canonical)) return;
+    // Match the paths the normal scanner already has in the ledger, including a symlink alias of the config root.
+    const dir = join(inst.claudeConfigDir, "projects", key);
+    const eligible = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$/i;
+    const active = sessionId ? `${sessionId.trim()}.jsonl` : "";
+    const files = new Set<string>();
+    if (eligible.test(active)) files.add(active);
+    const entries = await opendir(dir);
+    try {
+      for (let n = 0; n < 128; n++) {
+        const entry = await entries.read();
+        if (!entry) break;
+        if (entry.isFile() && eligible.test(entry.name)) files.add(entry.name);
+      }
+    } finally { await entries.close(); }
+    let budget = Math.min(this.o.passBytes ?? Infinity, 2 * 1024 * 1024);
+    for (const name of files) {
+      if (budget <= 0) break;
+      const path = join(dir, name), f = await lstat(path).catch(() => null);
+      if (!f?.isFile() || f.mtimeMs < cutoff) continue;
+      let cursor = ledger.files[path];
+      if (!cursor) cursor = ledger.files[path] = { kind: "claude", ino: f.ino, offset: 0 };
+      else if (cursor.ino !== f.ino || cursor.offset > f.size) cursor = this.followFromEnd(ledger, path, cursor, f.ino, f.size);
+      cursor.profileSwitchAt = at;
+      if (cursor.offset < f.size && cursor.stalled !== f.size) {
+        const read = await this.read(ledger, cursor, path, budget, cutoff, inst.profile);
+        budget -= read.read;
+      }
+    }
+  }
+
   private async passOnce(): Promise<number> {
     const cutoff = this.now() - KEEP_DAYS * DAY;
     let budget = this.o.passBytes ?? 16 * 1024 * 1024;
@@ -408,7 +470,11 @@ export class CacheService {
       // #3066 §1d: a Codex turn's profile is the one its run was launched under (read once a pass, off the thread).
       const spans = kind === "codex" && inst.profileTimelinePath ? await readProfileTimeline(inst.profileTimelinePath) : null;
       const profileOf = spans && spans.length ? (t: number) => profileAt(spans, t) : inst.profile;
-      if (!this.unread.has(inst.name)) for (const path of Object.keys(ledger.files)) if (!listed.has(path)) { delete ledger.files[path]; this.dirty.add(inst.name); }
+      if (!this.unread.has(inst.name)) for (const [path, cursor] of Object.entries(ledger.files)) {
+        if (!listed.has(path) && !(cursor.kind === "claude" && (cursor.profileSwitchAt ?? 0) >= cutoff)) {
+          delete ledger.files[path]; this.dirty.add(inst.name);
+        }
+      }
       let instanceBehind = false;
       for (const f of files) {
         let cur = ledger.files[f.path];

@@ -18,7 +18,30 @@ import { hourSources, localDate, type UsageDays } from "./usage-rollup.js";
 export const USAGE_GROUPS = ["instance", "backend", "model", "profile", "team"] as const;
 export type UsageGroup = typeof USAGE_GROUPS[number];
 export const USAGE_RANGES = ["today", "7d", "month", "all"] as const;
-export type UsageRange = { kind: typeof USAGE_RANGES[number] } | { kind: "custom"; from: string; to: string };
+export interface UsageHourRange {
+  kind: "hours";
+  fromMs: number;
+  toMs: number;
+  backend: string;
+  profile: string;
+}
+export type UsageRange = { kind: typeof USAGE_RANGES[number] } | { kind: "custom"; from: string; to: string } | UsageHourRange;
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 168 * HOUR_MS;
+
+export function usageHourRange(query: URLSearchParams, now = Date.now()): UsageHourRange | null {
+  const number = (key: string) => {
+    const raw = query.get(key);
+    return raw && /^\d{13}$/.test(raw) ? Number(raw) : NaN;
+  };
+  const fromMs = number("fromMs"), toMs = number("toMs");
+  const backend = query.get("backend"), profile = query.get("profile");
+  if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs >= toMs ||
+      toMs > now + HOUR_MS || toMs - fromMs > WEEK_MS || fromMs < now - 30 * 24 * HOUR_MS ||
+      !backend || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(backend) ||
+      !profile || profile.length > 128 || /[\u0000-\u001f\u007f]/.test(profile) || profile === "unknown" || profile === "unrecorded") return null;
+  return { kind: "hours", fromMs, toMs, backend, profile };
+}
 /** What every amount is, in words — the page, the CSV and the agent tool all carry it. */
 export const usageBasis = (checked = PRICES_CHECKED): string => `API-equivalent at list price (checked ${checked}) — not money spent`;
 /**
@@ -137,7 +160,7 @@ export interface UsageDaily extends UsageTotals {
 export interface UsageReport {
   /** #3066 §2: each model's output speed (as `speed`), whatever the grouping; only models with one timed. */
   speedByModel: Array<{ model: string; backends: string[]; requests: number; speed: UsageSpeed }>;
-  range: { kind: UsageRange["kind"]; from: string; to: string };
+  range: { kind: UsageRange["kind"]; from: string; to: string; hours?: UsageHourRange };
   zone: string;
   /** Days are made of whole UTC hours (§5.3): in a half-hour zone a day's edge falls on the hour that holds midnight. */
   granularity: "hour";
@@ -182,6 +205,7 @@ export function rangeDates(range: UsageRange, now: number, zone: string): { from
     case "month": return { from: `${today.slice(0, 8)}01`, to: today };
     case "all": return { from: "0000-01-01", to: today };
     case "custom": return { from: range.from, to: range.to };
+    case "hours": return { from: localDate(Math.floor(range.fromMs / HOUR_MS) * HOUR_MS, zone), to: localDate(range.toMs - 1, zone) };
   }
 }
 
@@ -211,6 +235,8 @@ const unknownSource = (s: Slice): boolean => s.backend === "unknown" || s.profil
 export function buildUsageReport(input: UsageInput): UsageReport {
   const { from, to } = rangeDates(input.range, input.now, input.zone);
   const inRange = (date: string) => date >= from && date <= to;
+  const hours = input.range.kind === "hours" ? input.range : undefined;
+  const firstHour = hours ? Math.floor(hours.fromMs / HOUR_MS) * HOUR_MS : 0;
   const slices: Slice[] = [];
   const notMeasured: UsageReport["notMeasured"] = [];
   const shared: UsageReport["shared"] = [];
@@ -218,23 +244,25 @@ export function buildUsageReport(input: UsageInput): UsageReport {
   for (const i of input.instances) {
     // Its status is about collecting now; what it measured before — under another backend, or before it shared a
     // working directory — is still its history and is reported below.
-    if (i.status === "shared") shared.push({ name: i.name, backend: i.backend, with: i.with ?? [] });
-    else if (i.status !== "ok") notMeasured.push({ name: i.name, backend: i.backend, reason: i.status === "credit_billed" ? "credit_billed" : i.status === "no_data" ? "no_data" : "unsupported" });
+    if ((!hours || i.backend === hours.backend) && i.status === "shared") shared.push({ name: i.name, backend: i.backend, with: i.with ?? [] });
+    else if ((!hours || i.backend === hours.backend) && i.status !== "ok" && i.status !== "shared") notMeasured.push({ name: i.name, backend: i.backend, reason: i.status === "credit_billed" ? "credit_billed" : i.status === "no_data" ? "no_data" : "unsupported" });
     if (!i.ledger || !i.days) continue;
-    coverage.push({ name: i.name, intervals: i.days.coverage.map(([a, b]) => [a, b] as [number, number]) });
+    if (!hours) coverage.push({ name: i.name, intervals: i.days.coverage.map(([a, b]) => [a, b] as [number, number]) });
     // Codex and Muse: a write is reported only once a real one has been seen (every CLI so far records 0).
     const writesSeen = i.ledger.writesSeen === true;
     const base = { instance: i.name, team: i.team };
-    for (const row of i.days.rows) {
+    for (const row of hours ? [] : i.days.rows) {
       if (!inRange(row.date)) continue;
       for (const [mk, tot] of Object.entries(row.m)) slices.push({ ...base, backend: row.be, writesReported: !WRITES_UNREPORTED.has(row.be) || writesSeen, date: row.date, zone: row.zone, profile: row.pf, ...splitKey(mk), tot, reasoning: row.r?.[mk] ?? 0, cost: row.c?.[mk] ?? 0, speed: row.s?.[mk] });
     }
     for (const [hk, hour] of Object.entries(i.ledger.hours)) {
       const h = Number(hk);
+      if (hours && (h < firstHour || h >= hours.toMs)) continue;
       if (h <= i.days.checkpoint) continue;                 // already in the rollup: counted once (§5.2)
       const date = localDate(h, input.zone);
       if (!inRange(date)) continue;
       for (const src of hourSources(hour)) {
+        if (hours && (src.backend !== hours.backend || src.profile !== hours.profile)) continue;
         for (const [mk, tot] of Object.entries(src.m)) slices.push({ ...base, backend: src.backend, writesReported: !WRITES_UNREPORTED.has(src.backend) || writesSeen, date, zone: input.zone, profile: src.profile, ...splitKey(mk), tot, reasoning: src.r[mk] ?? 0, cost: src.c[mk] ?? 0, speed: src.s[mk] });
       }
     }
@@ -307,7 +335,7 @@ export function buildUsageReport(input: UsageInput): UsageReport {
   // Messages: delivered, per instance and hour (§5.4); placed on days the same way as tokens.
   const messagesDaily = new Map<string, { date: string; instance: string; count: number }>();
   const perInstance = new Map<string, number>();
-  for (const m of input.messages) {
+  for (const m of hours ? [] : input.messages) {
     const date = localDate(m.hour, input.zone);
     if (!inRange(date)) continue;
     perInstance.set(m.instance, (perInstance.get(m.instance) ?? 0) + m.count);
@@ -316,7 +344,7 @@ export function buildUsageReport(input: UsageInput): UsageReport {
     e.count += m.count;
   }
   const instTeam = new Map(input.instances.map(i => [i.name, i]));
-  if (input.group === "instance" || input.group === "backend" || input.group === "team") {
+  if (!hours && (input.group === "instance" || input.group === "backend" || input.group === "team")) {
     // An instance with messages but no measured tokens still gets a row (its tokens are not measured; it says so). A
     // message is counted per instance only, so by backend it goes under the instance's backend now.
     for (const [name, count] of perInstance) {
@@ -360,7 +388,7 @@ export function buildUsageReport(input: UsageInput): UsageReport {
   totals.speed = speedOf(allSpeed, totals.requests);
 
   return {
-    range: { kind: input.range.kind, from, to }, zone: input.zone, granularity: "hour", basis: usageBasis(), pricesChecked: PRICES_CHECKED,
+    range: { kind: input.range.kind, from, to, ...(hours ? { hours } : {}) }, zone: input.zone, granularity: "hour", basis: usageBasis(), pricesChecked: PRICES_CHECKED,
     group: input.group, rows: out, totals,
     // #3066 §2: the models with a timed response, fastest first.
     speedByModel: [...byModel].flatMap(([model, m]) => { const speed = speedOf(m.speed, m.requests); return speed ? [{ model, backends: m.backends, requests: m.requests, speed }] : []; })

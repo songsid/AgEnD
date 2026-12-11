@@ -10,10 +10,12 @@
 // its own computer (no usage row here): the frame gives it no `credential_profile`, so it is never listed. A guest's frame
 // carries neither field: the row then shows only what it did before (the "no agents" ⓘ the server marked).
 // Words are registered here (a new module: an older cached strings file never leaves a raw key).
-import { html } from "./app-html.js";
+import { html, useEffect, useMemo, useState } from "./app-html.js";
+import { createLease } from "./app-ctx.js";
 import { register, t } from "./app-i18n.js";
-import { appStore, useStore } from "./app-store.js";
+import { appStore, guestPage, useStore } from "./app-store.js";
 import { InfoTip } from "./info-tip.js";
+import { accountUsageQuery, accountWindows, tokens, windowWord } from "./usage-window.js";
 
 register("usageAgents", {
   en: {
@@ -70,13 +72,67 @@ const STATES = new Set(["running", "paused", "stopped", "crashed"]);
 const STATE_ORDER = ["running", "paused", "stopped", "crashed"];
 const stateRank = (status) => { const i = STATE_ORDER.indexOf(status); return i < 0 ? STATE_ORDER.length : i; };
 
+function LocalAccountUsage({ p, lease }) {
+  const windows = useMemo(() => accountWindows(p, Date.now()), [p]);
+  const [answers, setAnswers] = useState(null);
+  useEffect(() => {
+    const reads = createLease();
+    for (const window of windows) {
+      if (!window.hours) continue;
+      const query = accountUsageQuery(window.hours);
+      void (async () => {
+        let result = null;
+        try {
+          const response = await reads.fetch(`/ui/usage-report?${query}`);
+          if (response.ok) {
+            const report = await response.json();
+            const range = report.range?.hours;
+            if (range && accountUsageQuery(range) === query && Array.isArray(report.rows)) result = report;
+          }
+        } catch { /* A denied or unavailable report has no local totals. */ }
+        if (reads.current() && lease.current()) setAnswers(old => ({ ...old, [query]: result }));
+      })();
+    }
+    const reset = Math.min(...windows.map(w => w.hours ? w.reset : Infinity));
+    if (Number.isFinite(reset)) reads.timeout(() => setAnswers(old => ({ ...old })), Math.max(1, reset - Date.now()));
+    return () => reads.dispose();
+  }, [lease, windows]);
+  return html`<span class="u-local-usage">
+    <strong class="u-agents-title">${windowWord("tokens")}</strong>
+    <span class="u-local-note">${windowWord("scope")}</span>
+    ${windows.map(w => {
+      if (!w.hours || Date.now() >= w.reset) return html`<span class="u-local-window" key=${w.label}><strong>${windowWord(w.label)}</strong>
+        <span class="u-local-note">${windowWord("unavailable")}</span></span>`;
+      const query = accountUsageQuery(w.hours);
+      const report = answers?.[query], total = report?.totals?.total;
+      const rows = report?.rows?.filter(row => row.total > 0).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key)).slice(0, 3);
+      const about = w.hours.fromMs % 3_600_000 !== 0;
+      const unread = report?.notMeasured?.length && !report.rows.length ? "notMeasured" : "unrecorded";
+      return html`<span class="u-local-window" key=${w.label}>
+        <span class="u-agents-row"><strong>${windowWord(w.label)}</strong><span aria-live="polite">
+          ${Number.isFinite(total) && report.rows.length ? (about ? windowWord("about", tokens(total)) : tokens(total))
+            : answers && Object.hasOwn(answers, query) ? windowWord(unread) : "…"}
+        </span></span>
+        ${report?.totals?.estimated ? html`<span class="u-local-note">${windowWord("estimated")}</span>` : null}
+        ${about && report?.rows?.length ? html`<span class="u-local-note">${windowWord("boundary")}</span>` : null}
+        ${rows?.length ? html`<span class="u-local-note">${windowWord("agents")}</span>
+          ${rows.map(row => html`<span class="u-agents-row" key=${row.key}><span class="u-agents-name">${row.key}</span><span>${tokens(row.total)}</span></span>`)}` : null}
+        ${report ? html`<a href=${`/ui/fleet/usage?${query}`}>${windowWord("open")}</a>` : null}
+      </span>`;
+    })}
+    ${!windows.length ? html`<span class="u-local-note">${windowWord("unavailable")}</span>` : null}
+  </span>`;
+}
+
 /**
  * The row's ⓘ and its bubble. `name`: the row's name as the page shows it (for the button's label). Nothing (no ⓘ) when the
  * page cannot tell who is on the login and the server did not mark it unused.
  */
-export function AgentsTip({ p, name }) {
+export function AgentsTip({ p, name, lease }) {
   const { instances } = useStore(appStore);
   const agents = agentsOnRow(p, instances);
+  const details = agents !== null && lease && !guestPage() && globalThis.location?.pathname.startsWith("/ui") && p.backend
+    ? () => html`<${LocalAccountUsage} p=${p} lease=${lease}/>` : undefined;
   const isDefault = !(typeof p.profile === "string" && p.profile);
   // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
   const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
@@ -86,7 +142,7 @@ export function AgentsTip({ p, name }) {
   }
   const label = word("label", { name });
   if (!agents.length) {
-    return html`<${InfoTip} text=${none} label=${`${label}: ${none}`} cls="u-na-tip u-agents-tip is-empty" below=".u-crow" />`;
+    return html`<${InfoTip} text=${none} label=${`${label}: ${none}`} details=${details} cls="u-na-tip u-agents-tip is-empty" below=".u-crow" />`;
   }
   const shown = agents.slice(0, AGENTS_SHOWN), rest = agents.length - shown.length;
   // The title: how many of them run, of how many ("Running 6 / 25"; 「執行中 6 / 共 25」), the default sign-in's row alike.
@@ -95,5 +151,5 @@ export function AgentsTip({ p, name }) {
     ${shown.map((a) => html`<span class="u-agents-row" key=${a.name} data-agent=${a.name}><span class="u-agents-name">${a.label}</span>${STATES.has(a.status)
       ? html`<span class=${`u-agents-state is-${a.status}`}>${word(a.status)}</span>` : null}</span>`)}
     ${rest > 0 ? html`<span class="u-agents-more">${word("more", { n: rest })}</span>` : null}`;
-  return html`<${InfoTip} text=${body} label=${label} cls="u-agents-tip" below=".u-crow" />`;
+  return html`<${InfoTip} text=${body} label=${label} details=${details} cls="u-agents-tip" below=".u-crow" />`;
 }

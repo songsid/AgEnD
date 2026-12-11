@@ -100,12 +100,14 @@ describe("the bubble", () => {
     expect(rowsIn(def)).toEqual(lang === "en" ? [["General", "Running"], ["classic: room A", "Stopped"]] : [["General", "執行中"], ["classic: room A", "已停止"]]);
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     const spare = await open(rowOf(p, "spare"));
-    expect([spare.textContent, tipOf(rowOf(p, "spare")).className]).toEqual([lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent", expect.stringContaining("is-empty")]);
+    expect(spare.textContent).toContain(lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent");
+    expect(tipOf(rowOf(p, "spare")).className).toContain("is-empty");
+    expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Reset time unavailable" : "目前沒有重設時間");
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
     expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip"]);
-    expect((await open(grok)).textContent).toBe(lang === "en" ? "No agents use this account" : "此帳號目前沒有 Agent");
+    expect((await open(grok)).textContent).toContain(lang === "en" ? "No agents use this account" : "此帳號目前沒有 Agent");
   });
   it("running first, then paused, then stopped, by name in each; twelve names, then \"and N more\"; the title counts the running", async () => {
     // Fifteen, their states mixed and their names out of order: stopped, paused and running in turn.
