@@ -1,0 +1,107 @@
+/**
+ * M-4378 (the user, 12-11): Settings › Access & security › Muse access showed only http://localhost:19280/mcp/fleet,
+ * which a Muse in the cloud cannot reach. With a saved fixed hostname (web.public_link.hostname) the card shows
+ * https://<hostname>/mcp/fleet first, with Copy, and says the cloud app needs it; without one it says a cloud Muse needs
+ * a fixed named link and where it is set. As rendered (the real Settings panel in the mini DOM, a fake fetch).
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
+
+const schema = buildSettingsImpactSchema();
+let p: AppPage, fleet: any, i18n: any, museTokens: unknown[] = [];
+const copied: string[] = [];
+const realFetch = (globalThis as any).fetch;
+const fakeFetch = async (path: string, init: { method?: string } = {}) => {
+  const method = init.method ?? "GET";
+  const body = (() => {
+    if (method !== "GET") return { ok: true };
+    if (path === "/api/settings/schema") return schema;
+    if (path === "/api/settings/fleet/raw") return fleet;
+    if (path === "/api/settings/classic") return { channels: {}, defaults: {} };
+    if (path === "/api/settings/connections") return [];
+    if (path === "/api/settings/muse-door") return { tokens: museTokens };
+    if (path === "/api/fleet") return { version: "2.2.0", instances: [] };
+    return [];
+  })();
+  return { ok: true, status: 200, json: async () => body };
+};
+beforeAll(async () => {
+  p = page({ url: "http://localhost:19280/settings/access" });
+  (globalThis as any).fetch = fakeFetch;
+  (p.window as any).navigator = { ...(p.window as any).navigator, clipboard: { writeText: async (t: string) => { copied.push(t); } } };
+  (globalThis as any).navigator = (p.window as any).navigator;
+  i18n = await import("/assets/app-i18n.js");
+});
+afterAll(() => { i18n.setLang("en"); p.restore(); (globalThis as any).fetch = realFetch; });
+beforeEach(() => { copied.length = 0; museTokens = []; i18n.setLang("en"); });
+afterEach(async () => { await p.unmount(); });
+
+async function openMuse(hostname?: string, lang = "en") {
+  fleet = { defaults: { locale: lang }, instances: {}, channels: [], ...(hostname !== undefined ? { web: { public_link: { hostname, tunnel_token_env: "AGEND_CLOUDFLARE_TUNNEL_TOKEN" } } } : {}) };
+  i18n.setLang(lang);
+  const { SettingsPanel } = await import("/ui/js/panel-settings.js");
+  await p.unmount();
+  await p.mount(h(SettingsPanel, { route: { panel: "settings", section: "access" }, navKey: "settings:access" }));
+  await settle(12);
+  const tab = [...(p.root.querySelectorAll("[role=tab]") as any)].find((b: any) => /Muse/.test(b.textContent));
+  if (tab) { fire(tab, "click"); await settle(6); }
+  const $ = (id: string) => p.root.querySelector(`#${id}`) as any;
+  const text = () => ($("museDoor")?.textContent ?? "").replace(/\s+/g, " ");
+  return { $, text };
+}
+
+describe("M-4378: the Muse access card's address", () => {
+  it("with a fixed hostname: https://<hostname>/mcp/fleet first, with Copy, and the cloud note; localhost after it", async () => {
+    const w = await openMuse("https://Agend.Example.net/");
+    expect(w.$("museCloudAddress").textContent).toBe("https://agend.example.net/mcp/fleet");
+    expect(w.text()).toContain("Address for Muse in the cloud");
+    expect(w.text()).toContain("Muse runs in the cloud, so use this address. It reaches this Fleet through your fixed named link.");
+    expect(w.text().indexOf("https://agend.example.net/mcp/fleet")).toBeLessThan(w.text().indexOf("http://localhost:19280/mcp/fleet"));
+    expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
+    expect(w.text()).toContain("Address on this computer only");
+    expect(w.$("museNeedsFixed")).toBeNull();
+    fire(w.$("museCopyCloud"), "click"); await settle(4);
+    expect(copied).toEqual(["https://agend.example.net/mcp/fleet"]);
+  });
+  it("without one: the localhost address and the line saying a cloud Muse needs a fixed named link, and where", async () => {
+    for (const hostname of [undefined, "", "  "]) {
+      const w = await openMuse(hostname);
+      expect(w.$("museCloudAddress"), String(hostname)).toBeNull();
+      expect(w.$("museCopyCloud")).toBeNull();
+      expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
+      expect(w.$("museNeedsFixed").textContent).toBe("Muse in the cloud can't reach a localhost address. It needs a fixed named link: set Fixed public hostname in Settings › Access & security › Public & sharing.");
+    }
+  });
+  it("worded in zh-TW too", async () => {
+    let w = await openMuse("agend.example.net", "zh-TW");
+    expect(w.text()).toContain("雲端 Muse 用的網址");
+    expect(w.text()).toContain("Muse 在雲端執行，請用這個網址。它會透過你的固定網址連到這個 Fleet。");
+    expect(w.text()).toContain("只在這台電腦上可用的網址");
+    w = await openMuse(undefined, "zh-TW");
+    expect(w.$("museNeedsFixed").textContent).toBe("雲端的 Muse 連不到 localhost 網址，需要固定網址。請到「設定 › 存取與安全 › 公開與分享」填寫「固定公開網域」。");
+  });
+});
+
+describe("M-4378: each token row shows its last use", () => {
+  const row = (over: Record<string, unknown>) => ({ id: "a", label: "my Muse", person: "Han", created_at: "2026-12-10T08:00:00.000Z", revoked_at: null, last_used_at: null, ...over });
+  it("Last used <time> once Muse has connected; Not used yet before", async () => {
+    museTokens = [row({ id: "a", label: "used", last_used_at: "2026-12-11T01:00:00.000Z" }), row({ id: "b", label: "fresh" })];
+    const w = await openMuse("agend.example.net");
+    const lines = [...(p.root.querySelectorAll(".s-muse-last-used") as any)].map((el: any) => el.textContent);
+    // Local date and time for people (the leader, 12-11), never the stored ISO text; Created too.
+    const local = (iso: string, locale: string) => new Date(iso).toLocaleString(locale, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    expect(lines).toEqual([`Last used ${local("2026-12-11T01:00:00.000Z", "en-GB")}`, "Not used yet"]);
+    expect(lines[0]).toMatch(/2026/);
+    expect(w.text()).toContain(`Created ${local("2026-12-10T08:00:00.000Z", "en-GB")}`);
+    expect(w.text()).not.toMatch(/\d{4}-\d\d-\d\dT/);
+  });
+  it("in zh-TW", async () => {
+    museTokens = [row({ id: "a", last_used_at: "2026-12-11T01:00:00.000Z" }), row({ id: "b" })];
+    await openMuse(undefined, "zh-TW");
+    const local = new Date("2026-12-11T01:00:00.000Z").toLocaleString("zh-TW", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    expect([...(p.root.querySelectorAll(".s-muse-last-used") as any)].map((el: any) => el.textContent)).toEqual([`上次使用 ${local}`, "還沒使用過"]);
+  });
+});
+

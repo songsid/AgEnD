@@ -2984,7 +2984,11 @@ export function handleWebRequest(
         res.setHeader("WWW-Authenticate", `Bearer realm="fleet-muse-door"`);
         json(res, 401, { error: "invalid_token", message: "Create a new token in Settings › Access & security › Muse access." });
       };
-      if (!checkMuseDoorCall(tokens, bearer, link, bindingOk)) { refused(); return; }
+      const first = checkMuseDoorCall(tokens, bearer, link, bindingOk);
+      if (!first) { refused(); return; }
+      // M-4378: any authenticated door request (tools/list included) shows in Settings as the token's last use. Throttled
+      // in markUsed; a failed write never stops the request.
+      try { tokens.markUsed(first.id); } catch { /* the token file could not be written: the request goes on */ }
       let message: unknown;
       try { message = await readMuseDoorMessage(req); }
       catch (err) {

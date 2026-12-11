@@ -25,6 +25,8 @@ export interface MuseDoorTokenRecord {
   personLabel: string;
   createdAt: string;
   revokedAt: string | null;
+  /** M-4378: the last authenticated door request with this token (any method, tools/list included), at most a minute stale. */
+  lastUsedAt?: string | null;
 }
 
 interface TokenFile { version: 1; tokens: MuseDoorTokenRecord[] }
@@ -37,6 +39,8 @@ const MAX_FILE = 64 * 1024;
 const TOKEN_BYTES = 32;
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
+/** M-4378: a token's last use is written at most once a minute (a connector lists its tools on every turn). */
+export const MUSE_DOOR_LAST_USED_WRITE_MS = 60_000;
 
 export class MuseDoorTokenError extends Error {
   constructor(message: string) { super(message); this.name = "MuseDoorTokenError"; }
@@ -60,7 +64,8 @@ function validRecord(r: unknown): r is MuseDoorTokenRecord {
     && typeof o.personId === "string" && o.personId.length >= 1 && o.personId.length <= 128
     && typeof o.personLabel === "string" && o.personLabel.length >= 1 && o.personLabel.length <= 128
     && typeof o.createdAt === "string"
-    && (o.revokedAt === null || typeof o.revokedAt === "string");
+    && (o.revokedAt === null || typeof o.revokedAt === "string")
+    && (o.lastUsedAt === undefined || o.lastUsedAt === null || typeof o.lastUsedAt === "string");
 }
 
 export class MuseDoorTokens {
@@ -116,6 +121,21 @@ export class MuseDoorTokens {
     const found = file.tokens.find(t => t.id === id && t.revokedAt === null);
     if (!found) return false;
     found.revokedAt = new Date().toISOString();
+    this.write(file);
+    return true;
+  }
+
+  /**
+   * M-4378: record that a live token was just used. Throttled: written only when the stored time is a minute old or more
+   * (or later than now: a clock set back). Returns whether it wrote.
+   */
+  markUsed(id: string, nowMs: number = Date.now()): boolean {
+    const file = this.read();
+    const found = file.tokens.find(t => t.id === id && t.revokedAt === null);
+    if (!found) return false;
+    const last = found.lastUsedAt ? Date.parse(found.lastUsedAt) : NaN;
+    if (Number.isFinite(last) && nowMs >= last && nowMs - last < MUSE_DOOR_LAST_USED_WRITE_MS) return false;
+    found.lastUsedAt = new Date(nowMs).toISOString();
     this.write(file);
     return true;
   }

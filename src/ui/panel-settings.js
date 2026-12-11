@@ -1620,7 +1620,7 @@ function WebSection({ ctx, staged, part = "all" }) {
         ${!overPublicLink ? html`<${GuestsCard} ctx=${ctx} staged=${staged} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="muse" active=${accessTab === "muse"}>
-        ${!overPublicLink ? html`<${MuseDoorCard} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
+        ${!overPublicLink ? html`<${MuseDoorCard} hostname=${(web.public_link && web.public_link.hostname) || ""} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="sharing" active=${accessTab === "sharing"}>
         <div class="s-access-stack">
