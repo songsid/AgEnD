@@ -226,6 +226,13 @@ describe("M-4406 (#5134): a recorded pid reused after a reboot never holds the f
     }
   });
 
+  it("Prism #5136: socket gone, EPERM, owner unknown, but a start proven different → fresh (EPERM never adds a hold)", async () => {
+    const { h, rec, next } = home();
+    const { p, calls } = fakes({ alive: false, selfUid: ME, proc: { start: rec.serverStart + 600, exe: null, uid: null, signalDenied: true } });
+    expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
   it("socket gone, the pid ours by uid but its start unknown: held as today, with the way out named", async () => {
     const { h, rec, next } = home();
     const { p, calls } = fakes({ alive: false, selfUid: ME, proc: { ...hidden, uid: ME } });
@@ -242,6 +249,8 @@ describe("M-4406 (#5134): a recorded pid reused after a reboot never holds the f
     ["no boot id in the record (an older AgEnD wrote it): today's rule", undefined, BOOT_B, "hold"],
     ["the current boot id unreadable: today's rule", BOOT_A, null, "hold"],
     ["a malformed recorded boot id is ignored: today's rule", "not-a-boot-id", BOOT_B, "hold"],
+    // Prism #5136 P3: a non-string boot id (RegExp.test would coerce ["<the current id>"] to it) is no boot id.
+    ["a recorded boot id that is not a string is ignored: today's rule", [BOOT_B] as unknown as string, BOOT_B, "hold"],
   ])("socket gone, the pid unidentifiable; %s", async (_why, recorded, current, outcome) => {
     const { h, rec, next } = home();
     writeServerRecord(h, { ...rec, ...(recorded ? { bootId: recorded } : {}) });
@@ -257,6 +266,8 @@ describe("M-4406 (#5134): a recorded pid reused after a reboot never holds the f
     // The pid's start and executable match the record (it would be "ours"), but the owner or the boot says otherwise.
     for (const over of [{ selfUid: ME, proc: { start: REC.serverStart, exe: rec.binary, uid: 0 } },
       { selfUid: ME, proc: { start: REC.serverStart, exe: rec.binary, signalDenied: true } },
+      // Prism #5136: root gets no exemption (CAP_KILL is checked in the target's user namespace).
+      { selfUid: 0, proc: { start: REC.serverStart, exe: rec.binary, uid: 0, signalDenied: true } },
       { selfUid: ME, bootId: BOOT_B, proc: { start: REC.serverStart, exe: rec.binary, uid: ME } }]) {
       const { p, calls } = fakes(over);
       expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toMatch(/can't be verified/);

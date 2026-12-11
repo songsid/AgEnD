@@ -197,22 +197,24 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   // AgEnD recorded: a different readable boot id (that server cannot outlive the boot it ran in), or a known owner uid
   // other than ours (AgEnD's tmux runs as this user). Either only ever takes "ours" away: no kill path is added.
   const boot = p.bootId ? p.bootId() : null;
-  const otherBoot = !!(record?.bootId && BOOT_ID.test(record.bootId) && boot && BOOT_ID.test(boot) && record.bootId !== boot);
+  const recordedBoot = typeof record?.bootId === "string" && BOOT_ID.test(record.bootId) ? record.bootId : null;
+  const otherBoot = !!(recordedBoot && typeof boot === "string" && BOOT_ID.test(boot) && recordedBoot !== boot);
   const me = p.selfUid ? p.selfUid() : process.getuid?.() ?? null;
   const foreignUid = !!pr && typeof pr.uid === "number" && typeof me === "number" && pr.uid !== me;
-  // Signal 0 refused (EPERM): the process is not this user's. This rests on one assumption: AgEnD's own tmux server
-  // always runs as the uid AgEnD runs as (AgEnD starts it itself, never through sudo or another user), so AgEnD may
-  // always signal it. Running as root, EPERM never happens (root may signal anyone), so it proves nothing and is not
-  // used. It only takes "ours" away (no pid fallback); unlike a known uid it does not release a hold on its own.
-  const signalDenied = !!pr && pr.signalDenied === true && me !== 0;
+  // Signal 0 refused (EPERM): AgEnD may not signal this process, so it is not one AgEnD can end. This rests on one
+  // assumption: AgEnD's own tmux server always runs as the uid AgEnD runs as (AgEnD starts it itself, never through sudo
+  // or another user), so AgEnD may signal it. EPERM only vetoes the pid fallback (pidOurs), for root too (the kernel
+  // checks CAP_KILL in the target's user namespace, so uid 0 is no guarantee); it never releases a hold on its own, and
+  // the start and executable comparison below still runs (a start proven different still frees the fleet).
+  const signalDenied = !!pr && pr.signalDenied === true;
   if (otherBoot || foreignUid) pidMayBeLive = false;
-  else if (pr && record && !signalDenied) {
+  else if (pr && record) {
     // A process start contradicting the recorded generation proves reuse. Missing identity
     // (e.g. EPERM) says nothing; a short ps name or an unresolvable path is not a different executable.
     const sameStart = pr.start !== null && Number.isSafeInteger(pr.start) && pr.start > 0
       ? Math.abs(pr.start - record.serverStart) <= 2 : null;
     const executable = pr.exe && isAbsolute(pr.exe) ? compareExecutable(pr.exe, record.binary) : null;
-    pidOurs = sameStart === true && executable === true;
+    pidOurs = sameStart === true && executable === true && !signalDenied;
     pidMayBeLive = sameStart !== false && executable !== false;
   }
   const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts,
