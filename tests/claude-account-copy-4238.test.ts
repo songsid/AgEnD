@@ -320,7 +320,7 @@ describe("M-4238 the switch record", () => {
  */
 describe("M-4238 one key per screen through the real daemon", () => {
   const NEXT: Record<string, string> = { "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up", "confirm-up|Enter": "copied" };
-  function rig(opts: { advance: boolean; unrecorded?: true; oldCopyInHistory?: true; copyFails?: true }) {
+  function rig(opts: { advance: boolean; unrecorded?: true; oldCopyInHistory?: true; copyFails?: true; instant?: true }) {
     const dir = scratch();
     writeFileSync(join(dir, "window-id"), "@9");
     if (!opts.unrecorded) writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
@@ -346,7 +346,8 @@ describe("M-4238 one key per screen through the real daemon", () => {
           const next = NEXT[`${state.screen}|${key}`] ?? `unexpected ${key} on ${state.screen}`;
           // Claude prints its success row a moment after the confirming Enter (never at the key), or — the copy failed and
           // the dialog went away — goes back to what was on screen before.
-          if (next === "copied") { state.screen = "blank"; setTimeout(() => { state.screen = opts.copyFails ? "copied-old-view" : "copied"; }, 300); }
+          if (next === "copied" && opts.instant) state.screen = "copied";            // already on screen when the key resolves
+          else if (next === "copied") { state.screen = "blank"; setTimeout(() => { state.screen = opts.copyFails ? "copied-old-view" : "copied"; }, 300); }
           else state.screen = next;
         }
         return true;
@@ -360,7 +361,11 @@ describe("M-4238 one key per screen through the real daemon", () => {
     const logged: unknown[] = [];
     // M-4417 (Prism #5144): an answer with a proof is reported once proved (the Log tab's line and the chat's).
     daemon.on("dialog_answer_confirmed", (e: unknown) => logged.push(e));
-    return { daemon, dir, state, keys, logged };
+    // Fable #5144: and never as a plain "logged" answer (that is the Log tab's "copied" line without proof).
+    const plain: unknown[] = [], unconfirmed: unknown[] = [];
+    daemon.on("dialog_answer_logged", (e: unknown) => plain.push(e));
+    daemon.on("dialog_answer_unconfirmed", (e: unknown) => unconfirmed.push(e));
+    return { daemon, dir, state, keys, logged, plain, unconfirmed };
   }
   async function startupScan(daemon: any, budgetMs: number) {
     let verdict: boolean | undefined;
@@ -406,21 +411,30 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(confirmed).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
 
+    // Prism #5144: the success row already on screen when the confirming key resolves — the baseline was taken before the
+    // key, so the row is new: confirmed.
+    const instant = rig({ advance: true, instant: true });
+    const fast: unknown[] = [];
+    instant.daemon.on("dialog_answer_confirmed", (e: unknown) => fast.push(e));
+    await startupScan(instant.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fast).toHaveLength(1);
+
     // Another spawn (or launch) after the answer: the proof on its pane is not this answer's — nothing confirmed.
     const respawned = rig({ advance: true });
     const after: unknown[] = [];
     respawned.daemon.on("dialog_answer_confirmed", (e: unknown) => after.push(e));
-    // A respawn right after the answer: as soon as the watcher has its baseline, the pane is another launch's.
+    // A respawn right after the answer: during the watcher's first read, the pane becomes another launch's.
     const baselineRead = respawned.daemon.tmux.capturePaneWithHistory;
-    let bumped = false;
+    let reads = 0;
     respawned.daemon.tmux.capturePaneWithHistory = vi.fn(async () => {
       const text = await baselineRead();
-      if (!bumped) { bumped = true; respawned.daemon.spawnGeneration++; }
+      if (++reads === 2) respawned.daemon.spawnGeneration++;     // the first read is the baseline before the key; then the respawn
       return text;
     });
     await startupScan(respawned.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect([respawned.logged.length, after]).toEqual([0, []]);
+    expect([respawned.logged.length, after, respawned.plain, respawned.unconfirmed.length]).toEqual([0, [], [], 1]);   // still a Log line
 
     // The dialog goes away back to an earlier copy's success view (its row already in the scrollback): no new row — no proof.
     const old = rig({ advance: true, oldCopyInHistory: true, copyFails: true });
@@ -447,6 +461,8 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await vi.advanceTimersByTimeAsync(25_000);
     expect(stuck.logged).toHaveLength(0);
     expect(seen).toEqual(["unconfirmed"]);
+    // No proof in time: only "not confirmed" — never the plain answer event the Log tab reads as "copied", never the chat's.
+    expect([stuck.plain, ok.plain, instant.plain, old.plain]).toEqual([[], [], [], []]);
   });
 
   it("M-4417: an unrecorded cross-org switch — the same walk at startup, logged with the account the dialog named", async () => {
