@@ -45,6 +45,7 @@ interface StageOpts {
   githubDownloadError?: boolean;
   backupDownloadError?: boolean;
   hashMismatch?: boolean;
+  signature?: { status: string; subject: string } | "throws";
   msi?: number;
   msiLaunchError?: boolean;
   verify?: number;
@@ -73,6 +74,10 @@ const STAGES: [string, StageOpts][] = [
   ["bad-redirect", { versions: [null], codes: [1, 1], redirect: "https://example.invalid/microsoft/WSL/releases/tag/3.0.5" }],
   ["stale-redirect", { versions: [null], codes: [1, 1], redirect: "/microsoft/WSL/releases/tag/3.0.0" }],
   ["hash-mismatch", { versions: ["3.0.0.0"], codes: [1, 1], githubDownloadError: true, hashMismatch: true }],
+  ["invalid-github-signature", { versions: [null], codes: [1, 1], signature: { status: "HashMismatch", subject: "O=Microsoft Corporation" } }],
+  ["wrong-backup-signer", { versions: [null], codes: [1, 1], githubDownloadError: true, signature: { status: "Valid", subject: "CN=Microsoft Corporation, O=Microsoft Corporation Example, C=US" } }],
+  ["quoted-backup-signer", { versions: [null], codes: [1, 1], githubDownloadError: true, signature: { status: "Valid", subject: 'CN="Example, O=Microsoft Corporation, Example", O=Example' } }],
+  ["signature-command-fails", { versions: [null], codes: [1, 1], signature: "throws" }],
 ];
 
 function stageCase(batch: string, name: string, o: StageOpts): PsCase {
@@ -80,6 +85,9 @@ function stageCase(batch: string, name: string, o: StageOpts): PsCase {
   const arch = o.arch ?? "x64";
   const hash = arch === "x64" ? "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa"
     : "0596d4e3f4df1d7c78eed39ac83576863a9fd663c90fac35f76ba7d2c8d79157";
+  const signature = o.signature === "throws"
+    ? "throw 'Signature check failed'"
+    : `@{ Status = ${psq(o.signature?.status ?? "Valid")}; SignerCertificate = @{ Subject = ${psq(o.signature?.subject ?? "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, C=US")} } }`;
   return {
     name,
     body: `$env:ProgramFiles = ${psq(join(batch, name, "pf"))}; $env:TEMP = ${psq(join(batch, name))}
@@ -122,6 +130,11 @@ function Get-FileHash([string]$LiteralPath, [string]$Algorithm) {
   if (-not (Test-Path -LiteralPath $LiteralPath)) { throw 'hash before download' }
   $script:log += ('verify ' + $Algorithm)
   ${o.hashMismatch ? "Microsoft.PowerShell.Utility\\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm" : `@{ Hash = '${hash.toUpperCase()}' }`}
+}
+function Get-AuthenticodeSignature([string]$LiteralPath, $ErrorAction) {
+  if (-not (Test-Path -LiteralPath $LiteralPath)) { throw 'signature before download' }
+  $script:log += 'verify Authenticode'
+  ${signature}
 }
 function Invoke-BoundedWsl { return @{Code=${o.verify ?? 0};Text=''} }
 $r = Invoke-WslUpdateStage
@@ -181,7 +194,7 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
   });
   it("a rate limit from web-download still tries the GitHub redirect without the API", () => {
     const out = caseOut(results, "rate-limit-wsl");
-    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
+    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | verify Authenticode | msiexec\n`);
   });
   it("the MSI fallback refused by GitHub (403) or timing out: the matching plain reason, and failed", () => {
     const limited = caseOut(results, "msi-rate-limited");
@@ -192,14 +205,14 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
     expect(slow).toContain("RESULT=failed");
   });
   it("builds the official URL from the discovered release and keeps the MSI reboot outcomes", () => {
-    expect(caseOut(results, "msi-ok")).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
+    expect(caseOut(results, "msi-ok")).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | verify Authenticode | msiexec\n`);
     expect(caseOut(results, "msi-reboot")).toContain("RESULT=reboot");
     expect(caseOut(results, "msi-verify")).toContain("RESULT=verify-reboot");
   });
   it("cleans up if Windows cannot start MSI and does not try a second installer", () => {
     const out = caseOut(results, "msi-launch-error");
     expect(out).toContain("Windows 無法啟動 WSL 安裝程式。請再執行一次 AgEnD 安裝程式。");
-    expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | msiexec\n`);
+    expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | verify Authenticode | msiexec\n`);
   });
   it("a malformed or old file version still takes the update path", () => {
     expect(caseOut(results, "version-1.9.9")).toContain("RESULT=updated");
@@ -207,14 +220,25 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
   });
   it.each([["x64", "3.1.7"], ["arm64", "3.0.5"]])("verifies the pinned %s backup before MSI install", (arch, tag) => {
     const out = caseOut(results, `backup-${arch}`);
-    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source(tag, arch)} | ${backup(arch)} | verify SHA256 | msiexec\n`);
+    expect(out).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source(tag, arch)} | ${backup(arch)} | verify SHA256 | verify Authenticode | msiexec\n`);
   });
   it.each(["bad-redirect", "stale-redirect"])("does not download the invalid GitHub target (%s)", name => {
-    expect(caseOut(results, name)).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${backup("x64")} | verify SHA256 | msiexec\n`);
+    expect(caseOut(results, name)).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${backup("x64")} | verify SHA256 | verify Authenticode | msiexec\n`);
   });
   it("refuses and cleans up an unverified backup MSI before executing it", () => {
     const out = caseOut(results, "hash-mismatch");
     expect(out).toContain("備用來源下載的檔案沒有通過驗證，所以沒有用它安裝 WSL。請確認網路連線後，再執行安裝程式。");
     expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | ${backup("x64")} | verify SHA256\n`);
+  });
+  it.each([
+    ["invalid-github-signature", false],
+    ["wrong-backup-signer", true],
+    ["quoted-backup-signer", true],
+    ["signature-command-fails", false],
+  ])("refuses and cleans up an MSI without a valid Microsoft signature (%s)", (name, usesBackup) => {
+    const out = caseOut(results, name);
+    const fallback = usesBackup ? ` | ${backup("x64")} | verify SHA256` : "";
+    expect(out).toContain("下載的 WSL 安裝檔沒有微軟的有效簽章，所以沒有安裝。請再執行一次 AgEnD 安裝程式。");
+    expect(out).toContain(`RESULT=failed LOG=${update} | ${lookup} | ${source("3.1.7", "x64")}${fallback} | verify Authenticode\n`);
   });
 });
