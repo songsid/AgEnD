@@ -1148,8 +1148,7 @@ backend
     const fleetYamlPath = join(DATA_DIR, "fleet.yaml");
     if (existsSync(fleetYamlPath)) {
       try {
-        const yaml = await import("js-yaml");
-        yaml.default.load(readFileSync(fleetYamlPath, "utf-8"));
+        loadYamlKeepingIds(readFileSync(fleetYamlPath, "utf-8"));
         ok(`fleet.yaml${" ".repeat(10)} valid syntax`);
       } catch (e) {
         fail(`fleet.yaml${" ".repeat(10)} parse error: ${(e as Error).message?.split("\n")[0]}`);
@@ -1238,8 +1237,7 @@ backend
     // working_directory existence
     if (existsSync(fleetYamlPath)) {
       try {
-        const yaml = await import("js-yaml");
-        const fleet = yaml.default.load(readFileSync(fleetYamlPath, "utf-8")) as any;
+        const fleet = loadYamlKeepingIds(readFileSync(fleetYamlPath, "utf-8")) as any;
         if (fleet?.instances) {
           let missing = 0;
           for (const [name, cfg] of Object.entries(fleet.instances) as [string, any][]) {
@@ -1328,14 +1326,13 @@ program
 async function doctorMcp(): Promise<void> {
   const { execSync } = await import("node:child_process");
   const net = await import("node:net");
-  const yaml = await import("js-yaml");
 
   const fleetYamlPath = join(DATA_DIR, "fleet.yaml");
   if (!existsSync(fleetYamlPath)) {
     console.error("  fleet.yaml not found at " + fleetYamlPath);
     process.exit(1);
   }
-  const fleet = yaml.default.load(readFileSync(fleetYamlPath, "utf-8")) as any;
+  const fleet = loadYamlKeepingIds(readFileSync(fleetYamlPath, "utf-8")) as any;
   const instances: Record<string, any> = fleet?.instances ?? {};
   const names = Object.keys(instances);
 

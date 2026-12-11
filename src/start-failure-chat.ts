@@ -133,12 +133,19 @@ export function restoreFailedNoticeText(home: string, record: AttemptsRecord, no
   return restoreFailedLines(record.version, to, detail, reason, home).map(line => line.trim()).join("\n");
 }
 
+/**
+ * fleet.yaml as the notice reads it (parsed, not loaded): long platform IDs kept as their text (M-4390), so a DM to an
+ * administrator written without quotes goes to that administrator. Null when there is no readable file.
+ */
+export function readFleetForNotice(home: string): unknown {
+  try { return loadYamlKeepingIds(readFileSync(join(home, "fleet.yaml"), "utf8")); } catch { return null; /* no config: nowhere to post */ }
+}
+
 /** The child: read what it needs, post, say one line on stderr. `restore`: from start-attempt's auto-restore. */
 async function main(home: string, restore?: { to: string; preimage?: string; failed?: string }): Promise<void> {
   const record = readAttempts(home);
   if (!record) return;
-  let raw: unknown = null;
-  try { raw = loadYamlKeepingIds(readFileSync(join(home, "fleet.yaml"), "utf8")); } catch { /* no config: nowhere to post */ }
+  const raw = readFleetForNotice(home);
   let fileEnv = new Map<string, string>();
   try { fileEnv = parseEnvText(readFileSync(join(home, ".env"), "utf8")); } catch { /* the service's own environment only */ }
   setLocale(detectLocale(raw as { defaults?: { locale?: string } } | undefined));
