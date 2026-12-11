@@ -422,6 +422,17 @@ function webAsk(h: ReturnType<typeof webRig>, userId = "admin") {
 }
 
 describe("§4.2 POST /ui/secret-request", () => {
+  it("refuses answers during the trial without creating a key or consuming the request", async () => {
+    const h = webRig(), r = webAsk(h), who = webSession(h);
+    const body = { instance: "general", id: r.id, value: CANARY };
+    h.s.updateTrial = { attemptId: "trial" };
+    expect(await post(h, who, body)).toMatchObject({ status: 503, body: { error: "secret_request_updating" } });
+    expect(existsSync(join(h.fm.dataDir, "agent-secrets"))).toBe(false);
+    expect(existsSync(join(h.fm.dataDir, "secret-keys"))).toBe(false);
+    expect(h.notices).toEqual([]);
+    h.s.updateTrial = null;
+    expect(await post(h, who, body)).toMatchObject({ status: 200, body: { saved: true, name: "gh" } });
+  });
   it("is on the public link's route list (the handler's authority decides)", () => {
     expect(isPublicWebRoute("POST", "/ui/secret-request")).toBe(true);
   });

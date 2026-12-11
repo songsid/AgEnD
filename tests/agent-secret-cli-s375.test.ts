@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -7,6 +7,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { registerAgentSecretCommand, runAgentSecretCommand } from "../src/agent-secret-cli.js";
 import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { drainAgentSecretNotices } from "../src/agent-secret-notice.js";
+import { takeExclusiveLease } from "../src/state-lease.js";
+import { getLocale, setLocale } from "../src/locale.js";
+import { advance, newAttemptId, openAttempt } from "../src/update-journal.js";
 
 const homes: string[] = [];
 const long = "fixture-only-987654321", options = { savedBy: "fixture" };
@@ -73,9 +76,7 @@ it("records test results without output or injected values and queues the owner'
   expect(store.use("token").fields.raw).toBeUndefined();
 });
 
-it("preserves the separator and child arguments through the registered CLI", async () => {
-  const { home, store } = setup();
-  store.put("token", long, options);
+function configureRegisteredCli(home: string) {
   const config = join(home, "fleet.yaml");
   const workspace = join(home, "workspace");
   mkdirSync(workspace);
@@ -84,19 +85,75 @@ it("preserves the separator and child arguments through the registered CLI", asy
   vi.stubEnv("AGEND_INSTANCE_NAME", "atlas");
   vi.stubEnv("AGEND_FLEET_DATA_DIR", home);
   vi.stubEnv("AGEND_FLEET_CONFIG_PATH", config);
+  return (args: string[]) => {
+    const program = new Command().enablePositionalOptions();
+    registerAgentSecretCommand(program, home);
+    return program.parseAsync(["secret", ...args], { from: "user" });
+  };
+}
+
+it("preserves the separator and child arguments through the registered CLI", async () => {
+  const { home, store } = setup();
+  store.put("token", long, options);
+  const registered = configureRegisteredCli(home);
   const originalStatus = process.exitCode;
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   try {
-    const program = new Command().enablePositionalOptions();
-    registerAgentSecretCommand(program, home);
-    await program.parseAsync(["secret", "test", "token", "--", process.execPath, "-e",
+    await registered(["test", "token", "--", process.execPath, "-e",
       "process.exitCode = process.env.TOKEN_RAW && process.argv[1] === '--help' ? 0 : 23",
-      "--", "--help"], { from: "user" });
+      "--", "--help"]);
     expect(process.exitCode).toBe(0);
     expect(stderr).not.toHaveBeenCalled();
     expect(store.list()[0]).toMatchObject({ test: { state: "passed", exit: 0 } });
   } finally {
     process.exitCode = originalStatus;
+    stderr.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("holds split and test during an update, while list reads without repairing metadata", async () => {
+  const { home, store } = setup();
+  store.put("token", long, options);
+  store.split("token", "#1=value");
+  const sealed = join(store.directory, "token.enc");
+  const sidecar = join(store.directory, "token.meta.json");
+  const before = readFileSync(sealed);
+  writeFileSync(sidecar, "{}", { mode: 0o600 });
+  const opened = openAttempt(home, {
+    id: newAttemptId(new Date(), "a375a375"), kind: "update", updater: { pid: process.pid, start: { processStart: "fixture" } },
+    from: { name: "@songsid/agend", version: "2.5.0", integrity: null },
+    to: { name: "@songsid/agend", version: "2.5.1", integrity: null },
+  });
+  if (!opened.ok) throw new Error(opened.reason);
+  let attempt = opened.attempt;
+  for (const stage of ["barrier", "stopping", "snapshotted", "installing", "trial"] as const) attempt = advance(home, attempt, stage);
+  const exclusive = takeExclusiveLease(home, 0);
+  if (!exclusive.ok) throw new Error(exclusive.reason);
+  const registered = configureRegisteredCli(home);
+  const originalStatus = process.exitCode, originalLocale = getLocale();
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    setLocale("en");
+    await registered(["split", "token", "--map", "#1=other"]);
+    expect(process.exitCode).toBe(4);
+    await registered(["test", "token", "--", process.execPath, "-e", ""]);
+    expect(process.exitCode).toBe(4);
+    expect(stderr.mock.calls).toEqual([
+      ["AgEnD is finishing an update. Try again in a moment.\n"],
+      ["AgEnD is finishing an update. Try again in a moment.\n"],
+    ]);
+    expect(readFileSync(sealed)).toEqual(before);
+    await registered(["list", "--json"]);
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toMatchObject([{ name: "token", state: "split" }]);
+    expect(readFileSync(sidecar, "utf8")).toBe("{}");
+  } finally {
+    exclusive.lease.release();
+    process.exitCode = originalStatus;
+    setLocale(originalLocale);
+    stdout.mockRestore();
     stderr.mockRestore();
     vi.unstubAllEnvs();
   }

@@ -207,7 +207,7 @@ export class AgentSecretStore {
     });
   }
 
-  list(): Array<AgentSecretView | { name: string; state: "broken" }> {
+  list(repairProjection = true): Array<AgentSecretView | { name: string; state: "broken" }> {
     return protect(() => {
       if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) return [];
       const names = [...new Set(readdirSync(this.directory).flatMap(file => {
@@ -217,6 +217,7 @@ export class AgentSecretStore {
       return names.map(name => {
         let record: RecordData;
         try { record = this.require(name); } catch { return { name, state: "broken" }; }
+        if (!repairProjection) return view(name, record);
         try {
           // Re-read under the write lock before repairing a stale projection. Reads never trust it.
           const expected = JSON.stringify(view(name, record));

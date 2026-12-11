@@ -201,6 +201,21 @@ function nowhere(h: Rig, answer: string) {
 beforeEach(() => { setLocale("en"); });
 
 describe("§2 POST /ui/secrets", () => {
+  it("refuses web saves and deletes during an update trial while listing remains available", async () => {
+    const h = rig(), a = session(h);
+    const store = new AgentSecretStore(h.dir, "general");
+    store.put("existing", "fixture-old", { savedBy: "owner" });
+    const request = { instance: "general", name: "existing" };
+    h.s.updateTrial = { attemptId: "trial" };
+    expect(await web(h, "POST", "/ui/secrets", a, { ...request, value: CANARY, replace: true }))
+      .toMatchObject({ status: 503, body: { error: "secret_updating" } });
+    expect(await web(h, "POST", "/ui/secrets/delete", a, request))
+      .toMatchObject({ status: 503, body: { error: "secret_updating" } });
+    expect(await web(h, "GET", "/ui/secrets?instance=general", a))
+      .toMatchObject({ status: 200, body: { secrets: [{ name: "existing" }] } });
+    expect(store.use("existing").fields.raw).toBe("fixture-old");
+    expect(h.got).toEqual([]);
+  });
   it("a web-verified admin saves one: an encrypted record holds it, the agent is handed one line with the name and CLI instructions, as the person", async () => {
     const h = rig(), a = session(h);
     const r = await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY, clientId: "c1" });

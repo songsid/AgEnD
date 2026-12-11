@@ -56,6 +56,7 @@ import type { WebAppearance } from "./web-appearance.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import type { WebUpdateHost } from "./web-update.js";
 import { crossInstanceVisibility } from "./cross-instance-notice.js";
+import { UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import { HOST_CLI_PATHS, isRuntimeCliInstallPath } from "./settings-effect.js";
 import { hostUpdateAckError } from "./web-host-install.js";
@@ -679,7 +680,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   emitSseEvent(event: string, data: unknown): void;
   /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
-  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }>;
+  agentSecretWritesHeld?(): boolean;
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -5854,12 +5856,18 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
     let store: ReturnType<typeof agentSecretStore>;
     try { store = agentSecretStore(ctx.dataDir, ctx.fleetConfig!.instances, instance); }
     catch { answer(404, { error: "secret_no_folder" }); return; }
+    const held = ctx.agentSecretWritesHeld?.() === true;
+    if (held && op !== "list") {
+      res.setHeader("Retry-After", String(UPDATE_TRIAL_RETRY_SECONDS));
+      answer(503, { error: "secret_updating" });
+      return;
+    }
     const refused = (err: unknown) => {
       const code = err instanceof AgentSecretError ? err.code : "write";
       return [code === "exists" ? 409 : code === "refused" ? 403 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
     };
     if (op === "list") {
-      try { answer(200, { secrets: store.list() }); } catch (err) { answer(...refused(err)); }
+      try { answer(200, { secrets: store.list(!held) }); } catch (err) { answer(...refused(err)); }
       return;
     }
     const tell = async (line: string): Promise<boolean> => {
@@ -5934,6 +5942,11 @@ function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, ur
     const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
     body.value = undefined;
     if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
+    if (out.refused === "updating") {
+      res.setHeader("Retry-After", String(UPDATE_TRIAL_RETRY_SECONDS));
+      answer(503, { error: "secret_request_updating" });
+      return;
+    }
     answer(out.refused === "gone" ? 410 : out.refused === "not_for_you" ? 403 : out.refused === "invalid_value" ? 400 : 500, { error: `secret_request_${out.refused}` });
   })().catch(() => answer(500, { error: "secret_request_write" }));
 }

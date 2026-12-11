@@ -2202,6 +2202,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.cleanUpFleetTmuxWindows(fleet);
       this.observeHubSwitches();
       for (const snapshot of this.runtimeHub?.tasks() ?? []) this.reconcileRemoteDelivery(snapshot.machineId, snapshot.task);
+      this.startAgentSecrets(fleet);
       this.updateTrialLeaving = false;
       this.logger.info("Update commit: left the trial (tmux set up, admissions open)");
     })();
@@ -8127,7 +8128,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private secretNoticeTimer: ReturnType<typeof setInterval> | null = null;
 
+  agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
+
   private startAgentSecrets(fleet: FleetConfig): void {
+    if (this.agentSecretWritesHeld()) return;
     const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
     for (const [instance, names] of migrated.moved) {
       this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
@@ -8187,7 +8191,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       botUsername = username;
     }
     let replaces: boolean;
-    try { replaces = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance).list().some(row => row.name === name); }
+    try { replaces = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance).list(!this.agentSecretWritesHeld()).some(row => row.name === name); }
     catch { return { error: "secret_request: this agent can't keep secrets here" }; }
     const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
       place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
@@ -8208,7 +8212,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
    */
   async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
-    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }> {
+    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }> {
+    if (this.agentSecretWritesHeld()) return { refused: "updating" };
     const store = this.secretRequests();
     const r = store.claim(id, actor);
     if ("refused" in r) return { refused: r.refused };
@@ -8259,7 +8264,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const asked = this.secretRequests().get(e.id)?.person.name ?? "";
     const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
     // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
-    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
+    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "updating" ? t("secret.updating") : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
       : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
   }
   /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
@@ -17174,7 +17179,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // M-2255: from here on a change to the Windows runtimes' switches applies live (observeRuntimeSwitches).
     this.runtimeEffects = { windows_cli: localWindowsCliEnabled(), remote_runtime: remoteRuntimeEnabled() };
     setLocale(detectLocale(fleet)); // user-facing text language (fleet.yaml defaults.locale / timezone)
-    this.startAgentSecrets(fleet);
     // #1737 review: the marker this boot adopts — the startup clear may only ever clear this one.
     const bootUpdateMarker = updateMarkerIdentity(this.dataDir);
     const savedUpdateProgress = readUpdateProgress(this.dataDir);
@@ -17476,6 +17480,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.startUpdateControl();
     // M-3770 wiring part 3: a trial holds from here, before the web listener, the adapters or any agent.
     this.armUpdateTrial();
+    // Migration removes legacy files from workspaces outside the update snapshot.
+    this.startAgentSecrets(fleet);
 
     // Phase 1: Start general instances first and wait for them
     // M-2457: a held fleet starts no agent (the hold's Needs-you line says why and what to do).

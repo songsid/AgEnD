@@ -4,10 +4,11 @@
 // sequence (after the old fleet's last file), occurrences deferred, durable outbox rows left queued — and it answers
 // `trial.prove` with its own health, adapters informational. The fleet is a FleetManager prototype with only the state
 // these paths read; nothing is started.
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveAgentSecret } from "../src/agent-secrets.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { askFleet, proveTrial } from "../src/update-control.js";
@@ -64,6 +65,21 @@ const prove = (f: ReturnType<typeof trialFleet>, trial = TRIAL, timeoutMs = 2000
 };
 
 describe("M-3770 2.5 wiring part 3: trial mode is chosen by the journal", () => {
+  it("an update trial that rolls back leaves the legacy secret where the old version can read it", async () => {
+    const f = trialFleet();
+    const workspace = mkdtempSync(join(tmpdir(), "trial-workspace-"));
+    dirs.push(workspace);
+    const legacy = await saveAgentSecret(workspace, "token", "fixture-legacy");
+    f.fm.fleetConfig.instances.worker.working_directory = workspace;
+
+    startTrial(f);
+    f.fm.startAgentSecrets(f.fm.fleetConfig);
+    finish(f.home, advance(f.home, f.attempt, "rolling-back"), { kind: "rolled-back", reason: "test" });
+
+    expect(readFileSync(legacy.path, "utf8")).toBe("fixture-legacy");
+    expect(existsSync(join(f.home, "agent-secrets"))).toBe(false);
+    expect(existsSync(join(f.home, "secret-keys"))).toBe(false);
+  });
   it("the open attempt's trial generation, in trial or proving, is a trial; its hold is the start's hold", () => {
     for (const stage of ["trial", "proving"] as const) {
       const f = trialFleet(stage);

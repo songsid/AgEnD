@@ -29,6 +29,8 @@ interface Rule { match: (rel: string) => boolean; kind: ExcludeKind; rule: strin
 const under = (dir: string) => (rel: string) => rel === dir || rel.startsWith(`${dir}/`);
 const exactly = (...names: string[]) => (rel: string) => names.includes(rel);
 const base = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
+const underAgentSecrets = under("agent-secrets"), underSecretKeys = under("secret-keys");
+export const isAgentSecretUserState = (rel: string): boolean => underAgentSecrets(rel) || underSecretKeys(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -39,6 +41,8 @@ export const EXCLUDED: readonly Rule[] = [
   // S-329: which attempt a web Go back's line reads, recorded by its updater (update-goback-outcome.ts).
   { rule: "update-goback-result.json", kind: "journal", match: exactly("update-goback-result.json") },
   { rule: "workspaces/", kind: "user-state", match: under("workspaces") },
+  // Go back must not resurrect deleted or replaced secrets. Keep the records and key together as live user state.
+  { rule: "agent-secrets/, secret-keys/", kind: "user-state", match: isAgentSecretUserState },
   { rule: "credential-profiles/", kind: "user-state", match: under("credential-profiles") },
   { rule: "cx/", kind: "user-state", match: under("cx") },
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
@@ -138,7 +142,10 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("cache-codex-rollouts.json", "pre-commit", "cache service's codex rollout metadata; unknown entries are skipped (cache-service)", { olderBuildRebuilds: true }),
   home("usage-last-good.json", "pre-commit", "usage last-good rows; another version or shape is ignored (usage-api loadLastGood)", { olderBuildRebuilds: true }),
   // ── Ordinary operation (post-commit) ──
-  home("workspaces", "post-commit", "agent launch (the agents' working directories)"),
+  home("workspaces", "post-commit", "agent launch and legacy agent-secret migration"),
+  // Trial starts skip migration, and the Fleet and CLI refuse store writes until the update commits.
+  home("agent-secrets", "post-commit", "encrypted agent records, metadata and notices (agent-secret-store), including migration"),
+  home("secret-keys", "post-commit", "agent secrets key (via agent-secret-store)"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
   home("instances/*/muse-xdg", "post-commit", "muse backend at agent launch (its isolated XDG home: links into ~/.config)"),

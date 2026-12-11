@@ -1,16 +1,18 @@
-import { spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { finished } from "node:stream/promises";
 import type { Writable } from "node:stream";
 import type { Command } from "commander";
 import { join } from "node:path";
+import { spawn } from "./child-process.js";
 import { loadFleetConfig } from "./config.js";
-import { getLocale } from "./locale.js";
+import { getLocale, t } from "./locale.js";
 import { AgentSecretError, validSecretName } from "./agent-secrets.js";
 import { AGENT_SECRET_FIELD } from "./agent-secret-segments.js";
 import { agentSecretMask, type AgentSecretMaskValue } from "./agent-secret-mask.js";
 import { agentSecretStore } from "./agent-secret-target.js";
 import { queueAgentSecretNotice } from "./agent-secret-notice.js";
+import { takeSharedLease, type Lease } from "./state-lease.js";
+import { readCurrent } from "./update-journal.js";
 import { reservedSecretEnvKey, SECRET_ENV_KEY } from "./secret-store.js";
 import type { AgentSecretStore, AgentSecretUse } from "./agent-secret-store.js";
 
@@ -140,16 +142,22 @@ export async function runAgentSecretCommand(args: string[], deps: {
   store: () => AgentSecretStore;
   output: Writable;
   errors: Writable;
+  takeWriteLease?: () => Lease | null;
 }): Promise<number> {
   const words = copy[getLocale()];
   const warn = (line: string, exit: number) => { deps.errors.write(line + "\n"); return exit; };
   if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) { deps.output.write(USAGE + "\n"); return 0; }
   const parsed = parse(args);
   if (!parsed) return warn(words.usage, 2);
+  let lease: Lease | null = null;
   try {
+    if (parsed.op === "list" || parsed.op === "split" || parsed.op === "test") {
+      lease = deps.takeWriteLease?.() ?? null;
+      if (deps.takeWriteLease && !lease && parsed.op !== "list") return warn(t("secret.updating"), 4);
+    }
     const store = deps.store();
     if (parsed.op === "list") {
-      const list = store.list();
+      const list = store.list(!deps.takeWriteLease || lease !== null);
       if (parsed.json) deps.output.write(JSON.stringify(list) + "\n");
       else for (const row of list) {
         if (!("level" in row)) { deps.output.write(`${row.name}  ${words.broken}\n`); continue; }
@@ -194,7 +202,7 @@ export async function runAgentSecretCommand(args: string[], deps: {
       if (error.code === "invalid_name" || error.code === "invalid_value") return warn(words.usage, 2);
     }
     return warn(words.store, 5);
-  }
+  } finally { lease?.release(); }
 }
 
 export function registerAgentSecretCommand(program: Command, home: string): void {
@@ -209,9 +217,15 @@ export function registerAgentSecretCommand(program: Command, home: string): void
       if (!instance && !(args.length === 1 && ["--help", "-h"].includes(args[0]!))) {
         process.stderr.write(copy[getLocale()].agent + "\n"); process.exitCode = 4; return;
       }
+      const dataDir = process.env.AGEND_FLEET_DATA_DIR || home;
       process.exitCode = await runAgentSecretCommand(args, { output: process.stdout, errors: process.stderr,
+        takeWriteLease: () => {
+          // Avoid waiting on the updater's exclusive lock. The shared lease rechecks the journal after locking.
+          if (readCurrent(dataDir).state !== "none") return null;
+          const claimed = takeSharedLease(dataDir, "secret", { busyMs: 0 });
+          return claimed.ok ? claimed.lease : null;
+        },
         store: () => {
-          const dataDir = process.env.AGEND_FLEET_DATA_DIR || home;
           const config = process.env.AGEND_FLEET_CONFIG_PATH || join(dataDir, "fleet.yaml");
           return agentSecretStore(dataDir, loadFleetConfig(config).instances, instance ?? "");
         } });

@@ -43,6 +43,7 @@ register("agentSecrets", {
     e_not_supported: "Secrets aren't available for this agent.",
     e_folder: "AgEnD couldn't use its private secret store for this agent.",
     e_failed: "Couldn't save the secret. Try again.",
+    e_updating: "AgEnD is finishing an update. Try again in a moment.",
   },
   "zh-TW": {
     send: "傳送機密",
@@ -74,12 +75,13 @@ register("agentSecrets", {
     e_not_supported: "這個 Agent 無法使用機密。",
     e_folder: "AgEnD 無法使用 Agent 的機密儲存空間。",
     e_failed: "無法儲存機密，請再試一次。",
+    e_updating: "AgEnD 正在完成更新，請稍後再試。",
   },
 });
 export const sx = (key, ...args) => t(`agentSecrets.${key}`, ...args);
 
 const ERRORS = { secret_not_verified: "e_not_verified", secret_not_allowed: "e_not_verified", secret_invalid_name: "e_invalid_name",
-  secret_invalid_value: "e_invalid_value", secret_not_supported: "e_not_supported", secret_folder: "e_folder" };
+  secret_invalid_value: "e_invalid_value", secret_not_supported: "e_not_supported", secret_folder: "e_folder", secret_updating: "e_updating" };
 /** A refusal in words (the server's code, never its text). */
 export function secretError(res) {
   const code = res && res.body && typeof res.body.error === "string" ? res.body.error : "";

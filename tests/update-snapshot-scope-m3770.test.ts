@@ -15,6 +15,8 @@ describe("M-3770 §5.1: the scope", () => {
   it("excludes exactly §5.1's list, each with its kind", () => {
     const cases: Array<[string, string]> = [
       [".update-journal", "journal"], [".update-journal/attempts/x/attempt.json", "journal"], ["update-in-progress.json", "journal"],
+      ["agent-secrets", "user-state"], ["agent-secrets/a/token.enc", "user-state"],
+      ["secret-keys", "user-state"], ["secret-keys/agent-secrets.key", "user-state"],
       ["workspaces", "user-state"], ["workspaces/a/file", "user-state"], ["credential-profiles/claude-code/p/.claude.json", "user-state"], ["cx/x", "user-state"],
       ["cache/a", "cache"], ["cache-codex-rollouts.json", "cache"], ["usage-last-good.json", "cache"], ["search.db", "cache"], ["search.db-wal", "cache"],
       ["fleet.log", "log"], ["instances/a/output.log", "log"], ["daemon.log", "log"], ["profiles/cpu.cpuprofile", "log"],
@@ -27,7 +29,7 @@ describe("M-3770 §5.1: the scope", () => {
   });
 
   it("is precise at the edges: a name that merely starts like an excluded one is included", () => {
-    for (const rel of ["workspaces-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/codex-home", "muse-xdg"]) {
+    for (const rel of ["workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/codex-home", "muse-xdg"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });
@@ -107,6 +109,9 @@ describe("M-3770 §5.1: the writer inventory's gate", () => {
 describe("M-3770 §5.1: rollback eligibility", () => {
   it("today's inventory is eligible: no pre-commit writer touches excluded user state, an unrestored outside path, or a cache an older build wouldn't rebuild", () => {
     expect(rollbackEligible()).toEqual({ ok: true });
+    for (const name of ["agent-secrets", "secret-keys"]) {
+      expect(WRITER_INVENTORY.find(x => x.path === name), name).toMatchObject({ phase: "post-commit" });
+    }
     // The three excluded caches are written at fleet start (pre-commit) and each is marked as rebuilt (Fable #4520 F2).
     for (const name of ["search.db", "cache-codex-rollouts.json", "usage-last-good.json"]) {
       expect(WRITER_INVENTORY.find(x => x.path === name), name).toMatchObject({ phase: "pre-commit", olderBuildRebuilds: true });
