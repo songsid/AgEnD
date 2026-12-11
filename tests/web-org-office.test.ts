@@ -1051,3 +1051,23 @@ describe("the Office view on the page", () => {
     } finally { delete proto.getContext; (globalThis as any).requestAnimationFrame = realRaf; (globalThis as any).cancelAnimationFrame = realCancel; }
   }, 15_000);
 });
+
+it("seats direct reports next to their manager in auto office and keeps the relationship out of shared cards", async () => {
+  const org = { ...ORG, instances: { pixel: { reports_to: "orbit" }, quill: { reports_to: "pixel" } } };
+  const display = O.buildOrgView(org, STORE);
+  const rooms = M.officeRooms(display, { team: "Platform" });
+  const ordinary = M.autoLayout(rooms, { width: 540 });
+  const reporting = M.autoLayout(rooms, { width: 540, reporting: true });
+  const desks = reporting.rooms[0].desks;
+  expect(ordinary.rooms[0].desks.map((d: any) => d.node.name)).toEqual(["pixel", "quill", "sage", "orbit"]);
+  const index = (name: string) => desks.findIndex((d: any) => d.node.name === name);
+  const lead = desks[index("orbit")], report = desks[index("pixel")];
+  const adjacent = (lead.x === report.x && Math.abs(lead.y - report.y) === lead.h)
+    || (lead.y === report.y && Math.abs(lead.x - report.x) === lead.w);
+  expect(adjacent).toBe(true);
+  expect(reporting.waypoints).toEqual(ordinary.waypoints);
+  const { cardModel } = await import("/ui/js/fleet-office-card.js");
+  const props = { node: desks[index("quill")].node, manager: desks[index("pixel")].node, lv: null, levels: null, state: "working" };
+  expect(cardModel(props).manager).toBe("Comet");
+  expect(cardModel({ ...props, share: true }).manager).toBe("");
+});

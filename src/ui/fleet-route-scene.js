@@ -52,7 +52,7 @@ export function routeScene(L, lines) {
     boxes.push({ x: b.x, y: b.y, w: b.w, h: b.h });
     for (const c of b.cells) at.set(c.key, add(c, 1));
     add({ x: b.x - 1, y: b.y - 1, w: b.w + 2, h: HEAD + 1 }, 0);
-    const lines = Math.ceil(b.cells.length / b.cols);
+    const lines = b.lines ?? Math.ceil(b.cells.length / b.cols);
     for (let col = 0; col < b.cols; col++) add({ x: b.x + PAD + col * (NW + GAP), y: b.y + b.h - 1, w: NW, h: 2 }, 0);
     for (const x of [b.x - 1, b.x + b.w - 1]) for (let row = 0; row < lines; row++) add({ x, y: b.y + HEAD + PAD + row * (NH + GAP), w: 2, h: NH }, 0);
   }

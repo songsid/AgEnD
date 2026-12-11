@@ -548,6 +548,8 @@ export function handleViewRequest(
 
   // ── GET /api/profiles — merged roster ──
   if (method === "GET" && path === "/api/profiles") {
+    const access = verdict();
+    const admin = access.kind === "allow" && (access.via !== "session" || access.session?.tier === "admin");
     const ui = ctx.getUiStatus() as { instances: Array<{
       name: string;
       status: string;
@@ -558,6 +560,8 @@ export function handleViewRequest(
       effort_source: string | null;
       display_name?: string;
       card_v?: string;
+      reports_to?: string;
+      capabilities?: Record<string, boolean>;
     }> };
     const live = new Map(ui.instances.map(i => [i.name, i]));
     const db = profileDb(ctx.dataDir);
@@ -592,6 +596,7 @@ export function handleViewRequest(
           ?? "claude-code",
         tags: identity.tags,
         teams: instanceTeams(ctx.fleetConfig?.teams, name),
+        ...(admin && l?.reports_to ? { reports_to: l.reports_to } : {}),
         display_name: identity.display_name,
         role: identity.role,
         avatar_path: p?.avatar_path ?? null,
@@ -599,6 +604,10 @@ export function handleViewRequest(
         has_avatar: !!p?.avatar_path,
         // #1629 r4 §1: the identity card's version (the status frame's): View reads the card when it moves.
         ...(l?.card_v ? { card_v: l.card_v } : {}),
+        // M-4327: whether it has a terminal (View) and usage, as its status frame says — for a page that reads this
+        // roster before the status frame, and for View's anonymous reader, who has no status frame at all.
+        ...(l?.capabilities && typeof l.capabilities.terminal === "boolean"
+          ? { capabilities: { terminal: l.capabilities.terminal, ...(typeof l.capabilities.usage === "boolean" ? { usage: l.capabilities.usage } : {}) } } : {}),
       };
     });
     json(res, 200, roster);

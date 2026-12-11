@@ -151,6 +151,14 @@ export class HubAttachmentStore {
   forMessage(db: Database.Database, messageId: string, direction: "question" | "answer"): HubAttachmentRef[] {
     return (db.prepare("SELECT * FROM hub_attachments WHERE message_id=? AND direction=? AND state='bound' ORDER BY position").all(messageId, direction) as Row[]).map(refOf);
   }
+  countsForMessages(db: Database.Database, roomId: string, messageIds: readonly string[]): ReadonlyMap<string, number> {
+    if (!messageIds.length) return new Map();
+    const marks = messageIds.map(() => "?").join(",");
+    const rows = db.prepare(`SELECT message_id, COUNT(*) AS count FROM hub_attachments
+      WHERE message_id IN (${marks}) AND room_id=? AND state='bound' GROUP BY message_id`)
+      .all(...messageIds, roomId) as { message_id: string; count: number }[];
+    return new Map(rows.map(row => [row.message_id, row.count]));
+  }
   row(db: Database.Database, id: string): HubAttachmentRow | undefined { return db.prepare("SELECT * FROM hub_attachments WHERE id=?").get(id) as Row | undefined; }
 
   /** One chunk of an answer's file from the member, in order. Returns the next offset; the last chunk checks the digest. */

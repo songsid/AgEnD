@@ -151,7 +151,7 @@ describe("the chat's live list: Confirm, Send back, Answer", () => {
     expect(r.calls.at(-1)).toMatch(/^edit m1 /);
     const acks: string[] = [];
     r.hub.handleCallback({ callbackData: old.id, chatId: "-100", messageId: "m1", userId: "100", ack: (n?: string) => acks.push(n ?? "") } as any, "tg");
-    expect(acks).toEqual(["needs.ack_stale"]);
+    expect(acks).toEqual(["needs.ack_stale_named(M-1)"]);
     r.click("needs.task_confirm_button(M-1)");
     expect(r.state.actions.map(a => a.version)).toEqual([5]);
   });
@@ -173,10 +173,12 @@ describe("the chat's live list: Confirm, Send back, Answer", () => {
     expect(r.state.actions).toEqual([{ verb: "back", code: "M-1", version: 4, text: "ties share a rank", by: { platform: "telegram", userId: "100", username: "ann" } }]);
     await r.advance(0);
     expect(r.calls.at(-1)).toBe("say 1 ↩in1 done");                // answered in place, to the reply
-    expect(reply({ messageId: "in2" })).toBe(false);               // answered once: the prompt is spent
+    expect(reply({ messageId: "in2" })).toBe(true);
+    expect(r.calls.at(-1)).toBe("say 1 ↩in2 needs.task_reply_ended(M-1)");
+    expect(r.state.actions).toHaveLength(1);
   });
 
-  it("Answer a blocked card the same way; an empty reply changes nothing; a lapsed prompt is not ours", async () => {
+  it("Answer a blocked card the same way; an empty reply changes nothing; a lapsed prompt is explained", async () => {
     const r = rig();
     r.state.tasks = [task({ status: "blocked", note: "which?" })];
     r.hub.start();
@@ -192,7 +194,8 @@ describe("the chat's live list: Confirm, Send back, Answer", () => {
     await r.advance(0);
     prompt = (await r.adapter.sendText.mock.results.at(-1).value).messageId;
     r.tick(TASK_REPLY_TTL_MS);
-    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "1", replyTo: prompt, messageId: "in2", userId: "100", text: "codes" })).toBe(false);
+    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "1", replyTo: prompt, messageId: "in2", userId: "100", text: "codes" })).toBe(true);
+    expect(r.calls.at(-1)).toBe("say 1 ↩in2 needs.task_reply_ended(M-1)");
     expect(r.state.actions).toEqual([]);
   });
 });

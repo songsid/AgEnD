@@ -1,3 +1,7 @@
+import {
+  REPLY_BUTTON_PREFIX,
+  promptCallbackPattern,
+} from "./prompts/registry.js";
 /**
  * #1266: buttons on an agent's reply — the same choice in the web chat, on Telegram (inline keyboard) and on Discord
  * (message components). Design: https://github.com/songsid/AgEnD/issues/1266#issuecomment-6082375631
@@ -5,7 +9,7 @@
  * - A reply's `buttons` are checked here before anything is sent (the reply tool's arguments are not validated by
  *   the MCP schema at run time).
  * - Each button set is one row of a small SQLite store, so it outlives a restart. The platform sees only
- *   `rb:<32 hex>:<index>`; the labels and values stay here.
+ *   `${REPLY_BUTTON_PREFIX}<32 hex>:<index>`; the labels and values stay here.
  * - A click is consumed once for the whole set (`UPDATE … WHERE consumed_at IS NULL`), only on the exact message the
  *   set was delivered on, and only before it expires: a replayed or late click changes nothing.
  */
@@ -13,58 +17,18 @@ import Database from "better-sqlite3";
 import { randomBytes } from "node:crypto";
 import { nextBallot, type PollBallot, type PollConfig } from "./reply-polls.js";
 
-export const REPLY_BUTTONS_MAX = 10;
-/** Discord's limit per label (the strictest of the three); counted in UTF-16 units, as Discord counts. */
-export const REPLY_BUTTON_LABEL_MAX = 80;
-export const REPLY_BUTTON_VALUE_MAX = 200;
-export const REPLY_BUTTON_TTL_MS = 24 * 60 * 60 * 1000;
-export const REPLY_BUTTON_PREFIX = "rb:";
-
-export interface ReplyButton { label: string; value: string }
-
-/**
- * The reply's `buttons`, checked: null when there are none, `{ error }` when they cannot be sent as given.
- * Labels are plain text on every surface; a newline or control character is refused rather than rewritten.
- */
-export function parseReplyButtons(raw: unknown, args: { text?: unknown; stickers?: unknown }): { buttons: ReplyButton[] } | { error: string } | null {
-  if (raw === undefined || raw === null) return null;
-  if (!Array.isArray(raw)) return { error: "buttons must be a list of { label, value? }" };
-  if (raw.length === 0) return null;
-  if (raw.length > REPLY_BUTTONS_MAX) return { error: `at most ${REPLY_BUTTONS_MAX} buttons on one reply (${raw.length} given)` };
-  if (typeof args.text !== "string" || !args.text.trim()) return { error: "buttons need text: they sit on the reply's message" };
-  if (Array.isArray(args.stickers) && args.stickers.length) return { error: "buttons and stickers cannot go on one reply: send the stickers in another reply" };
-  const out: ReplyButton[] = [];
-  const seen = new Set<string>();
-  for (const [i, b] of raw.entries()) {
-    if (!b || typeof b !== "object" || Array.isArray(b)) return { error: `buttons[${i}] must be { label, value? }` };
-    const { label, value } = b as Record<string, unknown>;
-    if (typeof label !== "string" || !label.trim()) return { error: `buttons[${i}].label must be non-empty text` };
-    if (label.length > REPLY_BUTTON_LABEL_MAX) return { error: `buttons[${i}].label is ${label.length} characters; at most ${REPLY_BUTTON_LABEL_MAX}` };
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f]/.test(label)) return { error: `buttons[${i}].label must be one line of text` };
-    if (value !== undefined && typeof value !== "string") return { error: `buttons[${i}].value must be text` };
-    if (typeof value === "string" && value.length > REPLY_BUTTON_VALUE_MAX) return { error: `buttons[${i}].value is ${value.length} characters; at most ${REPLY_BUTTON_VALUE_MAX}` };
-    const trimmed = label.trim();
-    if (seen.has(trimmed)) return { error: `buttons[${i}].label "${trimmed}" is used twice` };
-    seen.add(trimmed);
-    out.push({ label: trimmed, value: typeof value === "string" && value !== "" ? value : trimmed });
-  }
-  return { buttons: out };
-}
+import { REPLY_BUTTONS_MAX, REPLY_BUTTON_TTL_MS, type ReplyButton } from "./reply-button-format.js";
+export { REPLY_BUTTONS_MAX, REPLY_BUTTON_LABEL_MAX, REPLY_BUTTON_VALUE_MAX, REPLY_BUTTON_TTL_MS,
+  parseReplyButtons, replyButtonClickText, type ReplyButton } from "./reply-button-format.js";
 
 export function newReplyButtonsId(): string { return randomBytes(16).toString("hex"); }
 /** What a platform carries for one button: an unguessable set id and the button's index — never its label or value. */
 export function replyButtonCallback(id: string, index: number): string { return `${REPLY_BUTTON_PREFIX}${id}:${index}`; }
 export function parseReplyButtonCallback(data: string): { id: string; index: number } | null {
-  const m = /^rb:([0-9a-f]{32}):(\d{1,2})$/.exec(data);
+  const m = promptCallbackPattern(REPLY_BUTTON_PREFIX, /([0-9a-f]{32}):(\d{1,2})$/).exec(data);
   if (!m) return null;
   const index = Number(m[2]);
   return index < REPLY_BUTTONS_MAX ? { id: m[1]!, index } : null;
-}
-
-/** The message the agent receives for a click: an ordinary inbound line, marked as a button. */
-export function replyButtonClickText(b: ReplyButton): string {
-  return b.value === b.label ? `[button] ${b.label}` : `[button] ${b.label} (value: ${b.value})`;
 }
 
 /** Where buttons cannot be shown: the choices as text, so the question can still be answered by writing back. */
@@ -110,7 +74,7 @@ export interface ReplyButtonSet {
    * buttons, the first click answers for everyone.
    */
   poll: PollConfig | null;
-  /** #1823: when the poll stopped taking votes (at or after its deadline). */
+  /** When the set stopped accepting answers, independently of its platform edit. */
   closedAt: number | null;
   /** #1823: when the results were handed to the delivery outbox (idempotent per poll: the agent gets them once). */
   resultsAt: number | null;
@@ -209,6 +173,13 @@ export class ReplyButtonStore {
     return r ? fromRow(r) : null;
   }
 
+  /** Older Telegram keyboards had one generic callback on the settled message. */
+  settledAtPlace(adapterId: string, chatId: string, threadId: string | undefined, messageId: string): ReplyButtonSet | null {
+    const row = this.db.prepare(`SELECT * FROM reply_buttons WHERE adapter_id=? AND chat_id=? AND thread_id=?
+      AND message_id=? AND poll IS NULL AND settled_at IS NOT NULL`).get(adapterId, chatId, threadId ?? "", messageId) as Row | undefined;
+    return row ? fromRow(row) : null;
+  }
+
   /**
    * One click, already placed on this set's message by the caller (replyButtonsClickPlace). The first permitted click
    * consumes the whole set, atomically: of two clicks racing here only one changes the row.
@@ -218,12 +189,13 @@ export class ReplyButtonStore {
     if (!set) return { ok: false, reason: "missing" };
     if (set.messageId === null) return { ok: false, reason: "pending", set };
     if (set.consumedAt !== null) return { ok: false, reason: "used", set };
-    if (now >= set.expiresAt) return { ok: false, reason: "expired", set };
+    if (set.closedAt !== null || set.settledAt !== null || now >= set.expiresAt) return { ok: false, reason: "expired", set };
     const button = set.buttons[index];
     if (!button) return { ok: false, reason: "missing", set };
     if (set.poll) return { ok: false, reason: "missing", set };          // a poll is voted on, never consumed
     const won = this.db.prepare(`UPDATE reply_buttons SET consumed_at = ?, chosen_index = ?, chosen_by = ?
-      WHERE id = ? AND consumed_at IS NULL AND message_id IS NOT NULL AND expires_at > ? AND poll IS NULL`).run(now, index, by, id, now).changes === 1;
+      WHERE id = ? AND consumed_at IS NULL AND closed_at IS NULL AND settled_at IS NULL AND message_id IS NOT NULL
+        AND expires_at > ? AND poll IS NULL`).run(now, index, by, id, now).changes === 1;
     const after = this.get(id)!;
     return won ? { ok: true, set: after, button } : { ok: false, reason: after.consumedAt !== null ? "used" : "expired", set: after };
   }
@@ -239,17 +211,22 @@ export class ReplyButtonStore {
   /** Claims never delivered nor released — in flight now, or left by a process that stopped mid-delivery. */
   undeliveredClaims(): ReplyButtonSet[] {
     return (this.db.prepare(`SELECT * FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL
-      AND consumed_at IS NOT NULL AND delivered_at IS NULL ORDER BY created_at, id`).all() as Row[]).map(fromRow);
+      AND closed_at IS NULL AND consumed_at IS NOT NULL AND delivered_at IS NULL ORDER BY created_at, id`).all() as Row[]).map(fromRow);
   }
   /** The platform message shows the final state now (chosen or expired). */
   markSettled(id: string, now: number): void { this.db.prepare("UPDATE reply_buttons SET settled_at = ? WHERE id = ? AND settled_at IS NULL").run(now, id); }
+  /** End a reply's interaction independently of whether the platform edit succeeds. */
+  closeReply(id: string, now: number): void {
+    this.db.prepare("UPDATE reply_buttons SET closed_at = ? WHERE id = ? AND poll IS NULL AND closed_at IS NULL").run(now, id);
+  }
   /**
    * Sets that ended and whose message does not show it yet: a delivered choice, or an expiry nobody claimed. A claim
-   * still being delivered is neither (#1500 review): it may yet be released.
+   * still being delivered is neither (#1500 review): it may yet be released. A recorded close also stays pending
+   * across restart or a clock change.
    */
   unsettled(now: number): ReplyButtonSet[] {
     return (this.db.prepare(`SELECT * FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL AND poll IS NULL
-      AND (delivered_at IS NOT NULL OR (consumed_at IS NULL AND expires_at <= ?))`).all(now) as Row[]).map(fromRow);
+      AND (closed_at IS NOT NULL OR delivered_at IS NOT NULL OR (consumed_at IS NULL AND expires_at <= ?))`).all(now) as Row[]).map(fromRow);
   }
   /**
    * The earliest expiry or poll deadline not yet handled, for the one sweep timer — one already past included (#3197):
@@ -258,7 +235,7 @@ export class ReplyButtonStore {
    */
   nextExpiry(): number | null {
     const r = this.db.prepare(`SELECT MIN(expires_at) AS t FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL
-      AND ((poll IS NULL AND consumed_at IS NULL) OR (poll IS NOT NULL AND closed_at IS NULL))`).get() as { t: number | null };
+      AND closed_at IS NULL AND (poll IS NOT NULL OR consumed_at IS NULL)`).get() as { t: number | null };
     return r.t ?? null;
   }
 
@@ -330,11 +307,13 @@ export class ReplyButtonStore {
       .all(instance, ...messageIds) as Row[];
     return rows.map(fromRow);
   }
-  /** Settled sets older than `before` are history the store no longer needs. */
+  /** Ended sets older than `before` are history the store no longer needs. */
   prune(before: number): number {
     // A poll's results not yet handed over are kept whatever its age: they are owed to the agent.
-    const n = this.db.prepare("DELETE FROM reply_buttons WHERE settled_at IS NOT NULL AND settled_at < ? AND (poll IS NULL OR results_at IS NOT NULL)").run(before).changes;
+    const n = this.db.prepare("DELETE FROM reply_buttons WHERE COALESCE(settled_at, closed_at) < ? AND (poll IS NULL OR results_at IS NOT NULL)").run(before).changes;
     if (n) this.db.prepare("DELETE FROM poll_ballots WHERE poll_id NOT IN (SELECT id FROM reply_buttons)").run();
     return n;
   }
 }
+
+export { REPLY_BUTTON_PREFIX } from "./prompts/registry.js";

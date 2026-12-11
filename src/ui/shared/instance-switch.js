@@ -9,12 +9,15 @@ import { openSearch } from "./app-shell.js";
 import { t } from "./app-i18n.js";
 import { chatPath, detailsPath, logPath, viewPath } from "./app-route.js";
 import { supportsInstanceFeature } from "./instance-nav.js";
+import { appStore } from "./app-store.js";
 
 /**
  * current: "chat" | "view" | "log" | "details". #1218: Log sits between View and Details. `data-label`: each tab is as
  * wide as its label in the current tab's weight (app.css), so the bar keeps its size whichever tab is current.
  */
 export function InstanceSwitch({ name, current, guest = false, instance }) {
+  // M-4327: a page that passes no record still shows only the views this agent has (a Windows agent has no View).
+  instance ??= (appStore.get().instances || []).find(i => i.name === name);
   const pane = paneContext.usePane?.();
   const follow = (e, href) => {
     if (!pane?.navigate || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;

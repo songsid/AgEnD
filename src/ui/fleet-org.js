@@ -12,6 +12,7 @@ import { t, register } from "/assets/app-i18n.js";
 import { chatPath } from "/assets/app-route.js";
 import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
+import { reportingTree } from "/assets/reporting-tree.js";
 import { backendLabel, modelText, namesOf } from "/assets/instance-nav.js";
 
 register("org", {
@@ -21,6 +22,7 @@ register("org", {
     missing: "Not in the fleet", thread_discord: "Discord thread", thread_telegram: "Telegram topic", openChat: "Open chat",
     classic: "ClassicBot room", empty: "No instances yet", emptyHint: "Instances and teams show here once the fleet has them.",
     noTeams: "No teams yet — define them in Fleet → Teams to group the chart.", newTab: "(opens in a new tab)",
+    reportsTo: "Reports to {0}",
     sending: "Sending:", queuedNote: "(queued)", workingNote: "(in progress)",
   },
   "zh-TW": {
@@ -29,6 +31,7 @@ register("org", {
     missing: "不在 fleet 中", thread_discord: "Discord 討論串", thread_telegram: "Telegram topic", openChat: "開啟聊天",
     classic: "ClassicBot 頻道", empty: "還沒有 Agent", emptyHint: "fleet 有 Agent 和團隊後會顯示在這裡。",
     noTeams: "還沒有團隊——到 Fleet → 團隊 定義後，組織圖會依團隊分組。", newTab: "（在新分頁開啟）",
+    reportsTo: "直屬於 {0}",
     sending: "傳送中：", queuedNote: "（排隊中）", workingNote: "（進行中）",
   },
 });
@@ -89,7 +92,9 @@ export function buildOrgView(org, app) {
   const node = (name) => {
     const i = live.get(name) || null;
     const waits = Object.prototype.hasOwnProperty.call(awaiting, name) ? awaiting[name] : null;
-    return { name, i, info: info[name] || {}, state: orgState(i, (app.exec || {})[name], waits, needs.get(name) || 0) };
+    const data = Object.hasOwn(info, name) ? info[name] || {} : {};
+    const manager = i && live.get(data.reports_to);
+    return { name, i, info: data, ...(manager && manager !== i ? { manager } : {}), state: orgState(i, (app.exec || {})[name], waits, needs.get(name) || 0) };
   };
   const counts = (nodes) => {
     const c = {};
@@ -119,7 +124,13 @@ function Sending({ list }) {
   return html`<p class="org-sending"><span class="muted">${to("sending")}</span> ${list.map((s, i) => html`<span key=${s.key} class=${`org-send k-${s.kind}`}>${i ? ", " : ""}${KIND_WORD[s.kind] || s.kind} → ${s.to}${s.working ? ` ${to("workingNote")}` : s.queued ? ` ${to("queuedNote")}` : ""}</span>`)}</p>`;
 }
 
-function Node({ n, sending }) {
+function OrgNodes({ rows, sending, nested = false }) {
+  return html`<ul class=${nested ? "org-nodes org-reports" : "org-nodes"}>${rows.map(({ item, children }) =>
+    html`<${Node} key=${item.name} n=${item} sending=${sending} children=${children} />`)}</ul>`;
+}
+
+function Node({ n, sending, children = [] }) {
+  const outgoing = sending?.get(n.name);
   const alias = n.i && typeof n.i.display_name === "string" && n.i.display_name.trim() && n.i.display_name.trim() !== n.name ? n.i.display_name.trim() : "";
   const thread = n.info.thread;
   const model = n.i && n.i.model ? modelText(n.i) : "";
@@ -131,7 +142,8 @@ function Node({ n, sending }) {
       <span class=${`org-state st-${n.state}`}>${to(n.state)}</span>
     </div>
     ${n.info.description ? html`<p class="org-desc" title=${n.info.description}>${n.info.description}</p>` : null}
-    ${sending && sending.length ? html`<${Sending} list=${sending} />` : null}
+    ${n.manager ? html`<p class="muted org-manager">${to("reportsTo", namesOf(n.manager).primary)}</p>` : null}
+    ${outgoing?.length ? html`<${Sending} list=${outgoing} />` : null}
     ${n.i ? html`<div class="org-meta">${n.i.backend ? html`<span class="org-chip">${n.i.backend}</span>` : null}
       ${model ? html`<span class="org-model mono" title=${model}>${model}</span>` : null}
       ${n.info.classic ? html`<span class="org-chip">${to("classic")}</span>` : null}</div>` : null}
@@ -141,17 +153,19 @@ function Node({ n, sending }) {
         <${Icon} name="external" size=${14} />${to(`thread_${thread.platform}`)}<span class="sr-only"> ${to("newTab")}</span></a>` : null}
       ${n.i ? html`<a class="org-link" href=${chatPath(n.name)}><${Icon} name="chat" size=${14} />${to("openChat")}</a>` : null}
     </div>` : null}
+    ${children.length ? html`<${OrgNodes} rows=${children} sending=${sending} nested=${true} />` : null}
   </li>`;
 }
 
 function Team({ id, name, description, nodes, counts, icon, sending }) {
+  const { roots } = reportingTree(nodes, (n) => n.name, (n) => n.manager?.name);
   return html`<section class="org-team" aria-labelledby=${id}>
     <header class="org-team-head">
       <h3 id=${id}><${Icon} name=${icon} size=${16} /><span>${name}</span></h3>
       ${description ? html`<p class="org-team-desc">${description}</p>` : null}
       <div class="org-team-sub"><span class="muted">${count("member", "members", nodes.length)}</span><${OrgSummary} counts=${counts} /></div>
     </header>
-    <ul class="org-nodes">${nodes.map((n) => html`<${Node} key=${n.name} n=${n} sending=${sending && sending.get(n.name)} />`)}</ul>
+    <${OrgNodes} rows=${roots} sending=${sending} />
   </section>`;
 }
 
@@ -168,7 +182,7 @@ export function OrgChart({ org, app, bare = false, sending = null }) {
     ${bare ? null : html`<div class="list-head org-head"><span>${count("instance", "instances", view.total)}</span><${OrgSummary} counts=${view.counts} /></div>`}
     ${view.top.length ? html`<section class="org-top" aria-labelledby="org-general">
       <h3 id="org-general" class="sr-only">${to("general")}</h3>
-      <ul class="org-nodes">${view.top.map((n) => html`<${Node} key=${n.name} n=${n} sending=${sending && sending.get(n.name)} />`)}</ul>
+      <ul class="org-nodes">${view.top.map((n) => html`<${Node} key=${n.name} n=${n} sending=${sending} />`)}</ul>
     </section>` : null}
     ${view.teams.length ? null : html`<p class="note org-note">${to("noTeams")}</p>`}
     <div class="org-teams">

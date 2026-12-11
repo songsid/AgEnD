@@ -672,14 +672,13 @@ describe("MuseBackend keys and commands", () => {
     expect(backend.requiresDeliveryEnterRetry()).toBe(true);
   });
 
-  it("steers a running turn rather than queueing for the next one", () => {
-    // Submitting mid-turn is taken INTO that turn ("steering the running
-    // turn"), which is not what supportsQueuedInput describes.
+  it("takes a busy hand-off: input submitted mid-run is queued into that run's next step (M-4323)", () => {
+    // Submitting mid-run goes into muse's queue ("◆ Queued input", "steering the running turn") and is taken at the
+    // run's next model step — the semantics Claude Code's queue has at a tool boundary (#1169). Without it every
+    // delivery waited for the end of a run that lasted up to half an hour. Proven on the box: readInputRow.
     expect(backendSupportsSteer("muse")).toBe(true);
-    // Optional on the interface and deliberately not implemented, so the
-    // default applies — read it through the interface, which is where the
-    // absence means something.
-    expect((backend as CliBackend).supportsQueuedInput?.() ?? false).toBe(false);
+    expect((backend as CliBackend).supportsQueuedInput?.()).toBe(true);
+    expect(typeof (backend as CliBackend).readInputRow).toBe("function");
   });
 
   it("changes effort in place, with the levels muse actually took", () => {

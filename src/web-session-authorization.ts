@@ -1,3 +1,7 @@
+import {
+  AUTHORIZATION_CALLBACK_PREFIX,
+  promptCallbackPattern,
+} from "./prompts/registry.js";
 /**
  * #1939 S2b (design §0, §0.1): "Authorize this browser". A signed-in session asks; AgEnD posts a Confirm card in the DM of
  * the account the session was signed in as; **Confirm** there authorizes that session, **Not me** signs it out. The card
@@ -10,18 +14,85 @@
  *   and says so (no buttons) when it ends;
  * - when no DM can be sent, the adapter's General gets one line with no details.
  * Durations use a monotonic clock; what the card shows is wall-clock time.
+ * M-4333 (D4): a live card (pending, or confirmed with Not me) is kept on disk too, so after a restart Not me still signs
+ * the session out and Confirm is still judged at the tap. A press on a card that is unknown or spent is told so, and its
+ * buttons are removed with its text kept.
  */
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { atomicWriteFileSync } from "./atomic-write.js";
 import type { WebAuthorityRefusal, WebPeer } from "./authority/web-authority.js";
 
 export const AUTHORIZATION_CARD_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_ASKS_PER_HOUR = 3;
 const HOUR_MS = 3_600_000;
-export const AUTHORIZATION_CALLBACK_PREFIX = "wauth:";
 
 export type AuthorizationAskRefusal = WebAuthorityRefusal | "pending" | "rate_limited" | "dm_unavailable";
 
 export interface AuthorizationOwner { adapterId: string; userId: string }
+
+/** M-4333: a live card as kept on disk. Wall-clock times only (a monotonic clock does not survive a restart). */
+export interface PersistedAuthorizationCard {
+  nonce: string;
+  handle: string;
+  owner: AuthorizationOwner;
+  label: string;
+  peer: WebPeer;
+  state: "pending" | "confirmed";
+  where: { chatId: string; messageId: string };
+  /** Pending: when it expires. */
+  expiresAtWall?: number;
+  /** Confirmed: when its authorization ends. */
+  until?: number;
+}
+
+/** Where live cards are kept. `save` is told every live card each time one changes. */
+export interface AuthorizationCardStore {
+  load(): PersistedAuthorizationCard[];
+  save(cards: PersistedAuthorizationCard[]): void;
+}
+
+/** At most this many live cards kept (one per signed-in session, as the authorizations). */
+export const AUTHORIZATION_CARDS_MAX = 256;
+const PEERS: readonly string[] = ["loopback", "lan", "named_link", "quick_link"];
+const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+function validCard(v: unknown): v is PersistedAuthorizationCard {
+  if (!v || typeof v !== "object") return false;
+  const c = v as Record<string, any>;
+  return typeof c.nonce === "string" && /^[0-9a-f]{32}$/.test(c.nonce) && typeof c.handle === "string" && /^[0-9a-f]{16}$/.test(c.handle)
+    && !!c.owner && text(c.owner.adapterId, 200) && text(c.owner.userId, 200) && typeof c.label === "string" && c.label.length <= 400
+    && PEERS.includes(c.peer) && !!c.where && text(c.where.chatId, 200) && text(c.where.messageId, 200)
+    && (c.state === "pending" ? time(c.expiresAtWall) : c.state === "confirmed" && time(c.until));
+}
+
+/**
+ * M-4333: `web-authorization-cards.json` beside the fleet (0600, atomic). It holds what a card needs to be answered after
+ * a restart — the session's opaque handle (never its cookie), the account it was sent to and where the card is. Losing
+ * it only makes those cards answer "no longer active"; it can never authorize anything (Confirm is judged at the tap).
+ */
+export function fileAuthorizationCardStore(path: string, log: { warn(obj: object, msg?: string): void }): AuthorizationCardStore {
+  return {
+    load() {
+      let raw: string;
+      try { raw = readFileSync(path, "utf8"); } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn({ path }, "Web authorization cards unreadable; none are kept");
+        return [];
+      }
+      try {
+        const v = JSON.parse(raw) as { v?: unknown; cards?: unknown };
+        if (v.v !== 1 || !Array.isArray(v.cards)) return [];
+        return v.cards.slice(0, AUTHORIZATION_CARDS_MAX).filter(validCard).map(c => ({ nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId },
+          label: c.label, peer: c.peer, state: c.state, where: { chatId: c.where.chatId, messageId: c.where.messageId },
+          ...(c.state === "pending" ? { expiresAtWall: c.expiresAtWall } : { until: c.until }) }));
+      } catch { log.warn({ path }, "Web authorization cards unreadable; none are kept"); return []; }
+    },
+    save(cards) {
+      atomicWriteFileSync(path, JSON.stringify({ v: 1, cards: cards.slice(-AUTHORIZATION_CARDS_MAX) }) + "\n", { mode: 0o600 });
+    },
+  };
+}
 
 interface Card {
   nonce: string;
@@ -58,6 +129,8 @@ export interface AuthorizationCardText {
   confirmLabel(): string;
   notMeLabel(): string;
   notYours(): string;
+  /** M-4333: a press on a card that is unknown here or already spent. */
+  spent(): string;
 }
 
 export interface SessionAuthorizationDeps {
@@ -74,7 +147,8 @@ export interface SessionAuthorizationDeps {
   /** Edit the card in place: new text, these buttons (none: removed). */
   editCard(owner: AuthorizationOwner, where: { chatId: string; messageId: string }, text: string, choices: Array<{ id: string; label: string }>): Promise<void>;
   /** §3 at the tap, then record it (FleetManager.authorizeWebSession); the session read again by its handle. */
-  authorize(handle: string, peer: WebPeer): { ok: true; until: number } | { ok: false; refusal: WebAuthorityRefusal | "session_gone" };
+  /** M-4333: `owner` is the account the card was sent to; a session owned by another account is not authorized. */
+  authorize(handle: string, peer: WebPeer, owner: AuthorizationOwner): { ok: true; until: number } | { ok: false; refusal: WebAuthorityRefusal | "session_gone" };
   /**
    * Not me: sign this session out and end its authorization. `durable`: the sign-out is recorded (WebSessionStore:
    * false only when the file could neither be rewritten nor removed — a restart may bring the session back);
@@ -82,6 +156,10 @@ export interface SessionAuthorizationDeps {
    */
   signOut(handle: string): { durable: boolean; authorizationDurable: boolean };
   event(type: string, payload: Record<string, unknown>): void;
+  /** M-4333: live cards on disk (absent: memory only). */
+  store?: AuthorizationCardStore;
+  /** M-4333: take the buttons off a pressed message and keep its text (a card this process does not hold). */
+  removeButtons?(adapterId: string, at: { chatId: string; messageId: string; threadId?: string }): Promise<void>;
   text: AuthorizationCardText;
   log: { warn(obj: object, msg?: string): void };
 }
@@ -92,8 +170,57 @@ export class SessionAuthorizationRequests {
   private pendingByHandle = new Map<string, Card>();
   /** Monotonic times of each account's asks in the last hour. */
   private asks = new Map<string, number[]>();
+  private restored = false;
 
   constructor(private readonly deps: SessionAuthorizationDeps) {}
+
+  /**
+   * M-4333: bring back the live cards a previous run left (FleetManager calls this once its adapters are up; any use
+   * before that does it first). A pending card keeps the time it had left; one whose time ran out while AgEnD was down
+   * is marked expired, and a confirmed one whose authorization ended is marked ended.
+   */
+  restore(): void {
+    if (this.restored) return;
+    this.restored = true;
+    let cards: PersistedAuthorizationCard[] = [];
+    try { cards = this.deps.store?.load() ?? []; } catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web authorization cards could not be read"); }
+    const wall = this.deps.wallNow();
+    for (const p of cards) {
+      if (this.byNonce.has(p.nonce)) continue;
+      const c: Card = { nonce: p.nonce, handle: p.handle, owner: { ...p.owner }, label: p.label, peer: p.peer, state: p.state, where: { ...p.where },
+        expiresAt: this.deps.now() + Math.max(0, (p.expiresAtWall ?? wall) - wall), ...(p.until !== undefined ? { until: p.until } : {}) };
+      this.byNonce.set(c.nonce, c);
+      if (c.state === "pending") {
+        if (this.pendingByHandle.get(c.handle)?.state === "pending") { this.byNonce.delete(c.nonce); continue; }
+        this.pendingByHandle.set(c.handle, c);
+        const left = c.expiresAt - this.deps.now();
+        if (left <= 0) { void this.expire(c); continue; }
+        c.timer = setTimeout(() => { void this.expire(c); }, left);
+        c.timer.unref?.();
+      } else this.armEnd(c);
+    }
+    this.persist();
+  }
+
+  /** M-4333: every live card to disk (best effort: a card memory still holds keeps working until a restart). */
+  private persist(): void {
+    if (!this.deps.store) return;
+    const cards: PersistedAuthorizationCard[] = [];
+    for (const c of this.byNonce.values()) {
+      if (!c.where || (c.state !== "pending" && c.state !== "confirmed")) continue;
+      cards.push({ nonce: c.nonce, handle: c.handle, owner: { ...c.owner }, label: c.label, peer: c.peer, state: c.state, where: { ...c.where },
+        ...(c.state === "pending" ? { expiresAtWall: this.deps.wallNow() + Math.max(0, c.expiresAt - this.deps.now()) } : { until: c.until }) });
+    }
+    try { this.deps.store.save(cards); } catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web authorization cards could not be saved"); }
+  }
+
+  /** A confirmed card ends with its authorization (now, when that is already past). */
+  private armEnd(c: Card): void {
+    const left = (c.until ?? 0) - this.deps.wallNow();
+    if (left <= 0) { void this.end(c); return; }
+    const end = setTimeout(() => { void this.end(c); }, Math.min(left, 2 ** 31 - 1));
+    end.unref?.();
+  }
 
   private choices(c: Card, confirm: boolean): Array<{ id: string; label: string }> {
     return [
@@ -114,6 +241,7 @@ export class SessionAuthorizationRequests {
    * run late): the app never shows "waiting 0:00", and a new ask is not refused as "pending".
    */
   private livePending(handle: string): Card | null {
+    this.restore();
     const c = this.pendingByHandle.get(handle);
     if (!c || c.state !== "pending") return null;
     if (this.deps.now() >= c.expiresAt) { void this.expire(c); return null; }
@@ -158,6 +286,7 @@ export class SessionAuthorizationRequests {
     c.where = where;
     c.timer = setTimeout(() => { void this.expire(c); }, AUTHORIZATION_CARD_TTL_MS);
     c.timer.unref?.();
+    this.persist();
     this.deps.event("session_authorization_issued", { challenge: c.nonce, session: c.handle, actor: key, peer: c.peer });
     return { ok: true, expiresInMs: AUTHORIZATION_CARD_TTL_MS };
   }
@@ -182,9 +311,10 @@ export class SessionAuthorizationRequests {
       return { sent: false };
     }
     c.where = where;
+    this.restore();
     this.byNonce.set(c.nonce, c);
-    const end = setTimeout(() => { void this.end(c); }, Math.max(0, Math.min(input.until - this.deps.wallNow(), 2 ** 31 - 1)));
-    end.unref?.();
+    this.armEnd(c);
+    this.persist();
     return { sent: true };
   }
 
@@ -204,6 +334,7 @@ export class SessionAuthorizationRequests {
     c.state = "expired";
     this.forget(c);
     this.byNonce.delete(c.nonce);
+    this.persist();
     this.deps.event("session_authorization_expired", { challenge: c.nonce, session: c.handle, actor: `${c.owner.adapterId}:${c.owner.userId}`, peer: c.peer });
     await this.edit(c, this.deps.text.expired({ label: c.label }), null);
   }
@@ -213,15 +344,17 @@ export class SessionAuthorizationRequests {
     if (c.state !== "confirmed" || this.byNonce.get(c.nonce) !== c) return;
     c.state = "ended";
     this.byNonce.delete(c.nonce);
+    this.persist();
     await this.edit(c, this.deps.text.ended({ label: c.label }), null);
   }
 
   /** A tap on a card's button. Only the account it was sent to may tap it; anyone else is told it is not theirs. */
-  async handleCallback(data: { callbackData: string; userId?: string; ack?: (notice?: string) => void }, adapterId: string): Promise<boolean> {
+  async handleCallback(data: { callbackData: string; userId?: string; chatId?: string; messageId?: string; threadId?: string; ack?: (notice?: string) => void }, adapterId: string): Promise<boolean> {
     if (!data.callbackData.startsWith(AUTHORIZATION_CALLBACK_PREFIX)) return false;
-    const m = /^wauth:([0-9a-f]{32}):(confirm|notme)$/.exec(data.callbackData);
+    this.restore();
+    const m = promptCallbackPattern(AUTHORIZATION_CALLBACK_PREFIX, /([0-9a-f]{32}):(confirm|notme)$/).exec(data.callbackData);
     const c = m ? this.byNonce.get(m[1]!) : undefined;
-    if (!m || !c) { data.ack?.(); return true; }
+    if (!m || !c) { await this.spent(data, adapterId); return true; }
     if (c.owner.adapterId !== adapterId || c.owner.userId !== String(data.userId ?? "")) { data.ack?.(this.deps.text.notYours()); return true; }
     const key = `${c.owner.adapterId}:${c.owner.userId}`;
     if (m[2] === "notme") {
@@ -230,6 +363,7 @@ export class SessionAuthorizationRequests {
       c.state = was === "confirmed" ? "revoked" : "denied";
       this.forget(c);
       this.byNonce.delete(c.nonce);
+      this.persist();
       const out = this.deps.signOut(c.handle);
       this.deps.event("session_authorization_failed", { challenge: c.nonce, session: c.handle, actor: key, peer: c.peer, reason: was === "confirmed" ? "not_me_after_confirm" : "not_me",
         ...(out.durable ? {} : { durable: false }), ...(out.authorizationDurable ? {} : { authorization_durable: false }) });
@@ -243,24 +377,42 @@ export class SessionAuthorizationRequests {
       return true;
     }
     // Confirm: only a pending card, before it expires, judged now.
-    if (c.state !== "pending" || this.deps.now() >= c.expiresAt) { data.ack?.(); if (c.state === "pending") await this.expire(c); return true; }
+    if (c.state !== "pending" || this.deps.now() >= c.expiresAt) {
+      data.ack?.(this.deps.text.spent());
+      if (c.state === "pending") await this.expire(c);
+      return true;
+    }
     this.forget(c);
-    const r = this.deps.authorize(c.handle, c.peer);
+    const r = this.deps.authorize(c.handle, c.peer, c.owner);
     data.ack?.();
     if (!r.ok) {
       c.state = "refused";
       this.byNonce.delete(c.nonce);
+      this.persist();
       this.deps.event("session_authorization_failed", { challenge: c.nonce, session: c.handle, actor: key, peer: c.peer, reason: r.refusal });
       await this.edit(c, this.deps.text.refused({ label: c.label, refusal: r.refusal }), null);
       return true;
     }
     c.state = "confirmed";
     c.until = r.until;
+    this.persist();
     this.deps.event("session_authorization_verified", { challenge: c.nonce, session: c.handle, actor: key, peer: c.peer });
     // The card stays as the notice, with Not me, for as long as the authorization lasts; then it says it ended.
     await this.edit(c, this.deps.text.confirmed({ label: c.label, peer: c.peer, until: r.until }), false);
-    const end = setTimeout(() => { void this.end(c); }, Math.max(0, Math.min(c.until - this.deps.wallNow(), 2 ** 31 - 1)));
-    end.unref?.();
+    this.armEnd(c);
     return true;
   }
+
+  /**
+   * M-4333: a press on a card this process does not hold (spent, or from before card storage). Told so, and its buttons
+   * are removed with the text kept: there is no card to say what it was, and its text still says what it asked.
+   */
+  private async spent(data: { chatId?: string; messageId?: string; threadId?: string; ack?: (notice?: string) => void }, adapterId: string): Promise<void> {
+    data.ack?.(this.deps.text.spent());
+    if (!data.chatId || !data.messageId || !this.deps.removeButtons) return;
+    try { await this.deps.removeButtons(adapterId, { chatId: data.chatId, messageId: data.messageId, ...(data.threadId ? { threadId: data.threadId } : {}) }); }
+    catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Could not remove a spent authorization card's buttons"); }
+  }
 }
+
+export { AUTHORIZATION_CALLBACK_PREFIX } from "./prompts/registry.js";

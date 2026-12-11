@@ -204,7 +204,7 @@ channels:
 
 ### defaults
 
-All fields from `instances.<name>` can be set here as shared defaults. Additional defaults-only fields:
+All inheritable fields from `instances.<name>` can be set here as shared defaults. Additional defaults-only fields:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -246,7 +246,7 @@ Restart deduplication keeps a separate owner/boot checkpoint (IDs and timestamp 
 
 `tool_set` enforces policy for the resolved instance identity, not isolation between shell-capable agents on the same uid. A sibling can read another instance’s `agent.token` or use its IPC socket; see [the shared-account threat model](SECURITY.md#tool-profiles-and-the-shared-host-account).
 
-Any identified creator may set a new agent's `tool_set` through `create_instance` or `deploy_template`, without a confirmation card. Changing an existing agent's `tool_set` through `update_instance_config` stays General-only, including `update_instance_config({ name, config: { tool_set: "worker" } })`. The order, highest privilege first, is `full`, `general`, `coordinator`, `worker`, `standard`, `minimal`. A creator may set a profile at or below its own resolved profile. `full` and `general` are never grantable by a non-General creator; a creator already on one of those is capped at `coordinator`. General may still set any writable profile; `general` is assigned by role, never written. Above the cap is refused, and the refusal names the cap. Omitting `tool_set` still means `worker`, unless fleet defaults would copy a higher profile onto the new instance. These tools refuse `skipPermissions` for everyone. General’s default profile includes `get_instance_logs`, `get_fleet_config`, `validate_config` and `list_deployments`, but excludes `checkout_repo` and `release_repo`. Sensitive Settings confirmations are unchanged. Nobody can change their own `tool_set` through a tool, including a create operation that resolves to the existing agent; a person may still change it in Settings or fleet.yaml. This direct path covers portable/local agents only. Native Windows keeps its separate admin request for creation and for display name, description or model changes; set its `tool_set` in Settings on the host.
+Any identified creator may set a new agent's `tool_set` through `create_instance` or `deploy_template`, without a confirmation card. Changing an existing agent's `tool_set` through `update_instance_config` stays General-only, including `update_instance_config({ name, config: { tool_set: "worker" } })`. The order, highest privilege first, is `full`, `general`, `coordinator`, `worker`, `standard`, `minimal`. A creator may set a profile at or below its own resolved profile. `full` and `general` are never grantable by a non-General creator; a creator already on one of those is capped at `coordinator`. General may still set any writable profile; `general` is assigned by role, never written. Above the cap is refused, and the refusal names the cap. Omitting `tool_set` still means `worker`, unless fleet defaults would copy a higher profile onto the new instance. These tools refuse `skipPermissions` for everyone. General’s default profile includes `get_instance_logs`, `get_fleet_config`, `validate_config` and `list_deployments`, but excludes `checkout_repo` and `release_repo`. Sensitive Settings confirmations are unchanged. Nobody can change their own `tool_set` through a tool, including a create operation that resolves to the existing agent; a person may still change it in Settings or fleet.yaml. Native Windows agents are included: General's create_instance and update_instance_config (display name, description, model, `tool_set`) for one apply at once, with no admin confirmation. Another agent's Windows request still waits for a fleet admin (General's card, or Needs you for an admin whose web sign-in is verified), and cannot set `tool_set`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -255,6 +255,7 @@ Any identified creator may set a new agent's `tool_set` through `create_instance
 | `status_emojis` | object | — | This instance's own delivery-status emojis; overrides `channel.options.status_emojis` per key (see there) |
 | `description` | string | — | Human-readable role description |
 | `tags` | string[] | — | Capability tags for discovery |
+| `reports_to` | string | — | Display-only parent instance name. Set per instance. |
 | `topic_id` | number \| string | auto-created | Telegram topic ID or Discord thread ID |
 | `channel_id` | string | — | Bound channel adapter ID (for multi-channel) |
 | `general_topic` | boolean | `false` | Mark as General dispatcher instance |
@@ -304,7 +305,21 @@ rotate or restart sessions based on context usage or session age; context limits
 are handled by each CLI's own compaction. The legacy fields above have no built-in
 defaults and no effect.
 
----
+#### Reporting lines
+
+An instance may set `reports_to` to the exact name of another fleet instance. The dashboard uses it to show who reports to whom in Org chart (Canvas and List), the Custom sidebar and Office. Team membership, delegate targets and broadcast recipients follow their existing settings. A General is always a root. Self-references, unknown names and cycles are invalid. An agent's page in Settings has a **Reports to** picker under Advanced › Org chart. It offers the agents that aren't already under this one, and it's off for General. For a Windows agent, set `reports_to` in Settings › Advanced › Configuration editor. Removing a parent from Settings or with `delete_instance` clears its direct reports in the same save. An agent other than General that creates instances with `create_instance` or `deploy_template` becomes their `reports_to` by default (General's creations stay top-level); the call can name another instance, or pass `null` for none. A `runtime: "windows"` create takes no `reports_to`: set it in Settings › Advanced › Configuration editor after the agent is created.
+
+Add the fields to your existing instance entries. This example assumes `general` already exists.
+
+```yaml
+instances:
+  ppt-lead:
+    reports_to: general
+  figure-agent:
+    reports_to: ppt-lead
+```
+
+Set the fields in fleet.yaml and run `agend reload`. A reporting-only change applies without restarting agents. Reopen Org chart to refresh its structure. Settings → Advanced can edit an existing instance's field as well.
 
 ### teams
 

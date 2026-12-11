@@ -44,6 +44,8 @@ Now and then a person says a short line for their state in a speech bubble. A bu
 
 **Hover and click.** Hover over a person for their name, state and backend. Click (or tap) them, or press Enter on their entry in the desk list, to open their [profile card](#the-profile-card). Double-click a person to open their chat directly. **Find** dims everyone who doesn't match.
 
+In the whole-fleet auto desk layout, reports sit near their manager within the same room when `reports_to` is set. An admin can see the direct manager on the profile card when both agents are visible in the current Office. Stored and reserved seats keep their existing placement. Anonymous share links omit reporting lines.
+
 **The Office bar** is one row. On the left is what you're looking at; on the right are the actions (**Edit offices**, **Share…**) and **⚙ Display options**. On a phone, **⋯** opens all of it in a sheet, in the same order, with a **Display options** heading. A Hub room's office opens the same Display options from the gear under its zoom buttons.
 
 | Control | What it does | Kept |

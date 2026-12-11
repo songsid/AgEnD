@@ -20,6 +20,8 @@ import {
   type MuseDoorTokenRecord,
 } from "./muse-door-tokens.js";
 import { readBoundedWebBody } from "./web-body.js";
+import { z } from "zod";
+import { HandoffError, START_AGENT_DESCRIPTION, startAgentSchema } from "./fleet-door-start-agent.js";
 
 export const MUSE_DOOR_PATH = "/mcp/fleet";
 export const MUSE_DOOR_PROTOCOL = "2025-06-18";
@@ -30,6 +32,10 @@ const MAX_BODY = 128 * 1024;
 export interface MuseDoorRequest {
   /** Bound owner record, or null when the bearer is missing, wrong or revoked. */
   record: MuseDoorTokenRecord | null;
+  /** M-4357: this request's authority, checked live before and after the call and carried into a send. */
+  current?: () => boolean;
+  /** M-4349: the door's start_agent, when this Fleet offers it. Called with the call's arguments and its authority. */
+  startAgent?: (args: unknown, current: () => boolean) => Promise<unknown>;
 }
 
 export function museDoorBearer(header: unknown): string | null {
@@ -46,9 +52,15 @@ function rpcError(id: unknown, code: number, message: string): Record<string, un
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
-/** tools/list for the door: the connect tools, with send_message's agent optional (defaults to General). */
-export function museDoorToolsList(): Array<{ name: string; description: string; inputSchema: unknown }> {
-  return OWNER_APP_TOOLS.map(t => {
+/** M-4349: start_agent's listing, door only (the local owner-app control never lists it). */
+const START_AGENT_TOOL = (() => {
+  const { $schema: _version, ...inputSchema } = z.toJSONSchema(startAgentSchema);
+  return { name: "start_agent", description: START_AGENT_DESCRIPTION, inputSchema };
+})();
+
+/** tools/list for the door: the connect tools, with send_message's agent optional (defaults to General), and start_agent when offered. */
+export function museDoorToolsList(opts: { startAgent?: boolean } = {}): Array<{ name: string; description: string; inputSchema: unknown }> {
+  return [...OWNER_APP_TOOLS.map(t => {
     if (t.name !== "send_message") return { name: t.name, description: t.description, inputSchema: t.inputSchema };
     const schema = (t.inputSchema ?? {}) as Record<string, unknown>;
     const required = Array.isArray(schema.required)
@@ -59,7 +71,7 @@ export function museDoorToolsList(): Array<{ name: string; description: string; 
       description: `${t.description} Without an agent, ${MUSE_DOOR_DEFAULT_AGENT} answers.`,
       inputSchema: { ...schema, required },
     };
-  });
+  }), ...(opts.startAgent ? [START_AGENT_TOOL] : [])];
 }
 
 /**
@@ -92,16 +104,29 @@ export async function answerMuseDoor(
     }
     case "ping": return { jsonrpc: "2.0", id, result: {} };
     case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: museDoorToolsList() } };
+      return { jsonrpc: "2.0", id, result: { tools: museDoorToolsList({ startAgent: !!auth.startAgent }) } };
     case "tools/call": {
       const params = (m.params ?? {}) as Record<string, unknown>;
       if (typeof params.name !== "string") return rpcError(id, -32602, "tool name is required");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
+      if (params.name === "start_agent" && auth.startAgent) {
+        const authority = auth.current ?? (() => false);   // fails closed: start_agent needs the route's per-request check
+        try {
+          if (!authority()) throw new Error("This connection is no longer allowed. Create a new token in Settings › Access & security › Muse access.");
+          const result = await auth.startAgent(args, authority);
+          return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
+        } catch (err) {
+          const message = err instanceof z.ZodError ? err.issues.map(i => i.message).join("; ")
+            : err instanceof HandoffError || (err instanceof Error && /no longer allowed/.test(err.message)) ? err.message : "the call failed";
+          return rpcError(id, -32602, message);
+        }
+      }
       const filled = params.name === "send_message" && (args.agent === undefined || args.agent === null || args.agent === "")
         ? { ...args, agent: defaultAgent }
         : args;
       try {
-        const result = await dispatchOwnerApp(service, params.name, filled, () => service.current());
+        const authority = auth.current ?? (() => true);
+        const result = await dispatchOwnerApp(service, params.name, filled, () => authority() && service.current());
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
       } catch (err) {
         return rpcError(id, -32602, err instanceof Error ? err.message : "the call failed");
@@ -154,6 +179,29 @@ export function museDoorVia(
   };
 }
 
+/**
+ * M-4357: one owner-app service per door token, kept for this Fleet process. A service holds its sends' operation_ids
+ * in memory, so a retry with the operation_id a send returned has to reach the same service. Services for tokens that
+ * are no longer live (revoked, or replaced by a new token) are dropped on the next door call. A new owner-app host
+ * (the control restarted) starts over. The live token ids are read here, at the change, never from a caller's earlier
+ * snapshot: a token that is not live gets no service (null).
+ */
+export class MuseDoorServices<S> {
+  private readonly byToken = new Map<string, S>();
+  private host: object | null = null;
+  get(host: object, tokenId: string, liveTokenIds: () => ReadonlySet<string>, make: () => S): S | null {
+    if (host !== this.host) { this.byToken.clear(); this.host = host; }
+    const live = liveTokenIds();
+    for (const id of [...this.byToken.keys()]) if (!live.has(id)) this.byToken.delete(id);
+    if (!live.has(tokenId)) return null;
+    let service = this.byToken.get(tokenId);
+    if (!service) { service = make(); this.byToken.set(tokenId, service); }
+    return service;
+  }
+  has(tokenId: string): boolean { return this.byToken.has(tokenId); }
+  clear(): void { this.byToken.clear(); this.host = null; }
+}
+
 export interface MuseDoorLink {
   readonly named: boolean;
   isCurrent(): boolean;
@@ -174,6 +222,21 @@ export function checkMuseDoorCall(
   const record = tokens.verify(bearer);
   if (!record) return null;
   if (link && (!link.named || !link.isCurrent())) return null;
+  return museDoorAuthority(tokens, record.id, bindingOk);
+}
+
+/**
+ * M-4349: the door's one authority evaluator for a token id. A live call reaches it through checkMuseDoorCall (after the
+ * bearer and the link); the start_agent reconcile, which has no caller, calls it directly. The token must exist and
+ * not be revoked, and its binding must hold now.
+ */
+export function museDoorAuthority(
+  tokens: MuseDoorTokens,
+  tokenId: string,
+  bindingOk: (record: MuseDoorTokenRecord) => boolean,
+): MuseDoorTokenRecord | null {
+  const record = tokens.list().find(t => t.id === tokenId);
+  if (!record || record.revokedAt !== null) return null;
   return bindingOk(record) ? record : null;
 }
 

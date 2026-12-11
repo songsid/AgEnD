@@ -151,7 +151,7 @@ export function OwnedFleetRevoke({ fleet, onRevoked }) {
   return html`<button type="button" class="btn btn-sm btn-danger" disabled=${busy} onClick=${revoke}>${hq("revoke")}</button>
     ${error ? html`<small class="err" role="alert">${hq("revokeFailed")}</small>` : null}`;
 }
-export function PairingNotices({ admin = false, memberNotices = null, memberOrigin = null, empty = null, canReview = false, reviewMember = null }) {
+export function PairingNotices({ admin = false, memberNotices = null, memberOrigin = null, empty = null, canReview = false, reviewMember = null, pendingOnly = false }) {
   const c = hubClient(), live = useRef(true), epoch = useRef(0), acked = useRef(new Set());
   const [noticeError, setNoticeError] = useState(null);
   const [notices, setNotices] = useState(memberNotices || []);
@@ -231,6 +231,9 @@ export function PairingNotices({ admin = false, memberNotices = null, memberOrig
   }, [notices, target, memberNotices, historyOpen, historyCount]);
   // `empty`: what a page of its own shows with no notice (the Hub's Notices page, cid-hub-shell-parity); elsewhere nothing.
   if (!notices.length && !noticeError) return empty;
+  // M-4348: the card above every Fleet page shows only while a notice waits for review; the history stays in Settings → Hub
+  // and on the Hub's Notices page. Every hook above still runs, so a new notice brings the card back at once.
+  if (pendingOnly && !target && !noticeError) return empty;
   const historyLabel = hq("noticeHistory");
   const status = noticeError ? html`<p class="note" role="status" data-notices="retrying">${hr(noticeError)}</p>` : null;
   return html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}
@@ -253,6 +256,6 @@ export function MemberPairingNotices() {
     const off = c.subscribe(update); return () => { live = false; off(); };
   }, []);
   const origin = safeWebOrigin(pairing);
-  return origin && rows.length ? html`<${PairingNotices} key=${pairing.binding} memberNotices=${rows} memberOrigin=${origin}
+  return origin && rows.length ? html`<${PairingNotices} key=${pairing.binding} memberNotices=${rows} memberOrigin=${origin} pendingOnly=${true}
     reviewMember=${c.noticeReviewAvailable?.() ? id => c.reviewPairingNotice(id, pairing) : null} />` : null;
 }

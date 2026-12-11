@@ -48,15 +48,15 @@ const entry = (over: Partial<Entry> = {}): Entry => ({
 });
 
 describe("retiring armed button prompts on shutdown", () => {
-  it("collapses every posted prompt to its expired text", async () => {
+  it("collapses every posted prompt to the shutdown outcome", async () => {
     const a = entry({ messageId: "msg-a", expiredText: "⌛ tip expired" });
     const b = entry({ prefix: "exit-restart:", messageId: "msg-b", threadId: "topic-9", expiredText: "⌛ offer expired" });
     const fm = fleet({ "nonce-a": a, "nonce-b": b });
 
     await fm["retirePendingNoncePrompts"](1_000);
 
-    expect(a.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("chat-1", "msg-a", "⌛ tip expired", undefined);
-    expect(b.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("chat-1", "msg-b", "⌛ offer expired", "topic-9");
+    expect(a.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("chat-1", "msg-a", "This card closed when AgEnD stopped. Nothing was applied.", undefined);
+    expect(b.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("chat-1", "msg-b", "This card closed when AgEnD stopped. Nothing was applied.", "topic-9");
   });
 
   it("empties the map and cancels the timers", async () => {
@@ -139,7 +139,6 @@ describe("doStopAll is wired to the sweep", () => {
       cancelButtons: new Map(),
       cancelButtonPublications: new Map(),
       cancelButtonIdleRetireTimers: new Map(),
-      pendingClassicStarts: new Map(),
       pendingNonceButtons: new Map(),
       mirrorBuffer: new Map(),
       adapterState: new Map(),

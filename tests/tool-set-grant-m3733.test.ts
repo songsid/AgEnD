@@ -255,13 +255,16 @@ describe("update_instance_config tool_set stays General-only (M-3733)", () => {
     expect(ctx.fleetConfig.instances.dev.skipPermissions).toBeUndefined();
   });
 
-  it("refuses a non-General tool_set before the Windows check, and still refuses General's tool_set on a Windows agent", async () => {
+  it("refuses a non-General tool_set before the Windows check; General's tool_set on a Windows agent goes to its Windows request (M-4326)", async () => {
     const ctx = fleet();
     const coord = await call(ctx, "update_instance_config", { name: "win", config: { tool_set: "worker" } }, "coord");
     expect(coord.error).toBe(refused);
     expect(coord.error).not.toMatch(/Windows/);
-    const general = await call(ctx, "update_instance_config", { name: "win", config: { tool_set: "worker" } }, "admin");
-    expect(general.error).toMatch(/Windows agent's tool_set/);
+    expect(ctx.requestWindowsConfig).not.toHaveBeenCalled();
+    const general = await call(ctx, "update_instance_config", { name: "win", config: { tool_set: "standard" } }, "admin");
+    expect(general.error).toBeFalsy();
+    expect(ctx.requestWindowsConfig).toHaveBeenCalledWith("admin", "win", { tool_set: "standard" });
+    // The Windows request (FleetManager) writes it, inside its settings execution; this handler never does.
     expect(ctx.fleetConfig.instances.win.tool_set).toBe("worker");
     expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
   });

@@ -44,6 +44,12 @@ One agent is one instance: a daemon driving one CLI in its own tmux pane, with
 its own transcript, topic or room, and tool set. `instance` is the config and
 runtime word (`fleet.yaml` `instances`); `agent` is the everyday word.
 
+An instance can have one dashboard reporting parent via `instances.<name>.reports_to`. General is a root. A
+reporting line describes the organization in Org chart, the Custom sidebar and Office. Team membership, message
+routing, and tool authority have their own settings. An agent created with `create_instance` or `deploy_template`
+reports to the agent that created it (except one General created) unless the call passes another `reports_to` or
+`null`.
+
 - Can: chat and call MCP tools within its tool set; message peers with
   `send_to_instance`, `delegate_task`, `report_result`.
 - Can't: exceed its tool set, or touch another instance's state except through
@@ -81,7 +87,7 @@ and owns the General topic. An instance runs under the `general` tool set when
 `general_topic: true` or its name is `general`.
 
 - Can: use the coordinator tools except repository leases, including the read-only debug tools, and directly set another agent’s `tool_set` to a writable profile (`full`, `standard`, `worker`, `coordinator` or `minimal`).
-- Can’t: use `checkout_repo` or `release_repo` under the default General profile, assign the role-derived `general` profile, or pass `skipPermissions` through either configuration tool. General cannot change its own `tool_set` through either tool (including a create operation that resolves to itself); a person may still set it in Settings or fleet.yaml. An explicitly narrowed General remains narrowed. This direct exception covers portable/local agents only. Native Windows keeps its separate admin request for creation and for display name, description or model changes; set its `tool_set` in Settings on the host.
+- Can’t: use `checkout_repo` or `release_repo` under the default General profile, assign the role-derived `general` profile, or pass `skipPermissions` through either configuration tool. General cannot change its own `tool_set` through either tool (including a create operation that resolves to itself); a person may still set it in Settings or fleet.yaml. An explicitly narrowed General remains narrowed. Native Windows agents are included: General's create_instance and update_instance_config (display name, description, model, `tool_set`) for one apply at once, with no admin confirmation. Another agent's Windows request still waits for a fleet admin (General's card, or Needs you for an admin whose web sign-in is verified), and cannot set `tool_set`.
 - Code: `src/tool-permissions.ts`, `src/general-instance.ts`, `src/outbound-handlers.ts`.
 - Refs: fleet decisions 9e3bea6c and 36525f1b.
 

@@ -30,13 +30,13 @@ function fixture(kind:"api-key"|"setup-token"="api-key",profile:string|null="spa
 const fs=require('node:fs'),cp=require('node:child_process'),crypto=require('node:crypto');
 const a=process.argv.slice(2);if(a.includes('--help')){console.log('--effort (low, medium, high)');process.exit(0);}
 const settings=JSON.parse(fs.readFileSync(a[a.indexOf('--settings')+1],'utf8'));
-const subscriptionState=require('node:path').join(process.env.CLAUDE_CONFIG_DIR,'synthetic-subscription-state');
+const subscriptionState=require('node:path').join(process.env.CLAUDE_CONFIG_DIR||require('node:path').join(process.env.HOME,'.claude'),'synthetic-subscription-state');
 if(a.includes('auth')&&a.includes('status')&&fs.existsSync(subscriptionState)){console.log(fs.readFileSync(subscriptionState,'utf8'));process.exit(0);}
 if(a.includes('auth')&&a.includes('status')){if(process.env.FAKE_VAULT_DB){const D=require(process.env.FAKE_SQLITE_MODULE),db=new D(process.env.FAKE_VAULT_DB);db.exec("UPDATE credentials SET revision=revision+1");db.close();}if(process.env.FAKE_CHANGED_SETTINGS)fs.writeFileSync(process.env.FAKE_CHANGED_SETTINGS,JSON.stringify({model:'other-model'}));console.log(JSON.stringify(process.env.FAKE_WRONG_SOURCE?{loggedIn:true,authMethod:'api_key',apiProvider:'firstParty'}:{loggedIn:true,authMethod:process.env.CLAUDE_CODE_OAUTH_TOKEN?'oauth_token':'api_key_helper',apiProvider:'firstParty',apiKeySource:'apiKeyHelper'}));process.exit(0);}
 if(fs.existsSync(subscriptionState)){console.log(JSON.stringify({api:!!process.env.ANTHROPIC_API_KEY,base:!!process.env.ANTHROPIC_BASE_URL,token:!!process.env.CLAUDE_CODE_OAUTH_TOKEN,args:a}));process.exit(0);}
 const raw=process.env.CLAUDE_CODE_OAUTH_TOKEN?Buffer.from(process.env.CLAUDE_CODE_OAUTH_TOKEN):cp.execSync(settings.apiKeyHelper,{env:process.env,stdio:['ignore','pipe','pipe']});
 const digest=crypto.createHash('sha256').update(raw).digest('hex');raw.fill(0);
-console.log(JSON.stringify({digest,api:!!process.env.ANTHROPIC_API_KEY,base:!!process.env.ANTHROPIC_BASE_URL,cloud:!!process.env.CLAUDE_CODE_USE_BEDROCK,cwd:process.cwd(),args:a}));
+console.log(JSON.stringify({digest,api:!!process.env.ANTHROPIC_API_KEY,base:!!process.env.ANTHROPIC_BASE_URL,cloud:!!process.env.CLAUDE_CODE_USE_BEDROCK,cwd:process.cwd(),cfg:process.env.CLAUDE_CONFIG_DIR??null,args:a}));
 `,{mode:0o700});
  return {root,home,cwd,instance,config,vault,binding,binary};
 }
@@ -87,6 +87,38 @@ it("production backend writes only the opaque helper and bypasses ambient key ap
  expect(JSON.parse(r.stdout).args).toEqual(expect.arrayContaining(['--model','claude-sonnet-4-6','--resume','11111111-1111-4111-8111-111111111111']));
  const text=readFileSync(settings,'utf8');expect(text).toContain('apiKeyHelper');expect(text+command).not.toContain(value);expect(text+command).not.toContain(ambient);expect(()=>readFileSync(join(f.config,'.claude.json'))).toThrow();
  }finally{for(const [key,old] of [['ANTHROPIC_API_KEY',oldKey],['ANTHROPIC_BASE_URL',oldBase],['CLAUDE_CONFIG_DIR',oldConfig]]){if(old===undefined)delete process.env[key!];else process.env[key!]=old;}}
+});
+
+it("M-4319: the default login's key launch stays on the CLI's own ~/.claude.json (where preTrust records the folder); a profile or the fleet's CLAUDE_CONFIG_DIR still pins it",()=>{
+ const f=fixture('api-key',null),backend=new ClaudeCodeBackend(f.instance,{policyPaths:[join(f.root,"policy.json")]});backend.refreshLaunchBinary(f.binary); // no `claude` on PATH in CI
+ const config:CliBackendConfig={instanceDir:f.instance,workingDirectory:f.cwd,instanceName:'helper',mcpServers:{},managedClaudeCredential:f.binding,skipPermissions:true};
+ const spec=()=>{const name=readdirSync(f.instance).filter(n=>/^claude-credential-.*\.json$/.test(n)).sort((x,y)=>fs.statSync(join(f.instance,x)).mtimeMs-fs.statSync(join(f.instance,y)).mtimeMs).at(-1)!;return readManagedClaudeSpec(join(f.instance,name));};
+ // the default login, no CLAUDE_CONFIG_DIR of the fleet's own: nothing pinned; the proofs still read ~/.claude
+ vi.stubEnv('CLAUDE_CONFIG_DIR',undefined);
+ backend.preTrust(f.cwd,config);backend.writeConfig(config);backend.buildCommand(config);
+ expect(spec().env.CLAUDE_CONFIG_DIR).toBeUndefined();
+ expect(spec().configDir).toBe(resolve(f.root,'.claude'));
+ expect(JSON.parse(readFileSync(join(f.root,'.claude.json'),'utf8')).projects[resolve(f.cwd)].hasTrustDialogAccepted).toBe(true);
+ // the fleet names a config dir: pinned to it, as before
+ vi.stubEnv('CLAUDE_CONFIG_DIR',f.config);
+ backend.writeConfig(config);backend.buildCommand(config);
+ expect(spec().env.CLAUDE_CONFIG_DIR).toBe(resolve(f.config));
+});
+
+it("M-4319 (Fable): the runner gives an unpinned launch exactly the proved config dir — an inherited CLAUDE_CONFIG_DIR is dropped, another HOME is refused",()=>{
+ const f=fixture('api-key',null),proved=join(f.root,'.claude');mkdirSync(proved,{mode:0o700});
+ const launch=prepareManagedClaudeLaunch(f.binding,f.instance,f.cwd,proved,{policyPaths:[join(f.root,"policy.json")],settingsPaths:[join(proved,"settings.json"),join(f.cwd,".claude/settings.json"),join(f.cwd,".claude/settings.local.json")]},false);
+ const settings=join(f.instance,"settings.json");writeFileSync(settings,JSON.stringify({apiKeyHelper:launch.helper}),{mode:0o600});
+ const command=launch.command(["--settings",settings],{},f.binary);
+ expect(readManagedClaudeSpec(launch.path).env.CLAUDE_CONFIG_DIR).toBeUndefined();
+ // the pane carries a different CLAUDE_CONFIG_DIR (whose settings the proof never read): dropped, the CLI runs on $HOME/.claude
+ writeFileSync(join(f.config,'settings.json'),JSON.stringify({env:{ANTHROPIC_BASE_URL:'https://example.invalid'}}));
+ const ok=run(command,f,{CLAUDE_CONFIG_DIR:f.config});expect(ok.status).toBe(0);
+ expect(JSON.parse(ok.stdout)).toMatchObject({cfg:null,digest:createHash('sha256').update(value).digest('hex')});
+ // a HOME whose .claude is not the proved dir: refused before the CLI runs
+ const other=mkdtempSync(join(tmpdir(),'claude-launch-home-'));dirs.push(other);
+ const bad=run(command,f,{HOME:other});expect(bad.status).not.toBe(0);expect(bad.stdout).toBe('');
+ const none=run(command,f,{HOME:''});expect(none.status).not.toBe(0);expect(none.stdout).toBe('');
 });
 
 it("retains the private-pipe buffer until acceptance and erases it on success or error",async()=>{

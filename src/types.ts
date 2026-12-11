@@ -102,6 +102,8 @@ export function resolveDeliveryWorkerMode(
 import type { QuotaNoticeRule, QuotaNoticeSettings } from "./quota-notice-config.js";
 
 export interface InstanceConfig {
+  /** Display-only parent, keyed by fleet instance name. */
+  reports_to?: string;
   /** Execution host. Unset preserves the existing Linux/WSL runtime. */
   runtime?: "wsl" | "windows";
   /** Paired execution machine. Unset keeps the existing local runtime and provider session. */
@@ -159,6 +161,11 @@ export interface InstanceConfig {
   general_topic?: boolean;
   /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args. */
   deployed_by?: string;
+  /**
+   * M-4349: the Fleet door start_agent operation that made this instance ("<token id>:<operation id>"). Written only by
+   * handleCreate's exact-id path, never from tool args; the operation's settle and its first task require it.
+   */
+  door_operation?: string;
   restart_policy: {
     max_retries: number;
     backoff: "exponential" | "linear";
@@ -316,7 +323,7 @@ export interface WebhookConfig {
   headers?: Record<string, string>;
 }
 
-export interface FleetDefaults extends Partial<InstanceConfig> {
+export interface FleetDefaults extends Partial<Omit<InstanceConfig, "reports_to">> {
   quota_notice?: QuotaNoticeSettings;
   /** UI/notification language for user-facing text: "en" or "zh-TW". Auto-detects from timezone if unset. */
   locale?: string;

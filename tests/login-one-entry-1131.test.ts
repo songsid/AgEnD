@@ -16,7 +16,7 @@ function makeFleet(installed: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "agend-login-one-"));
   const notifyAlert = vi.fn().mockResolvedValue({ messageId: "m1", chatId: "g1", threadId: "t1" });
   const sendText = vi.fn().mockResolvedValue({ messageId: "s1" });
-  const adapter = { id: "telegram", type: "telegram", notifyAlert, sendText, editMessageRemoveButtons: vi.fn().mockResolvedValue(undefined) } as any;
+  const adapter = { id: "telegram", type: "telegram", notifyAlert, sendText, editMessageRemoveButtons: vi.fn().mockResolvedValue(undefined), removeMessageButtons: vi.fn().mockResolvedValue(undefined) } as any;
   const fm = new FleetManager(dir) as any;
   fm.fleetConfig = { defaults: {}, channel: { group_id: "g1" }, instances: {} };
   fm.isFleetAdmin = vi.fn(() => true);
@@ -82,14 +82,15 @@ describe("one /login picker for installing and signing in", () => {
     expect(install).not.toHaveBeenCalled();
   });
 
-  it("a button from an old /install-cli prompt gets the expired-prompt notice and is collapsed", async () => {
+  it("a button from an old /install-cli prompt gets the generic notice and is collapsed", async () => {
     const { fm, adapter } = makeFleet([]);
     for (const callbackData of [`install-select:${"a".repeat(32)}:codex`, `install-login:${"b".repeat(32)}:go`]) {
       const ack = vi.fn();
-      await fm.receiveAdapterCallback({ callbackData, chatId: "g1", threadId: "t1", messageId: "old", ack }, "telegram", adapter, () => true);
-      expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+      await fm.receiveAdapterCallback({ callbackData, chatId: "g1", threadId: "t1", messageId: "old", ack, clickedText: "Install a CLI?" }, "telegram", adapter, () => true);
+      expect(ack).toHaveBeenCalledWith(t("prompt.reason.unknown"));
     }
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledTimes(2);
+    expect(adapter.removeMessageButtons).toHaveBeenCalledTimes(2);
+    expect(adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
     expect(fm.startInstallSession).not.toHaveBeenCalled();
   });
 

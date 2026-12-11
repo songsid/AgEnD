@@ -20,6 +20,7 @@ vi.mock("../src/logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn:
 
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale, t } from "../src/locale.js";
+import { promptTime } from "../src/prompts/settle.js";
 
 const VALID = "myfleetbot";
 const LINK = `https://t.me/${VALID}?start=web`;
@@ -96,6 +97,18 @@ afterEach(async () => {
   vi.useRealTimers(); vi.restoreAllMocks(); setLocale("en");
 });
 
+function menuTitle(h: ReturnType<typeof rig>): string {
+  return String(h.adapter.notifyAlert.mock.calls[0]?.[1].message).split("\n")[0];
+}
+
+function answered(outcome: string): string {
+  return `${outcome} ${t("prompt.outcome.answered", "admin", promptTime(Date.now()))}`;
+}
+
+function withMenuTitle(h: ReturnType<typeof rig>, outcome: string): string {
+  return `${menuTitle(h)}\n${answered(outcome)}`;
+}
+
 describe("/start web from a fleet admin: the /web menu in the DM, the code to the same DM", () => {
   it("the menu is posted in the DM, bound to that chat and that admin, owned by the General; no deep-link hint in it", async () => {
     const h = rig();
@@ -115,7 +128,7 @@ describe("/start web from a fleet admin: the /web menu in the DM, the code to th
     const direct = h.adapter.sendDirect.mock.calls.map((c: any[]) => [c[0], CODE.test(String(c[1]))]);
     const edit = lastEdit(h);
     const toGeneral = h.adapter.sendText.mock.calls.filter((c: any[]) => c[0] === "G");
-    expect([direct, edit?.[0], edit?.[2], toGeneral.length]).toEqual([[["admin", true], ["admin", true]], "admin", t("dashboard.private_sent_below"), 0]);
+    expect([direct, edit?.[0], edit?.[2], toGeneral.length]).toEqual([[["admin", true], ["admin", true]], "admin", withMenuTitle(h, t("dashboard.private_sent_below")), 0]);
   });
 
   it("refused: another user's tap, a tap claimed from another chat, and the General gone before the tap — no code", async () => {
@@ -166,9 +179,9 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
     const h = rig(); setLocale(language);
     await h.typed(); await h.click("G", "local");
     const edit = lastEdit(h);
-    expect(edit?.[2]).toBe(language === "en"
+    expect(edit?.[2]).toBe(withMenuTitle(h, language === "en"
       ? "Press “Open private chat”, press Start in Telegram, then choose a sign-in button."
-      : "按「開啟私訊」，在 Telegram 按「開始」，再選登入按鈕。");
+      : "按「開啟私訊」，在 Telegram 按「開始」，再選登入按鈕。"));
     expect(edit?.[4]).toEqual([{ label: language === "en" ? "Open private chat" : "開啟私訊", url: LINK }]);
   });
 
@@ -178,11 +191,12 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
       const h = rig("telegram", { username });
       await h.typed(); await h.click("G", "local");
       const edit = lastEdit(h);
-      out.push([edit?.[2], edit?.[4]]);
+      expect(edit?.[2]?.split("\n")[0]).toBe(menuTitle(h));
+      out.push([edit?.[2]?.split("\n").slice(1).join("\n"), edit?.[4]]);
     }
     expect(out).toEqual([
-      [t("dashboard.private_failed_tg"), [{ label: t("dashboard.start_web_label"), url: LINK }]],
-      [t("dashboard.private_failed_tg_nolink"), undefined]]);
+      [answered(t("dashboard.private_failed_tg")), [{ label: t("dashboard.start_web_label"), url: LINK }]],
+      [answered(t("dashboard.private_failed_tg_nolink")), undefined]]);
     const texts = [];
     for (const lang of ["en", "zh-TW"] as const) {
       setLocale(lang);
@@ -197,7 +211,7 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
     vi.spyOn(h.s, "getPublicWebLink").mockReturnValue({ deliver: async () => false, status: () => ({ state: "closed" }) });
     await h.typed(); await h.click("G", "public");
     const edit = lastEdit(h);
-    expect([edit?.[2], edit?.[4], h.adapter.sendDirect.mock.calls.length, h.s.tgWebStartWindows.size]).toEqual([t("dashboard.link_failed"), undefined, 0, 0]);
+    expect([edit?.[2], edit?.[4], h.adapter.sendDirect.mock.calls.length, h.s.tgWebStartWindows.size]).toEqual([withMenuTitle(h, t("dashboard.link_failed")), undefined, 0, 0]);
     const texts = (["en", "zh-TW"] as const).map((lang) => { setLocale(lang); return t("dashboard.link_failed"); });
     expect(texts.filter((x) => BARE_START.test(x) || CODE.test(x) || /私訊|private/i.test(x))).toEqual([]);
   });
@@ -207,7 +221,7 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
     vi.spyOn(h.s, "getPublicWebLink").mockReturnValue({ deliver: async (_o: unknown, send: (l: any) => Promise<boolean>) => send({ url: "https://x.trycloudflare.com", exposureId: "e".repeat(32), expiresAt: Date.now() + 60_000, isCurrent: () => true }), status: () => ({ state: "open" }) });
     await h.typed(); await h.click("G", "public");
     const edit = lastEdit(h);
-    expect([edit?.[2], edit?.[4]?.[0]?.url, h.adapter.sendDirect.mock.calls.length > 0, h.s.tgWebStartWindows.size]).toEqual([t("dashboard.private_failed_tg"), LINK, true, 1]);
+    expect([edit?.[2], edit?.[4]?.[0]?.url, h.adapter.sendDirect.mock.calls.length > 0, h.s.tgWebStartWindows.size]).toEqual([withMenuTitle(h, t("dashboard.private_failed_tg")), LINK, true, 1]);
   });
 
   it("the outcome's edit fails: the outcome is posted with its button", async () => {
@@ -215,7 +229,7 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
     await h.typed();
     h.adapter.editMessageRemoveButtons.mockRejectedValue(new Error("message can't be edited"));
     await h.click("G", "local");
-    const posted = h.adapter.sendText.mock.calls.find((c: any[]) => c[1] === t("dashboard.private_failed_tg"));
+    const posted = h.adapter.sendText.mock.calls.find((c: any[]) => c[1] === answered(t("dashboard.private_failed_tg")));
     expect([posted?.[0], posted?.[2]?.urlButtons]).toEqual(["G", [{ label: t("dashboard.start_web_label"), url: LINK }]]);
   });
 
@@ -280,6 +294,6 @@ describe("Discord is unchanged", () => {
     expect(await h.s.showDashboardMenu(h.s.dashboardOwner("admin", "owner", "G", "T0"))).toBe(true);
     await h.click("G", "local");
     const edit = lastEdit(h);
-    expect([edit?.[2], edit?.length, h.s.tgWebStartWindows.size]).toEqual([t("dashboard.private_failed"), 4, 0]);
+    expect([edit?.[2], edit?.length, h.s.tgWebStartWindows.size]).toEqual([withMenuTitle(h, t("dashboard.private_failed")), 4, 0]);
   });
 });

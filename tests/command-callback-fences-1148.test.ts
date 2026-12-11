@@ -109,21 +109,13 @@ describe("#1148: selectors bind the channel to their target within the same adap
   for (const kind of ["model", "effort"] as const) {
     for (const when of ["before click", "during progress"] as const) {
       it(`${kind}: moving the topic ${when} cannot apply through the old menu`, async () => {
-        const r = rig(); const apply = vi.spyOn(r.any, kind === "model" ? "applyModel" : "applyEffort").mockResolvedValue("APPLIED");
+        const r = rig();
+        const { apply, click } = await seedMenu(r, kind, "worker", "10", "10");
         const entered = deferred(); const release = deferred();
-        const timer = setTimeout(() => {}, 60_000); timers.push(timer);
-        const nonce = "aabbcc";
-        r.any[kind === "model" ? "pendingModelSelects" : "pendingEffortSelects"].set(nonce, {
-          instanceName: "worker", instanceCurrent: () => true, userId: "admin", channelId: "10", adapterId: r.a.id, timer,
-          respond: vi.fn(async () => {}), adapter: r.a, adapterChatId: GROUP, adapterThreadId: "10", menuMessageId: "menu",
-        });
         const move = () => { r.fm.fleetConfig!.instances.worker.topic_id = 11; r.fm.routing.rebuild(r.fm.fleetConfig!); };
         if (when === "before click") move();
         else r.a.editMessageRemoveButtons.mockImplementationOnce(async () => { entered.resolve(); await release.promise; });
-        const running = r.any[kind === "model" ? "handleModelSelection" : "handleEffortSelection"]({
-          callbackData: `${kind}-select:${nonce}:${kind === "model" ? "gpt-5.5" : "high"}`,
-          chatId: GROUP, threadId: "10", messageId: "menu", userId: "admin", ack: vi.fn(),
-        }, r.a.id);
+        const running = click();
         if (when === "during progress") { await entered.promise; move(); release.resolve(); }
         await running; await Promise.resolve(); await Promise.resolve();
         expect(apply).not.toHaveBeenCalled();
@@ -132,17 +124,31 @@ describe("#1148: selectors bind the channel to their target within the same adap
   }
 });
 
-function seedMenu(r: ReturnType<typeof rig>, kind: "model" | "effort", target: string, channelId: string, threadId?: string) {
-  const timer = setTimeout(() => {}, 60_000); timers.push(timer);
-  const nonce = "ccbbdd";
+async function seedMenu(r: ReturnType<typeof rig>, kind: "model" | "effort", target: string, channelId: string, threadId?: string) {
+  const action = kind === "model" ? "gpt-5.5" : "high";
   const apply = vi.spyOn(r.any, kind === "model" ? "applyModel" : "applyEffort").mockResolvedValue("APPLIED");
-  r.any[kind === "model" ? "pendingModelSelects" : "pendingEffortSelects"].set(nonce, {
-    instanceName: target, instanceCurrent: () => true, userId: "admin", channelId, adapterId: r.a.id, timer,
-    respond: vi.fn(async () => {}), adapter: r.a, adapterChatId: GROUP, adapterThreadId: threadId, menuMessageId: "menu",
-  });
+  const post = vi.fn<(text: string, choices: Array<{ id: string }>) => Promise<string>>().mockResolvedValue("menu");
+  vi.spyOn(r.any, "resolveSlashTarget").mockReturnValue(target);
+  vi.spyOn(r.any, "getModelOptions").mockResolvedValue([{ id: action, label: action }]);
+  vi.spyOn(r.any, "effortLevelsFor").mockReturnValue([action]);
+  vi.spyOn(r.any, "lifecyclePin").mockReturnValue(() => true);
+  const isDiscord = r.a.type === "discord";
+  const chatId = threadId ? GROUP : channelId;
+  if (isDiscord) {
+    await r.any[kind === "model" ? "handleModelSlash" : "handleEffortSlash"]({
+      userId: "admin", channelId, respondChoices: post, respond: vi.fn(async () => {}),
+    }, r.a.id);
+  } else {
+    const adapter = Object.assign(r.a, { promptUser: (_chat: string, text: string, choices: Array<{ id: string }>) => post(text, choices) });
+    await r.any[kind === "model" ? "promptModelMenu" : "promptEffortMenu"](
+      target, "admin", channelId, adapter, chatId, threadId, r.a.id,
+    );
+  }
+  const callbackData = post.mock.calls[0]![1].find(choice => choice.id.endsWith(`:${action}`))!.id;
+  const entry = r.any.pendingNonceButtons.get(callbackData.split(":")[1]);
+  timers.push(entry.timer);
   const click = () => r.any[kind === "model" ? "handleModelSelection" : "handleEffortSelection"]({
-    callbackData: `${kind}-select:${nonce}:${kind === "model" ? "gpt-5.5" : "high"}`,
-    chatId: threadId ? GROUP : channelId, threadId, messageId: "menu", userId: "admin", ack: vi.fn(),
+    callbackData, chatId, threadId, messageId: "menu", userId: "admin", ack: vi.fn(),
   }, r.a.id);
   return { apply, click };
 }
@@ -155,16 +161,21 @@ describe("#1148 selector address controls", () => {
         if (source === "TG no-thread General") { name = "general_a"; channel = GROUP; thread = undefined; }
         if (source === "Classic") {
           channel = "classic-room"; thread = undefined;
-          r.any.classicChannels = { getInstanceByChannel: (id: string, adapterId: string) => id === channel && adapterId === r.a.id ? name : undefined };
+          r.any.classicChannels = { getAll: () => [], getInstanceByChannel: (id: string, adapterId: string) => id === channel && adapterId === r.a.id ? name : undefined };
         }
-        if (source === "Discord") (r.a as any).type = "discord";
-        const { apply, click } = seedMenu(r, kind, name, channel, thread);
+        if (source === "Discord") {
+          r.a.type = "discord";
+          const config = r.fm.fleetConfig!.channels![0];
+          config.type = "discord";
+          r.fm.routing.rebuild(r.fm.fleetConfig!);
+        }
+        const { apply, click } = await seedMenu(r, kind, name, channel, thread);
         await click(); await Promise.resolve(); await Promise.resolve();
         expect(apply).toHaveBeenCalledExactlyOnceWith(name, kind === "model" ? "gpt-5.5" : "high", { current: expect.any(Function) });
       });
     }
     it(`${kind}: the old topic reassigned to another target does not authorize the old menu`, async () => {
-      const r = rig(); const { apply, click } = seedMenu(r, kind, "worker", "10", "10");
+      const r = rig(); const { apply, click } = await seedMenu(r, kind, "worker", "10", "10");
       r.fm.fleetConfig!.instances.worker.topic_id = 11;
       r.fm.fleetConfig!.instances.other = { working_directory: dirs.at(-1)!, channel_id: r.a.id, topic_id: 10 } as any;
       r.fm.routing.rebuild(r.fm.fleetConfig!);
@@ -230,7 +241,7 @@ it("same-number topics in another world do not replace the selector's source map
   const r = rig();
   r.fm.fleetConfig!.instances = { peer: { ...r.fm.fleetConfig!.instances.worker, topic_id: 10, channel_id: r.b.id }, ...r.fm.fleetConfig!.instances };
   r.fm.routing.rebuild(r.fm.fleetConfig!);
-  const { apply, click } = seedMenu(r, "model", "worker", "10", "10");
+  const { apply, click } = await seedMenu(r, "model", "worker", "10", "10");
   await click(); await Promise.resolve(); await Promise.resolve();
   expect(apply).toHaveBeenCalledOnce();
 });

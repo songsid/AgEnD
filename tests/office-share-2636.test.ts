@@ -116,8 +116,8 @@ function source(over: Partial<OfficeShareSource> = {}): OfficeShareSource {
     model: "opus", cost: 3.2, context_pct: 40, last_reply: "the secret plan", interaction_summary: "Allow rm -rf?", description: "x", ...extra,
   });
   return {
-    status: () => ({ instances: [person("dev-a", { state: "awaiting_input" }), person("dev-b"), person("ops-bot"), person("ghost")], uptime: 9, publicLink: { url: "https://x" } }),
-    org: () => ({ general: ["ops-bot", "ghost"], teams: [{ name: "dev", description: "secret team", members: ["dev-a", "dev-b", "ghost"] }, { name: "ops", members: ["ops-bot"] }], instances: { "dev-a": { description: "d", thread: { url: "https://discord.com/x" } } } }),
+    status: () => ({ instances: [person("dev-a", { state: "awaiting_input", reports_to: "ops-bot" }), person("dev-b"), person("ops-bot"), person("ghost")], uptime: 9, publicLink: { url: "https://x" } }),
+    org: () => ({ general: ["ops-bot", "ghost"], teams: [{ name: "dev", description: "secret team", members: ["dev-a", "dev-b", "ghost"] }, { name: "ops", members: ["ops-bot"] }], instances: { "dev-a": { reports_to: "ops-bot", description: "d", thread: { url: "https://discord.com/x" } } } }),
     offices: () => ({ rev: 7, offices: OFFICES }),
     acts: () => [
       { instance: "dev-a", office: "eng", say: "shipping it", pose: "working", since: 1, until: 2, state: "idle" },
@@ -147,7 +147,7 @@ describe("OfficeShareView (#2636)", () => {
       { name: "dev-b", display_name: "DEV-B", color: "teal", color_show: ["name"], backend: "claude-code", status: "running", execution_state: "working" },
     ]);
     const text = JSON.stringify(s);
-    for (const leak of ["secret", "Allow rm", "opus", "discord.com", "ghost", "ops-bot", "publicLink", "description"]) expect(text).not.toContain(leak);
+    for (const leak of ["secret", "Allow rm", "opus", "discord.com", "ghost", "ops-bot", "publicLink", "description", "reports_to"]) expect(text).not.toContain(leak);
     expect(s.org).toEqual({ general: [], teams: [{ name: "dev", members: ["dev-a", "dev-b"] }], instances: {} });
     expect(s.needs).toEqual([{ instance: "dev-a" }, { instance: "dev-a" }]);
     expect(s.traffic.items).toEqual([{ id: "1", from: "dev-a", to: "dev-b", kind: "task" }]);

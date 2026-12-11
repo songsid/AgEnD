@@ -628,7 +628,7 @@ describe("approval: a change waits for an admin's yes", () => {
     const r = await send(t, "office_pack_upload", [SOURCE()]) as any;
     vi.setSystemTime(1_000_000 + OFFICE_PACK_TOOL_LIMITS.pendingMs + 1);
     expect(t.pendingViews()).toEqual([]);
-    expect(settled).toEqual([[r.pending.id, expect.stringMatching(/the approval time ran out; everything stays as it was/)]]);
+    expect(settled).toEqual([[r.pending.id, "The approval time expired. The office pack is unchanged."]]);
     expect(t.setApproval("apply", "admin")).toEqual({ ok: true, approval: "apply" });
     expect(t.setApproval("later", "admin")).toMatchObject({ ok: false });
     const again = new OfficePackTools({ skins, offices, allowedAgents: () => [], notice: () => {}, settled: () => {}, changed: () => {} });

@@ -14,7 +14,8 @@ import { setNoticeMode } from "./notice-delivery.js";
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { PUBLIC_TUNNEL_SECRET_ID, PUBLIC_TUNNEL_TOKEN_HINT } from "./public-tunnel-config.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
-import { normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
+import { clearReportingParent } from "./reporting-lines.js";
+import { normalizeSettingsDefaultsPatch, normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
 import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
@@ -814,7 +815,7 @@ export function handleSettingsRequest(
     if (!caller()) { json(res, 403, { error: "admin_required" }, true); return true; }
     if (method === "GET" && path === "/api/settings/muse-door") {
       const rows = new MuseDoorTokens(ctx.dataDir).list().map(t => ({ id: t.id, label: t.label,
-        person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt }));
+        person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt, last_used_at: t.lastUsedAt ?? null }));
       json(res, 200, { tokens: rows }, true); return true;
     }
     if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }, true); return true; }
@@ -2236,9 +2237,9 @@ export function handleSettingsRequest(
       let body: Record<string, unknown>;
       try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
       if (typeof body !== "object" || body === null || Array.isArray(body)) return json(res, 400, { error: "expected an object" });
-      const restored = restoreRedactedSecrets(body, cfg.defaults);
+      const restored = restoreRedactedSecrets(normalizeSettingsDefaultsPatch(body), cfg.defaults);
       if ("path" in restored) return json(res, 400, { error: `redacted value has no stored credential: defaults.${restored.path}` });
-      const merged = { ...cfg.defaults, ...officeInputPatch(restored.value) };
+      const merged = { ...cfg.defaults, ...restored.value };
       // A backend-only edit must not relabel the previous backend's model as a
       // default for the new CLI. An explicitly supplied model still passes through.
       if ((body.backend !== undefined && body.backend !== cfg.defaults.backend && !Object.hasOwn(body, "model"))
@@ -2712,7 +2713,9 @@ export function handleSettingsRequest(
     const base = (exists ? cfg!.instances[name] : {}) as Record<string, unknown>;
     const restored = restoreRedactedSecrets(body as Record<string, unknown>, base);
     if ("path" in restored) { json(res, 400, { error: `redacted value has no stored credential: instances.${name}.${restored.path}` }); return; }
-    const patch = officeInputPatch(restored.value);
+    // M-4349, M-4372: door_operation and deployed_by are written only by the Fleet; a Settings write keeps the stored
+    // ones, whatever it sends.
+    const { door_operation: _doorOperation, deployed_by: _deployedBy, ...patch } = officeInputPatch(restored.value) as Record<string, unknown>;
     let mergedInst: Record<string, any>;
     try { mergedInst = normalizeSettingsInstancePatch(base, patch); }
     catch { json(res, 400, { error: "unsupported_instance_null" }); return; }
@@ -2783,7 +2786,10 @@ export function handleSettingsRequest(
       }
       // DELETE never blocks on validation; surface any resulting warnings.
       settingsWrite(req, () => {
-        delete cfg.instances[name]; clearPausedMarker(join(ctx.dataDir, "instances", name)); ctx.saveFleetConfig();
+        delete cfg.instances[name];
+        clearReportingParent(cfg.instances, name);
+        clearPausedMarker(join(ctx.dataDir, "instances", name));
+        ctx.saveFleetConfig();
       });
       json(res, 200, { ok: true, warnings: validateFleet(cfg).warnings });
       return true;

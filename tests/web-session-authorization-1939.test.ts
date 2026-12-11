@@ -43,7 +43,7 @@ function rig(over: Partial<SessionAuthorizationDeps> = {}) {
     text: { ask: (c) => `ASK ${c.label} ${c.peer} ${c.askedAt} ${c.until}`, confirmed: (c) => `OK ${c.label} ${c.until}`, denied: (c) => `DENIED ${c.label}`,
       signedIn: (c) => `SIGNED IN ${c.label}`, signedInHint: () => "SIGNED-IN HINT",
       expired: (c) => `EXPIRED ${c.label}`, refused: (c) => `REFUSED ${c.label} ${c.refusal}`, revoked: (c) => `REVOKED ${c.label}`, notSaved: (c) => `NOT SAVED ${c.label}`, ended: (c) => `ENDED ${c.label}`, generalHint: () => "HINT",
-      confirmLabel: () => "Confirm", notMeLabel: () => "Not me", notYours: () => "NOT YOURS" },
+      confirmLabel: () => "Confirm", notMeLabel: () => "Not me", notYours: () => "NOT YOURS", spent: () => "SPENT" },
     log: { warn: vi.fn() }, ...over,
   };
   const r = new SessionAuthorizationRequests(deps);
@@ -116,7 +116,7 @@ describe("the card: what it says, and the limits against confirm fatigue", () =>
     await ask(h);
     h.advance(AUTHORIZATION_CARD_TTL_MS);                                                // the clock moved; the timer has not run
     const { ack } = await h.tap(0);
-    expect(ack).toHaveBeenCalledWith();
+    expect(ack, "M-4333: told the card is spent").toHaveBeenCalledWith("SPENT");
     expect(h.authorized).toEqual([]);
     expect(h.edits.at(-1)).toEqual({ text: "EXPIRED Firefox on Mac", choices: [] });
   });
@@ -222,7 +222,7 @@ describe("a tap on the card", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(h.edits.at(-1)).toEqual({ text: "ENDED Firefox on Mac", choices: [] });
     const { ack } = await h.tap(1);                                                       // an old client's Not me
-    expect(ack).toHaveBeenCalledWith();
+    expect(ack, "M-4333: told the card is spent").toHaveBeenCalledWith("SPENT");
     expect(h.signedOut).toEqual([]);
   });
   it("#2126 P3: a card Not me'd before its end is not edited again at the end", async () => {
@@ -233,12 +233,15 @@ describe("a tap on the card", () => {
     await vi.advanceTimersByTimeAsync(48 * 3_600_000);
     expect(h.edits).toHaveLength(edits);
   });
-  it("another prefix, a malformed id or an unknown card: not ours, or acknowledged quietly", async () => {
+  it("another prefix is not ours; a malformed id or an unknown card is told it is spent (M-4333)", async () => {
     const h = rig();
     expect(await h.r.handleCallback({ callbackData: "rb:x:1" }, "owner")).toBe(false);
     const ack = vi.fn();
     expect(await h.r.handleCallback({ callbackData: `wauth:${"0".repeat(32)}:confirm`, userId: "admin", ack }, "owner")).toBe(true);
-    expect(ack).toHaveBeenCalledWith();
+    expect(ack).toHaveBeenCalledWith("SPENT");
+    const malformed = vi.fn();
+    expect(await h.r.handleCallback({ callbackData: "wauth:zz:confirm", userId: "admin", ack: malformed }, "owner")).toBe(true);
+    expect(malformed).toHaveBeenCalledWith("SPENT");
   });
 });
 

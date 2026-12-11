@@ -151,7 +151,7 @@ export interface ChannelAdapter extends EventEmitter {
   /** #1266: this adapter puts `SendOpts.replyButtons` on the message it sends. */
   readonly supportsReplyButtons?: boolean;
   /** #1266: show a reply's buttons as ended — the choice and who made it, or expired — on the message carrying them. */
-  settleReplyButtons?(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome): Promise<void>;
+  settleReplyButtons?(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome, setId?: string): Promise<void>;
   /** #1823: this adapter shows a poll (`SendOpts.replyPoll`) and redraws it (`renderPoll`). */
   readonly supportsPolls?: boolean;
   /** #1823: redraw a poll's buttons and status (its options, "N answered", the countdown; at close, the tally). */
@@ -176,13 +176,6 @@ export interface ChannelAdapter extends EventEmitter {
    * adapters keep working — callers fall back to a plain add when absent.
    * threadId follows the same routing rule as react. */
   unreact?(chatId: string, messageId: string, emoji: string, threadId?: string): Promise<void>;
-
-  sendApproval(
-    prompt: PermissionPrompt,
-    callback: (decision: "approve" | "approve_always" | "deny") => void,
-    signal?: AbortSignal,
-    threadId?: string,
-  ): Promise<ApprovalHandle>;
 
   downloadAttachment(fileId: string): Promise<string>;
   /**
@@ -250,6 +243,7 @@ export interface ChannelAdapter extends EventEmitter {
   getTopicIconStickers?(): Promise<{ customEmojiId: string; emoji: string }[]>;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface ApprovalHandle {
   cancel(): void;
 }
@@ -406,12 +400,14 @@ export interface Attachment {
   transcription?: string;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface PermissionPrompt {
   tool_name: string;
   description: string;
   input_preview?: string;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface ApprovalResponse {
   decision: "approve" | "approve_always" | "deny";
   respondedBy?: { channelType: string; userId: string };

@@ -1,3 +1,7 @@
+import {
+  LOGIN_CONFIRM_CALLBACK_PREFIX,
+  LOGIN_TOKEN_RESEND_PREFIX,
+} from "./prompts/registry.js";
 import type { TunnelReservation } from "./tunnel/purpose-lane.js";
 /**
  * Remote `/login` in the web terminal (v2.1.5, design docs/design/login-relay-v2).
@@ -74,7 +78,6 @@ import { CloudflaredProvider } from "./tunnel/cloudflared.js";
 import { ensureCloudflared, type EnsureCloudflaredResult } from "./tunnel/cloudflared-install.js";
 import type { TunnelHandle, TunnelStartContext, TunnelStopResult } from "./tunnel/types.js";
 
-export const LOGIN_TOKEN_RESEND_PREFIX = "login-token:";
 export const DEFAULT_WEB_TERMINAL_TTL_MINUTES = 10;
 /** Design §3.1: a requester may create at most this many sessions per window. */
 export const START_RATE_LIMIT = 3;
@@ -254,6 +257,8 @@ export interface LoginControllerDeps {
     choices: Array<{ action: string; label: string }>; expiredText: string;
     /** The credential profile the buttons sign in (#1699): a click must never fall back to the default login. */
     profile?: string;
+    /** The exact sign-in that offered Resend token. Never inferred from the current requester. */
+    resendClaim?: LoginWindowClaim;
   }): Promise<void>;
   /** The backend's window reservation (one per backend, shared with install and the other credential writers; see login-window-lock.ts). */
   claimWindow(backend: string): LoginWindowClaim | null;
@@ -519,7 +524,7 @@ export class LoginController {
         + (publicLink ? t("login.tunnel_confirm_extra") : "");
       try {
         await this.deps.postButtons({
-          prefix: "login-confirm:",
+          prefix: LOGIN_CONFIRM_CALLBACK_PREFIX,
           instanceName: backend,
           chat,
           message: logoutFirst
@@ -805,10 +810,16 @@ export class LoginController {
   /** In-process restart after shutdown(): accept work again. */
   reopen(): void { this.stopping = false; }
 
-  /** The "resend token" button: only the requester, only while the token is unredeemed. */
-  async resendToken(requesterUserId: string | undefined): Promise<string> {
+  resendTokenCurrent(claim: LoginWindowClaim | undefined): boolean {
+    const entry = this.active;
+    return !!claim && entry?.claim === claim && !!entry.http && entry.session.state === "running" && this.deps.isClaimCurrent(claim);
+  }
+
+  /** The "resend token" button belongs to this requester and this sign-in. */
+  async resendToken(requesterUserId: string | undefined, claim: LoginWindowClaim | undefined): Promise<string> {
     const entry = this.active;
     if (!entry || !entry.http) return t("login.no_session");
+    if (!this.resendTokenCurrent(claim)) return t("buttons.stale_notice");
     if (!requesterUserId || requesterUserId !== entry.requesterUserId) {
       this.audit("token_resend_denied", { backend: entry.backend, requester: requesterUserId ?? null });
       return t("permission.denied");
@@ -1164,6 +1175,7 @@ export class LoginController {
     try {
       await this.deps.postButtons({
         prefix: LOGIN_TOKEN_RESEND_PREFIX,
+        resendClaim: entry.claim,
         instanceName: entry.backend,
         chat,
         message: t("login.web_token_dm_failed"),
@@ -1253,3 +1265,5 @@ function escapeHtml(s: string): string {
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return "?"; }
 }
+
+export { LOGIN_TOKEN_RESEND_PREFIX } from "./prompts/registry.js";

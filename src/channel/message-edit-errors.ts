@@ -8,18 +8,26 @@ export function isTelegramEditNotModified(err: unknown): boolean {
     && /^Bad Request: message is not modified(?::|$)/.test(err.description);
 }
 
+/** A provider confirmed that the message or its destination is gone. */
+export function isMessageEditTargetGone(err: unknown): boolean {
+  if (err instanceof GrammyError) {
+    return err.error_code === 400 && typeof err.description === "string"
+      && /^Bad Request: (?:message to edit not found|chat not found|message thread not found|TOPIC_ID_INVALID)(?:$|[.:])/.test(err.description);
+  }
+  return err instanceof DiscordAPIError && err.status === 404 && (err.code === 10003 || err.code === 10008);
+}
+
 /** Provider evidence that an existing message/destination or its edit permission is unavailable.
  * Network uncertainty, invalid content, rate limits and server errors never authorize a replacement post. */
 export function isMessageEditLoss(err: unknown): boolean {
+  if (isMessageEditTargetGone(err)) return true;
   if (err instanceof GrammyError) {
     if (typeof err.description !== "string") return false;
     if (err.error_code === 403 && err.description.startsWith("Forbidden:")) return true;
-    return err.error_code === 400 && /^Bad Request: (?:message to edit not found|chat not found|message thread not found|TOPIC_ID_INVALID|not enough rights to (?:edit|send) (?:text )?messages)(?:$|[.:])/.test(err.description);
+    return err.error_code === 400 && /^Bad Request: not enough rights to (?:edit|send) (?:text )?messages(?:$|[.:])/.test(err.description);
   }
   return err instanceof DiscordAPIError
-    && typeof err.code === "number"
-    && ((err.status === 404 && [10003, 10008].includes(err.code))
-      || (err.status === 403 && [50001, 50013].includes(err.code)));
+    && err.status === 403 && (err.code === 50001 || err.code === 50013);
 }
 
 /**

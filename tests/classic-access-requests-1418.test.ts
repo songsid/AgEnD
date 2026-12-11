@@ -15,7 +15,7 @@ const USER = "42", ADMIN = "7", FLEET_ADMIN = "99";
 afterEach(() => {
   for (const fm of fleets.splice(0)) {
     for (const p of fm.pendingNonceButtons.values()) clearTimeout(p.timer);
-    for (const p of fm.pendingClassicStarts.values()) clearTimeout(p.timer);
+    for (const p of fm.pendingNonceButtons.values()) clearTimeout(p.timer);
   }
   vi.restoreAllMocks();
   setLocale("en");
@@ -97,7 +97,7 @@ function rig(type: "telegram" | "discord", defaults: Record<string, unknown> = {
     const choice = choices?.find(item => item.id.endsWith(":restricted"));
     expect(choice, "restricted choice").toBeTruthy();
     await fm.receiveAdapterCallback({
-      callbackData: choice!.id, chatId, messageId: "chooser", userId, ack: vi.fn(),
+      callbackData: choice!.id, chatId, messageId: prompted ? "chooser" : "mode-menu", userId, ack: vi.fn(),
     }, id, adapter, () => true);
     await flush();
   }

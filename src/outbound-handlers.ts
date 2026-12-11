@@ -1,5 +1,6 @@
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { redactForAgent } from "./settings-redaction.js";
+import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
 import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
@@ -15,7 +16,7 @@ import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
-import { isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED } from "./native-instance-registry.js";
+import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED, WINDOWS_TOOL_SET_REFUSED } from "./native-instance-registry.js";
 import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import type { z } from "zod";
@@ -140,10 +141,10 @@ export interface OutboundContext {
   /** M-3674: the last turn another agent started for `name` (a message from another instance it took up), ISO or null. */
   lastAgentTurnOf?(name: string): string | null;
   startInstance(name: string, config: InstanceConfig, topicMode: boolean, kind?: "fleet-topic" | "classic", resumePaused?: boolean): Promise<void>;
-  /** #2942: a Windows create an agent asked for — held as a pending settings change for a fleet admin's General card. */
-  requestWindowsCreate?(requester: string, rawArgs: Record<string, unknown>): Promise<{ id: string; state: string }>;
-  /** #2942: a Windows agent's settings (display_name, description, model) an agent asked to change — held the same way. */
-  requestWindowsConfig?(requester: string, name: string, patch: Record<string, unknown>): Promise<{ id: string; state: string }>;
+  /** #2942: a Windows create an agent asked for — held as a pending settings change for a fleet admin's General card (M-4326: General's own applies at once). */
+  requestWindowsCreate?(requester: string, rawArgs: Record<string, unknown>): Promise<WindowsRequestView>;
+  /** #2942: a Windows agent's settings (display_name, description, model) an agent asked to change — held the same way (M-4326: General's own applies at once, tool_set included). */
+  requestWindowsConfig?(requester: string, name: string, patch: Record<string, unknown>): Promise<WindowsRequestView>;
   /** M-2297: the fleet's stop (lifecycle transition; a native pane closed, never detached). Throws when it cannot. */
   stopInstance(name: string): Promise<{ backgroundWorkEnded: boolean }>;
   /** #3715: a ClassicBot room's account (backend_options.<cli>.credential_profile), written and relaunched as Settings does. */
@@ -824,6 +825,15 @@ function resolveModelWithStatuslineFallback(
 }
 
 /** Presentation only: never feeds the fleet execution-state cache or control gates. */
+/**
+ * M-4344: a Windows pane's status is what the web shows (getInstanceStatus: crashed while this fleet cannot see its pane),
+ * never daemon-map membership alone — describe_instance said running/idle while the web said crashed.
+ */
+function listedStatus(ctx: OutboundContext, name: string, config: InstanceConfig | undefined): "running" | "paused" | "stopped" | "crashed" {
+  const base = ctx.lifecycle.isPaused(name) ? "paused" as const : ctx.lifecycle.daemons.has(name) ? "running" as const : "stopped" as const;
+  return isNativePaneInstance(config) && ctx.getInstanceStatus ? ctx.getInstanceStatus(name) : base;
+}
+
 function instancePresentation(ctx: OutboundContext, name: string) {
   const execution_state = ctx.getInstanceExecutionState?.(name) ?? null;
   const interaction = ctx.getInstanceInteraction?.(name) ?? null;
@@ -841,7 +851,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   type FullInstance = {
     name: string;
     type: "instance";
-    status: "running" | "paused" | "stopped";
+    status: "running" | "paused" | "stopped" | "crashed";
     instance_state: "idle" | "working" | "stuck" | "paused" | "awaiting_input" | null;
     execution_state: "idle" | "working" | "stuck" | "paused" | null;
     interaction: InteractionSnapshot | null;
@@ -864,8 +874,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     .filter(([name]) => name !== meta.instanceName && name !== senderLabel)
     .map(([name, config]) => {
       const backend = config.backend ?? "claude-code";
-      const status = ctx.lifecycle.isPaused(name) ? "paused" as const
-        : ctx.lifecycle.daemons.has(name) ? "running" as const : "stopped" as const;
+      const status = listedStatus(ctx, name, config);
       return {
         name,
         type: "instance" as const,
@@ -961,7 +970,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   // Tier 2: Compact output (no description, no working_directory, no topic_id; active interaction remains visible)
   type CompactInstance = Partial<ReturnType<typeof instancePresentation>> & {
     name: string;
-    status: "running" | "paused" | "stopped";
+    status: "running" | "paused" | "stopped" | "crashed";
     display_name?: string | null;
     backend: string;
     credential_profile: string | null;
@@ -1038,7 +1047,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
       description: config.description ?? null,
       tags: config.tags ?? [],
       working_directory: config.working_directory,
-      status: ctx.lifecycle.isPaused(targetName) ? "paused" : ctx.lifecycle.daemons.has(targetName) ? "running" : "stopped",
+      status: listedStatus(ctx, targetName, config),
       ...instancePresentation(ctx, targetName),
       last_paused_at: ctx.lifecycle.getLastPausedAt(targetName)
         ? new Date(ctx.lifecycle.getLastPausedAt(targetName)!).toISOString()
@@ -1637,11 +1646,7 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     respond(null, "General cannot change its own tool_set through a tool; use Settings or fleet.yaml (privilege boundary, #804/#814)");
     return;
   }
-  if ((rawArgs as any)?.config?.tool_set !== undefined && typeof target === "string" &&
-      instances && Object.hasOwn(instances, target) && isWindowsInstance(instances[target])) {
-    respond(null, WINDOWS_TOOL_SET_REFUSED);
-    return;
-  }
+  // M-4326: General's tool_set for a Windows agent goes on to its Windows request below (applied at once, validated there).
   // #3715 (M-2961): a ClassicBot room takes its AI account and nothing else. The raw keys decide (the schema strips
   // unknown ones), so an unsupported field is refused rather than dropped.
   if (typeof target === "string" && !(instances && Object.hasOwn(instances, target))
@@ -1659,7 +1664,9 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     // config alone would let an unknown field through as an empty request.
     const rawConfig = ((rawArgs as any)?.config ?? {}) as Record<string, unknown>;
     const rawFields = Object.keys(rawConfig).filter(key => rawConfig[key] !== undefined);
-    if (!ctx.requestWindowsConfig || !meta?.instanceName || !rawFields.length || rawFields.some(key => !WINDOWS_MCP_EDITABLE.has(key))) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
+    const editable = meta?.instanceName && isGeneralInstance(ctx.fleetConfig, meta.instanceName) ? WINDOWS_GENERAL_EDITABLE : WINDOWS_MCP_EDITABLE;
+    if (rawFields.includes("tool_set") && editable === WINDOWS_MCP_EDITABLE) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    if (!ctx.requestWindowsConfig || !meta?.instanceName || !rawFields.length || rawFields.some(key => !editable.has(key))) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
     try {
       const view = await ctx.requestWindowsConfig(meta.instanceName, v.data.name, Object.fromEntries(rawFields.map(key => [key, rawConfig[key]])));
       respond(windowsRequestAnswer(view));
@@ -2176,10 +2183,23 @@ const reportResult: Handler = (ctx, rawArgs, respond, meta) => {
 
 /** #2942: the settings an agent may ask to change on a Windows agent — the web editor's, of those the MCP schema offers. */
 const WINDOWS_MCP_EDITABLE = new Set(["display_name", "description", "model"]);
-/** M-2721 preserves #2942: General's direct profile authority covers portable/local agents only. */
-const WINDOWS_TOOL_SET_REFUSED = "A Windows agent's tool_set is set by a person in Settings on the host; agent requests cannot set it";
-/** #2942: what the agent hears about its request — held for General, or the state it already reached (a repeat). */
-function windowsRequestAnswer(view: { id: string; state: string }): Record<string, unknown> {
+/** #2942 / M-4326: an agent's Windows request as it stands — `direct` when General's own authority decided it at once. */
+export interface WindowsRequestView { id: string; state: string; direct?: true; agent?: string;
+  outcome?: { message?: string; reason_code?: string; detail?: string } | null }
+/** M-4326: General's own request may also set the agent's tool_set (its direct authority, M-2721, Windows agents included). */
+const WINDOWS_GENERAL_EDITABLE = new Set([...WINDOWS_MCP_EDITABLE, "tool_set"]);
+/**
+ * #2942: what the agent hears about its request — held for General, or the state it already reached (a repeat).
+ * M-4326: General's own request was applied at once (`direct`): its outcome, never "pending".
+ */
+function windowsRequestAnswer(view: WindowsRequestView): Record<string, unknown> {
+  if (view.direct) {
+    const outcome = view.outcome;
+    return view.state === "applied"
+      ? { request_id: view.id, state: "applied", ...(view.agent ? { name: view.agent } : {}), message: `Applied: ${outcome?.message ?? "done"} (General's own authority; no confirmation was needed).` }
+      : { request_id: view.id, state: view.state, ...(outcome?.reason_code ? { reason: outcome.reason_code } : {}),
+        message: `Not applied: ${outcome?.message ?? view.state}${outcome?.detail ? ` (${outcome.detail})` : ""}` };
+  }
   return view.state === "pending"
     ? { pending_id: view.id, state: "pending", message: "pending — waiting for a fleet admin to confirm (in General; on a fleet with no chat connection, the owner in the web dashboard's Needs you). Nothing is changed until then." }
     // alpha.2 polish: the same request again (an identical request is answered by the one already decided, for about ten
@@ -2210,10 +2230,14 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
     return;
   }
   // #2942: a Windows agent from an agent's request is only ever held as a pending change for a fleet admin's General card.
+  // M-4326: except General's own, which applies at once (its tool_set included); FleetManager decides it by the caller.
   if ((rawArgs as any)?.runtime === "windows") {
-    if ((rawArgs as any)?.tool_set !== undefined) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    if ((rawArgs as any)?.tool_set !== undefined && !(meta?.instanceName && isGeneralInstance(ctx.fleetConfig, meta.instanceName))) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    // #5051 review: reporting lines are for ordinary agents' creates; a Windows request gets no default and no parent.
+    const { reports_to: windowsParent, ...windowsArgs } = rawArgs as Record<string, unknown>;
+    if (windowsParent !== undefined && windowsParent !== null) { respond(null, WINDOWS_REPORTS_TO_REFUSED); return; }
     if (!ctx.requestWindowsCreate || !meta?.instanceName) { respond(null, WINDOWS_CREATE_REFUSED); return; }
-    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, rawArgs as Record<string, unknown>))); }
+    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, windowsArgs))); }
     catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CREATE_REFUSED); }
     return;
   }
@@ -2224,6 +2248,8 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   if ((rawArgs as any)?.sandbox !== undefined) { respond(null, WINDOWS_CREATE_REFUSED); return; }
   const v = validateArgs(CreateInstanceArgs, rawArgs, "create_instance");
   if (!v.ok) { respond(null, v.error); return; }
+  // #5051: an agent's new instance reports to it unless the call names another parent or null.
+  if (v.data.reports_to === undefined) v.data.reports_to = defaultReportsTo(ctx, meta?.instanceName);
   // Reject dangerous working directories
   const dir = v.data.directory;
   if (dir) {
@@ -2242,6 +2268,17 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   } else if (meta?.instanceName) await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId, undefined, undefined, meta.instanceName);
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
+
+export const WINDOWS_REPORTS_TO_REFUSED = "reports_to is not available when creating a Windows agent. After it's created, set its reports_to in Settings › Advanced › Configuration editor.";
+
+/**
+ * #5051: the creating agent, when it is an instance of this fleet. General is the front desk, not a manager: its
+ * creations stay top-level (leader 12-10). Anyone else's create has no default parent.
+ */
+function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: string | undefined): string | undefined {
+  if (!caller || !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, caller) || isGeneralInstance(ctx.fleetConfig, caller)) return undefined;
+  return caller;
+}
 
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
@@ -2541,6 +2578,9 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeployTemplateArgs, rawArgs, "deploy_template");
   if (!v.ok) { respond(null, v.error); return; }
   const { template: templateName, directory: rawDirectory, name: deploymentNameArg, branch } = v.data;
+  // #5051: every deployed agent reports to the caller unless the call names another parent or null.
+  const reportsTo = v.data.reports_to === undefined ? defaultReportsTo(ctx, meta?.instanceName) : v.data.reports_to;
+  if (reportsTo && !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, reportsTo)) { respond(null, `reports_to: unknown instance "${reportsTo}"`); return; }
   const deploymentName = deploymentNameArg || templateName;
   // Its topics are made in the caller's world and the instances bound to it, as create_instance does.
   const callerAdapterId = meta?.instanceName ? ctx.getWorldForInstance?.(meta.instanceName)?.id : undefined;
@@ -2619,6 +2659,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
         ...(instanceDef.lightweight != null ? { lightweight: instanceDef.lightweight } : {}),
         ...(instanceDef.workflow !== undefined ? { workflow: instanceDef.workflow } : {}),
         tags: deploymentTags,
+        ...(reportsTo ? { reports_to: reportsTo } : {}),
         ...(branch ? { branch: `${deploymentName}-${role}`, start_point: branch } : {}),
       };
 
@@ -2882,7 +2923,9 @@ const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Hand
       ...(value.receipt_id ? {receiptId:value.receipt_id} : {})}) ?? {ok:false as const,code:"unavailable"};
     const reasons:Record<string,string>={uncertain:"Not confirmed: this message may already have arrived; do not resend as a fresh call.",stale:"The sending agent or its sharing changed; check hub_room_list before trying again.",invalid:"Check the room, message and files; files are supported only in a compatible one-to-one chat.",conflict:"This operation or duplicate message was already used; check the chat before sending anything else.",unavailable:"No compatible connected Hub is available for this agent.",denied:"This agent is not allowed to post in that chat.",revoked:"The person's permission to ask this agent is no longer current.","not-found":"Use a current chat ID from hub_room_list."};
     respond(!result.ok&&!("message" in result)?{...result,message:reasons[result.code]??"This Hub refused the message; check hub_room_list before trying again."}:result);
-  } else if(kind === "history") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-history-model.js").RoomHistoryOptions;respond(await ctx.hubRoomHistory?.(caller,room,options)??{ok:false,code:"unavailable"});}
+  } else if(kind === "history") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-history-model.js").RoomHistoryOptions;const result=await ctx.hubRoomHistory?.(caller,room,options)??{ok:false as const,code:"unavailable" as const};
+    // M-4354: the agent reads the note in today's words; the wire keeps ROOM_HISTORY_NOTE so Hubs and Fleets of either version still agree.
+    respond(result.ok?{...result,note:ROOM_HISTORY_AGENT_NOTE}:result);}
   else if(kind === "members") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-members-model.js").RoomMemberOptions;respond(await ctx.hubRoomMembers?.(caller,room,...(Object.keys(options).length?[options]:[]))??{ok:false,code:"unavailable"});}
   else if(kind === "people") respond(await ctx.hubPeopleSearch?.(caller,(parsed.data as {q:string}).q)??{ok:false,code:"unavailable"});
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});

@@ -179,3 +179,29 @@ describe("/api/profiles new fields (B2 wiring)", () => {
     expect(alpha?.context_pct).toBe(42);
   });
 });
+
+describe("/api/profiles carries what View needs to know about a terminal (M-4327)", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "view-api-caps-"));
+  afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+  const roster = async (instances: Array<Record<string, unknown>>) => {
+    const ctx: ViewApiContext = {
+      webToken: "wt", dataDir,
+      fleetConfig: { defaults: {}, instances: Object.fromEntries(instances.map(i => [i.name, { working_directory: "/tmp/x" }])) } as unknown as ViewApiContext["fleetConfig"],
+      logger: { debug() {}, info() {}, warn() {}, error() {} } as unknown as ViewApiContext["logger"],
+      classicChannels: null, getInstanceStatus: () => "running",
+      getUiStatus: () => ({ instances: instances.map(i => ({ context_pct: null, model: "m", model_source: "instance", effort: null, effort_source: null, status: "running", ...i })) }) as never,
+    };
+    const { res, out } = fakeRes();
+    handleViewRequest({ method: "GET", headers: {} } as IncomingMessage, res, new URL("http://x/api/profiles"), ctx);
+    await out.done;
+    return Object.fromEntries((JSON.parse(out.body) as Array<Record<string, unknown>>).map(r => [r.instance_name, r]));
+  };
+  it("a Windows agent's row says it has no terminal and no usage; a row whose status says nothing carries nothing", async () => {
+    const rows = await roster([
+      { name: "win", runtime: "windows", capabilities: { chat: true, terminal: false, usage: false, attachments: false } },
+      { name: "linux" },
+    ]);
+    expect(rows.win.capabilities).toEqual({ terminal: false, usage: false });
+    expect(rows.linux.capabilities).toBeUndefined();
+  });
+});

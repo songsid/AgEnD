@@ -394,7 +394,7 @@ export const ListInstancesArgs = z.object({
   tags: z.array(z.string()).optional().describe("Filter by tags"),
   name: z.string().optional().describe("Filter by name (fuzzy match, contains) — also matches display_name"),
   backend: z.string().optional().describe("Filter by backend (exact match)"),
-  status: z.enum(["running", "paused", "stopped"]).optional().describe("Filter by status"),
+  status: z.enum(["running", "paused", "stopped", "crashed"]).optional().describe("Filter by status"),
   credential_profile: z.string().optional(),
 });
 
@@ -627,6 +627,7 @@ export const CreateInstanceArgs = z.object({
   workflow: z.string().optional().describe(
     "Workflow template. 'builtin' (default), 'false' to disable, or custom text.",
   ),
+  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent instance; not for runtime windows. Default: you (General: none); null: none."),
 }).passthrough();
 
 /**
@@ -820,6 +821,7 @@ export const DeployTemplateArgs = z.object({
   branch: z.string().optional().describe(
     "Git branch — each instance gets its own worktree branched from this.",
   ),
+  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent of each agent. Default: you (General: none); null: none."),
 });
 
 export const TeardownDeploymentArgs = z.object({

@@ -45,6 +45,25 @@ it("a failed POST releases controls, uses a safe error, and allows deliberate re
   expect(h.nodes().find(n => n.textContent === "Connect account").disabled).toBe(false);
   await h.click("Connect account"); expect(h.nodes().some(n => n.textContent === "GitHub")).toBe(true); h.cards.dispose();
 });
+it.each([
+  ["en", "AgEnD can't find Claude Code on this computer, even if `claude` works in your terminal. Open Settings › AI accounts & keys, press Install, then try again."],
+  ["zh-TW", "AgEnD 在這台電腦上找不到 Claude Code，終端機能執行也可能找不到。請到「設定 › AI 帳號與金鑰」按「安裝」，再試一次。"],
+])("points to the host Install button when Claude is missing (%s)", async (lang, message) => {
+  const h = browser({ lang: () => lang }, { selected: ["claude-code"], states: { "claude-code": "not_installed" } });
+  await h.flush();
+  expect(h.texts()).toContain(message);
+  h.cards.dispose();
+});
+it.each([
+  ["claude_npm_unavailable", "Switch to native install"],
+  ["cli_unavailable", "https://claude.ai/install.sh"],
+])("shows an actionable Claude launch failure for %s", async (reason, remedy) => {
+  const h = browser({}, { selected: ["claude-code"], states: { "claude-code": "unknown" },
+    login: { backend: "claude-code", phase: "failed", reason } });
+  await h.flush();
+  expect(h.texts().some(line => line.includes(remedy))).toBe(true);
+  h.cards.dispose();
+});
 it("returned code is submitted literally to the closed API and cleared from the input", async () => {
   const h = browser(); await h.flush();
   h.state.login = { backend: "kiro-cli", id: "b".repeat(32), revision: 8, phase: "code", canAct: true };

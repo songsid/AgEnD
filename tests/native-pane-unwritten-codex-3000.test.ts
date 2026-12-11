@@ -64,7 +64,7 @@ it.each([true,false])("host loss during a fresh UUID binding (%s) recovers only 
  const launched=f.manifest();await n.release("detach");const ledger=new RuntimePaneStore(join(f.root,"host"));ledger.recoverInterrupted();
  const recovered=new RuntimePaneHost({store:ledger,bootId:randomUUID(),online:()=>true,maxAgents:()=>4,spawn:f.spawn,sessionProof:f.proof});clean.push(()=>recovered.stop());f.endpoint.call.mockImplementation(request=>recovered.request(request));
  const manager=f.make();await expect(manager.prepare("native",f.config,()=>{})).rejects.toMatchObject({recovery:{kind:"exit-unconfirmed"}});
- await manager.recover("native",f.config,launched.launch.launchId,true,()=>{});expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.spawn).toHaveBeenCalledTimes(2);
+ await manager.recover("native",f.config,launched.launch.launchId,"stopped",()=>{});expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.spawn).toHaveBeenCalledTimes(2);
  if(known){expect(f.store.get(f.agent.id).threadId).toBe(launched.fresh.sessionId);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();}
  else{expect(f.store.get(f.agent.id).threadId).toBe(f.pin);expect(f.store.get(f.agent.id).paneRecovery).toMatchObject({kind:"session-unconfirmed",provider:"codex",launchId:launched.launch.launchId,sessionId:f.pin});await manager.startFresh("native",f.config,launched.launch.launchId,f.pin,()=>{});expect(f.store.get(f.agent.id).threadId).toBe(f.pin);}
 });

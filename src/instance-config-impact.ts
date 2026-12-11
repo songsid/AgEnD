@@ -185,7 +185,8 @@ export function splitHotColdConfig(config: InstanceConfig): {
   const hot: Partial<InstanceConfig> = {};
   const cold: Partial<InstanceConfig> = {};
   for (const [key, value] of Object.entries(config) as Array<[keyof InstanceConfig, InstanceConfig[keyof InstanceConfig]]>) {
-    (HOT_INSTANCE_CONFIG_KEYS.has(key) ? hot : cold)[key] = value as never;
+    // Read by FleetManager for display, with no daemon update or restart.
+    if (key !== "reports_to") (HOT_INSTANCE_CONFIG_KEYS.has(key) ? hot : cold)[key] = value as never;
   }
   return { hot, cold };
 }
@@ -218,6 +219,7 @@ export function classifyInstanceChange(
 }
 
 export function instanceFieldImpact(key: string): ConfigImpact {
+  if (key === "reports_to") return "now";
   if (FLEET_SCOPED_INSTANCE_KEYS.has(key)) return "fleet";
   return HOT_INSTANCE_CONFIG_KEYS.has(key as keyof InstanceConfig) ? "now" : "instance";
 }
@@ -245,7 +247,7 @@ export interface SettingsImpactSchema {
 
 /** The payload behind `GET /api/settings/schema`. */
 export function buildSettingsImpactSchema(): SettingsImpactSchema {
-  const impacts: Record<string, ConfigImpact> = { ...FLEET_FIELD_IMPACTS };
+  const impacts: Record<string, ConfigImpact> = { ...FLEET_FIELD_IMPACTS, "instance.reports_to": instanceFieldImpact("reports_to") };
   for (const key of INSTANCE_FIELDS) {
     impacts[`instance.${key}`] = instanceFieldImpact(key);
     // Fleet defaults carry the same restart cost as the instance field they

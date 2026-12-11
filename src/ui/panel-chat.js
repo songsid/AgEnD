@@ -22,7 +22,7 @@ import * as paneContext from "/assets/app-ctx.js";
 import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { machineName } from "/assets/machine-name.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
-import { chatPath, detailsPath, textLinkSegments, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
+import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
 import { InstanceSwitch } from "/assets/instance-switch.js";
 import { HeaderTools, setTextSize, textSizeStore, usageOffered, TEXT_SIZES } from "/assets/header-tools.js";
 import { UsageDialog } from "/assets/usage-dialog.js";
@@ -230,7 +230,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
   return html`<${Menu} items=${all} label=${t("app.more")} />`;
 }
 import "/assets/chat-strings.js";
-import { confirmedWrite, selfConfirmed } from "./settings-confirm.js";
+import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
@@ -274,7 +274,7 @@ linkWorkBarCss();
 
 import { activityDrawCtx, activityInfo, activityInfoStore, activityOffered, activityPrefs, composeActivity, mountActivity, observeActivity, setActivityOn, setActivityThinking } from "./chat-activity.js";
 import { timeText } from "/assets/clock-text.js";
-import { usageCreditsActions, usageCreditsTitle, usageCreditsDetail, kindClass, showRawLabel } from "./usage-credits-card.js";
+import { PromptCard } from "./prompt-card.js";
 /** The composer's textarea (#2342: text put back into it is a step Ctrl+Z goes back from). */
 const composers = new Map(); // agent → current mounted refs, never a retained thread's stale closure
 const composerField = (name) => composers.get(name)?.input.current || null;
@@ -531,16 +531,24 @@ function useChatTick(name, kinds) {
 // ── The panel ──
 
 /** #1722: the chat's title — the name that leads, the other on hover. */
+// M-4327: the name this page shows for the agent — its chat header's: a Windows agent's display name, else the
+// person's names choice. Kept here, not exported from instance-nav.js: a tab opened before an upgrade still has the
+// older instance-nav.js, and a page loaded later may take only what that one has (chat-stale-shell-3052).
+const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof it.display_name === "string" && it.display_name.trim()) || name
+  : namesOf(it).primary || name;
 const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${secondary}>${primary}</span>` : primary);
 /** #2478: who the composer writes to — the display name, else the instance's name (a long id made the box two lines). */
 const composerLabel = (inst, name) => (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
 /** #2478: a touch screen (a coarse pointer) — Return is a new line there and only the Send button sends. Asked each time. */
+
+const deletingChats = createStore([]);
 
 export function ChatPanel({ route, navKey }) {
   const pane = paneContext.usePane?.();
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
+  const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
   // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
     exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
@@ -568,7 +576,7 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
-  if (!app.ready) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
+  if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
   return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
@@ -1080,7 +1088,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${SubagentProgress} name=${name} />
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
     ${metaLine ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
-      : html`<${WorkBar} ids=${ids} name=${name} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} />`}
+      : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} />`}
     <${CommandCard} name=${name} lease=${lease} />
     <${QuickActions} name=${name} inst=${inst} lease=${lease} />
     ${s.waking[name] ? html`<p class="send-waking" role="status">${t("chat.waking", name)}</p>` : null}
@@ -1340,34 +1348,9 @@ function QuickActions({ name, inst, lease }) {
 function Prompts({ name }) {
   const list = store.promptsFor(name);
   if (!list.length) return null;
-  return html`<div data-trust="permission" class="prompts" aria-live="polite">${list.map(p => p.view && p.view.kind === "usage-credits" && !p.resolved ? html`<${UsageCreditsPrompt} key=${p.nonce} p=${p} />` : html`<div key=${p.nonce} class=${`prompt${p.resolved ? " done" : ""}`} role="group" aria-label=${p.text}>
-    <div class="txt">${p.resolved ? (p.outcome || t("chat.promptGone")) : textLinkSegments(p.text, p.links).map(sg => sg.href ? html`<a data-trust="link" class="st-link" href=${sg.href}>${sg.text}</a>` : sg.text)}</div>
-    ${p.resolved ? null : html`<div class="acts">${p.actions.filter(a => !a.input).map(a => html`<button key=${a.id} type="button" class="btn" disabled=${!!p.busy} onClick=${() => store.answerPrompt(p, a.id)}>${a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`)}
-      ${p.busy && !p.confirming ? html`<span class="wait">${t("chat.promptAnswering")}</span>` : null}</div>`}
-    ${p.resolved ? null : p.actions.filter(a => a.input).map(a => html`<${PromptText} key=${a.id} p=${p} action=${a} />`)}</div>`)}</div>`;
-}
-
-/** M-3757: Claude's usage-credits prompt, as in Needs you: the question naming the agent, one sentence on the bill, Claude's own words folded, its choices. */
-function UsageCreditsPrompt({ p }) {
-  const title = usageCreditsTitle(p.view);
-  return html`<div class="prompt prompt-usage-credits" role="group" aria-label=${title}>
-    <div class="txt"><strong>${title}</strong></div>
-    <div class="txt prompt-detail">${usageCreditsDetail(p.view)}</div>
-    <details class="n-raw"><summary>${showRawLabel()}</summary><pre class="n-raw-text">${p.view.raw || p.text}</pre></details>
-    <div class="acts">${usageCreditsActions(p.view, p.actions).filter(a => !a.input).map(a => html`<button key=${a.id} type="button" class=${`btn btn-sm${kindClass(a.kind)}`} disabled=${!!p.busy} onClick=${() => store.answerPrompt(p, a.id)}>${a.label}</button>`)}
-      ${p.busy && !p.confirming ? html`<span class="wait">${t("chat.promptAnswering")}</span>` : null}</div>
-  </div>`;
-}
-
-/** #2675: a prompt's typed answer (a kiro question card's "answer in words"): a box and its send button. */
-function PromptText({ p, action }) {
-  const [text, setText] = useState("");
-  const send = (e) => { e.preventDefault(); if (text.trim() && !p.busy) store.answerPrompt(p, action.id, text); };
-  return html`<form class="prompt-text" onSubmit=${send}>
-    <input type="text" maxlength="4000" aria-label=${action.label} placeholder=${t("chat.promptTextPlaceholder")} value=${text} disabled=${!!p.busy}
-      onInput=${(e) => setText(e.currentTarget.value)} />
-    <button type="submit" class="btn" disabled=${!!p.busy || !text.trim()}>${t("chat.promptTextSend")}</button>
-  </form>`;
+  return html`<div data-trust="permission" class="prompts" aria-live="polite">${list.map(p => html`
+    <${PromptCard} key=${p.nonce} prompt=${p} busy=${p.busy} confirming=${p.confirming}
+      answer=${(action, text) => store.answerPrompt(p, action, text)} />`)}</div>`;
 }
 
 /**
@@ -1409,7 +1392,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
-function WorkBar({ name, lease, exec, awaiting, workingLabel, ids }) {
+function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids }) {
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
@@ -1422,7 +1405,7 @@ function WorkBar({ name, lease, exec, awaiting, workingLabel, ids }) {
   if (!kind) return html`<div class="work-bar idle" data-composer-focus aria-hidden="true"></div>`;
   // #1629: the agent's own working label (its theme), shown as text — only for "working", never for the other states.
   const label = kind === "working" && workingLabel ? workingLabel
-    : t(kind === "stuck" ? "chat.stuck" : kind === "stopping" ? "chat.stopping" : kind === "awaiting" ? "chat.awaiting" : "chat.working", name);
+    : t(kind === "stuck" ? "chat.stuck" : kind === "stopping" ? "chat.stopping" : kind === "awaiting" ? "chat.awaiting" : "chat.working", shown);   // M-4327: the header's name
   const since = s.workingSince[name];
   // M-2904: Stop is the bar's, while the agent is busy — in the composer row it took the box's width away.
   return html`<${WorkBarView} ids=${ids} kind=${kind} label=${label} note=${awaiting || t("chat.approxNote")} noteTitle=${t("chat.approxNote")}
@@ -1751,10 +1734,39 @@ function FileChip({ f, i, name, bindings }) {
 
 // ── Dialogs ──
 
-function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }) {
-  // The dialog's own lease: it ends when the dialog goes (closed, or the chat left for another page). The delete
-  // may still finish on the server, and says so, but a dialog that is gone never closes or navigates the page the
-  // person is on now (#1425 review).
+register("chatDelete", {
+  en: {
+    topicDeleted: "{0}'s topic was deleted too.",
+    topicGeneral: "The General topic was kept.",
+    topicShared: "The topic was kept because another agent uses it.",
+    topicUnavailable: "The topic was kept because its bot connection was unavailable.",
+    topicPermission: "The topic was kept because its bot doesn't have permission to delete it.",
+    topicKept: "The topic was kept.",
+  },
+  "zh-TW": {
+    topicDeleted: "{0} 的主題也已一併刪除。",
+    topicGeneral: "General 主題已保留。",
+    topicShared: "這個主題仍有其他 Agent 使用，因此已保留。",
+    topicUnavailable: "這個主題的機器人連線無法使用，因此已保留。",
+    topicPermission: "這個主題的機器人沒有刪除權限，因此已保留。",
+    topicKept: "主題已保留。",
+  },
+});
+
+function deleteTopicNote(name, result) {
+  if (result?.topic_deleted === true) return t("chatDelete.topicDeleted", name);
+  if (result?.topic_deleted !== false) return "";
+  // The current API returns English reasons. Use them only to choose localized copy.
+  const reason = typeof result.topic_reason === "string" ? result.topic_reason : "";
+  if (reason.startsWith("the agent has no topic") || reason === "topic not found") return "";
+  if (reason === "the General topic is never deleted") return t("chatDelete.topicGeneral");
+  if (reason.startsWith("the topic is also used by ")) return t("chatDelete.topicShared");
+  if (/^the agent's bot (?:is not connected|changed)|^the Telegram bot is not connected to its group$/.test(reason)) return t("chatDelete.topicUnavailable");
+  if (/^the (?:Telegram|Discord) bot lacks the |^this (?:telegram|discord) bot cannot delete topics$/.test(reason)) return t("chatDelete.topicPermission");
+  return t("chatDelete.topicKept");
+}
+
+function DeleteDialog({ name, inst, onClose }) {
   const lease = useLease(`delete:${name}`);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1762,23 +1774,29 @@ function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }
   async function go() {
     if (typed !== want || busy) return;
     setBusy(true);
-    let r, handedOver = false;
-    // Deleting an instance may need a fleet admin's confirmation (#1423): then the dialog goes at once and the shell
-    // follows the request. From then on the dialog is done: the decision is said in a toast, and it never closes or
-    // navigates anything (the person may be anywhere by then).
+    const requestedFrom = navStore.get();
+    const request = { name };
+    deletingChats.set((requests) => [...requests, request]);
+    try { await remove(requestedFrom); }
+    finally { deletingChats.set((requests) => requests.filter((pending) => pending !== request)); }
+  }
+  async function remove(requestedFrom) {
+    let res, handedOver = false;
+    const outcome = (result) => [t("chat.instanceDeleted", name), deleteTopicNote(name, result)].filter(Boolean).join(" · ");
+    // The confirmation card follows the delete after the dialog closes. Keep the original route's stamp independently.
     try {
-      const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed }, label: t("chat.deleteTitle", name),
-        onPending: (_id, view) => { handedOver = true; toast(t(selfConfirmed(view) ? "app.pendingSelfSent" : "app.pendingSent")); if (lease.current()) { setBusy(false); onClose(); } } });
-      r = res.ok ? res.body || {} : { error: (res.body && res.body.error) || `HTTP ${res.status}` };
-    } catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
-    if (r && r.error) { toast(r.error, false); if (!handedOver && lease.current()) setBusy(false); return; }
-    toast(t("chat.instanceDeleted", name));
-    // The agent's own topic went too, or stayed with the reason (the server's own words: no new string here).
-    if (r.topic_note) toast(r.topic_note, r.topic_deleted !== false);
-    if (handedOver || !lease.current()) return;
-    setBusy(false);
-    onClose();
-    onDeleted();
+      res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed }, label: t("chat.deleteTitle", name),
+        displayOutcome: outcome,
+        onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
+    } catch (err) { res = { ok: false, body: { error: err?.message || t("chat.disconnected") } }; }
+    if (!handedOver) {
+      toast(res.ok ? outcome(res.body) : res.body?.error || `HTTP ${res.status}`, res.ok);
+      if (lease.current()) { setBusy(false); if (res.ok) onClose(); }
+    }
+    if (!res.ok || navStore.get().seq !== requestedFrom.seq
+      || requestedFrom.route?.panel !== "chat" || requestedFrom.route.instance !== name) return;
+    try { if (localStorage.getItem("agend_last_instance") === name) localStorage.removeItem("agend_last_instance"); } catch { /* storage blocked */ }
+    navigate("/ui", { replace: true });
   }
   return html`<${Dialog} title=${t("chat.deleteTitle", name)} onClose=${onClose} busy=${busy}
     actions=${html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${t("chat.cancel")}</button>
@@ -1820,8 +1838,7 @@ export function SidebarChatMenu({ inst, context, onClose, favorite = null }) {
     ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${inst.display_name || name}
         verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} onUsage=${() => setPhase("usage")} onClose=${dismiss} />`
     : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", inst.display_name || name)} />` : null}
-    ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss}
-      onDeleted=${() => { if (navStore.get().route?.instance === name) navigate("/ui"); }} />` : null}
+    ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss} />` : null}
     ${phase === "pins" ? html`<${PinsDialog} name=${name} onClose=${dismiss} onJump=${pin => { dismiss(); navigate(`${chatPath(name)}#m=${encodeURIComponent(pin.key)}`); }} />` : null}
     ${phase === "usage" ? html`<${UsageDialog} owner=${`chat:${name}`} onClose=${dismiss} />` : null}
     ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}

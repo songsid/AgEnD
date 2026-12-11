@@ -150,7 +150,7 @@ describe("real dashboard dispatcher/nonce/private delivery, no fleet or tunnel",
     // The menu ends on the public link's steps (⑥ marked failed), then the safe guidance.
     expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("G", "menu", expect.stringMatching(/❌ ⑥ [^\n]*\n\n/), "T0");
     // #1742: Telegram's guidance walks through the DM (no bot name known here: send `/start web`), never a bare /start.
-    expect(String((h.adapter.editMessageRemoveButtons.mock.calls.at(-1) as unknown[])[2]).endsWith(t("dashboard.private_failed_tg_nolink"))).toBe(true);
+    expect(String((h.adapter.editMessageRemoveButtons.mock.calls.at(-1) as unknown[])[2]).includes(t("dashboard.private_failed_tg_nolink") + " admin answered at ")).toBe(true);
     expect(t("dashboard.private_failed_tg_nolink")).toContain("/start web"); expect(t("dashboard.private_failed_tg_nolink")).not.toMatch(/\/start(?! web)/); expect(JSON.stringify(h.adapter.editMessageRemoveButtons.mock.calls)).not.toContain("secret provider");
   });
   it("Discord DM refusal awaits ephemeral fallback; no ACK means no usable code/link", async () => {
@@ -281,7 +281,9 @@ describe("#named-link-ttl: no expiry and auto_open in the real dispatcher", () =
     await named.click(); await flush();
     const said = general(named), steps = named.adapter.editMessageRemoveButtons.mock.calls.map((c: any) => String(c[2]));
     expect(steps.length).toBeGreaterThan(0);
-    expect(steps.every((text: string) => text.startsWith(title))).toBe(true);
+    const namedMenu = String(named.adapter.notifyAlert.mock.calls[0]![1].message).split("\n")[0];
+    expect(steps.slice(0, -1).every((text: string) => text.startsWith(title))).toBe(true);
+    expect(steps.at(-1)).toContain(`${namedMenu}\n${title}`);
     expect(said.filter(text => temporary.test(text))).toEqual([]);
     expect(said.filter(text => text.includes("agend.example.com"))).toEqual([]);
     expect(String(named.adapter.sendDirect.mock.calls[0]![1])).toContain("/signin");                // the link goes privately
@@ -290,14 +292,17 @@ describe("#named-link-ttl: no expiry and auto_open in the real dispatcher", () =
     await quick.click(); await flush();
     const quickSteps = quick.adapter.editMessageRemoveButtons.mock.calls.map((c: any) => String(c[2]));
     expect(quickSteps.length).toBeGreaterThan(0);
-    expect(quickSteps.every((text: string) => text.startsWith(quickTitle))).toBe(true);
+    const quickMenu = String(quick.adapter.notifyAlert.mock.calls[0]![1].message).split("\n")[0];
+    expect(quickSteps.slice(0, -1).every((text: string) => text.startsWith(quickTitle))).toBe(true);
+    expect(quickSteps.at(-1)).toContain(`${quickMenu}\n${quickTitle}`);
   });
   it("#2902: a named link's lease-held refusal is titled as the permanent link too", async () => {
     const h = rig(); h.fm.fleetConfig!.web = NAMED();
     expect(h.s.tunnelPurposeLane.reserve("login", "other")).not.toBeNull();
     await h.typed(); await h.click(); await flush();
     const last = String((h.adapter.editMessageRemoveButtons.mock.calls.at(-1) as unknown[])[2]);
-    expect([last.startsWith("🌐 Opening your permanent link · "), last.includes(t("dashboard.progress.fail.lease-held"))]).toEqual([true, true]);
+    const menu = String(h.adapter.notifyAlert.mock.calls[0]![1].message).split("\n")[0];
+    expect([last.startsWith(`${menu}\n🌐 Opening your permanent link · `), last.includes(t("dashboard.progress.fail.lease-held"))]).toEqual([true, true]);
   });
   // #2907 review (4): the fixed address's Test connection checks an open link "as it is" only on exactly its values —
   // the protocol too (unsaved QUIC against an open http2 link is not this link's).

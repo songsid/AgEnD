@@ -14,6 +14,7 @@ import type { HubMemberLink } from "../src/hub/client.js";
 import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { clearUpdateMarker, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { WebNotices, WEB_NOTICES_FILE } from "../src/web-notices.js";
+import { t } from "../src/locale.js";
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { vi.useRealTimers(); for (const f of cleanup.splice(0).reverse()) await f(); vi.restoreAllMocks(); });
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: unknown): Promise<{ status: number; body: any }> {
@@ -118,7 +119,7 @@ it("does not mistake a detached launcher's successful exit for completion and ev
   await vi.advanceTimersByTimeAsync(5000);
   expect(w.updates.view(request.id)).toMatchObject({ state: "failed", currentVersion: "2.3.5" }); expect(w.fm.hubUpdateOwned).toBeNull();
 });
-it("keeps a request-bound chat button for an administrator after refusing a stranger", async () => {
+it.each(["update", "cancel", "busy"] as const)("shows the Hub update card's actual outcome (%s)", async action => {
   const w = await world(), request = await w.admit(), alerts: any[] = [];
   const adapter = { notifyAlert: vi.fn(async (_chat: string, alert: unknown) => { alerts.push(alert); return { chatId: "-100", messageId: "m1" }; }), editMessage: vi.fn(async () => {}) };
   vi.spyOn(w.fm, "findGeneralInstance").mockReturnValue("agent"); vi.spyOn(w.fm, "getInstanceAdapterId").mockReturnValue("tg");
@@ -126,10 +127,18 @@ it("keeps a request-bound chat button for an administrator after refusing a stra
   vi.spyOn(w.fm, "fleetAdminGate").mockImplementation((id: unknown) => id === "1" ? "ok" : "denied");
   vi.spyOn(w.fm, "retireNonceButtons").mockImplementation(async () => {});
   await w.fm.postHubUpdateChat({ requestId: request.id, hubName: "Team Hub", requestedBy: "Alex", version: request.version, state: "waiting" }, "waiting");
-  const id = alerts[0].choices[0].id as string, nonce = id.slice("hub-fleet-update:".length, "hub-fleet-update:".length + 32);
+  const id = alerts[0].choices[action === "cancel" ? 1 : 0].id as string;
+  const nonce = id.split(":")[1]!;
   const press = (userId: string) => w.fm.handleHubFleetUpdateCallback({ callbackData: id, userId, chatId: "-100", messageId: "m1", ack: vi.fn() }, "tg", adapter);
-  expect(await press("9")).toBe(true); expect(w.launcher).not.toHaveBeenCalled(); expect(w.fm.pendingHubFleetUpdates.get(nonce)).toBe(request.id);
-  expect(await press("1")).toBe(true); expect(w.launcher).toHaveBeenCalledTimes(1); expect(w.launcher.mock.calls[0]![3]).toBe(request.version);
+  expect(await press("9")).toBe(true); expect(w.launcher).not.toHaveBeenCalled(); expect(w.fm.pendingNonceButtons.get(nonce)?.hubFleetUpdate.requestId).toBe(request.id);
+  if (action === "busy") w.fm.webUpdateOwned = { startedAt: Date.now() };
+  expect(await press("1")).toBe(true);
+  expect(w.launcher).toHaveBeenCalledTimes(action === "update" ? 1 : 0);
+  if (action === "update") expect(w.launcher.mock.calls[0]![3]).toBe(request.version);
+  if (action === "cancel") expect(w.updates.view(request.id)?.state).toBe("cancelled");
+  const outcome = action === "update" ? t("hub_fleet_update.accepted", request.version)
+    : action === "cancel" ? t("hub_fleet_update.cancelled", "Team Hub", "Alex") : t("update.failure.busy");
+  expect(w.fm.retireNonceButtons).toHaveBeenLastCalledWith(expect.anything(), "m1", outcome, undefined);
 });
 
 it("keeps exact boot progress for a late Hub mount after startup clears the ordinary marker", async () => {

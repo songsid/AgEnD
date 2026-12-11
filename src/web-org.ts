@@ -4,9 +4,11 @@
  * instances and teams, General (general_topic), each instance's world and thread — and the live state is not here at
  * all: the page takes it from the stream it already follows (status, activity, `needs`).
  */
+import { reportingLines } from "./reporting-lines.js";
 import { topicUrl, type WorldPlace } from "./topic-link.js";
 
 export interface OrgInstanceConfig {
+  reports_to?: unknown;
   description?: unknown;
   tags?: unknown;
 }
@@ -30,6 +32,7 @@ export interface OrgThread {
 }
 
 export interface OrgInstance {
+  reports_to?: string;
   description?: string;
   tags?: string[];
   general?: true;
@@ -74,9 +77,12 @@ export function buildOrgChart(input: OrgInput): OrgChart {
   // prototype-less map makes every assignment an own property, so JSON carries it like any other name.
   const instances = Object.create(null) as Record<string, OrgInstance>;
   const general: string[] = [];
+  const parents = reportingLines(Object.fromEntries(input.names.filter(name => !input.isClassic(name) && Object.hasOwn(input.instances, name))
+    .map(name => [name, input.instances[name]])), input.isGeneral);
   for (const name of input.names) {
     const cfg = input.instances[name];
-    const entry: OrgInstance = {};
+    const parent = parents.get(name);
+    const entry: OrgInstance = parent === undefined ? {} : { reports_to: parent };
     const description = text(cfg?.description);
     if (description) entry.description = description;
     if (Array.isArray(cfg?.tags)) {

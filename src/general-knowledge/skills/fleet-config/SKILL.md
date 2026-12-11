@@ -18,6 +18,15 @@ instances:        # Per-instance config (topic_id, working_directory, etc.)
 templates:        # Reusable fleet deployment templates
 ```
 
+`instances.<name>.reports_to` is an optional instance name used in the dashboard's Org chart, Custom sidebar and
+Office. Use the exact key of an existing fleet instance. General stays a root; self-references and cycles are invalid.
+Set this on the instance in fleet.yaml or Settings → Advanced. A reporting-only edit takes effect without restarting
+agents. Reopen Org chart to refresh its structure. When an instance is deleted through AgEnD, its direct reports
+return to their existing groups. Team membership and message routing have their own settings.
+An agent other than General that calls `create_instance` or `deploy_template` becomes the new agents' `reports_to`
+by default (General's creations stay top-level). Pass
+`reports_to` with another instance's name to choose the parent, or `null` for none.
+
 **classicBot.yaml** — manages classic bot channels (separate from fleet.yaml):
 - `defaults.allowed_guilds` — Discord server whitelist
 - `defaults.allowed_groups` — Telegram group whitelist
@@ -41,7 +50,7 @@ Set a new agent's profile directly, without a confirmation card. Any creator may
 update_instance_config({ name: "worker", config: { tool_set: "worker" } }) // General only
 create_instance({ topic_name: "new-worker", tool_set: "worker" })
 ```
-Writable values: `full`, `standard`, `worker`, `coordinator`, `minimal`. `general` is assigned by role and cannot be written. Both tools refuse `skipPermissions` for everyone, including General; do not pass it. Sensitive Settings changes (tokens, access and admin membership) still use their existing confirmation. An explicitly narrowed General remains narrowed. Nobody can change their own `tool_set` through a create that resolves to the existing agent, or through General's own update; a person may still change it in Settings or fleet.yaml. This direct path covers portable/local agents only. Native Windows keeps its separate admin request for creation and for display name, description or model changes; set its `tool_set` in Settings on the host.
+Writable values: `full`, `standard`, `worker`, `coordinator`, `minimal`. `general` is assigned by role and cannot be written. Both tools refuse `skipPermissions` for everyone, including General; do not pass it. Sensitive Settings changes (tokens, access and admin membership) still use their existing confirmation. An explicitly narrowed General remains narrowed. Nobody can change their own `tool_set` through a create that resolves to the existing agent, or through General's own update; a person may still change it in Settings or fleet.yaml. This direct path covers native Windows agents too: General's create_instance and update_instance_config (display name, description, model, `tool_set`) for one apply at once, with no admin confirmation. Another agent's Windows request still waits for an admin, and can't set `tool_set`.
 
 ## kiro-cli UI mode (kiro_ui)
 

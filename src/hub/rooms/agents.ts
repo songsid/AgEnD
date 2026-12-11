@@ -12,11 +12,12 @@ import type Database from "better-sqlite3";
 import { exposureOf, readExposure } from "../catalog.js";
 import { personFromString, type HubCore } from "../http/core.js";
 import { personKeyString } from "../identity.js";
-import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomAskSchema, roomFilesNegotiated, roomAnswerSchema, agentStateSchema } from "../protocol.js";
+import { HUB_LIMITS, HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_BUTTONS_CAPABILITY, roomAskBaseSchema, roomAskSchema, roomFilesNegotiated, roomAnswerSchema, agentStateSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { boundedRoomText as trim, roomContext } from "./context.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { RoomAutomation } from "./automation.js";
 import { RoomContextCursor } from "./context-cursor.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY, roomContextRequestSchema, roomContextInputSchema,
@@ -219,7 +220,7 @@ export class HubRoomAgents {
       const id = randomUUID(), replyId = randomUUID(), now = this.core.now();
       // M-3125: a person's post carries its files; a Hub-made post on someone's behalf (`as`) has none.
       const files = as ? [] : this.postFiles(db, parent.id);
-      const payload: HubRoomAsk = validated(roomAskSchema, { ...(files.length ? { attachments: files } : {}), messageId: id, roomId: parent.room_id, roomName: trim(room.name, 120), exposureId: e.id,
+      const payload: HubRoomAsk = validated(roomAskBaseSchema, { ...(files.length ? { attachments: files } : {}), messageId: id, roomId: parent.room_id, roomName: trim(room.name, 120), exposureId: e.id,
         asker: { name: trim(as ? as.name : source && !operation?.receipt_id ? `${parent.author_name} · ${this.project(parent).author.owner?.name ?? ""}'s agent` : parent.author_name, 256) }, text: trim(as ? as.text : this.core.deps.content.get(parent.content_ref)?.question ?? "", HUB_LIMITS.question), context, ...(contextState ? {contextState} : {}),...(brief?{brief}:{}) });
       const bytes = JSON.stringify(payload);
       if (Buffer.byteLength(bytes) + 512 > HUB_LIMITS.frame) throw new HubProtocolError("backpressure");
@@ -251,6 +252,17 @@ export class HubRoomAgents {
     return !!room && !room.archived && !!e && e.owner === d.owner && e.fleet_id === d.fleet_id && e.revision === d.exposure_revision
       && this.sourceValid(db, d)
       && !!db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=? AND kind='agent' AND subject=? AND owner_at_join=?").get(d.agent_member, d.room_id, d.exposure_id, d.owner);
+  }
+  private contextFileCounts(db: DB, d: Delivery, ask: HubRoomAsk): HubRoomAsk["context"] {
+    const parent = db.prepare("SELECT id,room_id,sequence,reply_to FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NULL")
+      .get(d.parent_id, d.room_id) as Pick<RoomPostRow, "id" | "room_id" | "sequence" | "reply_to"> | undefined;
+    const members = db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND id IN (?,?)")
+      .all(d.room_id, d.asker_member, d.agent_member) as { joined_sequence: number }[];
+    if (!parent || members.length !== 2) return ask.context;
+    const visible = roomContext(this.core, db, parent, Math.max(...members.map(m => m.joined_sequence)), ask.contextState?.after, true);
+    // The saved text window can outlive a change to retained posts. Only enrich a window that still matches.
+    const legacy = visible.map(({ fileCount, ...row }) => row);
+    return JSON.stringify(legacy) === JSON.stringify(ask.context) ? visible : ask.context;
   }
   private sourceValid(db: DB, d: Delivery): boolean {
     if (!d.source_exposure_id) return !!db.prepare("SELECT 1 FROM hub_room_members WHERE id=? AND room_id=? AND kind='person' AND subject=?").get(d.asker_member, d.room_id, d.asker);
@@ -314,9 +326,10 @@ export class HubRoomAgents {
         .get(body.messageId, body.exposureId, link.fleetId, link.linkEpoch) as Delivery | undefined;
       if (!d || this.core.now() >= d.expires_at) return;
       const reason = sharingWaitReason(body);
-      if (body.waiting ? d.reason_code !== null && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
+      // M-4353: a released policy wait says so until the answer comes ("sharing-policy-released"); it may still go to the owner.
+      if (body.waiting ? d.reason_code !== null && d.reason_code !== "sharing-policy-released" && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
           : d.reason_code !== reason) return;
-      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : null, d.id);
+      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : reason === "sharing-policy-wait" ? "sharing-policy-released" : null, d.id);
       return d;
     });
     if (delivery) this.update(delivery);
@@ -396,7 +409,7 @@ export class HubRoomAgents {
           const state = this.states.get(d.exposure_id); if (state?.link === link && state.value.state === "paused") return null;
           const bytes = this.core.deps.content.get(current.payload_ref)?.question;
           if (bytes === undefined || digest(bytes) !== current.payload_digest) throw new HubProtocolError("uncertain");
-          const ask = validated(roomAskSchema, JSON.parse(bytes));
+          const ask: HubRoomAsk = validated(roomAskBaseSchema, JSON.parse(bytes));
           if (ask.contextState && (!link.features.has(HUB_ROOM_CONTEXT_CAPABILITY)
             || new RoomContextCursor(db).generation(d.exposure_id,JSON.stringify([d.fleet_id,d.owner]),link.linkEpoch)!==ask.contextState.generation)) return null;
           if(ask.brief&&!link.features.has(HUB_ROOM_BRIEF_CAPABILITY))delete ask.brief;
@@ -411,6 +424,9 @@ export class HubRoomAgents {
             if(subject&&signer){const now=this.core.now(),retainedUntil=Math.min(d.expires_at,d.created_at+ROOM_ASKER_RETENTION_MS);ask.askerIdentity=signer({v:1,issuer:this.core.deps.config.hubId,issuerKeyId:this.core.deps.issuer.keyId,
               destinationFleetId:fleetId,messageId:ask.messageId,roomId:ask.roomId,exposureId:ask.exposureId,exposureRevision:d.exposure_revision,linkEpoch:link.linkEpoch,
               subject,contentDigest:roomAskIdentityDigest(ask),issuedAt:now,expiresAt:Math.min(now+ROOM_ASKER_FRESH_MS,retainedUntil),retainedUntil,nonce:randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","")});}
+          }
+          if (link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && ask.context.length && this.core.deps.attachments) {
+            ask.context = this.contextFileCounts(db, current, ask);
           }
           return ask;
         }, permit);

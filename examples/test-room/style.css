@@ -1,0 +1,22 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #1b1e26; color: #ececec; font: 15px/1.4 system-ui, sans-serif; }
+/* The stage is the whole frame; the room's camera (main.js fitView) fills it whatever its shape. */
+#stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
+#room { display: block; width: 100%; height: 100%; cursor: pointer; image-rendering: pixelated; }
+#bar { position: absolute; left: 8px; top: 8px; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 8px; background: rgba(20, 24, 32, 0.78); }
+#status { font-size: 13px; color: #cfd6e4; }
+button { font: inherit; min-height: 36px; padding: 4px 12px; border-radius: 6px; border: 1px solid #56607a; background: #2f3542; color: #ececec; cursor: pointer; }
+button:hover:not(:disabled) { background: #3a4252; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.primary { background: #3d6fb6; border-color: #3d6fb6; }
+.pop { position: absolute; display: grid; gap: 6px; min-width: 150px; padding: 10px; border-radius: 10px; background: rgba(20, 24, 32, 0.92); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); z-index: 2; }
+#plate { position: absolute; padding: 4px 16px; border-radius: 8px; background: rgba(20, 24, 32, 0.85); font-size: 20px; font-weight: 700; }
+#cast { position: absolute; inset: 6% 18%; overflow: auto; padding: 16px 20px; border-radius: 12px; background: rgba(24, 28, 38, 0.96); z-index: 3; }
+#cast h2 { margin: 0 0 6px; font-size: 20px; }
+#cast p { margin: 0 0 10px; color: #cfd6e4; font-size: 14px; }
+.cast-row { display: grid; grid-template-columns: 6em 1fr; gap: 10px; align-items: center; margin: 6px 0; }
+.cast-row select { font: inherit; min-height: 36px; border-radius: 6px; background: #2f3542; color: #ececec; border: 1px solid #56607a; }
+.cast-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px; background: rgba(20, 24, 32, 0.9); z-index: 4; }
+[hidden] { display: none !important; }
+@media (max-height: 420px) { button { min-height: 32px; padding: 2px 10px; } #cast { inset: 3% 8%; } }

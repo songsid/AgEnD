@@ -109,3 +109,25 @@ describe("Settings → Agents groups the same way", () => {
     expect(groupAgents(insts, {}, "").map((g: any) => g.group)).toEqual(["wiki", "Other"]);
   });
 });
+
+it("orders reports under their manager within Custom groups and leaves Recent flat", async () => {
+  const pg = await app();
+  const { applyStatus } = await import("/assets/app-store.js");
+  const { navStore } = await import("/assets/instance-nav.js");
+  const rows = () => [...pg.root.querySelectorAll("[data-agent-row]")].map((el: any) =>
+    [el.getAttribute("data-agent-row"), el.getAttribute("data-reporting-depth")]);
+  applyStatus({ instances: [
+    live("figure", { teams: ["PPT"], reports_to: "lead" }),
+    live("lead", { teams: ["PPT"] }),
+    live("detail", { teams: ["PPT"], reports_to: "figure" }),
+    live("review", { teams: ["Word"], reports_to: "lead" }),
+    live("loner"),
+  ] });
+  await settle(3);
+  expect(rows().slice(0, 4)).toEqual([["lead", null], ["figure", "1"], ["detail", "2"], ["review", null]]);
+  expect(pg.root.querySelector('[data-agent-row="review"] a').getAttribute("title")).toContain("lead");
+  navStore.set({ sort: { mode: "recent", favs: "fixed" } });
+  await settle(3);
+  expect(rows().every(([, depth]) => depth === null)).toBe(true);
+  navStore.set({ sort: { mode: "custom", favs: "fixed" } });
+});

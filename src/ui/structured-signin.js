@@ -5,6 +5,9 @@ export const SIGNIN_STRINGS = {
     heading: "Connect your AI accounts",
     lead: "Use the controls here; no terminal typing is needed for Kiro, Claude Code or Codex. Each one finishes on the provider's official website. You can connect them later from the dashboard.",
     check: "Check connections", skipped: "Connect later · remains in Needs you", valid: "Connected ✓", notInstalled: "Not installed on this host",
+    claudeUnavailable: "AgEnD can't find Claude Code on this computer, even if `claude` works in your terminal. Open Settings › AI accounts & keys, press Install, then try again.",
+    error_cli_unavailable: "AgEnD found Claude Code but couldn't run it. Reinstall it on this computer with `curl -fsSL https://claude.ai/install.sh | bash`, then try again.",
+    error_claude_npm_unavailable: "AgEnD found Claude Code but couldn't run it. It may need Node.js that only your terminal can see. Open Settings › AI accounts & keys and press Switch to native install, then try again.",
     consoleOnly: "Use the explicit console fallback, or connect later.", needed: "Not connected", waiting: "Waiting for the CLI…", login: "Connecting: {0}",
     openProvider: "Finish on the provider's official website", deviceCode: "Authorization code:", answerSent: "Answer sent. Waiting for the next screen; it will not be sent twice.",
     // M-3238: the provider's page and its code as numbered steps.
@@ -48,6 +51,9 @@ export const SIGNIN_STRINGS = {
     heading: "連接你的 AI 帳號",
     lead: "用這裡的按鈕操作；Kiro、Claude Code 和 Codex 都不需要在終端機輸入，各自會前往官方網站完成授權。也可以之後再從儀表板連接。",
     check: "檢查連接狀態", skipped: "稍後連接 · 會留在「等你回應」", valid: "已連接 ✓", notInstalled: "這台主機上沒有安裝",
+    claudeUnavailable: "AgEnD 在這台電腦上找不到 Claude Code，終端機能執行也可能找不到。請到「設定 › AI 帳號與金鑰」按「安裝」，再試一次。",
+    error_cli_unavailable: "AgEnD 找到了 Claude Code，但無法執行它。請在這台電腦上執行 `curl -fsSL https://claude.ai/install.sh | bash` 重新安裝，再試一次。",
+    error_claude_npm_unavailable: "AgEnD 找到了 Claude Code，但無法執行它，可能是它需要的 Node.js 只有終端機找得到。請到「設定 › AI 帳號與金鑰」按「改用原生安裝」，再試一次。",
     consoleOnly: "請改用主控台備援，或稍後連接。", needed: "尚未連接", waiting: "等待 CLI 回應…", login: "連接中：{0}",
     openProvider: "前往官方網站完成授權", deviceCode: "授權碼：", answerSent: "已送出。等待下一個畫面；不會重複送出。",
     stepOpen: "開啟登入頁面", stepCode: "在那個頁面輸入這組授權碼", stepBack: "完成後回到這裡，這個畫面會自動更新。",
@@ -191,7 +197,8 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
       const stepped = active && (url || login.code);
       // "Console only" is the first-run list's word for a CLI it does not sign in; Settings → Accounts (`dialog`, or a computer's own sign-in) does, so there it is a sign-in that is needed.
       // While the steps show, the one-account dialog does not repeat "Not connected" above them.
-      if (!(single && active)) el("p", tr(skipped ? "skipped" : state === "valid" ? "valid" : state === "not_installed" ? "notInstalled" : state === "console_only" && !(dialog || machine) ? "consoleOnly" : "needed"), card);
+      const missing = backend === "claude-code" && !machine ? "claudeUnavailable" : "notInstalled";
+      if (!(single && active)) el("p", tr(skipped ? "skipped" : state === "valid" ? "valid" : state === "not_installed" ? missing : state === "console_only" && !(dialog || machine) ? "consoleOnly" : "needed"), card);
       if (active) {
         if (!(single && stepped)) el("p", login.phase === "waiting" || login.phase === "starting" ? tr("waiting") : tr("login", phaseName(login.phase)), card);
         if (login.phase === "method" && login.canAct) for (const choice of login.choices || []) {

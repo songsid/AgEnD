@@ -98,6 +98,7 @@ describe("#1712 memory protection without chat broadcasts", () => {
 
   it.each(["en", "zh-TW"] as const)("%s: real Classic start discloses coverage, reports the hold once, then continues", async language => {
     setLocale(language); const { fm, f, set, notify } = make("linux", "critical");
+    f.adapter = { id: "dc", type: "discord" };
     vi.spyOn(f, "validateClassicStart").mockReturnValue(undefined);
     vi.spyOn(f, "getMissingBackendWarning").mockReturnValue(undefined);
     const operation = vi.fn(async () => "started");
@@ -114,7 +115,7 @@ describe("#1712 memory protection without chat broadcasts", () => {
     expect(respondButtons.mock.calls[0][0]).toContain(phrase);
     expect(respond).not.toHaveBeenCalled();
     const choice = respondButtons.mock.calls[0][1][0];
-    const click = f.handleClassicModeSelection({ callbackData: choice.id, chatId: "requested-room", messageId: "menu", userId: "admin" });
+    const click = f.handleClassicModeSelection({ callbackData: choice.id, chatId: "requested-room", messageId: "menu", userId: "admin" }, "dc");
     await vi.advanceTimersByTimeAsync(30_000);
     expect(operation).not.toHaveBeenCalled();
     expect(respond.mock.calls).toEqual([[held]]);

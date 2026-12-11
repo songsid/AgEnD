@@ -1,6 +1,10 @@
+import {
+  SECRET_ASK_BUTTON_PREFIX,
+  SECRET_CANCEL_CALLBACK_PREFIX,
+  promptCallbackPattern,
+} from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
 import { EventEmitter } from "node:events";
-import { randomBytes } from "node:crypto";
 import { inboxTempName } from "../inbox-temp-name.js";
 import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
@@ -11,14 +15,17 @@ import { Bot, GrammyError, HttpError, InputFile } from "grammy";
 import type { Context, InlineKeyboard as InlineKeyboardType } from "grammy";
 import { InlineKeyboard } from "grammy";
 import { stripPlaceRefs, type TextLink } from "../../topic-link.js";
-import type { ChannelAdapter, ApprovalHandle, SendOpts, SentMessage, PermissionPrompt, Choice, AlertData, TopicPresence, TopicProbePolicy, StickerInfo, StickerList, StickerPreview, StickerTarget, ReplyButtonsOutcome } from "../types.js";
+import type { ChannelAdapter, SendOpts, SentMessage, Choice, AlertData, TopicPresence, TopicProbePolicy, StickerInfo, StickerList, StickerPreview, StickerTarget, ReplyButtonsOutcome } from "../types.js";
 import { downloadStickerImage } from "../sticker-download.js";
 import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-markdown.js";
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
+import { promptReason } from "../../prompts/reasons.js";
 import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
+import { replyButtonStatus } from "../reply-button-status.js";
+export { REPLY_BUTTONS_CLOSED } from "../reply-button-status.js";
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
 const TELEGRAM_NETWORK_RETRY_MS = 250;
@@ -313,9 +320,9 @@ import { validateTelegramApiRoot } from "../../telegram-api-root.js";
 const CALLBACK_ANSWER_FALLBACK_MS = 5_000;
 /** M-4302 P3 (agent-secrets.md §4.4): how long a person's next private message is taken as a secret's value. */
 export const SECRET_CAPTURE_MS = 10 * 60_000;
-/** M-4302 P3: a DM's "Enter secret" button (`sr:<id>`), its prompt's Cancel (`srx:<id>`), and `/start sr_<id>`. */
-export const TELEGRAM_SECRET_START = /^sr:([0-9a-f]{32})$/;
-export const TELEGRAM_SECRET_CANCEL = /^srx:([0-9a-f]{32})$/;
+/** M-4302 P3: a DM's "Enter secret" button (`${SECRET_ASK_BUTTON_PREFIX}<id>`), its prompt's Cancel (`${SECRET_CANCEL_CALLBACK_PREFIX}<id>`), and `/start sr_<id>`. */
+export const TELEGRAM_SECRET_START = promptCallbackPattern(SECRET_ASK_BUTTON_PREFIX, /([0-9a-f]{32})$/);
+export const TELEGRAM_SECRET_CANCEL = promptCallbackPattern(SECRET_CANCEL_CALLBACK_PREFIX, /([0-9a-f]{32})$/);
 const TELEGRAM_SECRET_DEEP_LINK = /^\/start(?:@\w+)?\s+sr_([0-9a-f]{32})\s*$/;
 
 export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
@@ -523,7 +530,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         if (old) this.dropSecretPromptButton(userId, old.promptId);
         const capture: { id: string; until: number; promptId?: number } = { id, until: performance.now() + SECRET_CAPTURE_MS };
         this.secretCaptures.set(userId, capture);
-        this.bot.api.sendMessage(Number(userId), prompt, { reply_markup: { inline_keyboard: [[{ text: cancelLabel, callback_data: `srx:${id}` }]] } })
+        this.bot.api.sendMessage(Number(userId), prompt, { reply_markup: { inline_keyboard: [[{ text: cancelLabel, callback_data: `${SECRET_CANCEL_CALLBACK_PREFIX}${id}` }]] } })
           .then(m => { if (this.secretCaptures.get(userId) === capture) capture.promptId = m.message_id; else this.dropSecretPromptButton(userId, m.message_id); })
           .catch(err => { if (this.secretCaptures.get(userId) === capture) this.secretCaptures.delete(userId);
             console.warn(`[telegram:${this.id}] could not ask for a secret (${errorMessage(err)})`); });
@@ -625,7 +632,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       if (isBacklog) {
         if (update.callback_query) {
           // The card's date is not the click's; queued callbacks are stale by being in the backlog.
-          ctx.answerCallbackQuery().catch(() => {});
+          ctx.answerCallbackQuery({ text: promptReason("queued-offline") }).catch(() => {});
           return;
         }
         const ageMs = telegramUpdateAgeMs(update, Date.now());
@@ -733,7 +740,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       });
     });
 
-    // Handle callback queries from approval inline keyboards and directory browser
     this.bot.on("callback_query:data", async (ctx: Context) => {
       if (!ctx.callbackQuery?.data) return;
       if (this.takeSecretCallback(ctx)) return;   // M-4302 P3
@@ -751,8 +757,14 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       };
       const fallback = setTimeout(() => answer(), CALLBACK_ANSWER_FALLBACK_MS);
       fallback.unref?.();
+      const clickedMessage = ctx.callbackQuery.message;
+      const callbackData = ctx.callbackQuery.data;
       this.emit("callback_query", {
-        callbackData: ctx.callbackQuery.data,
+        callbackData,
+        clickedText: clickedMessage && "text" in clickedMessage ? clickedMessage.text : undefined,
+        clickedButtonPresent: clickedMessage?.date ? "reply_markup" in clickedMessage
+          && !!clickedMessage.reply_markup?.inline_keyboard.some(row => row.some(button =>
+            "callback_data" in button && button.callback_data === callbackData)) : undefined,
         chatId: String(ctx.callbackQuery.message?.chat.id ?? ""),
         threadId: ctx.callbackQuery.message?.message_thread_id != null
           ? String(ctx.callbackQuery.message.message_thread_id)
@@ -1357,11 +1369,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     return { messageId: first!, chatId, threadId: opts.threadId, buttonsMessageId: last };
   }
 
-  /** #1266: the keyboard becomes one inert button saying how it ended (Telegram cannot disable a button). */
-  async settleReplyButtons(chatId: string, messageId: string, _threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome): Promise<void> {
-    const label = "expired" in outcome ? t("reply_buttons.expired") : t("reply_buttons.chosen", labels[outcome.chosenIndex] ?? "?", outcome.by);
+  /** Telegram can display the final label as a button; the bound set handles a late tap. */
+  async settleReplyButtons(chatId: string, messageId: string, _threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome, setId?: string): Promise<void> {
+    const status = replyButtonStatus(labels, outcome, setId);
     await this.editButtons(Number(chatId), Number(messageId), {
-      reply_markup: { inline_keyboard: [[{ text: label.length > 64 ? `${label.slice(0, 63)}…` : label, callback_data: REPLY_BUTTONS_CLOSED }]] },
+      reply_markup: { inline_keyboard: [[{ text: status.label, callback_data: status.id }]] },
     });
   }
 
@@ -1558,146 +1570,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       if (!this.telegramReactions?.get(`${chatId}:${messageId}`)?.emojis.includes(emoji)) return;
       await this.setTrackedReaction(chatId, messageId, [], "other");
     });
-  }
-
-  // ── Approval ─────────────────────────────────────────────────────────────
-
-  async sendApproval(
-    prompt: PermissionPrompt,
-    callback: (decision: "approve" | "approve_always" | "deny") => void,
-    signal?: AbortSignal,
-    threadId?: string,
-  ): Promise<ApprovalHandle> {
-    const TIMEOUT_SECS = 120;
-    const COUNTDOWN_INTERVAL_MS = 30_000;
-
-    const nonce = randomBytes(5).toString("hex");
-    const approveData = `approval:approve:${nonce}`;
-    const alwaysData = `approval:approve_always:${nonce}`;
-    const denyData = `approval:deny:${nonce}`;
-
-    const makeKeyboard = (remainingSecs: number) => {
-      const mm = Math.floor(remainingSecs / 60);
-      const ss = remainingSecs % 60;
-      const ts = `${mm}:${String(ss).padStart(2, "0")}`;
-      return new InlineKeyboard()
-        .text(`✅ Allow (${ts})`, approveData)
-        .text("✅ Always", alwaysData)
-        .text(`❌ Deny`, denyData);
-    };
-
-    // Format the permission message
-    let text = `⚠️ *Permission Request*\nTool: \`${prompt.tool_name}\``;
-    if (prompt.input_preview) {
-      const preview = prompt.input_preview.length > 200
-        ? prompt.input_preview.slice(0, 200) + "…"
-        : prompt.input_preview;
-      text += `\n\`\`\`\n${preview}\n\`\`\``;
-    } else if (prompt.description) {
-      text += `\n${prompt.description}`;
-    }
-
-    let sentChatId: number | undefined;
-    let sentMessageId: number | undefined;
-    let countdownTimer: ReturnType<typeof setInterval> | undefined;
-    const startTime = Date.now();
-
-    const stopCountdown = () => {
-      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = undefined; }
-    };
-
-    const cleanup = () => {
-      stopCountdown();
-      this.off("callback_query", handler);
-    };
-
-    const handler = (query: { callbackData?: string; chatId?: string; messageId?: string }) => {
-      if (!query.callbackData) return;
-      const isApprove = query.callbackData === approveData;
-      const isAlways = query.callbackData === alwaysData;
-      const isDeny = query.callbackData === denyData;
-      if (!isApprove && !isAlways && !isDeny) return;
-
-      cleanup();
-      // Post-decision feedback: update message with decision result
-      const editChatId = query.chatId ? Number(query.chatId) : sentChatId;
-      const editMsgId = query.messageId ? Number(query.messageId) : sentMessageId;
-      if (editChatId && editMsgId) {
-        const label = isDeny ? "❌ Denied" : isAlways ? "✅ Always Allowed" : "✅ Allowed";
-        this.editText(editChatId, editMsgId,
-          `${label}\nTool: \`${prompt.tool_name}\``,
-          { parse_mode: "Markdown" },
-        ).catch(() => { /* UI update only */ });
-      }
-      callback(isDeny ? "deny" : isAlways ? "approve_always" : "approve");
-    };
-
-    this.on("callback_query", handler);
-
-    if (signal) {
-      signal.addEventListener("abort", () => {
-        // On timeout/abort, update message to show expiry
-        stopCountdown();
-        if (sentChatId && sentMessageId) {
-          this.editText(sentChatId, sentMessageId,
-            `⏱ Timed out\nTool: \`${prompt.tool_name}\``,
-            { parse_mode: "Markdown" },
-          ).catch(() => { /* UI update only */ });
-        }
-        this.off("callback_query", handler);
-      });
-    }
-
-    const keyboard = makeKeyboard(TIMEOUT_SECS);
-
-    if (threadId) {
-      const chatId = this.getChatId();
-      if (chatId) {
-        let sent;
-        try {
-          sent = await this.bot.api.sendMessage(Number(chatId), text, {
-            ...threadOptions(threadId),
-            reply_markup: keyboard,
-            parse_mode: "Markdown",
-          });
-        } catch (err) {
-          if (!isDefiniteTelegramRejection(err)) {
-            console.warn(
-              `[telegram] approval send failed with unknown delivery outcome; refusing duplicate fallback: ${errorMessage(err)}`,
-            );
-            throw err;
-          }
-          console.warn(
-            `[telegram] approval Markdown send was rejected before delivery; retrying without parse mode: ${errorMessage(err)}`,
-          );
-          sent = await this.bot.api.sendMessage(Number(chatId), text, {
-            ...threadOptions(threadId),
-            reply_markup: keyboard,
-          });
-        }
-        sentChatId = sent.chat.id;
-        sentMessageId = sent.message_id;
-      }
-    } else {
-      this.emit("approval_request", { prompt: text, keyboard, nonce });
-    }
-
-    // Start countdown timer — update buttons every 30s with remaining time
-    if (sentChatId && sentMessageId) {
-      const chatIdForEdit = sentChatId;
-      const msgIdForEdit = sentMessageId;
-      countdownTimer = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - startTime) / 1000);
-        const remaining = Math.max(0, TIMEOUT_SECS - elapsed);
-        if (remaining <= 0) { stopCountdown(); return; }
-        const updatedKeyboard = makeKeyboard(remaining);
-        this.editButtons(chatIdForEdit, msgIdForEdit, {
-          reply_markup: updatedKeyboard,
-        }).catch(() => { /* rate limit or already edited */ });
-      }, COUNTDOWN_INTERVAL_MS);
-    }
-
-    return { cancel: cleanup };
   }
 
   /** Get the last known chatId (group ID for topic mode) */
@@ -2082,11 +1954,10 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
  */
 export function telegramPollKeyboard(poll: PollRender, now: number): Array<Array<{ text: string; callback_data: string }>> {
   const status = poll.closed ? poll.status : `${poll.status} · ⏳ ${pollRemaining(poll.deadline - now)}`;
-  return [...telegramReplyKeyboard(poll.options), [{ text: status, callback_data: POLL_STATUS_CALLBACK }]];
+  const options = poll.closed ? poll.options.map(option => ({ ...option, id: POLL_STATUS_CALLBACK })) : poll.options;
+  return [...telegramReplyKeyboard(options), [{ text: status, callback_data: POLL_STATUS_CALLBACK }]];
 }
 
-/** #1266: the callback a settled reply-button set carries — inert (the fleet answers it "closed"). */
-export const REPLY_BUTTONS_CLOSED = "rb:closed";
 /** Telegram's limit on callback_data. */
 const TELEGRAM_CALLBACK_DATA_MAX = 64;
 /**

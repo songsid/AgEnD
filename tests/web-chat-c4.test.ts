@@ -1,3 +1,5 @@
+import { promptTime } from "../src/prompts/settle.js";
+import { promptReason } from "../src/prompts/reasons.js";
 import * as fleetManagerModule from "../src/fleet-manager.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,8 +9,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
-import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
-import { csrfTokenFor } from "../src/web-session.js";
+import { broadcastSseEvent, handleWebRequest, type WebApiContext } from "../src/web-api.js";
+import { recordWebPromptCompletion, webPromptFrame } from "../src/prompts/web.js";
+import { advancedTipPrompt } from "../src/prompts/advanced-tip.js";
+import { recoverPromptRows } from "../src/prompts/recovery.js";
+import { PromptStore } from "../src/prompts/store.js";
+import type { NonceButtonEntry } from "../src/prompts/spec.js";
+import { csrfTokenFor, WebSessionStore, tokenEpoch } from "../src/web-session.js";
 
 /**
  * Web track C4 (C-1 + C-3) — the fleet's own prompts (hang, clean exit, interactive prompt) answerable from
@@ -51,6 +58,37 @@ async function fleet() {
 }
 
 describe("a fleet prompt is offered on the dashboard too", () => {
+  it.each<{ rule: string; denied: string; entry: Partial<NonceButtonEntry> }>([
+    { rule: "requester binding", denied: "43", entry: { requesterUserId: "42" } },
+    { rule: "remote-card administration", denied: "99", entry: {
+      prefix: "card-answer:", remoteCard: { identity: "fixture", kind: "question", options: [], requiresAdmin: true },
+    } },
+    { rule: "Hub policy administration", denied: "43", entry: { prefix: "hub-policy:", policySave: async () => "Saved fixture" } },
+    { rule: "settings confirmation authority", denied: "43", entry: {
+      prefix: "settings-confirm:", confirmationAdmin: id => id === "42",
+    } },
+  ])("applies $rule even with a verified dashboard identity", async ({ denied, entry }) => {
+    const { fm, any, post, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    vi.mocked(fm.isFleetAdmin).mockImplementation(id => id === "42" || id === "43");
+    vi.spyOn(fm, "fleetAdminGate").mockImplementation(id => id === "42" ? "ok" : "denied");
+    const nonce = await post("hang:");
+    const pending: NonceButtonEntry = { ...any.pendingNonceButtons.get(nonce), ...entry };
+    const viewer = (userId: string) => ({ actor: { platform: "telegram" as const, adapterId: "tg", userId, label: "Fixture" } });
+    expect(fm.projectWebPrompt(pending, viewer("42"))).toMatchObject({ nonce });
+    expect(fm.projectWebPrompt(pending, viewer(denied))).toBeUndefined();
+  });
+
+  it("refuses to project a private body even if its entry includes Web card data", async () => {
+    const { fm, any, post, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    const nonce = await post("hang:");
+    const pending: NonceButtonEntry = any.pendingNonceButtons.get(nonce);
+    const viewer = { actor: { platform: "telegram" as const, adapterId: "tg", userId: "42", label: "Fixture" } };
+    expect(fm.projectWebPrompt(pending, viewer)).toMatchObject({ nonce });
+    expect(fm.projectWebPrompt({ ...pending, privateBody: true }, viewer)).toBeUndefined();
+  });
+
   it("hang / exit-restart / interactive-assist: once posted, with its text and its answers — the nonce only in the event", async () => {
     const { fm, events, post } = await fleet();
     const before = Date.now();
@@ -71,6 +109,25 @@ describe("a fleet prompt is offered on the dashboard too", () => {
     expect(fm.listWebPrompts().map(p => p.instance)).toEqual(["w", "w", "w"]);
     // The chat history never holds a prompt.
     expect(fm.webChatHistory.lastId).toBe(0);
+  });
+
+  it("keeps the original deadline after a slow platform post", async () => {
+    const { fm, events, post, adapter } = await fleet();
+    vi.useFakeTimers();
+    const started = Date.now();
+    let finish!: (sent: Awaited<ReturnType<typeof adapter.notifyAlert>>) => void;
+    adapter.notifyAlert = async () => new Promise(resolve => { finish = resolve; });
+    const posted = post("hang:");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    finish({ chatId: "-100", messageId: "100", threadId: "7" });
+    const nonce = await posted;
+    expect(events.find(e => e.event === "prompt")?.data.expiresAt).toBe(started + 15 * 60_000);
+    expect(fm.listWebPrompts()[0]?.expiresAt).toBe(started + 15 * 60_000);
+    vi.setSystemTime(started + 15 * 60_000);
+    expect(fm.listWebPrompts()).toEqual([]);
+    expect(await fm.clickWebPrompt("w", nonce, "wait")).toMatchObject({ status: 409 });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(events.filter(e => e.event === "prompt_resolved")).toHaveLength(1);
   });
 
   it.each(["clear-confirm:", "login:", "login-confirm:", "classic-approve:", "tip-dismiss:", "tip-unlock:"])(
@@ -98,10 +155,11 @@ describe("FleetManager.clickWebPrompt", () => {
     const { fm, events, edits, post } = await fleet();
     const nonce = await post("hang:");
     expect(await fm.clickWebPrompt("w", nonce, "wait")).toEqual({ status: 200 });
-    expect(edits).toEqual([["-100", "100", expect.stringContaining("w")]]);
+    const outcome = expect.stringContaining("⏳ Continuing to wait for w. someone on the dashboard answered at ");
+    expect(edits).toEqual([["-100", "100", expect.stringContaining("w looks hung\n⏳ Continuing to wait for w. someone on the dashboard answered at ")]]);
     const resolved = events.filter(e => e.event === "prompt_resolved").map(e => e.data);
     expect(resolved[0]).toEqual({ instance: "w", nonce });
-    expect(resolved.at(-1)).toEqual({ instance: "w", nonce, outcome: edits[0]![2] });
+    expect(resolved.at(-1)).toEqual({ instance: "w", nonce, outcome });
     expect(fm.listWebPrompts()).toEqual([]);
     expect(await fm.clickWebPrompt("w", nonce, "wait"), "twice").toMatchObject({ status: 409 });
   });
@@ -119,8 +177,8 @@ describe("FleetManager.clickWebPrompt", () => {
   it("refuses — and leaves open — another instance's prompt, an answer it does not have, a malformed one", async () => {
     const { fm, post } = await fleet();
     const nonce = await post("hang:");
-    expect(await fm.clickWebPrompt("other", nonce, "wait")).toEqual({ status: 403, error: "This prompt belongs to another instance" });
-    expect(await fm.clickWebPrompt("w", nonce, "ignore")).toEqual({ status: 400, error: "Not one of this prompt's answers" });
+    expect(await fm.clickWebPrompt("other", nonce, "wait")).toEqual({ status: 409, error: promptReason("unknown"), reason: "unknown" });
+    expect(await fm.clickWebPrompt("w", nonce, "ignore")).toEqual({ status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" });
     for (const [n, a] of [["../x", "wait"], [nonce.toUpperCase(), "wait"], [nonce + "0", "wait"], [nonce, "WAIT"], [nonce, "wait:restart"], [nonce, ""]]) {
       expect((await fm.clickWebPrompt("w", n!, a!)).status, `${n} ${a}`).toBe(400);
     }
@@ -181,13 +239,13 @@ describe("FleetManager.clickWebPrompt", () => {
     const { fm, any, events, post } = await fleet();
     const n1 = await post("hang:");
     vi.advanceTimersByTime(15 * 60_000);
-    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n1)!.data).toEqual({ instance: "w", nonce: n1, outcome: "w: expired" });
+    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n1)!.data).toEqual({ instance: "w", nonce: n1, outcome: `Expired at ${promptTime(Date.now())}. Nothing was applied.` });
     const n2 = await post("exit-restart:", "v");
     fm.clearNoncePromptsForInstance("v");
-    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n2)!.data).toEqual({ instance: "v", nonce: n2, outcome: "v: expired" });
+    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n2)!.data).toEqual({ instance: "v", nonce: n2, outcome: "This card closed when v stopped. Nothing was applied." });
     const n3 = await post("hang:", "u");
     await any.retirePendingNoncePrompts(10);
-    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n3)!.data.outcome).toBe("u: expired");
+    expect(events.find(e => e.event === "prompt_resolved" && e.data.nonce === n3)!.data.outcome).toBe("This card closed when AgEnD stopped. Nothing was applied.");
     expect(fm.listWebPrompts()).toEqual([]);
   });
 });
@@ -313,8 +371,18 @@ describe("replies on a web-only fleet", () => {
 // ── the routes ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const TOKEN = "u".repeat(48);
+const ROUTE_PROMPT = { kind: "answer", instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1, since: 0 };
+function routeHeaders(c: WebApiContext) {
+  const session = c.webSessions!.create({ tier: "admin", surface: "local", label: "tester", tokenEpoch: tokenEpoch(TOKEN) });
+  return {
+    cookie: `agend_session=${session.sessionId}`,
+    host: "localhost",
+    origin: "http://localhost",
+    "x-agend-csrf": csrfTokenFor(session.sessionId),
+  };
+}
 function call(method: string, url: string, c: WebApiContext, body?: string) {
-  const req = Object.assign(new EventEmitter(), { method, url, headers: { "x-agend-token": TOKEN }, destroy() {}, resume() {} });
+  const req = Object.assign(new EventEmitter(), { method, url, headers: routeHeaders(c), destroy() {}, resume() {} });
   const res = Object.assign(new EventEmitter(), {
     status: 0, body: "",
     setHeader() {}, writeHead(s: number) { res.status = s; return res; }, write() { return true; },
@@ -330,8 +398,8 @@ function ctx(over: Record<string, unknown> = {}) {
     webToken: TOKEN, dataDir: dir, sseClients: new Set(), fleetConfig: { instances: {} }, instanceIpcClients: new Map(), daemons: new Map(),
     adapter: null, logger: { info() {}, debug() {}, error() {} }, eventLog: null, lastInboundUser: new Map(),
     emitSseEvent() {}, getUiStatus: () => ({}),
-    listWebPrompts: () => [{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }],
-    clickWebPrompt: async (...a: unknown[]) => { clicks.push(a); return a[2] === "wait" ? { status: 200 } : { status: 409, error: "gone" }; },
+    webSessions: new WebSessionStore(), projectWebPrompts: () => [ROUTE_PROMPT],
+    clickWebPrompt: async (...a: unknown[]) => { clicks.push(a); return a[2] === "wait" ? { status: 200 } : { status: 409, reason: "unknown" }; },
     ...over,
   } as unknown as WebApiContext;
   return { c, clicks };
@@ -340,26 +408,169 @@ function ctx(over: Record<string, unknown> = {}) {
 describe("GET /ui/prompts and POST /ui/prompt", () => {
   it("lists the open prompts", async () => {
     const { c } = ctx();
-    expect(await call("GET", "/ui/prompts", c)).toEqual({ status: 200, body: { prompts: [{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }] } });
-    expect(await call("GET", "/ui/prompts", ctx({ listWebPrompts: undefined }).c)).toEqual({ status: 200, body: { prompts: [] } });
+    expect(await call("GET", "/ui/prompts", c)).toEqual({ status: 200, body: { prompts: [ROUTE_PROMPT] } });
+    expect(await call("GET", "/ui/prompts", ctx({ projectWebPrompts: undefined }).c)).toEqual({ status: 200, body: { prompts: [] } });
   });
 
   it("GET /ui/poll carries the open prompts too", async () => {
     const { c } = ctx();
-    expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }]);
-    expect((await call("GET", "/ui/poll?after=", ctx({ listWebPrompts: undefined }).c)).body.prompts).toEqual([]);
+    expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([ROUTE_PROMPT]);
+    expect((await call("GET", "/ui/poll?after=", ctx({ projectWebPrompts: undefined }).c)).body.prompts).toEqual([]);
+  });
+
+  it("drops an invisible prompt from the Needs you response", async () => {
+    const hidden = { type: "prompt", id: "hidden", nonce: "b".repeat(32), detail: "Hidden fixture" };
+    const visible = { type: "prompt", id: "visible", nonce: ROUTE_PROMPT.nonce };
+    const { c } = ctx({ needsYouItems: () => [hidden, visible] });
+    expect((await call("GET", "/ui/poll", c)).body.needs).toEqual([{ ...visible, prompt: ROUTE_PROMPT }]);
+  });
+
+  it("only sends claim and outcome events to a stream that saw the prompt", () => {
+    vi.useFakeTimers();
+    let canAnswer = true;
+    const { c } = ctx({ projectWebPrompts: () => [], projectWebPrompt: () => canAnswer ? ROUTE_PROMPT : {
+      kind: "status", status: "settings", instance: ROUTE_PROMPT.instance, nonce: ROUTE_PROMPT.nonce, platform: "discord",
+    } });
+    const writes: string[] = [];
+    const route = "/ui/events";
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: route, headers: routeHeaders(c), socket: null });
+    const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+    handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(route, "http://localhost"), c);
+    try {
+      const { nonce } = ROUTE_PROMPT;
+      const entry = { nonce, decision: { actor: "Fixture", at: Date.now() } } as NonceButtonEntry;
+      const claim = webPromptFrame(entry, { nonce }, "pending");
+      recordWebPromptCompletion(entry, "answered");
+      const outcome = webPromptFrame(entry, { nonce }, "answered");
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      const start = writes.length;
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      expect(writes).toHaveLength(start);
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes).toHaveLength(start);
+
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame(entry, { nonce }));
+      expect(writes.at(-1)).toContain("event: prompt\n");
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      expect(writes.at(-1)).toContain(`event: prompt_resolved\ndata: {"webPrompt":true,"instance":"w","nonce":"${nonce}"}`);
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes.at(-1)).toContain('"result":"answered"');
+
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame(entry, { nonce }));
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      canAnswer = false; // Settings status stays visible when this viewer loses decision authority.
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes.at(-1)).toContain(`event: prompt_resolved\ndata: {"webPrompt":true,"instance":"w","nonce":"${nonce}"}`);
+    } finally { res.emit("close"); }
+  });
+
+  it("omits a tagged prompt on a stream that has no viewer projection", () => {
+    const write = vi.fn();
+    const clients = new Set([{ write } as unknown as ServerResponse]);
+    broadcastSseEvent(clients, "activity", { instance: "w" });
+    expect(write).toHaveBeenCalledTimes(1);
+    broadcastSseEvent(clients, "prompt", webPromptFrame({ nonce: ROUTE_PROMPT.nonce } as NonceButtonEntry, { ...ROUTE_PROMPT }));
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes a pushed prompt away when its audience loses access before the heartbeat", () => {
+    vi.useFakeTimers();
+    let shown = false;
+    const { c } = ctx({
+      sseHeartbeatMs: 10,
+      projectWebPrompts: () => shown ? [ROUTE_PROMPT] : [],
+      projectWebPrompt: () => shown ? ROUTE_PROMPT : undefined,
+      needsYouItems: () => [],
+    });
+    const writes: string[] = [];
+    const route = "/ui/events";
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: route, headers: routeHeaders(c), socket: null });
+    const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+    handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(route, "http://localhost"), c);
+    try {
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      shown = true;
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame({ nonce: ROUTE_PROMPT.nonce } as NonceButtonEntry, { nonce: ROUTE_PROMPT.nonce }));
+      expect(writes.at(-1)).toContain(ROUTE_PROMPT.nonce);
+      shown = false;
+      writes.length = 0;
+      vi.advanceTimersByTime(10);
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      expect(writes.join("")).toContain('event: needs\ndata: {"items":[]}');
+    } finally { res.emit("close"); }
+  });
+
+  it("projects a recovered durable prompt only to the authorized dashboard stream", async () => {
+    vi.useFakeTimers();
+    const now = Date.now(), deadline = now + 60_000, nonce = "d".repeat(32);
+    const path = join(dir, "prompts.db");
+    const kinds = new Map([["mirrored-fixture", advancedTipPrompt]]);
+    const beforeRestart = new PromptStore(path, kinds);
+    try {
+      beforeRestart.create({
+        id: nonce, kind: "mirrored-fixture", deadline,
+        place: { platform: "telegram", adapterId: "tg", chatId: "-100", messageId: "100" },
+        owner: { service: advancedTipPrompt.ownerService, ref: "w" }, display: {},
+      });
+    } finally { beforeRestart.close(); }
+
+    const { fm, any: manager, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    const { c } = ctx({
+      projectWebPrompts: fm.projectWebPrompts.bind(fm),
+      projectWebPrompt: fm.projectWebPrompt.bind(fm),
+      contactActor: (req: IncomingMessage) => ({ platform: "telegram", adapterId: "tg", userId: req.headers["x-fixture-user"] }),
+    });
+    const openStream = (user: string) => {
+      const url = "/ui/events";
+      const req = Object.assign(new EventEmitter(), {
+        method: "GET", url, headers: { ...routeHeaders(c), "x-fixture-user": user }, socket: null,
+      });
+      const writes: string[] = [];
+      const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+      handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(url, "http://localhost"), c);
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      return { writes, res };
+    };
+    const allowed = openStream("42"), denied = openStream("99");
+    vi.mocked(fm.emitSseEvent).mockImplementation((event, data) => broadcastSseEvent(c.sseClients, event, data));
+    const restored = new PromptStore(path, kinds);
+    const text = "Recovered fixture prompt";
+    try {
+      await recoverPromptRows(restored, {
+        now: () => now,
+        mayResume: kind => kind === "mirrored-fixture",
+        ownerFor: () => ({ reconcile: async () => null, stillOpen: async () => true }),
+        rearm: (row, remaining) => manager.rearmDurablePrompt({
+          nonce: row.id, durableKind: row.kind, prefix: "hang:", instanceName: row.owner.ref,
+          adapter, adapterId: row.place.adapterId, chatId: row.place.chatId, messageId: row.place.messageId,
+          deadline: row.deadline, expiredText: "Expired",
+          web: { text, actions: [{ id: "unlock", label: "Unlock" }], expiresAt: row.deadline },
+        }, remaining),
+      });
+      expect(allowed.writes.at(-1)).toContain("event: prompt\n");
+      expect(allowed.writes.at(-1)).toContain(text);
+      expect(allowed.writes.at(-1)).toContain(nonce);
+      expect(denied.writes.join("")).not.toContain(text);
+      expect(denied.writes.join("")).not.toContain(nonce);
+    } finally {
+      clearTimeout(manager.pendingNonceButtons.get(nonce)?.timer);
+      allowed.res.emit("close");
+      denied.res.emit("close");
+      restored.close();
+    }
   });
 
   it("passes the answer through, from the body; a gone prompt says so", async () => {
     const { c, clicks } = ctx();
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: "b".repeat(32), action: "wait" }))).toEqual({ status: 200, body: { answered: true } });
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: "b".repeat(32), action: "restart" }))).toEqual({ status: 409, body: { error: "gone", gone: true } });
-    expect(clicks).toEqual([["w", "b".repeat(32), "wait"], ["w", "b".repeat(32), "restart"]]);
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "wait" }))).toEqual({ status: 200, body: { answered: true } });
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "restart" }))).toEqual({ status: 409, body: { reason: "unknown", gone: true } });
+    expect(clicks.map(call => call.slice(0, 3))).toEqual([["w", ROUTE_PROMPT.nonce, "wait"], ["w", ROUTE_PROMPT.nonce, "restart"]]);
   });
 
   it("anything else is 400 and answers nothing", async () => {
     const { c, clicks } = ctx();
-    for (const body of ["not json", "null", "[]", "5", JSON.stringify({ instance: "w", nonce: 5, action: "wait" }), JSON.stringify({ nonce: "b".repeat(32), action: "wait" })]) {
+    for (const body of ["not json", "null", "[]", "5", JSON.stringify({ instance: "w", nonce: 5, action: "wait" }), JSON.stringify({ nonce: ROUTE_PROMPT.nonce, action: "wait" })]) {
       expect((await call("POST", "/ui/prompt", c, body)).status, body).toBe(400);
     }
     expect(clicks).toEqual([]);
@@ -367,9 +578,9 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
   });
 
   it("refusals other than gone carry no `gone`", async () => {
-    const { c } = ctx({ clickWebPrompt: async () => ({ status: 403, error: "This prompt belongs to another instance" }) });
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "x", nonce: "b".repeat(32), action: "wait" })))
-      .toEqual({ status: 403, body: { error: "This prompt belongs to another instance" } });
+    const { c } = ctx({ clickWebPrompt: async () => ({ status: 403, reason: "verified-admin" }) });
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "wait" })))
+      .toEqual({ status: 403, body: { reason: "verified-admin" } });
   });
 });
 
@@ -402,10 +613,15 @@ describe("POST /ui/prompt through the real gate", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing TCP address");
     const port = address.port, origin = `http://127.0.0.1:${port}`;
+    const { adapter } = await fleet();
+    const webNonce = await (fm as any).postNonceButtonPromptOrThrow({
+      prefix: "hang:", alertType: "hang", instanceName: "w", adapter, adapterId: "web", chatId: "web",
+      message: "Waiting", choices: [{ action: "wait", label: "Wait" }], expiredText: "expired",
+    });
     try {
       const login = await raw(port, "POST", "/auth/login", { "content-type": "application/json", origin }, JSON.stringify({ code: fm.issueDashboardLogin()!.display }));
       const cookie = login.setCookie.split(";")[0]!, csrf = csrfTokenFor(cookie.split("=")[1]!);
-      const body = JSON.stringify({ instance: "w", nonce: "c".repeat(32), action: "wait" });
+      const body = JSON.stringify({ instance: "w", nonce: webNonce, action: "wait" });
       const json = { "content-type": "application/json" };
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin }, body)).status, "no session").toBe(401);
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie }, body)).status, "no CSRF token").toBe(403);
@@ -413,22 +629,189 @@ describe("POST /ui/prompt through the real gate", () => {
       expect((await raw(port, "GET", "/ui/prompts", {})).status, "listing needs a session too").toBe(401);
       expect(click).not.toHaveBeenCalled();
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
-      expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait");
+      expect(click.mock.calls.at(-1)?.slice(0, 6)).toEqual(["w", webNonce, "wait", undefined, false, undefined]);
       // Safety decisions accept an admin session, never the script token. A JSON claim grants nothing.
-      vi.spyOn(fm, "webPromptNeedsHuman").mockReturnValue(true);
+      const preflight = vi.spyOn(fm, "webPromptNeedsHuman").mockReturnValue(true);
       click.mockClear();
       const token = (fm as unknown as { webToken: string }).webToken;
-      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, body)).status).toBe(403);
-      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, JSON.stringify({ ...JSON.parse(body), humanSession: true }))).status).toBe(403);
+      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, body)).status).toBe(409);
+      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, JSON.stringify({ ...JSON.parse(body), humanSession: true }))).status).toBe(409);
       expect(click).not.toHaveBeenCalled();
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
-      expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait", undefined, true);
+      expect(click.mock.calls.at(-1)?.slice(0, 6)).toEqual(["w", webNonce, "wait", undefined, true, undefined]);
+
+      preflight.mockRestore();
+      click.mockRestore();
+      const nonce = await (fm as any).postNonceButtonPromptOrThrow({
+        prefix: "card-answer:", alertType: "hang", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+        message: "Decision", choices: [{ action: "wait", label: "Wait" }], expiredText: "expired",
+        extra: { remoteCard: { humanOnly: true } },
+      }) as string;
+      const tokenHeaders = { ...json, origin, "x-agend-token": token };
+      const answer = (instance: string, nonce: string) => raw(port, "POST", "/ui/prompt", tokenHeaders, JSON.stringify({ instance, nonce, action: "wait" }));
+      const missing = await answer("other", "0".repeat(32));
+      expect(missing.status).toBe(409);
+      expect(await answer("other", nonce)).toEqual(missing);
+      expect(await answer("w", nonce)).toEqual(missing);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       (fm as unknown as { healthServer: Server | null }).healthServer = null;
     }
   }, 30_000);
 });
+
+it("projects prompt lists, status rows, pushes and presses to the current session", async () => {
+  const { fm, any, adapter } = await fleet();
+  vi.mocked(fm.emitSseEvent).mockRestore();
+  fm.adapters.set("tg", adapter as never);
+  any.initializeWebAuthTokens();
+  any.sseHeartbeatMs = 100;
+  any.startHealthServer(0);
+  const server: Server = any.healthServer;
+  await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
+  const port = (server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+  const clients: Array<ReturnType<typeof request>> = [];
+  const login = async () => {
+    const r = await raw(port, "POST", "/auth/login", { "content-type": "application/json", origin },
+      JSON.stringify({ code: fm.issueDashboardLogin()!.display }));
+    const cookie = r.setCookie.split(";")[0]!;
+    return { cookie, origin, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(cookie.split("=")[1]!) };
+  };
+  const openStream = (headers: Record<string, string>) => {
+    const stream = { data: "" };
+    const req = request({ host: "127.0.0.1", port, path: "/ui/events", headers }, res => {
+      res.on("data", chunk => { stream.data += chunk.toString(); });
+    });
+    clients.push(req);
+    req.on("error", () => {});
+    req.end();
+    return stream;
+  };
+  const post = (prefix: string, message: string, extra?: Record<string, unknown>) =>
+    any.postNonceButtonPromptOrThrow({
+      prefix, alertType: "hang", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+      message, choices: [{ action: "wait", label: "Wait" }], expiredText: "expired", extra,
+    }) as Promise<string>;
+  try {
+    const alice = await login(), bob = await login();
+    let aliceAllowed = true;
+    vi.spyOn(fm, "contactActor").mockImplementation(req =>
+      aliceAllowed && req.headers.cookie?.includes(alice.cookie)
+        ? { platform: "telegram", adapterId: "tg", userId: "42", label: "Alice" }
+        : { platform: "telegram", adapterId: "other", userId: "42", label: "Bob" });
+    const nonce = await post("hang:", "open fixture");
+    const settings = await post("settings-confirm:", "private settings fixture", { confirmationAdmin: (id: string) => id === "42" });
+    await post("dashboard:", "private sign-in fixture");
+    const own = JSON.parse((await raw(port, "GET", "/ui/prompts", alice)).body).prompts;
+    expect(own).toEqual([
+      expect.objectContaining({ kind: "answer", nonce, text: "open fixture", expiresAt: expect.any(Number) }),
+      expect.objectContaining({ kind: "status", nonce: settings, status: "settings", platform: "telegram", expiresAt: expect.any(Number) }),
+    ]);
+    expect(own[1]).not.toHaveProperty("text");
+    expect(own[1]).not.toHaveProperty("actions");
+    expect(JSON.parse((await raw(port, "GET", "/ui/prompts", bob)).body).prompts).toEqual([]);
+    for (const headers of [alice, bob]) {
+      const poll = JSON.parse((await raw(port, "GET", "/ui/poll", headers)).body);
+      expect(poll.needs.filter((i: any) => i.type === "prompt")).toHaveLength(headers === alice ? 2 : 0);
+    }
+    const press = (headers: Record<string, string>, id: string, instance = "w") =>
+      raw(port, "POST", "/ui/prompt", headers, JSON.stringify({ instance, nonce: id, action: "wait" }));
+    const unknown = await press(bob, "0".repeat(32));
+    expect(unknown.status).toBe(409);
+    expect(JSON.parse(unknown.body)).toEqual({ reason: "unknown", gone: true });
+    expect(await press(bob, nonce)).toEqual(unknown);
+    expect(await press(bob, nonce, "other")).toEqual(unknown);
+    expect(await press(alice, settings)).toEqual(unknown);
+
+    const a = openStream(alice), b = openStream(bob);
+    await vi.waitFor(() => expect(a.data).toContain("open fixture"));
+    await vi.waitFor(() => expect(b.data).toContain("event: prompts"));
+    const live = await post("hang:", "live fixture");
+    await vi.waitFor(() => expect(a.data).toContain("live fixture"));
+    expect(b.data).not.toContain(live);
+    expect(a.data).not.toContain("private settings fixture");
+    expect(a.data).not.toContain("private sign-in fixture");
+    const entry = any.pendingNonceButtons.get(live);
+    await any.dispatchAdapterCallback({
+      callbackData: `hang:${live}:wait`, chatId: "-100", threadId: "7", messageId: entry.messageId,
+      userId: "42", username: "Alice", ack() {},
+    }, "tg", adapter);
+    await vi.waitFor(() => expect(a.data).toContain('"decision":{"actor":"Alice"'));
+    expect(b.data).not.toContain(live);
+    expect(b.data).not.toContain('"decision"');
+
+    const dispatch = any.dispatchAdapterCallback.bind(fm);
+    vi.spyOn(any, "dispatchAdapterCallback").mockImplementationOnce((...args: any[]) => {
+      aliceAllowed = false; // Authority changes after the HTTP projection and before the shared claim.
+      return dispatch(...args);
+    });
+    expect(await press(alice, nonce)).toEqual(unknown);
+    expect(any.pendingNonceButtons.has(nonce)).toBe(true);
+    aliceAllowed = true;
+    fm.adapters.set("tg", { ...adapter } as never); // A replacement can reuse the same ID and platform.
+    expect(JSON.parse((await raw(port, "GET", "/ui/prompts", alice)).body).prompts).toEqual([]);
+    expect(await press(alice, nonce)).toEqual(unknown);
+    fm.adapters.set("tg", adapter as never);
+    expect((await press(alice, nonce)).status).toBe(200);
+    await vi.waitFor(() => expect(a.data).toContain(`"nonce":"${nonce}","result":"answered","decision":{"actor":"Alice"`));
+    expect(b.data).not.toContain(nonce);
+
+    const assertHeldRefusal = async (nonce: string, action: string, text: string, finish: () => void) => {
+      await vi.waitFor(() => expect(a.data).toContain(text));
+      const start = a.data.length;
+      const pressing = raw(port, "POST", "/ui/prompt", alice, JSON.stringify({ instance: "w", nonce, action }));
+      try {
+        await vi.waitFor(() => expect(a.data.slice(start)).toContain(`"nonce":"${nonce}"`));
+        const closing = a.data.slice(start);
+        expect(closing).not.toContain('"decision"');
+        // An intervening snapshot must preserve this tab's eligibility for the final result.
+        const afterClaim = a.data.length;
+        await vi.waitFor(() => expect(a.data.slice(afterClaim)).toContain("event: clock"));
+        expect(a.data.slice(start)).not.toContain('"result"');
+      } finally {
+        finish();
+      }
+      expect(JSON.parse((await pressing).body)).toMatchObject({
+        completion: { nonce, result: "refused", decision: { actor: "Alice", at: expect.any(Number) } },
+      });
+      await vi.waitFor(() => expect(a.data.slice(start)).toContain(`"nonce":"${nonce}","result":"refused","decision":{"actor":"Alice"`));
+      expect(a.data.slice(start)).not.toContain('"result":"answered"');
+      expect(b.data).not.toContain(nonce);
+    };
+
+    const held = await any.postNonceButtonPromptOrThrow({
+      prefix: "card-answer:", alertType: "interactive_prompt", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+      message: "Held question", choices: [{ action: "opt-1", label: "Apply" }], expiredText: "expired",
+      extra: { remoteCard: { identity: "card-fixture", kind: "question", options: [{ n: 1, title: "Apply" }] } },
+    });
+    let finishCard!: (value: { outcome: "refused"; reason: string }) => void;
+    const cardOutcome = new Promise<{ outcome: "refused"; reason: string }>(resolve => { finishCard = resolve; });
+    any.daemons.set("w", { answerRemoteCard: () => cardOutcome });
+    try {
+      await assertHeldRefusal(held, "opt-1", "Held question", () => finishCard({ outcome: "refused", reason: "fixture" }));
+    } finally {
+      any.daemons.delete("w");
+    }
+
+    const assist = await any.postNonceButtonPromptOrThrow({
+      prefix: "interactive-assist:", alertType: "interactive_prompt", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+      message: "Held assistance", choices: [{ action: "confirm", label: "Ask General" }], expiredText: "expired",
+      extra: { generalName: "general", promptKind: "confirmation" },
+    });
+    let finishDelivery!: (accepted: boolean) => void;
+    const admitted = new Promise<boolean>(resolve => { finishDelivery = resolve; });
+    const delivery = vi.spyOn(fm, "deliverToInstance").mockReturnValue(admitted);
+    const edit = vi.spyOn(adapter, "editMessage");
+    await assertHeldRefusal(assist, "confirm", "Held assistance", () => finishDelivery(false));
+    expect(delivery).toHaveBeenCalledExactlyOnceWith("general", expect.objectContaining({ targetSession: "general" }), { isCrossInstance: true });
+    expect(edit).toHaveBeenCalledWith("-100", expect.any(String), expect.stringContaining("Could not deliver the assistance request"), "7");
+  } finally {
+    for (const stream of clients) stream.destroy();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    any.healthServer = null;
+  }
+}, 30_000);
 
 // ── the page ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -510,6 +893,48 @@ describe("the chat panel's prompts (the real page modules)", () => {
     expect(txt(card)).toBe("<img src=x onerror=alert(1)> looks hung");
     expect(buttons(card).map((b: any) => [b.textContent, b.type])).toEqual([["Restart", "button"], ["Wait", "button"]]);
     expect(card.querySelector("img"), "the text is text, never markup").toBeNull();
+  });
+
+  it("localizes the deadline and refusal and removes an ended prompt even after a stale snapshot", async () => {
+    const c = await chatPage();
+    const { setLang } = await load("/assets/app-i18n.js");
+    setLang("zh-TW");
+    try {
+      c.stream.emit("status", frame(inst("w")));
+      await c.mount("w");
+      const prompt = { kind: "answer", instance: "w", nonce: NONCE, text: "Prompt", expiresAt: 1770000000000,
+        actions: [{ id: "wait", label: "等候" }] };
+      c.stream.emit("prompt", prompt);
+      await settle();
+      expect(cards(c)[0].querySelector("time").textContent).toMatch(/前可回覆/);
+      c.fx.respond = () => ({ reason: "busy", error: "English server refusal" });
+      fire(buttons(cards(c)[0])[0], "click");
+      await settle();
+      expect(c.toasts.at(-1)).toEqual(["AgEnD 還在處理前一次的選擇。", false]);
+      c.stream.emit("prompt_resolved", { webPrompt: true, instance: "w", nonce: NONCE, decision: { actor: "Alice", at: 1770000000000 } });
+      c.stream.emit("prompts", [prompt]);
+      await settle();
+      expect(cards(c)).toHaveLength(0);
+      c.stream.emit("prompt", { kind: "status", status: "settings", platform: "telegram", instance: "w", nonce: "e".repeat(32), expiresAt: 1770000000000 });
+      await settle();
+      expect(cards(c)[0].textContent).toContain("Fleet 管理員可以在 Telegram · General 確認這項設定變更。");
+      expect(cards(c)[0].querySelector("button")).toBeNull();
+    } finally { setLang("en"); }
+  });
+
+  it("uses a settled press response when the dashboard is polling", async () => {
+    const c = await chatPage();
+    c.stream.emit("status", frame(inst("w")));
+    await c.mount("w");
+    const nonce = "f".repeat(32);
+    c.stream.emit("prompt", { kind: "answer", instance: "w", nonce, text: "Choose", expiresAt: Date.now() + 60_000,
+      actions: [{ id: "wait", label: "Wait" }] });
+    c.fx.respond = () => ({ answered: true, completion: { nonce, result: "refused", decision: { actor: "Alice", at: Date.now() } } });
+    await settle();
+    fire(buttons(cards(c)[0])[0], "click");
+    await settle();
+    expect(cards(c)).toHaveLength(0);
+    expect(c.toasts).toEqual([[expect.stringContaining("It didn't go through."), false]]);
   });
 
   it("#1990: the prompt's instance name opens its View — an in-app link, the rest text; a foreign link is text", async () => {
@@ -732,9 +1157,9 @@ describe("the chat panel's prompts (the real page modules)", () => {
   it("a prompt posted while the stream was down is caught up on reconnect — through the real /ui/events handler, with no poll", async () => {
     const c = await chatPage("events");
     const open = [{ instance: "w", nonce: NONCE, text: "w looks hung", actions: [{ id: "wait", label: "Wait" }], expiresAt: 1 }];
-    const { c: server } = ctx({ listWebPrompts: () => open, getUiStatus: () => ({ uptime: 1, instances: [inst("w")] }) });
+    const { c: server } = ctx({ projectWebPrompts: () => open, getUiStatus: () => ({ uptime: 1, instances: [inst("w")] }) });
     const writes: string[] = [];
-    const req = Object.assign(new EventEmitter(), { method: "GET", url: "/ui/events", headers: { "x-agend-token": TOKEN, "last-event-id": "b1-1" }, socket: null });
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: "/ui/events", headers: { ...routeHeaders(server), "last-event-id": "b1-1" }, socket: null });
     const res = Object.assign(new EventEmitter(), { setHeader() {}, writeHead() { return res; }, write(x: string) { writes.push(x); return true; }, end() { return res; } });
     handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL("http://localhost/ui/events"), server);
     res.emit("close");
