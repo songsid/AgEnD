@@ -77,7 +77,8 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
   const capture = (incoming: GroupCheckContext) => {
     const caller = incoming.current.bind(incoming);
     return { requestId: validated(identifier, incoming.requestId), current: () => alive() && caller() === true,
-      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}), ...(incoming.fresh === true ? { fresh: true as const } : {}) };
+      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}), ...(incoming.fresh === true ? { fresh: true as const } : {}),
+      ...(incoming.listingRead === true ? { listingRead: true as const } : {}) };
   };
   const issuer = async (who: PersonKey, ctx: GroupCheckContext): Promise<HubJoinIssuerPermit> => {
     if (options.management) return options.management.requireJoinIssuer(who, ctx);
@@ -162,7 +163,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
         if (error instanceof HubGroupEnrollmentRefusal) throw new HubGroupAuthorizationError(error.outcome);
         if (!(error instanceof HubGroupPolicyError) || error.code !== "conflict" || !resources.read(resource)) throw error;
       }
-      const checked = await resources.check(resource, ctx); outcome = checked.outcome; selfUseDecision = checked.decision;
+      const checked = await resources.check(resource, { ...ctx, listingRead: undefined }); outcome = checked.outcome; selfUseDecision = checked.decision;
     } else if (operation === "enroll") {
       selfUseDecision = await resources.register(resource, ctx); outcome = "allow";
     } else {
