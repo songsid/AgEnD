@@ -675,9 +675,18 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       if (closedNow()) return null;
       const me = st.detail?.me?.id || meId;
       const rows = this.pendingAnswers();
+      const mineNow = (q) => q && !q.removed && !q.id.startsWith("local:") && q.author?.kind === "person" && !q.author.via && q.author.id === me;
       for (let i = rows.length - 1; i >= 0; i--) {
         const q = st.messages.find((x) => x.id === rows[i].answerTo);
-        if (q && !q.removed && !q.id.startsWith("local:") && q.author?.kind === "person" && !q.author.via && q.author.id === me) return q.id;
+        if (mineNow(q)) return q.id;
+      }
+      // A 1:1 question says itself that it is still open (rule-3 walk #5154): one that came in live — from my other tab or
+      // device — has no waiting row until the next read, yet it can be withdrawn. Open: not answered, not ended, no answer.
+      if (agentDirect()) for (let i = st.messages.length - 1; i >= 0; i--) {
+        const q = st.messages[i];
+        if (q.answerTo || q.stage !== "working" || !mineNow(q)) continue;
+        const answer = st.messages.find((x) => x.id === `${q.id}:answer`);
+        if (!answer || (!answer.text && !answer.removed)) return q.id;
       }
       return null;
     },

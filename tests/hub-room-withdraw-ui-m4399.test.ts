@@ -233,3 +233,28 @@ for (const loaded of [true, false]) {
     st.stop();
   });
 }
+
+// Rule-3 walk on #5154: my 1:1 question that came in live (another tab or device) and is still waiting has no waiting row
+// until the next read — Withdraw is offered from the question itself; never for an answered or ended one.
+it("1:1: my waiting question with no waiting row yet is still offered for withdraw", async () => {
+  const { thread } = await load();
+  const rows = () => [
+    { id: "q0", roomId: "r", at: 1, author: me, text: "Answered", mentions: [], stage: "answered", receiptStage: "answered" },
+    { id: "q0:answer", roomId: "r", at: 2, author: agent, text: "Done", mentions: [], replyTo: "q0" },
+    { id: "q1", roomId: "r", at: 3, author: me, text: "Ended", mentions: [], stage: "not-answered", receiptStage: "cancelled" },
+    { id: "q2", roomId: "r", at: 4, author: other, text: "Not mine", mentions: [], stage: "working", receiptStage: "queued" },
+    { id: "q3", roomId: "r", at: 5, author: me, text: "Waiting", mentions: [], stage: "working", receiptStage: "queued" },
+  ];
+  const c = streamClient(rows, { kind: "direct" }), st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+  await until(() => st.loaded());
+  expect(st.myOpenQuestion()).toBe("q3");
+  const done = st.withdraw("q3"); c.answer({ ok: true, withdrawn: 1 }); await done;
+  expect(st.myOpenQuestion()).toBeNull();
+  expect(st.messages().map((m: any) => m.text)).toContain("Withdrawn by the person who asked");
+  st.stop();
+  // Without that question: nothing of mine is open (the answered one, the ended one, someone else's).
+  const c2 = streamClient(() => rows().slice(0, 4), { kind: "direct" }), st2 = thread.createRoomStore("r", { client: c2.client, meId: "me" });
+  await until(() => st2.loaded());
+  expect(st2.myOpenQuestion()).toBeNull();
+  st2.stop();
+});
