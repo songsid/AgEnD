@@ -21,7 +21,7 @@ import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
-  capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  activeSince, capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicNote, type SubTopicRecord,
@@ -35,7 +35,7 @@ export interface SubTopicLineMeta {
   title: string;
   /** "closed": the conclusion, or null when the turn didn't finish. */
   conclusion?: string | null;
-  /** "closed": its worktree's uncommitted state. */
+  /** "closed": its worktree, when it holds uncommitted changes (the page words the line, C8). */
   uncommitted?: string;
   /** "proposal": its id. */
   proposal?: string;
@@ -127,6 +127,8 @@ export class SubTopicController {
     this.host.save();
   }
   private iso(): string { return new Date(this.host.now()).toISOString(); }
+  /** When a child was last active (its activity, else its start or reopen). */
+  private active = (name: string): number => { const r = this.record(name); return r ? activeSince(r, this.host.lastActive(name)) : this.host.lastActive(name); };
 
   // ── held notes (§9) ─────────────────────────────────────────────────────────
   private hold(parent: string, note: Omit<SubTopicNote, "at">): void {
@@ -158,7 +160,7 @@ export class SubTopicController {
     const title = cleanTitle(input.title);
     if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
-    const capped = capRefusal(this.host.instances(), input.parent, n => this.host.lastActive(n));
+    const capped = capRefusal(this.host.instances(), input.parent, this.active);
     if (capped) return { error: capped };
 
     const instances = this.host.instances();
@@ -291,13 +293,14 @@ export class SubTopicController {
     } finally { this.closing.delete(child); }
   }
 
-  private async uncommittedLine(child: string): Promise<string | undefined> {
+  /** The child's worktree, when it holds uncommitted changes (or they can't be read). */
+  private async uncommittedPath(child: string): Promise<string | undefined> {
     const config = this.config(child);
     if (!config?.worktree_source) return undefined;
     try {
       const { worktreeChanges } = await import("./worktree-changes.js");
       const state = await worktreeChanges(config, this.host.instanceDir(child));
-      return state && state.changes !== 0 ? `Its worktree has uncommitted changes in ${state.path}. They stay there.` : undefined;
+      return state && state.changes !== 0 ? state.path : undefined;
     } catch { return undefined; }
   }
 
@@ -305,8 +308,9 @@ export class SubTopicController {
     const config = this.config(child), r = subTopicOf(config);
     if (!config || !r || r.state !== "closing") return;
     const parent = config.parent!;
-    const uncommitted = await this.uncommittedLine(child);
-    const text = [`Sub-topic closed: ${r.title}`, conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish.", ...(uncommitted ? [uncommitted] : [])].join("\n");
+    const uncommitted = await this.uncommittedPath(child);
+    // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
+    const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.config(parent)) {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
@@ -322,9 +326,9 @@ export class SubTopicController {
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
     if (!this.config(config.parent!)) return { error: `${config.parent} is gone` };
-    const capped = capRefusal(this.host.instances(), config.parent!, n => this.host.lastActive(n), child);
+    const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
     if (capped) return { error: capped };
-    this.setRecord(child, rec => { rec.state = "open"; delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
+    this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
     this.host.chatLine(config.parent!, `Sub-topic reopened: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "reopened", child, title: r.title });
@@ -347,7 +351,7 @@ export class SubTopicController {
           if (orphan) await this.finishClose(name, null); else void this.runClose(name);
           continue;
         }
-        if (r.state === "open" && (orphan || now - this.host.lastActive(name) >= SUB_TOPIC_IDLE_ARCHIVE_MS)) {
+        if (r.state === "open" && (orphan || now - activeSince(r, this.host.lastActive(name)) >= SUB_TOPIC_IDLE_ARCHIVE_MS)) {
           await this.host.pause(name).catch(err => this.host.logger.warn({ err, child: name }, "An idle sub-topic could not be paused"));
           this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
           if (!orphan) {

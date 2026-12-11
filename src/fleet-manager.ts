@@ -35,6 +35,8 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
+import { subTopicOf } from "./sub-topic.js";
+import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
 import { persistenceWithin } from "./atomic-write-async.js";
@@ -428,7 +430,7 @@ import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./nati
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
 import { LogService, thinkingOn, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
 import { viewHistory, type ViewHistoryAnswer, type ViewHistoryQuery } from "./view-history.js";
-import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost } from "./web-chat-history.js";
+import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebChatMessage } from "./web-chat-history.js";
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
 import { WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
 import { WebChatArchive } from "./web-chat-archive.js";
@@ -531,7 +533,7 @@ import { ConfigHistory, ConfigSyntaxError, configIssueText } from "./config-hist
 import type { ConfigSource } from "./config-history.js";
 import { HubClassicPrivateTurns } from "./hub-classic-private.js";
 import { ClassicChannelManager, type ClassicChannel, classicWebEchoOn, getClassicBackendChoices, inferClassicChannelType, isSelectableClassicBackend, readClassicLastActivityAt, readClassicRoomNames } from "./classic-channel-manager.js";
-import { assertExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
@@ -8335,7 +8337,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.touchActivity(set.instance);
       this.setTopicIcon(set.instance, "blue");
     }
-    const reactions = this.pendingReactionsMeta(set.instance);
+    const reactions = this.pendingReactionsMeta(set.instance, content);
     let accepted = false;
     try {
       accepted = (await this.deliverHumanToInstance(set.instance, {
@@ -10690,6 +10692,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         };
         if (humanControl) { payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed); }
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
+        // M-4350 PR 2 (§9): an instance's message carries the sub-topic notes held for its target — never a Hub turn, nor
+        // a message from one of the target's own sub-topics. Consumed once the daemon took it.
+        const from = String((payload.meta as Record<string, unknown>).from_instance ?? "");
+        const notes = !humanControl && !doorTask && typeof payload.content === "string" && from !== HUB_REPORT_TARGET
+          && this.fleetConfig?.instances[from]?.parent !== target ? this.subTopicNotesMeta(target, payload.content) : null;
+        if (notes) payload.meta = { ...(payload.meta as Record<string, unknown>), ...notes.meta };
         sent = await this.deliverToInstance(target, payload, {
           isCrossInstance: !humanControl && !doorTask,
           // A door task is also fenced to its agent up to input: a replacement made while it waits gets nothing.
@@ -10697,6 +10705,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           waitForIdle: !humanControl && claimed.kind !== "steer",
           noInlineWake: this.deliveryWorkerMode(target) !== "off",
         });
+        if (sent) notes?.consume();
       }
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
@@ -17591,6 +17600,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3066 §1d (Fable r1): on every fleet — a web-only one (#2910) has no chat connection at all, and is the clearest
     // case with no Discord bot reading. Each tick decides for itself whether to read (backgroundQuotaRead).
     this.startQuotaBackgroundReads();
+    // M-4350 PR 2: sub-topics' idle archive, retention, and a close a restart cut short (after the instances started).
+    this.startSubTopicSweep();
 
     if (topicMode && (fleet.channel || fleet.channels?.length)) {
       await adapterStartup;
@@ -19095,13 +19106,116 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * callback is separate from the fetch so reactions are only marked once the
    * message actually went out — a failed delivery keeps them queued.
    */
-  pendingReactionsMeta(instanceName: string): { meta: Record<string, string>; consume: () => void } {
+  pendingReactionsMeta(instanceName: string, content?: string): { meta: Record<string, string>; consume: () => void } {
+    // M-4350 PR 2: a person's message also carries the sub-topic notes held for this agent (§9) — given its `content`,
+    // to tell an eligible message from exact-byte input; consumed with the reactions, once the delivery was accepted.
+    const notes = content === undefined ? null : this.subTopicNotesMeta(instanceName, content);
     const pending = this.eventLog?.pendingReactions(instanceName);
-    if (!pending) return { meta: {}, consume: () => {} };
+    if (!pending) return notes ?? { meta: {}, consume: () => {} };
     return {
-      meta: { pending_reactions: pending.summary },
-      consume: () => this.eventLog?.markReactionsConsumed(instanceName, pending.maxId),
+      meta: { pending_reactions: pending.summary, ...notes?.meta },
+      consume: () => { this.eventLog?.markReactionsConsumed(instanceName, pending.maxId); notes?.consume(); },
     };
+  }
+
+  // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
+  private subTopicsCtl: SubTopicController | null = null;
+  private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** The sub-topic lifecycle (made on first use). */
+  subTopics(): SubTopicController {
+    return this.subTopicsCtl ??= new SubTopicController(this.subTopicHost());
+  }
+
+  /**
+   * §9: the notes held for `parent`, for its next eligible message (`content`), and their `consume`. Not eligible, so they
+   * wait: exact-byte input (`/raw`, a slash command or a prompt's answer passed through) — the caller leaves Hub answer
+   * turns and a sub-topic's own messages out.
+   */
+  subTopicNotesMeta(parent: string, content: string): { meta: Record<string, string>; consume: () => void } | null {
+    if (!this.subTopicsCtl || content.startsWith("/")) return null;
+    const held = this.subTopicsCtl.heldNotes(parent);
+    return held.block ? { meta: { sub_topic_notes: held.block }, consume: held.consume } : null;
+  }
+
+  /** The Fleet's side of the sub-topic lifecycle. */
+  private subTopicHost(): SubTopicHost {
+    const history = (instance: string): WebChatMessage[] => this.webChatHistory.list(instance);
+    return {
+      instances: () => this.fleetConfig?.instances ?? {},
+      save: () => this.saveFleetConfig(),
+      dataDir: this.dataDir,
+      agendHome: getAgendHome(),
+      instanceDir: name => this.getInstanceDir(name),
+      // Wall-clock: the record's times are ISO and outlive a restart (24 hours idle, 30 days archived).
+      now: () => Date.now(),
+      create: (args, sub) => new Promise(resolve => {
+        const lifecycle = this.lifecycle;
+        if (!lifecycle) { resolve({ error: "The Fleet is stopping." }); return; }
+        // The parent is the caller: its tool set caps the child's, its contact origin is inherited, and it is the
+        // child's creator (it may delete it, M-4372).
+        lifecycle.handleCreate(args, (result, error) => {
+          if (error) { resolve({ error: error.replace(/^Failed to create instance: /, "") }); return; }
+          this.markStatusDirty();
+          resolve({ name: String((result as { name?: unknown } | null)?.name ?? sub.name) });
+        }, undefined, undefined, sub.parent, sub.parent, undefined, undefined, undefined, sub)
+          .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
+      }),
+      // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
+      tell: async (name, text) => (await this.deliverToInstance(name, {
+        type: "fleet_inbound", content: text, targetSession: name,
+        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+      }, { isCrossInstance: true })) !== false,
+      chatLine: (instance, text, link, meta) => {
+        const at = link ? text.indexOf(link.label) : -1;
+        this.emitSseEvent("message", {
+          instance, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(),
+          ...(link && at >= 0 ? { links: [{ offset: at, length: link.label.length, url: link.route }] } : {}),
+          subTopic: {
+            kind: meta.kind, title: meta.title, ...(meta.child ? { child: meta.child } : {}), ...(meta.proposal ? { proposal: meta.proposal } : {}),
+            ...(meta.kind === "closed" ? { concluded: meta.conclusion !== null && meta.conclusion !== undefined } : {}),
+            ...(meta.uncommitted ? { path: meta.uncommitted } : {}),
+          },
+        });
+      },
+      history: (instance, upTo) => {
+        const rows = history(instance).filter(m => m.role === "user" || m.role === "agent");
+        const end = upTo ? rows.findIndex(m => `${m.boot}-${m.id}` === upTo) : -1;
+        return (end >= 0 ? rows.slice(0, end + 1) : rows).map(m => ({ from: m.role === "agent" ? instance : m.sender, text: m.text }));
+      },
+      replyAfter: (instance, sinceMs) => {
+        const row = history(instance).find(m => m.role === "agent" && Date.parse(m.ts) > sinceMs);
+        return row ? row.text : null;
+      },
+      pause: name => this.lifecycle.pause(name, "operator"),
+      wake: name => this.explicitWake(name, 30_000, true),
+      // Activity seen by this process, else the last message of its chat (kept across a restart).
+      lastActive: name => {
+        const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
+        return Math.max(this.lastActivityMs(name), last);
+      },
+      remove: async (name, discard) => {
+        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard }));
+        this.markStatusDirty();
+      },
+      git: async (cwd, args) => {
+        const [{ promisify }, { execFile }] = await Promise.all([import("node:util"), import("./child-process.js")]);
+        const { stdout } = await promisify(execFile)("git", ["-C", cwd, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
+        return String(stdout);
+      },
+      event: (instance, kind, data) => this.eventLog?.insert(instance, kind, data),
+      needsYouChanged: () => this.needsYou?.poke(),
+      logger: this.logger,
+    };
+  }
+
+  /** At start and every 30 minutes: idle archive, a close cut short, orphans and retention (§9, §11). */
+  private startSubTopicSweep(): void {
+    if (this.subTopicSweepTimer) return;
+    const sweep = () => { void this.subTopics().sweep().catch(err => this.logger.warn({ err }, "Sub-topic sweep failed")); };
+    if (Object.values(this.fleetConfig?.instances ?? {}).some(c => subTopicOf(c))) sweep();
+    this.subTopicSweepTimer = setInterval(sweep, 30 * 60_000);
+    this.subTopicSweepTimer.unref?.();
   }
 
   /**
@@ -19961,7 +20075,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
         this.warnIfRateLimited(generalInstance, msg);
         const { text, extraMeta } = await processAttachments(msg, inboundAdapter, this.logger, generalInstance);
-        const generalReactions = this.pendingReactionsMeta(generalInstance);
+        const generalReactions = this.pendingReactionsMeta(generalInstance, text);
         try {
           await this.deliverHumanToInstance(generalInstance, {
             type: "fleet_inbound",
@@ -20071,7 +20185,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.warnIfRateLimited(instanceName, msg);
 
     const { text, extraMeta } = await processAttachments(msg, inboundAdapter, this.logger, instanceName);
-    const reactions = this.pendingReactionsMeta(instanceName);
+    const reactions = this.pendingReactionsMeta(instanceName, text);
 
     try {
       await this.deliverHumanToInstance(instanceName, {
@@ -20386,7 +20500,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // A fleet with no chat platform at all is driven from the web dashboard alone: a reply has nowhere
     // else to go, and "retry shortly" would have the agent retry forever. It goes to the web chat.
-    const webOnlyReply = tool === "reply" && (ownedReplyTarget?!ownedReplyTarget.chatId:this.worlds.size === 0 && this.isWebOnlyFleet());
+    // M-4350 PR 2: so is a sub-topic's, on any fleet: it has no topic (sub-topic-chats.md D5), and the instance's adapter
+    // would post it in the group's general chat.
+    const subTopicReply = tool === "reply" && !ownedReplyTarget && !!subTopicOf(this.fleetConfig?.instances[instanceName]);
+    const webOnlyReply = tool === "reply" && (ownedReplyTarget?!ownedReplyTarget.chatId:subTopicReply || this.worlds.size === 0 && this.isWebOnlyFleet());
     if (this.worlds.size === 0 && !webOnlyReply) {
       // #2910: on a web-only fleet there will never be an adapter — say so, so the agent does not retry forever.
       respond(null, this.isWebOnlyFleet()
@@ -20436,6 +20553,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     const outAdapter = ownedReplyTarget ? webOnlyReply?WEB_ONLY_REPLY_SINK:contextWorld?.adapter
+      : subTopicReply ? WEB_ONLY_REPLY_SINK
       : contextWorld?.adapter ?? this.getAdapterForInstance(senderInstanceName ?? instanceName) ?? this.adapter ?? (webOnlyReply ? WEB_ONLY_REPLY_SINK : null);
     if (!outAdapter) { respond(null, "No adapter available"); return; }
 
@@ -30534,7 +30652,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30552,6 +30670,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         from: m.from,
         replyTo: m.replyTo,
         cards: m.cards,
+        subTopic: m.subTopic,                            // M-4350 PR 2: a sub-topic line's card (status lines only)
         posts: m.posts,                                  // #2281: kept beside the row, never broadcast (not a row field)
         reserved: m.reserved,                            // #1774: an agent reply's place, taken when it was sent
         contactTicket: m.contactTicket,
@@ -31655,7 +31774,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // this path never attached them — reactions in a ClassicBot channel went into
     // the DB and were never seen again). Same contract as the topic paths:
     // consumed only after the delivery succeeded.
-    const reactions = this.pendingReactionsMeta(instanceName);
+    const reactions = this.pendingReactionsMeta(instanceName, fullText);
     Object.assign(meta, reactions.meta);
 
     try {
@@ -34249,6 +34368,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.updateCheckTimer) { clearTimeout(this.updateCheckTimer as any); clearInterval(this.updateCheckTimer as any); this.updateCheckTimer = null; }
     if (this.updateChatCardTimer) { clearInterval(this.updateChatCardTimer); this.updateChatCardTimer = null; }
     if (this.eventLogPruneTimer) { clearInterval(this.eventLogPruneTimer); this.eventLogPruneTimer = null; }
+    if (this.subTopicSweepTimer) { clearInterval(this.subTopicSweepTimer); this.subTopicSweepTimer = null; }
     if (this.guestRoomsTimer) { clearInterval(this.guestRoomsTimer); this.guestRoomsTimer = null; }
     this.logService?.unwatchAll();   // #1218: a Log's watch timers end with the fleet
     this.compactWatchService?.stopAll();
@@ -37942,7 +38062,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const parents = reportingLines(this.fleetConfig?.instances, name => isGeneralInstance(this.fleetConfig, name));
     const instances = names.map(name => {
       const parent = parents.get(name);
-      const reporting = parent === undefined ? {} : { reports_to: parent };
+      // M-4350 PR 2: a sub-topic names its parent and its state (the sidebar nests it; its chat shows Close or Reopen).
+      const subTopic = subTopicOf(this.fleetConfig?.instances[name]);
+      const reporting = {
+        ...(parent === undefined ? {} : { reports_to: parent }),
+        ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
+          title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
+          ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
+        } } : {}),
+      };
       const nativeConfig=this.fleetConfig?.instances[name];
       if (isNativeExecInstance(nativeConfig)) {
         let runtime:FleetWindowsRuntime|null=null;

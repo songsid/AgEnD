@@ -381,6 +381,9 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
     ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
     : "\n(Answer with the reply tool; terminal text does not reach them.)";
   if (meta.reply_to_text) body += '\n(reply_to: "' + (safe ? escapeInboundField(meta.reply_to_text) : meta.reply_to_text) + '")';
+  // M-4350 PR 2 (§9): the sub-topic notes held for this agent, after the message in its own block. The Fleet builds the
+  // block with every value already quoted as data (sub-topic.ts notesBlock).
+  if (meta.sub_topic_notes) body += "\n\n" + meta.sub_topic_notes;
   if (meta.verification_id) body = humanReceiptMarker(meta.verification_id, compact ? "compact" : "legacy") + "\n" + body;
   if (meta.delivery_id) body = "[agend-delivery-id:" + meta.delivery_id + "]\n" + body;
   return body;

@@ -45,6 +45,8 @@ export interface SubTopicRecord {
   /** Paths (relative to its folder) AgEnD copied in from the parent (soul.md, untracked skills): §8.1. */
   copied?: string[];
   closing_at?: string;
+  /** ISO time of the last reopen: idle is counted from it at the earliest. */
+  reopened_at?: string;
   archived_at?: string;
   /** Why it was archived: closed by a person (with or without a conclusion), or 24 hours idle. */
   archived_by?: "close" | "idle" | "orphan";
@@ -54,10 +56,15 @@ export interface SubTopicRecord {
   card?: string;
 }
 
+/** When a child was last active, as idle and the caps count it: its activity, else when it was started or reopened. */
+export function activeSince(record: SubTopicRecord, lastActivity: number): number {
+  return Math.max(lastActivity, Date.parse(record.reopened_at ?? record.started_at) || 0);
+}
+
 /** A child, with its record, or null. */
-export function subTopicOf(config: InstanceConfig | undefined): SubTopicRecord | null {
-  const record = (config as { sub_topic?: unknown } | undefined)?.sub_topic;
-  return config && typeof config.parent === "string" && record && typeof record === "object" ? record as SubTopicRecord : null;
+export function subTopicOf(config: object | null | undefined): SubTopicRecord | null {
+  const c = config as { parent?: unknown; sub_topic?: unknown } | null | undefined;
+  return c && typeof c.parent === "string" && c.sub_topic && typeof c.sub_topic === "object" && !Array.isArray(c.sub_topic) ? c.sub_topic as SubTopicRecord : null;
 }
 
 /** Phase 2's per-agent switch (`card_sub_chats`), reserved: phase 1 reads it as off whatever is stored. */
