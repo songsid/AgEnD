@@ -1,0 +1,430 @@
+/**
+ * M-4350 PR 2 (docs/design/sub-topic-chats.md §4, §8, §9, §11): the sub-topic lifecycle, behind a small host interface
+ * so FleetManager only wires it. States: open → closing → archived → deleted, and archived → open (reopen).
+ *
+ * - Start (§4): caps and depth, the child created as its parent's copy (handleCreate's `subTopic`), its own worktree or
+ *   folder, the parent's soul.md and skills copied in, then the handoff as its first message. The parent's chat gets a
+ *   line, and the parent agent a held note.
+ * - Close (§9): `closing` persisted, one conclusion turn (10 minutes), then the conclusion card in the parent's chat and a
+ *   held note; the child pauses, `archived`. A failed or late turn closes without a conclusion.
+ * - Idle: 24 hours with no activity archives without a conclusion turn. Reopen wakes it in the same folder (caps again).
+ * - Retention: 30 days after archiving, or over 20 archived per agent, it is deleted by the clean-only rule; uncommitted
+ *   work raises Needs you instead (Keep, Commit to the branch, Discard), and nothing is removed until a person chooses.
+ * - A child whose parent is gone is archived and deleted by the same rule. At start, a `closing` child finishes its close.
+ *
+ * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
+ * delivery is accepted.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import type { InstanceConfig } from "./types.js";
+import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
+import {
+  capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
+  SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
+  type HandoffMessage, type SubTopicNote, type SubTopicRecord,
+} from "./sub-topic.js";
+import { copyParentFiles } from "./sub-topic-files.js";
+
+/** What a status line in a web chat may carry for the page (sub-topic cards). */
+export interface SubTopicLineMeta {
+  kind: "started" | "closed" | "archived_idle" | "reopened" | "proposal";
+  child?: string;
+  title: string;
+  /** "closed": the conclusion, or null when the turn didn't finish. */
+  conclusion?: string | null;
+  /** "closed": its worktree's uncommitted state. */
+  uncommitted?: string;
+  /** "proposal": its id. */
+  proposal?: string;
+}
+
+export interface SubTopicHost {
+  instances(): Record<string, InstanceConfig>;
+  save(): void;
+  dataDir: string;
+  agendHome: string;
+  instanceDir(name: string): string;
+  now(): number;
+  /** Create the child through handleCreate's `subTopic` path; `beforeStart` runs after its commit, before its CLI starts. */
+  create(args: LifecycleCreateArgs, subTopic: { parent: string; name: string; record: SubTopicRecord; inherited: Partial<InstanceConfig>; beforeStart: (workDir: string) => void }): Promise<{ name: string } | { error: string }>;
+  /** A Fleet message to an agent (the handoff, the conclusion prompt), as a record; true once accepted. */
+  tell(name: string, text: string): Promise<boolean>;
+  /** A status line in an agent's web chat. */
+  chatLine(instance: string, text: string, link: { label: string; route: string } | null, meta: SubTopicLineMeta): void;
+  /** The agent's web chat up to and including `upTo` (`<boot>-<id>`), or all of it; oldest first. */
+  history(instance: string, upTo?: string): HandoffMessage[];
+  /** The agent's first reply after `sinceMs`, or null. */
+  replyAfter(instance: string, sinceMs: number): string | null;
+  pause(name: string): Promise<void>;
+  wake(name: string): Promise<void>;
+  lastActive(name: string): number;
+  /** Delete a child by the clean-only rule; throws UncommittedWorktreeError (and the other refusals) as a delete does. */
+  remove(name: string, discard: boolean): Promise<void>;
+  /** `git -C <cwd> <args>`: stdout, or throws. */
+  git(cwd: string, args: string[]): Promise<string>;
+  event(instance: string, kind: "sub_topic_started" | "sub_topic_closed" | "sub_topic_archived" | "sub_topic_reopened" | "sub_topic_deleted", data: Record<string, unknown>): void;
+  needsYouChanged(): void;
+  logger: { info(o: unknown, m: string): void; warn(o: unknown, m: string): void };
+}
+
+export interface SubTopicStart {
+  parent: string;
+  title: unknown;
+  brief?: unknown;
+  /** Who started it (a person's name). */
+  startedBy: string;
+  /** The parent's web message it branched from (`<boot>-<id>`). */
+  branchMessage?: string;
+  /** Agent-proposed: the parent's own summary (replaces the quoted history). */
+  summary?: string;
+}
+
+export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "started" | "declined"; child?: string; by?: string }
+
+/** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
+export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null }
+
+type UncommittedLike = Error & { code?: string; path?: string; changes?: number | null };
+
+export class SubTopicController {
+  private notes = new Map<string, SubTopicNote[]>();
+  private proposals = new Map<string, SubTopicProposal>();
+  private pendingDeletes = new Map<string, SubTopicPendingDelete>();
+  private closing = new Set<string>();
+  private sweeping = false;
+
+  constructor(private readonly host: SubTopicHost) {
+    this.notes = this.load<SubTopicNote[]>("sub-topic-notes.json");
+    this.proposals = this.load<SubTopicProposal>("sub-topic-proposals.json");
+  }
+
+  // ── persistence (two small files in the data folder) ─────────────────────────
+  private load<T>(file: string): Map<string, T> {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(join(this.host.dataDir, file), "utf8"));
+      return raw && typeof raw === "object" && !Array.isArray(raw) ? new Map(Object.entries(raw as Record<string, T>)) : new Map();
+    } catch { return new Map(); }
+  }
+  private store(file: string, map: Map<string, unknown>): void {
+    const path = join(this.host.dataDir, file), tmp = `${path}.${process.pid}.tmp`;
+    try { writeFileSync(tmp, JSON.stringify(Object.fromEntries(map)), { mode: 0o600 }); renameSync(tmp, path); }
+    catch (err) { this.host.logger.warn({ err, file }, "Sub-topic state could not be saved"); }
+  }
+
+  private config(name: string): InstanceConfig | undefined {
+    const all = this.host.instances();
+    return Object.hasOwn(all, name) ? all[name] : undefined;
+  }
+  private record(name: string): SubTopicRecord | null { return subTopicOf(this.config(name)); }
+  private setRecord(name: string, change: (r: SubTopicRecord) => void): void {
+    const config = this.config(name), record = subTopicOf(config);
+    if (!config || !record) return;
+    const next = structuredClone(record); change(next);
+    config.sub_topic = next;
+    this.host.save();
+  }
+  private iso(): string { return new Date(this.host.now()).toISOString(); }
+
+  // ── held notes (§9) ─────────────────────────────────────────────────────────
+  private hold(parent: string, note: Omit<SubTopicNote, "at">): void {
+    const list = [...(this.notes.get(parent) ?? []), { ...note, at: this.host.now() }].slice(-SUB_TOPIC_NOTES_HELD);
+    this.notes.set(parent, list);
+    this.store("sub-topic-notes.json", this.notes);
+  }
+  /** The block for the parent's next eligible message, and `consume`, called only once that delivery was accepted. */
+  heldNotes(parent: string): { block: string; consume: () => void } {
+    const held = this.notes.get(parent) ?? [];
+    if (!held.length) return { block: "", consume: () => {} };
+    return {
+      block: notesBlock(held),
+      consume: () => {
+        // Only what this delivery carried: a note added meanwhile stays for the next one.
+        const rest = (this.notes.get(parent) ?? []).filter(n => !held.includes(n));
+        if (rest.length) this.notes.set(parent, rest); else this.notes.delete(parent);
+        this.store("sub-topic-notes.json", this.notes);
+      },
+    };
+  }
+
+  // ── start (§4) ──────────────────────────────────────────────────────────────
+  async start(input: SubTopicStart): Promise<{ child: string } | { error: string }> {
+    const parentConfig = this.config(input.parent);
+    if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
+    if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
+    if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
+    const title = cleanTitle(input.title);
+    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
+    const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
+    const capped = capRefusal(this.host.instances(), input.parent, n => this.host.lastActive(n));
+    if (capped) return { error: capped };
+
+    const instances = this.host.instances();
+    const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)));
+    const parentDir = parentConfig.working_directory.replace(/^~/, process.env.HOME || "~");
+    let top: string | null = null;
+    try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
+
+    const inherited: Partial<InstanceConfig> = {};
+    for (const key of SUB_TOPIC_INHERITED_KEYS) if (parentConfig[key] !== undefined) (inherited as Record<string, unknown>)[key] = structuredClone(parentConfig[key]);
+    const args: LifecycleCreateArgs = { topic_name: name, description: title };
+    let folder: SubTopicRecord["folder"], branch: string | undefined, childDir: string;
+    if (top) {
+      folder = "worktree";
+      branch = subTopicBranch(input.parent, title, name);
+      try { await this.host.git(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); branch = `${branch}-${name}`; } catch { /* free */ }
+      const head = (await this.host.git(parentDir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+      childDir = join(dirname(top), `${basename(top)}-${name}`);
+      Object.assign(args, { directory: top, branch, worktree_path: childDir, ...(head ? { start_point: head } : {}) });
+    } else {
+      folder = "folder";
+      childDir = join(this.host.agendHome, "sub-topics", name);
+      mkdirSync(childDir, { recursive: true, mode: 0o700 });
+      args.directory = childDir;
+    }
+    const record: SubTopicRecord = {
+      title, started_by: input.startedBy, started_at: this.iso(), state: "open", folder,
+      ...(branch ? { branch } : {}), ...(input.branchMessage ? { branch_message: input.branchMessage } : {}),
+    };
+    // Tracked paths aren't copied: the worktree has them from git.
+    let trackedPaths = new Set<string>();
+    if (top) {
+      try { trackedPaths = new Set((await this.host.git(parentDir, ["ls-files", "-z", "--", "soul.md", ".claude/skills", ".agents/skills", ".grok/skills", ".kiro/skills"])).split("\0").filter(Boolean)); }
+      catch { /* unknown: everything counts as tracked, nothing is copied */ trackedPaths = new Set(["*"]); }
+    }
+    const tracked = (rel: string): boolean => trackedPaths.has("*") || trackedPaths.has(rel) || [...trackedPaths].some(p => p.startsWith(`${rel}/`));
+    const created = await this.host.create(args, {
+      parent: input.parent, name, record, inherited,
+      beforeStart: (workDir) => {
+        const copied = copyParentFiles(parentDir, workDir, this.host.instanceDir(name), tracked,
+          (what, err) => this.host.logger.warn({ err, what, child: name }, "A sub-topic file was not copied"));
+        if (copied.length) this.setRecord(name, r => { r.copied = copied; });
+      },
+    });
+    if ("error" in created) return created;
+
+    const history = input.summary === undefined ? handoffWindow(this.host.history(input.parent, input.branchMessage)) : undefined;
+    const handoff = handoffText({
+      parent: input.parent, startedBy: input.startedBy, title, ...(brief ? { brief } : {}),
+      ...(input.summary !== undefined ? { summary: input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) } : { history: history ?? [] }),
+      folder: top ? { kind: "worktree", path: childDir, branch: branch! } : { kind: "folder", path: childDir, parentPath: parentDir },
+    });
+    if (!await this.host.tell(name, handoff).catch(() => false)) this.host.logger.warn({ child: name }, "The sub-topic's handoff was not accepted");
+    this.host.chatLine(input.parent, `Sub-topic started: ${title}`, { label: title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "started", child: name, title });
+    this.hold(input.parent, { kind: "started", title, child: name });
+    this.host.event(name, "sub_topic_started", { parent: input.parent, title, by: input.startedBy, folder, ...(branch ? { branch } : {}) });
+    return { child: name };
+  }
+
+  // ── proposals (§4: an agent proposes, a person's click starts) ──────────────
+  propose(parent: string, input: { title: unknown; brief?: unknown; summary?: unknown }): { id: string } | { error: string } {
+    const config = this.config(parent);
+    if (!config) return { error: `unknown agent: ${parent}` };
+    if (subTopicOf(config) || config.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
+    const title = cleanTitle(input.title);
+    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
+    const id = randomBytes(9).toString("base64url");
+    const proposal: SubTopicProposal = {
+      id, parent, title, at: this.host.now(), state: "pending",
+      brief: typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "",
+      summary: typeof input.summary === "string" ? input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) : "",
+    };
+    this.proposals.set(id, proposal);
+    // Only the newest 100 are kept: an old card's click then finds nothing and starts nothing.
+    for (const old of [...this.proposals.keys()].slice(0, Math.max(0, this.proposals.size - 100))) this.proposals.delete(old);
+    this.store("sub-topic-proposals.json", this.proposals);
+    this.host.chatLine(parent, `${parent} proposes a sub-topic: ${title}`, null, { kind: "proposal", title, proposal: id });
+    return { id };
+  }
+  proposal(id: string): SubTopicProposal | null { return this.proposals.get(id) ?? null; }
+  proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent); }
+  /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
+  async answer(id: string, parent: string, action: "start" | "decline", person: string): Promise<{ child?: string } | { error: string }> {
+    const p = this.proposals.get(id);
+    if (!p || p.parent !== parent) return { error: "unknown proposal" };
+    if (p.state !== "pending") return { error: "already answered" };
+    if (action === "decline") {
+      this.proposals.set(id, { ...p, state: "declined", by: person });
+      this.store("sub-topic-proposals.json", this.proposals);
+      return {};
+    }
+    const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary });
+    if ("error" in started) return started;
+    this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
+    this.store("sub-topic-proposals.json", this.proposals);
+    return started;
+  }
+
+  // ── close (§9) ──────────────────────────────────────────────────────────────
+  /** A person's Close: returns at once; the conclusion turn runs in the background. */
+  close(child: string): { ok: true } | { error: string } {
+    const r = this.record(child);
+    if (!r) return { error: `not a sub-topic: ${child}` };
+    if (r.state !== "open") return { error: `${child} is already ${r.state}` };
+    this.setRecord(child, rec => { rec.state = "closing"; rec.closing_at = this.iso(); });
+    void this.runClose(child);
+    return { ok: true };
+  }
+
+  private async runClose(child: string): Promise<void> {
+    if (this.closing.has(child)) return;
+    this.closing.add(child);
+    try {
+      const config = this.config(child), r = subTopicOf(config);
+      if (!config || !r || r.state !== "closing") return;
+      const since = this.host.now();
+      let conclusion: string | null = null;
+      try {
+        await this.host.wake(child);
+        if (await this.host.tell(child, conclusionPrompt(config.parent!))) {
+          const deadline = since + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
+          while (this.host.now() < deadline) {
+            conclusion = this.host.replyAfter(child, since);
+            if (conclusion !== null || this.record(child)?.state !== "closing") break;
+            await new Promise(res => setTimeout(res, 2000));
+          }
+        }
+      } catch (err) { this.host.logger.warn({ err, child }, "The sub-topic's conclusion turn failed"); }
+      await this.finishClose(child, conclusion);
+    } finally { this.closing.delete(child); }
+  }
+
+  private async uncommittedLine(child: string): Promise<string | undefined> {
+    const config = this.config(child);
+    if (!config?.worktree_source) return undefined;
+    try {
+      const { worktreeChanges } = await import("./worktree-changes.js");
+      const state = await worktreeChanges(config, this.host.instanceDir(child));
+      return state && state.changes !== 0 ? `Its worktree has uncommitted changes in ${state.path}. They stay there.` : undefined;
+    } catch { return undefined; }
+  }
+
+  private async finishClose(child: string, conclusion: string | null): Promise<void> {
+    const config = this.config(child), r = subTopicOf(config);
+    if (!config || !r || r.state !== "closing") return;
+    const parent = config.parent!;
+    const uncommitted = await this.uncommittedLine(child);
+    const text = [`Sub-topic closed: ${r.title}`, conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish.", ...(uncommitted ? [uncommitted] : [])].join("\n");
+    if (this.config(parent)) {
+      this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
+      this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
+    }
+    await this.host.pause(child).catch(err => this.host.logger.warn({ err, child }, "The closed sub-topic could not be paused"));
+    this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
+    this.host.event(child, "sub_topic_closed", { parent, title: r.title, conclusion: conclusion !== null });
+  }
+
+  // ── reopen ──────────────────────────────────────────────────────────────────
+  async reopen(child: string): Promise<{ ok: true } | { error: string }> {
+    const config = this.config(child), r = subTopicOf(config);
+    if (!config || !r) return { error: `not a sub-topic: ${child}` };
+    if (r.state !== "archived") return { error: `${child} is ${r.state}` };
+    if (!this.config(config.parent!)) return { error: `${config.parent} is gone` };
+    const capped = capRefusal(this.host.instances(), config.parent!, n => this.host.lastActive(n), child);
+    if (capped) return { error: capped };
+    this.setRecord(child, rec => { rec.state = "open"; delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
+    this.pendingDeletes.delete(child);
+    await this.host.wake(child);
+    this.host.chatLine(config.parent!, `Sub-topic reopened: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "reopened", child, title: r.title });
+    this.host.event(child, "sub_topic_reopened", { parent: config.parent });
+    return { ok: true };
+  }
+
+  // ── the sweep: idle archive, orphans, retention (every 30 minutes, and at start) ──
+  async sweep(): Promise<void> {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const now = this.host.now(), instances = this.host.instances();
+      const children = Object.entries(instances).flatMap(([name, c]) => { const r = subTopicOf(c); return r ? [[name, c, r] as const] : []; });
+      for (const [name, config, r] of children) {
+        const orphan = !Object.hasOwn(instances, config.parent!);
+        if (r.state === "closing" && !this.closing.has(name)) {
+          // At start (or a close that was cut short): the close finishes. A closing child whose parent is gone closes
+          // without a conclusion turn.
+          if (orphan) await this.finishClose(name, null); else void this.runClose(name);
+          continue;
+        }
+        if (r.state === "open" && (orphan || now - this.host.lastActive(name) >= SUB_TOPIC_IDLE_ARCHIVE_MS)) {
+          await this.host.pause(name).catch(err => this.host.logger.warn({ err, child: name }, "An idle sub-topic could not be paused"));
+          this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
+          if (!orphan) {
+            this.host.chatLine(config.parent!, `Sub-topic archived after 24 hours idle: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: r.title });
+            this.hold(config.parent!, { kind: "archived_idle", title: r.title, child: name });
+          }
+          this.host.event(name, "sub_topic_archived", { parent: config.parent, reason: orphan ? "orphan" : "idle" });
+        }
+      }
+      // Retention: an orphan at once; else 30 days after archiving, and the oldest archived over 20 per agent.
+      const due = new Set<string>();
+      const byParent = new Map<string, Array<[string, SubTopicRecord]>>();
+      for (const [name, config] of Object.entries(this.host.instances())) {
+        const r = subTopicOf(config);
+        if (!r || r.state !== "archived" || r.keep) continue;
+        if (!Object.hasOwn(this.host.instances(), config.parent!)) { due.add(name); continue; }
+        if (r.archived_at && now - Date.parse(r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.add(name);
+        byParent.set(config.parent!, [...(byParent.get(config.parent!) ?? []), [name, r]]);
+      }
+      for (const list of byParent.values()) {
+        list.sort((a, b) => (a[1].archived_at ?? "").localeCompare(b[1].archived_at ?? ""));
+        for (const [name] of list.slice(0, Math.max(0, list.length - SUB_TOPIC_ARCHIVED_PER_AGENT))) due.add(name);
+      }
+      for (const name of due) if (!this.pendingDeletes.has(name)) await this.deleteChild(name, false);
+    } finally { this.sweeping = false; }
+  }
+
+  /** Delete by the clean-only rule; uncommitted work holds it for a person's choice (Needs you). */
+  private async deleteChild(name: string, discard: boolean): Promise<{ ok: true } | { error: string }> {
+    const config = this.config(name), r = subTopicOf(config);
+    if (!config || !r) return { error: `not a sub-topic: ${name}` };
+    try {
+      await this.host.remove(name, discard);
+      this.pendingDeletes.delete(name);
+      this.host.event(name, "sub_topic_deleted", { parent: config.parent, title: r.title });
+      this.host.needsYouChanged();
+      return { ok: true };
+    } catch (err) {
+      const e = err as UncommittedLike;
+      if (e?.code === "uncommitted_changes") {
+        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null });
+        this.host.needsYouChanged();
+        return { error: e.message };
+      }
+      this.host.logger.warn({ err, child: name }, "A sub-topic could not be deleted; retention asks again later");
+      return { error: (err as Error).message };
+    }
+  }
+
+  /** The Needs you items: children whose deletion waits on a person. */
+  pendingDeletions(): SubTopicPendingDelete[] {
+    for (const name of this.pendingDeletes.keys()) if (!this.record(name)) this.pendingDeletes.delete(name);
+    return [...this.pendingDeletes.values()];
+  }
+
+  /** A person's choice on the uncommitted-work card: Keep, Commit to the branch, or Discard. */
+  async resolvePendingDelete(child: string, action: "keep" | "commit" | "discard"): Promise<{ ok: true } | { error: string }> {
+    const pending = this.pendingDeletes.get(child);
+    const config = this.config(child), r = subTopicOf(config);
+    if (!pending || !config || !r) return { error: "nothing is waiting for this sub-topic" };
+    if (action === "keep") {
+      this.setRecord(child, rec => { rec.keep = true; });
+      this.pendingDeletes.delete(child);
+      this.host.needsYouChanged();
+      return { ok: true };
+    }
+    if (action === "commit") {
+      // The person's click, with the repo's own identity and hooks. The copied files stay out: they are the parent's.
+      const dir = config.working_directory;
+      try {
+        await this.host.git(dir, ["add", "-A", "--", ".", ...(r.copied ?? []).map(p => `:(exclude,literal)${p}`)]);
+        await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
+      } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
+      this.pendingDeletes.delete(child);
+      return this.deleteChild(child, false);
+    }
+    this.pendingDeletes.delete(child);
+    return this.deleteChild(child, true);
+  }
+}

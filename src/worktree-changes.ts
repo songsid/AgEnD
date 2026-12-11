@@ -13,6 +13,8 @@
  *   context mode). Any other file in a skill's folder is the person's;
  * - kiro's per-agent files (`agents/agend-….json`, V3's `.bak` of it, `steering/agend-….md`): their sha256 must be one
  *   AgEnD recorded when it wrote them (agend-written.ts);
+ * - any file AgEnD recorded writing there, while its bytes are one of those writes (M-4350 PR 2: a sub-topic's copies
+ *   of its parent's `soul.md` and skills);
  * - a staged copy of any of those is the person's (AgEnD never stages);
  * - its marked blocks inside instruction files (`AGENTS.md`, `CLAUDE.md`, …; each says that edits inside it are
  *   overwritten): such a file counts only when something other than those blocks changed;
@@ -146,6 +148,9 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       // Whole files AgEnD writes: its bytes, exactly, or the person's.
       const bytes = (): Buffer => readFileSync(join(path, file));
       const oneOf = (texts: Set<string>): boolean => { const now = bytes(); return [...texts].some(t => now.equals(Buffer.from(t, "utf8"))); };
+      // M-4350 PR 2: a file AgEnD recorded writing (a sub-topic's copies of its parent's soul.md and skills, §8.1), while
+      // its bytes are still one of those writes.
+      if (!staged && agendWrittenHashes(instanceDir, file).includes(sha256(bytes()))) return true;
       const skill = SKILLS.exec(file);
       if (skill) {
         if (staged) return false;
