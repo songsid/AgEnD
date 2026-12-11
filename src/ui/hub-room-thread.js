@@ -721,6 +721,12 @@ const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? 
  * Fleet chat's thread (panel-hub.js's HubThread, given as `Thread`: the thread wiring is one), the room's composer, and
  * the members panel on the right. `client`: the Hub client; `me`: { id } from the session.
  */
+/** #5146 review: each post key's files as sent (ids, joined), for the page's life; bounded, the oldest first out. */
+const keyFilesSent = new Map();
+function noteKeyFiles(key, files) {
+  keyFilesSent.delete(key); keyFilesSent.set(key, files);
+  while (keyFilesSent.size > 500) keyFilesSent.delete(keyFilesSent.keys().next().value);
+}
 export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
@@ -849,14 +855,14 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     } }] };
   };
   // M-4027: the files a key was sent with. A retry's key comes from the composer, which sees only the words: when the files
-  // differ from that key's try, it is a different post and takes a new key.
-  const keyFiles = useRef(null);
+  // differ from that key's try, it is a different post and takes a new key. #5146 review: kept by key for the page's life
+  // (keyFilesSent), so a draft brought back to a room opened again — with its key — still knows what that key carried.
   const sendStore = useMemo(() => ({ ...store, send: async (text, opts = {}) => {
     if (filesRef.current.some((f) => f.state === "uploading")) { setFileMsg(hf("waitUpload")); return { ok: false, code: "uploading" }; }
     const chosen = filesRef.current.filter((f) => f.state === "ready");
     const files = chosen.map((f) => f.id).join(",");
-    if (opts.idempotencyKey && keyFiles.current?.key === opts.idempotencyKey && keyFiles.current.files !== files) opts = { ...opts, idempotencyKey: freshPostKey() };
-    keyFiles.current = opts.idempotencyKey ? { key: opts.idempotencyKey, files } : null;
+    if (opts.idempotencyKey && keyFilesSent.has(opts.idempotencyKey) && keyFilesSent.get(opts.idempotencyKey) !== files) opts = { ...opts, idempotencyKey: freshPostKey() };
+    if (opts.idempotencyKey) noteKeyFiles(opts.idempotencyKey, files);
     const r = await store.send(text, { ...opts, ...(chosen.length ? { files: chosen.map((f) => f.id) } : {}) });
     if (r?.ok && chosen.length) { const sent = new Set(chosen.map((f) => f.key)); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); }
     return r;

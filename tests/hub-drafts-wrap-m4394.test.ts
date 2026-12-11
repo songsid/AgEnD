@@ -25,7 +25,7 @@ beforeAll(async () => {
   pg.restore();
 });
 const realES = g.EventSource, realFetch = g.fetch;
-afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; g.fetch = realFetch; });
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; g.fetch = realFetch; delete g[Symbol.for("agend.codeWrap.on")]; });
 
 async function hubAt(roomId: string, storage: Record<string, string> = {}, setup?: (fx: any) => void) {
   const fx = createHubRoomsFixture();
@@ -280,6 +280,116 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     expect(composer.hubDraft(`ask\nasker\nowned-fixture\n${A}`)).toBeNull();
   });
 
+  it("#5146 review: back in the room before the refusal lands — the box shown then gets the draft and its key; a newer edit, even cleared, wins", async () => {
+    const { pg, posts, release } = await heldRoom();
+    await type(box(pg), "Back before the answer");
+    sendNow(pg);
+    await until(() => posts.length === 1);
+    await open(pg, "room-rd"); await open(pg, "room-weekly");           // back, the answer still out: an empty box
+    expect(box(pg).value).toBe("");
+    release(503);
+    await until(() => box(pg).value === "Back before the answer");     // the refusal puts it into the box shown now
+    sendNow(pg);                                                        // Retry from that box: the same post's key
+    await until(() => posts.length === 2);
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
+    // Control: typed and then cleared while the answer was out — the empty box is the newer draft; nothing comes back.
+    await open(pg, "room-rd"); await open(pg, "room-weekly");
+    await type(box(pg), "edit"); await type(box(pg), "");
+    release(503); await settle(30);
+    expect(box(pg).value).toBe("");
+  });
+
+  it("#5146 review: one-to-one chat — back before the refusal lands: the view shown then gets the question", async () => {
+    const A = "aaaaaaaa-1111-4222-8333-444444444444", B = "bbbbbbbb-1111-4222-8333-555555555555";
+    let hold: (() => void) | null = null, posted = 0;
+    const rooms = [A, B].map((id, i) => ({ id, state: "active", exposureName: i ? "Design" : "Research", exposureState: "published", ownerName: "Olivia", features: [] }));
+    const c = client.createHubWebClient({ fetchImpl: async (path: string, init?: any) => {
+      if (init?.method === "POST" && path.includes(`/rooms/${A}/messages`)) { posted++; await new Promise<void>((r) => { hold = r; }); return { ok: false, status: 503, headers: new Headers(), json: async () => ({ code: "busy" }) }; }
+      const room = rooms.find((r) => path.includes(r.id)) || rooms[0];
+      const data = path === "/hub/v1/session" ? { signedIn: true, admin: false, csrf: "owned-fixture", displayName: "Asker", login: "asker", features: [] }
+        : path === "/hub/v1/exposures" ? { mine: [], askable: [] } : path === "/hub/v1/rooms" ? { rooms } : path.includes("/messages") ? { entries: [], room } : { ok: true };
+      return { ok: true, status: 200, headers: new Headers(), json: async () => data };
+    } });
+    client.setHubClient(c); hubPanel.resetHubSession(); i18n.setLang("en", { store: false });
+    const mount = async (id: string) => {
+      const p = page({ url: `https://hub.example.test/ui/hub?room=${id}`, storage: { agend_lang: "en", agend_tour_done: "1" } });
+      mounted.push(p); p.document.body.setAttribute("data-hub", "hub");
+      await p.mount(h(hubPanel.HubPanel, { route: { panel: "hub", tab: "ask" } }));
+      await until(() => p.root.querySelector(".hub-chat-main textarea"));
+      return p;
+    };
+    const drop = async (p: AppPage) => { await p.unmount(); p.restore(); mounted.splice(mounted.indexOf(p), 1); };
+    const ask = (p: AppPage) => p.root.querySelector(".hub-chat-main textarea") as any;
+    let p = await mount(A);
+    await type(ask(p), "Back before the answer?");
+    fire(p.root.querySelector(`.hub-chat-main [aria-label="${i18n.t("hubChat.send")}"]`) as any, "click");
+    await until(() => posted === 1);
+    await drop(p); p = await mount(B); await drop(p); p = await mount(A);   // back, the answer still out
+    expect(ask(p).value).toBe("");
+    hold!();
+    await until(() => ask(p).value === "Back before the answer?");
+  });
+
+  it("#5146 review: a key's files travel with it — the same words retried after a room switch with other files are a new post", async () => {
+    const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
+    const posts: any[] = [];
+    let lose = true;
+    const fx = createHubRoomsFixture();
+    const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
+    g.fetch = async (url: string, init?: any) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+      if (path === "/hub/v1/rooms/room-weekly/files" && init?.method === "POST") return json(200, { file: { id: FILE_ID, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/room-weekly/files/${FILE_ID}` } });
+      if (path === "/hub/v1/rooms/room-weekly/messages" && init?.method === "POST") {
+        posts.push(JSON.parse(init.body));
+        if (lose) { lose = false; await fx.fetch(url, init); throw new TypeError("Failed to fetch"); }   // stored; the answer lost
+      }
+      const res: any = await fx.fetch(url, init);
+      if (path === "/hub/v1/rooms/room-weekly" && (!init?.method || init.method === "GET")) { const body = await res.json(); return json(res.status, { ...body, room: { ...body.room, features: ["attachments-v1"] } }); }
+      return res;
+    };
+    g.EventSource = fx.EventSource;
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub?room=room-weekly", storage: { agend_tour_done: "1" } });
+    pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
+    client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
+    await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
+    await until(() => pg.root.querySelector(".hub-room-page #msgIn"));
+    const input = pg.root.querySelector('.hub-room-page input[type="file"]') as any;
+    Object.defineProperty(input, "files", { value: [new File([new Uint8Array(1024)], "plan.png", { type: "image/png" })], configurable: true });
+    fire(input, "change");
+    await until(() => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")].some((c: any) => c.getAttribute("data-state") === "ready"));
+    await type(box(pg), "See the plan");
+    sendNow(pg);
+    await until(() => pg.root.querySelector(".hub-room-page p.err"));
+    expect(posts[0]).toMatchObject({ text: "See the plan", files: [FILE_ID] });
+    await open(pg, "room-rd"); await open(pg, "room-weekly");           // the file chip is gone with the old page
+    expect(box(pg).value).toBe("See the plan");
+    sendNow(pg);                                                        // the same words, without the file
+    await until(() => posts.length === 2);
+    expect(posts[1].files).toBeUndefined();
+    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+  });
+
+  it("#5146 review: Wrap turns over on each press even when this browser refuses to store it", async () => {
+    const fleet = await import("/ui/js/panel-chat.js") as Mod;
+    const { pg } = await hubAt("room-weekly", {}, (fx) => {
+      const room = fx.rooms.find((r: any) => r.id === "room-weekly"); const last = room.messages[room.messages.length - 1];
+      room.messages.push({ ...last, id: "msg-code-3", at: last.at + 1000, text: "```\nsample code\n```", mentions: [] });
+    });
+    await until(() => pg.root.querySelector(".hub-room-page .codeblock [data-act='toggleWrap']"));
+    const thread = () => pg.root.querySelector(".hub-room-page .thread") as any;
+    const real = g.localStorage.setItem;
+    g.localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+    try {
+      const was = thread().classList.contains("wrap-code");
+      fire(pg.root.querySelector(".hub-room-page .codeblock [data-act='toggleWrap']") as any, "click");
+      expect(thread().classList.contains("wrap-code")).toBe(!was);
+      fire(pg.root.querySelector(".hub-room-page .codeblock [data-act='toggleWrap']") as any, "click");
+      expect(thread().classList.contains("wrap-code")).toBe(was);
+      fleet.toggleWrap(); expect(thread().classList.contains("wrap-code")).toBe(!was);   // the Fleet's press, the same page state
+      fleet.toggleWrap(); expect(thread().classList.contains("wrap-code")).toBe(was);
+    } finally { g.localStorage.setItem = real; }
+  });
+
   it("Wrap: Hub → Fleet and Fleet → Hub — each toggle reads the stored choice and the other side follows at once", async () => {
     const fleet = await import("/ui/js/panel-chat.js") as Mod;
     const { pg } = await hubAt("room-weekly", {}, (fx) => {
@@ -291,14 +401,14 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     const fleetSeen: boolean[] = []; const fleetPanel = (v: boolean) => fleetSeen.push(v);   // a mounted Fleet chat's own listener
     g[Symbol.for("agend.codeWrap")].add(fleetPanel);
     try {
-      g.localStorage.setItem("agend_code_wrap", "0");
+      g[Symbol.for("agend.codeWrap.on")] = false;
       // Fleet → Hub: the Fleet chat's Wrap; the open Hub thread wraps at once.
       fleet.toggleWrap();
       expect([g.localStorage.getItem("agend_code_wrap"), thread().classList.contains("wrap-code"), fleetSeen]).toEqual(["1", true, [true]]);
-      // Hub → Fleet: the Hub's Wrap reads the stored "1" (not a value it loaded before) and turns it off; the Fleet follows.
+      // Hub → Fleet: the Hub's Wrap reads the page's "on" (not a value it loaded before) and turns it off; the Fleet follows.
       fire(pg.root.querySelector(".hub-room-page .codeblock [data-act='toggleWrap']") as any, "click");
       expect([g.localStorage.getItem("agend_code_wrap"), thread().classList.contains("wrap-code"), fleetSeen]).toEqual(["0", false, [true, false]]);
-      // And the Fleet's next Wrap reads the Hub's "0": on again.
+      // And the Fleet's next Wrap reads the Hub's "off": on again.
       fleet.toggleWrap();
       expect([g.localStorage.getItem("agend_code_wrap"), thread().classList.contains("wrap-code")]).toEqual(["1", true]);
     } finally { g[Symbol.for("agend.codeWrap")].delete(fleetPanel); }

@@ -494,10 +494,14 @@ const stored = (k) => { try { return localStorage.getItem(k); } catch { return n
 // pressed), and a change goes to the page's one set of listeners (Symbol.for("agend.codeWrap"), the Hub's too, with no
 // import either way): whichever side changed it, the other follows at once.
 const codeWrapListeners = () => (globalThis[Symbol.for("agend.codeWrap")] ??= new Set());
-const codeWrapNow = () => stored("agend_code_wrap") === "1";
+// The choice as it is now lives on the page too (#5146 review): storage is what a reload starts from, and a browser that
+// refuses to store it still turns it over on each press.
+const WRAP_ON = Symbol.for("agend.codeWrap.on");
+const codeWrapNow = () => (typeof globalThis[WRAP_ON] === "boolean" ? globalThis[WRAP_ON] : stored("agend_code_wrap") === "1");
 /** Wrap on a code block: this browser's choice turned over. Exported for the Hub ↔ Fleet test (#5146). */
 export function toggleWrap() {
   const codeWrap = !codeWrapNow();
+  globalThis[WRAP_ON] = codeWrap;
   try { localStorage.setItem("agend_code_wrap", codeWrap ? "1" : "0"); } catch { /* this page only */ }
   for (const fn of [...codeWrapListeners()]) { try { fn(codeWrap); } catch { /* one listener's error stops no other */ } }
 }

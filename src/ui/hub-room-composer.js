@@ -229,10 +229,21 @@ export function keepHubDraft(key, draft) {
   if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
   draftVersions.set(key, hubDraftVersion(key) + 1);
 }
-/** A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended (`epoch`). */
+/**
+ * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended
+ * (`epoch`). #5146 review: the box shown for that room now (this composer, or the one of the room opened again before the
+ * answer came) gets it too — the same fence decides both.
+ */
+const draftWatchers = new Map();
+export function watchHubDraft(key, fn) {
+  if (!key) return () => {};
+  const set = draftWatchers.get(key) || new Set(); set.add(fn); draftWatchers.set(key, set);
+  return () => { set.delete(fn); if (!set.size) draftWatchers.delete(key); };
+}
 export function restoreHubDraft(key, draft, since, epoch) {
   if (!key || epoch !== draftEpoch || hubDraftVersion(key) !== since) return false;
   keepHubDraft(key, draft);
+  for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
 }
 export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
@@ -243,6 +254,11 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
   const bindings = useRef(saved?.bindings ? saved.bindings.map((b) => ({ ...b })) : []), edit = useRef({ input: null, key: null, ime: null, composing: false });
   // M-4394: back in a room — the message its draft replied to comes back with it (unless the page already set one).
   useEffect(() => { if (saved?.reply && !reply) onReply(saved.reply); }, [draftKey]);
+  // #5146 review: a refused send's draft, put back while this box is the room's (restoreHubDraft decides; see there).
+  useLayoutEffect(() => watchHubDraft(draftKey, (d) => {
+    bindings.current = (d.bindings || []).map((b) => ({ ...b })); retryOf.current = d.retry || null;
+    setValue(d.text || ""); if (d.reply) onReply(d.reply);
+  }), [draftKey]);
   // …and what is in the box now is the room's draft (the send empties the box at once, so a sent draft is gone). Kept as
   // each change is drawn (a layout effect), not after the next paint: a room left within that frame keeps its last state.
   useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply, retry: retryOf.current }); }, [draftKey, value, reply]);
@@ -319,8 +335,9 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     if (!r.ok) {
       // The room's draft again — with this send's key — unless something newer was typed for the room since (here or in
       // the room opened again), or the session it was sent from has ended. Then the box here, if it is still shown and empty.
-      restoreHubDraft(draftKey, { text: was.value, bindings: was.bindings.map((b) => ({ ...b })), reply: was.reply, retry: retryOf.current }, since, epoch);
-      if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
+      // With no key (a caller that keeps no drafts) the box here, if it is still empty, as before.
+      if (draftKey) restoreHubDraft(draftKey, { text: was.value, bindings: was.bindings.map((b) => ({ ...b })), reply: was.reply, retry: retryOf.current }, since, epoch);
+      else if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
       setMsg({ text: refusalText(r), retry: retryable(r) });
     }
   };

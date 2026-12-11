@@ -49,7 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
-import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft } from "./hub-room-composer.js";
+import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
@@ -1296,6 +1296,8 @@ function HubRoomView({ room: given }) {
   const draftKey = `ask\n${signedInAs() || ""}\n${given.id}`;
   const [draft, setDraft] = useState(() => hubDraft(draftKey)?.text || "");
   useLayoutEffect(() => { keepHubDraft(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
+  // #5146 review: a refused question put back while this view is the chat's (restoreHubDraft's fence decides).
+  useLayoutEffect(() => watchHubDraft(draftKey, (d) => setDraft(d.text || "")), [draftKey]);
   // S-353: the box as it is now, for a refusal that lands after the person typed something new (see send).
   const draftRef = useRef(""); draftRef.current = draft;
   const [sending, setSending] = useState(false);
@@ -1363,7 +1365,7 @@ function HubRoomView({ room: given }) {
     // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
     const r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {});
     setSending(false);
-    if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); if (!draftRef.current) setDraft(was); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
+    if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
     const sent = new Set(chosen.map((f) => f.key));
     setFiles(filesRef.current.filter((f) => !sent.has(f.key))); refreshRooms();
@@ -1440,12 +1442,19 @@ function HubWorkBar({ name, since }) {
 
 // M-4394: code wrap — this browser's choice (agend_code_wrap, the Fleet chat's own key: one choice per browser), held here
 // so every Hub thread on the page follows it at once. A Hub module: no import from the Fleet chat.
-const storedCodeWrap = () => { try { return localStorage.getItem("agend_code_wrap") === "1"; } catch { return false; } };
+// The choice as it is now lives on the page too (Symbol.for("agend.codeWrap.on"), the Fleet chat's own): storage is what a
+// reload starts from, and a browser that refuses to store it still turns it over on each press (#5146 review).
+const WRAP_ON = Symbol.for("agend.codeWrap.on");
+const storedCodeWrap = () => {
+  if (typeof globalThis[WRAP_ON] === "boolean") return globalThis[WRAP_ON];
+  try { return localStorage.getItem("agend_code_wrap") === "1"; } catch { return false; }
+};
 // #5146 review: read from storage each time (a thread drawn, Wrap pressed), and a change goes to the page's one set of
 // listeners (Symbol.for("agend.codeWrap"), the Fleet chat's too, with no import either way): either side follows the other.
 const codeWrapListeners = () => (globalThis[Symbol.for("agend.codeWrap")] ??= new Set());
 export function toggleHubCodeWrap() {
   const on = !storedCodeWrap();
+  globalThis[WRAP_ON] = on;
   try { localStorage.setItem("agend_code_wrap", on ? "1" : "0"); } catch { /* this page only */ }
   for (const fn of [...codeWrapListeners()]) { try { fn(on); } catch { /* one listener's error stops no other */ } }
 }
