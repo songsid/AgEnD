@@ -19223,10 +19223,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
         // turn's reply can come after the stamp. Not quiet by `quietWaitMs` (or no longer closing): dropped unsent.
         ...(opts?.onInput ? { waitForIdle: true, beforeInput: async () => {
-          const until = performance.now() + (opts.quietWaitMs ?? 9 * 60_000);
+          const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
+          let told = false;
           for (;;) {
             const daemon = this.daemons.get(name);
             if (daemon && (daemon.deliveryQuiet ? daemon.deliveryQuiet() : daemon.getInstanceState() === "idle")) { opts.onInput!(Date.now()); return true; }
+            if (!told && performance.now() - began > 10_000) {
+              told = true;
+              const seen = (daemon as { requestContextLaunchObservation?: () => { queuedInputs?: number; paneWriteBusy?: boolean } } | undefined)?.requestContextLaunchObservation?.();
+              this.logger.info({ instance: name, state: daemon?.getInstanceState(), queued: seen?.queuedInputs, writing: seen?.paneWriteBusy },
+                "The sub-topic's conclusion prompt is waiting for the child to be quiet");
+            }
             if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
               this.logger.info({ instance: name, state: daemon?.getInstanceState() }, "The sub-topic's conclusion prompt was not sent: the child did not become quiet");
               return false;
