@@ -337,8 +337,9 @@ export function AgentSettingsPanels({ name, kind, cat, sess, onDirty }) {
     const warning = discardWarning(worktree);
     if (!(await ask(warning ? `${tn("deleteAgent", name)} ${warning}` : tn("deleteAgent", name), { confirmLabel: tn("deleteAgentMenu"), danger: true }))) return;
     stage(`agent:${name}`, { label: tn("deleteAgentLabel", name), impact: native ? "now" : impactOf(ctx.schema, "instance.delete"),
-      request: { method: "DELETE", url: native ? `/ui/instances/${encodeURIComponent(name)}`
-        : `/api/settings/fleet/instances/${encodeURIComponent(name)}${discards(worktree) ? "?discard_changes=1" : ""}` } }, false);
+      // #5149: a Windows agent goes through the same settings route (the public gateway routes no bare DELETE); 2.5's
+      // discard-changes choice is for a worktree, which a Windows agent never had.
+      request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}${!native && discards(worktree) ? "?discard_changes=1" : ""}` } }, false);
   };
   return html`${kind === "classic" ? html`<p class="s-info"><span aria-hidden="true">ⓘ</span><span>${pt("classicNote")}</span></p>` : null}
     ${kind === "fleet" ? html`<${SubTopicSettingsNote} name=${name} />` : null}

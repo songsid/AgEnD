@@ -131,8 +131,9 @@ describe("M-4238 the account dialog is held for a person", () => {
   }
 
   it.each([
-    ["en", /Claude Code's account question/, /Open its View and choose there/, /Copy to … and continue/, /Exit Claude Code/],
-    ["zh-TW", /Claude Code 的帳號問題/, /請打開它的「檢視」選擇/, /Copy to … and continue/, /Exit Claude Code/],
+    // M-4417: now only when AgEnD could not answer it; the person chooses on the card.
+    ["en", /Claude Code's account question/, /couldn't answer it on its own/, /Choose on the card/, /Exit Claude Code/],
+    ["zh-TW", /Claude Code 的帳號問題/, /無法自動回答/, /請在卡片上選擇/, /Exit Claude Code/],
   ] as const)("%s: the parked notice is the account one, not the generic hold", (lang, ...want) => {
     setLocale(lang);
     const d = first(dialog())!;

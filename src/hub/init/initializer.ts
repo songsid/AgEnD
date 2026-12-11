@@ -13,7 +13,6 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node
 import { isIP } from "node:net";
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import yaml from "js-yaml";
 import { atomicWriteFileSync } from "../../atomic-write.js";
 import type { RawConfigPatch } from "../../settings-api.js";
 import { applyFleetYamlPatches } from "../../fleet-yaml-patch.js";
@@ -38,6 +37,7 @@ import {
 } from "./types.js";
 
 import { hubInstallationInventory } from "./inventory.js";
+import { loadYamlKeepingIds } from "../../yaml-id-safe.js";
 
 export const STAGES = ["started", "identity", "web-tls", "secret", "config", "manifest", "enabled"] as const;
 export type HubInitStage = (typeof STAGES)[number];
@@ -436,7 +436,7 @@ export function createHubInitializer(deps: HubInitializerDeps): HubInitializer {
           else atomicWriteFileSync(paths.fleetYaml, "hub:\n  enabled: false\n", { mode: 0o600 });
         }
         // An existing fleet's file without hub: create the block (off) first; the patcher writes leaves under it.
-        const current = yaml.load(readFileSync(paths.fleetYaml, "utf8")) as Record<string, unknown> | null;
+        const current = loadYamlKeepingIds(readFileSync(paths.fleetYaml, "utf8")) as Record<string, unknown> | null;
         if (!current || typeof current !== "object" || !("hub" in current)) { guard(); patchFleet([{ path: ["hub"], value: { enabled: false } }]); }
         guard(); patchFleet(hubConfigPatches(plan, identity));
         mark("config");

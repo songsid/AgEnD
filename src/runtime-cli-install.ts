@@ -81,10 +81,12 @@ export const INSTALLABLE_CLIS = Object.freeze({
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
   codex: {
-    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.175.0",
+    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.177.1",
+    // M-4412: 0.177.1, the registry's dist.integrity of @openai/codex@0.177.1 and of its win32-x64 build
+    // (npm:@openai/codex@0.177.1-win32-x64), read 2026-12-11; the package still holds vendor/x86_64-pc-windows-msvc/bin/codex.exe.
     integrity: {
-      "node_modules/@openai/codex": "sha512-sKjmKQxqx9+m5pQGuh1jfEQpr9J2e5mDd12tIeppLpQmNMVOeNBaX/fjUxzMEw5IXtIBod/HMCQxezB2nNn7pw==",
-      "node_modules/@openai/codex-win32-x64": "sha512-m5YCGmkfS6hGCmeuibojoIjSPfpklLeiCsp3JVXtq4+dshlMAc1cX+jJ1SNVet5hSCNvO1/GantvXjbJazZJPQ==",
+      "node_modules/@openai/codex": "sha512-90tr4hE1orjRuEGOpDnnhZgKhD/pLd/bmHXo79ZCu1JwQy1P8r2iyIbC2ReOC/eHphW0s9rvMmtGSHmBCRQVYA==",
+      "node_modules/@openai/codex-win32-x64": "sha512-o/nWFQg8XjCLOZh+VU4iISUlZcosDO1kxY3e58Jr7ZCzXi5NH8num7XjAUudzPsXtXOPTl1HPmzhmGMU9VrYmg==",
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
@@ -116,10 +118,12 @@ export const INSTALLABLE_CLIS = Object.freeze({
   // stored length) with that sha512 (checked by download on the host; the signer check is at install).
   // M-4361: 1.5.28, the windows_amd64 manifest read 2026-12-11 (version 1.5.28, this url, this sha512): the file downloaded is 291474168 bytes (the bucket's
   // stored length) with that sha512 (checked by download on the host; the signer check is at install).
+  // M-4412: 1.5.29, the windows_amd64 manifest read 2026-12-11 (version 1.5.29, this url, this sha512): the file downloaded is 297797400 bytes (the bucket's
+  // stored length) with that sha512 (checked by download on the host; the signer check is at install).
   antigravity: {
-    id: "antigravity", kind: "download", version: "1.5.28",
-    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/windows-x64/cli_windows_x64.exe", bytes: 291474168,
-    sha512: "ee581d1175b4555aa23b43bca2c34cf32f62762dd22579692d6447724ff8880e90a3efb10b16aec30e55db0d01b43401518fcaa3b464dea2af54d0daf799b4a1",
+    id: "antigravity", kind: "download", version: "1.5.29",
+    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.29-4984632496750592/windows-x64/cli_windows_x64.exe", bytes: 297797400,
+    sha512: "63eefc00e67f8ccde8a0d24abcb1af4a6ebb275f81391ffd2d6393f67048e5368b4bcfa3fcf8eeb73ab219a8ca4ac03fc56eae12ac1154f2507805cc9a0bd4ab",
     native: { path: "agy.exe", signer: { cn: "Google LLC", o: "Google LLC" } },
   },
   // AGEND-133 (#3521): OpenCode — npm `opencode-ai` (published from GitHub Actions by npm trusted publishing) and its per-platform packages. npm installs BOTH Windows x64

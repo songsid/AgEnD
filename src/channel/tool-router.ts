@@ -7,6 +7,7 @@ import type { PollRender } from "../reply-polls.js";
 import { getAgendHome } from "../paths.js";
 import { validateFleetConfig, validateClassicBotConfig } from "../config-validator.js";
 import { readClassicRoomNames } from "../classic-channel-manager.js";
+import { loadYamlKeepingIds } from "../yaml-id-safe.js";
 
 const STATE_DIR = resolve(getAgendHome()) + sep;
 const INBOX_SEG = sep + "inbox" + sep;
@@ -151,12 +152,12 @@ export function routeToolCall(
       // Stateless — reads the on-disk config; no adapter needed. Any instance
       // (incl. general) can call it to lint fleet.yaml + classicBot.yaml.
       const home = getAgendHome();
-      const loadYaml = (p: string): unknown => {
+      const loadYaml = (p: string, fleet = false): unknown => {
         if (!existsSync(p)) return undefined;
-        try { return yaml.load(readFileSync(p, "utf-8")); }
+        try { return fleet ? loadYamlKeepingIds(readFileSync(p, "utf-8")) : yaml.load(readFileSync(p, "utf-8")); }
         catch (e) { return { __parseError: (e as Error).message }; }
       };
-      const fleetRaw = loadYaml(join(home, "fleet.yaml"));
+      const fleetRaw = loadYaml(join(home, "fleet.yaml"), true);
       const classicRaw = loadYaml(join(home, "classicBot.yaml"));
       const fleet = (fleetRaw && typeof fleetRaw === "object" && "__parseError" in fleetRaw)
         ? { valid: false, errors: [{ path: "fleet.yaml", message: `YAML parse error: ${(fleetRaw as { __parseError: string }).__parseError}` }], warnings: [] }

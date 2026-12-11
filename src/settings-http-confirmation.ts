@@ -69,6 +69,7 @@ export class SettingsHttpConfirmation {
     remote?(req: IncomingMessage): boolean;
     /** M-4291: a public-link request may propose an AgEnD connectors change (the fixed link, a verified admin). */
     connectorsOverLink?(req: IncomingMessage): boolean;
+    verifiedNamedLinkAdmin?(req: IncomingMessage): boolean;
     /** A running Fleet may admit an ordinary New Agent request from its current local-dashboard admin.
      * Still uses the store's exact request claim, replay and execution fences; never grants this to agent requests. */
     directAgentCreation?: boolean;
@@ -204,12 +205,26 @@ export class SettingsHttpConfirmation {
     const key = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"]
       : body && typeof body === "object" && typeof (body as any).idempotency_key === "string" ? (body as any).idempotency_key : undefined;
     const requestFingerprint = settingsFingerprint([method, url.pathname, body]);
-    if (principal?.current() && key) {
+    const link = gatewayRequestContext(req);
+    const deleteTarget = link && (method === "POST"
+      ? /^\/ui\/instances\/([^/]+)\/delete$/.exec(url.pathname)
+      : method === "DELETE" ? /^\/api\/settings\/fleet\/instances\/([^/]+)$/.exec(url.pathname) : null);
+    const reusePending = (): boolean => {
+      if (!principal?.current() || !key) return false;
       const prior = this.store.findRequest(principal.id, key, requestFingerprint);
-      if (prior) { json(res, 202, { ok: true, result: "pending_confirmation", pending_change: companyStart ? this.forPage(req, prior, false) : prior }); return; }
-    }
+      if (!prior) return false;
+      json(res, 202, { ok: true, result: "pending_confirmation", pending_change: companyStart ? this.forPage(req, prior, false) : prior });
+      return true;
+    };
+    if (!deleteTarget && reusePending()) return;
     let baseline = await this.options.baseline();
     if (res.destroyed || req.aborted) return;
+    // Both dashboard delete routes use this held change. For Windows, a public requester must remain an admin of the fixed link.
+    const windowsLinkDelete = !!deleteTarget && baseline.config?.instances[decodeURIComponent(deleteTarget[1]!)]?.runtime === "windows";
+    const stillAllowed = () => !windowsLinkDelete ||
+      (link?.named === true && link.isCurrent() && localAdmin?.() === true && this.options.verifiedNamedLinkAdmin?.(req) === true);
+    if (!stillAllowed()) throw new SettingsConfirmationError(403, link?.named === true ? "admin_required" : "windows_delete_fixed_link_required");
+    if (deleteTarget && reusePending()) return;
     if (method === "POST" && url.pathname === "/api/hub/member/agents/changes" && this.options.hubOwnerLabels && baseline.hubOwnerChanges) {
       let labels: Readonly<Record<string, string | { name: string; login: string }>>;
       try { labels = await this.options.hubOwnerLabels(body); } catch (err) {
@@ -239,7 +254,7 @@ export class SettingsHttpConfirmation {
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
       ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
-      current: () => principal.current(), snapshot: () => this.options.snapshot(),
+      current: () => principal.current() && stillAllowed(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,
       apply: async (_current, execution, confirmedCurrent) => {
         // Recheck after replay/body/queue awaits in the real handler and actual job.
