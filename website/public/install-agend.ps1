@@ -1414,7 +1414,7 @@ function Get-WslBackupMsi([string]$arch) {
     }
     if (-not $hash) { throw 'Unsupported Windows architecture for WSL MSI' }
     $tag = '3.0.5'
-    return @{ Tag = $tag; Sha256 = $hash; Uri = "https://storage.airobot01.org/installer/wsl/$tag/wsl.$tag.0.$arch.msi" }
+    return @{ Tag = $tag; Sha256 = $hash; Uri = "https://storage.songagend.org/installer/wsl/$tag/wsl.$tag.0.$arch.msi" }
 }
 # 下載失敗的原因：GitHub 的次數限制、網路（逾時、連不上、被擋），或其他。
 function Get-DownloadFailureKind($err) {

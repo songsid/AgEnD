@@ -122,7 +122,7 @@ function New-InstallDownloadRequest([string]$Uri) {
 function Invoke-InstallDownload([string]$Uri, [string]$OutFile, [int]$TimeoutSec) {
   $script:log += ('download ' + $Uri)
   if ($Uri -like 'https://github.com/*') { ${o.githubDownloadError ? "throw 'asset unavailable'" : ""} }
-  elseif ($Uri -like 'https://storage.airobot01.org/*') { ${o.backupDownloadError ? "throw 'backup unavailable'" : ""} }
+  elseif ($Uri -like 'https://storage.songagend.org/*') { ${o.backupDownloadError ? "throw 'backup unavailable'" : ""} }
   else { throw 'unexpected download destination' }
   [IO.File]::WriteAllText($OutFile, 'fixture')
 }
@@ -165,7 +165,7 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
 
   const lookup = "lookup https://github.com/microsoft/WSL/releases/latest";
   const source = (tag: string, arch: string) => `download https://github.com/microsoft/WSL/releases/download/${tag}/wsl.${tag}.0.${arch}.msi`;
-  const backup = (arch: string) => `download https://storage.airobot01.org/installer/wsl/3.0.5/wsl.3.0.5.0.${arch}.msi`;
+  const backup = (arch: string) => `download https://storage.songagend.org/installer/wsl/3.0.5/wsl.3.0.5.0.${arch}.msi`;
   const update = "wsl.exe --update | wsl.exe --update --web-download";
 
   it("skips 3.0.1 and newer and explains why", () => {
