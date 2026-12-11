@@ -1,13 +1,13 @@
 // Real offline build and host-format checks; no live fleet, network, credentials or model processes.
 // The downloaded images are not needed: every image listed in assets-manifest.json is replaced by a 1x1 stand-in.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCipheriv, createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { Script, createContext } from "node:vm";
-import { buildGame, checkAssets, directory, readContent } from "../build.mjs";
+import { buildGame, checkAssets, directory, readContent, writeBuild } from "../build.mjs";
 import { buildPacks, LIMITS, picture, sourceFile } from "../tools/pack.mjs";
 import { fetchAssets } from "../tools/fetch-assets.mjs";
 import { SKIN_LIMITS, checkSkinUpload } from "../../../src/web-office-skins.ts";
@@ -199,5 +199,94 @@ test("fetch-assets checks size and sha256, falls back to the next mirror, skips 
   } finally {
     await new Promise((done) => server.close(done));
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A copy of the example's public files (no images, output or secret files) for tests that add local files to it.
+function exampleCopy(prefix) {
+  const temp = mkdtempSync(join(tmpdir(), prefix));
+  const root = join(temp, "example");
+  cpSync(directory, root, { recursive: true, filter: (source) => source !== join(directory, "assets") && source !== join(directory, "dist") && !source.endsWith(".secret.json") });
+  return { temp, root };
+}
+
+test("ignored *.secret.json files beside the public data never reach either scene", () => {
+  const { temp, root } = exampleCopy("scene-example-secret-");
+  try {
+    writeFileSync(join(root, "content/local.secret.json"), JSON.stringify({ value: "SECRET-CONTENT-MARKER" }));
+    writeFileSync(join(root, "content/characters/local.secret.json"), JSON.stringify({ id: "local.secret", name: "SECRET-CHARACTER-MARKER" }));
+    writeFileSync(join(root, "content/zz-extra.json"), JSON.stringify({ value: "PUBLIC-EXTRA-MARKER" }));
+    for (const publicOnly of [false, true]) {
+      const { html } = buildGame({ root, assets, publicOnly });
+      expect(html).toContain("PUBLIC-EXTRA-MARKER");
+      expect(html).not.toContain("SECRET-CONTENT-MARKER");
+      expect(html).not.toContain("SECRET-CHARACTER-MARKER");
+    }
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}, 60_000);
+
+test("the default output replaces symlinks at its filenames and refuses a symlinked dist/; --output may be a link", () => {
+  const { temp, root } = exampleCopy("scene-example-output-");
+  const outside = join(temp, "outside");
+  try {
+    mkdirSync(outside);
+    writeFileSync(join(outside, "victim.html"), "keep");
+    mkdirSync(join(root, "dist"));
+    symlinkSync(join(outside, "victim.html"), join(root, "dist/scene.html"));
+    const { html } = writeBuild(undefined, { root, assets });
+    expect(readFileSync(join(outside, "victim.html"), "utf8")).toBe("keep");
+    expect(lstatSync(join(root, "dist/scene.html")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(root, "dist/scene.html"), "utf8")).toBe(html);
+    expect(readdirSync(join(root, "dist")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    rmSync(join(root, "dist"), { recursive: true });
+    symlinkSync(outside, join(root, "dist"));
+    expect(() => writeBuild(undefined, { root, assets })).toThrow("choose a directory with --output");
+    expect(readdirSync(outside)).toEqual(["victim.html"]);
+
+    writeBuild(join(root, "dist"), { root, assets });
+    expect(readdirSync(outside)).toContain("scene.html");
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}, 60_000);
+
+test("fetch-assets never writes through a symlinked directory and replaces a symlinked file instead of following it", async () => {
+  const requests = [];
+  const server = createServer((request, response) => { requests.push(request.url); response.writeHead(200).end(STAND_INS.png); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const temp = mkdtempSync(join(tmpdir(), "scene-example-links-"));
+  const root = join(temp, "example"), outside = join(temp, "outside");
+  const entry = { path: "assets/sub/a.png", bytes: STAND_INS.png.length, sha256: createHash("sha256").update(STAND_INS.png).digest("hex") };
+  const write = (files) => writeFileSync(join(root, "assets-manifest.json"), JSON.stringify({ files, mirrors: [`http://127.0.0.1:${server.address().port}/`] }));
+  const logs = [];
+  const fetchHere = () => fetchAssets({ root, log: (line) => logs.push(line) });
+  try {
+    mkdirSync(join(root, "assets"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(outside, "victim.png"), "keep");
+    write([entry]);
+
+    symlinkSync(outside, join(root, "assets/sub"));
+    expect(await fetchHere()).toEqual({ downloaded: 0, present: 0, failed: ["assets/sub/a.png"] });
+    expect(logs.join("\n")).toContain("refusing to write through assets/sub");
+    rmSync(join(root, "assets/sub"));
+
+    rmSync(join(root, "assets"), { recursive: true });
+    symlinkSync(outside, join(root, "assets"));
+    expect(await fetchHere()).toEqual({ downloaded: 0, present: 0, failed: ["assets/sub/a.png"] });
+    expect(logs.join("\n")).toContain("refusing to write through assets,");
+    expect(requests).toEqual([]);
+    expect(readdirSync(outside)).toEqual(["victim.png"]);
+    rmSync(join(root, "assets"));
+
+    mkdirSync(join(root, "assets/sub"), { recursive: true });
+    symlinkSync(join(outside, "victim.png"), join(root, "assets/sub/a.png"));
+    expect(await fetchHere()).toEqual({ downloaded: 1, present: 0, failed: [] });
+    expect(lstatSync(join(root, "assets/sub/a.png")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(root, "assets/sub/a.png"))).toEqual(STAND_INS.png);
+    expect(readFileSync(join(outside, "victim.png"), "utf8")).toBe("keep");
+    expect(readdirSync(outside)).toEqual(["victim.png"]);
+  } finally {
+    await new Promise((done) => server.close(done));
+    rmSync(temp, { recursive: true, force: true });
   }
 });

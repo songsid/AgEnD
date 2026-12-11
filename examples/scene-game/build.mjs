@@ -1,6 +1,7 @@
 // Offline scene build: editable public data and images, plus a presealed optional start.
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildPacks, picture } from "./tools/pack.mjs";
@@ -8,6 +9,8 @@ import { buildPacks, picture } from "./tools/pack.mjs";
 export const directory = fileURLToPath(new URL("./", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const read = (root, path) => readFileSync(join(root, path), "utf8");
+// Ignored local secrets such as *.secret.json never enter the scene, even when they sit beside the public data.
+const publicJson = (name) => name.endsWith(".json") && !name.endsWith(".secret.json");
 const modules = ["portrait-layout.mjs", "idle-layout.mjs", "location-placement.mjs", "outfit-rules.mjs", "scene-actions.mjs", "battle-rules.mjs",
   "operations-rules.mjs", "realtime-battle.mjs", "realtime-view.js", "operations-flow.js", "operations-layout.js", "battle.js", "assets.js", "world.js",
   "world-map.js", "agend.js", "save.js", "affection.js", "quests.js", "interactions.js", "character.js", "face.js", "level-up.js", "messenger.js",
@@ -15,10 +18,10 @@ const modules = ["portrait-layout.mjs", "idle-layout.mjs", "location-placement.m
 
 export function readContent(root = directory) {
   const content = {};
-  for (const file of readdirSync(join(root, "content")).filter((name) => name.endsWith(".json") && name !== "protected-start.json").sort()) {
+  for (const file of readdirSync(join(root, "content")).filter((name) => publicJson(name) && name !== "protected-start.json").sort()) {
     content[file.slice(0, -5)] = json(join(root, "content", file));
   }
-  content.characters = Object.fromEntries(readdirSync(join(root, "content/characters")).filter((name) => name.endsWith(".json")).sort().map((name) => {
+  content.characters = Object.fromEntries(readdirSync(join(root, "content/characters")).filter(publicJson).sort().map((name) => {
     const person = json(join(root, "content/characters", name));
     if (person.id !== name.slice(0, -5)) throw new Error(`Character ID and filename disagree: ${name}`);
     return [person.id, person];
@@ -79,24 +82,39 @@ export function buildGame({ root = directory, assets = join(root, "assets"), pub
   return { html, packs, suite, manifest, settings };
 }
 
-export function writeBuild(output, options) {
+const isLink = (path) => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
+
+// Writes a new file and renames it into place, so an existing symlink at that name is replaced instead of followed.
+function writeFresh(file, text) {
+  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, text, { flag: "wx" });
+    renameSync(temp, file);
+  } finally { rmSync(temp, { force: true }); }
+}
+
+// Without an explicit output, writes to the example's own dist/ and refuses a symlinked dist/.
+export function writeBuild(output, options = {}) {
   const result = buildGame(options);
+  if (!output) {
+    output = join(options.root ?? directory, "dist");
+    if (isLink(output)) throw new Error(`Refusing to write through the symlink ${output}; choose a directory with --output`);
+  }
   mkdirSync(output, { recursive: true });
-  writeFileSync(join(output, "scene.html"), result.html);
-  writeFileSync(join(output, "scene.manifest.json"), JSON.stringify(result.manifest, null, 2) + "\n");
-  writeFileSync(join(output, "scene.settings.json"), JSON.stringify(result.settings, null, 2) + "\n");
-  for (const pack of result.packs) writeFileSync(join(output, `${pack.member.id}.skin.json`), JSON.stringify(pack.payload));
-  writeFileSync(join(output, "star-tavern.suite.json"), JSON.stringify(result.suite, null, 2) + "\n");
-  return result;
+  writeFresh(join(output, "scene.html"), result.html);
+  writeFresh(join(output, "scene.manifest.json"), JSON.stringify(result.manifest, null, 2) + "\n");
+  writeFresh(join(output, "scene.settings.json"), JSON.stringify(result.settings, null, 2) + "\n");
+  for (const pack of result.packs) writeFresh(join(output, `${pack.member.id}.skin.json`), JSON.stringify(pack.payload));
+  writeFresh(join(output, "star-tavern.suite.json"), JSON.stringify(result.suite, null, 2) + "\n");
+  return { ...result, output };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({ options: { output: { type: "string" }, "public-only": { type: "boolean" } } });
-    const output = values.output ? resolve(values.output) : join(directory, "dist");
-    const result = writeBuild(output, { publicOnly: values["public-only"] === true });
+    const result = writeBuild(values.output ? resolve(values.output) : undefined, { publicOnly: values["public-only"] === true });
     console.log(`Built scene.html (${Buffer.byteLength(result.html)} bytes)`);
     for (const pack of result.packs) console.log(JSON.stringify(pack.summary));
-    console.log(`Output: ${output}`);
+    console.log(`Output: ${result.output}`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

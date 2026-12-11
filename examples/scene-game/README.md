@@ -20,9 +20,9 @@ node examples/scene-game/tools/fetch-assets.mjs
 
 This needs no packages. It reads `assets-manifest.json`, skips images already present with the listed size and
 SHA-256, and downloads the rest from the listed mirrors in order, keeping a file only when its size and SHA-256
-match. It exits with an error naming any file that no mirror could supply. Running it again downloads nothing.
-It also restores any listed image you have changed, so do not run it after replacing images unless you want the
-originals back.
+match. It refuses to write through a symlinked folder inside `assets/`. It exits with an error naming any file that
+no mirror could supply. Running it again downloads nothing. It also restores any listed image you have changed, so
+do not run it after replacing images unless you want the originals back.
 
 ## Build
 
@@ -31,7 +31,8 @@ node examples/scene-game/build.mjs
 ```
 
 The build stops with "Run `node tools/fetch-assets.mjs` first" when an image listed in `assets-manifest.json` is
-missing.
+missing. It never reads ignored `*.secret.json` files into the scene. Without `--output`, it writes new files into
+`dist/`, replacing rather than following any symlink at an output filename, and refuses a symlinked `dist/`.
 
 The ignored `examples/scene-game/dist/` directory contains:
 
@@ -109,10 +110,11 @@ npx vitest run examples/scene-game
 node examples/scene-game/test/scene.harness.mjs
 ```
 
-The unit checks need neither the downloaded images nor a network: they build the scene from 1x1 stand-ins for
-every image listed in `assets-manifest.json`, without any secret file. They check that the manifest lists exactly
-the images the build reads, run the download script against a local test server, validate all three packs with the
-host's real upload checker, compare version hashes and limits, compile the inline JavaScript, validate the scene
-declaration, check source-path isolation, and exercise the browser's crypto with synthetic test credentials only.
-The browser harness uses the downloaded images, Chromium through `playwright-core` (or `CHROME=<path>`) and a
-stand-in host; it starts no fleet or model.
+The unit checks need neither the downloaded images nor internet access: they build the scene from 1x1 stand-ins for
+every image listed in `assets-manifest.json`, without any secret file, and test the download script against a server
+on the local loopback address only. They check that the manifest lists exactly the images the build reads, keep
+ignored `*.secret.json` files out of both scene variants, never write through symlinks, validate all
+three packs with the host's real upload checker, compare version hashes and limits, compile the inline JavaScript,
+validate the scene declaration, check source-path isolation, and exercise the browser's crypto with synthetic test
+credentials only. The browser harness uses the downloaded images, Chromium through `playwright-core` (or
+`CHROME=<path>`) and a stand-in host; it starts no fleet or model.

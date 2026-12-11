@@ -1,7 +1,7 @@
 // Downloads the example's images listed in assets-manifest.json and checks each one's size and SHA-256.
 // Node.js only, no dependencies. Run it from anywhere: node examples/scene-game/tools/fetch-assets.mjs
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,11 +31,24 @@ export function readManifest(root = directory) {
   return manifest;
 }
 
+// A symlink at the file itself does not count as present; the download replaces the link rather than following it.
 function matches(file, target) {
   try {
-    const stat = statSync(target);
+    const stat = lstatSync(target);
     return stat.isFile() && stat.size === file.bytes && sha256(readFileSync(target)) === file.sha256;
   } catch { return false; }
+}
+
+// Returns the first existing directory from assets/ down to the file's folder that is a symlink or not a directory.
+function unsafeDirectory(root, path) {
+  const parts = path.split("/").slice(0, -1);
+  for (let depth = 1; depth <= parts.length; depth++) {
+    const folder = join(root, ...parts.slice(0, depth));
+    let stat;
+    try { stat = lstatSync(folder); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return parts.slice(0, depth).join("/");
+  }
+  return null;
 }
 
 async function download(url, limit) {
@@ -55,6 +68,11 @@ async function fetchOne(file, mirrors, root, log) {
   const target = resolve(root, file.path);
   const inside = relative(resolve(root, "assets"), target);
   if (!inside || inside.startsWith("..") || inside.startsWith(sep)) throw new Error(`Refusing path outside assets/: ${file.path}`);
+  const blocked = unsafeDirectory(root, file.path);
+  if (blocked) {
+    log(`${file.path}: refusing to write through ${blocked}, which is a symlink or not a directory`);
+    return "failed";
+  }
   if (matches(file, target)) return "present";
   const reasons = [];
   for (const mirror of mirrors) {
