@@ -15,7 +15,7 @@ import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { PUBLIC_TUNNEL_SECRET_ID, PUBLIC_TUNNEL_TOKEN_HINT } from "./public-tunnel-config.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { clearReportingParent } from "./reporting-lines.js";
-import { normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
+import { FLEET_WRITTEN_INSTANCE_KEYS, normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
 import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
@@ -2239,8 +2239,9 @@ export function handleSettingsRequest(
       if (typeof body !== "object" || body === null || Array.isArray(body)) return json(res, 400, { error: "expected an object" });
       const restored = restoreRedactedSecrets(body, cfg.defaults);
       if ("path" in restored) return json(res, 400, { error: `redacted value has no stored credential: defaults.${restored.path}` });
-      // M-4349: door_operation is never a fleet default (getEffectiveInstanceDefaults strips it too).
-      const { door_operation: _doorOperation, ...defaultsPatch } = officeInputPatch(restored.value) as Record<string, unknown>;
+      // M-4349, M-4372: door_operation and deployed_by are never fleet defaults (getEffectiveInstanceDefaults strips them too).
+      const defaultsPatch = { ...(officeInputPatch(restored.value) as Record<string, unknown>) };
+      for (const key of FLEET_WRITTEN_INSTANCE_KEYS) delete defaultsPatch[key];
       const merged = { ...cfg.defaults, ...defaultsPatch };
       // A backend-only edit must not relabel the previous backend's model as a
       // default for the new CLI. An explicitly supplied model still passes through.
@@ -2715,8 +2716,10 @@ export function handleSettingsRequest(
     const base = (exists ? cfg!.instances[name] : {}) as Record<string, unknown>;
     const restored = restoreRedactedSecrets(body as Record<string, unknown>, base);
     if ("path" in restored) { json(res, 400, { error: `redacted value has no stored credential: instances.${name}.${restored.path}` }); return; }
-    // M-4349: door_operation is written only by a Fleet door create; a Settings write keeps the stored one, whatever it sends.
-    const { door_operation: _doorOperation, ...patch } = officeInputPatch(restored.value) as Record<string, unknown>;
+    // M-4349, M-4372: what only the Fleet writes (FLEET_WRITTEN_INSTANCE_KEYS) is never taken from a Settings request;
+    // a Settings write keeps the stored values, whatever it sends.
+    const patch = { ...(officeInputPatch(restored.value) as Record<string, unknown>) };
+    for (const key of FLEET_WRITTEN_INSTANCE_KEYS) delete patch[key];
     let mergedInst: Record<string, any>;
     try { mergedInst = normalizeSettingsInstancePatch(base, patch); }
     catch { json(res, 400, { error: "unsupported_instance_null" }); return; }
@@ -2739,6 +2742,11 @@ export function handleSettingsRequest(
     // lose it. Asked at commit, by physical destination; try again once the deletion is over.
     if (ctx.topicBindingInFlight?.(mergedInst)) { json(res, 409, { error: "topic_deletion_in_flight" }); return; }
     settingsWrite(req, () => {
+      // M-4372 (#5104 review): what only the Fleet writes is taken from the entry as it is NOW, never from the copy this
+      // request read (a change held for confirmation and applied after a replace would bring the old agent's nonces
+      // back). A new agent gets none.
+      const live = exists && Object.hasOwn(cfg!.instances, name) ? cfg!.instances[name] as unknown as Record<string, unknown> : undefined;
+      for (const key of FLEET_WRITTEN_INSTANCE_KEYS) { delete mergedInst[key]; if (live && Object.hasOwn(live, key)) mergedInst[key] = live[key]; }
       Object.defineProperty(cfg!.instances, name, { value: mergedInst, writable: true, enumerable: true, configurable: true });
       if (!exists) clearPausedMarker(join(ctx.dataDir, "instances", name));
       ctx.saveFleetConfig(rawInstancePatches(name, patch));

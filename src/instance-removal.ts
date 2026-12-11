@@ -11,12 +11,34 @@ export interface ExplicitInstanceRemoval {
   /** M-4350: the caller saw that the agent's worktree has uncommitted changes and chose to discard them. Without it,
    *  a worktree with changes (or one whose state can't be read) refuses the whole removal before anything stops. */
   readonly discardChanges: boolean;
+  /** M-4372 (#5104 review): a creator delete's grant, bound to the two agents' nonces. Asked again before every
+   *  destructive step, the last time synchronously in the commit that removes the entry. */
+  readonly stillGranted?: () => boolean;
   readonly [explicitRemovalBrand]: true;
 }
 
 export function authorizeExplicitInstanceRemoval(source: ExplicitInstanceRemovalSource,
-  opts: { discardChanges?: boolean } = {}): ExplicitInstanceRemoval {
-  return Object.freeze({ source, discardChanges: opts.discardChanges === true, [explicitRemovalBrand]: true as const });
+  opts: { discardChanges?: boolean; stillGranted?: () => boolean } = {}): ExplicitInstanceRemoval {
+  return Object.freeze({ source, discardChanges: opts.discardChanges === true,
+    ...(opts.stillGranted ? { stillGranted: opts.stillGranted } : {}), [explicitRemovalBrand]: true as const });
+}
+
+/**
+ * M-4372 (#5104 review): a creator delete stopped because the grant it was authorized on no longer holds (the target or
+ * its creator was replaced, removed or re-created meanwhile). Nothing from that step on was done.
+ */
+export class RemovalGrantEndedError extends Error {
+  readonly code = "grant_ended";
+  constructor(readonly instance: string) {
+    super(`${instance} was replaced, or its creator was, while it was being deleted. The delete stopped: ${instance} is still in `
+      + `the fleet, but it may be stopped, and its worktree may be removed (its branch and commits stay)`);
+    this.name = "RemovalGrantEndedError";
+  }
+}
+
+/** Throws when the removal carries a grant that no longer holds. */
+export function assertRemovalGranted(authorization: ExplicitInstanceRemoval, name: string): void {
+  if (authorization.stillGranted && !authorization.stillGranted()) throw new RemovalGrantEndedError(name);
 }
 
 /**

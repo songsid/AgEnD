@@ -6,6 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
+import { pinCreator, renewProvenance, stampChild, type CreatorPin } from "./instance-provenance.js";
 import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
@@ -62,7 +63,7 @@ import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
-import { AgentProcessRunningError, assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { AgentProcessRunningError, assertExplicitInstanceRemoval, assertRemovalGranted, authorizeExplicitInstanceRemoval, RemovalGrantEndedError, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { groupMembers, processStart, worktreeInUse } from "./worktree-in-use.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
@@ -2601,16 +2602,20 @@ export class InstanceLifecycle {
     return true;
   }
 
-  async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance): Promise<void> {
+  async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance,
+    /** M-4372 (#5104 review): a creator delete's grant, asked when the queued stop begins and again right before its
+     *  first step that can't be undone (the delivery fence); a throw before that stops nothing. Its callers ask it right
+     *  before calling. */
+    guard?: () => void): Promise<void> {
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
     if (!this.holds(name, transition)) {
       const before = this.epochOf(name); this.invalidate(name); advance?.(before, this.epochOf(name));
     }
-    return this.runTransition(name, () => this.stopInTransition(name, undefined, advance), transition);
+    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance, guard); }, transition);
   }
 
-  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance): Promise<void> {
+  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance,guard?:()=>void): Promise<void> {
     const before = this.epochOf(name); this.invalidate(name,nativeOwner); advance?.(before,this.epochOf(name));
     this.wokeAt.delete(name);
     this.ctx.setTopicIcon(name, "remove");
@@ -2631,6 +2636,9 @@ export class InstanceLifecycle {
     if (daemon) {
       const requestRetirement = this.ctx.requestContextOwnerStopped && daemon.requestContextCallsRequired?.()
         ? await daemon.captureRequestContextRetirement() : null;
+      // M-4372 (#5104 review r4): the fence below can't be undone (it ends the agent's admissions, drafts and calls),
+      // so a creator delete's grant is asked right before it. From the fence on, the stop completes.
+      guard?.();
       let captured: Awaited<ReturnType<typeof capturePendingTargetReconciliation>> | undefined;
       if (this.ctx.deliveryOutbox) {
         daemon.fenceDeliveryWritesForStop();
@@ -2774,12 +2782,17 @@ export class InstanceLifecycle {
     } catch { return null; }
   }
 
-  async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null): Promise<void> {
+  async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null,
+    /** M-4372 (#5104 review): a creator delete's grant is asked at every check here too, the last one right before rm. */
+    authorization?: ExplicitInstanceRemoval): Promise<void> {
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config?.worktree_source || !config.working_directory) return;
     let superseded = false;
     const check = (): void => {
-      try { execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded"); }
+      try {
+        execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded");
+        if (authorization) assertRemovalGranted(authorization, name);
+      }
       catch (err) { superseded = true; throw err; }
     };
     const path = config.working_directory, source = config.worktree_source, instanceDir = this.ctx.getInstanceDir(name);
@@ -2886,13 +2899,22 @@ export class InstanceLifecycle {
     }
   }
 
-  async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
+  async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle,
+    /** M-4372 (#5104 review): a creator delete's clean-up of what a refusal couldn't give back (schedules, team places,
+     *  Hub consent). It runs once, at the removal's first step that can't be undone, right after a grant check: before a
+     *  worktree discard, else in the commit. From then on the delete completes: the grant isn't asked again. */
+    inCommit?: () => void): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
     this.missingBinaries.delete(name);
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config) return;
-    const check = (): void => { execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded"); };
+    let committed = false;                                        // past the first step that can't be undone
+    const check = (): void => {
+      execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded");
+      if (!committed) assertRemovalGranted(authorization, name);
+    };
+    const commitTo = (): void => { check(); if (committed) return; inCommit?.(); committed = true; };
     check();
 
     // Never remove the General instance
@@ -2912,7 +2934,7 @@ export class InstanceLifecycle {
 
     // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
     const group = await this.agentProcessGroup(name); check();
-    await this.stop(name, transition); check();
+    await this.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
     // This is needed even when daemon is not in memory — stop() only calls
@@ -2957,13 +2979,16 @@ export class InstanceLifecycle {
     // entry and its worktree, the agent stopped. A record left by a folder already gone is pruned (a worktree set
     // aside by a removal is locked, so a prune keeps it).
     if (config.worktree_source && config.working_directory && !authorization.discardChanges) {
-      check(); await this.removeWorktreeKeepingWork(name, execution, group); check();
+      check(); await this.removeWorktreeKeepingWork(name, execution, group, authorization); check();
       await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined); check();
     } else if (config.worktree_source && config.working_directory) {
       // The person chose to discard what is there: git removes it with --force, or rm as the backstop.
       if (!existsSync(config.working_directory)) {
         this.ctx.logger.info({ worktree: config.working_directory }, "Worktree directory already gone, skipping removal");
       } else {
+        // M-4372 (#5104 review r4): the discard can't be undone, so a creator delete commits to it here (its grant asked,
+        // its clean-up done, a refusal of either before anything is discarded), outside the fallback below.
+        commitTo();
         try {
           const { execFile: execFileCb } = await import("./child-process.js");
           const { promisify } = await import("node:util");
@@ -3003,12 +3028,6 @@ export class InstanceLifecycle {
       if (this.ctx.instanceIpcClients.get(name) === ipc) this.ctx.instanceIpcClients.delete(name);
     }
 
-    // Remove from routing table (this instance only: #1085, another Telegram
-    // world may own the same topic number)
-    if (config.topic_id != null) {
-      this.ctx.routing.unregister(config.topic_id, name);
-    }
-
     // Remove from fleet config and save
     const persist = (): void => {
       const instances = this.ctx.fleetConfig!.instances;
@@ -3022,7 +3041,15 @@ export class InstanceLifecycle {
         throw error;
       }
     };
-    if (execution) execution.mutate(persist); else { check(); persist(); }
+    // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
+    // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
+    const commit = (): void => {
+      commitTo();
+      // Remove from routing table (this instance only: #1085, another Telegram world may own the same topic number)
+      if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
+      persist();
+    };
+    if (execution) execution.mutate(commit); else { check(); commit(); }
     clearPausedMarker(this.ctx.getInstanceDir(name));
 
     this.ctx.logger.info({ name }, "Instance removed");
@@ -3055,6 +3082,8 @@ export class InstanceLifecycle {
      * right before the config write (after every await), so a revoke during the topic's creation creates nothing.
      */
     exact?: { name: string; marker: string; current: () => boolean },
+    /** M-4372 (#5104 review): deploy_template pins its caller once, for all its members (else: pinned here). */
+    deploymentCreator?: CreatorPin | null,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
@@ -3082,6 +3111,10 @@ export class InstanceLifecycle {
     // Backstop for create_instance and deploy_template: the caller's resolved
     // profile caps the child, including a fleet default copied onto it.
     const grantCaller = originCaller || toolSetCaller || "";
+    // M-4372 (#5104 review): the authenticated calling agent, pinned at admission (before any await). The child is
+    // credited at the commit only while it is still the same agent: one replaced or re-created meanwhile gets nothing.
+    const creatorPin = deploymentCreator !== undefined ? deploymentCreator
+      : originCaller ? pinCreator(this.ctx.fleetConfig?.instances, originCaller) : null;
     if (grantCaller && this.ctx.fleetConfig) {
       const instances = this.ctx.fleetConfig.instances;
       const creatorConfig = instances && Object.hasOwn(instances, grantCaller) ? instances[grantCaller] : undefined;
@@ -3394,6 +3427,11 @@ export class InstanceLifecycle {
           throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true — set it to false in the defaults first");
         }
         this.ctx.fleetConfig!.instances[newInstanceName!] = instanceConfig;
+        // M-4372: the caller pinned at admission is the child's creator, written in this same save; a caller that is no
+        // longer that agent credits nothing (the child then has no creator: only itself or General may delete it).
+        if (!stampChild(this.ctx.fleetConfig!.instances, instanceConfig, creatorPin) && creatorPin) {
+          this.ctx.logger.info({ name: newInstanceName, caller: creatorPin.caller }, "The creating agent changed during the create; the new agent has no creator");
+        }
         if (createdTopicId != null) this.ctx.routing.register(createdTopicId, { kind: "instance", name: newInstanceName! });
         try { this.ctx.saveFleetConfig(); }
         finally { createUndo = settingsUndo((this.ctx.getSettingsConfigPath?.() ?? join(this.ctx.dataDir, "fleet.yaml")), beforeCreate, this.ctx.fleetConfig, [["instances", newInstanceName!]]); }
@@ -3450,6 +3488,8 @@ export class InstanceLifecycle {
   async handleDelete(
     args: LifecycleDeleteArgs,
     respond: (result: unknown, error?: string) => void,
+    /** M-4372: a creator delete's grant (instance-provenance.ts creatorGrant), asked again before every destructive step. */
+    stillGranted?: () => boolean,
   ): Promise<void> {
     const instanceName = args.name;
     // The user's decision (beta.9): deleting an agent deletes its topic, unless `delete_topic: false` keeps it.
@@ -3470,12 +3510,16 @@ export class InstanceLifecycle {
     let topic: TopicDeleteOutcome;
     try {
       topic = await this.ctx.removeInstanceAndTopic(instanceName,
-        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true }), { deleteTopic });
+        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true, ...(stillGranted ? { stillGranted } : {}) }), { deleteTopic });
     } catch (err) {
       // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
       if (err instanceof UncommittedWorktreeError) {
         respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
           + `discard_changes: true to discard it (its branch and commits stay).`);
+        return;
+      }
+      if (err instanceof RemovalGrantEndedError) {
+        respond(null, `delete_instance refused: ${err.message}.`);
         return;
       }
       if (err instanceof WorktreeInUseError) {
@@ -3551,6 +3595,9 @@ export class InstanceLifecycle {
     // M-4349: the replacement is not the agent a Fleet door operation made, so it never carries that operation's marker
     // (its first task, if still waiting, then fails instead of reaching the replacement). A rollback restores it.
     delete instanceConfig.door_operation;
+    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: a fresh nonce of its own
+    // and no creator, in the same save (a rollback restores the old entry, nonces included).
+    renewProvenance(instanceConfig);
     try {
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });

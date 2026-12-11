@@ -167,6 +167,13 @@ export interface InstanceConfig {
   /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args. */
   deployed_by?: string;
   /**
+   * M-4372: which agent created which (instance-provenance.ts). This agent's own nonce, and the agent that created it
+   * with that agent's nonce at the time. Written only at a create's commit; never from tool args or Settings.
+   */
+  agent_nonce?: string;
+  created_by?: string;
+  creator_nonce?: string;
+  /**
    * M-4349: the Fleet door start_agent operation that made this instance ("<token id>:<operation id>"). Written only by
    * handleCreate's exact-id path, never from tool args; the operation's settle and its first task require it.
    */

@@ -531,7 +531,7 @@ import { ConfigHistory, ConfigSyntaxError, configIssueText } from "./config-hist
 import type { ConfigSource } from "./config-history.js";
 import { HubClassicPrivateTurns } from "./hub-classic-private.js";
 import { ClassicChannelManager, type ClassicChannel, classicWebEchoOn, getClassicBackendChoices, inferClassicChannelType, isSelectableClassicBackend, readClassicLastActivityAt, readClassicRoomNames } from "./classic-channel-manager.js";
-import { assertExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { assertExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
@@ -15225,7 +15225,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
 
-  async stopInstance(name: string, transition?: TransitionHandle): Promise<{ backgroundWorkEnded: boolean }> {
+  async stopInstance(name: string, transition?: TransitionHandle,
+    /** M-4372: asked when the lifecycle's queued stop begins (lifecycle.stop's guard). */
+    guard?: () => void): Promise<{ backgroundWorkEnded: boolean }> {
     if (isNativeExecInstance(this.fleetConfig?.instances[name])) { this.nativeInstanceRuntime().setPaused(name,true);return {backgroundWorkEnded:false}; }
     this.explicitStopGeneration.set(name, (this.explicitStopGeneration.get(name) ?? 0) + 1);
     this.cancelStartupRetry(name);
@@ -15248,7 +15250,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const beganAt = Date.now();
     const run = (async () => {
       try {
-        await this.lifecycle.stop(name, transition);
+        await this.lifecycle.stop(name, transition, undefined, guard);
       } finally {
         this.clearNoncePromptsForInstance(name);
       }
@@ -22719,9 +22721,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {
-      execution?.assert();assertExplicitInstanceRemoval(authorization);
-      if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name); execution?.assert(); }
-      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()),execution);return;
+      execution?.assert();assertExplicitInstanceRemoval(authorization);assertRemovalGranted(authorization,name);
+      if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name,undefined,()=>assertRemovalGranted(authorization,name)); execution?.assert(); assertRemovalGranted(authorization,name); }
+      // M-4372: a creator delete's grant is asked by the removal's own predicate too.
+      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);return;
     }
     if (execution) return this.lifecycle.runTransition(name, transition => this.removeInstanceOwned(name, authorization, execution, transition));
     return this.removeInstanceOwned(name, authorization);
@@ -22744,22 +22747,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async removeInstanceOwned(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
-    execution?.assert();
+    // M-4372 (#5104 review): a creator delete's grant is asked again at every step below, after every await.
+    const check = (): void => { execution?.assert(); assertRemovalGranted(authorization, name); };
     assertExplicitInstanceRemoval(authorization);
+    check();
     // M-4350 (#5082 review): uncommitted work refuses the removal before anything below changes the fleet (schedules,
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
-    execution?.assert();
+    check();
     // …then, with nobody's choice to discard, the agent stops and its worktree is removed the way git keeps work: only
     // when nothing but AgEnD's own files is there, without --force (anything written meanwhile makes git refuse). All of
     // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
     // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
-      const group = await this.lifecycle.agentProcessGroup(name); execution?.assert();
-      await this.lifecycle.stop(name, transition); execution?.assert();
-      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); execution?.assert();
+      const group = await this.lifecycle.agentProcessGroup(name); check();
+      await this.lifecycle.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group, authorization); check();
     }
-    const beforeRemoval = (): void => {
+    // What a delete takes that it can't give back: Hub consent, schedules, team places. M-4372 (#5104 review): for a
+    // creator delete (a grant that can end), the lifecycle runs it at its first step that can't be undone, right after a
+    // grant check, so a refused delete leaves all of it as it was. Any other delete runs it here, before the lifecycle
+    // removal, as it always has: nothing it schedules or shares stays live while the agent goes.
+    const cleanUp = (): void => {
+    // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
+    this.forgetHubAgentIncarnation(name, true);
     // Drop cached pane context — the map is keyed by instance name and nothing
     // else evicted deleted entries, so it grew for the life of the process.
     forgetInstanceContext(name);
@@ -22787,21 +22798,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     };
-    if (execution) execution.mutate(beforeRemoval); else beforeRemoval();
+    const inCommit = authorization.stillGranted ? cleanUp : undefined;
+    if (!inCommit) { if (execution) execution.mutate(cleanUp); else cleanUp(); }
     // Capture instance dir BEFORE lifecycle.remove, which deletes the instance
     // from fleetConfig. (The backend would be unresolvable afterwards.)
     const instanceDirToClean = this.getInstanceDir(name);
     // #1774: replies sent from here on are a later instance's (a replacement registered while this one goes); the ones
     // sent before wait for the outcome before they are shown.
-    this.forgetHubAgentIncarnation(name, true); // #3147: a re-added instance never inherits Hub consent; not durable → refused
     const removedBelow = this.webChatGeneration(name) + 1, removedDaemon = this.daemons.get(name);
     this.webChatGenerations.set(name, removedBelow);
     let settleRemoval!: () => void;
     const removalPending = { below: removedBelow, ...(removedDaemon !== undefined ? { daemon: removedDaemon } : {}), done: new Promise<void>(r => { settleRemoval = r; }) };
     this.webChatRemovalsPending.set(name, removalPending);
     try {
-      if (execution) await this.lifecycle.remove(name, authorization, execution, transition);
-      else await this.lifecycle.remove(name, authorization);
+      if (execution) await (inCommit ? this.lifecycle.remove(name, authorization, execution, transition, inCommit) : this.lifecycle.remove(name, authorization, execution, transition));
+      else await (inCommit ? this.lifecycle.remove(name, authorization, undefined, undefined, inCommit) : this.lifecycle.remove(name, authorization));
       // M-3302: a removed instance is no longer held for its missing binary (the watch would only skip it).
       if (this.missingBinaryHolds?.delete(name)) { this.needsYou?.poke(); this.stopMissingBinaryWatchIfIdle(); }
       // #1490 row 27: its hang/exit offers were for the instance now gone (stopInstance clears them; removal stops

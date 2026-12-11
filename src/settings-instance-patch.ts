@@ -6,11 +6,17 @@ export const NULLABLE_INSTANCE_OVERRIDES = new Set(["quota_notice", "model", "au
 export function removesInstanceOverride(key: string, value: unknown): boolean {
   return NULLABLE_INSTANCE_OVERRIDES.has(key) && (value === null || key === "model" && typeof value === "string" && value.trim() === "");
 }
+/** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker, and
+ *  which agent created which (M-4372, instance-provenance.ts). */
+export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce"] as const;
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** Projection and persistence share exactly the same null/inheritance rules. */
 export function normalizeSettingsInstancePatch(base: Record<string, any>, patch: Record<string, any>): Record<string, any> {
   base = officeInputPatch(base);
-  patch = officeInputPatch(patch);
+  patch = { ...officeInputPatch(patch) };
+  // M-4349, M-4372: what only the Fleet writes keeps its stored value, whatever a Settings request sends. An echoed
+  // value saves unchanged, and a new agent made in Settings gets none.
+  for (const key of FLEET_WRITTEN_INSTANCE_KEYS) delete patch[key];
   for (const [key, value] of Object.entries(patch)) if (value === null && !NULLABLE_INSTANCE_OVERRIDES.has(key)) throw new SettingsConfirmationError(400, "unsupported_instance_null");
   const next = { ...base, ...patch };
   if (patch.hang_detector && typeof patch.hang_detector === "object" && !Array.isArray(patch.hang_detector)) {

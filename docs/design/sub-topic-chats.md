@@ -57,8 +57,10 @@ From the 12/9 review, still open after #5014:
 2. **A creator can't delete what it made.** `delete_instance` allows only self or General. Add: the instance's
    `created_by`.
 
-   *Items 1 and 2 moved out of PR 1 (#5082), into a PR of their own. Review found that `created_by` must first be
-   protected from Settings writes, and that teardown must keep its `deployed_by`-only check.*
+   *Items 1 and 2 moved out of PR 1 (#5082) and landed in #5104. The creator is recorded on the agents' own fleet.yaml
+   entries in keys only the Fleet writes (`agent_nonce`, `created_by`, `creator_nonce`; Settings and the config tools
+   drop them, as they drop `deployed_by`), committed with the create in one save. A nonce per agent keeps a reused or
+   replaced name from inheriting authority. Teardown keeps its `deployed_by`-only check.*
 3. **Deletion force-removes the worktree.** `lifecycle.remove` runs `git worktree remove --force` with no dirty check,
    then `rm -rf` on failure. Change:
    - before removal, check `git status --porcelain` (tracked and untracked) in the worktree;
