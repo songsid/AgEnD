@@ -2603,18 +2603,19 @@ export class InstanceLifecycle {
   }
 
   async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance,
-    /** M-4372 (#5104 review): asked when the queued stop begins, before any of its side effects (a creator delete's
-     *  grant; its callers ask it right before calling); a throw stops nothing. */
+    /** M-4372 (#5104 review): a creator delete's grant, asked when the queued stop begins and again right before its
+     *  first step that can't be undone (the delivery fence); a throw before that stops nothing. Its callers ask it right
+     *  before calling. */
     guard?: () => void): Promise<void> {
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
     if (!this.holds(name, transition)) {
       const before = this.epochOf(name); this.invalidate(name); advance?.(before, this.epochOf(name));
     }
-    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance); }, transition);
+    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance, guard); }, transition);
   }
 
-  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance): Promise<void> {
+  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance,guard?:()=>void): Promise<void> {
     const before = this.epochOf(name); this.invalidate(name,nativeOwner); advance?.(before,this.epochOf(name));
     this.wokeAt.delete(name);
     this.ctx.setTopicIcon(name, "remove");
@@ -2635,6 +2636,9 @@ export class InstanceLifecycle {
     if (daemon) {
       const requestRetirement = this.ctx.requestContextOwnerStopped && daemon.requestContextCallsRequired?.()
         ? await daemon.captureRequestContextRetirement() : null;
+      // M-4372 (#5104 review r4): the fence below can't be undone (it ends the agent's admissions, drafts and calls),
+      // so a creator delete's grant is asked right before it. From the fence on, the stop completes.
+      guard?.();
       let captured: Awaited<ReturnType<typeof capturePendingTargetReconciliation>> | undefined;
       if (this.ctx.deliveryOutbox) {
         daemon.fenceDeliveryWritesForStop();
@@ -2896,18 +2900,21 @@ export class InstanceLifecycle {
   }
 
   async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle,
-    /** M-4372 (#5104 review): the caller's clean-up of what a refusal couldn't give back (schedules, team places, Hub
-     *  consent), run in the commit itself: after the last check, before the entry goes, with no await between. */
+    /** M-4372 (#5104 review): a creator delete's clean-up of what a refusal couldn't give back (schedules, team places,
+     *  Hub consent). It runs once, at the removal's first step that can't be undone, right after a grant check: before a
+     *  worktree discard, else in the commit. From then on the delete completes: the grant isn't asked again. */
     inCommit?: () => void): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
     this.missingBinaries.delete(name);
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config) return;
+    let committed = false;                                        // past the first step that can't be undone
     const check = (): void => {
       execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded");
-      assertRemovalGranted(authorization, name);
+      if (!committed) assertRemovalGranted(authorization, name);
     };
+    const commitTo = (): void => { check(); if (committed) return; inCommit?.(); committed = true; };
     check();
 
     // Never remove the General instance
@@ -2979,6 +2986,9 @@ export class InstanceLifecycle {
       if (!existsSync(config.working_directory)) {
         this.ctx.logger.info({ worktree: config.working_directory }, "Worktree directory already gone, skipping removal");
       } else {
+        // M-4372 (#5104 review r4): the discard can't be undone, so a creator delete commits to it here (its grant asked,
+        // its clean-up done, a refusal of either before anything is discarded), outside the fallback below.
+        commitTo();
         try {
           const { execFile: execFileCb } = await import("./child-process.js");
           const { promisify } = await import("node:util");
@@ -3034,7 +3044,7 @@ export class InstanceLifecycle {
     // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
     // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
     const commit = (): void => {
-      inCommit?.();
+      commitTo();
       // Remove from routing table (this instance only: #1085, another Telegram world may own the same topic number)
       if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
       persist();

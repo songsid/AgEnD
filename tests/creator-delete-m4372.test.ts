@@ -7,7 +7,7 @@
  */
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -376,6 +376,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     const routing = (f.fm as unknown as { routing: { unregister(...a: unknown[]): unknown } }).routing;
     const unrouted = vi.spyOn(routing, "unregister");
     return {
+      cleaned: () => schedules.mock.calls.length > 0 && hub.mock.calls.some(c => c[0] === name),
       kept: () => {
         expect(schedules).not.toHaveBeenCalled();
         expect(f.fm.fleetConfig!.teams?.crew?.members).toEqual([name, "other"]);
@@ -543,6 +544,116 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
       expect(stopped).not.toHaveBeenCalledWith(kid, expect.anything(), expect.anything());
       expect(stopped.mock.calls.filter(c => c[0] === kid)).toEqual([]);
       expect(f.saved()[kid]).toBeDefined();
+    });
+  }
+
+  it("Prism r4 P2-1: a grant that ends while the stop prepares (before its fence) never fences or closes the agent", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown> & { daemons: Map<string, unknown> };
+    vi.spyOn(lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    vi.spyOn(f.fm.lifecycle, "refuseUncommittedWork").mockResolvedValue(undefined);
+    vi.mocked(f.fm.lifecycle.stop).mockRestore();                         // the real stop
+    const capture = held<null>(), capturing = held<void>();
+    const daemon = {
+      requestContextCallsRequired: () => true,
+      captureRequestContextRetirement: () => { capturing.release(); return capture.promise; },
+      fenceDeliveryWritesForStop: vi.fn(), stop: vi.fn(async () => undefined),
+    };
+    lifecycle.daemons.set(kid, daemon);
+    const deleting = f.call("delete_instance", { name: kid }, "lead");
+    await capturing.promise;                                                 // the stop has begun, the grant held then
+    f.entry("lead").agent_nonce = "e".repeat(32);                            // the creator is replaced meanwhile
+    capture.release(null);
+    expect((await deleting).error).toMatch(REFUSED);
+    expect(daemon.fenceDeliveryWritesForStop).not.toHaveBeenCalled();
+    expect(daemon.stop).not.toHaveBeenCalled();
+    expect(lifecycle.daemons.get(kid)).toBe(daemon);
+    expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("Fable r4: a delete without a grant (General, the agent itself) cleans up before the removal begins, as before", async () => {
+    for (const caller of ["admin", "self"]) {
+      const f = fleet();
+      const kid = await f.create("lead");
+      const k = keepables(f, kid);
+      const order: string[] = [];
+      const stop = vi.mocked(f.fm.lifecycle.stop);
+      stop.mockImplementation(async () => { order.push(k.cleaned() ? "stop after clean-up" : "stop before clean-up"); });
+      expect((await f.call("delete_instance", { name: kid }, caller === "self" ? kid : caller)).error).toBeUndefined();
+      k.gone();
+      expect(order).toEqual(["stop after clean-up"]);
+    }
+  });
+
+  it("Prism r4 P2-2: a creator delete that would discard a dirty worktree, whose Hub write is refused, discards nothing", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const source = repo(), path = join(temp("agend-4372-wt-"), "wt");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "kid-br", path], { cwd: source, stdio: "pipe" });
+    writeFileSync(join(path, "work.txt"), "unsaved\n");
+    Object.assign(f.fm.fleetConfig!.instances[kid]!, { working_directory: path, worktree_source: source });
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown>;
+    vi.spyOn(lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    vi.spyOn(f.fm as unknown as { forgetHubAgentIncarnation(n: string, d: boolean): unknown }, "forgetHubAgentIncarnation")
+      .mockImplementation(() => { throw new Error(`Hub consent for ${kid} could not be invalidated durably; refusing the change (EIO)`); });
+    // Refused as before this change: the handler's error (thrown, as the base throws it).
+    const failure = await f.call("delete_instance", { name: kid, discard_changes: true }, "lead").then(out => out.error, (err: Error) => err.message);
+    expect(failure).toMatch(/Hub consent .* could not be invalidated durably/);
+    expect(readFileSync(join(path, "work.txt"), "utf8")).toBe("unsaved\n");
+    expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("past the discard a creator delete completes: a grant that ends after it no longer stops it", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const source = repo(), path = join(temp("agend-4372-wt-"), "wt");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "kid-br", path], { cwd: source, stdio: "pipe" });
+    writeFileSync(join(path, "work.txt"), "unsaved\n");
+    Object.assign(f.fm.fleetConfig!.instances[kid]!, { working_directory: path, worktree_source: source });
+    const k = keepables(f, kid);
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown>;
+    vi.spyOn(lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    const ipcs = (f.fm as unknown as { instanceIpcClients: Map<string, unknown> }).instanceIpcClients;
+    ipcs.set(kid, { close: async () => undefined, connected: false });
+    const realDelete = ipcs.delete.bind(ipcs);
+    vi.spyOn(ipcs, "delete").mockImplementation((key: string) => { if (key === kid) f.entry("lead").agent_nonce = "e".repeat(32); return realDelete(key); });
+    expect((await f.call("delete_instance", { name: kid, discard_changes: true }, "lead")).error).toBeUndefined();
+    expect(existsSync(path)).toBe(false);
+    expect(f.saved()[kid]).toBeUndefined();
+    k.gone();
+  });
+
+  // Fable r4 (#3147): a deleted agent's Hub consent goes with it, durably before its entry; if that can't be made durable,
+  // the delete is refused with the entry still there and saved unchanged. A creator delete (in the commit) and a delete
+  // without a grant (up front).
+  for (const caller of ["lead", "admin"]) {
+    it(`a ${caller === "lead" ? "creator" : "General"} delete forgets the agent's Hub incarnation durably, and refuses when it can't`, async () => {
+      for (const durable of [true, false]) {
+        const f = fleet();
+        const kid = await f.create("lead");
+        const dir = join(f.dataDir, "hub-member"), file = join(dir, "agent-incarnations.json");
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const record0 = { id: "8d5e2c1a-4b7f-4c3e-9a2d-1f6b8e0c7a35", fp: "c".repeat(64) };
+        writeFileSync(file, JSON.stringify({ [kid]: record0 }));
+        const before = readFileSync(f.configPath, "utf8");
+        if (!durable) chmodSync(dir, 0o500);                                 // neither the write nor the unlink can land
+        try {
+          const failure = await f.call("delete_instance", { name: kid }, caller).then(out => out.error, (err: Error) => err.message);
+          if (durable) {
+            expect(failure).toBeUndefined();
+            const record = JSON.parse(readFileSync(file, "utf8"))[kid];
+            expect(record.id).toBeUndefined();
+            expect(record.retired.map((r: { id: string }) => r.id)).toEqual([record0.id]);
+            expect(f.saved()[kid]).toBeUndefined();
+          } else {
+            expect(failure).toMatch(/Hub consent for .* could not be invalidated durably/);
+            expect(f.fm.fleetConfig!.instances[kid]).toBeDefined();
+            expect(readFileSync(f.configPath, "utf8")).toBe(before);
+            expect(JSON.parse(readFileSync(file, "utf8"))[kid]).toEqual(record0);
+          }
+        } finally { chmodSync(dir, 0o700); }
+      }
     });
   }
 

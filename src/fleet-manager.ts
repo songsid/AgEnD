@@ -22763,9 +22763,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.lifecycle.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
       await this.lifecycle.removeWorktreeKeepingWork(name, execution, group, authorization); check();
     }
-    // M-4372 (#5104 review): what a refused delete couldn't give back (schedules, team places, Hub consent) goes only in
-    // the lifecycle's commit, after its last check: a delete refused before it leaves all of it as it was.
-    const inCommit = (): void => {
+    // What a delete takes that it can't give back: Hub consent, schedules, team places. M-4372 (#5104 review): for a
+    // creator delete (a grant that can end), the lifecycle runs it at its first step that can't be undone, right after a
+    // grant check, so a refused delete leaves all of it as it was. Any other delete runs it here, before the lifecycle
+    // removal, as it always has: nothing it schedules or shares stays live while the agent goes.
+    const cleanUp = (): void => {
     // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
     this.forgetHubAgentIncarnation(name, true);
     // Drop cached pane context — the map is keyed by instance name and nothing
@@ -22795,6 +22797,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     };
+    const inCommit = authorization.stillGranted ? cleanUp : undefined;
+    if (!inCommit) { if (execution) execution.mutate(cleanUp); else cleanUp(); }
     // Capture instance dir BEFORE lifecycle.remove, which deletes the instance
     // from fleetConfig. (The backend would be unresolvable afterwards.)
     const instanceDirToClean = this.getInstanceDir(name);
@@ -22806,8 +22810,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const removalPending = { below: removedBelow, ...(removedDaemon !== undefined ? { daemon: removedDaemon } : {}), done: new Promise<void>(r => { settleRemoval = r; }) };
     this.webChatRemovalsPending.set(name, removalPending);
     try {
-      if (execution) await this.lifecycle.remove(name, authorization, execution, transition, inCommit);
-      else await this.lifecycle.remove(name, authorization, undefined, undefined, inCommit);
+      if (execution) await (inCommit ? this.lifecycle.remove(name, authorization, execution, transition, inCommit) : this.lifecycle.remove(name, authorization, execution, transition));
+      else await (inCommit ? this.lifecycle.remove(name, authorization, undefined, undefined, inCommit) : this.lifecycle.remove(name, authorization));
       // M-3302: a removed instance is no longer held for its missing binary (the watch would only skip it).
       if (this.missingBinaryHolds?.delete(name)) { this.needsYou?.poke(); this.stopMissingBinaryWatchIfIdle(); }
       // #1490 row 27: its hang/exit offers were for the instance now gone (stopInstance clears them; removal stops
