@@ -47,7 +47,7 @@ it.each([
 
 it("splits the glued Traditional Chinese Cloudflare R2 credential labels", () => {
   const token = "cfat_fixture_Password";
-  const access = "0123456789abcdef0123456789abcdef";
+  const access = "cafe".repeat(8);
   const secret = "0".repeat(64);
   const raw = `權杖值 ${token}存取金鑰識別碼 ${access}秘密存取金鑰 ${secret}`;
   expect(inspectAgentSecret(raw)).toEqual([
