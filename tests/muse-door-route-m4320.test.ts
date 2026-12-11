@@ -240,3 +240,45 @@ describe("M-4357: a retry over the door reaches the send it repeats", () => {
     expect(services.has(id)).toBe(false);
   });
 });
+
+// M-4378: Settings shows each token's last use, so a person can tell whether Muse has connected at all.
+describe("POST /mcp/fleet records the token's last use (M-4378)", () => {
+  const lastUsed = () => tokens.list().map(t => t.lastUsedAt ?? null);
+  it("an authenticated tools/list records it", async () => {
+    const before = Date.now();
+    const r = await call({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(r.status).toBe(200);
+    const [at] = lastUsed();
+    expect(at).toEqual(expect.any(String));
+    expect(Date.parse(at!)).toBeGreaterThanOrEqual(before - 1000);
+  });
+  it("a refused request records nothing: wrong bearer, quick link, owner no longer admin", async () => {
+    secret = tokens.create("t", "person:test:1", "Owner").secret;
+    expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { bearer: "f".repeat(64) })).status).toBe(401);
+    expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { gateway: true, named: false })).status).toBe(404);
+    expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { exAdmin: true })).status).toBe(401);
+    expect(lastUsed()).toEqual([null]);
+  });
+  it("a request refused after its waits records nothing (#5111 review): revoked while the service is held", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const pending = call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { hold: () => held });
+    for (let i = 0; i < 20 && !secret; i++) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 20));
+    const [id] = tokens.list().map(t => t.id);
+    tokens.revoke(id!);
+    release();
+    expect((await pending).status).toBe(401);
+    expect(lastUsed()).toEqual([null]);
+  });
+  it("…and the owner losing admin while it is held records nothing either", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const pending = call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { hold: () => held });
+    await new Promise(r => setTimeout(r, 20));
+    ownerCurrent = false;
+    release();
+    expect((await pending).status).toBe(401);
+    expect(lastUsed()).toEqual([null]);
+  });
+});
