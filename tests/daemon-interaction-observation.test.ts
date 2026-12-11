@@ -159,9 +159,18 @@ describe("native prompt observation through real Daemon / PaneStateMachine", () 
     expect(presentationState(h.d.getInstanceState(), h.d.getInteractionSnapshot())).not.toBe("awaiting_input");
     expect(hooks.forbidden).not.toHaveBeenCalled();
     const keys: string[] = [];
-    h.d.tmux.sendSpecialKey = vi.fn(async (key: string) => { keys.push(key); if (key === "Enter") h.screen.pane = READY; return true; });
+    // Prism #5165 P1: Down moves the cursor to No; Enter comes on the next poll that sees No.
+    h.d.tmux.sendSpecialKey = vi.fn(async (key: string) => {
+      keys.push(key);
+      if (key === "Down") h.screen.pane = DANGER.replace("❯ 1. Yes", "  1. Yes").replace("  2. No", "❯ 2. No");
+      else if (key === "Enter") h.screen.pane = READY;
+      return true;
+    });
     h.d.submitSystemPaste = vi.fn(async () => true);
     h.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(5600);
+    expect(keys).toEqual(["Down"]);
+    expect(h.d.getInteractionSnapshot().phase).toBe("clear");
+    await vi.advanceTimersByTimeAsync(5000);
     expect(keys).toEqual(["Down", "Enter"]);
     expect(h.d.getInteractionSnapshot().phase).toBe("clear");
     expect(h.messages.filter(m => m.type === "instance_interaction" && m.interaction?.kind === "dangerous_command")).toEqual([]);
@@ -174,9 +183,17 @@ describe("native prompt observation through real Daemon / PaneStateMachine", () 
     await vi.advanceTimersByTimeAsync(20_000); await h.capture(); await vi.advanceTimersByTimeAsync(500);
     expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command" });
   });
+  // M-4433 (user rule 12-12): the no-cursor case, with Claude's own warning in its place, is cancelled with one Esc instead.
+  it("M-4433: a dangerous-command prompt with no cursor (Claude's warning in place) is cancelled with one Esc, nobody's while it is", async () => {
+    const h = harness(DANGER.replace("❯ 1. Yes", "  1. Yes"));
+    const keys: string[] = []; h.d.tmux.sendSpecialKey = vi.fn(async (key: string) => { keys.push(key); return true; });
+    h.d.submitSystemPaste = vi.fn(async () => true);
+    h.d.startErrorMonitor(); await vi.advanceTimersByTimeAsync(5600);
+    expect(keys).toEqual(["Escape"]);
+    expect(h.messages.filter(m => m.type === "instance_interaction" && m.interaction?.kind === "dangerous_command")).toEqual([]);
+  });
   it.each([
     ["not proven a shell command's card", DANGER_UNPROVEN],
-    ["no cursor", DANGER.replace("❯ 1. Yes", "  1. Yes")],
   ])("M-4130: a dangerous-command prompt AgEnD holds (%s) reaches Needs you at once, and no key is sent", async (_label, pane) => {
     const h = harness(pane); await confirm(h);
     expect(h.d.getInteractionSnapshot()).toMatchObject({ phase: "waiting", kind: "dangerous_command" });

@@ -5655,12 +5655,16 @@ export class Daemon extends EventEmitter {
               if (sent && keyIndex === dialog.keys.length - 1) {
                 answered = true;
                 const notice = dialog.postDismissNotice;
-                // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
-                // while one is owed replaces it; the text is the same).
+                // M-4268: owed whatever input arrived around the key: one notice per denial episode.
                 if (notice?.retryAfterDismissal) {
                   // M-4433: the text as the answered screen gives it (the build reads that screen only), else the static one.
                   let text = notice.text;
                   if (notice.build) { try { text = notice.build(keyScreen) || notice.text; } catch { text = notice.text; } }
+                  // Prism #5165 P2: each notice now describes its own request, so a second denial while one is still owed
+                  // joins it (one message, both refusals) instead of replacing it; the same text again adds nothing.
+                  const owed = this.pendingDialogNotice;
+                  if (owed && owed.label === notice.label && !owed.text.split("\n\n").includes(text)) text = `${owed.text}\n\n${text}`;
+                  else if (owed && owed.label === notice.label) text = owed.text;
                   this.pendingDialogNotice = {
                     ...notice, text, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
                   };

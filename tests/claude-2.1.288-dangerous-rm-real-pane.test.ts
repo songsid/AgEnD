@@ -34,7 +34,7 @@ describe("2.1.288 bash -c dangerous-rm prompt (real pane)", () => {
 
   it("is answered by declining: Down then Enter, and by no other runtime dialog", () => {
     const hits = backend.getRuntimeDialogs().filter(dialog => matches(dialog, PANE));
-    expect(hits.map(dialog => ({ keys: dialog.keys, holdOnly: !!dialog.holdOnly }))).toEqual([{ keys: ["Down", "Enter"], holdOnly: false }]);
+    expect(hits.map(dialog => ({ keys: dialog.keys, holdOnly: !!dialog.holdOnly }))).toEqual([{ keys: ["Down"], holdOnly: false }]);   // Prism #5165 P1: Enter on a later poll that sees No
   });
 
   it("stops being the prompt once the answer is given (the same pane without the menu)", () => {

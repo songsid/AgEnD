@@ -25,14 +25,15 @@ const onNo = (pane: string) => pane.replace(" ❯ 1. Yes", "   1. Yes").replace(
 const titled = (title: string) => LIVE.replace(TITLE, title);
 
 describe("M-4130: a subagent's dangerous command is declined like the main agent's", () => {
-  it("the live frame (cursor on Yes): Down, Enter → No, then the blocked notice; never held", () => {
+  it("the live frame (cursor on Yes): Down → No (Enter on a later poll that sees No, with the blocked notice); never held", () => {
     expect(LIVE).toContain(TITLE);
     expect(claudeDangerousCommandPromptState(LIVE)).toEqual({ active: true, cursor: "yes" });
     expect(claudeShellCommandCardProven(LIVE)).toBe(true);
     const d = hit(LIVE)!;
-    expect(d).toMatchObject({ interactionKind: "dangerous_command", keys: ["Down", "Enter"], description: "Claude dangerous-command prompt — select No" });
+    expect(d).toMatchObject({ interactionKind: "dangerous_command", keys: ["Down"], description: "Claude dangerous-command prompt — select No" });
     expect(d.holdOnly).toBeFalsy();
-    expect(d.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
+    expect(d.postDismissNotice).toBeUndefined();                     // Prism #5165 P1: nothing is refused until the Enter
+    expect(hit(onNo(LIVE))!.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
     for (const other of dialogs().filter(x => x.holdOnly && x.interactionKind === "dangerous_command")) expect(other.isActive!(LIVE)).toBe(false);
   });
 
@@ -60,7 +61,8 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
   ])("every title Claude builds for a shell card is proven and declined: %s", title => {
     const pane = titled(title);
     expect(claudeShellCommandCardProven(pane)).toBe(true);
-    expect(hit(pane)?.keys).toEqual(["Down", "Enter"]);
+    expect(hit(pane)?.keys).toEqual(["Down"]);
+    expect(hit(onNo(pane))?.keys).toEqual(["Enter"]);
   });
 
   it.each([
@@ -120,16 +122,18 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
 describe("M-4130: the real 2.1.335 frames", () => {
   const MAIN = fx("claude-2.1.335-main-danger-rig"), SUB = fx("claude-2.1.335-subagent-danger-rig"), PERM = fx("claude-2.1.335-subagent-bash-permission");
 
-  it("the main agent's dangerous rm: declined (Down, Enter), as before", () => {
+  it("the main agent's dangerous rm: moved to No (Down), then declined (Enter) — Prism #5165 P1", () => {
     expect(MAIN).toMatch(/^ Bash command$/m);
-    expect(hit(MAIN)).toMatchObject({ keys: ["Down", "Enter"], interactionKind: "dangerous_command" });
+    expect(hit(MAIN)).toMatchObject({ keys: ["Down"], interactionKind: "dangerous_command" });
+    expect(hit(onNo(MAIN))).toMatchObject({ keys: ["Enter"], interactionKind: "dangerous_command" });
   });
 
-  it("the background subagent's dangerous rm: declined (Down, Enter) with the blocked notice, never held", () => {
+  it("the background subagent's dangerous rm: moved to No, declined with the blocked notice, never held", () => {
     expect(SUB).toMatch(/^ Bash command · from the general-purpose agent$/m);
     expect(SUB).toMatch(/Esc to cancel · Tab to amend · ctrl\+x ctrl\+k twice to stop background agents/);
-    const d = hit(SUB)!;
-    expect(d).toMatchObject({ keys: ["Down", "Enter"], interactionKind: "dangerous_command" });
+    expect(hit(SUB)).toMatchObject({ keys: ["Down"], interactionKind: "dangerous_command" });
+    const d = hit(onNo(SUB))!;
+    expect(d).toMatchObject({ keys: ["Enter"], interactionKind: "dangerous_command" });
     expect(d.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
   });
 
