@@ -21,6 +21,7 @@ import { attemptDir, defaultJournalIo, journalDir, openAttempt, readAttemptRecor
 import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from "./update-package-restore.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { REPLACED_DIR, restoreHome } from "./update-restore.js";
+import { isAgentSecretUserState } from "./update-snapshot-scope.js";
 import { carrySchedulerRuns } from "./update-goback-scheduler.js";
 import { accessPlanRefusal, keepWithdrawnFleetAccess } from "./update-goback-fleet-access.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
@@ -211,6 +212,7 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   const before = new Map(manifest.entries.map(e => [e.rel, e]));
   const now = new Map(live.entries.map(e => [e.rel, e]));
   for (const rel of new Set([...before.keys(), ...now.keys()])) {
+    if (isAgentSecretUserState(rel)) continue;
     const b = before.get(rel), n = now.get(rel);
     // Prism #4896 r2: a mode alone is a change too (the restore puts the saved mode back).
     if (!b || !n || b.type !== n.type || b.mode !== n.mode) { changed.add(top(rel)); continue; }
@@ -279,6 +281,7 @@ export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true
   const b = new Map(before.entries.map(e => [e.rel, e])), a = new Map(after.entries.map(e => [e.rel, e]));
   const changed = new Set<string>();
   for (const rel of new Set([...b.keys(), ...a.keys()])) {
+    if (isAgentSecretUserState(rel)) continue;
     const x = b.get(rel), y = a.get(rel);
     if (!x || !y || x.type !== y.type || x.mode !== y.mode) { changed.add(top(rel)); continue; }
     if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));

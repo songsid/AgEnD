@@ -256,3 +256,7 @@ d95a7b66b22356af46420f14661ae933100118c7:docs/evidence/request-contact-gate-s225
 # commit 752482b6 added; the per-commit scan keeps seeing them there. Not credentials; the current tree uses repeated-digit names.
 752482b60d6f3c7f16cf9d581698c758d96b1b49:tests/agent-secrets-m4302.test.ts:generic-api-key:99
 752482b60d6f3c7f16cf9d581698c758d96b1b49:tests/agent-secrets-m4302.test.ts:generic-api-key:109
+
+# PR #5141: the historical zh-TW Cloudflare parser fixture uses a deterministic, synthetic hex ID.
+# The current test generates it at runtime. Exact historical finding only; remove after squash if no longer needed.
+ff3d0504c0cd021661f376054096c416d954135b:tests/agent-secret-segments-s375.test.ts:generic-api-key:50

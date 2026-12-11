@@ -27,6 +27,7 @@ export const SECRET_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const RESERVED_ENV_KEYS = new Set([
   "PATH", "HOME", "PWD", "SHELL", "ENV", "BASH_ENV", "NODE_OPTIONS", "LD_PRELOAD",
 ]);
+export const reservedSecretEnvKey = (key: string): boolean => RESERVED_ENV_KEYS.has(key);
 
 export interface SecretSnapshot {
   exists: boolean;
@@ -87,7 +88,7 @@ export class SecretStore {
   }
 
   private validateKey(key: string): void {
-    if (!SECRET_ENV_KEY.test(key) || RESERVED_ENV_KEYS.has(key)) throw new Error("secret key is not allowed");
+    if (!SECRET_ENV_KEY.test(key) || reservedSecretEnvKey(key)) throw new Error("secret key is not allowed");
     if (this.allowedKeys.size > 0 && !this.allowedKeys.has(key)) throw new Error("secret key is not configured for a connection");
   }
 

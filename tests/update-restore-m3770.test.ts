@@ -3,10 +3,12 @@
 // every step boundary (every rename, every fsync, before every log line, including before the first `aside` line),
 // each retried to the same end state. Plus the states the retry table hands to manual-recovery.
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { goBackChanges, snapshotChanges } from "../src/update-goback.js";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { takeSnapshot } from "../src/update-snapshot.js";
 import { REPLACED_DIR, RESTORE_LOG, restoreHome, type RestoreIo } from "../src/update-restore.js";
 
@@ -61,6 +63,65 @@ function state(dir: string): Record<string, string> {
 }
 
 describe("M-3770 §5.5: the restore", () => {
+  it.each([false, true])("keeps current secrets through a restore (older manifest includes the store: %s)", legacy => {
+    const home = tmp(), attempt = tmp();
+    const store = new AgentSecretStore(home, "atlas");
+    writeFileSync(join(home, "fleet.yaml"), "version: old\n");
+    store.put("token", "fixture-before-update", { savedBy: "owner", level: "secret" });
+    store.put("revoked", "fixture-revoked", { savedBy: "owner", level: "secret" });
+    const snapshot = takeSnapshot(home, attempt, gone);
+    if (!snapshot.ok) throw new Error(snapshot.reason);
+    expect(snapshot.manifest.entries.map(entry => entry.rel)).toEqual(["fleet.yaml"]);
+    let skippedEntries = 0;
+    if (legacy) {
+      // Older builds include unknown directories. Model a full verified snapshot from one of those builds.
+      const tree = join(attempt, "snapshot");
+      for (const folder of ["agent-secrets", "secret-keys"]) {
+        cpSync(join(home, folder), join(tree, folder), { recursive: true });
+      }
+      const entries = readdirSync(tree, { recursive: true, encoding: "utf8" }).map(rel => {
+        const file = join(tree, rel), st = lstatSync(file), mode = st.mode & 0o7777;
+        return st.isDirectory() ? { rel, type: "dir", mode } : {
+          rel, type: "file", mode, size: st.size, sha256: createHash("sha256").update(readFileSync(file)).digest("hex"),
+        };
+      });
+      skippedEntries = entries.length - snapshot.manifest.entries.length;
+      writeFileSync(join(attempt, "snapshot.json"), JSON.stringify({ ...snapshot.manifest, entries }));
+    }
+
+    store.delete("revoked");
+    if (legacy) {
+      const updatedHome = tmp(), oldPair = tmp();
+      new AgentSecretStore(updatedHome, "atlas").put("token", "fixture-after-update", { savedBy: "owner", level: "secret" });
+      for (const folder of ["agent-secrets", "secret-keys"]) {
+        renameSync(join(home, folder), join(oldPair, folder));
+        renameSync(join(updatedHome, folder), join(home, folder));
+      }
+    } else {
+      store.put("token", "fixture-after-update", { savedBy: "owner", replace: true });
+    }
+    writeFileSync(join(home, "fleet.yaml"), "version: new\n");
+    const savedPaths = ["agent-secrets/atlas/token.enc", "secret-keys/agent-secrets.key"].map(rel => join(home, rel));
+    const bytes = savedPaths.map(path => readFileSync(path));
+    const manifestPath = join(attempt, "snapshot.json"), originalManifest = readFileSync(manifestPath);
+    const current = tmp();
+    expect(takeSnapshot(home, current, gone).ok).toBe(true);
+    expect(goBackChanges(home, attempt)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(attempt, current)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });
+    expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe("version: old\n");
+    expect(readFileSync(manifestPath)).toEqual(originalManifest);
+    expect(savedPaths.map(path => readFileSync(path))).toEqual(bytes);
+    const preserveLines = readFileSync(join(attempt, RESTORE_LOG), "utf8").trim().split("\n")
+      .map(line => JSON.parse(line)).filter(line => line.step === "agent-secrets-preserved");
+    expect(preserveLines).toEqual(legacy ? [{ step: "agent-secrets-preserved", skippedEntries }] : []);
+
+    const restored = new AgentSecretStore(home, "atlas");
+    expect(restored.get("token", "raw")).toBe("fixture-after-update");
+    expect(() => restored.get("revoked", "raw")).toThrow("not_found");
+  });
+
   it("puts the snapshot's scope back exactly, moves the new state to replaced/, keeps containers and excluded state", () => {
     const { home, attempt } = scenario();
     expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });

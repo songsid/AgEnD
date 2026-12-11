@@ -1170,7 +1170,7 @@ export function createThread(list, scroller, opts) {
         const ok = !!r && r.ok === true;
         if (ok) field.value = "";
         const code = r && typeof r.error === "string" ? r.error.replace(/^secret_request_|^secret_/, "") : "failed";
-        if (status) status.textContent = ok ? sa("done") : sa(["not_for_you", "gone", "invalid_value", "not_verified"].includes(code) ? `e_${code}` : "e_failed");
+        if (status) status.textContent = ok ? sa("done") : sa(["not_for_you", "gone", "invalid_value", "not_verified", "updating"].includes(code) ? `e_${code}` : "e_failed");
       }).catch(() => { if (status) status.textContent = sa("e_failed"); }).finally(() => { el.disabled = false; });
     } else if (act === "showButtons") { const x = msgs.find(y => y.buttons && y.buttons.id === el.dataset.arg); if (x) reveal(msgKey(x)); }
     else if (act === "reply") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) opts.startReply?.(x); }

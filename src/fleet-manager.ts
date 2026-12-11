@@ -197,9 +197,11 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
-import { lstat as lstatAsync } from "node:fs/promises";
-import { workspaceRoot } from "./agent-workspace.js";
-import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
+import { AgentSecretError, agentSecretSavedLine, validSecretName } from "./agent-secrets.js";
+import { agentSecretStore } from "./agent-secret-target.js";
+import { migrateAgentSecrets } from "./agent-secret-migration.js";
+import { drainAgentSecretNotices } from "./agent-secret-notice.js";
+import { AgentSecretStore } from "./agent-secret-store.js";
 import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -2225,6 +2227,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.cleanUpFleetTmuxWindows(fleet);
       this.observeHubSwitches();
       for (const snapshot of this.runtimeHub?.tasks() ?? []) this.reconcileRemoteDelivery(snapshot.machineId, snapshot.task);
+      this.startAgentSecrets(fleet);
       this.updateTrialLeaving = false;
       this.logger.info("Update commit: left the trial (tmux set up, admissions open)");
     })();
@@ -8150,12 +8153,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.secretRequestsStore ??= new SecretRequests({ onExpired: (r) => { void this.endSecretRequest(r).catch(() => {}); } });
   }
 
-  /** The agent's folder (realpath) its secrets are kept in, or null: none here (Windows, another computer, gone). */
-  private async secretRoot(instance: string): Promise<string | null> {
-    const cfg = this.fleetConfig?.instances && Object.hasOwn(this.fleetConfig.instances, instance) ? this.fleetConfig.instances[instance] : undefined;
-    if (!cfg || cfg.runtime === "windows" || (cfg as { machine_id?: unknown }).machine_id) return null;
-    try { return (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
-    catch { return null; }
+  private secretNoticeTimer: ReturnType<typeof setInterval> | null = null;
+
+  agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
+
+  private startAgentSecrets(fleet: FleetConfig): void {
+    if (this.agentSecretWritesHeld()) return;
+    const migrated = migrateAgentSecrets(this.dataDir, fleet.instances);
+    for (const [instance, names] of migrated.moved) {
+      this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
+        `🔒 AgEnD moved your secrets into its encrypted store: ${names.join(", ")}. Use agend secret list and agend secret exec.`);
+    }
+    for (const names of migrated.retained) this.logger.warn({ instances: names }, "AgEnD could not move some agent secrets. It will retry on the next start.");
+    for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
+      ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
+      : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+
+    if (this.secretNoticeTimer) clearInterval(this.secretNoticeTimer);
+    this.secretNoticeTimer = setInterval(() => {
+      if (this.shuttingDown || !existsSync(join(this.dataDir, "agent-secrets"))) return;
+      for (const instance of Object.keys(this.fleetConfig?.instances ?? {})) {
+        try { drainAgentSecretNotices(new AgentSecretStore(this.dataDir, instance), text => this.deliverOwnerNotice(text)); }
+        catch { this.logger.warn({ instance }, "AgEnD could not send an agent secret notice."); }
+      }
+    }, 10_000);
+    this.secretNoticeTimer.unref?.();
   }
 
   /**
@@ -8195,9 +8217,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return { error: "secret_request: this Telegram bot's username isn't known yet; try again in a minute" };
       botUsername = username;
     }
-    const root = await this.secretRoot(instance);
-    if (!root) return { error: "secret_request: this agent can't keep secrets here (a Windows agent or another computer)" };
-    const replaces = !!(await lstatAsync(join(root, SECRETS_DIR, name)).catch(() => null));
+    let replaces: boolean;
+    try { replaces = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance).list(!this.agentSecretWritesHeld()).some(row => row.name === name); }
+    catch { return { error: "secret_request: this agent can't keep secrets here" }; }
     const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
       place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
     if ("refused" in made) return { error: made.refused === "pending"
@@ -8217,15 +8239,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
    */
   async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
-    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }> {
+    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }> {
+    if (this.agentSecretWritesHeld()) return { refused: "updating" };
     const store = this.secretRequests();
     const r = store.claim(id, actor);
     if ("refused" in r) return { refused: r.refused };
-    let path: string;
+    let saved: ReturnType<AgentSecretStore["put"]>;
     try {
-      const root = await this.secretRoot(r.instance);
-      if (!root) throw new AgentSecretError("folder");
-      path = (await saveAgentSecret(root, r.name, value, { replace: true })).path;
+      const store = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, r.instance);
+      saved = store.put(r.name, value, { replace: true, savedBy: `${actor.adapterId}:${actor.userId}` });
     } catch (err) {
       store.release(id);
       const code = err instanceof AgentSecretError ? err.code : "write";
@@ -8233,7 +8255,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (!store.settle(id)) return { refused: "gone" };
     this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
-      agentSecretAnsweredLine(r.person.name, r.name, path));
+      agentSecretSavedLine(r.person.name, r.name, saved.level, true));
     await this.endSecretRequest(r).catch(() => {});
     return { ok: true, name: r.name };
   }
@@ -8269,7 +8291,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const asked = this.secretRequests().get(e.id)?.person.name ?? "";
     const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
     // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
-    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
+    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "updating" ? t("secret.updating") : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
       : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
   }
   /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
@@ -17514,6 +17536,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.startUpdateControl();
     // M-3770 wiring part 3: a trial holds from here, before the web listener, the adapters or any agent.
     this.armUpdateTrial();
+    // Migration removes legacy files from workspaces outside the update snapshot.
+    this.startAgentSecrets(fleet);
 
     // Phase 1: Start general instances first and wait for them
     // M-2457: a held fleet starts no agent (the hold's Needs-you line says why and what to do).
@@ -34320,6 +34344,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.fleetWindowsRuntime=null;
     this.runtimeHub?.close();this.runtimeHub=null;
     if(this.ownerNoticeTimer){clearTimeout(this.ownerNoticeTimer);this.ownerNoticeTimer=null;}
+    if (this.secretNoticeTimer) { clearInterval(this.secretNoticeTimer); this.secretNoticeTimer = null; }
     this.localPaneRelay?.stop(); this.localPaneRelay = null;
     // S-339: the MCP servers' processes stop with the Fleet; the next call after a start starts them again.
     const connectors = this.connectorGateway; this.connectorGateway = null;

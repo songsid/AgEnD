@@ -47,7 +47,7 @@ describe("an ask for a secret in the web chat", () => {
     await settle(4);
     expect(f.answers).toEqual([[ID, "tok-123"]]);
     expect(field.value).toBe("");
-    expect(f.q(".secret-ask .sr-status").textContent).toBe("Saved. The agent was told where it is.");
+    expect(f.q(".secret-ask .sr-status").textContent).toBe("Saved. The agent was told how to use it.");
     expect(f.list.innerHTML).not.toContain("tok-123");
     f.th.dispose(true);
   });

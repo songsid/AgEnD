@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { classify } from "./update-snapshot-scope.js";
+import { classify, isAgentSecretUserState } from "./update-snapshot-scope.js";
 import { keepWithdrawnWebSignins } from "./update-restore-web-signin.js";
 import { keepWithdrawnCredentials } from "./update-restore-credentials.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
@@ -36,7 +36,9 @@ const TMP_SUFFIX = ".restore-tmp";
 interface Ident { type: EntryType; dev: number; ino: number; size: number; mtimeMs: number }
 export interface PlanUnit { rel: string; kind: "both" | "new-only" | "manifest-only"; current?: Ident }
 interface Header { schema: 1; manifestSha256: string; units: PlanUnit[]; containers: string[] }
-type LogLine = { u: string; step: "aside" | "restored" } | { step: "containers" | "verified" | "web-signin" | "credentials" };
+type LogLine = { u: string; step: "aside" | "restored" }
+  | { step: "containers" | "verified" | "web-signin" | "credentials" }
+  | { step: "agent-secrets-preserved"; skippedEntries: number };
 
 /** The restore's I/O, as effects each followed by `step` — a test stops the process at any boundary. */
 export interface RestoreIo { step(name: string): void }
@@ -147,10 +149,13 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   const io = deps.io ?? defaultRestoreIo;
   const source = opts.snapshotFrom ?? attemptDir;
   const snapshot = join(source, SNAPSHOT_DIR), replaced = join(attemptDir, REPLACED_DIR), logPath = join(attemptDir, RESTORE_LOG);
-  const manifest = readManifest(source);
-  if (!manifest) return { ok: false, manual: true, reason: "the snapshot's manifest can't be read" };
-  const intact = verifySnapshot(source, manifest);
+  const sourceManifest = readManifest(source);
+  if (!sourceManifest) return { ok: false, manual: true, reason: "the snapshot's manifest can't be read" };
+  const intact = verifySnapshot(source, sourceManifest);
   if (!intact.ok) return { ok: false, manual: true, reason: `the snapshot doesn't verify: ${intact.reason}` };
+  // An older updater may have copied the store during a re-update. Respect the current exclusion on restore too.
+  const manifest = { ...sourceManifest, entries: sourceManifest.entries.filter(e => !isAgentSecretUserState(e.rel)) };
+  const skippedSecretEntries = sourceManifest.entries.length - manifest.entries.length;
   const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
   let hubOwner: { release(): void } | undefined;
   // Current and asided files matter on resume, even when there is no Hub data in the old snapshot.
@@ -199,6 +204,9 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
       try { header = JSON.parse(lines[0]!) as Header; }
       catch { throw new Manual("restore.log's header can't be read"); }   // a damaged header: manual, never a crash (Fable #4525 nit)
       if (header.schema !== 1 || header.manifestSha256 !== manifestSha256) throw new Manual("restore.log's header doesn't match this snapshot");
+      if (header.units.some(unit => isAgentSecretUserState(unit.rel)) || header.containers.some(isAgentSecretUserState)) {
+        throw new Manual("the previous restore planned changes to the agent secret store");
+      }
       logged = [];
       for (const l of lines.slice(1)) {
         try { logged.push(JSON.parse(l) as LogLine); }
@@ -293,6 +301,9 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (!logged.some(l => l.step === "credentials")) {
       keepWithdrawnCredentials(home, replaced);
       log({ step: "credentials" });
+    }
+    if (skippedSecretEntries && !logged.some(l => l.step === "agent-secrets-preserved")) {
+      log({ step: "agent-secrets-preserved", skippedEntries: skippedSecretEntries });
     }
     return { ok: true };
   } catch (err) {

@@ -57,6 +57,7 @@ import type { WebAppearance } from "./web-appearance.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import type { WebUpdateHost } from "./web-update.js";
 import { crossInstanceVisibility } from "./cross-instance-notice.js";
+import { UPDATE_TRIAL_RETRY_SECONDS } from "./update-quiescence.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import { HOST_CLI_PATHS, isRuntimeCliInstallPath } from "./settings-effect.js";
 import { hostUpdateAckError } from "./web-host-install.js";
@@ -100,7 +101,8 @@ import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
-import { AgentSecretError, SECRETS_DIR, agentSecretDeletedLine, agentSecretSavedLine, deleteAgentSecret, listAgentSecrets, saveAgentSecret } from "./agent-secrets.js";
+import { AgentSecretError, agentSecretDeletedLine, agentSecretSavedLine } from "./agent-secrets.js";
+import { agentSecretStore } from "./agent-secret-target.js";
 import { readReplyPreview, ReplyPreviewError } from "./reply-preview-files.js";
 import { REMOTE_PREVIEW_REFUSAL } from "./reply-preview-spec.js";
 import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
@@ -679,7 +681,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   emitSseEvent(event: string, data: unknown): void;
   /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
-  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }>;
+  agentSecretWritesHeld?(): boolean;
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -5936,14 +5939,23 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
     if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
     const person = webPersonOf(req, url, ctx);
     if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-    let root: string;
-    try { root = (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
+    let store: ReturnType<typeof agentSecretStore>;
+    try { store = agentSecretStore(ctx.dataDir, ctx.fleetConfig!.instances, instance); }
     catch { answer(404, { error: "secret_no_folder" }); return; }
-    if (op === "list") { answer(200, { secrets: await listAgentSecrets(root), folder: join(root, SECRETS_DIR) }); return; }
+    const held = ctx.agentSecretWritesHeld?.() === true;
+    if (held && op !== "list") {
+      res.setHeader("Retry-After", String(UPDATE_TRIAL_RETRY_SECONDS));
+      answer(503, { error: "secret_updating" });
+      return;
+    }
     const refused = (err: unknown) => {
       const code = err instanceof AgentSecretError ? err.code : "write";
-      return [code === "exists" ? 409 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
+      return [code === "exists" ? 409 : code === "refused" ? 403 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
     };
+    if (op === "list") {
+      try { answer(200, { secrets: store.list(!held) }); } catch (err) { answer(...refused(err)); }
+      return;
+    }
     const tell = async (line: string): Promise<boolean> => {
       // The same delivery and the same receipt as a web chat message, holding only the line.
       const syncAdapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
@@ -5964,7 +5976,7 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       return delivered !== false;
     };
     if (op === "delete") {
-      try { await deleteAgentSecret(root, body.name); } catch (err) { answer(...refused(err)); return; }
+      try { store.delete(body.name); } catch (err) { answer(...refused(err)); return; }
       const told = await tell(agentSecretDeletedLine(person.name, body.name as string));
       answer(200, { deleted: true, told }); return;
     }
@@ -5978,10 +5990,12 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
     if (seen) { const [status, out] = await seen.answer; answer(status, out); return; }
     const value = body.value; body.value = undefined;
     const save = (async (): Promise<[number, Record<string, unknown>]> => {
-      let saved: { name: string; path: string };
-      try { saved = await saveAgentSecret(root, body.name, value, { replace: body.replace === true }); } catch (err) { return refused(err); }
-      const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.path));
-      return [200, { saved: true, name: saved.name, path: saved.path, told }];
+      let saved: ReturnType<typeof store.put>;
+      const level = body.level;
+      if (level !== undefined && level !== "secret" && level !== "top_secret") return refused(new AgentSecretError("invalid_value"));
+      try { saved = store.put(body.name, value, { replace: body.replace === true, savedBy: person.key, level }); } catch (err) { return refused(err); }
+      const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.level));
+      return [200, { saved: true, name: saved.name, level: saved.level, told }];
     })();
     if (key) secretSaves.set(key, { at: now, answer: save });
     const [status, out] = await save;
@@ -6014,6 +6028,11 @@ function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, ur
     const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
     body.value = undefined;
     if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
+    if (out.refused === "updating") {
+      res.setHeader("Retry-After", String(UPDATE_TRIAL_RETRY_SECONDS));
+      answer(503, { error: "secret_request_updating" });
+      return;
+    }
     answer(out.refused === "gone" ? 410 : out.refused === "not_for_you" ? 403 : out.refused === "invalid_value" ? 400 : 500, { error: `secret_request_${out.refused}` });
   })().catch(() => answer(500, { error: "secret_request_write" }));
 }
