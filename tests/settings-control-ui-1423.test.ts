@@ -109,6 +109,40 @@ it.each([
   expect(h.apply).not.toHaveBeenCalled();
 });
 
+it("confirm --yes keeps the original refusal when the read-back ticket changes", async () => {
+  const h = await control();
+  const original = await h.inspect();
+  const command = cli(h, async () => {
+    await h.store.decide(h.view.id, "confirm", webAdmin);
+    await h.server.close();
+    const replacement = new SettingsControlServer(h.root, h.store, () => true);
+    servers.push(replacement);
+    await replacement.listen();
+    const latest = await h.inspect();
+    expect(latest.pending_change).toMatchObject({ id: h.view.id, state: "applied" });
+    expect(latest.ticket.generation).not.toBe(original.ticket.generation);
+  });
+  await command.action(h.view.id, { yes: true });
+  expect(command.console.error).toHaveBeenCalledExactlyOnceWith("Confirmation rejected or expired.");
+  expect(command.console.log).toHaveBeenCalledTimes(1);
+  expect(command.process.exitCode).toBe(1);
+  expect(h.apply).toHaveBeenCalledOnce();
+});
+
+it("confirm --yes keeps the original refusal when the same ticket is still pending", async () => {
+  const h = await control();
+  const original = await h.inspect();
+  const decide = vi.spyOn(h.store, "decide").mockRejectedValueOnce(new Error("fixture decision refusal"));
+  const command = cli(h);
+  await command.action(h.view.id, { yes: true });
+  expect(command.console.error).toHaveBeenCalledExactlyOnceWith("Confirmation rejected or expired.");
+  expect(command.console.log).toHaveBeenCalledTimes(1);
+  expect(command.process.exitCode).toBe(1);
+  expect(await h.inspect()).toMatchObject({ pending_change: { state: "pending" }, ticket: original.ticket });
+  expect(decide).toHaveBeenCalledOnce();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
 function form() {
   const elements = new Map<string, any>(); const $ = (id: string) => { if (!elements.has(id)) elements.set(id, { dataset: {}, disabled: false, value: "", addEventListener: vi.fn() }); return elements.get(id); };
   $("token").value = "secret-sentinel"; const timers: (() => Promise<void>)[] = []; let outcome = "pending", fail = false;
