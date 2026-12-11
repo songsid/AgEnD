@@ -298,12 +298,26 @@ describe("the daemon interrupts only its own live turn for that question, under 
       expect(x.keys).toEqual([]);
     } finally { x.done(); }
   });
-  it("a native pane: the turn or the link changes while its screen is read — no key", async () => {
-    for (const change of ["turn", "link", "launch"] as const) {
+  it("the pane's ownership is fenced while the stop waits (same window and spawn): no key (Prism #5158 round 3)", async () => {
+    for (const fence of ["launch", "stopping", "frozen"] as const) {
+      const x = daemon(); try {
+        x.turn("hub-a");
+        let release!: () => void; const held = new Promise<void>(r => { release = r; });
+        const write = x.d.paneWriteLock.run(async () => { await held; });
+        const stopping = x.d.stopWithdrawnHubTurn("hub-a", () => true);
+        if (fence === "launch") x.d.launchFenceEpoch++; else if (fence === "stopping") x.d.deliveryWritesStopping = true; else x.d.runtimeMonitorsFrozen = true;
+        release(); await write;
+        expect(await stopping).toBe("not-current");
+        expect(x.keys).toEqual([]);
+      } finally { x.done(); }
+    }
+  });
+  it("a native pane: the turn, the link or the launch changes while its screen is read — no key", async () => {
+    for (const change of ["turn", "link", "launch", "fence"] as const) {
       const x = daemon(); try {
         x.turn("hub-a"); x.d.nativePaneLifecycle = {};
         let live = true;
-        x.d.tmux.capturePane = async () => { if (change === "turn") x.turn("hub-b"); else if (change === "link") live = false; else x.d.spawnGeneration++; return "screen"; };
+        x.d.tmux.capturePane = async () => { if (change === "turn") x.turn("hub-b"); else if (change === "link") live = false; else if (change === "launch") x.d.spawnGeneration++; else x.d.launchFenceEpoch++; return "screen"; };
         expect(await x.d.stopWithdrawnHubTurn("hub-a", () => live)).toBe("not-current");
         expect(x.keys).toEqual([]);
       } finally { x.done(); }
@@ -312,6 +326,8 @@ describe("the daemon interrupts only its own live turn for that question, under 
       ok.turn("hub-a"); ok.d.nativePaneLifecycle = {}; ok.d.tmux.capturePane = async () => "screen";
       expect(await ok.d.stopWithdrawnHubTurn("hub-a", () => true)).toBe("stopped");
       expect(ok.keys).toEqual(["Escape"]);
+      // The guard goes on to the native port's own send boundary.
+      expect((ok.d.tmux.sendSpecialKey as any).mock.calls[0][2]).toMatchObject({ kind: "dialog", cancelTurn: true, current: expect.any(Function) });
     } finally { ok.done(); }
   });
   it("a new delivery's write already holds the pane (its turn set, the old turn's end not yet told): the old withdraw sends nothing", async () => {
