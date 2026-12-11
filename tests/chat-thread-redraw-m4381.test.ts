@@ -164,6 +164,40 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     expect(await st.loadOlder("w")).toBe(true);
     expect(reads.at(-1)).toMatch(/^\/ui\/history\/older\?instance=w&before=bb-802/);
   });
+  it("#5135 review: at the newest end, a quote 300 messages back is found in the 500-message read and stays to be shown (a guest has no archive)", async () => {
+    const store = await import("/ui/js/chat-store.js") as Mod;
+    const msg = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
+    const reads: string[] = [];
+    const fetch = async (path: string) => {
+      reads.push(path);
+      if (path.startsWith("/ui/history/around")) return { ok: false, status: 403, json: async () => ({ error: "refused" }) };   // a guest's
+      return { ok: true, status: 200, json: async () => ({ messages: Array.from({ length: 500 }, (_, i) => msg(i + 101)) }) };
+    };
+    const st = store.createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: () => {} });
+    st.setCurrent("w");
+    for (let id = 101; id <= 600; id++) st.ingest(msg(id));
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);             // at the newest end: 401–600
+    expect(await st.findQuoted("w", "bb-300")).toBe(true);             // outside the 200, inside the 500 read
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+    expect(reads.some((r) => r.startsWith("/ui/history/around"))).toBe(false);
+    st.ingest(msg(601));                                               // a live message while the reader is up there: nothing goes
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+  });
+  it("#5135 review: a chat holding its full 200 still announces each new reply once, and a replay of one it holds not at all", async () => {
+    const store = await import("/ui/js/chat-store.js") as Mod;
+    const announced: string[] = [];
+    const st = store.createChatStore({ fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }), t: (k: string) => k, toast: () => {}, announce: (x: string) => announced.push(x), now: () => 1, setTimeout, confirm: () => {} });
+    st.setCurrent("w");
+    const msg = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
+    for (let id = 1; id <= store.LIVE_HELD; id++) st.ingest(msg(id));
+    const n = announced.length;
+    st.ingest(msg(store.LIVE_HELD + 1));                               // full: the oldest goes, the new one comes
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+    expect(announced.length).toBe(n + 1);
+    st.ingest(msg(store.LIVE_HELD + 1));                               // the same row again (a replay)
+    st.ingest(msg(150));                                               // one it holds
+    expect(announced.length).toBe(n + 1);
+  });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };
     const g = { key: "act:t:0", ended: true, items: [s1, s2], trailing: [], from: 1, to: 2 };

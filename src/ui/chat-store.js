@@ -165,7 +165,10 @@ export function createChatStore(deps) {
     if (paging && (before || []).length >= capOf(m.instance)) paging.olderMore = true;          // the oldest went: older ones exist
     // The live copy of a message this page sent carries its clientId: its pending bubble goes in this same redraw.
     if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) changed(m.instance, "msgs");
-    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && (s.msgs[m.instance] || []).length > (before || []).length) deps.announce(tf("chat.a11yReplied", m.sender));
+    // A new reply is a row this chat did not hold and now does (#5135 review: at the cap a new row evicts an old one, so the
+    // count stays flat — counting rows went silent once a chat held its first LIVE_HELD).
+    const same = (x) => x && x.boot === m.boot && x.id === m.id;
+    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same)) deps.announce(tf("chat.a11yReplied", m.sender));
     if (s.msgs[m.instance] !== before) changed(m.instance, "msgs");
   }
   function applyDeliveries(list) {
@@ -675,6 +678,9 @@ export function createChatStore(deps) {
     if (has()) return true;
     try {
       if (!s.paging[name]?.detached) {
+        // #5135 review: the reader is taken up to the quote — the live 500 hold while they read there (a guest's or a
+        // read-only page has no archive to fall back on: what this read brought must stay to be shown).
+        setReadingUp(name, true);
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
         if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, capOf(name)); settleOutgoing(name); changed(name, "msgs"); }
       }
