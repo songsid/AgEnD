@@ -360,7 +360,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (st.loaded) {
       // Prism on #5159: the Hub scopes a post's key to the room and its author — only my own row with the key confirms it.
       const me = st.detail?.me?.id || meId;
-      if (me) for (const e of outbox.list()) if (st.messages.some((m) => mineWithKey(m, e.key, me))) outbox.retire(e.clientId, { quiet: true });
+      // A bubble is matched only once its post is bound (its exact payload and wire key): before that its key is the
+      // composer's guess, which an earlier post with other files may hold.
+      if (me) for (const e of outbox.list()) if (e.bound && st.messages.some((m) => mineWithKey(m, e.key, me))) outbox.retire(e.clientId, { quiet: true });
       const outs = outbox.list();
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
@@ -818,6 +820,12 @@ function makeOutbox() {
     get store() { return store; }, set store(s) { store = s; },
   };
 }
+/**
+ * Prism on #5159: how long a send waits on its transport (the client sets no write deadline). An upload with no progress
+ * for `stallMs` fails (Retry uploads it again); a post with no answer for `postMs` fails as unanswered, keeping its exact
+ * payload and key (it may have been stored: Retry is the same post). Either way the room's later sends go on.
+ */
+export const hubOutboxTiming = { postMs: 60_000, stallMs: 90_000 };
 function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(); outboxes.set(key, o); } return o; }
 const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
 function outPatchFileIn(box, key, fields) {
@@ -849,9 +857,18 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     if (!e || !box.current(g)) return;
     box.patch(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
     for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reuploadOut(box, client, roomId, f);
+    let seen = "", movedAt = Date.now();
     for (;;) {
       e = box.take(clientId);
       if (!e || !box.current(g)) return;
+      const now = e.files.map((f) => `${f.key}:${f.state}:${f.loaded || 0}`).join("|");
+      if (now !== seen) { seen = now; movedAt = Date.now(); }
+      else if (Date.now() - movedAt > hubOutboxTiming.stallMs) {
+        // An upload with no progress: its file fails (cut off), so the bubble does, and the room's queue goes on.
+        const why = t("chat.uploadNoConnection");                // the Fleet chat's own words for a cut-off upload
+        box.patch(clientId, (x) => ({ ...x, files: x.files.map((f) => (f.state === "done" ? f : { ...f, state: "failed", error: hf("failed", f.name, why) })) }));
+        continue;
+      }
       const bad = e.files.find((f) => f.state === "failed");
       if (bad) { box.patch(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
       if (!e.files.some((f) => f.state !== "done")) break;
@@ -862,13 +879,20 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     if (!e || !box.current(g)) return;
     const ids = e.files.map((f) => f.id);
     // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
+    // Prism on #5159: decided here, once, and bound to the bubble with its payload — Retry keeps it.
     let key = e.key;
-    if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
-    noteKeyFiles(key, ids.join(","));
+    if (!e.bound) {
+      if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
+      noteKeyFiles(key, ids.join(","));
+      box.patch(clientId, (x) => ({ ...x, key, bound: true }));
+    }
     const body = { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key };
-    let r;
-    try { r = await client.sendRoomMessage(roomId, { text: e.text, ...body }); }
-    catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    let r, timer = null;
+    try {
+      r = await Promise.race([client.sendRoomMessage(roomId, { text: e.text, ...body }),
+        new Promise((res) => { timer = setTimeout(() => res({ ok: false, status: 0, code: "unreachable", timedOut: true }), hubOutboxTiming.postMs); })]);
+    } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    finally { if (timer) clearTimeout(timer); }
     if (!box.current(g)) return;
     // Prism on #5159: the answer goes to the room's store open now — the room may have been left and opened again while
     // the post was out, and its new store may have read the room before the Hub stored it (no stream event comes after).
@@ -1063,19 +1087,21 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     // M-4396: drawn at once as my sending bubble, with the box's files (still uploading or ready) — the box empties now and
     // the bubble owns the send from here: its bars, its post when the files are up, and Retry / Put back / Delete.
     const chips = filesRef.current;
-    const clientId = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : freshPostKey();
+    // Prism on #5159: the bubble's own identity, apart from its post key — the composer's key (a retry's) is only a
+    // candidate until deliverOut binds the post (its files may have changed since that key was used).
+    const clientId = freshPostKey(), key = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : clientId;
     const r0 = opts.reply || null;
-    const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key: clientId,
+    const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key, bound: false,
       ts: new Date().toISOString(), ...(r0 ? { replyTo: { boot: r0.boot, id: r0.id, sender: r0.sender, text: r0.text } } : {}),
       files: chips.map(outFile), outgoing: { state: "sending" },
       ask: { mentions: opts.mentions || [], replyTo: opts.replyTo, bindings: (opts.bindings || []).map((b) => ({ ...b })), reply: r0, source: typeof opts.source === "string" ? opts.source : text,
         draftKey: typeof opts.draftKey === "string" ? opts.draftKey : draftKey, since: opts.since, epoch: opts.epoch } };
     // Prism on #5159: acknowledged (the composer clears) only once the outbox has taken it.
-    if (!outbox.add(e)) return { ok: false, status: 0, code: "unavailable", sentKey: clientId };
+    if (!outbox.add(e)) return { ok: false, status: 0, code: "unavailable", sentKey: key };
     if (chips.length) setFiles([]);
     setFileMsg("");
     deliver(clientId);
-    return { ok: true, sentKey: clientId };
+    return { ok: true, sentKey: key };
   } }), [store]);
   // The Hub assistant's one-to-one is named by its flag, in this viewer's words (its stored name is a fallback).
   const title = room.assistant ? hroom("hubAssistant") : String(room.name || "");

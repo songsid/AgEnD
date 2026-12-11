@@ -33,11 +33,12 @@ const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
  * `holdUploads`: each upload waits for releaseUploads() (all) or releaseUpload(i, "ok" | "refuse") (the i-th asked).
  * `lostOnce`: the first post waits for releasePost(), is stored by the Hub, and its answer is lost (the network fails).
  * `quietOnce`: the first post waits for releasePost(), then succeeds with no stream event and nothing in the room's
- * reads (the Hub's answer is the only word of it).
+ * reads (the Hub's answer is the only word of it). `hangOnce`: the first post never answers. `lostQuietOnce`: the first
+ * post is stored by the Hub with no stream event (yet), and its answer is lost. Each upload answers its own file id.
  */
-async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnce = false, quietOnce = false } = {}) {
+async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnce = false, quietOnce = false, hangOnce = false, lostQuietOnce = false } = {}) {
   const fx = createHubRoomsFixture(), posts: any[] = [], heldUploads: Array<{ go: (how: string) => void; done: boolean }> = [];
-  let left = fail, lost = lostOnce, quiet = quietOnce, heldPost: (() => void) | null = null;
+  let left = fail, lost = lostOnce, quiet = quietOnce, hang = hangOnce, lostQuiet = lostQuietOnce, heldPost: (() => void) | null = null, uploaded = 0;
   const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
   g.fetch = async (url: string, init?: any) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, "");
@@ -46,11 +47,20 @@ async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnc
         const how = await new Promise<string>((r) => heldUploads.push({ go: r, done: false }));
         if (how === "refuse") return json(413, { error: "too-large", code: "too-large" });
       }
-      return json(200, { file: { id: FILE_ID, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${FILE_ID}` } });
+      const fileId = uploaded++ ? `aaaaaaaa-0000-4000-8000-0000000000e${uploaded}` : FILE_ID;
+      return json(200, { file: { id: fileId, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${fileId}` } });
     }
     if (path === `/hub/v1/rooms/${roomId}/messages` && init?.method === "POST") {
       posts.push(JSON.parse(init.body));
       if (lost) { lost = false; await new Promise<void>((r) => { heldPost = r; }); await fx.fetch(url, init); throw new TypeError("Failed to fetch"); }
+      if (hang) { hang = false; return new Promise(() => {}); }
+      if (lostQuiet) {
+        lostQuiet = false; const b = JSON.parse(init.body), room = fx.rooms.find((r: any) => r.id === roomId)!;
+        const mine = room.messages.find((m: any) => m.author?.id === FIXTURE_ME.id)!;
+        room.messages.push({ ...mine, id: "msg-lost-quiet", at: Date.now(), text: b.text, mentions: [], idempotencyKey: b.idempotencyKey,
+          files: (b.files || []).map((id: string) => ({ id, name: `${id}.png`, size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${id}` })) });
+        throw new TypeError("Failed to fetch");
+      }
       if (quiet) {
         quiet = false; await new Promise<void>((r) => { heldPost = r; });
         const b = JSON.parse(init.body);
@@ -368,5 +378,65 @@ describe("M-4396: the Hub's sending bubble", () => {
     const texts = [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].map((m: any) => m.textContent);
     expect(texts.some((t) => t.includes("Someone else's words"))).toBe(true);
     expect(texts.some((t) => t.includes("My own words"))).toBe(true);
+  });
+
+  // ── Prism on #5159, round 3 ──────────────────────────────────────────────────────────────────────────────────────
+  async function withTiming<T>(postMs: number, stallMs: number, fn: () => Promise<T>) {
+    const thread = await import("/ui/js/hub-room-thread.js" as string), was = { ...thread.hubOutboxTiming };
+    Object.assign(thread.hubOutboxTiming, { postMs, stallMs });
+    try { return await fn(); } finally { Object.assign(thread.hubOutboxTiming, was); }
+  }
+  it("a post with no answer fails in time with its key kept (Retry is the same post), and the next send goes on", async () => {
+    await withTiming(300, 60_000, async () => {
+      const { pg, posts } = await roomPage("room-weekly", 0, { hangOnce: true });
+      await type(msgIn(pg), "Never answered"); sendBtn(pg);
+      await until(() => posts.length === 1);
+      await type(msgIn(pg), "Ready next"); sendBtn(pg);
+      await until(() => posts.length === 2, 400);
+      expect(posts[1].text).toBe("Ready next");
+      await until(() => bubbles(pg).length === 1 && bubbles(pg)[0].classList.contains("out-failed"));
+      fire(bubbles(pg)[0].querySelector('[data-act="retryOut"]'), "click");
+      await until(() => posts.length === 3);
+      expect(posts[2].idempotencyKey).toBe(posts[0].idempotencyKey);
+      expect(posts[2].text).toBe("Never answered");
+      await until(() => bubbles(pg).length === 0);
+    });
+  });
+
+  it("an upload with no progress fails in time (cut off), and the next send goes on", async () => {
+    await withTiming(60_000, 300, async () => {
+      const { pg, posts } = await roomPage("room-weekly", 0, { holdUploads: true });
+      choose(pg); await until(() => chips(pg).includes("uploading"));
+      await type(msgIn(pg), "Stuck file"); sendBtn(pg);
+      await type(msgIn(pg), "Ready next"); sendBtn(pg);
+      await until(() => posts.length === 1, 400);
+      expect(posts[0].text).toBe("Ready next");
+      await until(() => bubbles(pg).length === 1 && bubbles(pg)[0].classList.contains("out-failed"));
+      expect(bubbles(pg)[0].textContent).toContain("cut off");
+    });
+  });
+
+  it("stored with its file but the answer lost; put back; the row arrives; a new file and the same words: a new post with its own key", async () => {
+    const { pg, fx, posts } = await roomPage("room-weekly", 0, { lostQuietOnce: true });
+    await attach(pg);
+    await type(msgIn(pg), "Same words"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));    // stored by the Hub, but nothing said so yet
+    act(pg, "putBackOut");
+    await until(() => !bubble(pg) && chips(pg).length === 1);
+    fire(pg.root.querySelector(".hub-room-page .hub-pending-files .file-chip .chip-x") as any, "click");
+    await until(() => chips(pg).length === 0);
+    await attach(pg);                                                   // another file, the same words
+    const stored = fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.find((m: any) => m.id === "msg-lost-quiet")!;
+    fx.emit("message.added", { roomId: "room-weekly", message: stored });   // the stored row arrives now
+    await until(() => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].some((m: any) => m.textContent.includes("Same words") && !m.classList.contains("out")));
+    sendBtn(pg);
+    await until(() => posts.length === 2);
+    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    expect(posts[1].files).toHaveLength(1);
+    expect(posts[1].files[0]).not.toBe(posts[0].files[0]);
+    await until(() => bubbles(pg).length === 0);
+    const rows = fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Same words");
+    expect(rows).toHaveLength(2);
+    expect([...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Same words")).length).toBe(2);
   });
 });
