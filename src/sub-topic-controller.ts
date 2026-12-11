@@ -27,6 +27,7 @@ import {
   type HandoffMessage, type SubTopicNote, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles } from "./sub-topic-files.js";
+import { WEB_CHAT_FILE } from "./web-chat-store.js";
 
 /** What a status line in a web chat may carry for the page (sub-topic cards). */
 export interface SubTopicLineMeta {
@@ -85,7 +86,7 @@ export interface SubTopicStart {
 export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
-export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null }
+export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null; since: number }
 
 type UncommittedLike = Error & { code?: string; path?: string; changes?: number | null };
 
@@ -212,6 +213,7 @@ export class SubTopicController {
       parent: input.parent, startedBy: input.startedBy, title, ...(brief ? { brief } : {}),
       ...(input.summary !== undefined ? { summary: input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) } : { history: history ?? [] }),
       folder: top ? { kind: "worktree", path: childDir, branch: branch! } : { kind: "folder", path: childDir, parentPath: parentDir },
+      historyPath: join(this.host.agendHome, "workspaces", input.parent, WEB_CHAT_FILE),
     });
     if (!await this.host.tell(name, handoff).catch(() => false)) this.host.logger.warn({ child: name }, "The sub-topic's handoff was not accepted");
     this.host.chatLine(input.parent, `Sub-topic started: ${title}`, { label: title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "started", child: name, title });
@@ -392,7 +394,7 @@ export class SubTopicController {
     } catch (err) {
       const e = err as UncommittedLike;
       if (e?.code === "uncommitted_changes") {
-        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null });
+        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now() });
         this.host.needsYouChanged();
         return { error: e.message };
       }

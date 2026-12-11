@@ -61,6 +61,9 @@ export function activeSince(record: SubTopicRecord, lastActivity: number): numbe
   return Math.max(lastActivity, Date.parse(record.reopened_at ?? record.started_at) || 0);
 }
 
+/** What a child is refused, whatever its tool set (§12): creating agents (E4) and sub-topics of its own (E3). */
+export const SUB_TOPIC_REFUSED_TOOLS: ReadonlySet<string> = new Set(["create_instance", "deploy_template", "replace_instance", "propose_sub_topic"]);
+
 /** A child, with its record, or null. */
 export function subTopicOf(config: object | null | undefined): SubTopicRecord | null {
   const c = config as { parent?: unknown; sub_topic?: unknown } | null | undefined;
@@ -165,6 +168,8 @@ export interface HandoffInput {
   /** Agent-proposed: the parent agent's own summary. */
   summary?: string;
   folder: { kind: "worktree"; path: string; branch: string } | { kind: "folder"; path: string; parentPath: string };
+  /** The parent's web chat history file (the child reads it with its own file tools). */
+  historyPath: string;
 }
 
 /**
@@ -195,7 +200,7 @@ export function handoffText(input: HandoffInput): string {
     `- You are a copy of ${field(input.parent)}, working in a folder of your own: ${where}`,
     `- soul.md and the skills copied from ${field(input.parent)} are read-only for your work. Put any changes you want to them in your conclusion.`,
     "- Don't create agents or start sub-topics.",
-    `- You may read ${field(input.parent)}'s web chat history for more context.`,
+    `- You may read ${field(input.parent)}'s web chat history for more context: ${input.historyPath}`,
     `- When the person closes this sub-topic, you'll be asked for a conclusion for ${field(input.parent)}.`,
   );
   return lines.join("\n");

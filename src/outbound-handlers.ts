@@ -66,6 +66,7 @@ import {
   GetEffortArgs,
   ProposeUpdateArgs,
   ClosePollArgs,
+  ProposeSubTopicArgs,
   KiroEngineStatusArgs,
   MigrateKiroInstanceArgs,
   ReconcileKiroInstanceArgs,
@@ -1375,6 +1376,18 @@ const closePoll: Handler = async (ctx, rawArgs, respond, meta) => {
   const r = await fm.closePollEarly(instance, v.data.poll_id);
   if (r.ok) respond({ closed: true, poll_id: v.data.poll_id, voted: r.voted });
   else respond(null, `close_poll: ${r.error}`);
+};
+
+/** M-4350 PR 2: an agent proposes a sub-topic of itself — a card in its web chat; a person's Start click opens it. */
+const proposeSubTopic: Handler = (ctx, rawArgs, respond, meta) => {
+  const v = validateArgs(ProposeSubTopicArgs, rawArgs, "propose_sub_topic");
+  if (!v.ok) { respond(null, v.error); return; }
+  const fm = ctx as unknown as { subTopics?(): import("./sub-topic-controller.js").SubTopicController };
+  const instance = meta?.instanceName;                                     // the caller's own, never an argument
+  if (!instance || !fm.subTopics) { respond(null, "propose_sub_topic is not available here"); return; }
+  const r = fm.subTopics().propose(instance, v.data);
+  if ("error" in r) respond(null, `propose_sub_topic: ${r.error}`);
+  else respond({ proposed: true, id: r.id, note: "A card with Start and Not now is in your web chat. Nothing starts until a person clicks Start." });
 };
 
 /** M-3694 (S-265): General proposes an AgEnD update; nothing changes until a fleet admin confirms the card. */
@@ -2966,6 +2979,7 @@ export const outboundHandlers = new Map<string, Handler>([
   ["get_effort", getEffort],
   ["propose_update", proposeUpdate],
   ["close_poll", closePoll],
+  ["propose_sub_topic", proposeSubTopic],
   ["kiro_engine_status", kiroEngineStatusHandler],
   ["propose_contact_change", proposeContactChange],
   ["contact_state", contactState],

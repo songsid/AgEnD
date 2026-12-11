@@ -102,6 +102,9 @@ const DEFS: Array<[string, ZodType, string]> = [
     + " The task-board skill has every action and rule."],
   ["post_decision", schemas.PostDecisionArgs,
     "Record a decision. scope='team' is visible to every member of a team, wherever they work — use it for your team's workflow rules, review policies and conventions; it is the default when you are in a team (pass team to choose when you are in several). scope='project' is visible only to instances in this exact working directory (the default when you are in no team). scope='fleet' is visible to EVERY instance on the fleet — only for rules every team follows; on a fleet with several teams, ask whether the other teams need it before posting it there."],
+  ["propose_sub_topic", schemas.ProposeSubTopicArgs,
+    "Propose a sub-topic: a child chat where a person continues one thread of this conversation with a copy of you. Posts a card in your web chat. "
+    + "Only a person's Start click opens it. Give a title, a brief, and your own summary of what the child needs to know."],
   ["close_poll", schemas.ClosePollArgs,
     "Close one of your open polls now, before its deadline (for example when everyone has answered). It returns how many people voted; the per-option results arrive later as one `[poll results]` message, as when it times out."],
   ["list_decisions", schemas.ListDecisionsArgs,

@@ -35,7 +35,7 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
-import { subTopicOf } from "./sub-topic.js";
+import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -20379,6 +20379,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
+    // M-4350 PR 2 (§12): a sub-topic creates no agents and starts no sub-topics (depth 1), whatever its tool set.
+    if (SUB_TOPIC_REFUSED_TOOLS.has(tool) && subTopicOf(this.fleetConfig?.instances[instanceName])) {
+      return { allowed: false, message: tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL };
+    }
     // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
     if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);
@@ -25167,6 +25171,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const guidance = h.reason ? t(`hub.provider.${h.reason}`) : "";
         return { side: h.side, code: h.code, since: h.since, detail: guidance && guidance !== `hub.provider.${h.reason}` ? guidance : t(`hub.hold.${h.code}`) };
       }),
+      subTopicDeletes: () => this.subTopicsCtl?.pendingDeletions() ?? [],
       tmuxHolds: () => [...(this.tmuxHold ? [{ instance: null, ...this.tmuxHold }] : []), ...this.updateHoldNotice(),
         ...[...this.legacyWindowHolds].map(([instance, h]) => ({ instance, ...h }))],
       configIssues: () => (this.configHistory?.currentIssues() ?? []).map(issue => ({
