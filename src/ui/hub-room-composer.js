@@ -206,17 +206,34 @@ export function retryable(r) {
  */
 const SLOW_READ_MS = 1000;
 /**
- * M-4394: what was typed in each room and ask chat — its text, the bound mentions and the message it replies to — kept
- * for the page's life, as the Fleet chat keeps its drafts (chat-store.js). Keyed by the caller (`draftKey`: the signed-in
- * account and the room), so a draft is only ever its own room's; a successful send empties it.
+ * M-4394: what was typed in each room and ask chat — its text, the bound mentions, the message it replies to, and the key
+ * of a send whose outcome is unknown (retry) — kept for the page's life, as the Fleet chat keeps its drafts
+ * (chat-store.js). Keyed by the caller (`draftKey`: the sign-in and the room), so a draft is only ever its own room's;
+ * a successful send empties it; a session boundary drops them all.
+ * #5146 review: each draft has a version (it moves only when what it holds changes) and the page an epoch (it moves when
+ * the drafts are dropped): a send that is refused after its composer is gone puts its draft back only when nothing newer
+ * was typed for that room since the send emptied it, and only in the session it was sent from.
  */
-const hubDrafts = new Map();
+const hubDrafts = new Map(), draftVersions = new Map();
+let draftEpoch = 0;
+const draftSig = (d) => (d && (d.text || d.reply) ? JSON.stringify([d.text || "", (d.bindings || []).map((b) => [b.id, b.name, b.start]), d.reply ?? null, d.retry ?? null]) : "");
 export function hubDraft(key) { return key ? hubDrafts.get(key) || null : null; }
-/** A Hub session reset (signed out, another account): its drafts go with it. */
-export function forgetHubDrafts() { hubDrafts.clear(); }
+export function hubDraftVersion(key) { return draftVersions.get(key) || 0; }
+export function hubDraftEpoch() { return draftEpoch; }
+/** A session boundary (signed out, another account, a session reset): every draft goes, and older sends are fenced. */
+export function forgetHubDrafts() { hubDrafts.clear(); draftVersions.clear(); draftEpoch++; }
 export function keepHubDraft(key, draft) {
   if (!key) return;
-  if (draft && (draft.text || draft.reply)) hubDrafts.set(key, draft); else hubDrafts.delete(key);
+  const next = draftSig(draft);
+  if (next === draftSig(hubDrafts.get(key))) return;                  // the same as kept: no new version
+  if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
+  draftVersions.set(key, hubDraftVersion(key) + 1);
+}
+/** A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended (`epoch`). */
+export function restoreHubDraft(key, draft, since, epoch) {
+  if (!key || epoch !== draftEpoch || hubDraftVersion(key) !== since) return false;
+  keepHubDraft(key, draft);
+  return true;
 }
 export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
@@ -228,12 +245,13 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
   useEffect(() => { if (saved?.reply && !reply) onReply(saved.reply); }, [draftKey]);
   // …and what is in the box now is the room's draft (the send empties the box at once, so a sent draft is gone). Kept as
   // each change is drawn (a layout effect), not after the next paint: a room left within that frame keeps its last state.
-  useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply }); }, [draftKey, value, reply]);
+  useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply, retry: retryOf.current }); }, [draftKey, value, reply]);
   const own = useRef(null), input = inputRef || own;
   // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying
   // that same draft sends the same key, so a post the Hub stored before its answer was lost is not stored twice; a changed
   // draft is a new post with a new key.
-  const retryOf = useRef(null);
+  // #5146 review: a draft brought back carries its send's key, so retrying the same words after a room switch is the same post.
+  const retryOf = useRef(saved?.retry || null);
   const [caret, setCaret] = useState(0);
   const at = mentionAt(value, caret), options = at ? mentionOptions(detail, at.query) : [];
   const palette = at && options.length ? options : null, chosen = palette ? palette[Math.min(pick, palette.length - 1)] : null;
@@ -287,6 +305,10 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     // unless something new was typed meanwhile.
     const was = { value, bindings: bindings.current, reply };
     setValue(""); bindings.current = []; onReply(null);
+    // #5146 review: the room's draft is empty from this send on, at once (whether or not this composer is still here when
+    // the answer comes); `since`/`epoch`: what a refusal may put back, below.
+    keepHubDraft(draftKey, null);
+    const since = hubDraftVersion(draftKey), epoch = hubDraftEpoch();
     const mentions = boundMentions(was.value, detail, was.bindings), replyTo = was.reply ? was.reply.roomMessage : undefined;
     const draft = JSON.stringify([text, mentions, replyTo ?? null]);
     const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
@@ -295,6 +317,9 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
     retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;
     if (!r.ok) {
+      // The room's draft again — with this send's key — unless something newer was typed for the room since (here or in
+      // the room opened again), or the session it was sent from has ended. Then the box here, if it is still shown and empty.
+      restoreHubDraft(draftKey, { text: was.value, bindings: was.bindings.map((b) => ({ ...b })), reply: was.reply, retry: retryOf.current }, since, epoch);
       if (!input.current?.value) { setValue(was.value); bindings.current = was.bindings; if (was.reply) onReply(was.reply); }
       setMsg({ text: refusalText(r), retry: retryable(r) });
     }
