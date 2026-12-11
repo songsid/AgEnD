@@ -49,6 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
+import * as hubRoomThread from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 // #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
 // an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
@@ -264,10 +265,12 @@ function setSession(next) {
   // still out under the old session: a refusal that lands later restores nothing). #5160 (leader): the same login signing
   // in again in this page gets its drafts back — hubDraftsSessionChanged parks them for that login (an older composer a
   // tab kept has no such call: then they go, as before).
+  // M-4396: the room outboxes too (read through the namespace: a tab that kept an older hub-room-thread.js still links).
   if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) {
     const signed = (x) => (x && x.login ? `${x.login}\n${x.csrf || ""}` : null);
     if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
     else forgetHubDrafts();
+    hubRoomThread.forgetHubOutbox?.();
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
@@ -2314,4 +2317,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }

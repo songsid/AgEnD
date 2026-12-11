@@ -180,7 +180,10 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
   }
   const sendNow = (pg: AppPage) => fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
 
-  it("room: refused after the person left — the room's draft comes back; something newer typed meanwhile wins", async () => {
+  // Prism on #5159: the send lives in the room's outbox, not in the page — a refusal while away waits there as its bubble
+  // (never written over a draft typed since); Retry from it is the same post.
+  const outBubble = (pg: AppPage) => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
+  it("room: refused after the person left — its bubble is waiting when the room is opened again; Retry is the same post; a draft typed meanwhile stays", async () => {
     const { pg, posts, release } = await heldRoom();
     await type(box(pg), "Refused while away");
     sendNow(pg);
@@ -188,30 +191,31 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     await open(pg, "room-rd");                                          // left before the answer
     release(503); await settle(30);                                     // refused (busy) while away
     await open(pg, "room-weekly");
-    expect(box(pg).value).toBe("Refused while away");
-    // Control: refused again while away, but the person came back and typed something new before the answer.
-    sendNow(pg);
+    await until(() => outBubble(pg)?.classList.contains("out-failed"));
+    expect(outBubble(pg).textContent).toContain("Refused while away");
+    expect(box(pg).value).toBe("");
+    await type(box(pg), "Newer words");                                 // typed while the bubble waits
+    fire(outBubble(pg).querySelector('[data-act="retryOut"]'), "click");
     await until(() => posts.length === 2);
-    await open(pg, "room-rd"); await open(pg, "room-weekly");
-    await type(box(pg), "Newer words");
-    release(503); await settle(30);
-    await open(pg, "room-rd"); await open(pg, "room-weekly");
-    expect(box(pg).value).toBe("Newer words");
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
+    await open(pg, "room-rd");
+    release(503); await settle(30);                                     // refused again, away again
+    await open(pg, "room-weekly");
+    await until(() => outBubble(pg)?.classList.contains("out-failed"));
+    expect(box(pg).value).toBe("Newer words");                          // the draft is the person's: nothing written over it
   });
 
-  it("room: an ambiguous send (stored, answer lost), the room left and opened again: Retry of the same words is the same post", async () => {
+  it("room: an ambiguous send (stored, answer lost): the Hub's copy replaces the sending bubble — nothing comes back to retry, stored once (M-4396)", async () => {
     const { pg, fx, posts, release } = await heldRoom();
     await type(box(pg), "Stored but unanswered");
     sendNow(pg);
     await until(() => posts.length === 1);
     release("lost");
-    await until(() => pg.root.querySelector(".hub-room-page p.err"));
+    const mine = () => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Stored but unanswered"));
+    await until(() => mine().length === 1 && !pg.root.querySelector(".hub-room-page .thread .msg.out"));
     await open(pg, "room-rd"); await open(pg, "room-weekly");
-    expect(box(pg).value).toBe("Stored but unanswered");
-    sendNow(pg);
-    await until(() => posts.length === 2);
-    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
-    release(503);                                                       // (its answer does not matter here)
+    expect(box(pg).value).toBe("");
+    expect(posts).toHaveLength(1);
     expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Stored but unanswered")).toHaveLength(1);
   });
 
@@ -280,23 +284,22 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     expect(composer.hubDraft(`ask\nasker\nowned-fixture\n${A}`)).toBeNull();
   });
 
-  it("#5146 review: back in the room before the refusal lands — the box shown then gets the draft and its key; a newer edit, even cleared, wins", async () => {
+  it("Prism on #5159: back in the room before the refusal lands — the bubble shown there turns failed with its buttons; the box is left alone", async () => {
     const { pg, posts, release } = await heldRoom();
     await type(box(pg), "Back before the answer");
     sendNow(pg);
     await until(() => posts.length === 1);
-    await open(pg, "room-rd"); await open(pg, "room-weekly");           // back, the answer still out: an empty box
+    await open(pg, "room-rd"); await open(pg, "room-weekly");           // back, the answer still out: its bubble, still sending
+    await until(() => outBubble(pg)?.classList.contains("out-sending"));
     expect(box(pg).value).toBe("");
+    await type(box(pg), "edit");
     release(503);
-    await until(() => box(pg).value === "Back before the answer");     // the refusal puts it into the box shown now
-    sendNow(pg);                                                        // Retry from that box: the same post's key
+    await until(() => outBubble(pg)?.classList.contains("out-failed"));
+    expect(box(pg).value).toBe("edit");
+    fire(outBubble(pg).querySelector('[data-act="retryOut"]'), "click"); // Retry: the same post's key
     await until(() => posts.length === 2);
     expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
-    // Control: typed and then cleared while the answer was out — the empty box is the newer draft; nothing comes back.
-    await open(pg, "room-rd"); await open(pg, "room-weekly");
-    await type(box(pg), "edit"); await type(box(pg), "");
     release(503); await settle(30);
-    expect(box(pg).value).toBe("");
   });
 
   it("#5146 review: one-to-one chat — back before the refusal lands: the view shown then gets the question", async () => {
@@ -330,7 +333,7 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     await until(() => ask(p).value === "Back before the answer?");
   });
 
-  it("#5146 review: a key's files travel with it — the same words retried after a room switch with other files are a new post", async () => {
+  it("#5146 review + M-4396: a stored send with a file whose answer was lost: the Hub's copy stands, nothing comes back to send twice", async () => {
     const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
     const posts: any[] = [];
     let lose = true;
@@ -359,14 +362,12 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     await until(() => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")].some((c: any) => c.getAttribute("data-state") === "ready"));
     await type(box(pg), "See the plan");
     sendNow(pg);
-    await until(() => pg.root.querySelector(".hub-room-page p.err"));
+    // M-4396: stored, its answer lost — the Hub's copy (with its file) replaces the sending bubble; nothing to retry.
+    await until(() => posts.length === 1 && !pg.root.querySelector(".hub-room-page .thread .msg.out"));
     expect(posts[0]).toMatchObject({ text: "See the plan", files: [FILE_ID] });
-    await open(pg, "room-rd"); await open(pg, "room-weekly");           // the file chip is gone with the old page
-    expect(box(pg).value).toBe("See the plan");
-    sendNow(pg);                                                        // the same words, without the file
-    await until(() => posts.length === 2);
-    expect(posts[1].files).toBeUndefined();
-    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    await open(pg, "room-rd"); await open(pg, "room-weekly");
+    expect(box(pg).value).toBe("");
+    expect(posts).toHaveLength(1);
   });
 
   it("#5146 review: Wrap turns over on each press even when this browser refuses to store it", async () => {

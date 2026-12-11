@@ -184,6 +184,14 @@ export function refusalText(r) {
     : status >= 500 || code === "unavailable" ? "sendUnavailable" : "";
   return hroom("notSentBecause", why ? hroom(why) : hroom("sendRefused", code || String(status)));
 }
+/**
+ * M-4396: why a send was refused, for a sending bubble, which says "Not sent: {0}" itself: refusalText without its own
+ * "Not sent: " (the pacing refusal carries it too), so the bubble never says it twice.
+ */
+export function refusalReason(r) {
+  const text = refusalText(r), lead = hroom("notSentBecause", "");
+  return lead && text.startsWith(lead) ? text.slice(lead.length) : text;
+}
 /** M-4027: a new post's idempotency key (the Hub takes a UUID). */
 export function newPostKey() {
   if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
@@ -309,13 +317,31 @@ export function watchHubDraft(key, fn) {
   const set = draftWatchers.get(key) || new Set(); set.add(fn); draftWatchers.set(key, set);
   return () => { set.delete(fn); if (!set.size) draftWatchers.delete(key); };
 }
+/**
+ * M-4396: a failed send put back in its room's box (the sending bubble's Put back): its words before what is typed there
+ * now (each mention moved with them), its reply when none is started, and its post key while nothing else was typed.
+ */
+export function putBackHubDraft(key, put) {
+  if (!key || !put) return false;
+  const cur = hubDraft(key) || { text: "", bindings: [] };
+  const lead = put.text ? (cur.text ? `${put.text}\n` : put.text) : "";
+  const draft = {
+    text: lead + (cur.text || ""),
+    bindings: [...(put.bindings || []).map((b) => ({ ...b })), ...(cur.bindings || []).map((b) => ({ ...b, start: b.start + lead.length }))],
+    reply: cur.reply || put.reply || null,
+    retry: cur.text ? null : (put.retry || null),
+  };
+  keepHubDraft(key, draft);
+  for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
+  return true;
+}
 export function restoreHubDraft(key, draft, since, epoch) {
   if (!key || epoch !== draftEpoch || hubDraftVersion(key) !== since) return false;
   keepHubDraft(key, draft);
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
 }
-export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
+export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -332,6 +358,10 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
   // each change is drawn (a layout effect), not after the next paint: a room left within that frame keeps its last state.
   useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply, retry: retryOf.current }); }, [draftKey, value, reply]);
   const own = useRef(null), input = inputRef || own;
+  // M-4396: the room page's sending bubble says a refusal in these words and puts a failed send back through here.
+  if (bubbleRef) bubbleRef.current = { refusal: refusalReason, putBack: (put) => putBackHubDraft(draftKey, put),
+    // A send's room left before its refusal: that room's draft comes back, unless something newer was typed for it since.
+    restore: (key, draft, since, epoch) => restoreHubDraft(key, draft, since, epoch) };
   // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying
   // that same draft sends the same key, so a post the Hub stored before its answer was lost is not stored twice; a changed
   // draft is a new post with a new key.
@@ -397,11 +427,16 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     const mentions = boundMentions(was.value, detail, was.bindings), replyTo = was.reply ? was.reply.roomMessage : undefined;
     const draft = JSON.stringify([text, mentions, replyTo ?? null]);
     const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
-    // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it.
+    // M-4396: what the room page needs to put this send back in the box (its words as typed, mentions, reply).
+    // M-4396 (Prism on #5159): a put-back post's key goes with the files it was posted with (the room page decides
+    // whether this send is that same post).
+    const retryFiles = retryOf.current?.draft === draft && typeof retryOf.current.files === "string" ? retryOf.current.files : undefined;
+    // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it. (A room page
+    // takes it into its outbox at once, which holds it from there.)
     const sendHold = {};
     holdSend(sendHold, true);
     let r;
-    try { r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey }); }
+    try { r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch, ...(retryFiles !== undefined ? { retryFiles } : {}) }); }
     finally { queueMicrotask(() => holdSend(sendHold, false)); }   // after a refusal has put the draft back (below)
     setBusy(false);
     // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
