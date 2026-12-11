@@ -144,6 +144,26 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     for (let i = 0; i <= time.FULL_KEPT_MAX + 10; i++) time.chatTimeFull(1_800_000_000_000 + i * 60_000);
     expect(time.chatTimeFull(ts)).toMatch(/2026/);
   });
+  it("a chat at its newest end holds what a reload reads; a reader scrolled up keeps the live 500; reaching the top reads older again", async () => {
+    const store = await import("/ui/js/chat-store.js") as Mod;
+    const reads: string[] = [];
+    const fetch = async (path: string) => { reads.push(path); return { ok: true, status: 200, json: async () => ({ messages: [{ boot: "bb", id: 0, instance: "w", sender: "w", role: "agent", text: "older", ts: new Date(1_800_000_000_000).toISOString() }], more: false }) }; };
+    const st = store.createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: () => {} });
+    st.setCurrent("w");
+    const msg = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
+    for (let id = 1; id <= 600; id++) st.ingest(msg(id));
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+    expect(st.state.msgs.w.at(-1).id).toBe(600);
+    st.setReadingUp("w", true);                                         // the reader scrolls up: nothing more goes
+    for (let id = 601; id <= 1000; id++) st.ingest(msg(id));
+    expect(st.state.msgs.w).toHaveLength(500);
+    st.setReadingUp("w", false);                                        // back at the newest: the next message trims
+    st.ingest(msg(1001));
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+    expect(st.pagingState("w").olderMore).toBe(true);                   // the top still offers what went
+    expect(await st.loadOlder("w")).toBe(true);
+    expect(reads.at(-1)).toMatch(/^\/ui\/history\/older\?instance=w&before=bb-802/);
+  });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };
     const g = { key: "act:t:0", ended: true, items: [s1, s2], trailing: [], from: 1, to: 2 };
