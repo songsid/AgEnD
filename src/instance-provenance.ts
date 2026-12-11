@@ -153,13 +153,14 @@ export class InstanceProvenance {
   }
 
   /**
-   * A creator delete's grant: asked again before every destructive step of the removal. It holds only while `caller`
-   * is still `target`'s creator by the same two nonces it was granted on. Null when there is no grant to begin with.
+   * A creator delete's grant: asked again before every destructive step of the removal. It holds only while the
+   * target is still the agent it was granted on (its own nonce) and `caller` is still its creator, which pins the
+   * caller's nonce too (the target's record holds it). Null when there is no grant to begin with.
    */
   grant(caller: string, target: string): (() => boolean) | null {
     if (!this.isCreator(caller, target)) return null;
-    const callerNonce = this.load().get(caller)!.nonce, targetNonce = this.load().get(target)!.nonce;
-    return () => this.isCreator(caller, target) && this.load().get(caller)?.nonce === callerNonce && this.load().get(target)?.nonce === targetNonce;
+    const targetNonce = this.load().get(target)!.nonce;
+    return () => this.isCreator(caller, target) && this.load().get(target)?.nonce === targetNonce;
   }
 
   /**
@@ -204,12 +205,6 @@ export class InstanceProvenance {
     records.set(name, { ...record });
     this.undurable.delete(name);
     if (!this.save()) { records.delete(name); this.undurable.add(name); }
-  }
-
-  /** A reload (fleet.yaml edited by hand): every name added or taken out loses its record, best effort. */
-  configChanged(before: { instances?: Record<string, unknown> } | null | undefined, after: { instances?: Record<string, unknown> } | null | undefined): void {
-    const { added, removed } = changedNames(before, after);
-    this.forget(...added, ...removed);
   }
 
   /** At startup and reload: a record whose name isn't in the config goes. */

@@ -292,6 +292,20 @@ describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", 
     expect(fleet({}, f.dataDir).fm.instanceProvenance.isCreator("lead", kid)).toBe(false);
   });
 
+  it("a missing ledger reads as no creator, never as a match: no file, or no ledger at all (a FleetManager with no dataDir)", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    rmSync(join(f.dataDir, INSTANCE_PROVENANCE_FILE));
+    const again = fleet({}, f.dataDir);
+    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
+    // No ledger at all: the creator check finds nothing to match.
+    const noLedger = Object.create(again.fm, { instanceProvenance: { value: undefined } });
+    let error: string | undefined;
+    await outboundHandlers.get("delete_instance")!(noLedger as never, { name: kid }, (_r, e) => { error = e; }, { instanceName: "lead" } as never);
+    expect(error).toBe(denied("lead"));
+    expect(again.saved()[kid]).toBeDefined();
+  });
+
   it("an unreadable ledger file: nobody is anyone's creator", async () => {
     const f = fleet();
     const kid = await f.create("lead");
@@ -319,6 +333,15 @@ describe("replace_instance (Fable's condition 3)", () => {
     expect((await replace(f, "lead")).error).toMatch(/instance provenance could not be updated durably; the agent is not replaced/);
     failLedgerWrites(f.fm, false);
     expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
+  });
+
+  it("a rollback whose restore can't be written keeps no record in memory either: memory never grants more than the file", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    vi.spyOn(f.fm.lifecycle, "start").mockImplementationOnce(async () => { failLedgerWrites(f.fm, true); throw new Error("spawn failed"); });
+    expect((await replace(f, "lead")).error).toMatch(/Failed to replace instance/);
+    expect(f.fm.instanceProvenance.get("lead")).toBeUndefined();
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
   });
 
   it("rollback restore: a replace that fails puts the record back, so the agent is still its children's creator", async () => {
@@ -401,6 +424,59 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect((await replace(f, "lead")).result).toMatchObject({ success: true });
     gate.release();
     expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("a held creator delete whose target is deleted, then re-created under its name by the same creator, stops: the grant was for the old agent", async () => {
+    const f = fleet();
+    const dir = temp("agend-4372-kid-");
+    const kid = await f.create("lead", { directory: dir });
+    const { gate, entered } = holdPreflight(f);
+    const deleting = f.call("delete_instance", { name: kid }, "lead");
+    await entered.promise;
+    expect((await f.call("delete_instance", { name: kid }, "admin")).error).toBeUndefined();
+    expect(await f.create("lead", { directory: dir })).toBe(kid);
+    expect(f.fm.instanceProvenance.isCreator("lead", kid)).toBe(true);
+    gate.release();
+    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("a held creator delete of a worktree agent whose target is replaced meanwhile never stops it or touches its worktree", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    f.fm.fleetConfig!.instances[kid]!.worktree_source = temp("agend-4372-src-");
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown>;
+    const group = vi.spyOn(lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    const worktree = vi.spyOn(lifecycle, "removeWorktreeKeepingWork").mockResolvedValue(undefined);
+    const { gate, entered } = holdPreflight(f);
+    const deleting = f.call("delete_instance", { name: kid }, "lead");
+    await entered.promise;
+    expect((await replace(f, kid)).result).toMatchObject({ success: true });
+    const stop = vi.mocked(f.fm.lifecycle.stop); stop.mockClear();
+    gate.release();
+    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect(group).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(worktree).not.toHaveBeenCalled();
+    expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("a creator delete whose caller is replaced during the removal's own steps stops before the agent is stopped", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const gate = held<null>(), entered = held<void>();
+    const lifecycle = f.fm.lifecycle as unknown as Record<string, (...a: unknown[]) => unknown>;
+    vi.spyOn(lifecycle, "agentProcessGroup").mockImplementationOnce(async () => { entered.release(); return gate.promise; });
+    const stop = vi.mocked(f.fm.lifecycle.stop);
+    const deleting = f.call("delete_instance", { name: kid }, "lead");
+    await entered.promise;
+    expect((await replace(f, "lead")).result).toMatchObject({ success: true });
+    stop.mockClear();
+    gate.release(null);
+    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect(stop).not.toHaveBeenCalledWith(kid, expect.anything());
+    expect(stop).not.toHaveBeenCalledWith(kid);
     expect(f.saved()[kid]).toBeDefined();
   });
 

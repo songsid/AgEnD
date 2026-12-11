@@ -11294,10 +11294,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.loadedFleetSource = selected;
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
-    // M-4372: at a reload, a name added or removed by hand loses its record (the file may still hold one memory
-    // dropped); at startup and reload, a record whose agent isn't in fleet.yaml goes.
-    if (peopleBefore) this.instanceProvenance.configChanged(peopleBefore, loaded);
-    this.instanceProvenance.reconcile(loaded);
+    // M-4372: at startup and reload, a record whose agent isn't in fleet.yaml goes (and a drop the file never got is
+    // written again). Memory never holds a record for a name the config lacks, so a name added by hand has none.
+    if (this.dataDir) this.instanceProvenance.reconcile(loaded);
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
@@ -22315,7 +22314,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.observeHubAgentIncarnations(true);
     if (!this.savedFleetConfigSnapshot) this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     // M-4372 (#5104 review): likewise, a name this save adds or removes loses its creator record durably first.
-    this.instanceProvenance.beforeSave(this.savedFleetConfigSnapshot, this.fleetConfig);
+    if (this.dataDir) this.instanceProvenance.beforeSave(this.savedFleetConfigSnapshot, this.fleetConfig);
     normalizeNoticeDelivery(this.fleetConfig);
     normalizeOfficeStorage(this.fleetConfig);
     explicitPatches = explicitPatches.flatMap(patch => {
@@ -22773,7 +22772,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); check();
     }
     const beforeRemoval = (): void => {
-    assertRemovalGranted(authorization, name);
     // Drop cached pane context — the map is keyed by instance name and nothing
     // else evicted deleted entries, so it grew for the life of the process.
     forgetInstanceContext(name);

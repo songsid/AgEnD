@@ -3017,7 +3017,6 @@ export class InstanceLifecycle {
 
     // Remove from fleet config and save
     const persist = (): void => {
-      assertRemovalGranted(authorization, name);   // M-4372: the last check, in the commit itself
       const instances = this.ctx.fleetConfig!.instances;
       delete instances[name];
       const children = clearReportingParent(instances, name);
@@ -3029,6 +3028,7 @@ export class InstanceLifecycle {
         throw error;
       }
     };
+    // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before persist).
     if (execution) execution.mutate(persist); else { check(); persist(); }
     clearPausedMarker(this.ctx.getInstanceDir(name));
 
