@@ -20,6 +20,7 @@ export class SchedulerDb {
   readonly board: TaskBoard;
   /** #3647: the dispatcher-liveness episodes (whose assignee stopped, who was told). */
   readonly liveness: LivenessLedger;
+  readonly requestLiveness: LivenessLedger;
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath);
@@ -168,6 +169,7 @@ export class SchedulerDb {
     `);
     this.board = new TaskBoard(this.db);
     this.liveness = new LivenessLedger(this.db);
+    this.requestLiveness = new LivenessLedger(this.db, "request");
     this.board.migrate();
     // files on cards live beside the database (`task-files/`); a database with no place on disk takes none.
     if (dbPath && dbPath !== ":memory:") this.board.setFiles(new TaskFileStore(join(dirname(dbPath), "task-files")));

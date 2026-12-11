@@ -1329,6 +1329,42 @@ export class DeliveryOutbox extends EventEmitter {
     return rows.map(mapObligation);
   }
 
+  /** Liveness needs both delivered reply obligations and admitted requests still waiting to reach their target. */
+  requestLivenessWaits(): Array<{ sender: string; target: string; deliveredAt: number | null }> {
+    const hasReturns = hasTable(this.db, REQUEST_CONTEXT_RETURNS_TABLE);
+    const legacyOnly = hasReturns
+      ? `AND NOT EXISTS (SELECT 1 FROM ${REQUEST_CONTEXT_RETURNS_TABLE} r WHERE r.request_delivery_id=d.delivery_id)` : "";
+    const kinds = REPLY_OBLIGATION_KINDS.map(() => "?").join(",");
+    const pending = DELIVERY_ON_ITS_WAY_STATES.map(() => "?").join(",");
+    const rows = this.db.prepare(`
+      SELECT sender,target,MIN(delivered_at) AS delivered_at FROM (
+        SELECT o.requester_instance AS sender,o.owner_instance AS target,o.last_asked_at AS delivered_at
+        FROM reply_obligations o JOIN deliveries d ON d.delivery_id=o.request_delivery_id
+        WHERE o.state='open' ${legacyOnly}
+        UNION ALL
+        SELECT d.source_instance,d.target_instance,NULL
+        FROM deliveries d WHERE d.state IN (${pending}) AND d.kind IN (${kinds})
+          AND d.correlation_id IS NOT NULL AND json_extract(d.payload_json,'$.meta.requires_reply')='true'
+          ${legacyOnly}
+          AND NOT EXISTS (
+            SELECT 1 FROM deliveries a WHERE a.correlation_id=d.correlation_id AND a.created_seq>d.created_seq
+              AND a.source_instance=d.target_instance AND a.target_instance=d.source_instance AND a.kind IN (${kinds})
+          )
+        ${hasReturns ? `UNION ALL
+        SELECT d.source_instance,d.target_instance,
+          CASE WHEN d.state='delivered' THEN d.finished_at END
+        FROM ${REQUEST_CONTEXT_RETURNS_TABLE} r JOIN deliveries d ON d.delivery_id=r.request_delivery_id
+        WHERE r.state='open' AND r.requester_instance=d.source_instance AND r.responder_instance=d.target_instance
+          AND (d.state='delivered' OR d.state IN (${pending}))
+          AND json_extract(d.payload_json,'$.meta.requires_reply')='true'` : ""}
+      ) WHERE sender<>target GROUP BY sender,target
+    `).all(...DELIVERY_ON_ITS_WAY_STATES, ...REPLY_OBLIGATION_KINDS, ...REPLY_OBLIGATION_KINDS,
+      ...(hasReturns ? DELIVERY_ON_ITS_WAY_STATES : [])) as Array<{ sender: string; target: string; delivered_at: string | null }>;
+    return rows.map(({ sender, target, delivered_at }) => ({
+      sender, target, deliveredAt: delivered_at ? Date.parse(delivered_at) || null : null,
+    }));
+  }
+
   getReplyObligation(correlationId: string, requesterInstance: string, ownerInstance: string): ReplyObligation | undefined {
     const row = this.db.prepare(`
       SELECT * FROM reply_obligations WHERE correlation_id=? AND requester_instance=? AND owner_instance=?
