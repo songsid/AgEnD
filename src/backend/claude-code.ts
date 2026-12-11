@@ -977,7 +977,7 @@ export function claudeAccountOwnerDialogActive(pane: string): boolean {
  */
 export type ClaudeAccountDialog =
   | { step: "choose"; question: string; labels: string[]; kinds: Array<"exit" | "change" | "copy" | "continue">; cursor: number | null;
-      account: string | null; copyTarget: string | null }
+      account: string | null; copyTarget: string | null; identityConflict: boolean }
   | { step: "confirm"; question: string; labels: string[]; cursor: number | null; target: string };
 const ACCOUNT_CHOOSE_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to exit[ \t]*$/;
 const ACCOUNT_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/;
@@ -999,7 +999,7 @@ export function claudeAccountDialog(pane: string): ClaudeAccountDialog | null {
   const optionRows = rows.slice(start, end + 1);
   const cursors = optionRows.map((r, k) => /^[ \t]*❯/.test(r) ? k : -1).filter(k => k >= 0);
   const cursor = cursors.length === 1 ? cursors[0]! : null;
-  let title = -1, account: string | null = null, described = 0;
+  let title = -1, account: string | null = null, described = 0, identityConflict = false;
   for (let j = start - 1; j >= 0 && j >= start - 12; j--) {
     const row = rows[j]!;
     if (choose ? ACCOUNT_OWNER_TITLE.test(row) : ACCOUNT_COPY_TITLE.test(row)) { title = j; break; }
@@ -1007,7 +1007,8 @@ export function claudeAccountDialog(pane: string): ClaudeAccountDialog | null {
     if (choose) {
       const id = ACCOUNT_IDENTITY_ROW.exec(row);
       if (!id) return null;
-      if (id[1] === "Logged in as") account = id[2]!;
+      // Two "Logged in as" rows that differ: no one identity (Prism #5144) — never acted on; the person's card stays.
+      if (id[1] === "Logged in as") { if (account !== null && account !== id[2]) identityConflict = true; account = id[2]!; }
     } else if (++described > 6 || option.test(row)) return null;
   }
   if (title < 1 || !ACCOUNT_DIALOG_BORDER.test(rows[title - 1]!)) return null;
@@ -1021,7 +1022,7 @@ export function claudeAccountDialog(pane: string): ClaudeAccountDialog | null {
   const kinds = labels.map(l => l.startsWith("Copy to ") ? "copy" as const : l.startsWith("Change login") ? "change" as const : l.startsWith("Exit Claude Code") ? "exit" as const : "continue" as const);
   const copies = labels.filter((_, k) => kinds[k] === "copy");
   const copyTarget = copies.length === 1 ? /^Copy to (\S.*) and continue$/.exec(copies[0]!)?.[1] ?? null : null;
-  return { step: "choose", question, labels, kinds, cursor, account, copyTarget };
+  return { step: "choose", question, labels, kinds, cursor, account, copyTarget, identityConflict };
 }
 
 /**
@@ -1061,6 +1062,23 @@ export function claudeAccountOwnerCard(pane: string): RemoteQuestionCard | null 
   return card(options);
 }
 
+/**
+ * M-4417 (Prism #5144): Claude's own success row for a copy to `account` — "∷ Copied to <account>. The original stays
+ * with …" at the start of its row — as the newest thing on screen: the last non-blank row above the composer box, with
+ * the account dialog gone.
+ */
+export function claudeAccountCopiedNow(pane: string, account: string): boolean {
+  if (claudeAccountOwnerDialogActive(pane)) return false;
+  const rows = claudeRows(pane);
+  let box = -1;
+  for (let i = rows.length - 1; i >= 1; i--) if (/^[ \t]*❯/.test(rows[i]!) && /^─{10,}/.test(rows[i - 1]!.trim())) { box = i - 1; break; }
+  if (box < 1) return false;
+  let i = box - 1;
+  while (i >= 0 && rows[i]!.trim() === "") i--;
+  const head = `Copied to ${account}. The original stays with`;
+  return i >= 0 && /^[●⏺∷][ \t]/.test(rows[i]!) && rows[i]!.replace(/^[●⏺∷][ \t]+/, "").startsWith(head);
+}
+
 /** M-4417: per backend, the account its account question last named (the lists are rebuilt per scan; this outlives them). */
 const accountNamed = new WeakMap<object, string>();
 const ACCOUNT_NAMED_NO_BACKEND = {};
@@ -1071,7 +1089,7 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
     if (!d || d.cursor === null) return null;
     let account: string, cursor: string;
     if (d.step === "choose") {
-      if (d.copyTarget === null || (d.account !== null && d.account !== d.copyTarget)) return null;
+      if (d.identityConflict || d.copyTarget === null || (d.account !== null && d.account !== d.copyTarget)) return null;
       account = d.copyTarget; cursor = d.kinds[d.cursor]!;
     } else { account = d.target; cursor = d.cursor === 0 ? "continue" : "back"; }
     accountNamed.set(owner, account);
@@ -1104,9 +1122,11 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
       },
       // M-4417 (Prism #5144): the copy is said in the chat only once the screen proves it: Claude's own "Copied to <account>."
       // row for exactly that account (the key being accepted is not enough).
-      answerConfirmed: (pane: string) => {
+      // Bound when the answer is logged (Prism #5144): this answer's account, and Claude's own row for it as the newest thing
+      // on screen — the last non-blank row right above the composer box, so an older copy line or a quote never counts.
+      answerConfirmed: () => {
         const account = accountNamed.get(owner);
-        return !!account && !claudeAccountOwnerDialogActive(pane) && claudeRows(pane).some(r => r.includes(`Copied to ${account}. The original stays with`));
+        return account ? (pane: string) => claudeAccountCopiedNow(pane, account) : null;
       },
       onAnswered: () => { const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
     },

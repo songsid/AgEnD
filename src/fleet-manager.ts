@@ -24358,6 +24358,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
+   * M-4417 (Prism #5144): where notifyInstanceTopic would post for this instance right now, by the same branches as the
+   * send below: the web chat (a web-only fleet), its own fleet topic (a topic id AND a group), its ClassicBot room, the
+   * fleet-wide fallback, or nowhere. A notice that names something private chooses its words by this.
+   */
+  instanceNoticeRoute(instanceName: string): "web" | "topic" | "classic" | "fallback" | "none" {
+    if (this.webOnlyPromptPlace()) return "web";
+    if (this.classicHubPrivateBlocked(instanceName)) return "none";
+    if (!(this.getAdapterForInstance(instanceName) ?? this.adapter)) return "none";
+    const groupId = this.getChannelConfig(this.getInstanceAdapterId(instanceName))?.group_id;
+    if (this.fleetConfig?.instances[instanceName]?.topic_id != null && groupId) return "topic";
+    if (this.classicChannels?.getChannelIdByInstance(instanceName)) return "classic";
+    return this.fleetNoticeTarget(this.getInstanceAdapterId(instanceName)) ? "fallback" : "none";
+  }
+
+  /**
    * notifyInstanceTopic's routing, handing back the send itself — and which world sent it — for a caller that must
    * edit or delete the message later (#2897). Null when there is no adapter or no postable target (already logged).
    */

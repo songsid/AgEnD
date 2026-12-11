@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ClaudeCodeBackend, claudeAccountOwnerCard, claudeAccountOwnerDialogActive, claudeAccountOwnerState } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeAccountCopiedNow, claudeAccountOwnerCard, claudeAccountOwnerDialogActive, claudeAccountOwnerState } from "../src/backend/claude-code.js";
 import {
   CLAUDE_ACCOUNT_SWITCH_FILE, CLAUDE_ACCOUNT_SWITCH_TTL_MS, claudeAccountDisplay, readClaudeAccountSwitch, writeClaudeAccountSwitch,
 } from "../src/backend/claude-account-switch.js";
@@ -175,12 +175,12 @@ describe("M-4238 the real 2.1.339 account question", () => {
 });
 
 describe("M-4417 (Prism #5144) the chat line: after proof, and the account only in the agent's own topic", () => {
-  function lifecycle(instance: Record<string, unknown>, classic = false) {
+  function lifecycle(instance: Record<string, unknown>, classic = false, route?: "web" | "topic" | "classic" | "fallback" | "none") {
     const notifyInstanceTopic = vi.fn();
     const ctx = {
       fleetConfig: { instances: { worker: { backend: "claude-code", ...instance } }, defaults: {} },
       logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert: vi.fn() }, isPlannedRestart: () => false, notifyInstanceTopic,
-      isClassicInstance: () => classic, webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
+      isClassicInstance: () => classic, ...(route ? { instanceNoticeRoute: () => route } : {}), webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
       getInstanceDir: (n: string) => `/nonexistent/${n}`,
     } as unknown as LifecycleContext;
     const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
@@ -188,13 +188,41 @@ describe("M-4417 (Prism #5144) the chat line: after proof, and the account only 
     daemon.emit("dialog_answer_confirmed", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
     return String(notifyInstanceTopic.mock.calls.at(-1)?.[1] ?? "");
   }
-  it("the agent's own fleet topic: the account is named", () => {
-    expect(lifecycle({ topic_id: 42 })).toContain(`AgEnD copied it to ${CROSS} and continued there`);
+  it("the notice really goes to the agent's own fleet topic: the account is named", () => {
+    expect(lifecycle({ topic_id: 42 }, false, "topic")).toContain(`AgEnD copied it to ${CROSS} and continued there`);
   });
-  it.each([["a ClassicBot room", { topic_id: 42 }, true], ["no topic (the fleet-wide fallback)", {}, false]] as const)("%s: the line without the account", (_n, instance, classic) => {
-    const text = lifecycle(instance, classic);
+  it.each([
+    ["a ClassicBot room", { topic_id: 42 }, true, "classic"],
+    ["no topic (the fleet-wide fallback)", {}, false, "fallback"],
+    ["a topic id with no group: routed to the fleet-wide fallback", { topic_id: 42 }, false, "fallback"],
+    ["the web chat (a web-only fleet)", {}, false, "web"],
+    ["a context that cannot say where it posts", { topic_id: 42 }, false, undefined],
+  ] as const)("%s: the line without the account", (_n, instance, classic, route) => {
+    const text = lifecycle(instance, classic, route);
     expect(text).toContain("the account Claude Code uses now");
     expect(text).not.toContain(CROSS);
+  });
+});
+
+describe("M-4417 (Prism #5144) the copy's proof is bound to this answer and is the newest thing on screen", () => {
+  it("Claude's own success row right above the composer box: proof", () => {
+    expect(claudeAccountCopiedNow(fixture("copied"), ACCOUNT)).toBe(true);
+  });
+  it("an older copy line with later rows below it, a quote, another account, or the dialog still open: no proof", () => {
+    expect(claudeAccountCopiedNow(fixture("next-message"), ACCOUNT)).toBe(false);
+    const quoted = fixture("copied").replace(`∷ Copied to ${ACCOUNT}.`, `● As it said: Copied to ${ACCOUNT}.`);
+    expect(claudeAccountCopiedNow(quoted, ACCOUNT)).toBe(false);
+    expect(claudeAccountCopiedNow(fixture("copied"), CROSS)).toBe(false);
+    expect(claudeAccountCopiedNow(fixture("confirm-up"), ACCOUNT)).toBe(false);
+  });
+  it("the check is bound when the answer is logged: a later question naming another account does not change it", () => {
+    const { backend } = withRecord();
+    const confirmEntry = () => (backend.getRuntimeDialogs!() as Array<Entry & { answerConfirmed?: () => ((p: string) => boolean) | null }>).find(d => d.answerConfirmed)!;
+    first(backend.getRuntimeDialogs!() as Entry[], fixture("confirm-up"));
+    const proves = confirmEntry().answerConfirmed!()!;
+    first(backend.getRuntimeDialogs!() as Entry[], cross("confirm-up"));         // the next question names CROSS
+    expect(proves(fixture("copied"))).toBe(true);
+    expect(proves(cross("copied"))).toBe(false);
   });
 });
 
@@ -203,6 +231,12 @@ describe("M-4417 (Prism #5144) the strict reading: only the dialog's own block, 
   const auto = (p: string) => (tables(backend)[1][1] as Entry[]).find(d => matches(d, p) && d.keys.length > 0) ?? null;
   it("the captures are read; the copy target is the one Copy row's account", () => {
     for (const n of ["dialog", "down1", "down2", "confirm", "confirm-up"]) expect(auto(fixture(n)), n).not.toBeNull();
+  });
+  it("two \"Logged in as\" rows that differ: not acted on (no one identity), but a person still gets the card", () => {
+    // The top row (read last, bottom up) matches the Copy row; the one below it does not.
+    const p = fixture("down2").replace(`Logged in as  ${ACCOUNT}`, `Logged in as  ${ACCOUNT}\n  Logged in as  other@example.test (Example Org)`);
+    expect(auto(p)).toBeNull();
+    expect(claudeAccountOwnerCard(p)).not.toBeNull();
   });
   it("a second Copy row: not acted on, but a person still gets the card with both", () => {
     const p = fixture("down2").replace(`Copy to ${ACCOUNT} and continue`, `Copy to ${ACCOUNT} and continue\n    Copy to x@y.test (Z) and continue`);
@@ -341,6 +375,15 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await startupScan(ok.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(confirmed).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
+
+    // Another spawn (or launch) after the answer: the proof on its pane is not this answer's — nothing confirmed.
+    const respawned = rig({ advance: true });
+    const after: unknown[] = [];
+    respawned.daemon.on("dialog_answer_confirmed", (e: unknown) => after.push(e));
+    respawned.daemon.on("dialog_answer_logged", () => { setTimeout(() => { respawned.daemon.spawnGeneration++; }, 100); });
+    await startupScan(respawned.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([respawned.logged.length, after]).toEqual([1, []]);
 
     // The Enter is accepted by tmux, but the confirmation stays on screen: logged (the claim is spent), never confirmed.
     const stuck = rig({ advance: true });

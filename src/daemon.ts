@@ -11492,7 +11492,9 @@ export class Daemon extends EventEmitter {
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
       this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
-      if (dialog.answerConfirmed) this.watchAnswerConfirmed(dialog.answerConfirmed, logged);
+      let proves: ((pane: string) => boolean) | null = null;
+      try { proves = dialog.answerConfirmed?.() ?? null; } catch { proves = null; }
+      if (proves) this.watchAnswerConfirmed(proves, logged);
     }
   }
 
@@ -11503,10 +11505,14 @@ export class Daemon extends EventEmitter {
    */
   private watchAnswerConfirmed(proves: (pane: string) => boolean, logged: { event: string; detail: Record<string, unknown> }): void {
     const tmux = this.tmux, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
+    // The pane that answered: the same tmux, spawn and launch fence, checked again after every capture (Prism #5144).
+    const spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
+    const ours = () => !!tmux && this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
     const check = async (): Promise<void> => {
-      if (!tmux || this.tmux !== tmux) return;
+      if (!ours()) return;
       let pane: string | null = null;
-      try { pane = await tmux.capturePane(); } catch { pane = null; }
+      try { pane = await tmux!.capturePane(); } catch { pane = null; }
+      if (!ours()) return;
       let ok = false;
       try { ok = pane !== null && proves(pane); } catch { ok = false; }
       if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
