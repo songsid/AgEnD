@@ -81,7 +81,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(sent.at(-1)?.error).toBe("Channel adapters are not ready — retry shortly");
   });
 
-  it("held notes ride a person's eligible message (with the reactions), never exact-byte input; consumed only when told", async () => {
+  it("held notes ride a person's eligible message, never exact-byte input; dropped only once its receipt says delivered (Prism #5126 r1, 6)", async () => {
     const h = fleet();
     const notes = h.fm.subTopics();
     // A note, held as the controller does on a start.
@@ -90,9 +90,54 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.pendingReactionsMeta("dev", "/raw y").meta).toEqual({});           // exact bytes: they wait
     const carried = h.fm.pendingReactionsMeta("dev", "hello");
     expect(carried.meta.sub_topic_notes).toContain("- Started: Fix (dev-sub1)");
-    expect(h.fm.pendingReactionsMeta("dev", "again").meta.sub_topic_notes).toBeDefined();   // not consumed by a read
-    carried.consume();
-    expect(h.fm.pendingReactionsMeta("dev", "hello").meta).toEqual({});
+    const token = carried.meta.sub_topic_notes_carry;
+    expect(token).toMatch(/^[0-9a-f-]{36}$/);
+    expect(h.fm.pendingReactionsMeta("dev", "again").meta.sub_topic_notes).toBeUndefined();   // on its way: not told twice
+    // deliverHumanToInstance takes the token off before the receipt (never delivered) and binds it to the receipt.
+    let delivered: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation(async (_n: string, p: unknown) => { delivered = p; return true; });
+    vi.spyOn(h.fm, "humanReceiptPayload").mockImplementation((_n: unknown, p: any) => ({ ...p, meta: { ...p.meta, human_receipt_id: "R1" } }));
+    expect(await h.fm.deliverHumanToInstance("dev", { type: "fleet_inbound", content: "hello", meta: carried.meta }, undefined, "hello")).toBe(true);
+    expect(delivered.meta.sub_topic_notes).toContain("- Started: Fix");
+    expect(delivered.meta.sub_topic_notes_carry).toBeUndefined();
+    // The receipt: queued (still on its way), then uncertain (held again), then a new message's receipt delivered (gone).
+    const receipts: Record<string, string> = { R1: "queued" };
+    h.fm.deliveryOutbox = { getHumanReceipt: (id: string) => receipts[id] ? { state: receipts[id] } : undefined };
+    expect(h.fm.pendingReactionsMeta("dev", "x").meta.sub_topic_notes).toBeUndefined();
+    receipts.R1 = "uncertain";
+    const retold = h.fm.pendingReactionsMeta("dev", "x");
+    expect(retold.meta.sub_topic_notes).toContain("- Started: Fix");
+    vi.mocked(h.fm.humanReceiptPayload).mockImplementation((_n: unknown, p: any) => ({ ...p, meta: { ...p.meta, human_receipt_id: "R2" } }));
+    await h.fm.deliverHumanToInstance("dev", { type: "fleet_inbound", content: "x", meta: retold.meta }, undefined, "x");
+    receipts.R2 = "delivered";
+    expect(h.fm.pendingReactionsMeta("dev", "y").meta).toEqual({});
+  });
+
+  it("notes kept on disk are carried after a restart even with no child left (the controller is made on first use)", () => {
+    const h = fleet();
+    (h.fm.subTopics() as any).hold("dev", { kind: "closed", title: "Fix", child: "dev-sub1", text: "B." });
+    const restarted = new FleetManager(h.dataDir) as any;
+    restarted.loadConfig(join(h.dataDir, "fleet.yaml"));
+    expect(restarted.subTopicsCtl).toBeNull();
+    expect(restarted.pendingReactionsMeta("dev", "hi").meta.sub_topic_notes).toContain("- Closed: Fix (dev-sub1). Conclusion: B.");
+  });
+
+  it("an archived or closing sub-topic takes no delivery but the Fleet's own sub-topic work, at entry and at the input boundary (Prism #5126 r1, 7)", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "archived" } };
+    const sends: unknown[] = [];
+    vi.spyOn(h.fm, "sendWhenConnected").mockImplementation(async (_n: string, p: unknown, _e: unknown, still?: () => boolean) => { if (still && !still()) return false; sends.push(p); return true; });
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "hi", meta: {} })).toBe(false);
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "conclude", meta: {} }, { subTopicSystem: true, waitForIdle: false })).not.toBe(false);
+    expect(sends).toHaveLength(1);
+    // Admitted while open, closed before the input: the boundary check refuses it.
+    h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" };
+    vi.mocked(h.fm.sendWhenConnected).mockImplementation(async (_n: string, p: unknown, _e: unknown, still?: () => boolean) => {
+      h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "closing" };
+      if (still && !still()) return false; sends.push(p); return true;
+    });
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "late", meta: {} }, { waitForIdle: false })).toBe(false);
+    expect(sends).toHaveLength(1);
   });
 
   it("a status row keeps its sub-topic card; an agent's or a person's row never has one", () => {

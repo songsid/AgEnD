@@ -3080,6 +3080,9 @@ export class InstanceLifecycle {
      * parent's CLI, model, account and tool set (`inherited`).
      */
     subTopic?: { parent: string; name: string; record: import("./sub-topic.js").SubTopicRecord; inherited: Partial<InstanceConfig>;
+      /** Asked at the commit, with no await before the save: the parent, the caps and the person's admission still hold
+       *  (null), or the refusal text that stops the create. */
+      admit?: () => string | null;
       /** After the commit, before the CLI starts: the parent's soul.md and skills copied in (§8.1). Never throws out. */
       beforeStart?: (workDir: string) => void },
   ): Promise<void> {
@@ -3431,6 +3434,9 @@ export class InstanceLifecycle {
       const persist = (): void => {
         // M-4349: the door call's authority, synchronously before the write (no await between this and the save).
         if (exact && !exact.current()) throw new Error(EXACT_AUTHORITY_ENDED);
+        // M-4350: a sub-topic's parent, the caps and the starting person, asked again here after every await.
+        const subTopicRefusal = subTopic?.admit?.();
+        if (subTopicRefusal) throw new Error(subTopicRefusal);
         // #3021 review r2: asked again at the commit, after every await — two creates that both saw no General at entry
         // (defaults.general_topic: true) must not both become one.
         if (addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: instanceConfig.general_topic })) {

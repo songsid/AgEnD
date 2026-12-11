@@ -62,6 +62,8 @@ export function activeSince(record: SubTopicRecord, lastActivity: number): numbe
 }
 
 /** What a child is refused, whatever its tool set (§12): creating agents (E4) and sub-topics of its own (E3). */
+/** The meta key a person's message carries its held notes' carry token under, inside the Fleet only (never delivered). */
+export const SUB_TOPIC_NOTES_CARRY = "sub_topic_notes_carry";
 export const SUB_TOPIC_REFUSED_TOOLS: ReadonlySet<string> = new Set(["create_instance", "deploy_template", "replace_instance", "propose_sub_topic"]);
 
 /** A child, with its record, or null. */

@@ -89,6 +89,9 @@ describe("sub-topic web routes", () => {
     expect([archived.status, (await archived.json()).code]).toEqual([409, "sub_topic_archived"]);
     const closing = await r.call("/ui/send", { instance: "dev-sub2", message: "hi" });
     expect([closing.status, (await closing.json()).code]).toEqual([409, "sub_topic_closing"]);
+    // A resend too (Prism #5126 r1, 7): refused as a send is, before any history or delivery.
+    const resend = await r.call("/ui/resend", { instance: "dev-sub1", boot: "a1", id: 1, attempt: 1 });
+    expect([resend.status, (await resend.json()).code]).toEqual([409, "sub_topic_archived"]);
   });
 
   it("the public link lets them through as it lets creating an agent (the handlers' own checks apply)", () => {

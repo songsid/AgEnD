@@ -49,14 +49,18 @@ export interface SubTopicHost {
   agendHome: string;
   instanceDir(name: string): string;
   now(): number;
-  /** Create the child through handleCreate's `subTopic` path; `beforeStart` runs after its commit, before its CLI starts. */
-  create(args: LifecycleCreateArgs, subTopic: { parent: string; name: string; record: SubTopicRecord; inherited: Partial<InstanceConfig>; beforeStart: (workDir: string) => void }): Promise<{ name: string } | { error: string }>;
+  /** Create the child through handleCreate's `subTopic` path. `admit` is asked at the commit itself (no await between it
+   *  and the save): a refusal text stops the create. `beforeStart` runs after its commit, before its CLI starts. */
+  create(args: LifecycleCreateArgs, subTopic: { parent: string; name: string; record: SubTopicRecord; inherited: Partial<InstanceConfig>;
+    admit: () => string | null; beforeStart: (workDir: string) => void }): Promise<{ name: string } | { error: string }>;
   /** A Fleet message to an agent (the handoff, the conclusion prompt), as a record; true once accepted. */
-  tell(name: string, text: string): Promise<boolean>;
+  tell(name: string, text: string, opts?: SubTopicTell): Promise<boolean>;
   /** A status line in an agent's web chat. */
   chatLine(instance: string, text: string, link: { label: string; route: string } | null, meta: SubTopicLineMeta): void;
   /** The agent's web chat up to and including `upTo` (`<boot>-<id>`), or all of it; oldest first. */
-  history(instance: string, upTo?: string): HandoffMessage[];
+  history(instance: string, upTo?: string): HandoffMessage[] | null;
+  /** Where a held note's carrying delivery stands: `key` is "human:<receipt id>" or "delivery:<outbox id>". */
+  carryState(key: string): "delivered" | "failed" | "pending";
   /** The agent's first reply after `sinceMs`, or null. */
   replyAfter(instance: string, sinceMs: number): string | null;
   /** Pause an agent. A busy agent's pause takes no effect (the daemon pauses only an idle one): check `paused`. */
@@ -76,6 +80,10 @@ export interface SubTopicHost {
   logger: { info(o: unknown, m: string): void; warn(o: unknown, m: string): void };
 }
 
+/** How the Fleet hands the conclusion prompt over: past an archived/closing child's delivery gate, after its running
+ *  turn (waitForIdle), and `onInput` with the moment it goes into the pane, the fence for the conclusion reply. */
+export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void }
+
 export interface SubTopicStart {
   parent: string;
   title: unknown;
@@ -86,14 +94,21 @@ export interface SubTopicStart {
   branchMessage?: string;
   /** Agent-proposed: the parent's own summary (replaces the quoted history). */
   summary?: string;
+  /** The web request's admission, asked again at the create's commit. */
+  stillAdmitted?: () => boolean;
 }
 
 export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
-export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null; since: number }
+export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null; since: number;
+  /** The archived child this choice is about: its start and archive times (a reopened or replaced child is another). */
+  identity: string }
 
 type UncommittedLike = Error & { code?: string; path?: string; changes?: number | null };
+
+/** A carrying delivery that says nothing for this long holds its notes again. */
+const SUB_TOPIC_CARRY_WAIT_MS = 15 * 60_000;
 
 export class SubTopicController {
   private notes = new Map<string, SubTopicNote[]>();
@@ -101,6 +116,11 @@ export class SubTopicController {
   private pendingDeletes = new Map<string, SubTopicPendingDelete>();
   private closing = new Set<string>();
   private pausing = new Set<string>();
+  /** Children with a deletion (or a pending choice's commit) under way: Reopen waits for it to end. */
+  private removing = new Set<string>();
+  /** Held notes a delivery carries, until its receipt says delivered (dropped) or failed (held again). In memory: a
+   *  restart holds them all again — a note may then be told twice, never lost. */
+  private carried = new Map<SubTopicNote, { key: string; at: number }>();
   private sweeping = false;
 
   constructor(private readonly host: SubTopicHost) {
@@ -143,19 +163,40 @@ export class SubTopicController {
     this.notes.set(parent, list);
     this.store("sub-topic-notes.json", this.notes);
   }
-  /** The block for the parent's next eligible message, and `consume`, called only once that delivery was accepted. */
-  heldNotes(parent: string): { block: string; consume: () => void } {
-    const held = this.notes.get(parent) ?? [];
-    if (!held.length) return { block: "", consume: () => {} };
+  /**
+   * The block for the parent's next eligible message: the notes no delivery is carrying. `carry(key)` binds them to that
+   * delivery's receipt; they are dropped only once it says delivered, and held again when it fails (or says nothing for
+   * 15 minutes). `rebind` moves a carry to the receipt made for it; `release` holds them again at once.
+   */
+  heldNotes(parent: string): { block: string; carry: (key: string) => void; rebind: (from: string, to: string) => void; release: (key: string) => void } {
+    this.settleCarries(parent);
+    const held = (this.notes.get(parent) ?? []).filter(n => !this.carried.has(n));
     return {
-      block: notesBlock(held),
-      consume: () => {
-        // Only what this delivery carried: a note added meanwhile stays for the next one.
-        const rest = (this.notes.get(parent) ?? []).filter(n => !held.includes(n));
-        if (rest.length) this.notes.set(parent, rest); else this.notes.delete(parent);
-        this.store("sub-topic-notes.json", this.notes);
-      },
+      block: held.length ? notesBlock(held) : "",
+      carry: key => { for (const n of held) this.carried.set(n, { key, at: this.host.now() }); },
+      rebind: (from, to) => this.rebindCarry(from, to),
+      release: key => this.releaseCarry(key),
     };
+  }
+  /** A carry moves to the receipt made for its delivery. */
+  rebindCarry(from: string, to: string): void { for (const c of this.carried.values()) if (c.key === from) c.key = to; }
+  /** The delivery didn't go: its notes are held again. */
+  releaseCarry(key: string): void { for (const [n, c] of [...this.carried]) if (c.key === key) this.carried.delete(n); }
+  private settleCarries(parent: string): void {
+    const list = this.notes.get(parent) ?? [];
+    const delivered = new Set<SubTopicNote>();
+    for (const n of list) {
+      const c = this.carried.get(n);
+      if (!c) continue;
+      const state = c.key.startsWith("pending:") ? "pending" : this.host.carryState(c.key);
+      if (state === "delivered") delivered.add(n);
+      else if (state === "failed" || this.host.now() - c.at > SUB_TOPIC_CARRY_WAIT_MS) this.carried.delete(n);
+    }
+    if (!delivered.size) return;
+    for (const n of delivered) this.carried.delete(n);
+    const rest = list.filter(n => !delivered.has(n));
+    if (rest.length) this.notes.set(parent, rest); else this.notes.delete(parent);
+    this.store("sub-topic-notes.json", this.notes);
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
@@ -169,6 +210,21 @@ export class SubTopicController {
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
     const capped = capRefusal(this.host.instances(), input.parent, this.active);
     if (capped) return { error: capped };
+    // The history it starts from, up to the chosen message, read now: never past that point, and never a message that is gone.
+    let history: HandoffMessage[] | undefined;
+    if (input.summary === undefined) {
+      const upTo = this.host.history(input.parent, input.branchMessage);
+      if (!upTo) return { error: "That message is no longer in the chat." };
+      history = handoffWindow(upTo);
+    }
+    // The parent pinned at admission: the same agent (its nonce, else its folder) must still be there at the commit.
+    const parentPin = parentConfig.agent_nonce ?? `${parentConfig.working_directory}\0${parentConfig.backend ?? ""}`;
+    const admit = (): string | null => {
+      if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
+      const now = this.config(input.parent);
+      if (!now || (now.agent_nonce ?? `${now.working_directory}\0${now.backend ?? ""}`) !== parentPin) return `${input.parent} changed while the sub-topic was starting.`;
+      return capRefusal(this.host.instances(), input.parent, this.active);
+    };
 
     const instances = this.host.instances();
     const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)));
@@ -205,7 +261,7 @@ export class SubTopicController {
     }
     const tracked = (rel: string): boolean => trackedPaths.has("*") || trackedPaths.has(rel) || [...trackedPaths].some(p => p.startsWith(`${rel}/`));
     const created = await this.host.create(args, {
-      parent: input.parent, name, record, inherited,
+      parent: input.parent, name, record, inherited, admit,
       beforeStart: (workDir) => {
         const copied = copyParentFiles(parentDir, workDir, this.host.instanceDir(name), tracked,
           (what, err) => this.host.logger.warn({ err, what, child: name }, "A sub-topic file was not copied"));
@@ -214,7 +270,6 @@ export class SubTopicController {
     });
     if ("error" in created) return created;
 
-    const history = input.summary === undefined ? handoffWindow(this.host.history(input.parent, input.branchMessage)) : undefined;
     const handoff = handoffText({
       parent: input.parent, startedBy: input.startedBy, title, ...(brief ? { brief } : {}),
       ...(input.summary !== undefined ? { summary: input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) } : { history: history ?? [] }),
@@ -251,7 +306,7 @@ export class SubTopicController {
   proposal(id: string): SubTopicProposal | null { return this.proposals.get(id) ?? null; }
   proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
-  async answer(id: string, parent: string, action: "start" | "decline", person: string): Promise<{ child?: string } | { error: string }> {
+  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | { error: string }> {
     const p = this.proposals.get(id);
     if (!p || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
@@ -260,7 +315,8 @@ export class SubTopicController {
       this.store("sub-topic-proposals.json", this.proposals);
       return {};
     }
-    const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary });
+    const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary,
+      ...(stillAdmitted ? { stillAdmitted } : {}) });
     if ("error" in started) return started;
     this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
     this.store("sub-topic-proposals.json", this.proposals);
@@ -284,14 +340,17 @@ export class SubTopicController {
     try {
       const config = this.config(child), r = subTopicOf(config);
       if (!config || !r || r.state !== "closing") return;
-      const since = this.host.now();
+      const asked = this.host.now();
+      // The fence: the moment the prompt goes into the pane, after the child's running turn. A reply to that earlier
+      // turn is never taken for the conclusion.
+      let since: number | null = null;
       let conclusion: string | null = null;
       try {
         await this.host.wake(child);
-        if (await this.host.tell(child, conclusionPrompt(config.parent!))) {
-          const deadline = since + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
+        if (await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; } }) && since !== null) {
+          const deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
           while (this.host.now() < deadline) {
-            conclusion = this.host.replyAfter(child, since);
+            conclusion = this.host.replyAfter(child, since!);
             if (conclusion !== null || this.record(child)?.state !== "closing") break;
             await (this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms))))(2000);
           }
@@ -350,6 +409,7 @@ export class SubTopicController {
     const config = this.config(child), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
+    if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (!this.config(config.parent!)) return { error: `${config.parent} is gone` };
     const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
     if (capped) return { error: capped };
@@ -402,14 +462,26 @@ export class SubTopicController {
         list.sort((a, b) => (a[1].archived_at ?? "").localeCompare(b[1].archived_at ?? ""));
         for (const [name] of list.slice(0, Math.max(0, list.length - SUB_TOPIC_ARCHIVED_PER_AGENT))) due.add(name);
       }
-      for (const name of due) if (!this.pendingDeletes.has(name)) await this.deleteChild(name, false);
+      for (const name of due) {
+        const r = this.record(name);
+        if (r && !this.pendingDeletes.has(name)) await this.deleteChild(name, false, identityOf(r));
+      }
     } finally { this.sweeping = false; }
   }
 
-  /** Delete by the clean-only rule; uncommitted work holds it for a person's choice (Needs you). */
-  private async deleteChild(name: string, discard: boolean): Promise<{ ok: true } | { error: string }> {
+  /**
+   * Delete by the clean-only rule; uncommitted work holds it for a person's choice (Needs you). Only the archived child
+   * `identity` names (its start and archive): a reopened or replaced one is left alone. Reopen waits while it runs.
+   */
+  private async deleteChild(name: string, discard: boolean, identity: string): Promise<{ ok: true } | { error: string }> {
+    if (this.removing.has(name)) return { error: `${name} is being deleted` };
+    this.removing.add(name);
+    try { return await this.deleteNow(name, discard, identity); } finally { this.removing.delete(name); }
+  }
+  private async deleteNow(name: string, discard: boolean, identity: string): Promise<{ ok: true } | { error: string }> {
     const config = this.config(name), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${name}` };
+    if (r.state !== "archived" || identityOf(r) !== identity) return { error: `${name} changed; it was not deleted` };
     try {
       await this.host.remove(name, discard);
       this.pendingDeletes.delete(name);
@@ -419,7 +491,7 @@ export class SubTopicController {
     } catch (err) {
       const e = err as UncommittedLike;
       if (e?.code === "uncommitted_changes") {
-        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now() });
+        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity });
         this.host.needsYouChanged();
         return { error: e.message };
       }
@@ -439,23 +511,39 @@ export class SubTopicController {
     const pending = this.pendingDeletes.get(child);
     const config = this.config(child), r = subTopicOf(config);
     if (!pending || !config || !r) return { error: "nothing is waiting for this sub-topic" };
+    if (r.state !== "archived" || identityOf(r) !== pending.identity) {
+      this.pendingDeletes.delete(child);
+      this.host.needsYouChanged();
+      return { error: `${child} changed; nothing was done` };
+    }
     if (action === "keep") {
       this.setRecord(child, rec => { rec.keep = true; });
       this.pendingDeletes.delete(child);
       this.host.needsYouChanged();
       return { ok: true };
     }
+    if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (action === "commit") {
-      // The person's click, with the repo's own identity and hooks. The copied files stay out: they are the parent's.
-      const dir = config.working_directory;
+      this.removing.add(child);
       try {
-        await this.host.git(dir, ["add", "-A", "--", ".", ...(r.copied ?? []).map(p => `:(exclude,literal)${p}`)]);
-        await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
-      } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
-      this.pendingDeletes.delete(child);
-      return this.deleteChild(child, false);
+        // The person's click, with the repo's own identity and hooks. The copied files stay out: they are the parent's.
+        // One already staged would ride the commit, so that is refused, and the person commits there by hand.
+        const dir = config.working_directory, copied = new Set(r.copied ?? []);
+        try {
+          const staged = (await this.host.git(dir, ["diff", "--cached", "--name-only", "-z"])).split("\0").filter(Boolean);
+          const mixed = staged.filter(p => copied.has(p));
+          if (mixed.length) return { error: `copied files are staged in ${dir} (${mixed.join(", ")}): commit there yourself, or Discard` };
+          await this.host.git(dir, ["add", "-A", "--", ".", ...[...copied].map(p => `:(exclude,literal)${p}`)]);
+          await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
+        } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
+        this.pendingDeletes.delete(child);
+        return await this.deleteNow(child, false, pending.identity);
+      } finally { this.removing.delete(child); }
     }
     this.pendingDeletes.delete(child);
-    return this.deleteChild(child, true);
+    return this.deleteChild(child, true, pending.identity);
   }
 }
+
+/** An archived child's identity for a deletion: its start and archive times (a reopen or a new child changes it). */
+function identityOf(r: SubTopicRecord): string { return `${r.started_at}|${r.archived_at ?? ""}`; }

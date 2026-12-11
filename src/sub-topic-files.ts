@@ -8,8 +8,8 @@
  * counts it only once its bytes change. A copy the child edits is then the child's work, and asks like any other.
  * The copies are read-only for the child's work by instruction (the handoff), not by permission.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { constants, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { recordAgendWrite } from "./agend-written.js";
 
 export const SUB_TOPIC_SKILL_DIRS = [".claude/skills", ".agents/skills", ".grok/skills", ".kiro/skills"] as const;
@@ -23,6 +23,36 @@ function publishedSkills(skillsDir: string): Set<string> {
     const names: unknown = JSON.parse(readFileSync(join(skillsDir, MANIFEST), "utf8"));
     return new Set(Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : []);
   } catch { return new Set(); }
+}
+
+/** `root`/`rel` reached with no symlink on the way (`rel`'s own components, the leaf too); false when one is a link. */
+function noLinksUnder(root: string, rel: string): boolean {
+  let p = root;
+  for (const part of rel.split(sep).filter(Boolean)) {
+    p = join(p, part);
+    try { if (lstatSync(p).isSymbolicLink()) return false; }
+    catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return true; throw err; }
+  }
+  return true;
+}
+/** Whether anything is at `p`: a dangling symlink counts (existsSync follows it and says no). */
+function present(p: string): boolean {
+  try { lstatSync(p); return true; } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return false; throw err; }
+}
+/** `childDir`/`relDir`'s folders made one at a time, none of them (old or new) a link. False when one is. */
+function makeDirsUnder(childDir: string, relDir: string): boolean {
+  let p = childDir;
+  for (const part of relDir.split(sep).filter(Boolean)) {
+    p = join(p, part);
+    try {
+      const st = lstatSync(p);
+      if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      mkdirSync(p);
+    }
+  }
+  return true;
 }
 
 /** Every regular file under `dir` (symlinks and special files are left out), within the bounds; null when over them. */
@@ -50,20 +80,25 @@ function filesUnder(dir: string): string[] | null {
 export function copyParentFiles(parentDir: string, childDir: string, childInstanceDir: string, tracked: (rel: string) => boolean,
   warn: (what: string, err: unknown) => void = () => {}): string[] {
   const copied: string[] = [];
+  // Both sides stay in their folders: no symlink on the way to the source (from the parent's folder) or to the
+  // destination (from the child's), and the file is made new — never written through an existing name or a dangling link.
   const copy = (from: string): void => {
     const rel = relative(parentDir, from), to = join(childDir, rel);
-    if (existsSync(to)) return;                                   // the worktree has it from git: never overwritten
-    mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(from, to);
+    if (!noLinksUnder(parentDir, rel)) { warn(rel, new Error("a symlink on the way to it")); return; }
+    if (present(to)) return;                                      // the worktree has it from git: never overwritten
+    const relDir = rel.split(sep).slice(0, -1).join(sep);
+    if (!makeDirsUnder(childDir, relDir)) { warn(rel, new Error("a symlink on the way to its copy")); return; }
+    copyFileSync(from, to, constants.COPYFILE_EXCL);
     recordAgendWrite(childInstanceDir, childDir, to, readFileSync(to));
     copied.push(rel);
   };
   const soul = join(parentDir, "soul.md");
-  try { if (existsSync(soul) && lstatSync(soul).isFile() && !tracked("soul.md")) copy(soul); } catch (err) { warn("soul.md", err); }
+  try { if (present(soul) && lstatSync(soul).isFile() && !tracked("soul.md")) copy(soul); } catch (err) { warn("soul.md", err); }
   for (const dir of SUB_TOPIC_SKILL_DIRS) {
     const skillsDir = join(parentDir, dir);
     let entries: string[];
-    try { entries = existsSync(skillsDir) && lstatSync(skillsDir).isDirectory() ? readdirSync(skillsDir) : []; } catch (err) { warn(dir, err); continue; }
+    // Each folder on the way (`.claude`, then `skills`) is a real folder, not a link out of the parent's.
+    try { entries = noLinksUnder(parentDir, dir) && present(skillsDir) && lstatSync(skillsDir).isDirectory() ? readdirSync(skillsDir) : []; } catch (err) { warn(dir, err); continue; }
     const published = publishedSkills(skillsDir);
     for (const name of entries) {
       const skill = join(skillsDir, name);

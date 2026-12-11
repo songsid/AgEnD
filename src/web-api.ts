@@ -3834,6 +3834,8 @@ export function handleWebRequest(
       const ctl = ctx.subTopics?.();
       if (!ctl) { json(res, 404, { error: "sub-topics are not available" }); return; }
       const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      // The admission this request came in on, asked again at a start's commit (after its git and create waits).
+      const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
       const name = (k: string): string => { const v = b[k]; return typeof v === "string" && v.length <= 128 && safeInstanceSegment(v) ? v : ""; };
       const done = (r: { error: string } | object): void => {
         if ("error" in r && typeof r.error === "string") { json(res, 409, { error: r.error }); return; }
@@ -3846,7 +3848,7 @@ export function handleWebRequest(
             const parent = name("parent");
             if (!parent || !registeredChatInstance(ctx, parent)) { json(res, 404, { error: "Instance not found" }); return; }
             const branchMessage = typeof b.branch_message === "string" && /^[\w-]{1,80}$/.test(b.branch_message) ? b.branch_message : undefined;
-            done(await ctl.start({ parent, title: b.title, brief: b.brief, startedBy: person.name, ...(branchMessage ? { branchMessage } : {}) }));
+            done(await ctl.start({ parent, title: b.title, brief: b.brief, startedBy: person.name, ...(branchMessage ? { branchMessage } : {}), stillAdmitted }));
             return;
           }
           case "close": { const child = name("child"); if (!child) { json(res, 400, { error: "child required" }); return; } done(ctl.close(child)); return; }
@@ -3854,7 +3856,7 @@ export function handleWebRequest(
           case "proposal": {
             const parent = name("parent"), id = typeof b.id === "string" ? b.id : "", action = b.action;
             if (!parent || !id || (action !== "start" && action !== "decline")) { json(res, 400, { error: "parent, id and action (start or decline) required" }); return; }
-            done(await ctl.answer(id, parent, action, person.name));
+            done(await ctl.answer(id, parent, action, person.name, stillAdmitted));
             return;
           }
           case "pending": {
@@ -5799,6 +5801,14 @@ function webSendDedupeOf(ctx: WebApiContext): WebSendDedupe {
 }
 
 /** Resend only retained server content, with one new attempt on the same bubble. */
+/** M-4350 PR 2: an archived or closing sub-topic takes no person's message (send and resend alike). */
+function subTopicClosedRefusal(ctx: WebApiContext, instance: string): { error: string; code: string } | null {
+  const subTopic = subTopicOf(ctx.fleetConfig?.instances[instance]);
+  if (!subTopic || subTopic.state === "open") return null;
+  return { error: subTopic.state === "closing" ? "This sub-topic is writing its conclusion." : "This sub-topic is archived. Reopen it to continue.",
+    code: `sub_topic_${subTopic.state}` };
+}
+
 async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost"), arrival = webAuthorityOf(req, url, ctx);
   let raw: unknown;
@@ -5814,6 +5824,10 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   if (refused) { json(res, refused.status, { error: refused.error }); return; }
   const native = isWindowsInstance(ctx.fleetConfig?.instances[instance]);
   if (native && !nativeCliAuthorization(req, url, ctx)) { json(res, 403, { error: "Windows runtime requires an administrator on the local dashboard" }); return; }
+  // M-4350 (Prism #5126 r1, 7): a resend to an archived or closing sub-topic is refused as a send is (the Fleet's
+  // delivery gate refuses it too, at the input boundary).
+  const subTopicClosed = subTopicClosedRefusal(ctx, instance);
+  if (subTopicClosed) { json(res, 409, subTopicClosed); return; }
   const row = history?.find(instance, boot, id);
   if (!row || row.role !== "user" || row.retry?.owner !== person.voterKey || (guest && !guestSeesMessage(row, guest, guest.scope()))) {
     json(res, 404, { error: "Message is not available to resend" }); return;
@@ -6099,10 +6113,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         return;
       }
       // M-4350 PR 2: an archived sub-topic is reopened first (D6), and one writing its conclusion is left to finish it.
-      const subTopic = subTopicOf(ctx.fleetConfig?.instances[instance]);
-      if (subTopic && subTopic.state !== "open") {
-        json(res, 409, { error: subTopic.state === "closing" ? "This sub-topic is writing its conclusion." : "This sub-topic is archived. Reopen it to continue.",
-          code: `sub_topic_${subTopic.state}` });
+      const subTopicClosed = subTopicClosedRefusal(ctx, instance);
+      if (subTopicClosed) {
+        json(res, 409, subTopicClosed);
         return;
       }
       // #1827: who is writing — the name agents and chats see, and the id they tell people apart by. Asked now that the

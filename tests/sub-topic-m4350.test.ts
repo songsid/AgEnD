@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -142,10 +142,18 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
   const calls: Calls = { told: [], lines: [], paused: [], woken: [], removed: [], events: [], git: [], created: [] };
   const state = { now: T0, reply: null as string | null, tell: true, active: {} as Record<string, number>, history: {} as Record<string, Array<{ from: string; text: string }>>,
     removeError: null as (Error & { code?: string; path?: string; changes?: number | null }) | null, gitFail: new Set<string>(),
-    paused: new Set<string>(), busyPauses: {} as Record<string, number> };
+    paused: new Set<string>(), busyPauses: {} as Record<string, number>,
+    // The chat messages that are gone (a branch anchor); replies with their time (else `reply` whatever the fence);
+    // the time the conclusion prompt goes in (else now); a gate the create waits on before its commit; receipts.
+    missingAnchors: new Set<string>(), replies: null as Array<{ at: number; text: string }> | null, inputAt: null as number | null,
+    createGate: null as Promise<void> | null, carry: {} as Record<string, "delivered" | "failed" | "pending">,
+    removeGate: null as Promise<void> | null };
   const host: SubTopicHost = {
     instances: () => instances, save: () => {}, dataDir: home, agendHome: home, instanceDir: n => join(home, "instances", n), now: () => state.now,
     create: async (args, sub) => {
+      if (state.createGate) await state.createGate;
+      const refused = sub.admit();                   // at the commit, as handleCreate asks it
+      if (refused) return { error: refused };
       calls.created.push({ args: args as Record<string, unknown>, sub: sub as unknown as Record<string, unknown> });
       const dir = String(args.worktree_path ?? args.directory);
       instances[sub.name] = { working_directory: dir, ...sub.inherited, parent: sub.parent, sub_topic: structuredClone(sub.record),
@@ -153,16 +161,21 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
       sub.beforeStart(dir);
       return { name: sub.name };
     },
-    tell: async (n, t) => { calls.told.push([n, t]); return state.tell; },
+    tell: async (n, t, opts) => { calls.told.push([n, t]); if (state.tell) opts?.onInput?.(state.inputAt ?? state.now); return state.tell; },
     chatLine: (i, t, link, meta) => { calls.lines.push({ i, t, route: link?.route, kind: meta.kind, meta: meta as unknown as Record<string, unknown> }); },
-    history: i => state.history[i] ?? [],
-    replyAfter: () => state.reply,
+    history: (i, upTo) => upTo && state.missingAnchors.has(upTo) ? null : state.history[i] ?? [],
+    replyAfter: (_i, since) => state.replies ? state.replies.find(r => r.at > since)?.text ?? null : state.reply,
+    carryState: k => state.carry[k] ?? "pending",
     // A busy agent's pause takes no effect (daemon.pause): `busyPauses[n]` attempts are ignored first.
     pause: async n => { calls.paused.push(n); if ((state.busyPauses[n] ?? 0) > 0) state.busyPauses[n]!--; else state.paused.add(n); },
     paused: n => state.paused.has(n),
     wake: async n => { calls.woken.push(n); },
     lastActive: n => state.active[n] ?? 0,
-    remove: async (n, discard) => { if (state.removeError && !discard) throw state.removeError; calls.removed.push([n, discard]); delete instances[n]; },
+    remove: async (n, discard) => {
+      if (state.removeGate) await state.removeGate;
+      if (state.removeError && !discard) throw state.removeError;
+      calls.removed.push([n, discard]); delete instances[n];
+    },
     git: async (cwd, args) => {
       calls.git.push([cwd, ...args]);
       const key = args.slice(0, 2).join(" ");
@@ -227,25 +240,40 @@ describe("SubTopicController", () => {
     expect(h.calls.created).toEqual([]);
   });
 
-  it("notes are consumed only as carried: one added after the delivery took its block stays", async () => {
+  it("notes go with their delivery's receipt (Prism #5126 r1, 6): dropped once it is delivered, held again when it fails or stays silent; one added meanwhile waits for the next", async () => {
     const h = harness();
     await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
     const first = h.ctl.heldNotes("dev");
+    first.carry("pending:t1");
     await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" });
-    first.consume();
-    const rest = h.ctl.heldNotes("dev").block;
-    expect(rest).toContain("- Started: B (dev-sub2)");
-    expect(rest).not.toContain("- Started: A");
-    // Kept on disk: a new controller (a restart) still has it.
-    expect(readFileSync(join(h.home, "sub-topic-notes.json"), "utf8")).toContain("dev-sub2");
-    h.ctl.heldNotes("dev").consume();
+    // While A rides its delivery, the next message carries only B.
+    const second = h.ctl.heldNotes("dev");
+    expect(second.block).toContain("- Started: B (dev-sub2)");
+    expect(second.block).not.toContain("- Started: A");
+    second.carry("human:r2");
     expect(h.ctl.heldNotes("dev").block).toBe("");
+    // A's message got its receipt, then failed: A is held again. B's was delivered: B is gone, on disk too.
+    h.ctl.rebindCarry("pending:t1", "human:r1");
+    h.state.carry["human:r1"] = "failed"; h.state.carry["human:r2"] = "delivered";
+    const again = h.ctl.heldNotes("dev").block;
+    expect(again).toContain("- Started: A (dev-sub1)");
+    expect(again).not.toContain("- Started: B");
+    expect(readFileSync(join(h.home, "sub-topic-notes.json"), "utf8")).not.toContain("dev-sub2");
+    // A delivery that never went (released at once) and one that says nothing for 15 minutes both hold their notes again.
+    h.ctl.heldNotes("dev").carry("pending:t3");
+    h.ctl.releaseCarry("pending:t3");
+    const silent = h.ctl.heldNotes("dev");
+    expect(silent.block).toContain("- Started: A");
+    silent.carry("delivery:d4");
+    expect(h.ctl.heldNotes("dev").block).toBe("");
+    h.state.now += 15 * 60_000 + 1;
+    expect(h.ctl.heldNotes("dev").block).toContain("- Started: A");
   });
 
   it("close: a conclusion turn, the conclusion card and note, then paused and archived", async () => {
     const h = harness();
     await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
-    h.ctl.heldNotes("dev").consume();
+    consumeNotes(h, "dev");
     h.state.reply = "We chose X.";
     expect(h.ctl.close("dev-sub1")).toEqual({ ok: true });
     expect(h.instances["dev-sub1"]?.sub_topic?.state).toBe("closing");
@@ -335,7 +363,7 @@ describe("SubTopicController", () => {
     const h = harness({ instances: { "dev-sub1": child("dev", { title: "Gone", branch: "sub/dev/gone", copied: ["soul.md"] }) } });
     h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 2 });
     await h.ctl.sweep();
-    expect(h.ctl.pendingDeletions()).toEqual([{ child: "dev-sub1", parent: "dev", title: "Gone", path: "/w/dev-x", branch: "sub/dev/gone", changes: 2, since: T0 }]);
+    expect(h.ctl.pendingDeletions()).toEqual([{ child: "dev-sub1", parent: "dev", title: "Gone", path: "/w/dev-x", branch: "sub/dev/gone", changes: 2, since: T0, identity: expect.stringMatching(/^\d{4}-.*\|\d{4}-/) }]);
     await h.ctl.sweep();                                                           // asked once: no second attempt meanwhile
     expect(h.calls.removed).toEqual([]);
     expect(await h.ctl.resolvePendingDelete("dev-sub1", "keep")).toEqual({ ok: true });
@@ -444,7 +472,140 @@ describe("notes in the envelopes, and the chat row's card", () => {
 });
 
 /** Waits (real microtasks, no real time: the host's sleep advances its own clock) until `done()` holds. */
+/** The parent's held notes, delivered (their receipt says so). */
+function consumeNotes(h: ReturnType<typeof harness>, parent: string): void {
+  const key = `human:${Math.random()}`;
+  h.ctl.heldNotes(parent).carry(key);
+  h.state.carry[key] = "delivered";
+  h.ctl.heldNotes(parent);
+}
+
 async function viWait(done: () => boolean): Promise<void> {
   for (let i = 0; i < 2000 && !done(); i++) await new Promise(r => setImmediate(r));
   expect(done()).toBe(true);
 }
+
+// ── Prism #5126 r1: the fences ──────────────────────────────────────────────────────────────────────────────────────
+describe("Prism #5126 r1: races and boundaries", () => {
+  const archive = (h: ReturnType<typeof harness>, name: string, daysAgo = 31) => {
+    h.instances[name]!.sub_topic = { ...h.instances[name]!.sub_topic!, state: "archived", archived_by: "close",
+      archived_at: new Date(h.state.now - daysAgo * 86_400_000).toISOString() };
+  };
+
+  it("1: Reopen during a held removal is refused and the removal finishes on the child it was for; a removal of a reopened child does nothing", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    archive(h, "dev-sub1");
+    let open!: () => void; h.state.removeGate = new Promise<void>(res => { open = res; });
+    const sweep = h.ctl.sweep();
+    await viWait(() => (h.ctl as any).removing.has("dev-sub1"));
+    expect(await h.ctl.reopen("dev-sub1")).toEqual({ error: "dev-sub1 is being deleted" });
+    open(); await sweep;
+    expect(h.calls.removed).toEqual([["dev-sub1", false]]);
+    // A pending choice about a child that was reopened (and archived again) since: nothing is done.
+    h.state.removeGate = null;
+    await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" });
+    archive(h, "dev-sub1");
+    h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: "/w/b", changes: 1 });
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub1"]);
+    // Reopened: the choice is gone with it.
+    expect(await h.ctl.reopen("dev-sub1")).toEqual({ ok: true });
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "discard")).toEqual({ error: "nothing is waiting for this sub-topic" });
+    // A choice that outlives its child (another dev-sub1, started since): nothing is done to the new one.
+    archive(h, "dev-sub1", 40);
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub1"]);
+    h.instances["dev-sub1"]!.sub_topic = { ...h.instances["dev-sub1"]!.sub_topic!, started_at: "2026-12-12T00:00:00.000Z" };
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "discard")).toEqual({ error: "dev-sub1 changed; nothing was done" });
+    expect(h.calls.removed.filter(([, d]) => d)).toEqual([]);
+    expect(h.ctl.pendingDeletions()).toEqual([]);
+  });
+
+  it("2: Commit to the branch refuses when a copied file is already staged (a real repo), and commits nothing", async () => {
+    const repo = tmp();
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: repo, encoding: "utf8" });
+    git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "init");
+    writeFileSync(join(repo, "soul.md"), "parent's"); writeFileSync(join(repo, "work.txt"), "mine");
+    git("add", "soul.md");                                     // the copy, staged by the child's own work
+    const h = harness({ instances: {
+      dev: { working_directory: "/repo/dev", backend: "claude-code" } as InstanceConfig,
+      "dev-sub1": { working_directory: repo, parent: "dev", sub_topic: { title: "A", started_by: "Ann", started_at: "2026-12-11T00:00:00.000Z", state: "archived",
+        archived_at: new Date(T0 - 40 * 86_400_000).toISOString(), folder: "worktree", branch: "main", copied: ["soul.md"] } } as InstanceConfig,
+    } });
+    (h.ctl as any).host.git = async (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+    h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: repo, changes: 2 });
+    await h.ctl.sweep();
+    const r = await h.ctl.resolvePendingDelete("dev-sub1", "commit");
+    expect("error" in r && r.error).toMatch(/^copied files are staged in .* \(soul\.md\): commit there yourself, or Discard$/);
+    expect(git("rev-list", "--count", "HEAD").trim()).toBe("1");
+    expect(git("diff", "--cached", "--name-only").trim()).toBe("soul.md");   // the person's staging is left as it was
+  });
+
+  it("3: a copy never goes through a symlinked folder on either side, nor writes through a dangling link", () => {
+    const parent = tmp(), childDir = tmp(), outside = tmp();
+    // The parent's .claude is a link out of its folder: nothing under it is read.
+    mkdirSync(join(outside, "skills", "s"), { recursive: true }); writeFileSync(join(outside, "skills", "s", "SKILL.md"), "outside");
+    symlinkSync(outside, join(parent, ".claude"));
+    // The child's .agents is a link out of its folder: nothing is written there.
+    mkdirSync(join(parent, ".agents", "skills", "k"), { recursive: true }); writeFileSync(join(parent, ".agents", "skills", "k", "SKILL.md"), "k");
+    const target = tmp(); symlinkSync(target, join(childDir, ".agents"));
+    // The child's soul.md is a dangling link: it is left alone, never followed to create a file.
+    writeFileSync(join(parent, "soul.md"), "soul");
+    const dangling = join(outside, "made-by-a-link.md"); symlinkSync(dangling, join(childDir, "soul.md"));
+    const warned: string[] = [];
+    expect(copyParentFiles(parent, childDir, tmp(), () => false, w => { warned.push(w); })).toEqual([]);
+    expect(existsSync(dangling)).toBe(false);
+    expect(existsSync(join(target, "skills"))).toBe(false);
+    expect(lstatSync(join(childDir, "soul.md")).isSymbolicLink()).toBe(true);
+    expect(warned).toEqual(expect.arrayContaining([".agents/skills/k/SKILL.md"]));
+  });
+
+  it("4: the caps and the parent are asked again at the commit: two starts that both passed at entry make one; a replaced parent makes none", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" });
+    let open!: () => void; h.state.createGate = new Promise<void>(res => { open = res; });
+    const c = h.ctl.start({ parent: "dev", title: "C", startedBy: "Ann" }), d = h.ctl.start({ parent: "dev", title: "D", startedBy: "Ann" });
+    open();
+    const results = await Promise.all([c, d]);
+    expect(results.filter(r => "child" in r)).toHaveLength(1);
+    expect(results.find(r => "error" in r)).toMatchObject({ error: expect.stringMatching(/^dev already has 3 open sub-topics/) });
+    // The parent replaced while the start waited: refused at the commit.
+    const h2 = harness();
+    h2.instances.dev!.agent_nonce = "n1";
+    h2.state.createGate = new Promise<void>(res => { open = res; });
+    const e = h2.ctl.start({ parent: "dev", title: "E", startedBy: "Ann" });
+    await viWait(() => h2.calls.git.length > 0 || true);
+    h2.instances.dev = { ...h2.instances.dev!, agent_nonce: "n2" };
+    open();
+    expect(await e).toEqual({ error: "dev changed while the sub-topic was starting." });
+    // The person's admission ended meanwhile: refused too.
+    const h3 = harness();
+    let admitted = true;
+    h3.state.createGate = new Promise<void>(res => { open = res; });
+    const f = h3.ctl.start({ parent: "dev", title: "F", startedBy: "Ann", stillAdmitted: () => admitted });
+    admitted = false; open();
+    expect(await f).toEqual({ error: "admin_only" });
+    expect(h3.calls.created).toEqual([]);
+  });
+
+  it("5: the conclusion is the first reply after the prompt went in — a reply to the earlier turn, arriving while the prompt waited, is not it", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    const asked = h.state.now;
+    h.state.inputAt = asked + 5000;                                     // the prompt waits for the running turn
+    h.state.replies = [{ at: asked + 1000, text: "the earlier turn's answer" }, { at: asked + 6000, text: "We chose X." }];
+    h.ctl.close("dev-sub1");
+    await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
+    expect(h.calls.lines.at(-1)).toMatchObject({ kind: "closed", meta: { conclusion: "We chose X." } });
+  });
+
+  it("8: a branch from a message that is gone starts nothing", async () => {
+    const h = harness();
+    h.state.missingAnchors.add("b-9");
+    expect(await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann", branchMessage: "b-9" })).toEqual({ error: "That message is no longer in the chat." });
+    expect(h.calls.created).toEqual([]);
+    expect(h.calls.git).toEqual([]);
+  });
+});
