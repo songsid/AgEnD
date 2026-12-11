@@ -258,6 +258,8 @@ let phoneRequestNumber = 0;
 let phoneRetry;
 let sceneActionsEnabled = false;
 const sceneActionRequests = /* @__PURE__ */ new Map();
+// The last action each agent was refused, and why (shown as last_refusal; a later success clears it).
+const sceneRefusals = /* @__PURE__ */ new Map();
 let shownStanding = null;
 let faceSubmenu = null;
 let noticeTimer;
@@ -1059,6 +1061,7 @@ function sceneActorState(person) {
     activity: move?.kind ?? person.state,
     remaining_seconds: move?.remaining ?? 0,
     task_period: data.quotaPeriod,
+    ...sceneRefusals.has(person.memberId) ? { last_refusal: sceneRefusals.get(person.memberId) } : {},
     ...move?.kind === "errand" ? { errand: { location: move.locationId, description: move.description, phase: move.phase } } : {},
     daily_request: dailyRequests.forCharacter(person.id),
     battle: battle.state()
@@ -1081,15 +1084,20 @@ function handleSceneAction({ id, action, arg, request }) {
   }
   const person = actorForMember(id, explicitCharacter);
   const canMove = person && !atTitle && !castingDialog.open && !battle.active && !story.active && !wardrobe.active && !minigames.active;
+  let refusal = null;
+  const noted = (result) => {
+    if (result !== true) refusal = typeof result === "string" ? result : null;
+    return result === true;
+  };
   const present = canMove && world.place.locationId && world.locationFor(person) === world.place.locationId;
   const pose = scenePoseFor(action, arg);
   const before = progress.data.actionsLeft;
   const period = world.place.timeSlot;
   const performer = canMove ? {
-    move: (kind, destination) => world.moveActor(person, kind, destination),
+    move: (kind, destination) => noted(world.moveActor(person, kind, destination)),
     setMood: (mood) => progress.setMood(person.id, mood),
     errand(details) {
-      if (!world.startErrand(person, details)) return false;
+      if (!noted(world.startErrand(person, details))) return false;
       errandCharacter.set(id, person.id);
       return true;
     },
@@ -1131,6 +1139,11 @@ function handleSceneAction({ id, action, arg, request }) {
     openGame: (gameId) => present && !dialogue && !phoneTalk && minigames.open(gameId, false)
   } : null;
   const ok = runSceneAction(content, action, arg, performer);
+  if (ok) sceneRefusals.delete(id);
+  else {
+    const reason = refusal ?? (!person ? "你沒有扮演這個角色" : atTitle ? "遊戲還在標題畫面" : castingDialog.open ? "玩家正在配對角色" : battle.active ? "正在戰鬥" : story.active ? "正在看劇情" : wardrobe.active ? "玩家正在換裝畫面" : minigames.active ? "正在玩小遊戲" : !present && !["follow", "stay", "go_to", "errand", "cancel_errand", "set_mood"].includes(action) ? "角色和玩家不在同一個地點" : "現在做不到（選項不對，或條件還沒達成）");
+    sceneRefusals.set(id, `${action}：${reason}`.slice(0, 160));
+  }
   if (ok) {
     if (before !== progress.data.actionsLeft || period !== world.place.timeSlot) {
       if (dialogue?.id === id) dialogue.usedAction = true;

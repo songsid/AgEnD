@@ -97,7 +97,8 @@ export const sceneStateFields = [
   "mood",
   "errand",
   "daily_request",
-  "battle"
+  "battle",
+  "last_refusal"
 ];
 export function sceneActionChoices(content, domain) {
   if (!domain) return [];

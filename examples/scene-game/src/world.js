@@ -136,10 +136,17 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
   }
   const away = /* @__PURE__ */ new Map();
   const movement = /* @__PURE__ */ new Map();
+  // Why a character cannot be sent anywhere now (null: it can). Its agent asks during its turn, so working is fine.
+  const movementRefusal = (person) => !person ? "找不到這個角色" : !["idle", "working"].includes(person.state) ? `你目前的狀態（${stateLabels[person.state] ?? person.state}）不能讓角色移動` : !locationFor(person) ? "角色現在不在任何地點" : movement.get(person.id)?.kind === "errand" ? "角色正在跑腿：先取消跑腿" : storyHolds.has(person.id) ? "角色正在劇情裡：劇情結束才能移動" : questHolds.has(person.id) ? "角色被任務留在原地：任務結束才能移動" : null;
   const place = { worldId: mainWorld, regionId: null, locationId: null, buildingId: null, portalVisit: null, timeSlot: "morning" };
   const setMembers = (list) => {
     if (!Array.isArray(list)) return;
     members = new Map(list.filter((m) => typeof m?.id === "string").map((m) => [m.id, m]));
+    // A character whose agent left the room stops following the player.
+    for (const [id, move] of movement) {
+      const character = content2.characters[id];
+      if (move.kind === "follow" && (!character || !members.has(agentId(character)))) movement.delete(id);
+    }
     invalidate();
   };
   const setState = (id, state) => {
@@ -222,7 +229,8 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
         if (guest && person.state === "idle") add(context.locationId, travelling);
         const speaking = talkLocations.get(id);
         if (speaking && speaking.expires > now) until = Math.min(until, speaking.expires);
-        if (person.state === "working") add(speaking?.expires > now ? speaking.where : person.workLocationId, travelling);
+        // A character following the player stays with the player while its agent answers.
+        if (person.state === "working" && !(move?.kind === "follow" && move.expires > now)) add(speaking?.expires > now ? speaking.where : person.workLocationId, travelling);
         else if (move?.expires > now) {
           until = Math.min(until, move.expires);
           if (move.kind === "errand") {
@@ -365,19 +373,28 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
     setQuestHolds,
     regionOpen,
     locationOpen,
+    // Asked by the character's agent, during its turn (the room shows it working) or after it (idle).
+    // Returns true, or the reason it cannot be done in words the agent can pass on.
     moveActor(person, kind, destination) {
-      if (!person || person.state !== "idle" || !locationFor(person) || movement.get(person.id)?.kind === "errand" || storyHolds.has(person.id) || questHolds.has(person.id)) return false;
+      const refused = movementRefusal(person);
+      if (refused) return refused;
       const current = locationFor(person);
-      if (kind === "follow" && current !== place.locationId) return false;
+      if (kind === "follow" && current !== place.locationId) return "角色和玩家不在同一個地點：要在同一個地點才能跟著走";
       const where = kind === "go_to" ? destination : current;
-      if (!where || !locationOpen(where) || locationWorld(content2.locations[where]) !== locationWorld(content2.locations[current])) return false;
-      movement.set(person.id, { kind, where, expires: Date.now() + 9e4 });
+      if (!where || !locationOpen(where)) return "那個地點現在去不了";
+      if (locationWorld(content2.locations[where]) !== locationWorld(content2.locations[current])) return "那個地點在另一個世界，走不過去";
+      // Following lasts until the agent sends the character elsewhere (stay, go_to, an errand) or leaves the room.
+      movement.set(person.id, { kind, where, expires: kind === "follow" ? Infinity : Date.now() + 9e4 });
       invalidate();
       return true;
     },
     startErrand(person, { locationId, description, durationSeconds }) {
+      const refused = movementRefusal(person);
+      if (refused) return refused;
       const origin = locationFor(person);
-      if (!origin || origin === locationId || person.state !== "idle" || movement.get(person.id)?.kind === "errand" || questHolds.has(person.id) || storyHolds.has(person.id) || !locationOpen(locationId) || locationWorld(content2.locations[origin]) !== locationWorld(content2.locations[locationId])) return false;
+      if (origin === locationId) return "角色已經在那個地點了";
+      if (!locationOpen(locationId)) return "那個地點現在去不了";
+      if (locationWorld(content2.locations[origin]) !== locationWorld(content2.locations[locationId])) return "那個地點在另一個世界，走不過去";
       const arrives = Date.now() + errandTravelMs;
       const leaves = arrives + durationSeconds * 1e3;
       movement.set(person.id, {
@@ -415,7 +432,7 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
         const until = phase === "outbound" ? move.arrives : phase === "doing" ? move.leaves : move.expires;
         return { kind: move.kind, phase, locationId: move.where, description: move.description, remaining: Math.ceil((until - now) / 1e3) };
       }
-      return { kind: move.kind, remaining: Math.ceil((move.expires - now) / 1e3) };
+      return { kind: move.kind, remaining: Number.isFinite(move.expires) ? Math.ceil((move.expires - now) / 1e3) : 0 };
     },
     expireActorMoves() {
       let changed = false;
@@ -450,14 +467,14 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
     byMember(id, characterId) {
       if (!members.has(id)) return null;
       if (characterId !== void 0) {
-        const character = Object.hasOwn(content2.characters, characterId) ? content2.characters[characterId] : null;
-        return character && !character.storyOnly && agentId(character) === id ? character(characterId) : null;
+        const entry = Object.hasOwn(content2.characters, characterId) ? content2.characters[characterId] : null;
+        return entry && !entry.storyOnly && agentId(entry) === id ? character(characterId) : null;
       }
       const matches = characters.filter((character) => agentId(character) === id);
       return matches.length === 1 ? character(matches[0].id) : null;
     },
     charactersForMember(id) {
-      return members.has(id) ? characters.filter((character) => agentId(character) === id).map((character) => character(character.id)) : [];
+      return members.has(id) ? characters.filter((entry) => agentId(entry) === id).map((entry) => character(entry.id)) : [];
     },
     setMode(value) {
       mode = value;

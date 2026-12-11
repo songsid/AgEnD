@@ -24,7 +24,7 @@
   "star-tavern-room-201": {
     "version": 1,
     "id": "star-tavern-room-201",
-    "name": "201 索恩與小雀的房間",
+    "name": "201 雙人房",
     "regionId": "star-tavern",
     "background": "locations/star-tavern-room-double.webp",
     "eveningBackground": "locations/star-tavern-room-double-sunset.webp",
