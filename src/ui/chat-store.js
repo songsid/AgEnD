@@ -154,6 +154,22 @@ export function createChatStore(deps) {
     if (c && typeof c.now === "number" && Number.isFinite(c.now)) s.clockSkew = c.now - Date.now();
   }
   function ingest(m, extra) {
+    const touched = new Map();
+    take(m, extra, touched);
+    settle(touched);
+  }
+  /**
+   * M-4381: a catch-up's messages at once: each is taken as ingest() takes it, and each chat they touched is drawn (and
+   * announced) once, after the last of them — not once per message (a hundred redraws of the chat on screen).
+   */
+  function ingestMany(list, extra) {
+    if (!Array.isArray(list)) return;
+    const touched = new Map();
+    for (const m of list) take(m, extra, touched);
+    settle(touched);
+  }
+  /** One message into its chat; `touched`: instance → { changed, replied (the sender to announce) }. */
+  function take(m, extra, touched) {
     if (!m || typeof m.instance !== "string") return;
     liveReplies.message(m, extra);
     // M-3272: scrolled back past what was unloaded at the newest end — the live message waits (the next page down, or
@@ -163,13 +179,21 @@ export function createChatStore(deps) {
     const before = s.msgs[m.instance];
     s.msgs[m.instance] = R().mergeMessages(before, [m], capOf(m.instance));
     if (paging && (before || []).length >= capOf(m.instance)) paging.olderMore = true;          // the oldest went: older ones exist
+    const t = touched.get(m.instance) || { changed: false, replied: null };
+    touched.set(m.instance, t);
     // The live copy of a message this page sent carries its clientId: its pending bubble goes in this same redraw.
-    if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) changed(m.instance, "msgs");
+    if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) t.changed = true;
     // A new reply is a row this chat did not hold and now does (#5135 review: at the cap a new row evicts an old one, so the
     // count stays flat — counting rows went silent once a chat held its first LIVE_HELD).
     const same = (x) => x && x.boot === m.boot && x.id === m.id;
-    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same)) deps.announce(tf("chat.a11yReplied", m.sender));
-    if (s.msgs[m.instance] !== before) changed(m.instance, "msgs");
+    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same)) t.replied = m.sender;
+    if (s.msgs[m.instance] !== before) t.changed = true;
+  }
+  function settle(touched) {
+    for (const [instance, t] of touched) {
+      if (t.replied !== null) deps.announce(tf("chat.a11yReplied", t.replied));
+      if (t.changed) changed(instance, "msgs");
+    }
   }
   function applyDeliveries(list) {
     if (!Array.isArray(list)) return;
@@ -928,6 +952,7 @@ export function createChatStore(deps) {
     stream.on("status", applyStatus);
     stream.on("activity", applyActivity);
     stream.on("message", ingest);
+    stream.on("messages", ingestMany);                                  // M-4381: a catch-up, one redraw per chat
     stream.on("agent_reply_live", liveReplies.receipt);
     stream.on("delivery", (d) => applyDeliveries([d]));
     stream.on("deliveries", applyDeliveries);
@@ -949,7 +974,7 @@ export function createChatStore(deps) {
     setReadingUp, quoteSettled,
     show,
     onAgentReply: liveReplies.subscribe,
-    attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
+    attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
     uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,

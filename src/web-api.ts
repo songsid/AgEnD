@@ -3440,20 +3440,27 @@ export function handleWebRequest(
     const statusFrame = () => { const status = recentUiStatus(ctx); return `event: status\ndata: ${JSON.stringify(guest ? guestStatus(status, guest.scope()) : status)}\n\n`; };
     res.write(`${statusFrame()}${sseClock()}`);
     // An EventSource that reconnects says what it last saw: send what it missed, before anything new.
+    // M-4381: within a poll's catch-up budget (CATCH_UP_MAX), the newest; when older ones were left out, `gap` follows
+    // them — the page reads its chats' newest history again, as after a truncated poll (M-2260), never a silent hole.
     const lastSeen = parseLastEventId(req.headers["last-event-id"]);
     if (lastSeen !== null && ctx.webChatHistory) {
       const history = ctx.webChatHistory;
       if (guest) {
         // Its own projection, with no cursor: an admin's ids are not a guest's to hold (it reloads its history instead).
-        for (const m of guestMessages(history.replayFor(lastSeen), guest, guest.scope())) res.write(sseFrame("message", m));
+        const w = catchUpWindow(guestMessages(history.replayFor(lastSeen), guest, guest.scope()));
+        for (const m of w.messages) res.write(sseFrame("message", m));
+        if (w.truncated) res.write(sseFrame("gap", {}));
       } else {
-        for (const m of history.replayFor(lastSeen)) res.write(sseFrame("message", m, history.cursorOf(m)));
+        const w = catchUpWindow(history.replayFor(lastSeen));
+        for (const m of w.messages) res.write(sseFrame("message", m, history.cursorOf(m)));
+        if (w.truncated) res.write(sseFrame("gap", {}));
       }
     }
     // Ticks change messages already sent and carry no cursor: every (re)connect gets where each one is now, so a
     // report that fell into a gap is not lost until a reload (#1253 review). No id: it is not a message.
+    // M-4381: an admin's, the most recently moved within the budget (recentDeliveries says why the rest needs no gap).
     if (ctx.webChatHistory) {
-      const ticks = guest ? guestDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.deliveries();
+      const ticks = guest ? guestDeliveries(ctx.webChatHistory, guest, guest.scope()) : ctx.webChatHistory.recentDeliveries().deliveries;
       res.write(`event: deliveries\ndata: ${JSON.stringify(ticks)}\n\n`);
     }
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.

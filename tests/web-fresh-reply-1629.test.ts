@@ -151,7 +151,7 @@ describe("#1629 actual stream → chat-store live receipt wiring", () => {
   });
   it.each([0, 5001])("held catchup preserves order and original arrival time (held %sms)", async age => {
     vi.useFakeTimers(); const h = await browser(), delivered: any[] = [];
-    h.stream.on("message", (m: any, extra: any) => delivered.push([m.id, extra])); h.stream.on("agent_reply_live", (_r: any, extra: any) => delivered.push(["receipt", extra]));
+    h.stream.on("message", (m: any, extra: any) => delivered.push([m.id, extra])); h.stream.on("messages", (list: any[], extra: any) => { for (const m of list) delivered.push([m.id, extra]); }); h.stream.on("agent_reply_live", (_r: any, extra: any) => delivered.push(["receipt", extra]));
     h.held = true; const read = h.stream.catchUp(); h.sources[0].frame("message", message(2), `${BOOT}-2`); h.sources[0].frame("agent_reply_live", receipt(2), "wrong-cursor-999"); expect(h.fn).not.toHaveBeenCalled();
     h.time = age; h.release({ messages: [message(1)], cursor: `${BOOT}-1`, agent_reply_live: receipt(1) }); expect(await read).toBe(true);
     expect(delivered).toEqual([[1, { source: "poll" }], [2, { source: "sse", receivedAt: 0 }], ["receipt", { source: "sse", receivedAt: 0 }]]);
