@@ -275,18 +275,23 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.ingest(msg(150));                                               // one it holds
     expect(announced.length).toBe(n + 1);
   });
-  it("run 6b: only the turns the chat still holds are composed (a turn that ended before its oldest message is left out, whole)", () => {
-    const at = (iso: string) => Date.parse(iso);
-    const rows = [{ ts: "2026-11-11T07:00:00Z" }, { ts: "2026-11-11T08:00:00Z" }];
-    const old = [{ id: "a", turn: "t1", ts: at("2026-11-11T06:00:00Z") }, { id: "b", turn: "t1", ts: at("2026-11-11T06:30:00Z") }];
-    const across = [{ id: "c", turn: "t2", ts: at("2026-11-11T06:50:00Z") }, { id: "d", turn: "t2", ts: at("2026-11-11T07:10:00Z") }];
-    const late = [{ id: "e", turn: "t3", ts: at("2026-11-11T07:30:00Z") }];
-    const kept = act.heldTurns(rows, [...old, ...across, ...late]);
-    expect(kept.map((x: Mod) => x.id)).toEqual(["c", "d", "e"]);          // t1 ended before 07:00; t2 runs across it: whole
-    expect(kept[0]).toBe(across[0]);                                      // the same step objects
-    const none = [...across, ...late];
-    expect(act.heldTurns(rows, none)).toBe(none);                          // nothing left out: the same list
-    expect(act.heldTurns([], none)).toBe(none);
+  it("run 6b / #5135 review: a reply still held keeps its tool history though its steps came before it; a turn whose reply went is not drawn", () => {
+    const all = steps();
+    const kinds = (rows: Mod[]) => groups.composeRows(rows, act.heldGroups(rows, groups.groupSteps(rows, all, { now: NOW, complete: true }))).map((r: Mod) => r.role === "activity" ? "activity" : r.role);
+    // The oldest held row is the first reply (its person's message went): its steps are older than it, and still its own.
+    const fromReply = ledger.slice(1);
+    expect(Date.parse(fromReply[0].ts)).toBeGreaterThan(Math.min(...all.filter((x) => x.ts).map((x) => x.ts)));
+    expect(kinds(fromReply)).toEqual(["activity", "agent", "user", "activity", "agent"]);
+    // The first turn's reply went too: its group has no row to stand above, ended before the oldest held — not drawn.
+    const second = ledger.slice(2);
+    const raw = groups.groupSteps(second, all, { now: NOW, complete: true });
+    const kept = act.heldGroups(second, raw);
+    expect(kept.groups.length).toBeLessThan(raw.groups.length);
+    expect(kept.groups.every((g: Mod) => g.rowKey || (g.to || g.ts) >= Date.parse(second[0].ts))).toBe(true);
+    expect(kinds(second)).toEqual(["user", "activity", "agent"]);
+    expect(act.heldGroups(ledger, groups.groupSteps(ledger, all, { now: NOW, complete: true })).groups).toHaveLength(2);
+    const whole = groups.groupSteps(ledger, all, { now: NOW, complete: true });
+    expect(act.heldGroups(ledger, whole)).toBe(whole);                     // nothing left out: the same object
   });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };

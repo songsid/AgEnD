@@ -280,23 +280,21 @@ export function composeActivity(name, rows, now = Date.now(), opts = {}) {
   if (s.dead || !s.steps.length) return rows;
   // M-4321: `stale` — held from an earlier showing, not yet read again: an unfinished turn in it is live only if the page
   // knows the agent is busy (else it may have ended since: a switch back drew a finished turn as working until the read).
-  const steps = heldTurns(rows, s.steps);
-  return composeRows(rows, groupSteps(rows, steps, { now, complete: s.complete || steps !== s.steps,   /* whole turns were left out before it: the first kept turn is whole */ busy, phase: s.phase, stale: s.stale === true }));
+  return composeRows(rows, heldGroups(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true })));
 }
 
 /**
- * M-4381 run 6b: the steps of turns the chat still holds — a turn whose last step came before the oldest message held is
- * left out. A chat open for long keeps up to STEPS_MAX steps while its messages go back to what a reload holds; the turns
- * of messages it no longer holds were drawn as blocks stacked at its top (184 against a reload's 34), and laid out on every
- * redraw. The same step objects (sameGroup still finds them unchanged); `steps` itself when nothing is left out.
+ * M-4381 run 6b: the groups the chat still has a place for. A chat open for long keeps up to STEPS_MAX steps while its
+ * messages go back to what a reload holds; a turn whose reply it no longer holds is grouped with no row to stand above
+ * (rowKey null) and was drawn at the chat's top, laid out on every redraw — 184 blocks against a reload's 34. Such a loose
+ * group that ended before the oldest held message is left out. A group tied to a held row stays, whatever its steps' times
+ * (a reply's steps come before it; #5135 review). The same group objects; `grouped` itself when nothing is left out.
  */
-export function heldTurns(rows, steps) {
+export function heldGroups(rows, grouped) {
   const first = rows.length ? Date.parse(String(rows[0].ts || "")) : NaN;
-  if (!Number.isFinite(first) || !steps.length) return steps;
-  const last = new Map();
-  for (const x of steps) if (x.ts) last.set(x.turn, Math.max(last.get(x.turn) || 0, x.ts));
-  const kept = steps.filter((x) => !last.has(x.turn) || last.get(x.turn) >= first);
-  return kept.length === steps.length ? steps : kept;
+  if (!Number.isFinite(first)) return grouped;
+  const groups = grouped.groups.filter((g) => g.rowKey || !(g.to || g.ts) || (g.to || g.ts) >= first);
+  return groups.length === grouped.groups.length ? grouped : { ...grouped, groups };
 }
 
 /**
