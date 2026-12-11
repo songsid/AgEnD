@@ -3074,6 +3074,17 @@ export class InstanceLifecycle {
     exact?: { name: string; marker: string; current: () => boolean },
     /** M-4372 (#5104 review): deploy_template pins its caller once, for all its members (else: pinned here). */
     deploymentCreator?: CreatorPin | null,
+    /**
+     * M-4350 PR 2: the Fleet starting a sub-topic (sub-topic.ts). Never from tool args. The child gets exactly `name`
+     * (a taken one is refused), no topic of its own on any platform (web only, D5), `parent` and `sub_topic`, and the
+     * parent's CLI, model, account and tool set (`inherited`).
+     */
+    subTopic?: { parent: string; name: string; record: import("./sub-topic.js").SubTopicRecord; inherited: Partial<InstanceConfig>;
+      /** Asked at the commit, with no await before the save: the parent, the caps and the person's admission still hold
+       *  (null), or the refusal text that stops the create. */
+      admit?: () => string | null;
+      /** After the commit, before the CLI starts: the parent's soul.md and skills copied in (§8.1). Never throws out. */
+      beforeStart?: (workDir: string) => void },
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
@@ -3146,7 +3157,9 @@ export class InstanceLifecycle {
     // an allowed root that symlinks to `/etc` would otherwise pass the string
     // prefix check).
     const roots = this.ctx.fleetConfig?.project_roots;
-    if (directory && roots?.length) {
+    // M-4350: a sub-topic outside a git repo gets AgEnD's own empty folder (<agend home>/sub-topics/<child>); a git one
+    // branches from its parent's folder, which is checked here as for any agent.
+    if (directory && roots?.length && !(subTopic?.record.folder === "folder")) {
       let resolved: string;
       try {
         resolved = realpathSync(resolve(directory));
@@ -3179,6 +3192,8 @@ export class InstanceLifecycle {
       if (existingInstance) {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
+        // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3291,6 +3306,8 @@ export class InstanceLifecycle {
       if (existingInstance) {
         const [eName, eConfig] = existingInstance;
         if (eName === toolSetCaller) { respond(null, selfToolSetError); return; }
+        // M-4350 PR 2: a sub-topic is a new agent in a folder of its own, never one that already works there.
+        if (subTopic) { respond(null, EXACT_NAME_TAKEN); return; }
         respond({
           success: true,
           status: "already_exists",
@@ -3315,8 +3332,9 @@ export class InstanceLifecycle {
     const topicDeleter = this.ctx.getForumTopicDeleter?.(adapterId) ?? null;
 
     try {
-      // #2910: a web-only fleet has no topics to create — the agent is reached from the dashboard.
-      const webOnly = this.ctx.isWebOnlyFleet?.() === true;
+      // #2910: a web-only fleet has no topics to create — the agent is reached from the dashboard. M-4350: nor has a
+      // sub-topic, on any fleet (no Telegram topic, D5; Discord threads come in a later PR).
+      const webOnly = this.ctx.isWebOnlyFleet?.() === true || !!subTopic;
       if (!webOnly) { check(); createdTopicId = await this.ctx.createForumTopic(topicName!, adapterId); check(); }
 
       // Use explicit topic_name as name base when provided; fall back to directory basename
@@ -3331,6 +3349,9 @@ export class InstanceLifecycle {
       if (exact) {
         if (exactTaken(exact.name)) throw new Error(EXACT_NAME_TAKEN);   // taken while the topic was created
         newInstanceName = exact.name;
+      } else if (subTopic) {
+        if (exactTaken(subTopic.name)) throw new Error(EXACT_NAME_TAKEN);
+        newInstanceName = subTopic.name;
       } else if (webOnly) {
         // No topic to suffix with: the name as asked, else the first free "-2", "-3"…. "general" is never handed out
         // here (#2919 review): that name alone makes an instance the General (its create/start tools, never paused).
@@ -3406,11 +3427,16 @@ export class InstanceLifecycle {
       const newKiroUi = newInstanceKiroUi(instanceConfig.backend, this.ctx.fleetConfig?.defaults);
       if (newKiroUi) instanceConfig.kiro_ui = newKiroUi;
       Object.assign(instanceConfig, NEW_INSTANCE_CONNECTORS_ONLY);   // S-341, C23
+      // M-4350: a sub-topic is its parent's copy (its CLI, model, account and tool set: D3), and the Fleet's record of it.
+      if (subTopic) Object.assign(instanceConfig, structuredClone(subTopic.inherited), { parent: subTopic.parent, sub_topic: structuredClone(subTopic.record) });
       createdConfig = instanceConfig;
       const beforeCreate = structuredClone(this.ctx.fleetConfig);
       const persist = (): void => {
         // M-4349: the door call's authority, synchronously before the write (no await between this and the save).
         if (exact && !exact.current()) throw new Error(EXACT_AUTHORITY_ENDED);
+        // M-4350: a sub-topic's parent, the caps and the starting person, asked again here after every await.
+        const subTopicRefusal = subTopic?.admit?.();
+        if (subTopicRefusal) throw new Error(subTopicRefusal);
         // #3021 review r2: asked again at the commit, after every await — two creates that both saw no General at entry
         // (defaults.general_topic: true) must not both become one.
         if (addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: instanceConfig.general_topic })) {
@@ -3428,6 +3454,9 @@ export class InstanceLifecycle {
       };
       if (execution) execution.mutate(persist); else persist();
       if (originCaller) this.ctx.inheritContactOrigin?.(originCaller, newInstanceName);
+      if (subTopic?.beforeStart) {
+        try { subTopic.beforeStart(workDir); } catch (err) { this.ctx.logger.warn({ err, name: newInstanceName }, "Sub-topic files were not copied in"); }
+      }
       if (execution) await this.start(newInstanceName, instanceConfig, true, undefined, undefined, execution);
       else await this.start(newInstanceName, instanceConfig, true);
       createdDaemon = this.daemons.get(newInstanceName); check();

@@ -7048,6 +7048,21 @@ export class Daemon extends EventEmitter {
   private workingRecoveryInputOwner: string | null = null;
 
   noteLegacyRestartReminder(): void { this.recoveryLegacyCovered = true; }
+  /** M-4350: inputs received over IPC and not yet in the paste queue (waiting on the wake). */
+  private admittedInputs = 0;
+  /** M-4350: when every received input last finished (none admitted, none queued for the pane): epoch ms. */
+  private inputsSettledAt = 0;
+  /** M-4350: /raw pastes waiting on the paste lock (they bypass the paste queue's count). */
+  private rawPastesPending = 0;
+  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0) this.inputsSettledAt = Date.now(); }
+  /**
+   * M-4350: whether any received input is still on its way into the pane (admitted, queued, or being written), and
+   * when the last one finished. A sub-topic's conclusion prompt goes in only on an idle observed after that moment:
+   * every earlier input was then pasted and its turn ended before the prompt's stamp.
+   */
+  deliveryQueueState(): { empty: boolean; settledAt: number } {
+    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && !this.paneWriteLock.isBusy, settledAt: this.inputsSettledAt };
+  }
 
   getWorkingRecoveryState(): RecoveryLive {
     const observation = this.getWorkingStateObservation();
@@ -7276,15 +7291,23 @@ export class Daemon extends EventEmitter {
       const meta = msg.meta as Record<string, string>;
       const targetSession = msg.targetSession as string | undefined;
       const deliveryEpoch = this.captureDeliveryEpoch(msg.delivery_epoch);
+      // M-4350: counted from receipt (before the wake), until the paste queue holds it (released once, with no extra
+      // microtask before the hand-off).
+      this.admittedInputs++;
+      let admitted = true;
+      const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; } };
       void this.wake().then(() => {
-        if (!current()) { this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
+        released();
+        if (!current()) { this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
         const inputId=this.requestContextLifecycle&&isHubQuestionMeta(meta)&&typeof msg.request_context_input_id==="string"?msg.request_context_input_id:undefined;
         const hubReplyId=typeof msg.hub_reply_input_id==="string"?msg.hub_reply_input_id:undefined;
         if(msg.hub_contact_input === true)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId,true);
         else if(hubReplyId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId);
         else if(inputId)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId);
         else this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch);
+        this.noteInputsSettled();
       }).catch(err => {
+        released(); this.noteInputsSettled();
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
         this.logger.error({ err: (err as Error).message }, "Wake failed for inbound delivery");
       });
@@ -7307,6 +7330,9 @@ export class Daemon extends EventEmitter {
       });
     } else if (msg.type === "query_instance_state") {
       void this.respondToInstanceStateQuery(msg, undefined, send);
+    } else if (msg.type === "sub_topic_quiet_probe") {
+      // M-4350: answered in order on this connection, so every input the Fleet wrote before it is counted, or settled.
+      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState() });
     } else return false;
     return true;
   }
@@ -8749,7 +8775,7 @@ export class Daemon extends EventEmitter {
           this.reportUnrecoveredReplyDrop(turn, "recovery_prompt_delivery_failed");
         }
       } finally {
-        this.pasteQueueDepth--;
+        this.pasteQueueDepth--; this.noteInputsSettled();
       }
     }).catch(err => {
       this.logger.error({ err: (err as Error).message }, "Reply-drop recovery prompt failed");
@@ -8797,7 +8823,7 @@ export class Daemon extends EventEmitter {
           this.reportReplyDropWithoutRetry(turn, "reply_failed_or_unknown");
         }
       } finally {
-        this.pasteQueueDepth--;
+        this.pasteQueueDepth--; this.noteInputsSettled();
       }
     }).catch(err => {
       this.logger.error({ err: (err as Error).message }, "Malformed tool-call recovery attempt failed");
@@ -10174,12 +10200,13 @@ export class Daemon extends EventEmitter {
       this.sceneTurns?.noteInput(null);   // #4657: a raw paste is input too; it ends any scene turn (as the IPC raw route does)
       const rawText = content.slice(5);
       this.logger.info({ user }, "Raw paste from topic mode user");
+      this.rawPastesPending++;   // M-4350: on its way into the pane, for the conclusion fence (deliveryQueueState)
       this.pasteLock = this.pasteLock.then(async () => {
         if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
         await this.deliverMessage(rawText, undefined, { deliveryEpoch });
       }).catch(err => {
         this.logger.warn({ err: (err as Error).message }, "pasteLock raw delivery error");
-      });
+      }).finally(() => { this.rawPastesPending--; this.noteInputsSettled(); });
       return;
     }
 
@@ -10316,7 +10343,7 @@ export class Daemon extends EventEmitter {
         if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);
         this.finishHumanReceipt(meta, verdict);
         if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
-        this.pasteQueueDepth--;
+        this.pasteQueueDepth--; this.noteInputsSettled();
       }
     }).catch(err => {
       this.logger.warn({ err: (err as Error).message }, "pasteLock delivery error — chain continues");

@@ -30,6 +30,14 @@ register("reporting", {
   "zh-TW": { reportsTo: "直屬於 {0}" },
 });
 
+// M-4350 PR 2: a sub-topic's row, nested under its parent with a branch mark — its words for a screen reader (D8).
+register("subTopicNav", {
+  en: { of: "Sub-topic of {0}" },
+  "zh-TW": { of: "{0} 的子主題" },
+});
+/** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
+const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
+
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
   en: { actions: "Actions for {0}", add: "Add to favorites", remove: "Remove from favorites", contextAdd: "Add to favorites", contextRemove: "Remove from favorites" },
@@ -223,7 +231,10 @@ function readFavorites() {
 /** Display order: this browser's saved order first, then new groups/instances by tag and name. */
 export function computeOrder(roster, order) {
   const groups = new Map();
-  for (const it of roster) { const g = groupOf(it); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
+  // M-4350 PR 2: a sub-topic sits in its parent's group (nested under it there), whatever its own tags say.
+  const rosterBy = new Map(roster.map((it) => [nameOf(it), it]));
+  const groupFor = (it) => { const p = rosterBy.get(subTopicParent(it)); return groupOf(p && !subTopicParent(p) ? p : it); };
+  for (const it of roster) { const g = groupFor(it); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
   const gidx = (g) => (order.groups.has(g) ? order.groups.get(g) : Infinity);
   const groupNames = [...groups.keys()].sort((a, b) => {
     const ia = gidx(a), ib = gidx(b);
@@ -701,7 +712,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const own = (map, name) => Object.prototype.hasOwnProperty.call(map, name);
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
-  const { groupNames, instByGroup } = computeOrder(items, nav.order);
+  // M-4350 PR 2: an archived sub-topic leaves the list (its parent's chat lists it), unless it is the one open now.
+  const { groupNames, instByGroup } = computeOrder(items.filter((it) => !(subTopicParent(it) && it.sub_topic.state === "archived" && nameOf(it) !== active)), nav.order);
   // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
   // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
   // reader — they still see the list).
@@ -808,7 +820,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const row = (name, g, i, count, depth = 0) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
-    const reporting = manager ? t("reporting.reportsTo", namesOf(manager).primary) : "";
+    const subOf = subTopicParent(it);
+    const reporting = subOf ? t("subTopicNav.of", byName.has(subOf) ? namesOf(byName.get(subOf)).primary : subOf)
+      : manager ? t("reporting.reportsTo", namesOf(manager).primary) : "";
     // #1722: both names, the preferred one first; one line when there is no other.
     const preferred = namesOf(it, compact && compactName ? compactName : names.primary);
     const label = compact && compactName ? preferred.primary : it.runtime === "windows" ? it.display_name || preferred.primary : preferred.primary;
@@ -855,7 +869,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
-      <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${label}>${label}</span>
+      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${label}</span>
           ${!compact ? html`<span class="v-meta">${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
           ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
@@ -900,7 +914,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
       const folded = nav.collapsed.has(g);
       const tree = folded ? [] : reportingTree(names, (name) => name,
-        (name) => !guest && !viewOnly ? byName.get(name)?.reports_to : undefined).ordered;
+        (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
       return html`<div key=${g} class="v-group">
         <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>

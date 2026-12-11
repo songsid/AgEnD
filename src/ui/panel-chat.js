@@ -56,6 +56,8 @@ function nativeCliTag(inst) {
 }
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
+import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
+  SubTopicChildLine, SubTopicChip, subTopicCardHtml, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
@@ -705,8 +707,10 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     e.preventDefault();
     store.cancelReply(name);
   })), [lease]);
-  const items = chatAgentMenuItems({ name, inst, wide, pinCount, onPins: openPins, onDelete: () => setDialog("delete"),
-    onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() });
+  const items = [...chatAgentMenuItems({ name, inst, wide, pinCount, onPins: openPins, onDelete: () => setDialog("delete"),
+    onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() }),
+    // M-4350 PR 2: its archived sub-topics (only when there are some).
+    ...archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics"))];
   const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
@@ -715,6 +719,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   modelPickerStyles();
   const sub = html`<span class="status"><span class=${`dot ${cls}`} aria-hidden="true"></span>${statusLabel(inst, exec, awaiting)}</span>
+    <${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.runtime === "windows" ? html`<span class="tag">Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}>${machineName(inst.machine_id,inst.machine_name)}</span>${inst.machine_status !== "online" ? html`<span class="tag runtime-machine-offline">${t(inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline")}</span>` : null}` : null}
     ${!guest && supportsInstanceFeature(inst,"commands") ? html`<button type="button" class="hd-chip chat-model-entry" title=${mw("backend")} aria-label=${mw("backend")} onClick=${() => inst.runtime === "windows" ? navigate(sectionPath("agents")) : pick("backend")}>${backendLabel(inst.backend)} ▾</button>
@@ -739,7 +744,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<div class="windows-agent-blocked" role="alert"><p>${t("chat.nativeBlocked")}</p><button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button></div>` : null}
         <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : name} th=${thread} />
-        <${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${theme ? theme.workingLabel : undefined} />
+        <${SubTopicNotice} name=${name} inst=${inst} />
+        ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
       </div>
       <${PreviewPanel} name=${name} split=${split} msgs=${() => store.state.msgs[name] || []} subscribe=${(fn) => store.subscribe(fn)}
@@ -748,6 +754,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     <${LightboxHost} owner=${view} />
     ${attachmentsSupported ? html`<div data-trust="drop" class="drop-overlay" aria-hidden="true"><div class="drop-card"><${Icon} name="attach" size=${32} /><span>${t("chat.dropHere")}</span></div></div>` : null}
     ${dialog === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${() => setDialog(null)} />` : null}
+    ${dialog === "archivedSubTopics" ? html`<${ArchivedSubTopicsDialog} name=${name} onClose=${() => setDialog(null)} />` : null}
+    <${SubTopicStartHost} name=${name} />
   </div>`;
 }
 
@@ -873,6 +881,9 @@ function threadEntry(name, doc) {
     mentions: (kind, id) => (mentionIndex ? mentionIndex.name(kind, id) : null),   // #1682: mention names
     taskRefs: taskRefIndex ? taskChipInfo : undefined,                          // A person's and an agent's task numbers as chips
     activity: { mount: (node, group) => mountActivity(node, group, activityCtx(name)) },   // AGEND-181: the timeline's blocks
+    // M-4350 PR 2: a sub-topic line's card (started, closed, a proposal with Start / Not now), and its buttons.
+    statusCard: (x) => subTopicCardHtml(x, name),
+    subTopicAction: (arg, el) => subTopicThreadAction(arg, el, name),
   });
   e.thread = thread;
   return e;
@@ -881,8 +892,10 @@ function threadEntry(name, doc) {
 function follow(name, thread) {
   // #1630: the server-emoji list is read once a message shows a tag; when it arrives, those messages are drawn again.
   // #1682: the same for mention names — asked for the ids the messages carry; when names arrive, drawn again.
-  const wantEmojis = (msgs) => { if (emojiIndex && emojiIndex.wants(msgs)) emojiIndex.ensure(); if (mentionIndex) mentionIndex.ensure(msgs); if (taskRefIndex) taskRefIndex.ensure(msgs); };
+  const wantEmojis = (msgs) => { if (emojiIndex && emojiIndex.wants(msgs)) emojiIndex.ensure(); if (mentionIndex) mentionIndex.ensure(msgs); if (taskRefIndex) taskRefIndex.ensure(msgs);
+    if (hasProposal(msgs)) void loadProposals(name); };   // M-4350 PR 2: a proposal card's state (pending, started, not started)
   const offs = [];
+  offs.push(proposalsStore.subscribe(() => thread.render(rowsOf(name))));
   if (emojiIndex) offs.push(emojiIndex.subscribe(() => thread.render(rowsOf(name))));
   if (mentionIndex) offs.push(mentionIndex.subscribe(() => thread.render(rowsOf(name))));
   // The cards the messages name — drawn again when their answer arrives, and read again when the board changed.
@@ -988,6 +1001,10 @@ function Thread({ name, label = name, th, bindings }) {
       pin: (x) => { const key = msgKey(x); void setPin(name, key, !isPinned(name, key)); },
       pinned: (x) => isPinned(name, msgKey(x)),
       canPin: (x) => !guestPage() && pinOffered(name) && (x.role === "agent" || x.role === "user") && /^[0-9a-f]{1,32}-\d{1,15}$/.test(msgKey(x)),
+      // M-4350 PR 2: Branch into a sub-topic — from a stored agent or person message of an agent that may have one.
+      subTopic: (x) => openSubTopicStart(name, msgKey(x)), subTopicLabel: t("subTopic.branchHere"),
+      canSubTopic: (x) => mayStartSubTopic(appStore.get().instances.find((i) => i.name === name)) && (x.role === "agent" || x.role === "user")
+        && /^[0-9a-f]{1,32}-\d{1,15}$/.test(msgKey(x)),
     });
     // M-3326: a table's cells selected as a spreadsheet's (a desk: drag down a column or across a block; Ctrl/Cmd+C as TSV).
     const offCells = installTableSelection(ls, { phone: () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches });

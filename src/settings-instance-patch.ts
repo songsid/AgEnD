@@ -6,9 +6,9 @@ export const NULLABLE_INSTANCE_OVERRIDES = new Set(["quota_notice", "model", "au
 export function removesInstanceOverride(key: string, value: unknown): boolean {
   return NULLABLE_INSTANCE_OVERRIDES.has(key) && (value === null || key === "model" && typeof value === "string" && value.trim() === "");
 }
-/** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker, and
- *  which agent created which (M-4372, instance-provenance.ts). */
-export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce"] as const;
+/** Written by the Fleet alone: deploy_template's caller (teardown's authority), a Fleet door operation's marker,
+ *  which agent created which (M-4372, instance-provenance.ts), and a sub-topic's parent and record (M-4350, sub-topic.ts). */
+export const FLEET_WRITTEN_INSTANCE_KEYS = ["deployed_by", "door_operation", "agent_nonce", "created_by", "creator_nonce", "parent", "sub_topic"] as const;
 
 /** Fleet-written fields never enter a defaults patch (#5123): projection and the save drop them alike. */
 export function normalizeSettingsDefaultsPatch(body: Record<string, unknown>): Record<string, unknown> {

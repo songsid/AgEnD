@@ -78,5 +78,7 @@ export function formatCrossInstanceInboundMessage(content: string, meta: Record<
     ? { ...meta, task_summary: "" }
     : meta;
   formatted += renderCrossInstanceHandoffMetadata(renderMeta, crossInstanceReplyMarker(meta, mode));
+  // M-4350 PR 2 (§9): the sub-topic notes held for this agent, after the message (see formatHumanInboundMessage).
+  if (meta.sub_topic_notes) formatted += "\n\n" + meta.sub_topic_notes;
   return formatted;
 }

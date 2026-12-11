@@ -1,0 +1,249 @@
+/**
+ * M-4350 PR 2: sub-topics inside FleetManager — the create path (no topic on any fleet, the parent's settings, the
+ * record), what a child is refused, where its reply goes, the notes riding a person's message, the chat row's card,
+ * and the status row.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FleetManager } from "../src/fleet-manager.js";
+import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
+
+const dirs: string[] = [];
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+const CHANNEL = "channel:\n  type: telegram\n  mode: topic\n  bot_token_env: T\n  group_id: -100\n  access: { mode: locked, allowed_users: [1] }\n";
+const record: SubTopicRecord = { title: "Fix", started_by: "Ann", started_at: "2026-12-11T00:00:00.000Z", state: "open", folder: "folder" };
+
+function fleet(extra = CHANNEL) {
+  const dataDir = mkdtempSync(join(tmpdir(), "agend-m4350-")); dirs.push(dataDir);
+  vi.stubEnv("AGEND_HOME", dataDir);
+  const configPath = join(dataDir, "fleet.yaml");
+  const parentDir = join(dataDir, "parent"); mkdirSync(parentDir);
+  writeFileSync(configPath, `instances:\n  dev:\n    working_directory: ${parentDir}\n    topic_id: 5\n    model: opus\n    tool_set: worker\n${extra}`);
+  const fm = new FleetManager(dataDir) as any;
+  fm.loadConfig(configPath);
+  const topic = vi.spyOn(fm, "createForumTopic").mockResolvedValue("901");
+  vi.spyOn(fm.lifecycle, "start").mockResolvedValue(undefined);
+  vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
+  vi.spyOn(fm, "saveFleetConfig").mockImplementation(() => {});
+  return { fm, dataDir, topic, parentDir };
+}
+
+describe("M-4350 PR 2: sub-topics in the Fleet", () => {
+  it("handleCreate makes the child as asked: exact name, no topic on a channel fleet, the parent's settings, the record, its creator", async () => {
+    const h = fleet();
+    const folder = join(h.dataDir, "sub-topics", "dev-sub1"); mkdirSync(folder, { recursive: true });
+    let result: any, error: string | undefined, startedIn: string | undefined;
+    await h.fm.lifecycle.handleCreate({ topic_name: "dev-sub1", description: "Fix", directory: folder }, (r: unknown, e?: string) => { result = r; error = e; },
+      undefined, undefined, "dev", "dev", undefined, undefined, undefined,
+      { parent: "dev", name: "dev-sub1", record, inherited: { model: "opus", tool_set: "worker" }, beforeStart: (dir: string) => { startedIn = dir; } });
+    expect(error).toBeUndefined();
+    expect(result).toMatchObject({ success: true, name: "dev-sub1" });
+    expect(h.topic).not.toHaveBeenCalled();
+    const c = h.fm.fleetConfig.instances["dev-sub1"];
+    expect(c).toMatchObject({ parent: "dev", sub_topic: record, model: "opus", tool_set: "worker", created_by: "dev" });
+    expect(c.topic_id).toBeUndefined();
+    expect(startedIn).toBe(folder);
+    // A taken name is refused, never renamed.
+    let again: string | undefined;
+    await h.fm.lifecycle.handleCreate({ topic_name: "dev-sub1", directory: folder }, (_r: unknown, e?: string) => { again = e; },
+      undefined, undefined, "dev", "dev", undefined, undefined, undefined, { parent: "dev", name: "dev-sub1", record, inherited: {} });
+    expect(again).toBeTruthy();
+  });
+
+  it("a child may not create agents or start sub-topics, whatever its tool set; its parent may propose", () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record, tool_set: "full" };
+    for (const tool of ["create_instance", "deploy_template", "replace_instance"]) {
+      expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", tool), tool).toEqual({ allowed: false, message: SUB_TOPIC_CREATE_REFUSAL });
+    }
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "propose_sub_topic")).toEqual({ allowed: false, message: SUB_TOPIC_DEPTH_REFUSAL });
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev-sub1", "reply").allowed).toBe(true);
+    expect(h.fm.checkToolPermission("ipc-outbound", "dev", "propose_sub_topic").allowed).toBe(true);
+    // §12: never shared on the Hub — not even offered.
+    expect(h.fm.hubMemberAgents().map((a: { name: string }) => a.name)).toEqual(["dev"]);
+  });
+
+  it("a child's reply goes to its web chat on a channel fleet, never to the group (and not 'retry shortly')", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record };
+    const sent: Array<{ error?: string; result?: unknown }> = [];
+    h.fm.instanceIpcClients.set("dev-sub1", { send: (m: { error?: string }) => { sent.push(m); return true; } });
+    await h.fm.handleOutboundFromInstance("dev-sub1", { type: "fleet_outbound", tool: "reply", args: { text: "conclusion" }, requestId: 1 });
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    expect(sent.at(-1)?.error).toBeUndefined();
+    expect(h.fm.webChatHistory.list("dev-sub1").map((m: { role: string; text: string }) => [m.role, m.text])).toEqual([["agent", "conclusion"]]);
+    // The parent's own reply on the same fleet still waits for its adapter.
+    h.fm.instanceIpcClients.set("dev", { send: (m: { error?: string }) => { sent.push(m); return true; } });
+    await h.fm.handleOutboundFromInstance("dev", { type: "fleet_outbound", tool: "reply", args: { text: "x" }, requestId: 2 });
+    expect(sent.at(-1)?.error).toBe("Channel adapters are not ready — retry shortly");
+  });
+
+  it("held notes ride a person's eligible message, never exact-byte input; dropped only once its receipt says delivered (Prism #5126 r1, 6)", async () => {
+    const h = fleet();
+    const notes = h.fm.subTopics();
+    // A note, held as the controller does on a start.
+    (notes as any).hold("dev", { kind: "started", title: "Fix", child: "dev-sub1" });
+    expect(h.fm.pendingReactionsMeta("dev").meta).toEqual({});                    // no content: no notes
+    expect(h.fm.pendingReactionsMeta("dev", "/raw y").meta).toEqual({});           // exact bytes: they wait
+    const carried = h.fm.pendingReactionsMeta("dev", "hello");
+    expect(carried.meta.sub_topic_notes).toContain("- Started: Fix (dev-sub1)");
+    const token = carried.meta.sub_topic_notes_carry;
+    expect(token).toMatch(/^[0-9a-f-]{36}$/);
+    expect(h.fm.pendingReactionsMeta("dev", "again").meta.sub_topic_notes).toBeUndefined();   // on its way: not told twice
+    // deliverHumanToInstance takes the token off before the receipt (never delivered) and binds it to the receipt.
+    let delivered: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: unknown) => { delivered = p; return true; }) as any);
+    vi.spyOn(h.fm, "humanReceiptPayload").mockImplementation((_n: unknown, p: any) => ({ ...p, meta: { ...p.meta, human_receipt_id: "R1" } }));
+    expect(await h.fm.deliverHumanToInstance("dev", { type: "fleet_inbound", content: "hello", meta: carried.meta }, undefined, "hello")).toBe(true);
+    expect(delivered.meta.sub_topic_notes).toContain("- Started: Fix");
+    expect(delivered.meta.sub_topic_notes_carry).toBeUndefined();
+    // The receipt: queued (still on its way), then uncertain (held again), then a new message's receipt delivered (gone).
+    const receipts: Record<string, string> = { R1: "queued" };
+    h.fm.deliveryOutbox = { getHumanReceipt: (id: string) => receipts[id] ? { state: receipts[id] } : undefined };
+    expect(h.fm.pendingReactionsMeta("dev", "x").meta.sub_topic_notes).toBeUndefined();
+    receipts.R1 = "uncertain";
+    const retold = h.fm.pendingReactionsMeta("dev", "x");
+    expect(retold.meta.sub_topic_notes).toContain("- Started: Fix");
+    vi.mocked(h.fm.humanReceiptPayload).mockImplementation((_n: unknown, p: any) => ({ ...p, meta: { ...p.meta, human_receipt_id: "R2" } }));
+    await h.fm.deliverHumanToInstance("dev", { type: "fleet_inbound", content: "x", meta: retold.meta }, undefined, "x");
+    receipts.R2 = "delivered";
+    expect(h.fm.pendingReactionsMeta("dev", "y").meta).toEqual({});
+  });
+
+  it("notes kept on disk are carried after a restart even with no child left (the controller is made on first use)", () => {
+    const h = fleet();
+    (h.fm.subTopics() as any).hold("dev", { kind: "closed", title: "Fix", child: "dev-sub1", text: "B." });
+    const restarted = new FleetManager(h.dataDir) as any;
+    restarted.loadConfig(join(h.dataDir, "fleet.yaml"));
+    expect(restarted.subTopicsCtl).toBeNull();
+    expect(restarted.pendingReactionsMeta("dev", "hi").meta.sub_topic_notes).toContain("- Closed: Fix (dev-sub1). Conclusion: B.");
+  });
+
+  it("an instance's message carries notes for its attempt only: a later attempt (a retry rebuilt from the row) holds them again (Prism #5126 r2, 2)", () => {
+    const h = fleet();
+    (h.fm.subTopics() as any).hold("dev", { kind: "started", title: "Fix", child: "dev-sub1" });
+    const first = h.fm.subTopicNotesMeta("dev", "a message");
+    first.carry("delivery:D1:1");
+    const rows: Record<string, { state: string; attemptNo: number }> = { D1: { state: "retry_wait", attemptNo: 1 } };
+    h.fm.deliveryOutbox = { get: (id: string) => rows[id] };
+    expect(h.fm.subTopicNotesMeta("dev", "x")).toBeNull();                         // on its way
+    rows.D1 = { state: "delivering", attemptNo: 2 };                                 // the retry: attempt 2 carries nothing yet
+    const retry = h.fm.subTopicNotesMeta("dev", "a message");
+    expect(retry.meta.sub_topic_notes).toContain("- Started: Fix");                 // held again, for attempt 2
+    retry.carry("delivery:D1:2");
+    rows.D1 = { state: "delivered", attemptNo: 2 };
+    expect(h.fm.subTopicNotesMeta("dev", "x")).toBeNull();                         // dropped: attempt 2 delivered them
+    expect((h.fm.subTopics() as any).notes.get("dev")).toBeUndefined();
+  });
+
+  it("the conclusion prompt is held at the hand-off until a probe sent behind every earlier input says nothing is on its way and the child was seen idle after the last finished (Prism #5126 r3-r5)", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    let opts: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: unknown) => { opts = o; return await opts.beforeInput() ? true : false; }) as any);
+    // The child's connection, in order: inputs written before a probe are counted when the probe is answered.
+    const wire: Array<{ type: string; id?: string }> = [];
+    let onTheWay = 0, settledAt = 0;
+    const answerInOrder = () => queueMicrotask(() => {
+      while (wire.length) {
+        const m = wire.shift()!;
+        if (m.type === "fleet_inbound") onTheWay++;
+        if (m.type === "sub_topic_quiet_probe") h.fm.subTopicQuietWaiters.get(m.id!)?.({ empty: onTheWay === 0, settledAt });
+      }
+    });
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => { if (m.type !== "query_instance_state") wire.push(m); if (!buffered) answerInOrder(); return true; } });
+    let buffered = false;
+    h.fm.daemons.set("dev-sub1", { getInstanceState: () => "idle" });
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
+    const host = (h.fm as any).subTopicHost();
+    let stamped: number | null = null;
+    const tell = (wait: number, stillCurrent?: () => boolean) => host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: wait, ...(stillCurrent ? { stillCurrent } : {}), onInput: (ms: number) => { stamped = ms; } });
+    // Quiet: nothing written before the probe, idle seen after the last settle: stamped.
+    expect(await tell(5000)).toBe(true);
+    expect(typeof stamped).toBe("number");
+    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: false });
+    // The pre-receipt case: an input the Fleet wrote is still buffered when the probe goes; an unsolicited idle observation
+    // (newer than the last delivery) has arrived meanwhile. The probe's answer comes after that input, so it is not quiet.
+    stamped = null; buffered = true;
+    wire.push({ type: "fleet_inbound" });
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 2 });
+    const held = tell(300);
+    await new Promise(res => setTimeout(res, 20)); buffered = false; answerInOrder();
+    expect(await held).toBe(false);
+    expect(stamped).toBeNull();
+    // That input pasted and answered: settled later than the last observation, so it waits for a newer idle one.
+    onTheWay = 0; settledAt = Date.now() + 60_000;
+    expect(await tell(300)).toBe(false);
+    settledAt = 0;
+    // Idle observed before the last delivery: waits too.
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
+    expect(await tell(300)).toBe(false);
+    h.fm.lastDeliveryAt.delete("dev-sub1");
+    // A reconnect after a write to this daemon (Prism #5126 r6, r7): write A may still be buffered on the old client, and
+    // no probe on the new one can order it — even after a later write B on the new client. No conclusion.
+    const oldClient = h.fm.instanceIpcClients.get("dev-sub1");
+    const proc = h.fm.daemons.get("dev-sub1");
+    h.fm.wroteToDaemon.set("dev-sub1", proc);                                     // write A
+    h.fm.ipcStreamUncertain.set("dev-sub1", proc);                                // the client replaced (as the install does)
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() - 1000);                       // write B, later, on the new client
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
+    expect(await tell(5000)).toBe(false);
+    expect(stamped).toBeNull();
+    // A new daemon process never sees the old stream: proven again, stamped — and the hand-off is bound to the probe's
+    // client: a swap after the proof makes the send's own check refuse.
+    h.fm.daemons.set("dev-sub1", { getInstanceState: () => "idle" });
+    expect(await tell(5000)).toBe(true);
+    expect(opts.stillCurrent()).toBe(true);
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: () => true });
+    expect(opts.stillCurrent()).toBe(false);
+    h.fm.instanceIpcClients.set("dev-sub1", oldClient);
+    h.fm.lastDeliveryAt.delete("dev-sub1"); stamped = null;
+    // The close ends on the very poll that first sees it quiet: the close is asked first, so nothing goes in.
+    expect(await tell(5000, () => false)).toBe(false);
+    expect(stamped).toBeNull();
+    // No longer closing mid-hold: it stops and sends nothing.
+    onTheWay = 1;
+    setTimeout(() => { h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" }; }, 50);
+    expect(await tell(5000)).toBe(false);
+    expect(stamped).toBeNull();
+  });
+
+  it("an archived or closing sub-topic takes no delivery but the Fleet's own sub-topic work, at entry and at the input boundary (Prism #5126 r1, 7)", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "archived" } };
+    const sends: unknown[] = [];
+    vi.spyOn(h.fm, "sendWhenConnected").mockImplementation((async (_n: string, p: unknown, _e: unknown, still?: () => boolean) => { if (still && !still()) return false; sends.push(p); return true; }) as any);
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "hi", meta: {} })).toBe(false);
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "conclude", meta: {} }, { subTopicSystem: true, waitForIdle: false })).not.toBe(false);
+    expect(sends).toHaveLength(1);
+    // Admitted while open, closed before the input: the boundary check refuses it.
+    h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" };
+    vi.mocked(h.fm.sendWhenConnected).mockImplementation(async (_n: string, p: unknown, _e: unknown, still?: () => boolean) => {
+      h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "closing" };
+      if (still && !still()) return false; sends.push(p); return true;
+    });
+    expect(await h.fm.deliverToInstance("dev-sub1", { type: "fleet_inbound", content: "late", meta: {} }, { waitForIdle: false })).toBe(false);
+    expect(sends).toHaveLength(1);
+  });
+
+  it("a status row keeps its sub-topic card; an agent's or a person's row never has one", () => {
+    const h = fleet();
+    h.fm.emitSseEvent("message", { instance: "dev", role: "status", sender: "AgEnD", text: "Sub-topic started: Fix", ts: new Date().toISOString(),
+      links: [{ offset: 19, length: 3, url: "/ui/chat/dev-sub1" }], subTopic: { kind: "started", title: "Fix", child: "dev-sub1" } });
+    h.fm.emitSseEvent("message", { instance: "dev", role: "agent", sender: "dev", text: "x", ts: new Date().toISOString(), subTopic: { kind: "started", title: "Fix" } });
+    const rows = h.fm.webChatHistory.list("dev");
+    expect(rows[0]).toMatchObject({ role: "status", subTopic: { kind: "started", title: "Fix", child: "dev-sub1" }, links: [{ offset: 19, length: 3, url: "/ui/chat/dev-sub1" }] });
+    expect(rows[1].subTopic).toBeUndefined();
+  });
+
+  it("the status names a child's parent and state (the sidebar nests it)", () => {
+    const h = fleet("");
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, folder: "worktree", branch: "sub/dev/fix" } };
+    const row = h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev-sub1");
+    expect(row).toMatchObject({ parent: "dev", sub_topic: { title: "Fix", state: "open", folder: "worktree", branch: "sub/dev/fix", started_by: "Ann" } });
+    expect(h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev").sub_topic).toBeUndefined();
+  });
+});

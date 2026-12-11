@@ -187,8 +187,12 @@ export function getEffectiveInstanceDefaults(
     agent_nonce: _agentNonce,
     created_by: _createdBy,
     creator_nonce: _creatorNonce,
+    // M-4350: a sub-topic's parent and record are its own; never a default. Phase 2's switch is per agent, off by default.
+    parent: _parent,
+    sub_topic: _subTopic,
+    card_sub_chats: _cardSubChats,
     ...instanceDefaults
-  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown; agent_nonce?: unknown; created_by?: unknown; creator_nonce?: unknown };
+  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown; agent_nonce?: unknown; created_by?: unknown; creator_nonce?: unknown; parent?: unknown; sub_topic?: unknown; card_sub_chats?: unknown };
   return deepMergeGeneric(
     DEFAULT_INSTANCE_CONFIG as Partial<InstanceConfig>,
     instanceDefaults,

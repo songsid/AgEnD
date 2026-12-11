@@ -67,6 +67,13 @@ export const ClosePollArgs = z.object({
   poll_id: z.string().regex(/^[0-9a-f]{32}$/).describe("The poll_id the reply that opened the poll returned."),
 });
 
+// M-4350 PR 2: an agent proposes a sub-topic; only a person's Start click opens it (sub-topic-chats.md §4).
+export const ProposeSubTopicArgs = z.object({
+  title: z.string().min(1).max(100).describe("The sub-topic's title."),
+  brief: z.string().max(4000).optional().describe("What it is for."),
+  summary: z.string().min(1).max(16384).describe("Your summary of what the child needs to know: it starts from this, not from your chat."),
+});
+
 export const ReactArgs = z.object({
   ...ChannelAddressFields,
   message_id: NonEmptyString,

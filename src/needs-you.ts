@@ -42,6 +42,8 @@ export interface NeedsYouItem {
   promptAt?: { adapterId: string; chatId: string; threadId?: string; messageId?: string };
   /** delivery: the outbox row; Acknowledge offered. */
   deliveryId?: string;
+  /** M-4350 PR 2: sub_topic_uncommitted — the card's values (F1–F5); its buttons post /ui/sub-topics/pending. */
+  subTopicPending?: { child: string; parent: string; title: string; path: string; branch?: string; /** This card's decision id: its click names it. */ id: string };
   /** missed (Telegram downtime): the persisted row; Acknowledge offered. */
   missedId?: string;
   /** auth_paused (#2233): the login the dashboard can sign in for it (its backend, and its credential profile). */
@@ -101,7 +103,8 @@ export type NeedsYouReason =
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
   | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_policy_setup"
-  | "tmux_hold";                                                    // M-2457: the bundled tmux's server/window held
+  | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
+  | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
 /** S-51: the Hub (or this fleet's Hub membership) is held: why, as the composition's reason code and localized text. */
 export interface HubHoldInput {
@@ -249,6 +252,8 @@ export interface NeedsYouInputs {
   hubPolicyHolds?: HubPolicyHoldInput[];
   runtimeUpdates?: RuntimeUpdateAttentionInput[];
   tmuxHolds?: TmuxHoldInput[];
+  /** M-4350 PR 2: sub-topics whose deletion waits on a person's Keep, Commit to the branch or Discard. */
+  subTopicDeletes?: import("./sub-topic-controller.js").SubTopicPendingDelete[];
   missedOffline?: MissedOfflineInput[];
   /** The live world that owns an instance, or undefined (no channel, or its world is gone). */
   ownerOf: (instance: string) => string | undefined;
@@ -426,6 +431,13 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   for (const hold of inputs.tmuxHolds ?? []) items.push({
     id: `tmux-hold:${hold.instance ?? "-"}:${hold.key}`, type: hold.instance ? "instance" : "config", instance: hold.instance ?? "",
     reason: "tmux_hold", detail: hold.detail, since: hold.since,
+  });
+
+  // M-4350 PR 2 (§8): a sub-topic due for deletion (retention, over the archived cap, or its parent deleted) holds
+  // uncommitted work: nothing is removed until a person chooses (the page posts /ui/sub-topics/pending).
+  for (const d of inputs.subTopicDeletes ?? []) items.push({
+    id: `sub-topic:${d.child}`, type: "instance", instance: d.child, reason: "sub_topic_uncommitted", detail: d.path, since: d.since,
+    subTopicPending: { child: d.child, parent: d.parent, title: d.title, path: d.path, ...(d.branch ? { branch: d.branch } : {}), id: d.id },
   });
 
   // Hub proposals remain display-only in the member owner's local inbox.

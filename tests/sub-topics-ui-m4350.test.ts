@@ -1,0 +1,256 @@
+/**
+ * M-4350 PR 2 (docs/design/sub-topic-chats.md §4, §7 Web, §9): the web side of sub-topics, on the mini DOM:
+ * - the status-line cards (started, closed with or without a conclusion and with uncommitted work, archived, reopened,
+ *   a proposal pending / started / not started), every value escaped, drawn by the thread through opts.statusCard;
+ * - the card's Start / Not now through opts.subTopicAction; the message menu's Branch into a sub-topic (offered only
+ *   where the page says so; the Hub passes none);
+ * - the header: New sub-topic with none open, the chip with some; a closed child's notice with Reopen;
+ * - the start form's folder line (git: A7 with the branch the server will make; not git: A8; unknown: none);
+ * - the sidebar: a child sits in its parent's group; Needs you's title; the Log's event types.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installDom, MiniEvent, type MiniPage } from "./helpers/mini-dom.js";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { subTopicBranch } from "../src/sub-topic.js";
+import { LOG_EVENT_TYPES } from "../src/log-service.js";
+
+let dom: MiniPage | null = null;
+const offs: Array<() => void> = [];
+const mounted: AppPage[] = [];
+const realFetch = globalThis.fetch;
+afterEach(async () => {
+  for (const f of offs.splice(0)) f();
+  (dom as MiniPage | null)?.restore(); dom = null;
+  for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+  globalThis.fetch = realFetch;
+});
+async function i18n(lang: "en" | "zh-TW" = "en") {
+  const { t, setLang } = await import("/assets/app-i18n.js") as any;
+  await import("/ui/js/chat-strings.js");
+  setLang(lang, { store: false });
+  return t;
+}
+const ev = (type: string, init: Record<string, unknown> = {}) => new MiniEvent(type, { bubbles: true, cancelable: true, ...init });
+const status = (subTopic: Record<string, unknown>, text = "", over: Record<string, unknown> = {}) =>
+  ({ boot: "ab12", id: 7, instance: "atlas", role: "status", sender: "AgEnD", text, ts: "2026-12-11T09:00:00Z", subTopic, ...over });
+function fetchStub(routes: Record<string, unknown>) {
+  const calls: Array<{ url: string; body: unknown }> = [];
+  globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : undefined });
+    const key = Object.keys(routes).find((k) => String(url).startsWith(k));
+    const v = key ? routes[key] : { status: 404, body: {} };
+    const r = (v && typeof v === "object" && "status" in (v as object)) ? v as { status: number; body: unknown } : { status: 200, body: v };
+    return { ok: r.status < 400, status: r.status, json: async () => r.body } as Response;
+  }) as typeof fetch;
+  return calls;
+}
+
+describe("the status-line cards", () => {
+  it("say each kind in the page's language, link the child, and escape every value", async () => {
+    dom = installDom({});
+    await i18n("en");
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    const started = sub.subTopicCardHtml(status({ kind: "started", title: "<b>Plan</b>", child: "atlas-sub1" }, "Sub-topic started: <b>Plan</b>"), "atlas");
+    expect(started).toContain("Sub-topic started: &lt;b&gt;Plan&lt;/b&gt;");
+    expect(started).toContain('href="/ui/chat/atlas-sub1"');
+    expect(started).toContain(">Open<");
+    const concluded = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", child: "atlas-sub1", concluded: true, path: "/w/atlas-sub1" },
+      "Sub-topic closed: Plan\nWe chose B.\n<script>x</script>"), "atlas");
+    expect(concluded).toContain("Sub-topic closed: Plan");
+    expect(concluded).toContain("We chose B.\n&lt;script&gt;x&lt;/script&gt;");
+    expect(concluded).toContain("Its worktree has uncommitted changes in /w/atlas-sub1. They stay there.");
+    const none = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", concluded: false }, "Sub-topic closed: Plan\nIt closed without…"), "atlas");
+    expect(none).toContain("It closed without a conclusion, because the conclusion turn didn&#39;t finish.");
+    expect(none).not.toContain("uncommitted");
+    expect(sub.subTopicCardHtml(status({ kind: "archived_idle", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic archived after 24 hours idle: Plan");
+    expect(sub.subTopicCardHtml(status({ kind: "reopened", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic reopened: Plan");
+    // Not a sub-topic line, or not a status row: the thread draws it as usual.
+    expect(sub.subTopicCardHtml(status({}), "atlas")).toBe("");
+    expect(sub.subTopicCardHtml({ ...status({ kind: "started", title: "x" }), role: "agent" }, "atlas")).toBe("");
+    expect(sub.subTopicCardHtml(status({ kind: "started", title: "x", child: "../evil" }), "atlas")).not.toContain("href");
+    await i18n("zh-TW");
+    expect(sub.subTopicCardHtml(status({ kind: "started", title: "計畫", child: "atlas-sub1" }), "atlas")).toContain("子主題已開始：計畫");
+    expect(sub.subTopicCardHtml(status({ kind: "closed", title: "計畫", concluded: false }, "x"), "atlas")).toContain("它結束時沒有結論，因為寫結論的那一輪沒有完成。");
+  });
+
+  it("a proposal: Start / Not now while pending; Started by / Not started once answered", async () => {
+    dom = installDom({});
+    await i18n("en");
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    const row = status({ kind: "proposal", title: "Logs", proposal: "p1" });
+    const pending = sub.subTopicCardHtml(row, "atlas");
+    expect(pending).toContain("atlas proposes a sub-topic: Logs");
+    expect(pending).toContain('data-arg="start:p1"');
+    expect(pending).toContain('data-arg="decline:p1"');
+    fetchStub({ "/ui/sub-topics?parent=atlas": { proposals: [{ id: "p1", title: "Logs", state: "started", child: "atlas-sub2", by: "Han" }] } });
+    await sub.loadProposals("atlas", true);
+    const started = sub.subTopicCardHtml(row, "atlas");
+    expect(started).toContain("Started by Han.");
+    expect(started).toContain('href="/ui/chat/atlas-sub2"');
+    expect(started).not.toContain("data-act");
+    fetchStub({ "/ui/sub-topics?parent=atlas": { proposals: [{ id: "p1", title: "Logs", state: "declined" }] } });
+    await sub.loadProposals("atlas", true);
+    expect(sub.subTopicCardHtml(row, "atlas")).toContain("Not started.");
+  });
+
+  it("the thread draws a card through opts.statusCard, and its buttons go to opts.subTopicAction (a Hub passes neither)", async () => {
+    dom = installDom({});
+    const t = await i18n("en");
+    const { createThread } = await import("/ui/js/chat-thread.js") as any;
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    const doc = dom.document as any;
+    const list = doc.createElement("div"), scroller = doc.createElement("div"); scroller.append(list); doc.body.append(scroller);
+    const action = vi.fn();
+    const thread = createThread(list, scroller, { t, tf: t, isUser: () => false, serverNow: () => 0, onJump() {}, onEmpty() {},
+      statusCard: (x: any) => sub.subTopicCardHtml(x, "atlas"), subTopicAction: action });
+    offs.push(() => thread.dispose());
+    thread.render([status({ kind: "proposal", title: "Logs", proposal: "p9" }), status({}, "a plain line", { id: 8 })]);
+    const card = list.querySelector(".msg.sub-topic-line");
+    expect(card?.getAttribute("data-sub-topic")).toBe("proposal");
+    expect(list.querySelectorAll(".msg.status-line").length).toBe(2);
+    thread.onClick({ target: card.querySelector('[data-arg="decline:p9"]') });
+    expect(action.mock.calls[0]?.[0]).toBe("decline:p9");
+  });
+});
+
+describe("the message menu's Branch into a sub-topic", () => {
+  it("is offered only where canSubTopic says so, and opens the form from that message", async () => {
+    dom = installDom({});
+    const t = await i18n("en");
+    await import("/ui/js/sub-topics.js");
+    const { createThread } = await import("/ui/js/chat-thread.js") as any;
+    const { installMessageActions } = await import("/ui/js/chat-msg-actions.js") as any;
+    const doc = dom.document as any;
+    const list = doc.createElement("div"), scroller = doc.createElement("div"); scroller.append(list); doc.body.append(scroller);
+    const thread = createThread(list, scroller, { t, tf: t, isUser: () => false, serverNow: () => 0, onJump() {}, onEmpty() {} });
+    offs.push(() => thread.dispose());
+    thread.render([{ boot: "ab12", id: 1, instance: "atlas", role: "agent", sender: "atlas", text: "plan", ts: "2026-12-11T09:00:00Z" }]);
+    const subTopic = vi.fn();
+    offs.push(installMessageActions(list, { t, messageOf: thread.messageOf, reply() {}, copyText: async () => true, notice() {}, linkOf: () => "L",
+      subTopic, canSubTopic: () => true, subTopicLabel: t("subTopic.branchHere") }));
+    list.querySelector('[data-key="ab12-1"] .body').dispatchEvent(ev("contextmenu", { clientX: 5, clientY: 5 }));
+    const item = doc.body.querySelector('.msg-menu [data-item="subTopic"]');
+    expect(item?.textContent).toBe("Branch into a sub-topic");
+    item.dispatchEvent(ev("click"));
+    expect(subTopic.mock.calls[0]?.[0]?.id).toBe(1);
+  });
+  it("a page that passes none (the Hub): no item", async () => {
+    dom = installDom({});
+    const t = await i18n("en");
+    const { createThread } = await import("/ui/js/chat-thread.js") as any;
+    const { installMessageActions } = await import("/ui/js/chat-msg-actions.js") as any;
+    const doc = dom.document as any;
+    const list = doc.createElement("div"), scroller = doc.createElement("div"); scroller.append(list); doc.body.append(scroller);
+    const thread = createThread(list, scroller, { t, tf: t, isUser: () => false, serverNow: () => 0, onJump() {}, onEmpty() {} });
+    offs.push(() => thread.dispose());
+    thread.render([{ boot: "ab12", id: 1, instance: "atlas", role: "agent", sender: "atlas", text: "plan", ts: "2026-12-11T09:00:00Z" }]);
+    offs.push(installMessageActions(list, { t, messageOf: thread.messageOf, reply() {}, copyText: async () => true, notice() {}, linkOf: () => "L" }));
+    list.querySelector('[data-key="ab12-1"] .body').dispatchEvent(ev("contextmenu", { clientX: 5, clientY: 5 }));
+    expect(doc.body.querySelector('.msg-menu [data-item="subTopic"]')).toBeNull();
+  });
+});
+
+describe("the header and the child's notice", () => {
+  const parent = { name: "atlas", status: "running", backend: "claude-code" };
+  const child = (state: string, n = 1) => ({ name: `atlas-sub${n}`, status: "running", parent: "atlas",
+    sub_topic: { title: `T${n}`, state, folder: "worktree", started_by: "Han", started_at: `2026-12-1${n}T09:00:00Z`, branch: `sub/atlas/t${n}` } });
+  async function load(instances: unknown[]) {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/atlas" }); mounted.push(pg);
+    await i18n("en");
+    const store = await import("/assets/app-store.js") as any;
+    store.appStore.set({ instances });
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    return { pg, sub };
+  }
+  it("no open sub-topic: New sub-topic opens the form; some: the chip counts them; a child or a Windows agent: none", async () => {
+    const { pg, sub } = await load([parent]);
+    await pg.mount(h(sub.SubTopicChip, { name: "atlas", inst: parent }));
+    const btn = pg.root.querySelector("button.sub-topic-new");
+    expect(btn?.textContent).toBe("New sub-topic");
+    btn.dispatchEvent(ev("click"));
+    expect(sub.startStore.get().open).toEqual({ parent: "atlas", branchMessage: null });
+    const store = await import("/assets/app-store.js") as any;
+    store.appStore.set({ instances: [parent, child("open", 1), child("closing", 2), child("archived", 3)] });
+    await settle();
+    expect(pg.root.textContent).toContain("Sub-topics · 2");
+    expect(sub.mayStartSubTopic(child("open"))).toBe(false);
+    expect(sub.mayStartSubTopic({ ...parent, runtime: "windows" })).toBe(false);
+    expect(sub.archivedMenuItems("atlas", parent, [parent, child("archived", 3)], () => {}).map((i: any) => i.label)).toEqual(["Archived sub-topics"]);
+    expect(sub.archivedMenuItems("atlas", parent, [parent, child("open", 1)], () => {})).toEqual([]);
+  });
+  it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
+    const { pg, sub } = await load([parent, child("archived")]);
+    const calls = fetchStub({ "/ui/sub-topics/reopen": { ok: true } });
+    await pg.mount(h(sub.SubTopicNotice, { name: "atlas-sub1", inst: child("archived") }));
+    expect(pg.root.textContent).toContain("This sub-topic is archived. Reopen it to continue.");
+    pg.root.querySelector("button").dispatchEvent(ev("click"));
+    await settle();
+    expect(calls).toEqual([{ url: "/ui/sub-topics/reopen", body: { child: "atlas-sub1" } }]);
+    expect(sub.composerOpen(child("archived"))).toBe(false);
+    expect(sub.composerOpen(child("closing"))).toBe(false);
+    expect(sub.composerOpen(child("open"))).toBe(true);
+    expect(sub.composerOpen(parent)).toBe(true);
+    await pg.mount(h(sub.SubTopicNotice, { name: "atlas-sub1", inst: child("closing") }));
+    expect(pg.root.textContent).toContain("Writing the conclusion…");
+    await pg.mount(h(sub.SubTopicChildLine, { name: "atlas-sub1", inst: child("open") }));
+    expect(pg.root.textContent).toContain("Sub-topic of atlas");
+    expect(pg.root.textContent).toContain("Close sub-topic");
+  });
+  it("the form's folder line: A7 with the branch the server makes (git), A8 (not git), none while unknown; a title is required", async () => {
+    const { pg, sub } = await load([parent]);
+    fetchStub({ "/ui/workspace?instance=atlas": { repo: true }, "/ui/workspace?instance=plain": { repo: false }, "/ui/workspace?instance=gen": { status: 404, body: {} } });
+    // The server's branch for the same title (its child name stands in when the title has no letters or digits).
+    for (const title of ["Fix the log rotation!", "", "計畫", "  A--b  "]) {
+      const server = subTopicBranch("atlas", title, "x");
+      expect(sub.branchPreview("atlas", title)).toBe(server === "sub/atlas/x" ? "sub/atlas/…" : server);
+    }
+    expect(sub.branchPreview("atlas", "Fix the log rotation!")).toBe("sub/atlas/fix-the-log-rotation");
+    await pg.mount(h(sub.SubTopicStartDialog, { parent: "atlas", onClose() {} }));
+    await settle(); await settle();
+    expect(pg.root.textContent).toContain("It works in its own worktree, on a new branch sub/atlas/… from atlas's current commit.");
+    await pg.mount(h(sub.SubTopicStartDialog, { parent: "plain", onClose() {} }));
+    await settle(); await settle();
+    expect(pg.root.textContent).toContain("plain's folder isn't a git repository");
+    await pg.mount(h(sub.SubTopicStartDialog, { parent: "gen", onClose() {} }));
+    await settle(); await settle();
+    expect(pg.root.querySelector("[data-sub-topic-folder]")).toBeNull();
+    pg.root.querySelector(".btn-primary").dispatchEvent(ev("click"));
+    await settle();
+    expect(pg.root.textContent).toContain("Give the sub-topic a title.");
+  });
+});
+
+describe("the sidebar, Needs you and the Log", () => {
+  it("a child sits in its parent's group, whatever its own tags", async () => {
+    dom = installDom({});
+    await i18n("en");
+    const nav = await import("/assets/instance-nav.js") as any;
+    const order = { groups: new Map(), insts: new Map() };
+    const r = nav.computeOrder([{ name: "atlas", tags: ["ops"] }, { name: "atlas-sub1", tags: [], parent: "atlas", sub_topic: { title: "T", state: "open" } }, { name: "lone", tags: [] }], order);
+    expect(r.instByGroup.get("ops")).toEqual(["atlas", "atlas-sub1"]);
+    expect(r.instByGroup.get("Other")).toEqual(["lone"]);
+  });
+  it("Needs you's title names the sub-topic and where (zh-TW too)", async () => {
+    dom = installDom({});
+    const needs = await import("/assets/app-needs.js") as any;
+    await i18n("en");
+    const item = { reason: "sub_topic_uncommitted", subTopicPending: { child: "atlas-sub1", parent: "atlas", title: "Plan", path: "/w/x", branch: "sub/atlas/plan" } };
+    expect(needs.reasonText(item)).toBe("Sub-topic Plan has uncommitted changes in /w/x");
+    await i18n("zh-TW");
+    expect(needs.reasonText(item)).toBe("子主題 Plan 在 /w/x 有尚未提交的變更");
+  });
+  it("the Log shows the five sub-topic events", () => {
+    for (const type of ["sub_topic_started", "sub_topic_closed", "sub_topic_archived", "sub_topic_reopened", "sub_topic_deleted"]) expect(LOG_EVENT_TYPES.has(type)).toBe(true);
+  });
+  it("no zh-TW sub-topic string uses 「；」", async () => {
+    dom = installDom({});
+    const { setLang, t } = await import("/assets/app-i18n.js") as any;
+    await import("/ui/js/sub-topics.js");
+    await import("/assets/app-needs.js");
+    setLang("zh-TW", { store: false });
+    for (const k of ["branchHere", "newSub", "briefHint", "folderGit", "folderPlain", "proposes", "chip", "none", "noConclusion", "uncommitted", "closeAsk", "archived", "settingsNote", "needTitle"]) {
+      expect(t(`subTopic.${k}`)).not.toContain("；");
+      expect(t(`subTopic.${k}`)).not.toBe(`subTopic.${k}`);
+    }
+  });
+});

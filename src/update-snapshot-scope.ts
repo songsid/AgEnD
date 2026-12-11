@@ -43,6 +43,8 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "workspaces/", kind: "user-state", match: under("workspaces") },
   // Go back must not resurrect deleted or replaced secrets. Keep the records and key together as live user state.
   { rule: "agent-secrets/, secret-keys/", kind: "user-state", match: isAgentSecretUserState },
+  // M-4350: a sub-topic's own folder when its parent's folder is outside git — a working directory, like workspaces/.
+  { rule: "sub-topics/", kind: "user-state", match: under("sub-topics") },
   { rule: "credential-profiles/", kind: "user-state", match: under("credential-profiles") },
   { rule: "cx/", kind: "user-state", match: under("cx") },
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
@@ -146,6 +148,9 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   // Trial starts skip migration, and the Fleet and CLI refuse store writes until the update commits.
   home("agent-secrets", "post-commit", "encrypted agent records, metadata and notices (agent-secret-store), including migration"),
   home("secret-keys", "post-commit", "agent secrets key (via agent-secret-store)"),
+  home("sub-topics", "post-commit", "sub-topic start, outside git (src/sub-topic-controller.ts: the child's own folder)"),
+  home("sub-topic-notes.json", "post-commit", "sub-topic close: a parent's held notes (src/sub-topic-controller.ts)"),
+  home("sub-topic-proposals.json", "post-commit", "propose_sub_topic: an agent's open proposals (src/sub-topic-controller.ts)"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
   home("instances/*/muse-xdg", "post-commit", "muse backend at agent launch (its isolated XDG home: links into ~/.config)"),

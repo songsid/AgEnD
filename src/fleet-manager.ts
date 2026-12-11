@@ -35,6 +35,8 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
+import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
 import { persistenceWithin } from "./atomic-write-async.js";
@@ -326,6 +328,7 @@ import {
   checkBinaryInstalled,
   checkBinaryInstalledAsync,
   type LifecycleContext,
+  EXACT_NAME_TAKEN,
 } from "./instance-lifecycle.js";
 import { TopicArchiver, type ArchiverContext } from "./topic-archiver.js";
 import { StatuslineWatcher, type StatuslineWatcherContext } from "./statusline-watcher.js";
@@ -430,7 +433,7 @@ import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./nati
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
 import { LogService, thinkingOn, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
 import { viewHistory, type ViewHistoryAnswer, type ViewHistoryQuery } from "./view-history.js";
-import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost } from "./web-chat-history.js";
+import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebChatMessage } from "./web-chat-history.js";
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
 import { WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
 import { WebChatArchive } from "./web-chat-archive.js";
@@ -533,7 +536,7 @@ import { ConfigHistory, ConfigSyntaxError, configIssueText } from "./config-hist
 import type { ConfigSource } from "./config-history.js";
 import { HubClassicPrivateTurns } from "./hub-classic-private.js";
 import { ClassicChannelManager, type ClassicChannel, classicWebEchoOn, getClassicBackendChoices, inferClassicChannelType, isSelectableClassicBackend, readClassicLastActivityAt, readClassicRoomNames } from "./classic-channel-manager.js";
-import { assertExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
@@ -1128,6 +1131,8 @@ export interface DeliveryOptions {
   beforeInput?: () => Promise<boolean>;
   /** Force or bypass the idle gate. Schedules set this explicitly. */
   waitForIdle?: boolean;
+  /** M-4350: the Fleet's own sub-topic work (the conclusion prompt), past an archived or closing child's gate. */
+  subTopicSystem?: boolean;
   /** Test/operational override; normal deliveries use the 60 second backstop. */
   idleTimeoutMs?: number;
   /**
@@ -1399,6 +1404,26 @@ interface RequestContextModes {
 const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
 /** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
 const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
+
+/** M-4350: a human message's held-notes carry token (meta): read and removed before its receipt is made, never delivered.
+ *  A module function, not a method: deliverToInstance is also run on stand-in objects (its tests, the facade). */
+function takeSubTopicNotesCarry(payload: Record<string, unknown>): { payload: Record<string, unknown>; token: string | null } {
+  const meta = payload.meta as Record<string, unknown> | undefined;
+  const token = meta && typeof meta[SUB_TOPIC_NOTES_CARRY] === "string" ? meta[SUB_TOPIC_NOTES_CARRY] as string : null;
+  if (!token) return { payload, token: null };
+  const { [SUB_TOPIC_NOTES_CARRY]: _carry, ...rest } = meta!;
+  return { payload: { ...payload, meta: rest }, token };
+}
+/**
+ * M-4350 §9 / Prism #5126 r1 (7): an archived or closing sub-topic takes nothing but the Fleet's own sub-topic work (the
+ * conclusion prompt): asked at entry and again at the input boundary (stillCurrent), so a send admitted before a Close
+ * never lands after it, and no other delivery wakes an archived child.
+ */
+function subTopicDeliverable(config: FleetConfig | null | undefined, instanceName: string, options: DeliveryOptions): boolean {
+  if (options.subTopicSystem) return true;
+  const r = subTopicOf(config?.instances?.[instanceName]);
+  return !r || r.state === "open";
+}
 
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
@@ -4902,7 +4927,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private hubMemberAgents(): import("./hub/member/exposure-api.js").HubMemberAgent[] {
     const classicNames=new Set((this.classicChannels?.getAll()??[]).map(ch=>ch.instanceName));
-    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name)).map(name => ({ name, display: this.shownInstanceName(name) }));
+    // M-4350 PR 2 (§12): a sub-topic is never shared on the Hub — not listed, so a share of it is an unknown agent.
+    const fleet = Object.keys(this.fleetConfig?.instances ?? {}).filter(name=>!classicNames.has(name) && !subTopicOf(this.fleetConfig?.instances[name]))
+      .map(name => ({ name, display: this.shownInstanceName(name) }));
     return [...fleet, ...(this.classicChannels?.getAll() ?? []).filter(ch => !Object.hasOwn(this.fleetConfig?.instances ?? {}, ch.instanceName))
       .map(ch => ({ name: ch.instanceName, display: ch.displayName || ch.name, kind: "classic-room" as const }))];
   }
@@ -8357,7 +8384,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.touchActivity(set.instance);
       this.setTopicIcon(set.instance, "blue");
     }
-    const reactions = this.pendingReactionsMeta(set.instance);
+    const reactions = this.pendingReactionsMeta(set.instance, content);
     let accepted = false;
     try {
       accepted = (await this.deliverHumanToInstance(set.instance, {
@@ -10712,6 +10739,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         };
         if (humanControl) { payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed); }
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
+        // M-4350 PR 2 (§9): an instance's message carries the sub-topic notes held for its target — never a Hub turn, nor
+        // a message from one of the target's own sub-topics. Consumed once the daemon took it.
+        const from = String((payload.meta as Record<string, unknown>).from_instance ?? "");
+        const notes = !humanControl && !doorTask && typeof payload.content === "string" && from !== HUB_REPORT_TARGET
+          && this.fleetConfig?.instances[from]?.parent !== target ? this.subTopicNotesMeta(target, payload.content) : null;
+        if (notes) { payload.meta = { ...(payload.meta as Record<string, unknown>), ...notes.meta }; notes.carry(`delivery:${claimed.deliveryId}:${claimed.attemptNo}`); }
         sent = await this.deliverToInstance(target, payload, {
           isCrossInstance: !humanControl && !doorTask,
           // A door task is also fenced to its agent up to input: a replacement made while it waits gets nothing.
@@ -10719,6 +10752,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           waitForIdle: !humanControl && claimed.kind !== "steer",
           noInlineWake: this.deliveryWorkerMode(target) !== "off",
         });
+        // Dropped once the daemon completes it as delivered (carryState); held again at once when it didn't go.
+        if (!sent) notes?.release(`delivery:${claimed.deliveryId}:${claimed.attemptNo}`);
       }
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
@@ -12644,7 +12679,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? async () => true : undefined));
     if (!sent) return false;
     if (this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) {
-      this.lastDeliveryAt.set(instanceName, Date.now());
+      this.lastDeliveryAt.set(instanceName, Date.now()); this.wroteToDaemon?.set(instanceName, this.daemons?.get(instanceName));
     }
     return true;
   }
@@ -13544,7 +13579,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async deliverHumanToInstance(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined,
     originalBody: string, options?: DeliveryOptions): Promise<boolean | void> {
-    const admitted = this.humanReceiptPayload(instanceName, payload, origin, originalBody);
+    const carried = takeSubTopicNotesCarry(payload);
+    const admitted = this.humanReceiptPayload(instanceName, carried.payload, origin, originalBody);
     const id = (admitted.meta as Record<string, string> | undefined)?.human_receipt_id;
     if(origin&&id&&requestContextPolicyInstalled(this.requestContextPolicy))nativeHumanInputs.set(admitted,{instance:instanceName,inputId:`human:hmsg-${id}`});
     let sent = false;
@@ -13552,7 +13588,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const result = options ? await this.deliverToInstance(instanceName, admitted, options) : await this.deliverToInstance(instanceName, admitted);
       sent = result !== false; return result;
     }
-    finally { if (!sent && id) this.deliveryOutbox?.markHumanReceiptUncertain(id, instanceName); }
+    finally {
+      if (!sent && id) this.deliveryOutbox?.markHumanReceiptUncertain(id, instanceName);
+      // M-4350 §9: the notes it carried go with its receipt (dropped once delivered), or are held again now.
+      if (carried.token) {
+        if (sent && id) this.subTopicsCtl?.rebindCarry(`pending:${carried.token}`, `human:${id}`);
+        else this.subTopicsCtl?.releaseCarry(`pending:${carried.token}`);
+      }
+    }
   }
 
   /**
@@ -13609,6 +13652,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     payload: Record<string, unknown>,
     options: DeliveryOptions = {},
   ): Promise<boolean | void> {
+    if (!subTopicDeliverable(this.fleetConfig, instanceName, options)) return false;
+    // A carry token on a delivery that made no human receipt: never delivered; its notes are held again after the wait.
+    payload = takeSubTopicNotesCarry(payload).payload;
+    { const asked = options, still = asked.stillCurrent;
+      if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => !this.shuttingDown && options.stillCurrent?.() !== false,requestPayloadContinuations.get(payload))) return false;
     if (this.generalLocationDeliveryHold(instanceName)) return false;
     if (isNativeExecInstance(this.fleetConfig?.instances[instanceName])) {
@@ -13642,7 +13690,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // A cross-instance item arriving before the daemon observes this turn as
       // working must not trust the stale idle snapshot from before the send.
       if (this.deliveryCurrent(instanceName, deliveryEpoch, options.stillCurrent)) {
-        this.lastDeliveryAt.set(instanceName, Date.now());
+        this.lastDeliveryAt.set(instanceName, Date.now()); this.wroteToDaemon?.set(instanceName, this.daemons?.get(instanceName));
       }
       return true;
     }
@@ -17615,6 +17663,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3066 §1d (Fable r1): on every fleet — a web-only one (#2910) has no chat connection at all, and is the clearest
     // case with no Discord bot reading. Each tick decides for itself whether to read (backgroundQuotaRead).
     this.startQuotaBackgroundReads();
+    // M-4350 PR 2: sub-topics' idle archive, retention, and a close a restart cut short (after the instances started).
+    this.startSubTopicSweep();
 
     if (topicMode && (fleet.channel || fleet.channels?.length)) {
       await adapterStartup;
@@ -18717,6 +18767,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
+      // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
+      { const wrote = this.wroteToDaemon.get(name); if (wrote && wrote === this.daemons.get(name)) this.ipcStreamUncertain.set(name, wrote); }
       this.observeRequestContextResponses(name,ipc);
       ipc.on("message", safeHandler(async (msg: Record<string, unknown>) => {
         if ((msg.type === "fleet_outbound" || toolForIpcType(msg.type) !== null) && !this.captureRequestContextIpcCall(name, msg, ipc)) {
@@ -18831,6 +18884,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           if (typeof msg.at === "number") this.noteTurnActivity(name, msg.at);
         } else if (msg.type === "turn_ended") {
           if (typeof msg.startedAt === "number" && typeof msg.text === "string") this.onTurnEndedQuietly(name, msg.startedAt, msg.text);
+        } else if (msg.type === "sub_topic_quiet") {
+          // M-4350: the answer to a sub-topic quiet probe (subTopicQuietProbe), by its id.
+          const waiter = typeof msg.id === "string" ? this.subTopicQuietWaiters.get(msg.id) : undefined;
+          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER }); }
         } else if (msg.type === "instance_state" || msg.type === "instance_state_response") {
           this.cacheInstanceExecutionState(name, msg);
           if (msg.type === "instance_state_response") {
@@ -19119,13 +19176,212 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * callback is separate from the fetch so reactions are only marked once the
    * message actually went out — a failed delivery keeps them queued.
    */
-  pendingReactionsMeta(instanceName: string): { meta: Record<string, string>; consume: () => void } {
+  pendingReactionsMeta(instanceName: string, content?: string): { meta: Record<string, string>; consume: () => void } {
+    // M-4350 PR 2: a person's message also carries the sub-topic notes held for this agent (§9) — given its `content`,
+    // to tell an eligible message from exact-byte input. They ride under a carry token that deliverHumanToInstance binds
+    // to the message's human receipt: dropped once the daemon proves it delivered, held again if it doesn't.
+    const notes = content === undefined ? null : this.subTopicNotesMeta(instanceName, content);
+    let notesMeta: Record<string, string> = {};
+    if (notes) {
+      const token = randomUUID();
+      notes.carry(`pending:${token}`);
+      notesMeta = { ...notes.meta, [SUB_TOPIC_NOTES_CARRY]: token };
+    }
     const pending = this.eventLog?.pendingReactions(instanceName);
-    if (!pending) return { meta: {}, consume: () => {} };
+    if (!pending) return { meta: notesMeta, consume: () => {} };
     return {
-      meta: { pending_reactions: pending.summary },
-      consume: () => this.eventLog?.markReactionsConsumed(instanceName, pending.maxId),
+      meta: { pending_reactions: pending.summary, ...notesMeta },
+      consume: () => { this.eventLog?.markReactionsConsumed(instanceName, pending.maxId); },
     };
+  }
+
+  // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
+  private subTopicsCtl: SubTopicController | null = null;
+  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
+  /** The daemon each instance's last Fleet write went to (M-4350). */
+  private wroteToDaemon = new Map<string, unknown>();
+  /** A daemon whose IPC client was replaced after a write to it: its stream can't be proven while it runs (M-4350). */
+  private ipcStreamUncertain = new Map<string, unknown>();
+  /**
+   * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
+   * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
+   * still buffered when the probe was sent. Null: no answer in `waitMs` (or no connection).
+   */
+  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number } | null> {
+    const ipc = this.instanceIpcClients.get(name);
+    if (!ipc?.connected) return Promise.resolve(null);
+    const id = `sub-topic-quiet-${randomUUID()}`;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { this.subTopicQuietWaiters.delete(id); resolve(null); }, waitMs);
+      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve(answer); });
+      if (!ipc.send({ type: "sub_topic_quiet_probe", id })) { clearTimeout(timer); this.subTopicQuietWaiters.delete(id); resolve(null); }
+    });
+  }
+  private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** The sub-topic lifecycle (made on first use). */
+  subTopics(): SubTopicController {
+    return this.subTopicsCtl ??= new SubTopicController(this.subTopicHost());
+  }
+
+  /**
+   * §9: the notes held for `parent`, for its next eligible message (`content`), and their `consume`. Not eligible, so they
+   * wait: exact-byte input (`/raw`, a slash command or a prompt's answer passed through) — the caller leaves Hub answer
+   * turns and a sub-topic's own messages out.
+   */
+  subTopicNotesMeta(parent: string, content: string): { meta: Record<string, string>; carry: (key: string) => void; release: (key: string) => void } | null {
+    if (content.startsWith("/")) return null;
+    // After a restart the controller is made on first use: notes kept on disk are carried even with no child left.
+    if (!this.subTopicsCtl && !existsSync(join(this.dataDir, "sub-topic-notes.json"))) return null;
+    const held = this.subTopics().heldNotes(parent);
+    return held.block ? { meta: { sub_topic_notes: held.block }, carry: held.carry, release: held.release } : null;
+  }
+
+  /** The Fleet's side of the sub-topic lifecycle. */
+  private subTopicHost(): SubTopicHost {
+    const history = (instance: string): WebChatMessage[] => this.webChatHistory.list(instance);
+    return {
+      instances: () => this.fleetConfig?.instances ?? {},
+      save: () => this.saveFleetConfig(),
+      dataDir: this.dataDir,
+      agendHome: getAgendHome(),
+      instanceDir: name => this.getInstanceDir(name),
+      // Wall-clock: the record's times are ISO and outlive a restart (24 hours idle, 30 days archived).
+      now: () => Date.now(),
+      create: (args, sub) => new Promise(resolve => {
+        const lifecycle = this.lifecycle;
+        if (!lifecycle) { resolve({ error: "The Fleet is stopping." }); return; }
+        // The parent is the caller: its tool set caps the child's, its contact origin is inherited, and it is the
+        // child's creator (it may delete it, M-4372).
+        lifecycle.handleCreate(args, (result, error) => {
+          if (error) { resolve({ error: error.replace(/^Failed to create instance: /, "") }); return; }
+          this.markStatusDirty();
+          // Exactly the asked name, or nothing: a handoff must never reach another agent.
+          const made = (result as { name?: unknown; status?: unknown } | null);
+          resolve(made?.name === sub.name && made.status !== "already_exists" ? { name: sub.name } : { error: EXACT_NAME_TAKEN });
+        }, undefined, undefined, sub.parent, sub.parent, undefined, undefined, undefined, sub)
+          .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
+      }),
+      // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
+      tell: async (name, text, opts) => { let pinned: unknown = null; return (await this.deliverToInstance(name, {
+        type: "fleet_inbound", content: text, targetSession: name,
+        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+      }, {
+        isCrossInstance: true,
+        ...(opts?.system ? { subTopicSystem: true } : {}),
+        // The close still current, and once the probe has proven a stream, that same client to the very hand-off (the
+        // send checks this and takes its client in one step): a reconnect after the proof sends nothing.
+        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || this.instanceIpcClients.get(name) === pinned) } : {}),
+        // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
+        // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
+        // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
+        // turn's reply can come after the stamp. Not quiet by `quietWaitMs` (or no longer closing): dropped unsent.
+        // Not the Fleet's idle-gated queue: this hold is the gate (idle, and the daemon's own queue empty), right at the
+        // connected hand-off — a gated queue behind the child's handoff kept it from ever reaching here (rule 3).
+        ...(opts?.onInput ? { waitForIdle: false, beforeInput: async () => {
+          const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
+          let told = false;
+          for (;;) {
+            // This close first (the same child, the same close, within its time).
+            if (opts.stillCurrent && !opts.stillCurrent()) return false;
+            // A fresh observation, as the idle gate asks for one, then the probe behind it and behind every earlier input
+            // on this connection. Quiet only on the probe's own answer: nothing on its way, and the child observed idle
+            // after the last input finished (and after its last delivery). Every earlier turn then ended before this
+            // stamp, so a reply after it is the conclusion turn's.
+            const ipc = this.instanceIpcClients.get(name);
+            // One proven stream: no client of this daemon was replaced after a write to it. A write on an earlier client
+            // may still be buffered there, and no probe on this one can order it — a later write doesn't change that.
+            // No conclusion then.
+            if (this.ipcStreamUncertain.has(name) && this.ipcStreamUncertain.get(name) === this.daemons.get(name)) {
+              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
+              return false;
+            }
+            if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
+            const answer = await this.subTopicQuietProbe(name, 2000);
+            if (opts.stillCurrent && !opts.stillCurrent()) return false;
+            const seen = this.instanceStateCache.get(name);
+            if (answer?.empty && this.instanceIpcClients.get(name) === ipc && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
+              pinned = ipc; opts.onInput!(Date.now()); return true;
+            }
+            const daemon = this.daemons.get(name);
+            if (!told && performance.now() - began > 10_000) {
+              told = true;
+              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queue: answer, connected: !!daemon },
+                "The sub-topic's conclusion prompt is waiting for the child to be quiet");
+            }
+            if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
+              this.logger.info({ instance: name, state: daemon?.getInstanceState() }, "The sub-topic's conclusion prompt was not sent: the child did not become quiet");
+              return false;
+            }
+            await new Promise<void>(res => setTimeout(res, 500));
+          }
+        } } : {}),
+      })) !== false; },
+      carryState: key => {
+        const at = key.indexOf(":"), kind = key.slice(0, at), id = key.slice(at + 1);
+        if (kind === "human") {
+          const state = this.deliveryOutbox?.getHumanReceipt(id)?.state;
+          return state === "delivered" ? "delivered" : state === "queued" ? "pending" : "failed";
+        }
+        // delivery:<outbox id>:<attempt>: only the attempt that carried them. A later attempt means this one never went
+        // in (a retry rebuilds the payload from the row, without these notes): they are held again for it.
+        const cut = id.lastIndexOf(":"), row = this.deliveryOutbox?.get(id.slice(0, cut)), attempt = Number(id.slice(cut + 1));
+        if (!row || row.attemptNo !== attempt) return "failed";
+        if (row.state === "delivered") return "delivered";
+        return (DELIVERY_ON_ITS_WAY_STATES as readonly string[]).includes(row.state) ? "pending" : "failed";
+      },
+      chatLine: (instance, text, link, meta) => {
+        const at = link ? text.indexOf(link.label) : -1;
+        this.emitSseEvent("message", {
+          instance, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(),
+          ...(link && at >= 0 ? { links: [{ offset: at, length: link.label.length, url: link.route }] } : {}),
+          subTopic: {
+            kind: meta.kind, title: meta.title, ...(meta.child ? { child: meta.child } : {}), ...(meta.proposal ? { proposal: meta.proposal } : {}),
+            ...(meta.kind === "closed" ? { concluded: meta.conclusion !== null && meta.conclusion !== undefined } : {}),
+            ...(meta.uncommitted ? { path: meta.uncommitted } : {}),
+          },
+        });
+      },
+      history: (instance, upTo) => {
+        const rows = history(instance).filter(m => m.role === "user" || m.role === "agent");
+        const end = upTo ? rows.findIndex(m => `${m.boot}-${m.id}` === upTo) : -1;
+        if (upTo && end < 0) return null;   // the chosen message is gone: nothing past it is ever used instead
+        return (end >= 0 ? rows.slice(0, end + 1) : rows).map(m => ({ from: m.role === "agent" ? instance : m.sender, text: m.text }));
+      },
+      replyAfter: (instance, sinceMs) => {
+        const row = history(instance).find(m => m.role === "agent" && Date.parse(m.ts) > sinceMs);
+        return row ? row.text : null;
+      },
+      pause: name => this.lifecycle.pause(name, "operator"),
+      paused: name => this.lifecycle.isPaused(name) || !this.daemons.has(name),
+      wake: name => this.explicitWake(name, 30_000, true),
+      // Activity seen by this process, else the last message of its chat (kept across a restart).
+      lastActive: name => {
+        const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
+        return Math.max(this.lastActivityMs(name), last);
+      },
+      remove: async (name, discard, stillGranted) => {
+        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard, stillGranted }));
+        this.markStatusDirty();
+      },
+      git: async (cwd, args) => {
+        const [{ promisify }, { execFile }] = await Promise.all([import("node:util"), import("./child-process.js")]);
+        const { stdout } = await promisify(execFile)("git", ["-C", cwd, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
+        return String(stdout);
+      },
+      event: (instance, kind, data) => this.eventLog?.insert(instance, kind, data),
+      needsYouChanged: () => this.needsYou?.poke(),
+      logger: this.logger,
+    };
+  }
+
+  /** At start and every 30 minutes: idle archive, a close cut short, orphans and retention (§9, §11). */
+  private startSubTopicSweep(): void {
+    if (this.subTopicSweepTimer) return;
+    const sweep = () => { void this.subTopics().sweep().catch(err => this.logger.warn({ err }, "Sub-topic sweep failed")); };
+    if (Object.values(this.fleetConfig?.instances ?? {}).some(c => subTopicOf(c))) sweep();
+    this.subTopicSweepTimer = setInterval(sweep, 30 * 60_000);
+    this.subTopicSweepTimer.unref?.();
   }
 
   /**
@@ -19985,7 +20241,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
         this.warnIfRateLimited(generalInstance, msg);
         const { text, extraMeta } = await processAttachments(msg, inboundAdapter, this.logger, generalInstance);
-        const generalReactions = this.pendingReactionsMeta(generalInstance);
+        const generalReactions = this.pendingReactionsMeta(generalInstance, text);
         try {
           await this.deliverHumanToInstance(generalInstance, {
             type: "fleet_inbound",
@@ -20095,7 +20351,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.warnIfRateLimited(instanceName, msg);
 
     const { text, extraMeta } = await processAttachments(msg, inboundAdapter, this.logger, instanceName);
-    const reactions = this.pendingReactionsMeta(instanceName);
+    const reactions = this.pendingReactionsMeta(instanceName, text);
 
     try {
       await this.deliverHumanToInstance(instanceName, {
@@ -20289,6 +20545,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
+    // M-4350 PR 2 (§12): a sub-topic creates no agents and starts no sub-topics (depth 1), whatever its tool set.
+    if (SUB_TOPIC_REFUSED_TOOLS.has(tool) && subTopicOf(this.fleetConfig?.instances[instanceName])) {
+      return { allowed: false, message: tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL };
+    }
     // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
     if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);
@@ -20410,7 +20670,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // A fleet with no chat platform at all is driven from the web dashboard alone: a reply has nowhere
     // else to go, and "retry shortly" would have the agent retry forever. It goes to the web chat.
-    const webOnlyReply = tool === "reply" && (ownedReplyTarget?!ownedReplyTarget.chatId:this.worlds.size === 0 && this.isWebOnlyFleet());
+    // M-4350 PR 2: so is a sub-topic's, on any fleet: it has no topic (sub-topic-chats.md D5), and the instance's adapter
+    // would post it in the group's general chat.
+    const subTopicReply = tool === "reply" && !ownedReplyTarget && !!subTopicOf(this.fleetConfig?.instances[instanceName]);
+    const webOnlyReply = tool === "reply" && (ownedReplyTarget?!ownedReplyTarget.chatId:subTopicReply || this.worlds.size === 0 && this.isWebOnlyFleet());
     if (this.worlds.size === 0 && !webOnlyReply) {
       // #2910: on a web-only fleet there will never be an adapter — say so, so the agent does not retry forever.
       respond(null, this.isWebOnlyFleet()
@@ -20460,6 +20723,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     const outAdapter = ownedReplyTarget ? webOnlyReply?WEB_ONLY_REPLY_SINK:contextWorld?.adapter
+      : subTopicReply ? WEB_ONLY_REPLY_SINK
       : contextWorld?.adapter ?? this.getAdapterForInstance(senderInstanceName ?? instanceName) ?? this.adapter ?? (webOnlyReply ? WEB_ONLY_REPLY_SINK : null);
     if (!outAdapter) { respond(null, "No adapter available"); return; }
 
@@ -25062,6 +25326,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const guidance = h.reason ? t(`hub.provider.${h.reason}`) : "";
         return { side: h.side, code: h.code, since: h.since, detail: guidance && guidance !== `hub.provider.${h.reason}` ? guidance : t(`hub.hold.${h.code}`) };
       }),
+      subTopicDeletes: () => this.subTopicsCtl?.pendingDeletions() ?? [],
       tmuxHolds: () => [...(this.tmuxHold ? [{ instance: null, ...this.tmuxHold }] : []), ...this.updateHoldNotice(),
         ...[...this.legacyWindowHolds].map(([instance, h]) => ({ instance, ...h }))],
       configIssues: () => (this.configHistory?.currentIssues() ?? []).map(issue => ({
@@ -30547,7 +30812,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30565,6 +30830,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         from: m.from,
         replyTo: m.replyTo,
         cards: m.cards,
+        subTopic: m.subTopic,                            // M-4350 PR 2: a sub-topic line's card (status lines only)
         posts: m.posts,                                  // #2281: kept beside the row, never broadcast (not a row field)
         reserved: m.reserved,                            // #1774: an agent reply's place, taken when it was sent
         contactTicket: m.contactTicket,
@@ -31668,7 +31934,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // this path never attached them — reactions in a ClassicBot channel went into
     // the DB and were never seen again). Same contract as the topic paths:
     // consumed only after the delivery succeeded.
-    const reactions = this.pendingReactionsMeta(instanceName);
+    const reactions = this.pendingReactionsMeta(instanceName, fullText);
     Object.assign(meta, reactions.meta);
 
     try {
@@ -34263,6 +34529,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.updateCheckTimer) { clearTimeout(this.updateCheckTimer as any); clearInterval(this.updateCheckTimer as any); this.updateCheckTimer = null; }
     if (this.updateChatCardTimer) { clearInterval(this.updateChatCardTimer); this.updateChatCardTimer = null; }
     if (this.eventLogPruneTimer) { clearInterval(this.eventLogPruneTimer); this.eventLogPruneTimer = null; }
+    if (this.subTopicSweepTimer) { clearInterval(this.subTopicSweepTimer); this.subTopicSweepTimer = null; }
     if (this.guestRoomsTimer) { clearInterval(this.guestRoomsTimer); this.guestRoomsTimer = null; }
     this.logService?.unwatchAll();   // #1218: a Log's watch timers end with the fleet
     this.compactWatchService?.stopAll();
@@ -37956,7 +38223,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const parents = reportingLines(this.fleetConfig?.instances, name => isGeneralInstance(this.fleetConfig, name));
     const instances = names.map(name => {
       const parent = parents.get(name);
-      const reporting = parent === undefined ? {} : { reports_to: parent };
+      // M-4350 PR 2: a sub-topic names its parent and its state (the sidebar nests it; its chat shows Close or Reopen).
+      const subTopic = subTopicOf(this.fleetConfig?.instances[name]);
+      const reporting = {
+        ...(parent === undefined ? {} : { reports_to: parent }),
+        ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
+          title: subTopic.title, state: subTopic.state, folder: subTopic.folder, started_by: subTopic.started_by, started_at: subTopic.started_at,
+          ...(subTopic.branch ? { branch: subTopic.branch } : {}), ...(subTopic.archived_at ? { archived_at: subTopic.archived_at } : {}),
+        } } : {}),
+      };
       const nativeConfig=this.fleetConfig?.instances[name];
       if (isNativeExecInstance(nativeConfig)) {
         let runtime:FleetWindowsRuntime|null=null;
