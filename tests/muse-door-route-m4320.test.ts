@@ -281,4 +281,14 @@ describe("POST /mcp/fleet records the token's last use (M-4378)", () => {
     expect((await pending).status).toBe(401);
     expect(lastUsed()).toEqual([null]);
   });
+  // M-4379 (Fable, #5111 review): last use is optional bookkeeping. A token file that can't be written must not stop the call.
+  it("a last-use write that throws never stops the request: tools/list still answers 200", async () => {
+    const spy = vi.spyOn(MuseDoorTokens.prototype, "markUsed").mockImplementation(() => { throw new Error("muse token file could not be written"); });
+    try {
+      const r = await call({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      expect(spy).toHaveBeenCalled();
+      expect(r.status).toBe(200);
+      expect(lastUsed()).toEqual([null]);
+    } finally { spy.mockRestore(); }
+  });
 });
