@@ -8,6 +8,12 @@ import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { messageContentDigest, personKeyString } from "../src/hub/identity.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
+import type { IncomingMessage } from "node:http";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
+import { HubRoomsService } from "../src/hub/rooms.js";
+import { HubPolicyService } from "../src/hub/policy.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
@@ -109,6 +115,35 @@ it("withdraws a room-assistant question it is working on; its answer is never po
   expect(list.find(m => m.id === post).ask).toEqual({ total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn" });
 });
 
+it("never withdraws an agent's reply that already finished without answering (alone, or beside a live one)", async () => {
+  r = await s3bRig({ realAudit: true });
+  const alex = r.addPerson("alex", "Alex"), a = await r.signIn("alex"), admin = await r.signIn("admin");
+  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, caps);
+  const exposure = (name: string): HubExposure => ({ id: randomUUID(), fleetId, owner: r!.admin, displayName: name, revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) });
+  const e1 = exposure("Notes"), e2 = exposure("Planner");
+  await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e1, e2] }, link) as never, link);
+  const made = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Weekly", people: [personKeyString(alex)] }); const id = made.json.room.id as string;
+  for (const e of [e1, e2]) expect((await r.call(admin, "POST", `/hub/v1/rooms/${id}/members`, { kind: "agent", id: e.id })).status).toBe(200);
+  const messages = `/hub/v1/rooms/${id}/messages`;
+  const ask = async (mentions: string[]) => (await r!.call(a, "POST", messages, { text: "Q", mentions, idempotencyKey: randomUUID() })).json.id as string;
+  // As agents.ts room.answer-missing leaves it: the delivery still sent (a late answer may land), its reply not answered.
+  const finish = (post: string, exposureId: string) => {
+    r!.db.prepare("UPDATE hub_room_deliveries SET state='sent',reason_code='finished-without-answer' WHERE parent_id=? AND exposure_id=?").run(post, exposureId);
+    r!.db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=(SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=?)").run(post, exposureId);
+  };
+  const alone = await ask([e1.id]); finish(alone, e1.id);
+  const refused = await r.call(a, "POST", `${messages}/${alone}/withdraw`, {});
+  expect(refused.status).toBe(409); expect(refused.json.code).toBe("not-open");
+  const mixed = await ask([e1.id, e2.id]); finish(mixed, e1.id);
+  const out = await r.call(a, "POST", `${messages}/${mixed}/withdraw`, {});
+  expect(out.json).toEqual({ ok: true, withdrawn: 1 });
+  expect(r.db.prepare("SELECT exposure_id,state,reason_code FROM hub_room_deliveries WHERE parent_id=? ORDER BY exposure_id=?").all(mixed, e2.id)).toEqual([
+    { exposure_id: e1.id, state: "sent", reason_code: "finished-without-answer" }, { exposure_id: e2.id, state: "retired", reason_code: "asker-withdrawn" }]);
+  const list = (await r.call(a, "GET", messages)).json.messages as any[];
+  const replies = list.filter(m => m.answerTo === mixed);
+  expect(replies.map(m => m.reasonCode).sort()).toEqual(["asker-withdrawn", "finished-without-answer"]);
+});
+
 async function direct() {
   r = await s3bRig({ realAudit: true }); const owner = r.addPerson("owner", "Owner"); r.addPerson("alex", "Alex"); r.addPerson("other", "Other");
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
@@ -159,4 +194,42 @@ it("refuses a 1:1 withdraw by anyone but the asker, and of an answered question"
   await r!.http.receive(r!.frame("answer", { messageId: id, answerId, text, contentDigest, releaseLease: lease }, w.link) as never, w.link);
   const answered = await w.withdraw(w.a, id);
   expect(answered.status).toBe(409); expect(answered.json.code).toBe("not-open");
+});
+
+// Fable #5154: the guards the route and services state — an app, a request without its CSRF token, a session that ends
+// at commit, and my own 1:1 question through another room's path — each refused with nothing changed.
+const sessionCtx = (cookie: string) => new HubSessions(new HubCore(r!.httpDeps, r!.sql)).context({ headers: { cookie } } as IncomingMessage);
+const app = { application: { id: randomUUID(), name: "Fixture app" } };
+
+it("group: an app, a missing CSRF token, or a session that ends at commit withdraws nothing", async () => {
+  const w = await group(); r!.setTransport(false);
+  const post = await w.ask();
+  const queued = () => r!.db.prepare("SELECT state,reason_code FROM hub_room_deliveries").get();
+  const rooms = new HubGroupRooms(new HubCore(r!.httpDeps, r!.sql)), ctx = sessionCtx(w.a.cookie);
+  try {
+    await expect(rooms.withdrawQuestion({ ...ctx, ...app }, w.id, post)).rejects.toMatchObject({ code: "denied" });
+    let checks = 0;
+    await expect(rooms.withdrawQuestion({ ...ctx, isCurrent: () => ++checks < 3 }, w.id, post)).rejects.toMatchObject({ code: "revoked" });
+  } finally { await rooms.close(); }
+  const noCsrf = await r!.call({ ...w.a, csrf: "not-the-token" } as never, "POST", `${w.messages}/${post}/withdraw`, {});
+  expect(noCsrf.status).toBe(403);
+  expect(queued()).toEqual({ state: "queued", reason_code: null });
+  expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='room.question-withdrawn'").get()).toBeUndefined();
+  expect((await w.withdraw(w.a, post)).status).toBe(200);           // the asker herself, as a person, with the token: yes
+});
+
+it("1:1: an app, a missing CSRF token, a session that ends at commit, or another room's path withdraws nothing", async () => {
+  const w = await direct(), id = await w.ask("Mine");
+  const stage = () => r!.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(id);
+  const service = new HubRoomsService(new HubCore(r!.httpDeps, r!.sql), new HubPolicyService(new HubCore(r!.httpDeps, r!.sql))), ctx = sessionCtx(w.a.cookie);
+  await expect(service.withdrawOwnQuestion({ ...ctx, ...app }, w.roomId, id)).rejects.toMatchObject({ code: "denied" });
+  let checks = 0;
+  await expect(service.withdrawOwnQuestion({ ...ctx, isCurrent: () => ++checks < 2 }, w.roomId, id)).rejects.toMatchObject({ code: "revoked" });
+  const noCsrf = await r!.call({ ...w.a, csrf: "not-the-token" } as never, "POST", `${w.messages}/${id}/withdraw`, {});
+  expect(noCsrf.status).toBe(403);
+  const elsewhere = await r!.call(w.a, "POST", `/hub/v1/rooms/${randomUUID()}/messages/${id}/withdraw`, {});
+  expect(elsewhere.status).toBe(404);
+  expect(stage()).toEqual({ stage: "queued", reason_code: null });
+  expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='question.withdrawn'").get()).toBeUndefined();
+  expect((await w.withdraw(w.a, id)).status).toBe(200);
 });

@@ -129,3 +129,80 @@ it("the composer: no question of mine open — Send as before, and Esc does noth
   const labels = ([...p.root.querySelectorAll(".composer-box button")] as any[]).map((b) => `${b.textContent} ${b.getAttribute("aria-label") || ""}`);
   expect(labels.some((l) => l.includes("Withdraw"))).toBe(false);
 });
+
+// Prism #5154: two tabs of the same 1:1, the stream (not the response) settling the other tab, and the pressing tab's
+// response lost; the Hub assistant's 1:1 (a group room on the Hub) in both orders.
+function streamClient(messages: () => any[], room: Record<string, unknown>) {
+  let handlers: Record<string, (d: any) => void> = {};
+  let answer: (r: any) => void = () => {};
+  const client = {
+    room: async () => ({ ok: true, room: { id: "r", name: "Notes", ...room }, me: { id: "me", role: "member" }, members: [] }),
+    roomMessages: async () => ({ ok: true, messages: messages(), more: false }),
+    subscribeRooms: (h: Record<string, (d: any) => void>) => { handlers = h; return () => {}; },
+    markRoomRead: async () => ({ ok: true }),
+    withdrawRoomQuestion: () => new Promise((done) => { answer = done; }),
+  };
+  return { client, answer: (r: any) => answer(r), emit: (type: string, data: any) => handlers[type]?.(data) };
+}
+const directRows = () => [
+  { id: "q", roomId: "r", at: 1, author: me, text: "Running", mentions: [], stage: "working", receiptStage: "consumed" },
+  { id: "q:answer", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "working", startedAt: 2 },
+];
+const withdrawnQuestion = { id: "q", roomId: "r", at: 1, author: me, text: "Running", mentions: [], stage: "not-answered", reasonCode: "asker-withdrawn", receiptStage: "cancelled" };
+const lines = (st: any) => st.messages().filter((m: any) => m.text === "Withdrawn by the person who asked").length;
+
+it("1:1: my other tab settles from the stream alone; the pressing tab settles even if its response never comes", async () => {
+  const { thread } = await load();
+  const pressing = streamClient(directRows, { kind: "direct" }), other = streamClient(directRows, { kind: "direct" });
+  const a = thread.createRoomStore("r", { client: pressing.client, meId: "me" }), b = thread.createRoomStore("r", { client: other.client, meId: "me" });
+  await until(() => a.loaded() && b.loaded());
+  expect(a.myOpenQuestion()).toBe("q"); expect(b.myOpenQuestion()).toBe("q");
+  void a.withdraw("q");                                     // its response is held (lost)
+  // The Hub's events: the question (ended), and its `:answer` that projects nothing (never delivered as a message).
+  for (const c of [pressing, other]) c.emit("message.updated", { roomId: "r", message: { ...withdrawnQuestion } });
+  for (const st of [a, b]) {
+    expect(st.myOpenQuestion()).toBeNull();
+    expect(st.working()).toEqual([]);
+    expect(lines(st)).toBe(1);
+    expect(st.messages().find((m: any) => m.roomMessage === "q")).toMatchObject({ text: "Running", delivery: "cancelled" });
+  }
+  // The held response arrives late: nothing changes, no second line.
+  pressing.answer({ ok: true, withdrawn: 1 }); await new Promise((d) => setTimeout(d, 10));
+  expect(lines(a)).toBe(1); expect(a.myOpenQuestion()).toBeNull();
+  a.stop(); b.stop();
+});
+
+it("1:1: the response alone settles the mark (cancelled) before any stream event", async () => {
+  const { thread } = await load();
+  const c = streamClient(directRows, { kind: "direct" }), st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+  await until(() => st.loaded());
+  const done = st.withdraw("q"); c.answer({ ok: true, withdrawn: 1 }); await done;
+  expect(st.messages().find((m: any) => m.roomMessage === "q")).toMatchObject({ delivery: "cancelled" });
+  expect(lines(st)).toBe(1); expect(st.working()).toEqual([]);
+  st.stop();
+});
+
+const assistant = { kind: "assistant", id: "assistant", name: "Hub assistant" };
+const assistantRows = () => [
+  { id: "q", roomId: "r", at: 1, sequence: 1, author: me, text: "Summarize", mentions: ["assistant"], ask: { total: 1, answered: 0, working: 1, later: 0 } },
+  { id: "a", roomId: "r", at: 2, sequence: 2, author: assistant, text: "", mentions: [], answerTo: "q", stage: "working" },
+];
+const terminalReply = { id: "a", roomId: "r", at: 2, sequence: 2, author: assistant, text: "", mentions: [], answerTo: "q", stage: "not-answered", reasonCode: "asker-withdrawn" };
+const assistantParent = { id: "q", roomId: "r", at: 1, sequence: 1, author: me, text: "Summarize", mentions: ["assistant"], ask: { total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn" } };
+for (const order of ["response first", "events first"] as const) {
+  it(`the Hub assistant's 1:1 withdraws its reply row, as a group room (${order}): one withdrawn line`, async () => {
+    const { thread } = await load();
+    const c = streamClient(assistantRows, { kind: "direct", assistant: true }), st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+    await until(() => st.loaded());
+    expect(st.myOpenQuestion()).toBe("q");
+    const events = () => { c.emit("message.updated", { roomId: "r", message: { ...terminalReply } }); c.emit("message.updated", { roomId: "r", message: { ...assistantParent } }); };
+    if (order === "events first") events();
+    const done = st.withdraw("q"); c.answer({ ok: true, withdrawn: 1 }); await done;
+    if (order === "response first") events();
+    expect(lines(st)).toBe(1);
+    expect(st.messages().find((m: any) => m.roomMessage === "q")?.text).toBe("Summarize");
+    expect(st.raw().find((m: any) => m.id === "q").reasonCode).toBeUndefined();
+    expect(st.myOpenQuestion()).toBeNull();
+    st.stop();
+  });
+}

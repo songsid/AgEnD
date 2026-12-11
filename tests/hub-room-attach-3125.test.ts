@@ -90,6 +90,9 @@ it("Send waits while a file is still uploading, and says so", async () => {
   const { pg, posts, release } = await roomPage({ features: true, hold: true });
   await choose(pg);
   expect(chips(pg)).toEqual(["uploading"]);
+  // M-4399 (Prism #5154): a file on its way: the button stays Send (held), never Withdraw, though my @all question is open.
+  const sendBtn = pg.root.querySelector(".hub-room-page #sendBtn") as any;
+  expect(sendBtn.className).not.toContain("is-stop"); expect(sendBtn.disabled).toBe(true);
   await send(pg, "Too soon");
   expect(posts).toEqual([]);
   expect(pg.root.querySelector(".hub-room-page [role=alert]")?.textContent).toBe("Wait until the files are uploaded.");

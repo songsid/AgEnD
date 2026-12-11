@@ -205,7 +205,8 @@ export function retryable(r) {
  * the files waiting, drawn first in the box (where the 1:1 chat puts its PendingFiles). Neither given: no Attach.
  * M-4169: `waiting` — the room's read is out: the box in its full shape, held (no words of the room's, nothing sent).
  * M-4170: a read still out after SLOW_READ_MS (not one that failed: `readFailed`) says so in the held box ("Loading…").
- * M-4399: `withdraw` ({ onClick, busy }) — one of my questions is open: with nothing in the box, Send is Withdraw (as the
+ * M-4399: `withdraw` ({ onClick, busy }) — one of my questions is open (the caller gives none while files are waiting or
+ * uploading: the box is then about to send them): with nothing in the box, Send is Withdraw (as the
  * Fleet chat's Send is Stop while its agent works), and Esc withdraws, unless a dialog or menu that Esc closes is open.
  */
 const SLOW_READ_MS = 1000;

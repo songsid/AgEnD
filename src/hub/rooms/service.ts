@@ -1354,14 +1354,17 @@ export class HubGroupRooms {
       if (post.author_kind !== "person" || post.author_subject !== person) throw new HubProtocolError("denied");
       this.visiblePost(db, roomId, member, messageId);
       if (post.deleted_at != null) throw new HubRoomRefusal(409, "not-open");
-      const open = db.prepare("SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND state IN ('queued','sent')")
+      // Open as the asker sees it: a delivery whose agent finished without replying stays `sent` (a late answer can still
+      // land: agents.ts room.answer-missing) but its reply already shows not answered, so it is not withdrawn (Prism #5154).
+      const OPEN = "parent_id=? AND state IN ('queued','sent') AND COALESCE(reason_code,'')<>'finished-without-answer'";
+      const open = db.prepare(`SELECT reply_id FROM hub_room_deliveries WHERE ${OPEN}`)
         .all(post.id) as Array<{ reply_id: string }>;
       const calls = db.prepare("SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state IN ('queued','working')")
         .all(post.id) as Array<{ reply_id: string }>;
       if (!open.length && !calls.length) throw new HubRoomRefusal(409, "not-open");
       const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
       for (const reply of replies) db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(reply);
-      db.prepare("UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE parent_id=? AND state IN ('queued','sent')").run(post.id);
+      db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE ${OPEN}`).run(post.id);
       db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='withdrawn' WHERE parent_id=? AND state IN ('queued','working')").run(post.id);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
         action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });

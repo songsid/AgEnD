@@ -408,12 +408,22 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       } }));
   };
   const rowAt = new Map();
+  // M-4399 (Prism #5154): a person's 1:1 chat with an agent (not the Hub assistant's 1:1, which is a group room on the Hub).
+  const agentDirect = () => st.detail?.room?.kind === "direct" && !st.detail?.room?.assistant;
   const live = (m) => {
     if (m && typeof m.id === "string") {
       rowAt.set(m.id, ++liveTick);
       if (m.removed && st.pins) st.pins = st.pins.filter(pin => pin.messageId !== m.id);
     }
     upsert(m);
+    // M-4399 (Prism #5154): a 1:1 question that has ended unanswered (withdrawn here, in another tab or device) has no
+    // answer still coming: its waiting row goes (the Hub's own `:answer` event projects nothing for it), so no working line
+    // or Withdraw is left behind for it, whichever of the response and the stream arrives first, or if one never does.
+    if (agentDirect() && m && typeof m.id === "string" && !m.answerTo && m.stage === "not-answered") {
+      const row = st.messages.find((x) => x.id === `${m.id}:answer`);
+      if (row && !row.text && !row.removed && (row.stage === "working" || row.stage === "queued"))
+        upsert({ id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" });
+    }
   };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
   // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while
@@ -670,13 +680,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
       const result = await client.withdrawRoomQuestion(roomId, messageId);
       if (st.live && result?.ok) {
-        const direct = st.detail?.room?.kind === "direct";
-        for (const m of [...st.messages]) {
-          if (m.answerTo === messageId && !m.text && (m.stage === "working" || m.stage === "queued")) {
-            live(direct ? { id: m.id, roomId, at: m.at, author: m.author, sequence: m.sequence, text: "", mentions: [], removed: "with-question" }
-              : { ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
-          } else if (direct && m.id === messageId) live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
-        }
+        // A 1:1 with an agent: the question itself ends (and its mark settles as the Hub's cancelled; its waiting row goes,
+        // in live()). A group room, and the Hub assistant's 1:1: its open answer rows end as withdrawn.
+        const question = st.messages.find((m) => m.id === messageId);
+        if (agentDirect()) { if (question) live({ ...question, stage: "not-answered", reasonCode: "asker-withdrawn", receiptStage: "cancelled" }); }
+        else for (const m of [...st.messages])
+          if (m.answerTo === messageId && !m.text && (m.stage === "working" || m.stage === "queued")) live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
         changed();
       }
       return result;
@@ -1136,7 +1145,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")}
-          withdraw=${store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
+          withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
