@@ -293,8 +293,8 @@ export class HubRoomsService {
     });
   }
   /** Internal projection carries its own short-lived proof to the synchronous quota renderer. */
-  async listAuthorized(ctx: HubRequestContext): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; chatUse: { person: string; permit: HubOperationPermit }; grantProof: HubGrantSubjectProof }> {
-    const asker = await ctx.requirePerson(), me = personKeyString(asker), context = this.core.groupContext(ctx);
+  async listAuthorized(ctx: HubRequestContext, listingRead?: true): Promise<{ rooms: readonly HubRoomListItem[]; hasRemovedChat: boolean; chatUse: { person: string; permit: HubOperationPermit }; grantProof: HubGrantSubjectProof }> {
+    const asker = await ctx.requirePerson(), me = personKeyString(asker), context = { ...this.core.groupContext(ctx), listingRead };
     const askerPermit = await this.core.groupAsker(asker, context);
     const proofs = new Map<string, HubOperationPermit | null>();
     const selected = new Map<string, HubRoomListItem>();

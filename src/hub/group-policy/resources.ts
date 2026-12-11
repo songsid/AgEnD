@@ -180,8 +180,15 @@ export function createHubGroupResources(options: {
       }
       return { outcome: "allow" }; // Exactly the captured revision; never another revision or a new publication.
     }).immediate();
+    // Directory reads can overlap a resource change. Re-read in the policy audit transaction so a
+    // suspension or recovery keeps its evidence even if the check started with an active row.
+    const omitAllowedAudit = incoming.listingRead === true && !actor && before.state === "active"
+      ? () => {
+        const retained = row(r);
+        return retained?.state === "active" && retained.revision === before.revision;
+      } : undefined;
     const decision = await policy.check(r.owner, capability(r), { ...ctx, resource: { ...incoming.resource, revision: r.revision,
-      ...(r.kind === "fleet" ? { fleetId: r.id } : r.kind === "exposure" ? { exposureId: r.id } : {}) } });
+      ...(r.kind === "fleet" ? { fleetId: r.id } : r.kind === "exposure" ? { exposureId: r.id } : {}) } }, omitAllowedAudit);
     return db.transaction(() => {
       assert(ctx);
       assertHubSelfUseDecisionCurrent(decision, now());

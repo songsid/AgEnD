@@ -841,7 +841,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const state = deps.store.read();
         return { ...view, askable: view.askable.map(row => ({ ...row, exposure: { ...row.exposure, ...intros.projection(row.exposure.id, db) } })),
           mine: view.mine.map(e => ({ ...e, ...ownerIntro(e, db, state), quotaVisible: quota.visible(e.id, db), ...quota.projection(e.id, db) })) };
-      }));
+      }, { listingRead: true }));
       return send(res, 200, result);
     }
     if (path === "/hub/v1/roles" || path.startsWith("/hub/v1/roles/")) {
@@ -1242,9 +1242,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return;
     }
     if (path === "/hub/v1/rooms") {
-      if (method === "GET") { signedIn(); const view = await guard(() => rooms.listAuthorized(ctx));
+      if (method === "GET") { signedIn();
+        const v2 = query.get("v") === "2";
+        const view = await guard(() => rooms.listAuthorized(ctx, v2 ? true : undefined));
         // Cached clients draw every row as a direct agent conversation. New roomList() opts into group rows.
-        if (query.get("v") !== "2") return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
+        if (!v2) return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
         const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;

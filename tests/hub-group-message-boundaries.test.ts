@@ -23,12 +23,12 @@ type Rig = Awaited<ReturnType<typeof s3bRig>>;
 let rig: Rig | undefined;
 afterEach(async () => { await rig?.close(); rig = undefined; vi.restoreAllMocks(); });
 const group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-async function world(options: { manual?: boolean; enable?: boolean } = {}) {
+async function world(options: { manual?: boolean; enable?: boolean; realAudit?: boolean } = {}) {
   let time = 100_000; const now = () => time;
-  const r = rig = await s3bRig({ now, attachments: true });
+  const r = rig = await s3bRig({ now, attachments: true, realAudit: options.realAudit });
   const owner = r.addPerson("owner"), asker = r.addPerson("asker"), fleetId = randomUUID();
   r.store.mutate({ at: now(), requestId: randomUUID(), actor: { kind: "person", person: owner }, action: "fixture.fleet", result: "completed" }, s => {
-    s.fleets.push({ id: fleetId, owner, credentialHash: null, generation: 1, status: "active" });
+    s.fleets.push({ id: fleetId, owner, credentialHash: options.realAudit ? "a".repeat(64) : null, generation: 1, status: "active" });
   });
   const link = r.link(fleetId, owner, 1, ["attachments-v1", "buttons-v1"]);
   const exposure: HubExposure = { id: randomUUID(), fleetId, owner, displayName: "Representative", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
@@ -39,8 +39,9 @@ async function world(options: { manual?: boolean; enable?: boolean } = {}) {
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id });
   expect(opened.status).toBe(200);
   const roomId = opened.json.room.id as string;
-  HUB_AUDIT_MIGRATION.up(r.db); groupPolicyMigration(r.hubId, "corp", "generation-1").up(r.db); HUB_GROUP_RESOURCES_MIGRATION.up(r.db);
-  const audit = createHubAudit({ db: r.db, contentKey: randomBytes(32), now });
+  if (!r.auditStore) HUB_AUDIT_MIGRATION.up(r.db);
+  groupPolicyMigration(r.hubId, "corp", "generation-1").up(r.db); HUB_GROUP_RESOURCES_MIGRATION.up(r.db);
+  const audit = r.auditStore ?? createHubAudit({ db: r.db, contentKey: randomBytes(32), now });
   const facts = new Map<string, "allow" | "deny" | "unknown">();
   const read = vi.fn(async (person: PersonKey): Promise<PolicyGroupFacts> => {
     const state = facts.get(person.objectId) ?? "allow";
@@ -76,8 +77,80 @@ async function world(options: { manual?: boolean; enable?: boolean } = {}) {
     if (!authorization.ok) throw Error("answer control refused");
     return { messageId: msg.id, answerId, text, contentDigest, ...(buttons ? { buttons } : {}), releaseLease: authorization.lease };
   };
-  return { r, owner, asker, exposure, fleetId, link, o, a, roomId, grant: grant.json.grant, facts, read, actions, resources, policy, refresh, rooms, core, messagePolicy, ask, authorize, answer, message, advance: (ms: number) => { time += ms; } };
+  return { r, owner, asker, exposure, fleetId, link, o, a, roomId, grant: grant.json.grant, facts, read, actions, resources, policy, refresh, rooms, core, messagePolicy, ask, authorize, answer, message, audit, advance: (ms: number) => { time += ms; } };
 }
+
+describe("group audit on HTTP lists", () => {
+  function observeAudit(db: Rig["db"]) {
+    const latest = db.prepare("SELECT COALESCE(MAX(sequence), 0) AS sequence FROM hub_audit");
+    const events = db.prepare(`SELECT a.action, a.result, g.id IS NOT NULL AS companion
+      FROM hub_audit a LEFT JOIN hub_group_events g ON g.id=a.id WHERE a.sequence>? ORDER BY a.sequence`);
+    return async <T>(request: () => Promise<T>) => {
+      const { sequence } = latest.get() as { sequence: number };
+      const response = await request();
+      return { response, events: events.all(sequence) };
+    };
+  }
+
+  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2"])("keeps the first registration and omits only routine allows on %s", async route => {
+    const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
+    const list = () => w.r.call(w.a, "GET", route);
+    const first = await observe(list);
+    expect(first.response.status).toBe(200);
+    expect(first.events).toEqual([
+      { action: "group-policy.ask-agents", result: "allowed", companion: 1 },
+      { action: "group-resource.registered", result: "completed", companion: 0 },
+      { action: "group-policy.ask-agents", result: "allowed", companion: 1 },
+    ]);
+    const reads = w.read.mock.calls.length;
+    for (let i = 0; i < 2; i++) {
+      const next = await observe(list);
+      expect(next.response.status).toBe(200);
+      expect(next.response.json).toEqual(first.response.json);
+      expect(route === "/hub/v1/exposures" ? next.response.json.askable : next.response.json.rooms).toHaveLength(1);
+      expect(next.events).toEqual([]);
+    }
+    expect(w.read.mock.calls.slice(reads).map(([person]) => person)).toEqual([
+      w.asker, w.owner, w.owner, w.asker, w.owner, w.owner,
+    ]);
+    const legacy = await observe(() => w.r.call(w.a, "GET", "/hub/v1/rooms"));
+    expect(legacy.response.status).toBe(200);
+    expect(legacy.events).toEqual(["ask-agents", "pair-fleet", "publish-agents"].map(capability =>
+      ({ action: "group-policy." + capability, result: "allowed", companion: 1 })));
+    w.r.setTransport(false);
+    const asked = await observe(() => w.ask());
+    expect(asked.response.status).toBe(200);
+    expect(asked.events).toEqual(expect.arrayContaining(["ask-agents", "pair-fleet", "publish-agents"].map(capability =>
+      ({ action: "group-policy." + capability, result: "allowed", companion: 1 }))));
+    const published = await observe(() => w.r.http.receive(w.r.frame("exposure.snapshot", {
+      revision: 2, exposures: [{ ...w.exposure, revision: 2 }],
+    }, w.link) as never, w.link));
+    expect(published.events).toContainEqual({ action: "group-policy.publish-agents", result: "allowed", companion: 1 });
+    expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+  });
+
+  it.each(["/hub/v1/exposures", "/hub/v1/rooms?v=2"])("keeps hold, denial and suspension evidence on %s", async route => {
+    const w = await world({ realAudit: true }), observe = observeAudit(w.r.db);
+    const list = () => w.r.call(w.a, "GET", route);
+    expect((await list()).status).toBe(200);
+    w.facts.set(w.owner.objectId, "unknown");
+    const held = await observe(list);
+    expect(held.response.status).toBe(503);
+    expect(held.events).toEqual([{ action: "group-policy.pair-fleet", result: "held", companion: 1 }]);
+    w.facts.set(w.owner.objectId, "deny");
+    const denied = await observe(list);
+    // Suspending the Fleet invalidates the already acquired asker permit for this request.
+    expect(denied.response.status).toBe(503);
+    expect(denied.events).toEqual(expect.arrayContaining([
+      { action: "group-policy.pair-fleet", result: "denied", companion: 1 },
+      { action: "group-resource.suspended", result: "completed", companion: 0 },
+    ]));
+    w.facts.set(w.owner.objectId, "allow");
+    const suspended = await observe(list);
+    expect(suspended.events).toContainEqual({ action: "group-policy.pair-fleet", result: "allowed", companion: 1 });
+    expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+  });
+});
 
 describe("group permits at message effects", () => {
   it.each([false, true])("checks a later Team member against current chat permissions (enabled=%s)", async enabled => {

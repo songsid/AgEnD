@@ -62,6 +62,8 @@ describe("group enrollment with an actual pairing credential", () => {
     expect(w.service.authenticate(result.credential)).toMatchObject({ fleetId: p.fleetId, owner: w.owner });
     expect(w.resources.read(p.resource)).toMatchObject({ source: "group", state: "active" }); expect(w.atomic).toHaveBeenCalledOnce();
     expect(w.db.prepare("SELECT action FROM hub_audit WHERE action='group-resource.registered'").all()).toHaveLength(1);
+    expect(w.db.prepare(`SELECT a.result FROM hub_audit a JOIN hub_group_events g ON g.id=a.id
+      WHERE a.action='group-policy.pair-fleet' AND a.result='allowed'`).all()).toEqual([{ result: "allowed" }]);
     expect(w.audit.verifyChain()).toMatchObject({ ok: true }); await expect(w.service.claim(p.input)).rejects.toThrow();
   });
   it.each(["unknown", "denied"] as const)("refuses %s membership without issuing any fleet or provenance", async kind => {
