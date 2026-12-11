@@ -1370,11 +1370,9 @@ function Enable-WslFeatures($features) {
     return 'ready'
 }
 
-# ── WSL 更新：已經是 2 以上就不強制更新（#1853：使用者在共用對外 IP 的辦公室實測）──────────
-# GitHub 對沒登入的請求，每個 IP 每小時只給 60 次（超過回 403/429）；很多人共用一個對外 IP 時，wsl --update --web-download
-# 和下面的 MSI 備案都會被擋。所以：已安裝的 WSL（Store／MSI 版裝在 %ProgramFiles%\WSL\wsl.exe）版本 2.0.0 以上就略過更新；
-# 版本只看檔案，不執行 wsl.exe。要更新時先走 Microsoft Store（wsl --update 的預設，不受 GitHub 次數限制），GitHub 只當備案；
-# 更新失敗但這台電腦已經有可以用的 WSL，就警告後繼續，不中止。
+# ── WSL 更新：3.0.1 以上略過更新（M-4404）──────────
+# 從 %ProgramFiles%\WSL\wsl.exe 的檔案版本判斷，不必先啟動 WSL。依序嘗試 Microsoft Store、--web-download、
+# GitHub 最新發行版的 MSI、AgEnD 備用 MSI。GitHub 的發行版網址不使用有速率限制的 API。
 function Get-FileVersionString([string]$path) {
     try { return (Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo.FileVersion } catch { return $null }
 }
@@ -1386,7 +1384,38 @@ function Get-InstalledWslVersion([string]$ProgramFiles = $env:ProgramFiles) {
     if (-not $m.Success) { return $null }
     return [version]$m.Value.Trim()
 }
-function Test-WslCurrent($version) { return ($null -ne $version -and $version -ge [version]'2.0.0') }
+function Test-WslCurrent($version) { return ($null -ne $version -and $version -ge [version]'3.0.1') }
+function Get-LatestWslReleaseTag {
+    $latest = [Uri]'https://github.com/microsoft/WSL/releases/latest'
+    $request = New-InstallDownloadRequest $latest.AbsoluteUri
+    $request.AllowAutoRedirect = $false
+    $request.Method = 'HEAD'
+    $request.Timeout = 30000
+    $response = $request.GetResponse()
+    try {
+        $location = $response.Headers['Location']
+        if ([int]$response.StatusCode -notin @(301, 302, 303, 307, 308) -or -not $location) { throw 'WSL release redirect missing' }
+        $target = [Uri]::new($latest, $location)
+        $tag = [regex]::Match($target.AbsolutePath, '^/microsoft/WSL/releases/tag/([0-9]+\.[0-9]+\.[0-9]+)$')
+        if ($target.Scheme -ne 'https' -or $target.Host -ne $latest.Host -or -not $target.IsDefaultPort -or $target.UserInfo -or
+            -not $tag.Success -or -not (Test-WslCurrent ([version]$tag.Groups[1].Value))) {
+            throw 'Unexpected WSL release redirect'
+        }
+        return $tag.Groups[1].Value
+    } finally {
+        $response.Dispose()
+    }
+}
+# 固定這份 Microsoft MSI 的雜湊，不信任備用站提供的 manifest。
+function Get-WslBackupMsi([string]$arch) {
+    $hash = switch ($arch) {
+        'x64' { '2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa' }
+        'arm64' { '0596d4e3f4df1d7c78eed39ac83576863a9fd663c90fac35f76ba7d2c8d79157' }
+    }
+    if (-not $hash) { throw 'Unsupported Windows architecture for WSL MSI' }
+    $tag = '3.0.5'
+    return @{ Tag = $tag; Sha256 = $hash; Uri = "https://storage.airobot01.org/installer/wsl/$tag/wsl.$tag.0.$arch.msi" }
+}
 # 下載失敗的原因：GitHub 的次數限制、網路（逾時、連不上、被擋），或其他。
 function Get-DownloadFailureKind($err) {
     $status = $null
@@ -1409,14 +1438,15 @@ function Write-DownloadFailure([string]$kind) {
         default { Write-Info ("請稍後再執行同一行安裝指令；也可以手動到 https://github.com/microsoft/WSL/releases 下載 {0} 的 .msi 安裝。" -f (Get-WindowsArch)) }
     }
 }
-# 第 1 階段的 WSL 更新。回傳：skipped（已是 2 以上）、updated、usable（更新失敗但現有的 WSL 可用）、reboot（MSI 要求重開機）、
+# 第 1 階段的 WSL 更新。回傳：skipped（已符合最低版本）、updated、usable（更新失敗但現有的 WSL 可用）、reboot（MSI 要求重開機）、
 # verify-reboot（裝好但要重開機才能用）、failed（不能繼續；原因已經說明）。
 function Invoke-WslUpdateStage {
     $installed = Get-InstalledWslVersion
-    if (Test-WslCurrent $installed) { Write-Ok ("WSL {0} 已安裝，略過更新" -f $installed); return 'skipped' }
+    if (Test-WslCurrent $installed) { Write-Ok ("WSL {0} 已符合 AgEnD 的最低版本要求（3.0.1），略過更新。" -f $installed); return 'skipped' }
     $seen = @{ RateLimited = $false }
     $watch = { param($line) if ($line -match 'rate limit|\b403\b|\b429\b') { $seen.RateLimited = $true } }
-    Write-Info "更新 WSL 核心元件..."
+    if ($installed) { Write-Info ("WSL {0} 低於 3.0.1，正在更新 WSL，以避免啟動問題和 CPU 使用率過高。" -f $installed) }
+    else { Write-Info "無法判斷已安裝的 WSL 版本。正在更新 WSL，以符合 AgEnD 的最低版本要求（3.0.1）。" }
     $code = Invoke-Watched -Label "更新 WSL 核心元件" -Usually "通常需要 1–5 分鐘" -UpperMinutes 8 -Encoding utf16 -File "wsl.exe" -Arguments @("--update")
     if ($code -ne 0) {
         # Microsoft Store 被擋（公司電腦常見）時，改從 GitHub 下載同一個更新。
@@ -1430,37 +1460,56 @@ function Invoke-WslUpdateStage {
         if ($seen.RateLimited) { Write-DownloadFailure 'ratelimit' }
         return 'usable'
     }
-    if ($seen.RateLimited) {
-        Write-DownloadFailure 'ratelimit'
-        return 'failed'
-    }
     Write-Warn "wsl --update 失敗，從 GitHub 下載最新版 WSL..."
+    $arch = Get-WindowsArch
+    $wslMsi = Join-Path $env:TEMP ('agend-wsl-' + [Guid]::NewGuid().ToString('N') + '.msi')
+    $backup = $null
     try {
-        $release = Invoke-RestMethod "https://api.github.com/repos/microsoft/WSL/releases/latest" -TimeoutSec 30
-        # 依這台電腦的架構選 MSI：ARM64 的 Windows 裝 x64 版不能用（#2650 第 7 項）。
-        $arch = Get-WindowsArch
-        $msiAsset = $release.assets | Where-Object { $_.name -match "\.$arch\.msi$" } | Select-Object -First 1
-        if (-not $msiAsset) {
+        if ($arch -notin @('x64', 'arm64')) {
             Write-Err "找不到 $arch 的 MSI 下載連結"
             Write-Info "請手動到 https://github.com/microsoft/WSL/releases 下載 $arch 的 .msi 安裝"
             return 'failed'
         }
-        $wslMsi = "$env:TEMP\wsl-latest.msi"
-        Write-Info "  下載中: $($msiAsset.name) ($($release.tag_name))..."
-        Invoke-InstallDownload -Uri $msiAsset.browser_download_url -OutFile $wslMsi -TimeoutSec 1800
-        $msiCode = Invoke-Watched -Label "安裝 WSL" -Usually "通常需要 1–2 分鐘" -UpperMinutes 5 -TimeoutSeconds 1800 -NoProgressSeconds 0 -Encoding oem -File "msiexec.exe" -Arguments @("/i", $wslMsi, "/quiet", "/norestart")
-        Remove-Item $wslMsi -Force -ErrorAction SilentlyContinue
+        try {
+            $tag = Get-LatestWslReleaseTag
+            $asset = "wsl.$tag.0.$arch.msi"
+            Write-Info "  下載中: $asset ($tag)..."
+            Invoke-InstallDownload -Uri "https://github.com/microsoft/WSL/releases/download/$tag/$asset" -OutFile $wslMsi -TimeoutSec 1800
+        } catch {
+            $githubFailure = Get-DownloadFailureKind $_
+            if ($githubFailure -eq 'other' -and $seen.RateLimited) { $githubFailure = 'ratelimit' }
+            $backup = Get-WslBackupMsi $arch
+            Write-Warn ("無法從 GitHub 下載 WSL，改從 AgEnD 的備用來源下載 WSL {0}。" -f $backup.Tag)
+            try {
+                Invoke-InstallDownload -Uri $backup.Uri -OutFile $wslMsi -TimeoutSec 1800
+            } catch {
+                Write-Err "無法從 AgEnD 的備用來源下載 WSL。請確認網路連線後，再執行安裝程式。"
+                Write-DownloadFailure $githubFailure
+                return 'failed'
+            }
+            try { $hash = (Get-FileHash -LiteralPath $wslMsi -Algorithm SHA256).Hash }
+            catch { $hash = $null }
+            if ($hash -ne $backup.Sha256) {
+                Write-Err "備用來源下載的檔案沒有通過驗證，所以沒有用它安裝 WSL。請確認網路連線後，再執行安裝程式。"
+                return 'failed'
+            }
+        }
+        try {
+            $msiCode = Invoke-Watched -Label "安裝 WSL" -Usually "通常需要 1–2 分鐘" -UpperMinutes 5 -TimeoutSeconds 1800 -NoProgressSeconds 0 -Encoding oem -File "msiexec.exe" -Arguments @("/i", $wslMsi, "/quiet", "/norestart")
+        } catch {
+            Write-Err "Windows 無法啟動 WSL 安裝程式。請再執行一次 AgEnD 安裝程式。"
+            return 'failed'
+        }
         if ($msiCode -eq 3010) { return 'reboot' }
         if ($msiCode -ne 0) {
             Write-Err "MSI 安裝失敗 (exit code: $msiCode)"
             Write-Info "請手動到 https://github.com/microsoft/WSL/releases 下載 .msi 安裝"
             return 'failed'
         }
-        Write-Ok "WSL $($release.tag_name) 已從 GitHub 安裝"
-    } catch {
-        Write-Err "從 GitHub 下載 WSL 失敗。"
-        Write-DownloadFailure (Get-DownloadFailureKind $_)
-        return 'failed'
+        if ($backup) { Write-Ok ("已從 AgEnD 的備用來源安裝 WSL {0}。" -f $backup.Tag) }
+        else { Write-Ok "WSL $tag 已從 GitHub 安裝" }
+    } finally {
+        Remove-Item -LiteralPath $wslMsi -Force -ErrorAction SilentlyContinue
     }
     $versionProbe = Invoke-BoundedWsl -Arguments @('--version')
     if ($versionProbe.Code -ne 0) { return 'verify-reboot' }
