@@ -201,7 +201,7 @@ export interface HubRepresentativeHost {
    * turn only if it is answering exactly that question now; change nothing else. Absent: this Fleet never offers
    * question-withdraw-v1, so the Hub never sends it (a late answer is discarded there).
    */
-  stopHubTurn?(agent: string, correlationId: string): Promise<"stopped" | "not-current" | "unavailable">;
+  stopHubTurn?(agent: string, correlationId: string, current?: () => boolean): Promise<"stopped" | "not-current" | "unavailable">;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
 }
@@ -1207,7 +1207,8 @@ export async function withdrawHubTurn(payload: { roomId: string; messageId: stri
     if (!current()) return "stale-link";
     for (const source of sources) {
       const turn = source.withdrawnTurn(payload.messageId, payload.roomId);
-      if (turn) return stop ? await stop(turn.agent, turn.correlationId) : "unavailable";
+      // The link stays a condition up to the key itself (Prism #5158): the stop may wait for the agent's pane.
+      if (turn) return stop ? await stop(turn.agent, turn.correlationId, current) : "unavailable";
     }
     return "not-found";
   } catch { return "failed"; }

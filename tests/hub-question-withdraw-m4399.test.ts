@@ -189,9 +189,12 @@ describe("the member finds the turn and asks its host to stop it", () => {
   it("stops through the host for the source that has it; the outcome is the host's", async () => {
     const stop = vi.fn(async (_a: string, _c: string) => "stopped" as const);
     expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source(null), source("m-1")], stop)).toBe("stopped");
-    expect(stop).toHaveBeenCalledExactlyOnceWith("worker", "hub-1");
+    expect(stop).toHaveBeenCalledOnce(); expect(stop.mock.calls[0]!.slice(0, 2)).toEqual(["worker", "hub-1"]);
     expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], async () => "not-current")).toBe("not-current");
     expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], async () => { throw new Error("gone"); })).toBe("failed");
+    // Prism #5158 round 2: the link's check goes with the stop, to be checked again at the key.
+    let live = true; const seen = vi.fn(async (_a: string, _c: string, current?: () => boolean) => { live = false; return current?.() === false ? "not-current" as const : "stopped" as const; });
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], seen, () => live)).toBe("not-current");
   });
   it("not found (another message, another room), no host, or a failing lookup: nothing is stopped", async () => {
     const stop = vi.fn(async () => "stopped" as const);
@@ -228,6 +231,17 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     expect(lines).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
     expect(cancel).not.toHaveBeenCalled();                               // no queued message dropped, nothing else settled
   }));
+  it("the agent is replaced while its daemon stops the turn: no line in the replacement's chat (Prism #5158 round 2)", withFm(async (fm, _asked, lines) => {
+    (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => { (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => "stopped" }); return "stopped"; } });
+    expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
+    expect(lines).toEqual([]);
+  }));
+  it("the Hub link's check is handed to the daemon", withFm(async (fm) => {
+    let seen: (() => boolean) | undefined;
+    (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async (_cid: string, current: () => boolean) => { seen = current; return "not-current"; } });
+    await (fm as any).stopWithdrawnHubTurn("worker", "hub-q1", () => false);
+    expect(seen?.()).toBe(false);
+  }));
   it("not its turn, no key sent, or a failed interrupt: no line", withFm(async (fm, _asked, lines, answer) => {
     answer("not-current"); expect(await stop(fm, "worker", "hub-q1")).toBe("not-current");
     answer("no-key"); expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
@@ -254,7 +268,7 @@ describe("the daemon interrupts only its own live turn for that question, under 
       restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 } } as any,
       dir, false, new ClaudeCodeBackend(dir) as any, {} as any, logger);
     const keys: string[] = [];
-    d.tmux = { sendSpecialKey: vi.fn(async (k: string) => { keys.push(k); if (keyResult instanceof Error) throw keyResult; return keyResult; }), capturePane: async () => "" };
+    d.tmux = { getWindowId: () => "@1", sendSpecialKey: vi.fn(async (k: string) => { keys.push(k); if (keyResult instanceof Error) throw keyResult; return keyResult; }), capturePane: async () => "" };
     const turn = (cid: string | null) => { d.hubAnswerTurnState = cid ? { correlationId: cid, contactLimit: true, sawWorking: true, restored: false } : null; };
     return { d, keys, turn, done: () => rmSync(root, { recursive: true, force: true }) };
   }
@@ -271,6 +285,34 @@ describe("the daemon interrupts only its own live turn for that question, under 
   it("a key refused or failed, or no pane: no-key (never reported stopped)", async () => {
     for (const r of [false, new Error("tmux gone")]) { const x = daemon(r); try { x.turn("hub-a"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("no-key"); } finally { x.done(); } }
     const x = daemon(); try { x.turn("hub-a"); x.d.tmux = null; expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("no-key"); } finally { x.done(); }
+  });
+  it("the Hub link that asked is retired while the stop waits for the pane: no key (Prism #5158 round 2)", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a");
+      let live = true, release!: () => void; const held = new Promise<void>(r => { release = r; });
+      const write = x.d.paneWriteLock.run(async () => { await held; });           // some other pane write in progress
+      const stopping = x.d.stopWithdrawnHubTurn("hub-a", () => live);
+      live = false;                                                              // the link is replaced meanwhile
+      release(); await write;
+      expect(await stopping).toBe("not-current");
+      expect(x.keys).toEqual([]);
+    } finally { x.done(); }
+  });
+  it("a native pane: the turn or the link changes while its screen is read — no key", async () => {
+    for (const change of ["turn", "link", "launch"] as const) {
+      const x = daemon(); try {
+        x.turn("hub-a"); x.d.nativePaneLifecycle = {};
+        let live = true;
+        x.d.tmux.capturePane = async () => { if (change === "turn") x.turn("hub-b"); else if (change === "link") live = false; else x.d.spawnGeneration++; return "screen"; };
+        expect(await x.d.stopWithdrawnHubTurn("hub-a", () => live)).toBe("not-current");
+        expect(x.keys).toEqual([]);
+      } finally { x.done(); }
+    }
+    const ok = daemon(); try {                                                   // unchanged: the native key is sent
+      ok.turn("hub-a"); ok.d.nativePaneLifecycle = {}; ok.d.tmux.capturePane = async () => "screen";
+      expect(await ok.d.stopWithdrawnHubTurn("hub-a", () => true)).toBe("stopped");
+      expect(ok.keys).toEqual(["Escape"]);
+    } finally { ok.done(); }
   });
   it("a new delivery's write already holds the pane (its turn set, the old turn's end not yet told): the old withdraw sends nothing", async () => {
     const x = daemon(); try {

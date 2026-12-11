@@ -4801,7 +4801,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
                   && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
             },
             deliver: input => this.deliverHubQuestion(input),
-            stopHubTurn: (agent, cid) => this.stopWithdrawnHubTurn(agent, cid),
+            stopHubTurn: (agent, cid, current) => this.stopWithdrawnHubTurn(agent, cid, current),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
             // attachments-v1: a question's files go into the agent's inbox; an answer's come from its own paths.
@@ -5296,13 +5296,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * question settled; the turn's end arrives from the daemon as usual). One plain line in the owner's chat for this
    * agent, only once the stop is confirmed. Any other case: unchanged, logged.
    */
-  private async stopWithdrawnHubTurn(agent: string, correlationId: string): Promise<"stopped" | "not-current" | "unavailable"> {
+  private async stopWithdrawnHubTurn(agent: string, correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "unavailable"> {
     const daemon = this.daemons.get(agent);
     if (!daemon?.stopWithdrawnHubTurn || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
     let outcome: "stopped" | "not-current" | "no-key";
-    try { outcome = await daemon.stopWithdrawnHubTurn(correlationId); }
+    try { outcome = await daemon.stopWithdrawnHubTurn(correlationId, current); }
     catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the interrupt failed"); return "unavailable"; }
     if (outcome !== "stopped") return outcome === "no-key" ? "unavailable" : "not-current";
+    // Prism #5158 round 2: the line goes to this daemon's own chat only — not to a replacement that took the name meanwhile.
+    if (this.daemons.get(agent) !== daemon) {
+      this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped; the agent was replaced since, so no line");
+      return "stopped";
+    }
     try { this.notifyInstanceTopic(agent, t("inst.hub_question_withdrawn")); }
     catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the owner's line could not be posted"); }
     this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped");

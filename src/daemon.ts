@@ -6152,11 +6152,12 @@ export class Daemon extends EventEmitter {
   async sendEscape(): Promise<void> { await this.sendCancelKey(); }
 
   /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
-   *  write: false). */
-  private async sendCancelKey(): Promise<boolean> {
+   *  write: false). `still` (Prism #5158): checked again right before the key, after every await (a guarded caller's
+   *  link, turn and pane ownership); false sends nothing. */
+  private async sendCancelKey(still: () => boolean = () => true): Promise<boolean> {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
-    if (!tmux) return false;
+    if (!tmux || !still()) return false;
     // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
     // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
     const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } return sent; };
@@ -6165,7 +6166,7 @@ export class Daemon extends EventEmitter {
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
-      if (screen === null) return false;
+      if (screen === null || !still()) return false;
       return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }) === true);
     }
     return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c") === true);
@@ -6177,10 +6178,15 @@ export class Daemon extends EventEmitter {
    * can start between the check and the key (that write sets its own turn first). Unlike the person's Stop, nothing is
    * cleared or cancelled besides the key: queued deliveries stay queued. "stopped" only when the key was confirmed sent.
    */
-  async stopWithdrawnHubTurn(correlationId: string): Promise<"stopped" | "not-current" | "no-key"> {
+  async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "no-key"> {
     return await this.paneWriteLock.run(async () => {
-      if (this.hubAnswerTurn?.correlationId !== correlationId) return "not-current" as const;
-      return (await this.sendCancelKey().catch(() => false)) ? "stopped" as const : "no-key" as const;
+      // Prism #5158 round 2: the Hub link that asked must still be current once the lock is ours, and stay so — with this
+      // exact turn and this pane's own launch — up to the key itself (the native path reads the screen first).
+      const tmux = this.tmux, windowId = tmux?.getWindowId(), spawn = this.spawnGeneration, boot = this.bootId;
+      const still = () => current() && this.hubAnswerTurn?.correlationId === correlationId
+        && this.tmux === tmux && tmux?.getWindowId() === windowId && this.spawnGeneration === spawn && this.bootId === boot;
+      if (!still()) return "not-current" as const;
+      return (await this.sendCancelKey(still).catch(() => false)) ? "stopped" as const : still() ? "no-key" as const : "not-current" as const;
     });
   }
 
