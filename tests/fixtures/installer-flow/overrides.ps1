@@ -16,7 +16,7 @@ function Get-WindowsBuild { 22631 }
 function Get-WindowsArch { 'x64' }
 function Get-WslFeatureState([string]$name) { 'Enabled' }
 function Test-Virtualization { $true }
-function Get-InstalledWslVersion([string]$ProgramFiles) { [version]'2.4.12' }
+function Get-InstalledWslVersion([string]$ProgramFiles) { [version]'3.0.1' }
 function Register-ResumeAtLogon { $true }
 function Clear-ResumeAtLogon { }
 function Get-LocalDisks { @([PSCustomObject]@{ Root = 'C:\'; Free = [double]200GB }) }
