@@ -19,6 +19,8 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
  * - Reads re-check both people and the grant on every poll, and are paced.
  */
 import { directPostsAvailable, nextDirectSequence, type DirectPostRow } from "./direct-posts.js";
+import { DIRECT_PIN_ID, directPinRows, directPinsAvailable, dropDirectPins } from "./direct-pins.js";
+import { HubRoomRefusal, ROOM_PINS_MAX } from "./rooms/service.js";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { HubButtonsService, type HubButtonQuestion } from "./buttons.js";
@@ -599,6 +601,7 @@ export class HubRoomsService {
         target.related = related;
       }
       this.core.deps.attachments?.removeMessage(db, row.room_id, id, "answer");
+      dropDirectPins(db, row.room_id, [target.messageId]);   // M-4395: the owner deleted the answer or post
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person },
         action: "answer.deleted", result: "completed", reasonCode: "owner", roomId: row.room_id, messageId: id, exposureId: row.exposure_id });
       return target;
@@ -619,6 +622,37 @@ export class HubRoomsService {
     this.core.deps.content.removeMessage!(tx, result.id, [result.question_ref, ...(result.answer_ref ? [result.answer_ref] : [])]);
     this.core.deps.attachments?.removeMessage(db, message.room_id, result.id);
     return { ballot: buttons.ballot_ref, related: result.id };
+  }
+
+  /**
+   * M-4395: the asker's own pins in their one-to-one chat — references, newest first (the route shows each as the room
+   * does, through readStreamMessage's fences). The asker's own view of the room first: anyone else gets not-found.
+   */
+  async directPins(ctx: HubRequestContext, roomId: string): Promise<Array<{ messageId: string; pinnedAt: number }>> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const me = personKeyString(await ctx.requirePerson());
+    await this.view(ctx, roomId);
+    return this.core.atomic((db) => directPinRows(db, roomId, me));
+  }
+  /**
+   * M-4395: pin (on) or unpin a message of the asker's one-to-one chat, for the asker only. `shown`: the route found it
+   * among what the room shows the asker now (readStreamMessage), so a pin never points at something they cannot see.
+   * At most ROOM_PINS_MAX per person per room (409 pins-full), as in a group room.
+   */
+  async setDirectPin(ctx: HubRequestContext, roomId: string, messageId: string, on: boolean): Promise<void> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    if (typeof messageId !== "string" || !DIRECT_PIN_ID.test(messageId)) throw new HubProtocolError("invalid");
+    const me = personKeyString(await ctx.requirePerson());
+    await this.view(ctx, roomId);
+    this.core.atomic((db) => {
+      if (!directPinsAvailable(db)) throw new HubProtocolError("unavailable");
+      if (!on) { db.prepare("DELETE FROM hub_direct_room_pins WHERE room_id=? AND person=? AND message_id=?").run(roomId, me, messageId); return; }
+      if (db.prepare("SELECT 1 FROM hub_direct_room_pins WHERE room_id=? AND person=? AND message_id=?").get(roomId, me, messageId)) return;
+      if ((db.prepare("SELECT COUNT(*) AS n FROM hub_direct_room_pins WHERE room_id=? AND person=?").get(roomId, me) as { n: number }).n >= ROOM_PINS_MAX) {
+        throw new HubRoomRefusal(409, "pins-full");
+      }
+      db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)").run(roomId, me, messageId, this.core.now());
+    });
   }
 
   async deleteOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; related?: string; clearedAnswer: boolean }> {
@@ -643,6 +677,7 @@ export class HubRoomsService {
       const refs = [msg.question_ref, msg.answer_ref, ballot].filter((ref): ref is string => !!ref);
       content.removeMessage(tx, messageId, refs);
       this.core.deps.attachments?.removeMessage(db, roomId, messageId);
+      dropDirectPins(db, roomId, [messageId, `${messageId}:answer`]);   // M-4395: the question took its answer with it
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
         action: "question.deleted", result: "completed", reasonCode: "author", roomId, messageId });
       return { ok: true, clearedAnswer, ...(related ? { related } : {}) };

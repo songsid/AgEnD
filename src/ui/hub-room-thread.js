@@ -502,9 +502,14 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     })().finally(() => { catching = null; });
     return catching;
   }
-  /** M-3340: my pins, read again (opening the room; my other tab or device changed them: pins.changed). A group room only. */
+  /**
+   * M-3340: my pins, read again (opening the room; my other tab or device changed them: pins.changed). M-4395: in a
+   * one-to-one chat too (the Hub assistant's, and an agent's), mine only, as in a room. A Hub that keeps none for it
+   * answers no pins, and none are offered.
+   */
   async function readPins() {
-    if (!pinsOn || typeof client.roomPins !== "function" || st.detail?.room?.kind !== "group") return;
+    const kind = st.detail?.room?.kind;
+    if (!pinsOn || typeof client.roomPins !== "function" || (kind !== "group" && kind !== "direct")) return;
     const r = await client.roomPins(roomId);
     if (!st.live) return;
     if (r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }

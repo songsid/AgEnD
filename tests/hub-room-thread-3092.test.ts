@@ -775,6 +775,22 @@ describe("a room on the page", () => {
       expect(msg.classList.contains("flash"), "revealed: flashed (the thread's reveal)").toBe(true);
     } finally { restore(); }
   });
+  it("M-4395: an agent's one-to-one (an ask chat) — Pin in a message's menu, the 📌 counts it, Unpin from the list; on its own room", async () => {
+    const { pg, fx, restore } = await roomPage("room-helper", "en", undefined, { features: PINS });
+    try {
+      const msg = msgs(pg).filter((m) => !m.classList.contains("status-line")).at(-1);
+      expect(pg.root.querySelector(".hub-room-pins-btn"), "nothing pinned: no 📌").toBeNull();
+      fire((await menuOf(pg, msg)).find((b) => b.textContent === "Pin"), "click"); await settle(8);
+      expect(fx.pinCalls.map((c: any) => [c[0], c[1]])).toEqual([["PUT", "room-helper"]]);
+      expect((pg.root.querySelector(".hub-room-pins-btn") as any)?.textContent).toBe("1");
+      fire(pg.root.querySelector(".hub-room-pins-btn") as any, "click"); await settle(4);
+      const dlg = pg.document.querySelector(".hub-room-pins-dlg") as any;
+      expect(dlg.querySelectorAll(".chat-pin")).toHaveLength(1);
+      fire(dlg.querySelector(".chat-pin-x"), "click"); await settle(8);
+      expect(fx.pinCalls.map((c: any) => c[0])).toEqual(["PUT", "DELETE"]);
+      expect(pg.root.querySelector(".hub-room-pins-btn")).toBeNull();
+    } finally { restore(); }
+  });
   it("M-3340: a Hub without room-pins-v1 (an older one): no Pin, no 📌, and its pins are never asked for", async () => {
     const asked: string[] = [];
     const { pg, restore } = await roomPage("room-weekly", "en", undefined, { before: () => { const f = g.fetch; g.fetch = (u: string, i?: any) => { asked.push(String(u)); return f(u, i); }; } });

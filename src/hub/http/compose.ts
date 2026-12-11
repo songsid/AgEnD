@@ -73,6 +73,7 @@ import { HUB_ROOM_OFFICE_FEATURE, type RoomCharacter, type RoomOfficeLook } from
 import { SHARE_MODULES } from "../../office-share-page.js";
 import { HubDirectPosts, HUB_DIRECT_POST_CAPABILITY } from "../direct-posts.js";
 import { directMessages, directRoomView, directUnread, directUnreadIn, markDirectRead } from "../rooms/direct-view.js";
+import { DIRECT_PIN_ID } from "../direct-pins.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
 import { HubOwnerManage } from "../owner-manage.js";
@@ -419,6 +420,19 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     const body = async () => { const b = await readBody(req); if (!live()) throw new HubProtocolError("unavailable"); return b; };
     const guard = async <T>(work: () => Promise<T>): Promise<T> => {
       try { return await work(); } catch (e) { if (e instanceof HubProtocolError && e.code === "revoked" && !sessions.session(ctx.token)) throw new SignedOut(); throw e; }
+    };
+    // M-4395: a direct room's pins as its asker sees them now — each through the room's own single-message read (its
+    // fences: both people, the grant), left out when the room no longer shows it (removed, or out of reach).
+    const directPinsView = async (roomId: string, displayName: string) => {
+      const out: Array<{ messageId: string; pinnedAt: number; message: ReturnType<typeof directMessages>[number] }> = [];
+      for (const pin of await guard(() => rooms.directPins(ctx, roomId))) {
+        let page: Awaited<ReturnType<typeof rooms.readStreamMessage>>;
+        try { page = await guard(() => rooms.readStreamMessage(ctx, roomId, pin.messageId)); }
+        catch (e) { if (e instanceof HubProtocolError && e.code === "not-found") continue; throw e; }
+        const message = directMessages(page.room, page.entries, displayName).find((x) => x.id === pin.messageId);
+        if (message && !message.removed) out.push({ messageId: pin.messageId, pinnedAt: pin.pinnedAt, message });
+      }
+      return out;
     };
     const m = (re: RegExp) => re.exec(path);
     if (previewShares && previewPolicy && (path === "/hub/v1/preview-shares" || path.startsWith("/hub/v1/preview-shares/") ||
@@ -1322,18 +1336,33 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return send(res, 200, await guard(() => groupRooms.officeState(ctx, roomId)));
     }
     // M-3340: personal pins in a group room — the signed-in person's own (GET), pin (PUT) or unpin (DELETE) one message.
+    // M-4395: and in an agent's one-to-one chat (a direct room): the asker's own, behind the asker's own view of the room
+    // (anyone else: not-found), each shown as the room shows it now (readStreamMessage, directMessages).
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/pins$/))) {
       if (method !== "GET") throw new HttpError(405, "method");
       if ([...query.keys()].length) throw new HubProtocolError("invalid");
-      signedIn(); const roomId = uuid(r[1]);
-      if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
-      return send(res, 200, await guard(() => groupRooms.pins(ctx, roomId)));
+      const s = signedIn(); const roomId = uuid(r[1]);
+      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.pins(ctx, roomId)));
+      return send(res, 200, { pins: await directPinsView(roomId, s.displayName) });
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/pins\/([^/]+)$/))) {
       if (method !== "PUT" && method !== "DELETE") throw new HttpError(405, "method");
-      csrf(); const roomId = uuid(r[1]);
-      if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
-      return send(res, 200, await guard(() => groupRooms.pin(ctx, roomId, r![2], method === "PUT")));
+      csrf(); const s = signedIn(); const roomId = uuid(r[1]);
+      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.pin(ctx, roomId, r![2], method === "PUT")));
+      const messageId = r[2];
+      if (!DIRECT_PIN_ID.test(messageId)) throw new HubProtocolError("invalid");
+      if (method === "PUT") {
+        // Only what the room shows the asker now: a question, its answer or a post — never a room line or a removed one.
+        const page = await guard(() => rooms.readStreamMessage(ctx, roomId, messageId));
+        const shown = directMessages(page.room, page.entries, s.displayName).find((x) => x.id === messageId);
+        // An answer's id is shown before there is an answer (the "working…" row): only a real one can be pinned.
+        if (!shown || shown.removed || (messageId.endsWith(":answer") && shown.replyTo === undefined)) throw new HubProtocolError("not-found");
+        if (shown.author.kind === "system") throw new HubProtocolError("invalid");
+      }
+      await guard(() => rooms.setDirectPin(ctx, roomId, messageId, method === "PUT"));
+      // The asker's other tabs and devices read their pins again; the event says only which room.
+      groupRooms.publish({ type: "pins.changed", roomId, data: { roomId }, audiencePerson: personKeyString(s.person) });
+      return send(res, 200, { pins: await directPinsView(roomId, s.displayName) });
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)$/))) {
       if (method !== "DELETE") throw new HttpError(405, "method");
