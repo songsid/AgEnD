@@ -67,6 +67,8 @@ describe("POST /mcp/fleet", () => {
     const noAuth = await call({ jsonrpc: "2.0", id: 1, method: "ping" }, { bearer: null as never });
     const wrong = await call({ jsonrpc: "2.0", id: 1, method: "ping" }, { bearer: "f".repeat(64) });
     expect([noAuth.status, (noAuth.body as { error: string }).error, wrong.status]).toEqual([401, "invalid_token", 401]);
+    // M-4364: the refusal names the real Settings path (the same words as the door's start_agent refusals).
+    expect((wrong.body as { message: string }).message).toBe("Create a new token in Settings › Access & security › Muse access.");
   });
 
   it("refuses a revoked token", async () => {
