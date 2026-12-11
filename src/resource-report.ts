@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { execFile } from "./child-process.js";
-import yaml from "js-yaml";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { classicInstanceName } from "./classic-channel-manager.js";
 import { sanitizeInstanceName } from "./topic-commands.js";
 import { t } from "./locale.js";
@@ -58,7 +58,7 @@ function readRegistry(path: string, optional: boolean): { raw: Record<string, an
     throw err;
   }
   // Same ID-preserving parse as loadRawFleetConfig, without loadFleetConfig's mkdir/git-init.
-  const parsed = yaml.load(text.replace(/(?<=:\s+|[-]\s+)(\d{16,})(?=\s*$)/gm, (_, id) => `"${id}"`));
+  const parsed = loadYamlKeepingIds(text);
   if (parsed != null && !mapping(parsed)) throw new Error("invalid registry");
   return { raw: parsed ?? {}, text };
 }

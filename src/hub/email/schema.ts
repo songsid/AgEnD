@@ -102,3 +102,83 @@ export const HUB_EMAIL_MIGRATION: HubHttpMigration = {
     `);
   },
 };
+
+const roomMentionPost = (post: "NEW" | "p") =>
+  `(${post}.stage IS NULL OR (${post}.author_kind='agent' AND ${post}.stage='answered'))`;
+
+export const HUB_EMAIL_ANSWER_MENTIONS_MIGRATION: HubHttpMigration = {
+  component: HUB_EMAIL_MIGRATION.component,
+  version: 2,
+  up(db) {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='hub_email_settings'").get()) {
+      HUB_EMAIL_MIGRATION.up(db);
+    }
+    // Keep pending events and preferences. Existing answers are not backfilled.
+    db.exec(`
+      DROP TRIGGER hub_email_room_mention_insert;
+      DROP TRIGGER hub_email_room_mention_update;
+      DROP VIEW hub_email_unread;
+
+      CREATE TRIGGER hub_email_room_mention_insert AFTER INSERT ON hub_room_posts
+        WHEN NEW.author_kind IN ('person','agent') AND ${roomMentionPost("NEW")} AND ${active}
+        BEGIN ${mentionRows} END;
+      CREATE TRIGGER hub_email_room_mention_update AFTER UPDATE OF mentions ON hub_room_posts
+        WHEN OLD.mentions IS NOT NEW.mentions AND NEW.author_kind IN ('person','agent') AND ${roomMentionPost("NEW")} AND ${active}
+        BEGIN ${mentionRows} END;
+
+      CREATE VIEW hub_email_unread AS
+        SELECT q.*,p.author_name AS who,r.name AS place,NULL AS exposure_id,NULL AS grant_id
+        FROM hub_email_queue q JOIN hub_room_posts p ON p.id=q.message_id AND p.room_id=q.room_id
+          JOIN hub_group_rooms r ON r.id=q.room_id
+          JOIN hub_room_members m ON m.room_id=r.id AND m.kind='person' AND m.subject=q.person
+          LEFT JOIN hub_email_prefs f ON f.person=q.person
+          LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
+        WHERE NOT r.archived AND COALESCE(f.enabled,1)
+          AND p.sequence>m.read_sequence AND COALESCE(l.audience_sequence,p.sequence)>=m.joined_sequence
+          AND p.sequence>=m.joined_sequence
+          AND (q.kind='mention' AND COALESCE(f.mention,1) AND ${roomMentionPost("p")}
+            OR q.kind='answer' AND f.answer AND p.stage='answered'
+              AND EXISTS (SELECT 1 FROM hub_room_posts parent WHERE parent.id=p.answer_to AND parent.sequence>=m.joined_sequence)
+              AND NOT (COALESCE(f.mention,1) AND ${roomMentionPost("p")} AND EXISTS (
+                SELECT 1 FROM hub_email_queue mention WHERE mention.person=q.person AND mention.kind='mention'
+                  AND mention.room_id=q.room_id AND mention.message_id=q.message_id)))
+        UNION ALL
+        SELECT q.*,e.display_name,e.display_name,r.exposure_id,r.grant_id
+        FROM hub_email_queue q JOIN hub_direct_room_access r ON r.id=q.room_id AND r.asker=q.person
+          JOIN hub_exposures e ON e.id=r.exposure_id
+          LEFT JOIN hub_email_prefs f ON f.person=q.person
+          LEFT JOIN hub_direct_posts d ON q.kind='direct' AND d.id=q.message_id AND d.room_id=r.id
+          LEFT JOIN hub_messages a ON q.kind='answer' AND a.id=q.message_id AND a.room_id=r.id
+        WHERE r.state='active' AND COALESCE(f.enabled,1)
+          AND (d.id IS NOT NULL AND COALESCE(f.direct,1)
+               AND NOT EXISTS (SELECT 1 FROM hub_direct_post_reads dr WHERE dr.post_id=d.id)
+            OR a.answer_ref IS NOT NULL AND a.stage='answered' AND f.answer
+               AND NOT EXISTS (SELECT 1 FROM hub_direct_room_reads ar WHERE ar.room_id=r.id AND ar.message_id=a.id AND ar.answer_id=a.answer_id));
+    `);
+  },
+};
+
+export const HUB_EMAIL_ACTIVITY_MIGRATION: HubHttpMigration = {
+  component: HUB_EMAIL_MIGRATION.component,
+  version: 3,
+  up(db) {
+    // Some isolated compositions apply the registry entry directly without a schema table.
+    const hasRegistry = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='hub_schema'").get();
+    if (!hasRegistry || !db.prepare("SELECT 1 FROM hub_schema WHERE component=? AND version>=2").get(HUB_EMAIL_MIGRATION.component)) {
+      HUB_EMAIL_ANSWER_MENTIONS_MIGRATION.up(db);
+    }
+    db.exec(`
+      CREATE TABLE hub_email_activity (
+        id INTEGER PRIMARY KEY CHECK(id=1), last_sent_at INTEGER, last_failure TEXT, last_failed_at INTEGER
+      );
+      INSERT INTO hub_email_activity(id,last_failure,last_failed_at)
+        SELECT id,failure,failed_at FROM hub_email_settings;
+      CREATE TABLE hub_email_daily (
+        day INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('mention','direct','answer','test')),
+        sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(day,kind)
+      );
+    `);
+  },
+};

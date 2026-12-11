@@ -17,6 +17,7 @@ import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { createBackend } from "../src/backend/factory.js";
 import { freezeHubRequestSnapshot } from "../src/request-hub-context.js";
 import { Daemon, isHubQuestionMeta } from "../src/daemon.js";
+import { REQUEST_CONTEXT_POLICY_COPY } from "../src/request-context-policy.js";
 
 const BUSY = readFileSync(join(__dirname, "fixtures", "claude-2.1.293-busy-empty.pane.txt"), "utf8");
 const roots: string[] = [];
@@ -102,7 +103,8 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
   });
 
   it("checks tool calls before dispatch for live, restored and unreadable answer turns", async () => {
-    const first = rig(), cid = `hub-${randomUUID()}`;
+    // A room question's correlation id, so the react below targets this turn's own question (Prism P3).
+    const first = rig(), cid = `hub-room-${randomUUID()}`;
     first.setQuiet(true);
     first.d.pushChannelMessage("Hub question", { ...first.hub(cid), hub_sharing_policy: "answer-only" });
     await vi.advanceTimersByTimeAsync(3_000);
@@ -119,6 +121,14 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
         expect(denied.dispatch).not.toHaveBeenCalled();
         expect(denied.send).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
       }
+      // M-4370: under a sharing policy the turn answers only with report_result: even a react on the Hub room question is
+      // refused (the prompt and owed-answer warning say so), and a reply gets the Hub-turn sentence.
+      const react = call(daemon, "react", { message_id: cid, emoji: "👍" });
+      expect(react.dispatch).not.toHaveBeenCalled();
+      expect(react.send).toHaveBeenCalledWith(expect.objectContaining({ error: REQUEST_CONTEXT_POLICY_COPY.en.settings }));
+      const reply = call(daemon, "reply", { text: "to my owner" });
+      expect(reply.dispatch).not.toHaveBeenCalled();
+      expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ error: REQUEST_CONTEXT_POLICY_COPY.en.hubturn }));
       const allowed = call(daemon, "report_result", exact);
       expect(allowed.dispatch).toHaveBeenCalledOnce();
       expect(allowed.send).toHaveBeenCalledWith(expect.objectContaining({ result: "accepted", error: undefined }));

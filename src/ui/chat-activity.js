@@ -14,12 +14,12 @@
 // Nothing here runs unless this is an admin session (M-3278: on any listener, the public link too) (<body data-chat-activity="1">; the server
 // refuses anyone else), the agent's tool_progress is not off (the answer's `level`), and this browser has Show activity on
 // (the ⋯ menu). The server decides what a step holds (tool_progress) and who gets thinking (an admin, switch on).
-import { html, render, useEffect, useState } from "/assets/app-html.js";
+import { html, render, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { createStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
 import { unitText } from "/assets/clock-text.js";
-import { CAT_ICON, KIND_ICON, LogRow, collapse, mergeSteps, stepLine, tl } from "./log-row.js";
+import { CAT_ICON, KIND_ICON, KeptChoices, LogRow, collapse, mergeSteps, stepLine, tl, useKept } from "./log-row.js";
 import { composeRows, groupSteps } from "./chat-activity-groups.js";
 
 register("act", {
@@ -79,7 +79,7 @@ export function foldRuns(items, keep = () => false) {
 
 /** A folded run: one line "Read · 5 calls" that opens to its calls (each a line of its own). */
 function StepGroup({ g, paths }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`group:${g.items[0].id}`);
   const n = countOf(g.items);
   return html`<li class="log-item k-group compact"><button type="button" class="log-head log-fold log-toggle" aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen(!open)}>
     <span class="log-icon" aria-hidden="true"><${Icon} name=${CAT_ICON[g.cat] || CAT_ICON.other} size=${14} /></span>
@@ -141,6 +141,7 @@ function useNow(live) {
 export function ActivityBlock({ group, ctx, now: clock }) {
   const [user, setUser] = useState(null);          // the reader's own open/closed, once they chose
   const [more, setMore] = useState(0);             // extra rows shown above the newest SHOWN_MAX
+  const kept = useRef(new Map());                  // M-4381: the rows' own choices, kept while the block is shut
   const hide = !ctx.thinking;
   const live = !group.ended;
   const tick = useNow(live);
@@ -184,12 +185,12 @@ export function ActivityBlock({ group, ctx, now: clock }) {
       ${live && icon ? html`<span class="act-ic" aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>` : null}
       <span class=${`act-title${live ? " act-now" : ""}`}>${summary.title}</span>
       ${summary.meta ? html`<span class="act-meta">${summary.meta}</span>` : null}</summary>
-    <div class="act-body">
+    ${open ? html`<${KeptChoices.Provider} value=${kept.current}><div class="act-body">
       ${group.partial ? html`<p class="note act-partial">${ta("partial")}</p>` : null}
       ${inferred ? html`<p class="note act-lvl">${ta("noteInferred", inferred)}</p>` : null}
       ${skipped ? html`<button type="button" class="btn btn-sm act-earlier" onClick=${() => setMore(more + EARLIER_STEP)}>${ta("earlier", Math.min(skipped, EARLIER_STEP))}</button>` : null}
       ${shown.length ? list(shown) : live ? html`<p class="note act-waiting">${ta(group.statusOnly ? "statusOnly" : "waiting")}</p>` : null}
-    </div></details>`;
+    </div></${KeptChoices.Provider}>` : null}</details>`;
 }
 
 /** Nothing worth a block: no row of the kinds shown once thinking is hidden (a turn with no step shows no block). */
@@ -199,16 +200,41 @@ export function isEmptyGroup(group, ctx) {
   return !group.items.some(shown) && !group.trailing.some(shown);
 }
 
-/** Put a group into `node` (a node of the chat's thread) as a Preact island; update it in place. */
+/**
+ * M-4381: the same group and drawing context as the block already shows. The thread composes new group objects on every
+ * redraw (a message, a delivery tick, a steps read), so every block of the chat was drawn again each time: hundreds after
+ * a long stay (a live chat holds up to 500 messages; F5 starts from 200), and typing waited behind them. A group holds
+ * the feed's own step objects (mergeSteps keeps those that did not change): the same steps are the same objects.
+ */
+const sameSteps = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
+export function sameGroup(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => (k === "items" || k === "trailing" ? sameSteps(a[k], b[k]) : Object.is(a[k], b[k])));
+}
+const sameCtx = (a, b) => !!a && !!b && a.thinking === b.thinking && (a.paths === b.paths || (!!a.paths && !!b.paths && a.paths.cwd === b.paths.cwd && a.paths.home === b.paths.home));
+
+/** Tests only: how many times a block was drawn. */
+export const activityDraws = { n: 0 };
+/** Put a group into `node` (a node of the chat's thread) as a Preact island; update it in place — only when it changed. */
 export function mountActivity(node, group, ctx) {
-  let cur = group;
+  let cur = group, drawn = null;
   const draw = () => {
     const c = ctx();
+    drawn = c; activityDraws.n++;
     node.hidden = isEmptyGroup(cur, c);
     render(html`<${ActivityBlock} group=${cur} ctx=${c} />`, node);
   };
   draw();
-  return { update(g) { cur = g; draw(); }, unmount() { render(null, node); } };
+  return {
+    update(g) {
+      if (sameGroup(cur, g) && sameCtx(drawn, ctx())) { cur = g; return; }
+      cur = g; draw();
+    },
+    unmount() { render(null, node); },
+  };
 }
 
 // ── the feed: the steps of one instance, read as the Log reads them ─────────────────────────────────────────────
@@ -254,7 +280,21 @@ export function composeActivity(name, rows, now = Date.now(), opts = {}) {
   if (s.dead || !s.steps.length) return rows;
   // M-4321: `stale` — held from an earlier showing, not yet read again: an unfinished turn in it is live only if the page
   // knows the agent is busy (else it may have ended since: a switch back drew a finished turn as working until the read).
-  return composeRows(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true }));
+  return composeRows(rows, heldGroups(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true })));
+}
+
+/**
+ * M-4381 run 6b: the groups the chat still has a place for. A chat open for long keeps up to STEPS_MAX steps while its
+ * messages go back to what a reload holds; a turn whose reply it no longer holds is grouped with no row to stand above
+ * (rowKey null) and was drawn at the chat's top, laid out on every redraw — 184 blocks against a reload's 34. Such a loose
+ * group that ended before the oldest held message is left out. A group tied to a held row stays, whatever its steps' times
+ * (a reply's steps come before it; #5135 review). The same group objects; `grouped` itself when nothing is left out.
+ */
+export function heldGroups(rows, grouped) {
+  const first = rows.length ? Date.parse(String(rows[0].ts || "")) : NaN;
+  if (!Number.isFinite(first)) return grouped;
+  const groups = grouped.groups.filter((g) => g.rowKey || !(g.to || g.ts) || (g.to || g.ts) >= first);
+  return groups.length === grouped.groups.length ? grouped : { ...grouped, groups };
 }
 
 /**

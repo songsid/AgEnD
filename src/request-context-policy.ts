@@ -89,9 +89,11 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
  const context=lease.snapshot.context,hub=context.ingress==="hub";
  // A channel action is a response to an actually delivered human turn, never a latest-chat lookup.
  if(["reply","edit_message","react"].includes(tool)){
-  // M-4356: why, and report_result to agend-hub instead. A react on a Hub room question isn't a post in the owner's chat,
-  // so it keeps its earlier text (this check reaches it before the hub-react permit below; unchanged here).
-  if(hub)return refuse(tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id)?"settings":"hubturn");
+  // M-4370: a react on a Hub room question isn't a post in the owner's chat: it goes on to the Hub checks (the hub-react
+  // permit), where its owner admits only that question's agent. M-4356: any other channel action says why, and
+  // report_result to agend-hub instead.
+  if(hub)return tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id)
+   ?hubOperation(context,tool,args,read,locale,input.hubTeam):refuse("hubturn");
   if(!input.replyRoute||input.replyRoute.binding!==lease.snapshot.token||!input.replyRoute.current())return refuse("destination");
   return {kind:"ordinary",tool,args,context};
  }
@@ -120,8 +122,8 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
 export function assertSharingPolicyAnswer(correlationId: string, tool: string, args: Record<string, unknown>): void {
  const call = expandCompositeCall(tool, args);
  if ("error" in call) throw new RequestContextPolicyError("settings");
- // M-4356: a channel post in this (known) Hub answer turn says why and what to do; a react on the Hub room question keeps
- // its earlier text (M-4370).
+ // M-4356: a channel post in this (known) Hub answer turn says why and what to do. A react on the Hub room question stays
+ // refused with its earlier text: under a sharing policy this turn answers only with report_result (M-4370 decision).
  if (["reply","edit_message","react"].includes(call.name) && !(call.name==="react" && typeof call.args.message_id==="string" && /^hub-room-[a-f0-9-]{36}$/.test(call.args.message_id)))
   throw new RequestContextPolicyError("hubturn");
  if (call.name !== "report_result") throw new RequestContextPolicyError("settings");

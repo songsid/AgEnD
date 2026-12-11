@@ -4,8 +4,8 @@ import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { ensureAgendHome } from "./agend-home.js";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import yaml from "js-yaml";
 import { unshareParsed } from "./yaml-shared-nodes.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
 import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
@@ -226,12 +226,10 @@ export function loadFleetConfig(configPath: string): FleetConfig {
 
 /** Parse an already selected source without rewriting the on-disk file. */
 export function loadFleetConfigSource(raw: string): FleetConfig {
-  // Quote bare 16+ digit integers before parsing to prevent precision loss.
-  // Discord snowflakes and Telegram group IDs are 64-bit and exceed JS MAX_SAFE_INTEGER.
-  const safeRaw = raw.replace(/(?<=:\s+|[-]\s+)(\d{16,})(?=\s*$)/gm, (_, d) => `"${d}"`);
-
+  // Discord snowflakes and Telegram group IDs are 64-bit and exceed JS MAX_SAFE_INTEGER: a bare 16+ digit integer is read
+  // as its text, in any list form (M-4386).
   // #2208: an anchor and its aliases become separate copies, so editing one place never changes another.
-  const parsed = unshareParsed(yaml.load(safeRaw), "fleet.yaml") as {
+  const parsed = unshareParsed(loadYamlKeepingIds(raw), "fleet.yaml") as {
     channel?: FleetConfig["channel"];
     channels?: FleetConfig["channels"];
     project_roots?: string[];
@@ -436,9 +434,8 @@ export function loadRawFleetConfig(configPath: string): RawFleetConfig {
 }
 
 export function loadRawFleetConfigSource(raw: string): RawFleetConfig {
-  // Match loadFleetConfig(): preserve platform IDs that exceed MAX_SAFE_INTEGER.
-  const safeRaw = raw.replace(/(?<=:\s+|[-]\s+)(\d{16,})(?=\s*$)/gm, (_, d) => `"${d}"`);
-  const parsed = unshareParsed(yaml.load(safeRaw), "fleet.yaml");          // #2208, as loadFleetConfig
+  // Match loadFleetConfig(): preserve platform IDs that exceed MAX_SAFE_INTEGER (M-4386).
+  const parsed = unshareParsed(loadYamlKeepingIds(raw), "fleet.yaml");          // #2208, as loadFleetConfig
   return parsed && typeof parsed === "object" && !Array.isArray(parsed)
     ? parsed as RawFleetConfig
     : {};

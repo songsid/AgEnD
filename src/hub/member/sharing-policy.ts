@@ -39,6 +39,11 @@ export function readSharingPolicy(db: Database.Database, exposureId: string, con
   if (!row) throw new HubProtocolError("uncertain");
   return { exposureId, consentId, legacy: row.legacy === 1, policy: row.policy === null ? null : policy.parse(JSON.parse(row.policy)) };
 }
+/** M-4370: the share's question turn answers only with report_result (it has a sharing policy, as deliverHubQuestion
+ * marks it). No local share counts as one; a missing row throws, which the caller also counts as one. */
+export function sharingAnswerOnly(db: Database.Database, exposureId: string, consentId: string | undefined): boolean {
+  return consentId === undefined || !!readSharingPolicy(db, exposureId, consentId).policy;
+}
 export function checkedSharingPolicy(input: HubSharingPolicyInput, savedBy: HubSharingPolicy["savedBy"], now: number): HubSharingPolicy {
   return policy.parse({ level: input.level, text: input.text, version: input.expectedVersion + 1, savedBy, savedAt: now });
 }

@@ -221,8 +221,8 @@ The candidate is **3.8** (2026-09-09), the latest stable. The leader's note: 3.7
    - **The server's binary lives outside the replaceable package.** AgEnD copies the receipt-verified binary (at
      start, where `AGEND_HOME` is known; postinstall can run under another HOME, e.g. `sudo npm`) to
      `~/.agend/tmux/<version>-<sha256-prefix>/tmux` (with its terminfo), and AgEnD starts the server from that copy. On
-     start it writes `~/.agend/tmux/server.json`: `{ socket, binary, version, sha256, serverPid, serverStart }`
-     (`#{pid}` and `#{start_time}` read back from the server). The current and the previous copy are kept; older ones
+     start it writes `~/.agend/tmux/server.json`: `{ socket, binary, version, sha256, serverPid, serverStart, bootId? }`
+     (`#{pid}` and `#{start_time}` read back from the server; `bootId` is the kernel's boot id where it can be read). The current and the previous copy are kept; older ones
      are pruned only when no `server.json` names them.
    - On start, AgEnD looks for a server on its socket. **The handover always uses the client that `server.json`
      names**, never the new one: tmux client and server must share a wire protocol (upstream `proc.c`), and a future
@@ -236,6 +236,13 @@ The candidate is **3.8** (2026-09-09), the latest stable. The leader's note: 3.7
      the recorded pid: if `serverPid` is alive with the recorded start time and executable, it is ours and gets
      SIGTERM, then the same positive-exit wait. Anything else holds the fleet with a Needs-you line ("AgEnD's previous
      tmux server is still running and can't be verified: <reason>"), and nothing is killed.
+   - **The socket gone, the recorded pid present** (M-4406, #5134): the fleet is held while that pid may still be the
+     recorded server, with the way out named (which file to delete, and when that is safe). After a reboot the pid is
+     often reused by another program whose start time a hardened `/proc` hides, so two facts prove it is not ours and
+     start fresh: a readable boot id different from the recorded one, or a known owner uid other than AgEnD's. A
+     refused signal 0 (EPERM) only takes the pid fallback away, for any uid including root (the kernel checks CAP_KILL in
+     the target's user namespace): it rests on AgEnD's tmux server always running as AgEnD's own uid, and it never adds
+     or releases a hold, since the start and executable comparison still runs. None of these adds a kill.
    - Two CLIs never resume one conversation: the old window is gone, positively, before the new one starts.
 3. **The 2.3.x → 2.4 hop** (the old server, run by the system tmux on **2.3's socket for this home**: the **default**
    socket for the real home, `agend-<hash6>` for an isolated one — "the default server" below means that socket):

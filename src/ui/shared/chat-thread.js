@@ -9,7 +9,7 @@
 import "./chat-render.js";
 import "./preview.js";
 import { HTML_PREVIEW_MAX, loadHtmlAttachment, sizeLabel } from "./html-attachment.js";
-import { chatTime, chatTimeFull, onDayChange } from "./chat-time.js";
+import { chatTime, chatTimeFull, dayKey, onDayChange } from "./chat-time.js";
 import { textLinkSegments } from "/assets/app-route.js";
 
 const R = () => globalThis.AgendChatRender;
@@ -198,10 +198,14 @@ export function createThread(list, scroller, opts) {
     const v = chatTime(el.dataset.ts, { yesterday: (hm) => trf("chat.yesterdayAt", hm) });
     if (el.textContent !== v) el.textContent = v;
   }
-  // #1770: "today" ends at the fleet's midnight; the labels are rewritten then (and on every render), while there are any.
-  let offDay = null;
+  // #1770: "today" ends at the fleet's midnight; the labels are rewritten then, while there are any. M-4381: no longer on
+  // every render — a chat left open holds up to 500 messages, and relabelling each (a lookup and three date formats) on
+  // every message, tick or steps read was most of what a keystroke waited behind after a long stay.
+  let offDay = null, labelled = null;   // labelled: the fleet's day the kept nodes' labels were written for
+  /** Every kept node's label again — at the fleet's midnight, or at a draw that finds the day moved (a late timer). */
+  function relabel(day = dayKey()) { labelled = day; for (const v of nodes.values()) if (v.html !== "activity") timeLabel(v.node); }
   function armDay() {
-    if (nodes.size && !offDay) offDay = onDayChange(() => { for (const v of nodes.values()) timeLabel(v.node); });
+    if (nodes.size && !offDay) offDay = onDayChange(() => relabel());
     else if (!nodes.size && offDay) { offDay(); offDay = null; }
   }
 
@@ -1034,12 +1038,13 @@ export function createThread(list, scroller, opts) {
         const node = msgNode(html, x, stopped);
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
-      } else { have.x = x; timeLabel(have.node); }
+      } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
       const want = prev ? prev.nextSibling : list.firstChild;
       // A node already in the list is being moved: its preview stops first. A new node (still in its template) has none.
       if (have.node !== want) { if (have.node.parentNode === list) stopIn(have.node); list.insertBefore(have.node, want); }
       prev = have.node;
     }
+    { const day = dayKey(); if (day !== labelled) relabel(day); }
     armDay();
     armPolls();
     rove();
@@ -1185,8 +1190,11 @@ export function createThread(list, scroller, opts) {
   async function jumpTo(key, { onGone } = {}) {
     if (typeof key !== "string" || !key) return false;
     if (reveal(key)) return true;
-    const found = opts.findQuoted ? await opts.findQuoted(key) : false;
-    if (found && reveal(key)) return true;
+    // #5135 review: this jump's own token — the lookup holds what it read until the quote is shown or given up, here.
+    const own = {};
+    const found = opts.findQuoted ? await opts.findQuoted(key, own) : false;
+    if (found && reveal(key)) { opts.quoteSettled?.(own, true); return true; }
+    if (found) opts.quoteSettled?.(own, false);
     // M-3271: a pin's jump shows the copy it kept instead of the notice (onGone).
     if (typeof onGone === "function") onGone(); else opts.notice?.(tr("chat.replyGone"));
     return false;
