@@ -168,10 +168,56 @@ describe("M-4238 the real 2.1.339 account question", () => {
     daemon.emit("dialog_answer_logged", events[0]);
     expect(insert).toHaveBeenCalledWith("worker", "claude_account_copied", { to: "profile-b" });
     expect(LOG_EVENT_TYPES.has("claude_account_copied")).toBe(true);
-    // M-4417: no account in the detail, no chat line; with one, the agent's chat says which account it continues on.
-    expect(ctx.notifyInstanceTopic).not.toHaveBeenCalled();
+    // M-4417 (Prism #5144): the logged answer says nothing in the chat; only the screen's proof does.
     daemon.emit("dialog_answer_logged", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
-    expect(ctx.notifyInstanceTopic).toHaveBeenCalledWith("worker", expect.stringContaining(`AgEnD copied it to ${CROSS} and continued there`));
+    expect(ctx.notifyInstanceTopic).not.toHaveBeenCalled();
+  });
+});
+
+describe("M-4417 (Prism #5144) the chat line: after proof, and the account only in the agent's own topic", () => {
+  function lifecycle(instance: Record<string, unknown>, classic = false) {
+    const notifyInstanceTopic = vi.fn();
+    const ctx = {
+      fleetConfig: { instances: { worker: { backend: "claude-code", ...instance } }, defaults: {} },
+      logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert: vi.fn() }, isPlannedRestart: () => false, notifyInstanceTopic,
+      isClassicInstance: () => classic, webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
+      getInstanceDir: (n: string) => `/nonexistent/${n}`,
+    } as unknown as LifecycleContext;
+    const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
+    new InstanceLifecycle(ctx).attachIncidentHandlers("worker", daemon as any);
+    daemon.emit("dialog_answer_confirmed", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
+    return String(notifyInstanceTopic.mock.calls.at(-1)?.[1] ?? "");
+  }
+  it("the agent's own fleet topic: the account is named", () => {
+    expect(lifecycle({ topic_id: 42 })).toContain(`AgEnD copied it to ${CROSS} and continued there`);
+  });
+  it.each([["a ClassicBot room", { topic_id: 42 }, true], ["no topic (the fleet-wide fallback)", {}, false]] as const)("%s: the line without the account", (_n, instance, classic) => {
+    const text = lifecycle(instance, classic);
+    expect(text).toContain("the account Claude Code uses now");
+    expect(text).not.toContain(CROSS);
+  });
+});
+
+describe("M-4417 (Prism #5144) the strict reading: only the dialog's own block, as the live dialog draws it", () => {
+  const { backend } = withRecord();
+  const auto = (p: string) => (tables(backend)[1][1] as Entry[]).find(d => matches(d, p) && d.keys.length > 0) ?? null;
+  it("the captures are read; the copy target is the one Copy row's account", () => {
+    for (const n of ["dialog", "down1", "down2", "confirm", "confirm-up"]) expect(auto(fixture(n)), n).not.toBeNull();
+  });
+  it("a second Copy row: not acted on, but a person still gets the card with both", () => {
+    const p = fixture("down2").replace(`Copy to ${ACCOUNT} and continue`, `Copy to ${ACCOUNT} and continue\n    Copy to x@y.test (Z) and continue`);
+    expect(auto(p)).toBeNull();
+    expect(claudeAccountOwnerCard(p)!.options.map(o => o.title)).toEqual(["Exit Claude Code", `Copy to ${ACCOUNT} and continue`, "Copy to x@y.test (Z) and continue"]);
+  });
+  it.each([
+    ["an unrelated row between the title and the options", (p: string) => p.replace(`Logged in as  ${ACCOUNT}`, `Logged in as  ${ACCOUNT}\n  Note: something else`)],
+    ["no top border above the title", (p: string) => p.replace(/▔{8,}/, "")],
+    ["no footer as the last row", (p: string) => p.replace(/\n[^\n]*Enter to confirm · Esc to exit[^\n]*/, "")],
+    ["a composer below", (p: string) => `${p.trimEnd()}\n${composer}`],
+  ] as const)("not acted on, no card: %s", (_why, change) => {
+    const p = change(fixture("down2"));
+    expect(auto(p)).toBeNull();
+    expect(claudeAccountOwnerCard(p)).toBeNull();
   });
 });
 
@@ -285,6 +331,33 @@ describe("M-4238 one key per screen through the real daemon", () => {
     expect(state.screen).toBe("copied");
     expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
+  });
+
+  it("M-4417 (Prism #5144): the chat's proof — confirmed once \"Copied to <account>.\" shows; none when Enter leaves the dialog open", async () => {
+    vi.useFakeTimers();
+    const ok = rig({ advance: true });
+    const confirmed: unknown[] = [];
+    ok.daemon.on("dialog_answer_confirmed", (e: unknown) => confirmed.push(e));
+    await startupScan(ok.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(confirmed).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
+
+    // The Enter is accepted by tmux, but the confirmation stays on screen: logged (the claim is spent), never confirmed.
+    const stuck = rig({ advance: true });
+    const NEXT_STUCK = (screen: string, key: string) => screen === "confirm-up" && key === "Enter" ? "confirm-up" : screen;
+    stuck.daemon.tmux.sendSpecialKey = vi.fn(async (key: string) => {
+      stuck.keys.push(key);
+      const moved = ({ "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up" } as Record<string, string>)[`${stuck.state.screen}|${key}`];
+      stuck.state.screen = moved ?? NEXT_STUCK(stuck.state.screen, key);
+      return true;
+    });
+    const seen: string[] = [];
+    stuck.daemon.on("dialog_answer_confirmed", () => seen.push("confirmed"));
+    stuck.daemon.on("dialog_answer_unconfirmed", () => seen.push("unconfirmed"));
+    await startupScan(stuck.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(stuck.logged).toHaveLength(1);
+    expect(seen).toEqual(["unconfirmed"]);
   });
 
   it("M-4417: an unrecorded cross-org switch — the same walk at startup, logged with the account the dialog named", async () => {

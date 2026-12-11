@@ -505,6 +505,12 @@ export interface RuntimeDialog {
    */
   answerLog?: { event: "claude_account_copied"; detail: () => Record<string, unknown> };
   /**
+   * M-4417: positive evidence on screen that the logged answer took effect. When set, the daemon watches the pane for a
+   * short while after the last key and emits `dialog_answer_confirmed` only once this holds (the key's acceptance is not
+   * proof). Never runs a key.
+   */
+  answerConfirmed?: (pane: string) => boolean;
+  /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with
    * equal identity are the same request; different identities are different requests. Return null when the dialog is

@@ -11492,8 +11492,35 @@ export class Daemon extends EventEmitter {
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
       this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
+      if (dialog.answerConfirmed) this.watchAnswerConfirmed(dialog.answerConfirmed, logged);
     }
   }
+
+  /**
+   * M-4417 (Prism #5144): the screen's proof that a logged answer took effect, read for up to ANSWER_CONFIRM_MS after the
+   * key (read only; never a key). Proof → `dialog_answer_confirmed`; none in time → `dialog_answer_unconfirmed` (said in the
+   * daemon log only). A capture that fails is no proof.
+   */
+  private watchAnswerConfirmed(proves: (pane: string) => boolean, logged: { event: string; detail: Record<string, unknown> }): void {
+    const tmux = this.tmux, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
+    const check = async (): Promise<void> => {
+      if (!tmux || this.tmux !== tmux) return;
+      let pane: string | null = null;
+      try { pane = await tmux.capturePane(); } catch { pane = null; }
+      let ok = false;
+      try { ok = pane !== null && proves(pane); } catch { ok = false; }
+      if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
+      if (performance.now() >= until) {
+        this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed on screen in time; nothing is said in the chat");
+        this.emit("dialog_answer_unconfirmed", { name: this.name, event: logged.event });
+        return;
+      }
+      setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+    };
+    setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+  }
+  static ANSWER_CONFIRM_MS = 20_000;
+  static ANSWER_CONFIRM_POLL_MS = 500;
 
   /** What an answered dialog says about the answer (RuntimeDialog.answerDetail); {} when it gives none. */
   private static answerDetailOf(dialog: RuntimeDialog, pane: string): Record<string, unknown> {

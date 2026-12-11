@@ -968,6 +968,63 @@ export function claudeAccountOwnerDialogActive(pane: string): boolean {
 }
 
 /**
+ * M-4417 (Prism #5144): the account dialog read strictly, bottom up, as the live dialog draws it: its footer the last row
+ * ("Enter to confirm · Esc to exit" on the first step, "… · Esc to cancel" on the second, keys in either case), one
+ * contiguous block of its options just above (blank rows between), then on the first step only "Started as" / "Logged in
+ * as" rows up to its title, on the second at most six description rows up to its title, and the dialog's top border right
+ * above the title. Nothing of the pane outside that block is read, so a quote, a list or a stale screen above never
+ * feeds it. What AgEnD answers by itself and the card a person answers are both built from this.
+ */
+export type ClaudeAccountDialog =
+  | { step: "choose"; question: string; labels: string[]; kinds: Array<"exit" | "change" | "copy" | "continue">; cursor: number | null;
+      account: string | null; copyTarget: string | null }
+  | { step: "confirm"; question: string; labels: string[]; cursor: number | null; target: string };
+const ACCOUNT_CHOOSE_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to exit[ \t]*$/;
+const ACCOUNT_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/;
+const ACCOUNT_DIALOG_BORDER = /^[ \t]*[▔─━]{8,}[ \t]*$/;
+const ACCOUNT_IDENTITY_ROW = /^[ \t]*(Started as|Logged in as)[ \t]+(\S.*?)[ \t]*$/;
+export function claudeAccountDialog(pane: string): ClaudeAccountDialog | null {
+  const rows = claudeRows(pane);
+  const last = rows.length - 1;
+  if (last < 3) return null;
+  const choose = ACCOUNT_CHOOSE_FOOTER.test(rows[last]!), confirm = ACCOUNT_CONFIRM_FOOTER.test(rows[last]!);
+  if (!choose && !confirm) return null;
+  const option = choose ? ACCOUNT_OWNER_OPTION : ACCOUNT_COPY_OPTION;
+  let i = last - 1, gap = 0;
+  while (i >= 0 && rows[i]!.trim() === "" && gap < 3) { i--; gap++; }
+  const end = i;
+  while (i >= 0 && option.test(rows[i]!)) i--;
+  const start = i + 1;
+  if (start > end) return null;
+  const optionRows = rows.slice(start, end + 1);
+  const cursors = optionRows.map((r, k) => /^[ \t]*❯/.test(r) ? k : -1).filter(k => k >= 0);
+  const cursor = cursors.length === 1 ? cursors[0]! : null;
+  let title = -1, account: string | null = null, described = 0;
+  for (let j = start - 1; j >= 0 && j >= start - 12; j--) {
+    const row = rows[j]!;
+    if (choose ? ACCOUNT_OWNER_TITLE.test(row) : ACCOUNT_COPY_TITLE.test(row)) { title = j; break; }
+    if (row.trim() === "") continue;
+    if (choose) {
+      const id = ACCOUNT_IDENTITY_ROW.exec(row);
+      if (!id) return null;
+      if (id[1] === "Logged in as") account = id[2]!;
+    } else if (++described > 6 || option.test(row)) return null;
+  }
+  if (title < 1 || !ACCOUNT_DIALOG_BORDER.test(rows[title - 1]!)) return null;
+  const question = rows.slice(title, start).map(r => r.trim()).filter(Boolean).join("\n");
+  if (confirm) {
+    const labels = optionRows.map(r => ACCOUNT_COPY_OPTION.exec(r)![2]!);
+    if (labels.join("|") !== "Continue|Go Back") return null;
+    return { step: "confirm", question, labels, cursor, target: ACCOUNT_COPY_TITLE.exec(rows[title]!)![1]! };
+  }
+  const labels = optionRows.map(r => ACCOUNT_OWNER_OPTION.exec(r)![1]!.trim());
+  const kinds = labels.map(l => l.startsWith("Copy to ") ? "copy" as const : l.startsWith("Change login") ? "change" as const : l.startsWith("Exit Claude Code") ? "exit" as const : "continue" as const);
+  const copies = labels.filter((_, k) => kinds[k] === "copy");
+  const copyTarget = copies.length === 1 ? /^Copy to (\S.*) and continue$/.exec(copies[0]!)?.[1] ?? null : null;
+  return { step: "choose", question, labels, kinds, cursor, account, copyTarget };
+}
+
+/**
  * M-4238 / M-4417: the user's rule (12-08, widened 12-11): Claude's account question is always answered by copying the
  * conversation to the account the dialog names and continuing — after AgEnD's own profile switch, a switch AgEnD did not
  * make, and a cross-organization one alike. Only on a screen that is consistent: on the first step "Logged in as" names
@@ -985,57 +1042,44 @@ export function claudeAccountOwnerDialogActive(pane: string): boolean {
  * in the pane. The second step offers Continue and Go Back. Esc is never offered: on the first step it exits.
  */
 export function claudeAccountOwnerCard(pane: string): RemoteQuestionCard | null {
-  const state = claudeAccountOwnerState(pane);
-  if (!state) return null;
-  const rows = claudeRows(pane).slice(-30);
-  const card = (step: string, question: string, labels: string[], options: RemoteCardOption[], cursor: number | null): RemoteQuestionCard => ({
-    kind: "question", identity: createHash("sha256").update(`claude-account-owner:${step}\n${question}\n${labels.join("\n")}`).digest("hex"),
-    title: "Claude Code", question, page: "options", options, freeText: false, cursor, typed: null, rowWidth: 0,
+  const d = claudeAccountDialog(pane);
+  if (!d) return null;
+  const card = (options: RemoteCardOption[]): RemoteQuestionCard => ({
+    kind: "question", identity: createHash("sha256").update(`claude-account-owner:${d.step}\n${d.question}\n${d.labels.join("\n")}`).digest("hex"),
+    title: "Claude Code", question: d.question, page: "options", options, freeText: false, cursor: d.cursor, typed: null, rowWidth: 0,
     noSkip: true, webOnly: true, humanOnly: true,
   });
-  const words = (from: number, to: number) => rows.slice(from, to).map(r => r.trim()).filter(r => r && !/^[─━▔▁]{8,}$/.test(r)).join("\n");
-  if (state.step === "confirm") {
-    let title = -1;
-    for (let i = rows.length - 1; i >= 0; i--) if (ACCOUNT_COPY_TITLE.test(rows[i]!)) { title = i; break; }
-    const at = rows.map((r, i) => ACCOUNT_COPY_OPTION.test(r) && i > title ? i : -1).filter(i => i >= 0);
-    if (title < 0 || at.length !== 2) return null;
-    const labels = at.map(i => ACCOUNT_COPY_OPTION.exec(rows[i]!)![2]!);
-    const options = labels.map((label, row): RemoteCardOption => ({ n: row + 1, title: label, recommended: false, description: null, row }));
-    return card("confirm", words(title, at[0]!), labels, options, state.cursor === "continue" ? 0 : state.cursor === "back" ? 1 : null);
-  }
-  const at = rows.map((r, i) => ACCOUNT_OWNER_OPTION.test(r) ? i : -1).filter(i => i >= 0);
-  if (!at.length) return null;
-  let title = 0;
-  for (let i = at[0]! - 1; i >= 0; i--) if (ACCOUNT_OWNER_TITLE.test(rows[i]!)) { title = i; break; }
-  const labels = at.map(i => ACCOUNT_OWNER_OPTION.exec(rows[i]!)![1]!.trim());
-  const cursors = at.map((i, k) => /^[ \t]*❯/.test(rows[i]!) ? k : -1).filter(k => k >= 0);
+  if (d.step === "confirm") return card(d.labels.map((label, row): RemoteCardOption => ({ n: row + 1, title: label, recommended: false, description: null, row })));
   const options: RemoteCardOption[] = [];
-  labels.forEach((label, row) => {
-    if (label.startsWith("Change login")) return;
-    const exit = label.startsWith("Exit Claude Code");
+  d.labels.forEach((label, row) => {
+    if (d.kinds[row] === "change") return;
+    const exit = d.kinds[row] === "exit";
     options.push({ n: options.length + 1, title: label, recommended: false, description: null, row,
-      confirmation: exit ? { title: label, message: t("claude.account_card.exit_confirm"), confirmLabel: label }
-        : { title: label, message: t("claude.account_card.continue_confirm"), confirmLabel: label } });
+      confirmation: { title: label, message: t(exit ? "claude.account_card.exit_confirm" : "claude.account_card.continue_confirm"), confirmLabel: label } });
   });
-  if (!options.some(o => !o.title.startsWith("Exit Claude Code"))) return null;
-  return card("choose", words(title, at[0]!), labels, options, cursors.length === 1 ? cursors[0]! : null);
+  if (!options.some(o => d.kinds[o.row!] !== "exit")) return null;
+  return card(options);
 }
 
 /** M-4417: per backend, the account its account question last named (the lists are rebuilt per scan; this outlives them). */
 const accountNamed = new WeakMap<object, string>();
 const ACCOUNT_NAMED_NO_BACKEND = {};
 function claudeAccountCopyEntries(instanceDir: () => string | null, owner: object = ACCOUNT_NAMED_NO_BACKEND): StartupDialog[] {
-  const live = (pane: string): { state: ClaudeAccountOwnerState; account: string } | null => {
-    const state = claudeAccountOwnerState(pane);
-    if (!state) return null;
-    const account = state.step === "choose" ? (state.copyTarget !== null && (state.account === null || state.account === state.copyTarget) ? state.copyTarget : null) : state.target;
-    if (!account) return null;
+  // M-4417 (Prism #5144): only the strictly read dialog, one Copy row, one cursor; the target is that Copy row's account.
+  const live = (pane: string): { step: "choose" | "confirm"; cursor: string; account: string } | null => {
+    const d = claudeAccountDialog(pane);
+    if (!d || d.cursor === null) return null;
+    let account: string, cursor: string;
+    if (d.step === "choose") {
+      if (d.copyTarget === null || (d.account !== null && d.account !== d.copyTarget)) return null;
+      account = d.copyTarget; cursor = d.kinds[d.cursor]!;
+    } else { account = d.target; cursor = d.cursor === 0 ? "continue" : "back"; }
     accountNamed.set(owner, account);
-    return { state, account };
+    return { step: d.step, cursor, account };
   };
   const at = (step: "choose" | "confirm", cursors: readonly string[]) => (pane: string): boolean => {
-    const s = live(pane)?.state;
-    return s !== undefined && s.step === step && s.cursor !== null && cursors.includes(s.cursor);
+    const s = live(pane);
+    return s !== null && s.step === step && cursors.includes(s.cursor);
   };
   // #4958 review F1: each step is its own one-shot claim (verifyAfterKeys + autoResolutionKey). The question shows while
   // Claude is still loading the carried transcript, so a frame can lag behind a key: without a claim the same frame got
@@ -1058,7 +1102,13 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
         // M-4417: the account copied to is the one the screen named; AgEnD's own switch record, when there is one, adds its profiles.
         detail: () => { const r = readClaudeAccountSwitch(instanceDir()); return { account: accountNamed.get(owner) ?? r?.account ?? "", ...(r ? { from: r.from ?? "default", to: r.to ?? "default", recorded: true } : { recorded: false }) }; },
       },
-      onAnswered: () => { accountNamed.delete(owner); const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
+      // M-4417 (Prism #5144): the copy is said in the chat only once the screen proves it: Claude's own "Copied to <account>."
+      // row for exactly that account (the key being accepted is not enough).
+      answerConfirmed: (pane: string) => {
+        const account = accountNamed.get(owner);
+        return !!account && !claudeAccountOwnerDialogActive(pane) && claudeRows(pane).some(r => r.includes(`Copied to ${account}. The original stays with`));
+      },
+      onAnswered: () => { const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
     },
   ];
 }
