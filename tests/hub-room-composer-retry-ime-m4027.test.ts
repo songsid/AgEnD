@@ -42,9 +42,12 @@ async function roomPage(roomId: string, hook?: (url: string, init: any, fx: any)
   return { pg, fx, box };
 }
 const type = async (box: any, text: string) => { box.value = text; box.selectionStart = text.length; fire(box, "input"); await settle(5); };
+// M-4396: a failed send stays in the thread as my sending bubble, with its own Retry / Put back / Delete.
+const failedBubble = (pg: AppPage) => pg.root.querySelector(".hub-room-page .thread .msg.out.out-failed") as any;
+const bubbleAct = (pg: AppPage, act: string) => fire(failedBubble(pg).querySelector(`[data-act="${act}"]`), "click");
 
 describe("M-4027: Retry of an unchanged draft reuses its key", () => {
-  it("the first POST is stored but its answer is lost; Retry stores nothing new; a new send after it is a new post", async () => {
+  it("the first POST is stored but its answer is lost: the stream's copy replaces the bubble; a later Retry of a failed send stores nothing new", async () => {
     const posts: any[] = [];
     let loseNext = true;
     const { pg, fx, box } = await roomPage("room-rd", (url, init, fx) => {
@@ -52,18 +55,18 @@ describe("M-4027: Retry of an unchanged draft reuses its key", () => {
       posts.push(JSON.parse(init.body));
       if (!loseNext) return null;
       loseNext = false;
-      return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();   // stored; answer lost
+      return (async () => { throw new TypeError("Failed to fetch"); })();   // never reached the Hub
     });
     const stored = (text: string) => fx.rooms.find((r: any) => r.id === "room-rd")!.messages.filter((m: any) => m.text === text).length;
     await type(box, "Sample report is ready");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
-    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
-    expect(stored("Sample report is ready")).toBe(1);
-    expect(box.value).toBe("Sample report is ready");               // the words are back for Retry
-    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
-    await until(() => posts.length === 2 && !pg.root.querySelector(".hub-room-page p.err"));
-    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
-    expect(stored("Sample report is ready")).toBe(1);
+    await until(() => failedBubble(pg));
+    expect(box.value).toBe("");                                      // the words stay with the bubble, not the box
+    expect(stored("Sample report is ready")).toBe(0);
+    bubbleAct(pg, "retryOut");
+    await until(() => posts.length === 2 && !failedBubble(pg));
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);   // Retry is the same post
+    await until(() => stored("Sample report is ready") === 1);
     // An intentional new send of the same words is a new post.
     await type(box, "Sample report is ready");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
@@ -72,28 +75,35 @@ describe("M-4027: Retry of an unchanged draft reuses its key", () => {
     await until(() => stored("Sample report is ready") === 2);
   });
 
-  it("a draft changed after the failure is a different post: a new key", async () => {
+  it("Put back then changed is a different post: a new key; put back unchanged is the same post", async () => {
     const posts: any[] = [];
-    let loseNext = true;
+    let lose = 2;
     const { pg, box } = await roomPage("room-rd", (url, init, fx) => {
       if (init.method !== "POST" || !/\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) return null;
       posts.push(JSON.parse(init.body));
-      if (!loseNext) return null;
-      loseNext = false;
-      return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();
+      if (lose <= 0) return null;
+      lose--;
+      return (async () => { throw new TypeError("Failed to fetch"); })();
     });
     await type(box, "First sample draft");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
-    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
+    await until(() => failedBubble(pg));
+    bubbleAct(pg, "putBackOut");
+    await until(() => box.value === "First sample draft" && !failedBubble(pg));
+    fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");     // unchanged: the same post
+    await until(() => posts.length === 2 && failedBubble(pg));
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
+    bubbleAct(pg, "putBackOut");
+    await until(() => box.value === "First sample draft");
     await type(box, "First sample draft, corrected");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
-    await until(() => posts.length === 2);
-    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    await until(() => posts.length === 3);
+    expect(posts[2].idempotencyKey).not.toBe(posts[0].idempotencyKey);
   });
 });
 
 describe("M-4027: files are part of the post a key stands for", () => {
-  it("the same words with other files after a lost answer are a different post: a new key", async () => {
+  it("the same words with other files after a failed send are a different post: a new key", async () => {
     const posts: any[] = [];
     let lose = 2, uploads = 0;
     const fileId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -110,25 +120,27 @@ describe("M-4027: files are part of the post a key stands for", () => {
       posts.push(JSON.parse(init.body));
       if (lose <= 0) return null;
       lose--;
-      return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();
+      return (async () => { throw new TypeError("Failed to fetch"); })();   // never reached the Hub (a stored one is sent)
     });
     const paste = (name: string) => fire(box, "paste", { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" })], getData: () => "" } });
     paste("sample-a.png");
     await until(() => uploads === 1 && pg.root.querySelector(".hub-room-page .hub-room-composer [data-state=\"ready\"], .hub-room-page .pending-files .ready, .hub-room-page .file-chip"));
     await type(box, "Sample chart attached");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
-    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
+    await until(() => failedBubble(pg));
     expect(posts[0].files).toEqual([fileId(1)]);
+    bubbleAct(pg, "putBackOut");                                   // the words and the file back in the box
+    await until(() => box.value === "Sample chart attached");
     paste("sample-b.png");                                         // another file joins the same words
     await until(() => uploads === 2);
     await settle(10);
-    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
+    fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
     await until(() => posts.length === 2);
     expect(posts[1].files).toEqual([fileId(1), fileId(2)]);
     expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
     // Prism #4676 (1): that answer is lost too; Retry repeats the second try's key with its files, never the first's.
-    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
-    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
+    await until(() => failedBubble(pg));
+    bubbleAct(pg, "retryOut");
     await until(() => posts.length === 3);
     expect(posts.map((x) => x.idempotencyKey)).toEqual([posts[0].idempotencyKey, posts[1].idempotencyKey, posts[1].idempotencyKey]);
     expect(posts[2].files).toEqual([fileId(1), fileId(2)]);
@@ -171,26 +183,19 @@ describe("Prism #4676: mixed versions and a stream that was faster than the answ
     expect(thread).not.toMatch(/import\([^)]*hub-room-composer/);   // not lazily either
   });
 
-  it("(3) the stream delivered the first try, its answer was lost: Retry draws no second copy while it waits", async () => {
-    let release!: () => void;
+  it("(3) the stream delivered the first try, its answer was lost: the bubble gives way to the stored copy — never a second", async () => {
     let n = 0;
     const { pg, fx, box } = await roomPage("room-rd", (url, init, fx) => {
       if (init.method !== "POST" || !/\/hub\/v1\/rooms\/room-rd\/messages$/.test(url)) return null;
       n++;
-      if (n === 1) return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();   // stored and streamed; answer lost
-      return (async () => { await new Promise<void>((done) => { release = done; }); return fx.fetch(url, init); })();
+      return (async () => { await fx.fetch(url, init); throw new TypeError("Failed to fetch"); })();   // stored and streamed; answer lost
     });
     const shown = () => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Sample status line")).length;
     await type(box, "Sample status line");
     fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
-    await until(() => pg.root.querySelector(".hub-room-page p.err button"));
-    await until(() => shown() === 1);                                 // the stream's copy of the stored post
-    fire(pg.root.querySelector(".hub-room-page p.err button") as any, "click");
-    await until(() => n === 2);
-    for (let i = 0; i < 10; i++) { await settle(3); expect(shown()).toBe(1); }   // while the retry is out
-    release();
-    await until(() => !pg.root.querySelector(".hub-room-page p.err"));
-    expect(shown()).toBe(1);
+    await until(() => n === 1 && shown() === 1 && !pg.root.querySelector(".hub-room-page .thread .msg.out"));
+    for (let i = 0; i < 10; i++) { await settle(3); expect(shown()).toBe(1); expect(failedBubble(pg)).toBeFalsy(); }
+    expect(n).toBe(1);
     expect(fx.rooms.find((r: any) => r.id === "room-rd")!.messages.filter((m: any) => m.text === "Sample status line")).toHaveLength(1);
   });
 });

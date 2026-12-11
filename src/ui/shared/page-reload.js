@@ -1,0 +1,248 @@
+// M-4381 PR2 (leader 12-12, run-4 proposal): the page reloads only when it can't be trusted — a new version, a gap its
+// catch-up couldn't repair — never on a timer. A reload never drops what the person was writing: each composer's unsent
+// text goes to this tab's sessionStorage just before the reload and comes back after it, to the same signed-in session
+// only (registerDraftSource: a new sign-in, or another person, never gets it); that copy is read once, as the page
+// loads, and removed at once, so nothing stale can come back later. Files can't be kept that way: a reload the person
+// asks for with files attached asks first; a quiet one never happens then.
+import { register, t } from "./app-i18n.js";
+import { confirmDialog } from "./ui-confirm.js";
+import { toast } from "./ui-toast.js";
+
+register("pageReload", {
+  en: {
+    updated: "Updated to the latest version.",
+    caughtUp: "Reloaded to catch up on what you missed.",
+    filesQuestion: "Reloading removes the files you attached. Reload now?",
+    messagesQuestion: "Reloading removes messages that weren't sent. Reload now?",
+    reload: "Reload",
+    later: "Later",
+    notKept: "Your unsent text can't be kept right now, so the page wasn't reloaded.",
+    stillSending: "A message is still sending. Reload once it's sent.",
+  },
+  "zh-TW": {
+    updated: "已更新到最新版本。",
+    caughtUp: "已重新載入，補上你錯過的內容。",
+    filesQuestion: "重新載入會移除你附加的檔案。要現在重新載入嗎？",
+    messagesQuestion: "重新載入會移除沒有送出的訊息。要現在重新載入嗎？",
+    reload: "重新載入",
+    later: "稍後",
+    notKept: "目前無法保留你未送出的文字，所以沒有重新載入。",
+    stillSending: "還有訊息正在送出，送出後再重新載入。",
+  },
+});
+
+export const RELOAD_KEY = "agend.reload.v1";
+const NOTICES = { version: "pageReload.updated", gap: "pageReload.caughtUp" };
+
+/**
+ * A composer that keeps unsent work: `id` (one per kind), `save()` → what to keep (JSON; null for nothing),
+ * `restore(saved)`, `unsent()` → { text, files } — whether it holds text, and files (attached or uploading) — and
+ * `who()` → who it is kept for (a string, or a promise of one; null: unknown), and optionally `whoNow()` — the same,
+ * read as it saves, for a composer whose person can change while the page stays (the Hub's sign-in). #5160 leader: kept text comes back only
+ * to the same signed-in person — stored with that `who`, and handed back only when `who()` on the next page is the same;
+ * otherwise (another person, a new sign-in, nobody known) it is dropped.
+ */
+const sources = new Map();
+let carried = null;   // what the reload carried for sources not registered yet: read once from storage, then removed
+let cameFor = null;   // the reason this page was quietly reloaded for: never quietly again for the same one (no loop)
+
+function storage() { try { return globalThis.sessionStorage || null; } catch { return null; } }
+
+/** As the page loads: what the last reload in this tab carried, taken out of storage at once. */
+export function takeCarried() {
+  const st = storage();
+  let raw = null;
+  try { raw = st?.getItem(RELOAD_KEY) ?? null; st?.removeItem(RELOAD_KEY); } catch { /* storage blocked */ }
+  let v = null;
+  try { v = raw ? JSON.parse(raw) : null; } catch { v = null; }
+  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null } : null;
+  cameFor = carried?.notice ?? null;
+  return carried;
+}
+
+// Read as this module loads (the app's first modules), before any composer joins.
+takeCarried();
+
+/** A composer joins; what the reload carried for it is handed over once. */
+export function registerDraftSource(source) {
+  const entry = { source, who: null };
+  sources.set(source.id, entry);
+  const whoNow = Promise.resolve().then(() => source.who()).then((w) => (typeof w === "string" && w ? w : null), () => null);
+  void whoNow.then((w) => { entry.who = w; });
+  const saved = carried?.drafts?.[source.id];
+  if (saved !== undefined) {
+    // Held in `carried` (and carried on by a reload) until the person is known; then restored or dropped, once.
+    void whoNow.then((w) => {
+      if (carried?.drafts?.[source.id] !== saved) return;
+      delete carried.drafts[source.id];
+      if (!w || !saved || saved.who !== w || sources.get(source.id) !== entry) return;           // not the same person: dropped
+      // #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
+      // composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
+      let now = w;
+      try { if (typeof source.whoNow === "function") now = source.whoNow() || null; } catch { now = null; }
+      if (now !== saved.who) return;
+      try { source.restore(saved.v, saved.who); } catch { /* a composer that changed shape: its text is lost, never the page */ }
+    });
+  }
+  return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
+}
+
+/** The notice a quiet reload left, shown once (the app's toast). */
+export function showCarriedNotice(show = toast) {
+  const key = carried?.notice && NOTICES[carried.notice];
+  if (carried) carried.notice = null;
+  if (key) show(t(key), true);
+}
+
+/**
+ * What a component holds outside any registered composer (#5160 leader: a Hub room's and a Hub 1:1 question's files,
+ * attached or uploading; #5160 review: a Hub send not answered yet). `holder`: any object unique to that component.
+ */
+const fileHolders = new Map(), sendHolders = new Set();
+/** `files`: the component's file entries now (objects; #5160 review: consent is to these very entries), or 0/[] for none. */
+export function holdFiles(holder, files) {
+  // An entry with a `key` (the Hub's chips: replaced by a new object as their upload ends) is the same file by that key.
+  const list = Array.isArray(files) ? files.filter((f) => f && typeof f === "object").map((f) => (typeof f.key === "string" ? `file:${f.key}` : f)) : [];
+  if (list.length) fileHolders.set(holder, list); else fileHolders.delete(holder);
+}
+export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sendHolders.delete(holder); }
+/**
+ * M-4396: messages a component holds that were not sent (a Hub room's failed sending bubbles: their words live nowhere
+ * else). `messages`: one per message — its id (a string), or { id, files: the keys it holds through holdFiles } — or 0/[]
+ * for none. A reload asks first, with its own line; that answer covers the message's own files (Prism on #5159), and
+ * any other file still held is asked about with the files' line.
+ */
+const messageHolders = new Map();
+export function holdMessages(holder, messages) {
+  const items = [], covers = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const id = typeof m === "string" ? m : m && typeof m.id === "string" ? m.id : "";
+    if (!id) continue;
+    items.push(`msg:${id}`);
+    if (m && typeof m === "object" && Array.isArray(m.files)) for (const k of m.files) if (typeof k === "string") covers.push(`file:${k}`);
+  }
+  if (items.length) messageHolders.set(holder, { items, covers }); else messageHolders.delete(holder);
+}
+/** The file entries a held message's answer covers (its own files). */
+function coveredByMessages() { const s = new Set(); for (const { covers } of messageHolders.values()) for (const c of covers) s.add(c); return s; }
+const isMessage = (x) => typeof x === "string" && x.startsWith("msg:");
+
+/** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
+function unsent() {
+  let text = false, sending = sendHolders.size > 0;
+  const items = [];
+  for (const list of fileHolders.values()) items.push(...list);
+  for (const { items: list } of messageHolders.values()) items.push(...list);
+  for (const { source: s } of sources.values()) {
+    try {
+      const u = s.unsent() || {}; text ||= !!u.text; sending ||= !!u.sending;
+      if (Array.isArray(u.fileItems)) items.push(...u.fileItems.filter((f) => f && typeof f === "object"));
+      else if (u.files) items.push(s);                       // a source that only says it has some: itself stands for them
+    } catch { text = true; }
+  }
+  return { text, files: items.length, items, sending };   // items: the very entries — one not asked about is asked about
+}
+
+/** Idle: nothing unsent or sending, no dialog open, and no one typing (focus in no text field). */
+export function pageIdle(doc = globalThis.document) {
+  const u = unsent();
+  if (u.text || u.files || u.sending) return false;
+  if (!doc) return true;
+  if (doc.querySelector?.("dialog[open]")) return false;
+  const a = doc.activeElement;
+  if (a && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" || (a.tagName === "INPUT" && !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(a.type || "")) || a.isContentEditable)) return false;
+  return true;
+}
+
+/**
+ * Keep every composer's unsent text for the next page in this tab. True only when all of it is committed (#5160 review):
+ * a composer with unsent text whose person is not known, or whose save fails, or storage that refuses the write
+ * (quota, blocked) — false, and the caller keeps the page. What the last reload carried for a composer not loaded since
+ * (the Hub panel loads late) goes on with it.
+ */
+export function keepForNextPage(notice = null) {
+  const drafts = {};
+  for (const [id, saved] of Object.entries(carried?.drafts || {})) drafts[id] = saved;   // not restored yet: carried on
+  let complete = true;
+  for (const entry of sources.values()) {
+    const s = entry.source;
+    let v = null, who = entry.who;
+    try { v = s.save(); if (typeof s.whoNow === "function") who = s.whoNow() || null; } catch { complete = false; continue; }
+    if (v === null || v === undefined) continue;
+    if (!who) { complete = false; continue; }                  // nobody to keep it for: never kept (fail closed)
+    drafts[s.id] = { who, v };
+  }
+  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}) });
+  try { const st = storage(); if (!st) return false; st.setItem(RELOAD_KEY, body); if (st.getItem(RELOAD_KEY) !== body) return false; }
+  catch { return false; }
+  return complete;
+}
+
+const SEND_WAIT_MS = 10_000;
+/** Until no send is out (answered, or refused and put back), at most `ms`: true when none is left. */
+async function sendsSettled(ms = SEND_WAIT_MS, sleep = (n) => new Promise((r) => setTimeout(r, n))) {
+  const end = Date.now() + ms;
+  while (unsent().sending) { if (Date.now() >= end) return false; await sleep(100); }
+  return true;
+}
+
+/**
+ * The person asked to reload: with files attached they are asked first; a send still out is waited for (its text is
+ * in no composer until it is answered); then the unsent text is kept. When it can't be kept, the page stays and says
+ * so — never a reload that loses it. False: not reloaded.
+ */
+export function reloadPage(opts = {}) {
+  // Nothing to ask or wait for (the usual case): kept and reloaded at once, in the click itself.
+  const u = unsent();
+  if (!u.files && !u.sending) return Promise.resolve(leave(opts.reload ?? defaultReload, opts.say ?? toast));
+  return reloadAfterChecks(opts);
+}
+/** The page goes — when its text is kept (or there is none to keep). */
+function leave(reload, say) {
+  if (!keepForNextPage() && (unsent().text || carriedPending())) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } say(t("pageReload.notKept"), false); return false; }
+  reload();
+  return true;
+}
+/** A reload the browser can do: a test page (or an odd embedding) may have none. */
+function defaultReload() { const l = globalThis.location; if (l && typeof l.reload === "function") l.reload(); }
+async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, say = toast, waitMs = SEND_WAIT_MS, sleep } = {}) {
+  // #5160 review: files and sends are checked again right before leaving — a file attached while a send was waited for
+  // (or while the question was open) is asked about too. Each answer holds only until something else had to be waited for.
+  const agreed = new Set();                                 // the file entries the person agreed to lose
+  const unasked = () => unsent().items.filter((f) => !agreed.has(f));
+  for (let round = 0; round < 5; round++) {
+    const fresh = unasked();
+    if (fresh.length) {
+      // M-4396: unsent messages among them are asked about first, with their line — an answer that covers their own
+      // files only. Every other file is asked about next round, with the files' line (Prism on #5159).
+      const messages = fresh.filter(isMessage), covered = coveredByMessages();
+      const batch = messages.length ? fresh.filter((f) => isMessage(f) || covered.has(f)) : fresh;
+      const yes = await ask({ message: t(messages.length ? "pageReload.messagesQuestion" : "pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
+      if (!yes) return false;
+      for (const f of batch) agreed.add(f);
+      continue;                                              // the dialog took time: look again
+    }
+    if (unsent().sending) {
+      if (!(await sendsSettled(waitMs, sleep))) { say(t("pageReload.stillSending"), false); return false; }
+      continue;                                              // time passed: look again before going
+    }
+    break;
+  }
+  if (unsent().sending || unasked().length) return false;            // still moving after five rounds: stay
+  // Text the page can't keep — a composer's, or one carried for a composer not loaded yet — keeps the page.
+  return leave(reload, say);
+}
+
+/** Text a reload carried for a composer that hasn't taken it yet (not loaded, or its person not known yet). */
+function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0; }
+
+/**
+ * The page can't be trusted (`reason`: "version" or "gap"): reload now when idle, with its notice after. Only when the
+ * notice (the loop guard) is committed: storage that refuses it keeps the page, and its line offers Reload.
+ */
+export function quietReload(reason, { reload = defaultReload, doc = globalThis.document } = {}) {
+  if (reason === cameFor || !pageIdle(doc)) return false;      // this page came from that reload: its line offers Reload
+  if (!keepForNextPage(reason)) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
+  reload();
+  return true;
+}

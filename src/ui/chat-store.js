@@ -645,6 +645,49 @@ export function createChatStore(deps) {
   const isPasted = (f) => pastedTexts.has(f);
   /** Typing stays local. */
   function setDraft(target, value) { editDraft(target); s.drafts[target] = value; }
+  // M-4381 PR2: what a reload would lose. Text: a draft, or a message not sent yet (queued, failed). Files: ones attached,
+  // or riding on a message not sent yet. Sending: a message out and not answered (#5160 review: its text is in no draft
+  // until it is — a reload waits for it).
+  function unsentWork() {
+    let text = false, sending = false;
+    const fileItems = [];
+    for (const v of Object.values(s.drafts)) if (typeof v === "string" && v.trim()) text = true;
+    for (const v of Object.values(s.pendingFiles)) if (Array.isArray(v)) fileItems.push(...v);
+    for (const list of Object.values(s.outgoing)) for (const e of list || []) {
+      const st = e.outgoing?.state;
+      if (st === "sent") continue;
+      if (st === "sending") sending = true; else text = true;
+      if (e.files?.length) fileItems.push(...e.files);
+    }
+    return { text, files: fileItems.length, fileItems, sending };
+  }
+  /** M-4381 PR2: each chat's text to keep across a reload: its draft, after any message not sent yet (as put back). */
+  function keptDrafts() {
+    const out = {};
+    for (const name of new Set([...Object.keys(s.drafts), ...Object.keys(s.outgoing)])) {
+      const unsentTexts = (s.outgoing[name] || []).filter((e) => e.outgoing?.state === "queued" || e.outgoing?.state === "failed").map((e) => e.text).filter(Boolean);
+      const text = [...unsentTexts, s.drafts[name] || ""].filter((x) => x && x.trim()).join("\n");
+      if (text) out[name] = text;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  /**
+   * M-4381 PR2: this store as page-reload.js's source. #5160 leader: kept for this sign-in only — the page knows no person,
+   * only its session's handle (new at every sign-in), so the text comes back after a plain reload in the same session,
+   * never after another sign-in; no handle, nothing kept.
+   */
+  function draftSource(auth = () => globalThis.AgendAuth) {
+    return { id: "chat", save: () => keptDrafts(), restore: (kept) => restoreDrafts(kept), unsent: () => unsentWork(),
+      who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
+  }
+  /** M-4381 PR2: the text a reload kept, back in its chats (never over something typed since). */
+  function restoreDrafts(kept) {
+    if (!kept || typeof kept !== "object") return;
+    for (const [name, text] of Object.entries(kept)) {
+      if (typeof text !== "string" || !text || (s.drafts[name] || "").trim()) continue;
+      s.drafts[name] = text; changed(name);
+    }
+  }
   /** #3637: one page-local, compare-and-clear ticket. No outgoing requests or persistent storage. */
   function captureDraft(name) {
     const ticket = { name, version: draftVersions.get(name) || 0, reply: s.replies[name],
@@ -979,6 +1022,7 @@ export function createChatStore(deps) {
     setReadingUp, quoteSettled,
     show,
     onAgentReply: liveReplies.subscribe,
+    unsentWork, keptDrafts, restoreDrafts, draftSource,
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,

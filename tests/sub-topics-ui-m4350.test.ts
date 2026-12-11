@@ -8,6 +8,7 @@
  * - the start form's folder line (git: A7 with the branch the server will make; not git: A8; unknown: none);
  * - the sidebar: a child sits in its parent's group; Needs you's title; the Log's event types.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installDom, MiniEvent, type MiniPage } from "./helpers/mini-dom.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
@@ -177,6 +178,23 @@ describe("the header and the child's notice", () => {
     expect(sub.mayStartSubTopic({ ...parent, runtime: "windows" })).toBe(false);
     expect(sub.archivedMenuItems("atlas", parent, [parent, child("archived", 3)], () => {}).map((i: any) => i.label)).toEqual(["Archived sub-topics"]);
     expect(sub.archivedMenuItems("atlas", parent, [parent, child("open", 1)], () => {})).toEqual([]);
+  });
+  it("M-4429: the chip sits inline in the header's subtitle, and its list opens in the top layer (the header never clips it)", async () => {
+    const { pg, sub } = await load([parent, child("open", 1)]);
+    await pg.mount(h(sub.SubTopicChip, { name: "atlas", inst: parent }));
+    const priorStyle = (globalThis as any).getComputedStyle;
+    (globalThis as any).getComputedStyle = () => ({ getPropertyValue: (name: string) => (name === "--agent-menu-version" ? "1" : "") });
+    try {
+      const wrap = pg.root.querySelector(".menu.sub-topic-chip") as any;
+      wrap.querySelector("button.sub-topic-hd").dispatchEvent(ev("click")); await settle();
+      const list = wrap.querySelector(".menu-list");
+      expect([list.className.includes("menu-anchored"), list.getAttribute("popover")]).toEqual([true, "manual"]);
+      expect(list.textContent).toContain("T1");
+    } finally { (globalThis as any).getComputedStyle = priorStyle; }
+    const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.panel-sub \.sub-topic-chip \{ display: inline-block; vertical-align: middle; \}/);
+    // Anchored, it is placed where Menu measured (fixed at --menu-x / --menu-y), as the agent menu is.
+    expect(css).toMatch(/\.sub-topic-chip > \.menu-list\.menu-anchored \{ position: fixed; inset: auto; margin: 0; border: 0; left: var\(--menu-x, 8px\); top: var\(--menu-y, 8px\);/);
   });
   it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
     const { pg, sub } = await load([parent, child("archived")]);

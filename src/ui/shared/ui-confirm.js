@@ -15,11 +15,12 @@ let seq = 0;
  * `message` may hold blank lines (paragraphs); it is shown as text.
  */
 /** S-255: `notice` — words to read, not a question: one button, no Cancel (Esc, the backdrop and × still close it). */
-export function confirmDialog({ title, message, confirmLabel, danger = false, more = null, even = false, notice = false } = {}) {
+// M-4381: `cancelLabel` — the other button's words when "Cancel" is not what it means (a reload put off: "Later").
+export function confirmDialog({ title, message, confirmLabel, cancelLabel = null, danger = false, more = null, even = false, notice = false } = {}) {
   return new Promise((resolve) => {
     // M-3387: `more` { label, lines } — a list closed under the text until opened (e.g. every tool name a switch stops).
     const extra = more && more.label && Array.isArray(more.lines) && more.lines.length ? { label: String(more.label), lines: more.lines.map(String) } : null;
-    const item = { id: ++seq, title: title || t("app.confirmTitle"), message: String(message || ""), confirmLabel: confirmLabel || t("app.confirmOk"), danger, more: extra, even: !!even, notice: !!notice, resolve };
+    const item = { id: ++seq, title: title || t("app.confirmTitle"), message: String(message || ""), confirmLabel: confirmLabel || t("app.confirmOk"), cancelLabel: cancelLabel ? String(cancelLabel) : null, danger, more: extra, even: !!even, notice: !!notice, resolve };
     confirmStore.set((s) => ({ queue: [...s.queue, item] }));
   });
 }
@@ -40,7 +41,7 @@ export function ConfirmHost() {
   const paragraphs = q.message.split(/\n{2,}/);
   // `even`: the two buttons share the row's width on every screen (as a phone's bottom sheet always does).
   return html`<${Dialog} key=${q.id} title=${q.title} cls=${q.even ? "dlg-even" : ""} onClose=${() => answerConfirm(q.id, false)}
-    actions=${html`${q.notice ? null : html`<button type="button" class="btn" onClick=${() => answerConfirm(q.id, false)}>${t("app.cancel")}</button>`}
+    actions=${html`${q.notice ? null : html`<button type="button" class="btn" onClick=${() => answerConfirm(q.id, false)}>${q.cancelLabel || t("app.cancel")}</button>`}
       <button type="button" class=${`btn ${q.danger ? "btn-danger" : "btn-primary"}`} data-confirm="yes" onClick=${() => answerConfirm(q.id, true)}>${q.confirmLabel}</button>`}>
     ${paragraphs.map((p, i) => html`<p key=${i} class="confirm-text">${p}</p>`)}
     ${q.more ? html`<details class="confirm-more"><summary>${q.more.label}</summary><ul>${q.more.lines.map((l, i) => html`<li key=${i} class="mono">${l}</li>`)}</ul></details>` : null}
