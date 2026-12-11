@@ -26,6 +26,8 @@ const msgKeyOf = (m) => `${m.boot}-${m.id}`;
 const R = () => globalThis.AgendChatRender;
 /** M-3272: a page of older (or newer) messages, and the most a chat holds on screen. */
 const PAGE_SIZE = 100, SCREEN_MAX = 1000;
+/** M-4381: what a chat at its newest end holds — what a reload reads (openHistory's limit). */
+export const LIVE_HELD = 200;
 
 // #1823: this device's own votes on polls (set id → options), so a reload still marks them. A convenience only: the
 // server holds the ballot; storage may be missing or throw (private window), and then marks last for the page.
@@ -163,7 +165,10 @@ export function createChatStore(deps) {
     if (paging && (before || []).length >= capOf(m.instance)) paging.olderMore = true;          // the oldest went: older ones exist
     // The live copy of a message this page sent carries its clientId: its pending bubble goes in this same redraw.
     if (settleOutgoing(m.instance, m.role === "user" ? m.clientId : undefined) && s.msgs[m.instance] === before) changed(m.instance, "msgs");
-    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && (s.msgs[m.instance] || []).length > (before || []).length) deps.announce(tf("chat.a11yReplied", m.sender));
+    // A new reply is a row this chat did not hold and now does (#5135 review: at the cap a new row evicts an old one, so the
+    // count stays flat — counting rows went silent once a chat held its first LIVE_HELD).
+    const same = (x) => x && x.boot === m.boot && x.id === m.id;
+    if (m.instance === s.current && s.msgs[m.instance] !== before && m.role !== "status" && !isUser(m, m.instance) && !(before || []).some(same) && (s.msgs[m.instance] || []).some(same)) deps.announce(tf("chat.a11yReplied", m.sender));
     if (s.msgs[m.instance] !== before) changed(m.instance, "msgs");
   }
   function applyDeliveries(list) {
@@ -238,7 +243,7 @@ export function createChatStore(deps) {
     // only what arrived while the read was out (the live stream) is kept beside it — exactly what a reload would show.
     const stale = s.gapped.has(name) ? new Set((s.msgs[name] || []).map(msgKeyOf)) : null;
     try {
-      const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=200`, undefined, signal);
+      const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=${LIVE_HELD}`, undefined, signal);
       if (!current()) return false;
       if (signal?.aborted) { s.historyRead.delete(name); return false; }
       if (!r || !Array.isArray(r.messages)) { s.historyRead.delete(name); return true; }
@@ -668,18 +673,26 @@ export function createChatStore(deps) {
    * #2272: the quoted message, drawn for a jump: in what this chat holds, or after reading the longest history the
    * server keeps for it (the newest 500). false: no longer kept.
    */
-  async function findQuoted(name, key) {
+  async function findQuoted(name, key, own) {
     const has = () => (s.msgs[name] || []).some(m => `${m.boot}-${m.id}` === key);
     if (has()) return true;
+    // #5135 review: this lookup owns a hold on the live 500 from its read — a guest's or a read-only page has no archive to
+    // fall back on, so what the read brought must stay to be shown, whatever the reader scrolls or the thread redraws
+    // meanwhile. `own`: the caller's token — it keeps the hold past the lookup until it settles it (quoteSettled, at the
+    // reveal); without one, the hold ends with the lookup. Its own merge keeps the full window regardless.
+    const token = own || {};
+    holdQuote(name, token);
     try {
       if (!s.paging[name]?.detached) {
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
-        if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, capOf(name)); settleOutgoing(name); changed(name, "msgs"); }
+        if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, Math.max(capOf(name), 500)); settleOutgoing(name); changed(name, "msgs"); }
       }
       // M-3272: past the newest 500 — the archive's page around it (a search or pin jump to an older message).
       if (!has()) await loadAround(name, key);
     } catch { /* the jump says it is not there */ }
-    return has();
+    const found = has();
+    if (!found || !own) quoteSettled(name, token, false);
+    return found;
   }
 
   // ── M-3272: scroll-back. Older pages come only when the reader reaches the very top (loadOlder, no prefetch); at most
@@ -698,8 +711,35 @@ export function createChatStore(deps) {
   const genOf = (name) => pageGen.get(name) ?? 0;
   const bumpGen = (name) => { pageGen.set(name, genOf(name) + 1); return genOf(name); };
   const stale = (name, gen, p) => genOf(name) !== gen || s.paging[name] !== p;
-  /** How many messages a chat holds: the live 500, or SCREEN_MAX once the reader has paged back. */
-  function capOf(name) { return s.paging[name]?.olderMore !== undefined || s.paging[name]?.detached ? SCREEN_MAX : 500; }
+  /**
+   * How many messages a chat holds: SCREEN_MAX once the reader has paged back; while they read up the live chat, 500;
+   * else what a reload reads (LIVE_HELD). M-4381: a chat left open on a busy agent filled to 500 and stayed there (F5
+   * starts from 200), and every redraw of it cost two and a half times as much — typing lagged until F5. At the newest
+   * end the oldest go as new ones come, as a reload would have them; reaching the top reads them again (loadOlder).
+   */
+  function capOf(name) {
+    if (s.paging[name]?.olderMore !== undefined || s.paging[name]?.detached) return SCREEN_MAX;
+    return readingUp.has(name) || quoteHolds.has(name) ? 500 : LIVE_HELD;
+  }
+  /** M-4381: the chats whose reader is scrolled up from the newest (the thread says so as it reports its Jump pill). */
+  const readingUp = new Set();
+  function setReadingUp(name, up) { if (up) readingUp.add(name); else readingUp.delete(name); }
+  /**
+   * #5135 review: each quote lookup's own hold on the live 500 (name → the lookups' tokens), from its read until its quote
+   * is shown or given up. Scrolling and redraws never touch it; a token releases only its own hold.
+   */
+  const quoteHolds = new Map();
+  function holdQuote(name, token) {
+    const held = quoteHolds.get(name) || new Set();
+    held.add(token); quoteHolds.set(name, held);
+  }
+  /** A lookup's quote was shown (`shown`: the reader is up there now — the scroll state holds from here) or given up. */
+  function quoteSettled(name, token, shown) {
+    if (shown) readingUp.add(name);
+    const held = quoteHolds.get(name);
+    if (!held || !token || !held.delete(token)) return;
+    if (!held.size) quoteHolds.delete(name);
+  }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
   async function loadOlder(name) {
@@ -906,6 +946,7 @@ export function createChatStore(deps) {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     rev: () => rev,
     setCurrent(name) { focused = null; s.current = name; },
+    setReadingUp, quoteSettled,
     show,
     onAgentReply: liveReplies.subscribe,
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
