@@ -62,21 +62,35 @@ export function uploadRefusal(r) {
  * sent, and nothing more starts once `alive()` is false (the room was left). Returns the refusals, one line each (the
  * chips of refused files are removed).
  */
-export async function uploadChosen(client, roomId, fileList, { current, set, alive = () => true }) {
+export async function uploadChosen(client, roomId, fileList, { current, set, alive = () => true, live = null, patch = null, failed = null }) {
+  // M-4396: a chip sent while it uploads goes on in its message's bubble. `live(key)`: still wanted (in the box or in a
+  // bubble); `patch(key, fields)`: where it is now; `failed(key, text)`: true when a bubble took the failure (else the box's
+  // own: the chip goes and the refusal is said). Each defaults to the box alone, as before. The bar moves with
+  // `loaded` / `total` (the client reports them).
+  const inBox = (key) => current().some((f) => f.key === key);
+  const wanted = live || inBox;
+  // Prism on #5159: a file a bubble took (sent while it uploads) goes on after the room is left — its message is still
+  // being sent; the box's own files stop there, as before.
+  const going = (key) => alive() || (!!live && live(key) && !inBox(key));
+  const put = patch || ((key, fields) => set(current().map((f) => (f.key === key ? { ...f, ...fields } : f))));
   const chosen = [...(fileList || [])], refusals = [];
   const room = Math.max(0, MAX_FILES - current().length);
   if (chosen.length > room) refusals.push(hf("tooMany", MAX_FILES));
   const admitted = chosen.slice(0, room).map((file) => ({ file, key: `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
   // M-3311 (3): a long paste's chip keeps its text, for the Fleet chat's 「改為文字」 (PendingFiles' onAsText).
-  if (admitted.length) set([...current(), ...admitted.map(({ file, key }) => ({ key, name: file.name, size: file.size, state: "uploading", ...(pastedTexts.has(file) ? { text: pastedTexts.get(file) } : {}) }))]);
+  if (admitted.length) set([...current(), ...admitted.map(({ file, key }) => ({ key, name: file.name, size: file.size, state: "uploading", file, loaded: 0, total: file.size || 0, ...(pastedTexts.has(file) ? { text: pastedTexts.get(file) } : {}) }))]);
   for (const { file, key } of admitted) {
-    if (!alive()) break;
-    if (!current().some((f) => f.key === key)) continue;
-    let r;
-    try { r = await client.upload(roomId, file); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
-    if (!alive()) break;
-    if (r && r.ok && r.file) set(current().map((f) => (f.key === key ? { ...f, state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url } : f)));
-    else { set(current().filter((f) => f.key !== key)); refusals.push(hf("failed", file.name, uploadRefusal(r))); }
+    if (!going(key)) continue;
+    if (!wanted(key)) continue;
+    let r, last = 0;
+    const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (going(key) && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
+    try { r = await client.upload(roomId, file, { onProgress }); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    if (!going(key)) continue;
+    if (r && r.ok && r.file) put(key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || file.size || 0, total: r.file.size || file.size || 0 });
+    else {
+      const text = hf("failed", file.name, uploadRefusal(r));
+      if (!(failed && failed(key, text))) { set(current().filter((f) => f.key !== key)); refusals.push(text); }
+    }
   }
   return refusals;
 }

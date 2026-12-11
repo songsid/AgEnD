@@ -13,6 +13,7 @@ register("pageReload", {
     updated: "Updated to the latest version.",
     caughtUp: "Reloaded to catch up on what you missed.",
     filesQuestion: "Reloading removes the files you attached. Reload now?",
+    messagesQuestion: "Reloading removes messages that weren't sent. Reload now?",
     reload: "Reload",
     later: "Later",
     notKept: "Your unsent text can't be kept right now, so the page wasn't reloaded.",
@@ -22,6 +23,7 @@ register("pageReload", {
     updated: "已更新到最新版本。",
     caughtUp: "已重新載入，補上你錯過的內容。",
     filesQuestion: "重新載入會移除你附加的檔案。要現在重新載入嗎？",
+    messagesQuestion: "重新載入會移除沒有送出的訊息。要現在重新載入嗎？",
     reload: "重新載入",
     later: "稍後",
     notKept: "目前無法保留你未送出的文字，所以沒有重新載入。",
@@ -104,12 +106,33 @@ export function holdFiles(holder, files) {
   if (list.length) fileHolders.set(holder, list); else fileHolders.delete(holder);
 }
 export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sendHolders.delete(holder); }
+/**
+ * M-4396: messages a component holds that were not sent (a Hub room's failed sending bubbles: their words live nowhere
+ * else). `messages`: one per message — its id (a string), or { id, files: the keys it holds through holdFiles } — or 0/[]
+ * for none. A reload asks first, with its own line; that answer covers the message's own files (Prism on #5159), and
+ * any other file still held is asked about with the files' line.
+ */
+const messageHolders = new Map();
+export function holdMessages(holder, messages) {
+  const items = [], covers = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const id = typeof m === "string" ? m : m && typeof m.id === "string" ? m.id : "";
+    if (!id) continue;
+    items.push(`msg:${id}`);
+    if (m && typeof m === "object" && Array.isArray(m.files)) for (const k of m.files) if (typeof k === "string") covers.push(`file:${k}`);
+  }
+  if (items.length) messageHolders.set(holder, { items, covers }); else messageHolders.delete(holder);
+}
+/** The file entries a held message's answer covers (its own files). */
+function coveredByMessages() { const s = new Set(); for (const { covers } of messageHolders.values()) for (const c of covers) s.add(c); return s; }
+const isMessage = (x) => typeof x === "string" && x.startsWith("msg:");
 
 /** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
 function unsent() {
   let text = false, sending = sendHolders.size > 0;
   const items = [];
   for (const list of fileHolders.values()) items.push(...list);
+  for (const { items: list } of messageHolders.values()) items.push(...list);
   for (const { source: s } of sources.values()) {
     try {
       const u = s.unsent() || {}; text ||= !!u.text; sending ||= !!u.sending;
@@ -190,9 +213,13 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
   for (let round = 0; round < 5; round++) {
     const fresh = unasked();
     if (fresh.length) {
-      const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
+      // M-4396: unsent messages among them are asked about first, with their line — an answer that covers their own
+      // files only. Every other file is asked about next round, with the files' line (Prism on #5159).
+      const messages = fresh.filter(isMessage), covered = coveredByMessages();
+      const batch = messages.length ? fresh.filter((f) => isMessage(f) || covered.has(f)) : fresh;
+      const yes = await ask({ message: t(messages.length ? "pageReload.messagesQuestion" : "pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
       if (!yes) return false;
-      for (const f of fresh) agreed.add(f);
+      for (const f of batch) agreed.add(f);
       continue;                                              // the dialog took time: look again
     }
     if (unsent().sending) {
