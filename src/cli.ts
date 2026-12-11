@@ -78,6 +78,7 @@ import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detache
 import { fleetServiceOwner } from "./fleet-service-owner.js";
 import { acquireFleetLock, isFleetStartCommandLine, readProcessCommandLine, releaseProcessFleetLock, setProcessFleetLock } from "./fleet-lock.js";
 import { limitFleetCoreDumps } from "./coredump-filter.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { SYSTEMD_RESTART_TIMEOUT_MS, getServicePath, getSystemServicePath, serviceDefinitionHome } from "./service-installer.js";
 import { withFsPlanLock } from "./service-plan.js";
 import {
@@ -3258,7 +3259,7 @@ program
     if (opts.connections) {
       // #2233: the Windows installer's question — did the setup page make a web-only fleet? Parsed, never grepped.
       let count: number | null = null;
-      try { count = configuredConnectionCount(yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8"))); } catch { count = null; }
+      try { count = configuredConnectionCount(loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8"))); } catch { count = null; }
       console.log(`CONNECTIONS=${count ?? "unknown"}`);
       if (count === null) process.exit(1);
       return;
@@ -3273,7 +3274,7 @@ program
       console.log(`\n${label} ${dim(path)}`);
       if (!existsSync(path)) { console.log(`  ${dim("(not found — skipped)")}`); return; }
       let parsed: unknown;
-      try { parsed = yaml.load(readFileSync(path, "utf-8")); }
+      try { parsed = path === FLEET_CONFIG_PATH ? loadYamlKeepingIds(readFileSync(path, "utf-8")) : yaml.load(readFileSync(path, "utf-8")); }
       catch (e) { totalErrors++; console.log(`  ${red("✗")} YAML parse error: ${(e as Error).message}`); return; }
       const r = validator(parsed);
       for (const err of r.errors) { totalErrors++; console.log(`  ${red("✗")} ${err.path ? dim(err.path + ": ") : ""}${err.message}`); }
@@ -3715,7 +3716,7 @@ async function listInstanceNames(config: import("./types.js").FleetConfig): Prom
 
 async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?: boolean; running?: boolean; team?: string; backend?: string; display?: boolean }): Promise<void> {
     const yaml = (await import("js-yaml")).default;
-    const config = (yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")) ?? {}) as import("./types.js").FleetConfig;
+    const config = (loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) ?? {}) as import("./types.js").FleetConfig;
     // A fleet.yaml without an `instances:` section is an empty fleet (as `agend doctor` and the fleet read it), not a crash.
     if (!config.instances || typeof config.instances !== "object") config.instances = {};
     const names = Object.keys(config.instances);
@@ -4354,8 +4355,7 @@ program
   .description("Attach to an instance's tmux window. Accepts display name, instance name, row number from ls, or a substring. No argument: interactive picker.")
   .argument("[name]", "Instance name, display name, row number, or substring (omit for interactive picker)")
   .action(async (query: string | undefined) => {
-    const yaml = (await import("js-yaml")).default;
-    const config = yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as import("./types.js").FleetConfig;
+    const config = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as import("./types.js").FleetConfig;
     const name = await resolveInstance(query, config);
     const status = getInstanceStatusStandalone(name);
 

@@ -22,7 +22,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import yaml from "js-yaml";
 import { parseEnvText } from "./env-file.js";
 import { detectLocale, setLocale } from "./locale.js";
 import { restoreFailedLines, restoredLines, startFailureLines } from "./start-failure-notice.js";
@@ -31,6 +30,7 @@ import {
   type AttemptsRecord, type StartedRecord,
 } from "./start-failure.js";
 import { validateTelegramApiRoot } from "./telegram-api-root.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const TELEGRAM_API = "https://api.telegram.org";
@@ -138,7 +138,7 @@ async function main(home: string, restore?: { to: string; preimage?: string; fai
   const record = readAttempts(home);
   if (!record) return;
   let raw: unknown = null;
-  try { raw = yaml.load(readFileSync(join(home, "fleet.yaml"), "utf8")); } catch { /* no config: nowhere to post */ }
+  try { raw = loadYamlKeepingIds(readFileSync(join(home, "fleet.yaml"), "utf8")); } catch { /* no config: nowhere to post */ }
   let fileEnv = new Map<string, string>();
   try { fileEnv = parseEnvText(readFileSync(join(home, ".env"), "utf8")); } catch { /* the service's own environment only */ }
   setLocale(detectLocale(raw as { defaults?: { locale?: string } } | undefined));
