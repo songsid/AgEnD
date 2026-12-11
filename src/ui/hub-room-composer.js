@@ -284,7 +284,10 @@ registerDraftSource({
     for (const [k, d] of Object.entries(kept)) {
       const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
       const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
-      if (!hubDraft(key)) keepHubDraft(key, d);
+      // #5163 review: never over something typed since — the kept text goes below it, unless it is already in it.
+      const have = hubDraft(key);
+      if (!have || !(have.text || "").trim()) keepHubDraft(key, d);
+      else if (!have.text.includes(d.text)) keepHubDraft(key, { ...have, text: `${have.text}\n\n${d.text}` });
     }
   },
   unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || !!parked?.drafts.length, files: false }),

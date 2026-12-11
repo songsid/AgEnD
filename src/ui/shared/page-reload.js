@@ -260,8 +260,9 @@ pageWindow.addEventListener?.("pageshow", (e) => {
   try { v = stored ? JSON.parse(stored) : null; } catch { v = null; }
   try { if (stored !== null) storage()?.removeItem(RELOAD_KEY); } catch { /* */ }
   wrote = null;
-  if (!v || typeof v !== "object" || v.w === undefined) return;
-  const mine = v.w === lastWrite;
+  if (!v || typeof v !== "object") return;
+  // A copy with no write id is an older page's (#5160's format): another document's, taken in (#5163 review).
+  const mine = v.w !== undefined && v.w === lastWrite;
   if (mine || !v.drafts || typeof v.drafts !== "object") return;
   carried = { drafts: { ...(carried?.drafts || {}) }, notice: null };
   for (const [id, saved] of Object.entries(v.drafts)) {

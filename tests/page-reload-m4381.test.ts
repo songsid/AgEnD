@@ -179,7 +179,9 @@ describe("M-4381 PR2: the chat store's unsent work", () => {
     const next = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     next.setDraft("x", "typed since");
     next.restoreDrafts({ w: "draft in w", x: "failed send" });
-    expect([next.state.drafts.w, next.state.drafts.x]).toEqual(["draft in w", "typed since"]);
+    expect([next.state.drafts.w, next.state.drafts.x]).toEqual(["draft in w", "typed since\n\nfailed send"]);   // both kept
+    next.restoreDrafts({ x: "failed send" });                            // already in it: not twice
+    expect(next.state.drafts.x).toBe("typed since\n\nfailed send");
   });
 });
 
@@ -402,6 +404,30 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     expect(kept).toEqual({ chat: { who: "session:A", v: { text: "A's chat draft" } }, hub: { who: "hub-login:ann", v: { "room\nr1": { text: "B's Hub draft" } } } });
     sessionStorage.removeItem(KEY);
   });
+  it("#5163 review 3: the same chat in A and B — A comes back holding its own draft: both drafts kept, and through A's next reload", async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
+    st.setDraft("x", "draft A");
+    const off = R.registerDraftSource(st.draftSource(() => ({ sessionHandle: async () => "h1" }))); offs.push(off);
+    await tick();
+    fire("pagehide", { persisted: true });                            // A kept by the browser, with draft A
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { chat: { who: "fleet-session:h1", v: { x: "draft B" } } }, w: "b-write" }));
+    fire("pageshow", { persisted: true });                             // Back to A
+    await tick();
+    expect(st.state.drafts.x).toBe("draft A\n\ndraft B");
+    expect(R.keepForNextPage()).toBe(true);                            // A's next reload keeps both
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts.chat.v).toEqual({ x: "draft A\n\ndraft B" });
+    sessionStorage.removeItem(KEY);
+  });
+  it("#5163 review 3: an older page's snapshot (#5160's format, no write id) is taken in on Back, not thrown away", async () => {
+    const a = composer("chat"); offs.push(a.off);
+    await tick();
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr3": { text: "older page" } } } } }));
+    fire("pageshow", { persisted: true });
+    expect(R.keepForNextPage()).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts.hub).toEqual({ who: "hub-login:ann", v: { "room\nr3": { text: "older page" } } });
+    sessionStorage.removeItem(KEY);
+  });
   it("#5163 review: authorship is the write id, not the content — the same content written by another document is taken in", async () => {
     const a = composer("chat"); offs.push(a.off);
     await tick();
@@ -513,6 +539,16 @@ describe("#5160 review: the Hub's drafts are carried with no credential, for the
       const load = async (signedIn: string) => { sessionStorage.setItem(KEY, parkedCopy); vi.resetModules(); await import("/assets/page-reload.js"); const m = await import("/ui/js/hub-room-composer.js") as any; m.setHubDraftSession(signedIn); await tick(); await tick(); return m; };
       expect((await load("ann\ncsrf-y")).hubDraft("room\nann\ncsrf-y\nr9")).toEqual({ text: "parked text" });
       expect((await load("bob\ncsrf-z")).hubDraft("room\nbob\ncsrf-z\nr9")).toBeNull();
+    }
+    // #5163 review 3: the Hub room's draft is already being typed when the kept one comes: both, the kept one below.
+    {
+      sessionStorage.setItem(KEY, stored);
+      vi.resetModules();
+      await import("/assets/page-reload.js");
+      const m = await import("/ui/js/hub-room-composer.js") as any;
+      m.keepHubDraft("room\nann\ncsrf-m\nr1", { text: "typed here" });
+      m.setHubDraftSession("ann\ncsrf-m"); await tick(); await tick();
+      expect(m.hubDraft("room\nann\ncsrf-m\nr1")).toEqual({ text: "typed here\n\nfor the team" });
     }
     const same = await next("ann\ncsrf-two");                            // the same person, signed in again
     expect(same.hubDraft("room\nann\ncsrf-two\nr1")).toEqual({ text: "for the team" });

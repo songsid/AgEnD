@@ -680,12 +680,17 @@ export function createChatStore(deps) {
     return { id: "chat", save: () => keptDrafts(), restore: (kept) => restoreDrafts(kept), unsent: () => unsentWork(),
       who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
   }
-  /** M-4381 PR2: the text a reload kept, back in its chats (never over something typed since). */
+  /**
+   * M-4381 PR2: the text a reload kept, back in its chats. Never over something typed since: a chat that already holds
+   * text keeps it, and the kept text goes below it (#5163 review: both survive the next reload), unless it is in it.
+   */
   function restoreDrafts(kept) {
     if (!kept || typeof kept !== "object") return;
     for (const [name, text] of Object.entries(kept)) {
-      if (typeof text !== "string" || !text || (s.drafts[name] || "").trim()) continue;
-      s.drafts[name] = text; changed(name);
+      if (typeof text !== "string" || !text.trim()) continue;
+      const have = s.drafts[name] || "";
+      if (have.includes(text)) continue;
+      s.drafts[name] = have.trim() ? `${have}\n\n${text}` : text; changed(name);
     }
   }
   /** #3637: one page-local, compare-and-clear ticket. No outgoing requests or persistent storage. */
