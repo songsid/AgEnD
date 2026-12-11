@@ -4,6 +4,7 @@
 //
 // One GET /ui/cache?window=… per opening or per choice of window (a person's navigation); no timer re-reads it
 // (#1374). While the server is still reading transcripts the page says so and offers Refresh.
+import { tokens } from "/assets/usage-window.js";
 import { html } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { Empty } from "/assets/ui-states.js";
@@ -76,12 +77,7 @@ export function money(usd) {
   if (usd < 0.01) return "<$0.01";
   return usd >= 100 ? `$${Math.round(usd).toLocaleString("en-US")}` : `$${usd.toFixed(2)}`;
 }
-export function tokens(n) {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
-  return String(Math.round(n));
-}
+export { tokens };
 export function bytes(n) { return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`; }
 export function ttlText(sec) { return sec >= 3600 ? unitText(sec / 3600, "h") : unitText(Math.round(sec / 60), "min"); }
 const pct = (x) => `${x >= 0.1 ? Math.round(x * 100) : (x * 100).toFixed(1)}%`;

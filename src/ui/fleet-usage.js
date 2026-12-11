@@ -9,7 +9,8 @@ import { t, register } from "/assets/app-i18n.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { money, tokens } from "./fleet-cache.js";
-import { timeText } from "/assets/clock-text.js";
+import { dateTimeText, timeText } from "/assets/clock-text.js";
+import { accountUsageQuery, windowWord } from "/assets/usage-window.js";
 
 register("fusage", {
   en: {
@@ -94,7 +95,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const n = (v) => Number(v || 0).toLocaleString("en-US");
 
 /** The query for a choice of range and grouping. */
-export function usageQuery({ range, group, from, to }) {
+export function usageQuery({ range, group, from, to, hours }) {
+  if (range === "hours" && hours) return `/ui/usage-report?${accountUsageQuery(hours, group)}`;
   const q = new URLSearchParams({ range, group });
   if (range === "custom") { q.set("from", from); q.set("to", to); }
   return `/ui/usage-report?${q}`;
@@ -437,10 +439,13 @@ export function UsageReport({ report, choice, setChoice, refresh, fetchedAt }) {
       <label>${tu("from")} <input type="date" value=${draft.from} max=${draft.to} onInput=${(e) => setDraft({ ...draft, from: e.target.value })} /></label>
       <label>${tu("to")} <input type="date" value=${draft.to} min=${draft.from} onInput=${(e) => setDraft({ ...draft, to: e.target.value })} /></label>
       <button type="submit" class="btn btn-sm">${tu("apply")}</button></form>` : null}
+    ${report.range.hours ? html`<p class="note">${tu("g_profile")} · ${report.range.hours.backend} · ${profileText(report.range.hours.profile)}
+      · ${dateTimeText(report.range.hours.fromMs)} – ${dateTimeText(report.range.hours.toMs)}
+      ${report.range.hours.fromMs % 3_600_000 ? html`<br />${windowWord("boundary")}` : null}</p>` : null}
     <p class="us-basis" role="note" title=${tu("basisMore")}>${tu("basis", report.pricesChecked)}</p>
     ${noDaily ? html`<p class="us-partial" role="status">${tu("noDaily")}</p>` : report.dailyTruncated ? html`<p class="us-partial" role="status">${tu("partialDays", report.dailyFrom)}</p>` : null}
     ${zones ? html`<p class="us-partial" role="status">${tu("zoneChanged", zones.join(", "), report.zone)}</p>` : null}
-    <p class="note us-fresh">${tu("updated", timeText(fetchedAt, { hour: "2-digit", minute: "2-digit" }, []))} · ${Number.isFinite(since) ? tu("since", new Date(since).toLocaleDateString()) : tu("notYet")} · ${tu("zoneNote", report.zone)}${group === "team" ? ` ${tu("teamsNote")}` : ""}
+    <p class="note us-fresh">${tu("updated", timeText(fetchedAt, { hour: "2-digit", minute: "2-digit" }, []))}${report.range.hours ? "" : ` · ${Number.isFinite(since) ? tu("since", new Date(since).toLocaleDateString()) : tu("notYet")}`} · ${tu("zoneNote", report.zone)}${group === "team" ? ` ${tu("teamsNote")}` : ""}
       ${report.scanning.active && (!report.scanning.caughtUp || report.scanning.pendingBytes > 0) ? html` <span class="us-scan" role="status">${tu("scanning")} <button type="button" class="btn btn-sm" onClick=${refresh}>${tu("refresh")}</button></span>` : null}</p>
     ${empty ? html`<${Empty} icon="chart" title=${tu("empty")} hint=${tu("emptyHint")} />` : html`
       <dl class="us-totals card">
@@ -470,7 +475,15 @@ export function UsageReport({ report, choice, setChoice, refresh, fetchedAt }) {
  * key, 404 with web.usage_panel: false.
  */
 export function UsageTab({ lease }) {
-  const [choice, setChoice] = useState({ range: "7d", group: "instance", from: "", to: "" });
+  const [choice, setChoice] = useState(() => {
+    const query = new URLSearchParams(globalThis.location?.search || "");
+    const ordinary = { range: "7d", group: "instance", from: "", to: "" };
+    if (query.get("range") !== "hours") return ordinary;
+    const fromMs = Number(query.get("fromMs")), toMs = Number(query.get("toMs"));
+    const backend = query.get("backend"), profile = query.get("profile");
+    if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs <= 0 || fromMs >= toMs || !backend || !profile) return ordinary;
+    return { ...ordinary, range: "hours", hours: { fromMs, toMs, backend, profile } };
+  });
   const [version, setVersion] = useState(0);
   const [state, setState] = useState(null);
   const seq = useRef(0);

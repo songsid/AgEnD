@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addTurn, emptyLedger, pruneLedger, reviveLedger, type FileCursor, type Ledger } from "../src/cache-ledger.js";
 import { addCoverage, covered, emptyDays, foldHours, hourSources, localDate, readDays, reviveDays, COVERAGE_MAX } from "../src/usage-rollup.js";
-import { buildUsageReport, rangeDates, usageBasis, usageRange, type UsageInstanceInput } from "../src/usage-report.js";
+import { buildUsageReport, rangeDates, usageBasis, usageHourRange, usageRange, type UsageInstanceInput } from "../src/usage-report.js";
 import { CacheService, rolloutMeta } from "../src/cache-service.js";
 import { RolloutIndex } from "../src/rollout-index.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
@@ -43,6 +43,45 @@ function ledgerWith(hours: number[], profile?: string, model?: string): Ledger {
   return l;
 }
 const sumRows = (rows: { m: Record<string, number[]> }[]) => rows.reduce((n, r) => n + Object.values(r.m).reduce((a, t) => a + t[0]!, 0), 0);
+
+describe("M-4382 account windows", () => {
+  const start = Date.UTC(2026, 11, 11, 9), now = start + 4 * HOUR;
+  const base = { now, zone: "Asia/Taipei", messages: [], scanning: { active: false, caughtUp: true, pendingBytes: 0, pendingFiles: 0 } };
+  const range = (profile: string, fromMs = start + 37 * 60_000) => ({
+    kind: "hours" as const, fromMs, toMs: now, backend: "codex", profile,
+  });
+  it("keeps both profiles in the same hour, includes the first overlapping bucket and agrees across report groupings", () => {
+    const ledger = emptyLedger(), c = cursor("codex");
+    const record = (at: number, profile: string, output: number, reader = c) =>
+      addTurn(ledger, reader, turn(at, "gpt-5.4", { output }), 0, profile);
+    record(start - 1000, "work", 90);                      // previous hour
+    record(start + 5 * 60_000, "work", 20);                // before the window but inside its first bucket
+    record(start + 45 * 60_000, "home", 7);                // same agent after switching accounts
+    record(start + HOUR, "unrecorded", 1);                // provenance unavailable
+    record(start + 2 * HOUR, "work", 33, cursor());        // same label, different backend
+    record(now, "work", 40);                             // upper boundary, excluded
+    const instances: UsageInstanceInput[] = [{ name: "worker", backend: "codex", team: null, status: "ok", ledger, days: emptyDays() }];
+    const report = (profile: string, group: "instance" | "profile") => buildUsageReport({ ...base, instances, range: range(profile), group });
+    expect(report("work", "instance").rows.map(row => [row.key, row.total])).toEqual([["worker", 1020]]);
+    expect(report("home", "instance").rows.map(row => [row.key, row.total])).toEqual([["worker", 1007]]);
+    expect(report("work", "profile").rows.map(row => [row.key, row.total])).toEqual([["work", 1020]]);
+    expect(report("work", "instance").range.hours).toEqual(range("work"));
+    expect(report("missing", "instance").rows).toEqual([]);
+  });
+
+  it("refuses unknown attribution and out-of-retention or reversed hour ranges", () => {
+    const { fromMs, toMs, backend, profile } = range("work");
+    const query = new URLSearchParams({ fromMs: String(fromMs), toMs: String(toMs), backend, profile });
+    expect(usageHourRange(query, now)).toEqual(range("work"));
+    for (const from of [String(now), String(now - 8 * DAY), "yesterday"]) {
+      const invalid = new URLSearchParams(query);
+      invalid.set("fromMs", from);
+      expect(usageHourRange(invalid, now)).toBeNull();
+    }
+    query.set("profile", "unrecorded");
+    expect(usageHourRange(query, now)).toBeNull();
+  });
+});
 
 describe("§5.1 each source of an hour keeps its own totals; hours from before #2122 stay unknown", () => {
   const h = 1_800_000 * HOUR, MK = "claude-opus-4-5|0";
