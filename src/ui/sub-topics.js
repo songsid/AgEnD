@@ -145,13 +145,13 @@ export function SubTopicChip({ name, inst }) {
   if (!mayStartSubTopic(inst)) return null;
   const open = childrenOf(app.instances, name, ["open", "closing"]);
   // None open: the header's New sub-topic (A2). Some: the chip (C1) lists them, with New sub-topic under them.
-  if (!open.length) return html`<button type="button" class="hd-chip sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
+  if (!open.length) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
   const items = [
     ...(open.length ? open.map((c) => ({ key: `sub:${c.name}`, label: c.sub_topic.title, onSelect: () => navigate(chatPath(c.name)) }))
       : [{ key: "none", label: ts("none"), disabled: true }]),
     { key: "new", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
   ];
-  return html`<${Menu} cls="sub-topic-chip" triggerClass="hd-chip" label=${ts("chip", open.length)} items=${items}
+  return html`<${Menu} cls="sub-topic-chip" triggerClass="sub-topic-hd" label=${ts("chip", open.length)} items=${items}
     trigger=${html`<span>${ts("chip", open.length)}</span>`} />`;
 }
 /** The chat ⋯ menu's Archived sub-topics (only when there are some). */
@@ -189,9 +189,9 @@ export function SubTopicChildLine({ name, inst }) {
   const sub = subTopicOf(inst);
   const [busy, close] = useClose(name, inst && inst.parent);
   if (!sub) return null;
-  return html`<span class="sub-topic-of"><a class="hd-chip" href=${chatPath(inst.parent)}>${ts("of", inst.parent)}</a>
-    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="hd-chip" disabled=${busy} onClick=${close}>${ts("close")}</button>`
-      : sub.state === "closing" ? html`<span class="hd-chip" role="status">${ts("writing")}</span>` : null}</span>`;
+  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", inst.parent)}</a>
+    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${close}>${ts("close")}</button>`
+      : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
 }
 /** Settings, on a child's own page (D9): it takes its settings from its parent; Close sub-topic while open. */
 export function SubTopicSettingsNote({ name }) {

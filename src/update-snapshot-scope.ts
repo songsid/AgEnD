@@ -39,6 +39,8 @@ export const EXCLUDED: readonly Rule[] = [
   // S-329: which attempt a web Go back's line reads, recorded by its updater (update-goback-outcome.ts).
   { rule: "update-goback-result.json", kind: "journal", match: exactly("update-goback-result.json") },
   { rule: "workspaces/", kind: "user-state", match: under("workspaces") },
+  // M-4350: a sub-topic's own folder when its parent's folder is outside git — a working directory, like workspaces/.
+  { rule: "sub-topics/", kind: "user-state", match: under("sub-topics") },
   { rule: "credential-profiles/", kind: "user-state", match: under("credential-profiles") },
   { rule: "cx/", kind: "user-state", match: under("cx") },
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
@@ -139,6 +141,9 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("usage-last-good.json", "pre-commit", "usage last-good rows; another version or shape is ignored (usage-api loadLastGood)", { olderBuildRebuilds: true }),
   // ── Ordinary operation (post-commit) ──
   home("workspaces", "post-commit", "agent launch (the agents' working directories)"),
+  home("sub-topics", "post-commit", "sub-topic start, outside git (src/sub-topic-controller.ts: the child's own folder)"),
+  home("sub-topic-notes.json", "post-commit", "sub-topic close: a parent's held notes (src/sub-topic-controller.ts)"),
+  home("sub-topic-proposals.json", "post-commit", "propose_sub_topic: an agent's open proposals (src/sub-topic-controller.ts)"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
   home("instances/*/muse-xdg", "post-commit", "muse backend at agent launch (its isolated XDG home: links into ~/.config)"),

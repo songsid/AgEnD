@@ -1815,6 +1815,13 @@ img.amb-p { object-fit: contain; }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
 /* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
+/* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
+.sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
+  font-size: var(--fs-xs); line-height: 20px; cursor: pointer; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.sub-topic-hd:hover { background: var(--surface); color: var(--text); }
+.ws-pane-head .panel-sub .sub-topic-new, .ws-pane-head .panel-sub .sub-topic-chip { display: none; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sub-topic-hd { max-width: 9em; } }
+@media (max-width: 479px) { .sub-topic-new, .sub-topic-chip { display: none; } }   /* the parent's chip, as .hd-chip; a sub-topic's own Close stays */
 .inst-star, .inst-move { flex: none; width: 28px; height: 28px; padding: 0; color: var(--text-3); }
 .inst-star.on { color: var(--warn); }
 .inst-star.on svg, .fav-mark { fill: currentColor; }
