@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "id": "veronica",
+  "name": "維若妮卡",
+  "affiliation": "公會登記櫃檯資深職員",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/veronica/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/veronica/default/normal.webp",
+        "happy": "chars/veronica/default/happy.webp",
+        "angry": "chars/veronica/default/angry.webp",
+        "shy": "chars/veronica/default/shy.webp",
+        "sleepy": "chars/veronica/default/sleepy.webp",
+        "surprised": "chars/veronica/default/surprised.webp",
+        "troubled": "chars/veronica/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 135,
+      "y": 51,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "下一位。文件備齊了嗎？",
+            "expression": "normal"
+          },
+          {
+            "text": "正式申請還是口頭表達？",
+            "expression": "normal"
+          },
+          {
+            "text": "格式不對，重寫。",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "又是你。文件這次備齊了？",
+            "expression": "normal"
+          },
+          {
+            "text": "格式有進步。……僅此而已。",
+            "expression": "happy"
+          },
+          {
+            "text": "不需要重寫了。下一位——我是說，請。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（遞來一張便條）你上次漏填的欄位，我補上了。順手。",
+            "expression": "normal"
+          },
+          {
+            "text": "你的名字，我不用查檔案了。……這是規定。",
+            "expression": "shy"
+          },
+          {
+            "text": "今天的紅筆，沒用到你的報告。不要多想。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……（紅筆停住）請撤回你的手。",
+            "expression": "surprised"
+          },
+          {
+            "text": "這不符合公會規定。",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "……（沒躲）這次不記錄。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（推眼鏡）請勿成為習慣。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（視線多停了一秒）……規定上沒寫不行。",
+            "expression": "shy"
+          },
+          {
+            "text": "（轉身整理卷宗）……僅此一次。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你是哪裡人？",
+      "answer": [
+        "……調派。正常人事流程。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q2",
+      "ask": "報告要怎麼寫？",
+      "answer": [
+        "詳細、完整、格式照範本。",
+        "這是規定，不是為了你。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "這裡的工作累嗎？",
+      "answer": [
+        "秩序在對的位置，就不累。",
+        "下一位。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q4",
+      "ask": "這份表格怎麼填？",
+      "answer": [
+        "照範本。第三欄別空著。",
+        "寫錯就重寫。這是規定。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "你一直在批什麼？",
+      "answer": [
+        "各隊的報告。",
+        "格式錯一個字，我就看到一個字。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你想家嗎？",
+      "answer": [
+        "……不在業務範圍內。",
+        "不過，信有收到。這就夠了。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "謝謝你的幫忙。",
+      "answer": [
+        "我說過，這是規定。",
+        "……不客氣。僅此一次的回應。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    }
+  ]
+}

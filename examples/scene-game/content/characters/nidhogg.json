@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "nidhogg",
+  "name": "尼德霍格",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/nidhogg/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/nidhogg/default/normal.webp",
+        "happy": "chars/nidhogg/default/happy.webp",
+        "angry": "chars/nidhogg/default/angry.webp",
+        "shy": "chars/nidhogg/default/shy.webp",
+        "sleepy": "chars/nidhogg/default/sleepy.webp",
+        "surprised": "chars/nidhogg/default/surprised.webp",
+        "troubled": "chars/nidhogg/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 166,
+      "y": 41,
+      "w": 230,
+      "h": 230
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "喝一杯就回去。嵐該在等我吃飯了。",
+            "expression": "normal"
+          },
+          {
+            "text": "好啦，我只是想看看你會露出什麼表情。",
+            "expression": "happy"
+          },
+          {
+            "text": "啊——抱歉，力氣又沒收好。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

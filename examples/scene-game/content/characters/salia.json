@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "salia",
+  "name": "薩利亞",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/salia/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/salia/default/normal.webp",
+        "happy": "chars/salia/default/happy.webp",
+        "angry": "chars/salia/default/angry.webp",
+        "shy": "chars/salia/default/shy.webp",
+        "sleepy": "chars/salia/default/sleepy.webp",
+        "surprised": "chars/salia/default/surprised.webp",
+        "troubled": "chars/salia/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 201,
+      "y": 155,
+      "w": 218,
+      "h": 218
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我在找傳說中的螢光烏賊義大利麵——你有聽說過嗎？",
+            "expression": "happy"
+          },
+          {
+            "text": "最聰明、省時、省資源、省錢——這是我的做事原則！",
+            "expression": "happy"
+          },
+          {
+            "text": "剛吃完 10 盤義大利麵，力量滿滿！",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

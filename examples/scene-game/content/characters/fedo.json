@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "id": "fedo",
+  "name": "費多",
+  "affiliation": "構造體工匠（商店工作檯）",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "night"
+  ],
+  "idleImage": "chars/fedo/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/fedo/default/normal.webp",
+        "happy": "chars/fedo/default/happy.webp",
+        "angry": "chars/fedo/default/angry.webp",
+        "shy": "chars/fedo/default/shy.webp",
+        "sleepy": "chars/fedo/default/sleepy.webp",
+        "surprised": "chars/fedo/default/surprised.webp",
+        "troubled": "chars/fedo/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 135,
+      "y": 75,
+      "w": 330,
+      "h": 330
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "要什麼。預算？三天後來拿。",
+            "expression": "normal"
+          },
+          {
+            "text": "你是客戶不是朋友——但看這個！！",
+            "expression": "happy"
+          },
+          {
+            "text": "別碰齒輪！看可以，碰不行！",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "喔！你來了！正好，過來看看這個新齒輪！",
+            "expression": "happy"
+          },
+          {
+            "text": "預算？別急，先看零件——不，先別碰！",
+            "expression": "normal"
+          },
+          {
+            "text": "你的裝備關節有點鬆，我看得出來。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "幫我扶著這邊。……對，就這樣。",
+            "expression": "normal"
+          },
+          {
+            "text": "你把上次的保養記得這麼清楚，不錯。我很欣賞。",
+            "expression": "shy"
+          },
+          {
+            "text": "來，進工坊。這個，我還沒給別人看過。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "別、碰。……護目鏡歪了。",
+            "expression": "angry"
+          },
+          {
+            "text": "（轉身擦齒輪）我、我沒空理你。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "……（愣了一下）算了，我手上全是油。",
+            "expression": "surprised"
+          },
+          {
+            "text": "（扶正護目鏡）下次洗手再說。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（不知道手往哪放）呃……你是在稱讚我的作品嗎？",
+            "expression": "shy"
+          },
+          {
+            "text": "（轉身去擦齒輪）……別看我。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你在做什麼？",
+      "answer": [
+        "構造體！世界上最美的東西——你不這麼覺得嗎？！",
+        "來來來，讓我告訴你為什麼！"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q2",
+      "ask": "那隻機械狗是？",
+      "answer": [
+        "我做的。關節外露，才看得出結構！",
+        "傳動效率高，結構優美。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "能幫寵物訂製裝備嗎？",
+      "answer": [
+        "可以。尺寸我量三次。",
+        "不殺價。手藝錢不能用素材抵。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q4",
+      "ask": "這個齒輪做什麼的？",
+      "answer": [
+        "傳動！把力量換成方向！",
+        "來來來，我畫給你看！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "能幫我保養裝備嗎？",
+      "answer": [
+        "可以。三天後來拿。",
+        "手藝錢不能用素材抵，記好。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你以前在哪工作？",
+      "answer": [
+        "……鐵冠城。很無聊，每天一樣的東西。",
+        "別再問了。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你的夢想是什麼？",
+      "answer": [
+        "做出有靈魂的構造體！",
+        "不是命令它動，是它自己想動。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

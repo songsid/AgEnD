@@ -1,0 +1,27 @@
+{
+  "pat": {
+    "version": 1,
+    "id": "pat",
+    "name": "摸頭",
+    "order": 10,
+    "cooldownSeconds": 0,
+    "oncePerTimeSlot": true,
+    "byState": {
+      "idle": {
+        "affection": 2,
+        "line": "……謝謝。",
+        "expression": "normal"
+      },
+      "needs": {
+        "affection": 2,
+        "line": "……謝謝。",
+        "expression": "normal"
+      },
+      "working": {
+        "affection": 1,
+        "line": "等我忙完。",
+        "expression": "normal"
+      }
+    }
+  }
+}
