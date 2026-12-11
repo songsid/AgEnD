@@ -181,6 +181,14 @@ export function refusalText(r) {
     : status >= 500 || code === "unavailable" ? "sendUnavailable" : "";
   return hroom("notSentBecause", why ? hroom(why) : hroom("sendRefused", code || String(status)));
 }
+/**
+ * M-4396: why a send was refused, for a sending bubble, which says "Not sent: {0}" itself: refusalText without its own
+ * "Not sent: " (the pacing refusal carries it too), so the bubble never says it twice.
+ */
+export function refusalReason(r) {
+  const text = refusalText(r), lead = hroom("notSentBecause", "");
+  return lead && text.startsWith(lead) ? text.slice(lead.length) : text;
+}
 /** M-4027: a new post's idempotency key (the Hub takes a UUID). */
 export function newPostKey() {
   if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
@@ -282,7 +290,7 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
   useLayoutEffect(() => { keepHubDraft(draftKey, { text: value, bindings: bindings.current.map((b) => ({ ...b })), reply, retry: retryOf.current }); }, [draftKey, value, reply]);
   const own = useRef(null), input = inputRef || own;
   // M-4396: the room page's sending bubble says a refusal in these words and puts a failed send back through here.
-  if (bubbleRef) bubbleRef.current = { refusal: refusalText, putBack: (put) => putBackHubDraft(draftKey, put),
+  if (bubbleRef) bubbleRef.current = { refusal: refusalReason, putBack: (put) => putBackHubDraft(draftKey, put),
     // A send's room left before its refusal: that room's draft comes back, unless something newer was typed for it since.
     restore: (key, draft, since, epoch) => restoreHubDraft(key, draft, since, epoch) };
   // M-4027: the key of a send whose outcome is unknown (no answer, busy, unavailable), with exactly what it sent. Retrying

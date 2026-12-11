@@ -74,6 +74,21 @@ describe("M-4396: the Hub's sending bubble", () => {
     expect([...bubble(pg).querySelectorAll(".out-actions button")].map((b: any) => b.getAttribute("data-act"))).toEqual(["retryOut", "putBackOut", "deleteOut"]);
     expect(bubble(pg).textContent).toContain("Agenda for Thursday");
     expect(posts).toHaveLength(1);
+    // The bubble says why once: "Not sent: " is its own, not doubled by the composer's refusal words.
+    const why = bubble(pg).querySelector(".out-error")!.textContent;
+    expect(why).toMatch(/^Not sent: \S/);
+    expect(why.match(/Not sent:/g)).toHaveLength(1);
+  });
+
+  it("zh-TW: a refused bubble says 沒有送出 once", async () => {
+    const { pg, box } = await roomPage("room-weekly");
+    i18n.setLang("zh-TW", { store: false }); await settle(20);
+    await type(box, "週四議程");
+    sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    const why = bubble(pg).querySelector(".out-error")!.textContent;
+    expect(why.match(/沒有送出：/g)).toHaveLength(1);
+    expect(why).not.toMatch(/沒有送出：沒有送出/);
   });
 
   it("Retry is the same post: the same key, stored once, and the Hub's copy replaces the bubble", async () => {
