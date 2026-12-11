@@ -149,8 +149,27 @@ describe("M-4385: a text card's Copy after its held read was dropped", () => {
     calls[1]!("NEW body"); await settle(); await settle(); await settle();
     expect([copied, card.querySelector(".tc-copy").textContent]).toEqual([["NEW body"], "Copied"]);
     calls[0]!("OLD body"); await settle(); await settle(); await settle();
-    expect([copied, card.querySelector(".pv-note").textContent]).toEqual([["NEW body"], ""]);
+    // Prism #5140: the old action, settling late, says nothing over the newer Copy's feedback.
+    expect([copied, card.querySelector(".pv-note").textContent, card.querySelector(".tc-copy").textContent]).toEqual([["NEW body"], "", "Copied"]);
     await click(card.querySelector(".tc-show"));
     expect([calls.length, card.querySelector(".tc-body").textContent.includes("NEW body"), card.querySelector(".tc-body").textContent.includes("OLD")]).toEqual([2, true, false]);
+  });
+
+  it("Prism #5140: Show, leave while its read is held, come back, Show again: it reads and opens; the old read changes nothing", async () => {
+    const calls: Array<(body: string) => void> = [];
+    globalThis.fetch = vi.fn((url: string) => /^\/ui\/file\//.test(url)
+      ? new Promise(r => calls.push((body) => r({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(body).buffer })))
+      : new Promise(() => {})) as any;
+    const doc = await chat([file(ID2, "notes.md")]);
+    const card = doc.querySelector(".text-card");
+    await click(card.querySelector(".tc-show"));
+    await show("x", "two");
+    await show("w", "three");
+    await click(card.querySelector(".tc-show"));             // the first fetch is still held
+    expect(calls.length).toBe(2);
+    calls[1]!("NEW shown"); await settle(); await settle(); await settle();
+    expect([card.querySelector(".tc-body").hidden, card.querySelector(".tc-body").textContent.includes("NEW shown"), card.querySelector(".tc-show").textContent]).toEqual([false, true, "Hide"]);
+    calls[0]!("OLD shown"); await settle(); await settle(); await settle();
+    expect([card.querySelector(".tc-body").textContent.includes("OLD"), card.querySelector(".tc-show").textContent]).toEqual([false, "Hide"]);
   });
 });

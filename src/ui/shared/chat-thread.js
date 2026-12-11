@@ -558,7 +558,8 @@ export function createThread(list, scroller, opts) {
     const note = el("div", "pv-note"); note.setAttribute("data-trust", "thread-control");
     const body = el("div", "tc-body"); body.hidden = true;
     ph.append(head, note, body);
-    let text = null, raw = null, reading = 0, reads = 0, all = false, pending = null;
+    // epoch: advanced when the chat leaves; an action begun before it ends silently (no feedback, no state).
+    let text = null, raw = null, reading = 0, reads = 0, all = false, pending = null, epoch = 0, showing = false;
     const draw = () => {
       body.textContent = "";
       const lines = text.split(/\r?\n/);
@@ -596,7 +597,7 @@ export function createThread(list, scroller, opts) {
     };
     // #2053: as an HTML card's read (cardDrop), one still waiting when the chat left is dropped, the card not left Loading.
     // Prism #5140: the dropped read is forgotten too, so a click after coming back reads again (a hung fetch never blocks it).
-    cardDrop.set(ph, () => { if (reading) { reading = 0; pending = null; note.textContent = ""; } });
+    cardDrop.set(ph, () => { epoch++; showing = false; if (reading) { reading = 0; pending = null; note.textContent = ""; } });
     // One read for Show and Copy: the file's raw text, or null (the note says why). Only the newest read may settle the card
     // (its text, its note, the shared promise); an older one, dropped or overtaken, resolves null and changes nothing.
     const read = () => {
@@ -619,36 +620,38 @@ export function createThread(list, scroller, opts) {
       pending = p;
       return p;
     };
-    let showing = false;
     show.onclick = async () => {
       if (text !== null) { body.hidden = !body.hidden; show.textContent = tr(body.hidden ? "chat.tcShow" : "chat.tcHide"); return; }
       if (showing) return;                               // Show's own action is single-flight; it joins a read Copy started
+      const mine = epoch;
       showing = true;
       try {
         const got = await read();
+        if (mine !== epoch) return;                      // dropped with the chat: a newer Show owns the card now
         if (got === null || !ph.isConnected || text !== null) return;   // not read, the card left the page, or drawn meanwhile
         text = got;
         if (type === "json") { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* shown as written */ } }
         draw();
         body.hidden = false; show.textContent = tr("chat.tcHide");
-      } finally { showing = false; }
+      } finally { if (mine === epoch) showing = false; }
     };
     copy.onclick = async () => {
       if (raw !== null) { copyFrom(copy, raw); return; }
       // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to
       // this click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy.
       const C = globalThis.ClipboardItem, clip = globalThis.navigator?.clipboard;
-      const got = read();
+      const mine = epoch, got = read();
       if (typeof C === "function" && clip && typeof clip.write === "function" && globalThis.isSecureContext) {
         const blob = got.then((t) => { if (t === null) throw new Error("unread"); return new Blob([t], { type: "text/plain" }); });
         blob.catch(() => { /* observed: the clipboard gets the rejection; a write refused before reading it leaves it unhandled otherwise */ });
         let ok = false;
         try { await clip.write([new C({ "text/plain": blob })]); ok = true; }
-        catch { const t = await got; ok = t !== null && await opts.copyText(t); }   // a write refused for another reason: the usual way, now the text is here
-        flashCopy(copy, ok);
+        catch { const t = await got; ok = t !== null && mine === epoch && await opts.copyText(t); }   // a write refused for another reason: the usual way, now the text is here
+        if (mine === epoch) flashCopy(copy, ok);         // a Copy dropped with the chat says nothing over a newer one
         return;
       }
       const t = await got;
+      if (mine !== epoch) return;
       if (t !== null) copyFrom(copy, t); else flashCopy(copy, false);
     };
   }
