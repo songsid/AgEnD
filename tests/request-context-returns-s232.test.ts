@@ -99,3 +99,14 @@ it("explicit stop-waiting atomically closes the exact obligation and admits one 
  expect(()=>f.box.closeRequestContextReturn(id,requestContextDigest(row),"duplicate",()=>true)).toThrow(/stale/);expect(f.box.listPending()).toHaveLength(before+1);
  const input=f.box.prepareRequestContextDeliveryInput(noticeId,1,owner("a"),wire,()=>true);expect(input.context?.initiatingActor).toEqual(root.initiatingActor);expect(input.proof.kind).toBe("admitted-delivery");
 });
+
+it("projects an explicit request for liveness until its exact return closes, even before delivery", () => {
+  const f = fixture();
+  const root = f.root();
+  f.admit(root, "other", "send_to_instance");
+  const request = f.admit(root, "b", "send_to_instance", randomUUID(), true);
+  const id = request.result.delivery.deliveryId;
+  expect(f.box.requestLivenessWaits()).toEqual([{ sender: "a", target: "b", deliveredAt: null }]);
+  f.box.requestContextReturns.close(id, "work-closed", () => true);
+  expect(f.box.requestLivenessWaits()).toEqual([]);
+});

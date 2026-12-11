@@ -8,6 +8,7 @@
  * The fleet only tells: it already respawns crashes and wakes a paused agent on delivery; restarting or reassigning
  * stays the dispatcher's call (the owner, 2026-11-11).
  */
+import { createHash } from "node:crypto";
 import type { LivenessEpisode, LivenessLedger } from "./scheduler/task-liveness.js";
 import { t } from "./locale.js";
 
@@ -250,6 +251,24 @@ export interface LivenessCard {
   claimedAt: number; updatedAt: number;
 }
 
+export interface RequestLivenessWait {
+  sender: string;
+  target: string;
+  /** Oldest open delivered request for this pair. Null while all their requests are still on the way. */
+  deliveredAt: number | null;
+}
+
+function requestNotice(target: string, verdict: StopVerdict, now: number): string {
+  const minutes = Math.max(1, Math.floor((now - verdict.since) / 60_000));
+  const duration = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
+  if (verdict.kind === "prompt") {
+    return `[Request liveness] ${target} has been waiting at a prompt for ${duration}, and your request to it still needs a reply. A person has to answer that prompt; it's listed under Needs you. Don't resend your request.`;
+  }
+  return `[Request liveness] ${target} has been quiet for ${duration}, and your request to it still needs a reply. You can ask it how it's going with send_to_instance or wake it with wake_instance. Don't resend your request.`;
+}
+
+const waitPair = (sender: string, target: string): string => JSON.stringify([sender, target]);
+
 export interface DispatcherLivenessDeps {
   settings(): LivenessSettings;
   /** A graceful stop or `agend update` is in progress: nothing is judged. */
@@ -279,6 +298,7 @@ export interface DispatcherLivenessDeps {
   /** Something a person sees changed (Needs you). */
   personChanged?(): void;
   ledger: LivenessLedger;
+  requests?: { waits(): RequestLivenessWait[]; ledger: LivenessLedger };
   now?: () => number;
   log(level: "info" | "warn", message: string, extra?: Record<string, unknown>): void;
 }
@@ -370,6 +390,83 @@ export class DispatcherLiveness {
       for (const x of items) d.ledger.open({ cardUuid: x.card.uuid, assignee: x.card.assignee, dispatcher, dispatcherKind: "instance", kind: x.v.kind, since: x.v.since, detail: x.v.detail, noticeKey: key, notifiedAt: now, needsYou: away });
       if (away) d.personChanged?.();
       d.log("info", "Dispatcher told: assignee stopped", { dispatcher, cards: items.map((x) => x.card.code), kinds: items.map((x) => x.v.kind), taken, ...(away ? { dispatcherAway: true } : {}) });
+    }
+    await this.sweepRequests(now);
+  }
+
+  private async sweepRequests(now: number): Promise<void> {
+    const d = this.deps;
+    const requests = d.requests;
+    if (!requests || d.plannedRestart()) return;
+
+    const snapshot = () => {
+      const waits = d.settings().enabled ? requests.waits() : [];
+      const covered = new Set(d.claimedCards().filter(c => c.dispatcher?.kind === "instance")
+        .map(c => waitPair(c.dispatcher!.name, c.assignee)));
+      const waiting = new Map<string, string[]>();
+      for (const wait of waits) {
+        if (wait.deliveredAt !== null) {
+          const targets = waiting.get(wait.sender) ?? [];
+          targets.push(wait.target);
+          waiting.set(wait.sender, targets);
+        }
+      }
+      const settings = d.settings();
+      const candidates = new Map<string, { wait: RequestLivenessWait; facts: AssigneeFacts; verdict: StopVerdict | null }>();
+      const factsByTarget = new Map<string, AssigneeFacts | null>();
+      for (const wait of waits) {
+        const pair = waitPair(wait.sender, wait.target);
+        if (covered.has(pair) || !d.isInstance(wait.sender)) continue;
+        if (!factsByTarget.has(wait.target)) factsByTarget.set(wait.target, d.facts(wait.target));
+        const observed = factsByTarget.get(wait.target);
+        if (!observed) continue;
+        // The outbox projection includes delivered requests beyond workingObligations' display limit.
+        const openTargets = waiting.get(wait.target) ?? [];
+        const facts = { ...observed, waitingOn: [...observed.waitingOn ?? [], ...openTargets] };
+        const since = wait.deliveredAt ?? now;
+        const judged = judgeAssignee(facts, { claimedAt: since, updatedAt: since }, settings, now);
+        const verdict = judged?.kind === "prompt" || (judged?.kind === "quiet" && wait.deliveredAt !== null) ? judged : null;
+        candidates.set(pair, { wait, facts, verdict });
+      }
+      return candidates;
+    };
+
+    let candidates = snapshot();
+    const busy = new Map<string, boolean>();
+    for (const { wait, verdict } of candidates.values()) {
+      if (verdict?.kind === "quiet" && !busy.has(wait.target)) {
+        busy.set(wait.target, await d.backgroundBusy(wait.target).catch(() => true));
+      }
+    }
+    // A reply can arrive or a card can be claimed during the background probe.
+    if (busy.size) candidates = snapshot();
+    if (d.plannedRestart()) return;
+
+    for (const episode of requests.ledger.listOpen()) {
+      const candidate = candidates.get(episode.cardUuid);
+      const facts = candidate?.facts;
+      const sameEpisode = candidate && facts && facts.process === "running" && (episode.kind === "prompt"
+        ? !!facts.prompt && (facts.prompt.since === episode.since || episode.since < d.startedAt())
+        : candidate.wait.deliveredAt !== null && !facts.prompt && !facts.waitingOn?.length && !busy.get(episode.assignee) &&
+          stillStopped(episode, facts, { claimedAt: 0, updatedAt: 0 }));
+      if (sameEpisode) continue;
+      if (episode.noticeKey) d.withdraw(episode.noticeKey, key => key === episode.noticeKey, "the request is no longer waiting in that episode");
+      requests.ledger.close(episode.cardUuid);
+    }
+
+    for (const [pair, { wait, verdict }] of candidates) {
+      if (!verdict || (verdict.kind === "quiet" && busy.get(wait.target) !== false)) continue;
+      const open = requests.ledger.get(pair);
+      if (open) continue;
+      const digest = createHash("sha256").update(JSON.stringify([pair, verdict.kind, verdict.since])).digest("hex");
+      const key = `request-liveness:${digest}`;
+      try {
+        if (!d.deliver(wait.sender, requestNotice(wait.target, verdict, now), key)) continue;
+        requests.ledger.open({ cardUuid: pair, assignee: wait.target, dispatcher: wait.sender, dispatcherKind: "instance",
+          kind: verdict.kind, since: verdict.since, detail: "", noticeKey: key, notifiedAt: now });
+      } catch (err) {
+        d.log("warn", "Request liveness notice failed", { sender: wait.sender, target: wait.target, err: (err as Error).message });
+      }
     }
   }
 
