@@ -20,7 +20,7 @@ register("musedoor", {
     address: "Address",
     setup: "In Muse, add this address and token as a custom connector.",
     cloudAddress: "Address for Muse in the cloud",
-    cloudNote: "If Muse runs in the cloud, use this address. It reaches this Fleet through your fixed named link.",
+    cloudNote: "If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.",
     localAddress: "Address on this computer only",
     needsFixed: "Muse in the cloud can't reach a localhost address. It needs a fixed named link: set Fixed public hostname in Settings › Access & security › Public & sharing.",
     create: "Create token",
@@ -51,7 +51,7 @@ register("musedoor", {
     address: "網址",
     setup: "在 Muse 中把這個網址和權杖新增為自訂連接器。",
     cloudAddress: "雲端 Muse 用的網址",
-    cloudNote: "如果 Muse 在雲端執行，請用這個網址。它會透過你的固定網址連到這個 Fleet。",
+    cloudNote: "如果 Muse 在雲端執行，請用這個網址。固定網址開啟時，它就能連到這個 Fleet。",
     localAddress: "只在這台電腦上可用的網址",
     needsFixed: "雲端的 Muse 連不到 localhost 網址，需要固定網址。請到「設定 › 存取與安全 › 公開與分享」填寫「固定公開網域」。",
     create: "建立權杖",
@@ -93,8 +93,13 @@ async function copyText(text) {
   } catch { return false; }
 }
 
-/** The Muse access card: the token list with create (secret once) and revoke. `hostname`: the saved fixed hostname. */
-export function MuseDoorCard({ hostname = "" } = {}) {
+/** M-4378 (#5111 review): while the tab is shown, the list is read again this often, so "Last used" follows a connection. */
+export const MUSE_REFRESH_MS = 15_000;
+/**
+ * The Muse access card: the token list with create (secret once) and revoke. `hostname`: the saved fixed hostname.
+ * `active`: its tab is shown — the list is read again each time it is, and every MUSE_REFRESH_MS while it stays shown.
+ */
+export function MuseDoorCard({ hostname = "", active = true } = {}) {
   const cloud = cloudDoorUrl(hostname);
   const [rows, setRows] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -107,7 +112,12 @@ export function MuseDoorCard({ hostname = "" } = {}) {
       setRows(r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false);
     } catch { setRows(false); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!active) return undefined;
+    load();
+    const timer = setInterval(() => { if (typeof document === "undefined" || document.visibilityState !== "hidden") load(); }, MUSE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active]);
   const create = async () => {
     const label = name.trim();
     if (!label || busy) return;

@@ -259,4 +259,26 @@ describe("POST /mcp/fleet records the token's last use (M-4378)", () => {
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { exAdmin: true })).status).toBe(401);
     expect(lastUsed()).toEqual([null]);
   });
+  it("a request refused after its waits records nothing (#5111 review): revoked while the service is held", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const pending = call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { hold: () => held });
+    for (let i = 0; i < 20 && !secret; i++) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 20));
+    const [id] = tokens.list().map(t => t.id);
+    tokens.revoke(id!);
+    release();
+    expect((await pending).status).toBe(401);
+    expect(lastUsed()).toEqual([null]);
+  });
+  it("…and the owner losing admin while it is held records nothing either", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    const pending = call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { hold: () => held });
+    await new Promise(r => setTimeout(r, 20));
+    ownerCurrent = false;
+    release();
+    expect((await pending).status).toBe(401);
+    expect(lastUsed()).toEqual([null]);
+  });
 });

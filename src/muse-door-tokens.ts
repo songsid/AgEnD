@@ -91,8 +91,15 @@ export class MuseDoorTokens {
     return { version: 1, tokens };
   }
 
+  private serialize(file: TokenFile): string { return JSON.stringify(file) + "\n"; }
+  /**
+   * M-4378 (#5111 review): read() refuses a file over MAX_FILE, and then no token reads (verify, list, revoke). An optional
+   * write (a last-use time) and a new token check this first. A revoke does not: it must take effect even there.
+   */
+  private fits(file: TokenFile): boolean { return Buffer.byteLength(this.serialize(file), "utf8") <= MAX_FILE; }
+
   private write(file: TokenFile): void {
-    try { atomicWriteFileSync(this.path, JSON.stringify(file) + "\n", { mode: 0o600 }); }
+    try { atomicWriteFileSync(this.path, this.serialize(file), { mode: 0o600 }); }
     catch { throw new MuseDoorTokenError("muse token file could not be written"); }
   }
 
@@ -112,6 +119,7 @@ export class MuseDoorTokens {
       personId, personLabel, createdAt: new Date().toISOString(), revokedAt: null,
     };
     file.tokens.push(record);
+    if (!this.fits(file)) throw new MuseDoorTokenError("muse token file is too large");
     this.write(file);
     return { record, secret };
   }
@@ -136,6 +144,7 @@ export class MuseDoorTokens {
     const last = found.lastUsedAt ? Date.parse(found.lastUsedAt) : NaN;
     if (Number.isFinite(last) && nowMs >= last && nowMs - last < MUSE_DOOR_LAST_USED_WRITE_MS) return false;
     found.lastUsedAt = new Date(nowMs).toISOString();
+    if (!this.fits(file)) return false;                             // optional: skipped near the size cap
     this.write(file);
     return true;
   }
