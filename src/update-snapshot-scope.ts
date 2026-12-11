@@ -127,7 +127,6 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("hub-member-invalidate.pending", "pre-commit", "Hub member invalidation"),
   home("kiro-v3", "pre-commit", "kiro engine at start"),
   home("kiro-engine-ledger.json", "pre-commit", "kiro engine at start"),
-  home("instance-provenance.json", "pre-commit", "which agent created which (instance-provenance.ts): reconciled at start, written at create and delete"),
   home("kiro-identity", "pre-commit", "kiro engine identity"),
   home(".update-journal", "pre-commit", "the update transaction"),
   ...HUB_OWNER_LEASE_FILES.map(name => home(name, "pre-commit", "Hub ownership lease")),

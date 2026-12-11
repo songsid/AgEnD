@@ -227,7 +227,10 @@ describe("General debug and tool-set authority (36525f1b)", () => {
     const start = vi.spyOn(lifecycle, "start").mockResolvedValue(undefined);
     Object.assign(r.fm, { lifecycle });
     const out = await r.call(caller, "create_instance", { directory: project, topic_name: "admin", ...(explicit ? { tool_set: "full" } : {}), toolSetCaller: "someone-else" });
-    expect(r.config.instances[caller]).toEqual(before); expect(removeTopic).not.toHaveBeenCalled();
+    // M-4372: a create that succeeds gives its caller a nonce (creator records); nothing else of the caller changes.
+    const { agent_nonce: minted, ...callerNow } = r.config.instances[caller]!;
+    expect(callerNow).toEqual(before); expect(removeTopic).not.toHaveBeenCalled();
+    if (self) expect(minted).toBeUndefined(); else expect(minted).toMatch(/^[0-9a-f]{32}$/);
     if (self) {
       expect(out.result).toBeNull(); expect(out.error).toMatch(/own tool_set.*#804\/#814/);
       expect(r.saveFleetConfig).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled();

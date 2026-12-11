@@ -6,7 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
-import type { InstanceProvenance } from "./instance-provenance.js";
+import { pinCreator, renewProvenance, stampChild, type CreatorPin } from "./instance-provenance.js";
 import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
@@ -298,8 +298,6 @@ export interface LifecycleContext {
   readonly fleetConfig: FleetConfig | null;
   readonly logger: Logger;
   readonly dataDir: string;
-  /** M-4372: which agent created which (instance-provenance.ts); absent in harnesses that don't need it. */
-  readonly instanceProvenance?: Pick<InstanceProvenance, "pin" | "recordChild" | "get" | "drop" | "restore">;
   getSettingsConfigPath?(): string;
   readonly routing: RoutingEngine;
   readonly instanceIpcClients: Map<string, InstanceClient>;
@@ -2777,12 +2775,17 @@ export class InstanceLifecycle {
     } catch { return null; }
   }
 
-  async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null): Promise<void> {
+  async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null,
+    /** M-4372 (#5104 review): a creator delete's grant is asked at every check here too, the last one right before rm. */
+    authorization?: ExplicitInstanceRemoval): Promise<void> {
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config?.worktree_source || !config.working_directory) return;
     let superseded = false;
     const check = (): void => {
-      try { execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded"); }
+      try {
+        execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded");
+        if (authorization) assertRemovalGranted(authorization, name);
+      }
       catch (err) { superseded = true; throw err; }
     };
     const path = config.working_directory, source = config.worktree_source, instanceDir = this.ctx.getInstanceDir(name);
@@ -2963,7 +2966,7 @@ export class InstanceLifecycle {
     // entry and its worktree, the agent stopped. A record left by a folder already gone is pruned (a worktree set
     // aside by a removal is locked, so a prune keeps it).
     if (config.worktree_source && config.working_directory && !authorization.discardChanges) {
-      check(); await this.removeWorktreeKeepingWork(name, execution, group); check();
+      check(); await this.removeWorktreeKeepingWork(name, execution, group, authorization); check();
       await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined); check();
     } else if (config.worktree_source && config.working_directory) {
       // The person chose to discard what is there: git removes it with --force, or rm as the backstop.
@@ -3062,6 +3065,8 @@ export class InstanceLifecycle {
      * right before the config write (after every await), so a revoke during the topic's creation creates nothing.
      */
     exact?: { name: string; marker: string; current: () => boolean },
+    /** M-4372 (#5104 review): deploy_template pins its caller once, for all its members (else: pinned here). */
+    deploymentCreator?: CreatorPin | null,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
@@ -3089,10 +3094,10 @@ export class InstanceLifecycle {
     // Backstop for create_instance and deploy_template: the caller's resolved
     // profile caps the child, including a fleet default copied onto it.
     const grantCaller = originCaller || toolSetCaller || "";
-    // M-4372 (#5104 review): the authenticated calling agent's nonce, pinned at admission (before any await). The child
-    // is recorded at the commit only while it is still the caller's: one replaced or re-created meanwhile gets nothing.
-    const creatorNonce = originCaller && Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, originCaller)
-      ? this.ctx.instanceProvenance?.pin(originCaller) ?? null : null;
+    // M-4372 (#5104 review): the authenticated calling agent, pinned at admission (before any await). The child is
+    // credited at the commit only while it is still the same agent: one replaced or re-created meanwhile gets nothing.
+    const creatorPin = deploymentCreator !== undefined ? deploymentCreator
+      : originCaller ? pinCreator(this.ctx.fleetConfig?.instances, originCaller) : null;
     if (grantCaller && this.ctx.fleetConfig) {
       const instances = this.ctx.fleetConfig.instances;
       const creatorConfig = instances && Object.hasOwn(instances, grantCaller) ? instances[grantCaller] : undefined;
@@ -3405,15 +3410,14 @@ export class InstanceLifecycle {
           throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true — set it to false in the defaults first");
         }
         this.ctx.fleetConfig!.instances[newInstanceName!] = instanceConfig;
+        // M-4372: the caller pinned at admission is the child's creator, written in this same save; a caller that is no
+        // longer that agent credits nothing (the child then has no creator: only itself or General may delete it).
+        if (!stampChild(this.ctx.fleetConfig!.instances, instanceConfig, creatorPin) && creatorPin) {
+          this.ctx.logger.info({ name: newInstanceName, caller: creatorPin.caller }, "The creating agent changed during the create; the new agent has no creator");
+        }
         if (createdTopicId != null) this.ctx.routing.register(createdTopicId, { kind: "instance", name: newInstanceName! });
         try { this.ctx.saveFleetConfig(); }
         finally { createUndo = settingsUndo((this.ctx.getSettingsConfigPath?.() ?? join(this.ctx.dataDir, "fleet.yaml")), beforeCreate, this.ctx.fleetConfig, [["instances", newInstanceName!]]); }
-        // M-4372: after the commit, the calling agent pinned at admission is recorded as its creator. A failed record
-        // write, or a caller whose nonce changed meanwhile, leaves the child with no creator (only itself or General may
-        // delete it); the create still succeeds.
-        if (originCaller && creatorNonce && originCaller !== newInstanceName && Object.hasOwn(this.ctx.fleetConfig!.instances, originCaller)) {
-          this.ctx.instanceProvenance?.recordChild(newInstanceName!, originCaller, creatorNonce);
-        }
       };
       if (execution) execution.mutate(persist); else persist();
       if (originCaller) this.ctx.inheritContactOrigin?.(originCaller, newInstanceName);
@@ -3467,7 +3471,7 @@ export class InstanceLifecycle {
   async handleDelete(
     args: LifecycleDeleteArgs,
     respond: (result: unknown, error?: string) => void,
-    /** M-4372: a creator delete's grant (InstanceProvenance.grant), asked again before every destructive step. */
+    /** M-4372: a creator delete's grant (instance-provenance.ts creatorGrant), asked again before every destructive step. */
     stillGranted?: () => boolean,
   ): Promise<void> {
     const instanceName = args.name;
@@ -3574,11 +3578,10 @@ export class InstanceLifecycle {
     // M-4349: the replacement is not the agent a Fleet door operation made, so it never carries that operation's marker
     // (its first task, if still waiting, then fails instead of reaching the replacement). A rollback restores it.
     delete instanceConfig.door_operation;
-    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: its record goes durably
-    // before the replacement is saved (#5104 review: else a restart could bring it back), and a rollback puts it back.
-    const priorProvenance = this.ctx.instanceProvenance?.get(newName);
+    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: a fresh nonce of its own
+    // and no creator, in the same save (a rollback restores the old entry, nonces included).
+    renewProvenance(instanceConfig);
     try {
-      this.ctx.instanceProvenance?.drop(newName);
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });
       this.ctx.saveFleetConfig();
@@ -3616,7 +3619,6 @@ export class InstanceLifecycle {
       this.ctx.fleetConfig!.instances[instanceName] = savedConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: instanceName });
       this.ctx.saveFleetConfig();
-      this.ctx.instanceProvenance?.restore(instanceName, priorProvenance);
       respond(null, `Failed to replace instance: ${(err as Error).message}. Old instance config restored (stopped).`);
     }
   }

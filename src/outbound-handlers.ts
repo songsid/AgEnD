@@ -1,3 +1,4 @@
+import { creatorGrant, pinCreator } from "./instance-provenance.js";
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { redactForAgent } from "./settings-redaction.js";
 import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
@@ -94,8 +95,6 @@ function hubContactRefusal(ctx: OutboundContext, agent: string): string {
 
 /** Shared context available to all outbound tool handlers. */
 export interface OutboundContext {
-  /** M-4372: which agent created which (instance-provenance.ts): a creator may delete what it created. */
-  readonly instanceProvenance?: Pick<import("./instance-provenance.js").InstanceProvenance, "grant">;
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   requestDeliveryView?(deliveryId:string):{view:import("./request-context-view.js").RequestProvenanceView;body:string}|null;
@@ -2290,9 +2289,10 @@ const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const callerConfig = ctx.fleetConfig?.instances[caller];
   const isSelf = targetName === caller;
   const isCoordinator = callerConfig?.general_topic === true;
-  // M-4372: or the agent that created it, by the Fleet's own record (never fleet.yaml or arguments). Its grant is bound
-  // to both agents' nonces and asked again before every destructive step of the removal (#5104 review).
-  const grant = !isSelf && !isCoordinator && !!callerConfig ? ctx.instanceProvenance?.grant(caller, targetName) ?? null : null;
+  // M-4372: or the agent that created it, by the nonces only the Fleet writes on both entries (instance-provenance.ts;
+  // never from arguments or Settings). The grant is bound to both agents and asked again before every destructive step
+  // of the removal (#5104 review).
+  const grant = !isSelf && !isCoordinator && !!callerConfig ? creatorGrant(() => ctx.fleetConfig?.instances, caller, targetName) : null;
   if (!isSelf && !isCoordinator && !grant) {
     respond(null, `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`);
     return;
@@ -2590,6 +2590,9 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   const deploymentName = deploymentNameArg || templateName;
   // Its topics are made in the caller's world and the instances bound to it, as create_instance does.
   const callerAdapterId = meta?.instanceName ? ctx.getWorldForInstance?.(meta.instanceName)?.id : undefined;
+  // M-4372 (#5104 review): the caller pinned once, before any await, for every member: a caller replaced partway through
+  // the deployment is credited with none of the members created after it.
+  const deploymentCreator = meta?.instanceName ? pinCreator(ctx.fleetConfig?.instances, meta.instanceName) : null;
 
   // Reject relative paths; require absolute or ~-prefixed. Resolve and normalize (collapses `..`).
   const expanded = rawDirectory.replace(/^~/, process.env.HOME || "~");
@@ -2677,7 +2680,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
             const r = res as { name: string; status?: string };
             resolve({ success: true, name: r.name, status: r.status });
           }
-        }, callerAdapterId, undefined, undefined, meta?.instanceName, meta?.instanceName);
+        }, callerAdapterId, undefined, undefined, meta?.instanceName, meta?.instanceName, undefined, deploymentCreator);
       });
 
       if (!result.success) {

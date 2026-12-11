@@ -1,12 +1,13 @@
 /**
- * M-4372: an agent may delete the agents it created. Which agent created which is the Fleet's own record
- * (instance-provenance.ts), out of fleet.yaml, so Settings and an agent's config tools can't reach it. A creator is
- * bound by its nonce: a later agent under a removed creator's name gets none of the old one's authority.
- * deployed_by (teardown's authority) stays in fleet.yaml, and Settings keeps its stored value whatever a request sends.
- * Real FleetManager; agent starts are stubbed (no CLI, no tmux).
+ * M-4372: an agent may delete the agents it created. Which agent created which is written by the Fleet alone, on the
+ * agents' own fleet.yaml entries (instance-provenance.ts, design B of the #5104 review): `agent_nonce`, and the
+ * creator's name and nonce. Settings and an agent's config tools can't write them (FLEET_WRITTEN_INSTANCE_KEYS), so a
+ * creator is bound by its nonce: a later agent under a removed or replaced creator's name gets none of its authority.
+ * deployed_by (teardown's authority) is protected the same way. Real FleetManager; agent starts are stubbed.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -17,7 +18,8 @@ import { outboundHandlers } from "../src/outbound-handlers.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { getEffectiveInstanceDefaults } from "../src/config.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
-import { InstanceProvenance, INSTANCE_PROVENANCE_FILE } from "../src/instance-provenance.js";
+import { isCreator, PROVENANCE_KEYS } from "../src/instance-provenance.js";
+import { authorizeExplicitInstanceRemoval, RemovalGrantEndedError } from "../src/instance-removal.js";
 
 const dirs: string[] = [];
 const managers: FleetManager[] = [];
@@ -28,6 +30,15 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
+const NONCE = /^[0-9a-f]{32}$/;
+const PLANTED = { agent_nonce: "a".repeat(32), created_by: "planter", creator_nonce: "b".repeat(32) };
+/** A git repository to deploy from: a template's members each get a worktree on their own branch. */
+function repo() {
+  const dir = temp("agend-4372-repo-");
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir, stdio: "pipe" });
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir, stdio: "pipe" });
+  return dir;
+}
 
 /** lead and other may create agents; admin is General. `extra` adds instances. */
 function fleet(extra: Record<string, Record<string, unknown>> = {}, dataDir = temp("agend-4372-fleet-")) {
@@ -57,15 +68,22 @@ function fleet(extra: Record<string, Record<string, unknown>> = {}, dataDir = te
     return out.result.name as string;
   };
   const saved = () => (yaml.load(readFileSync(configPath, "utf8")) as { instances: Record<string, Record<string, unknown>> }).instances;
-  const ledgerFile = () => JSON.parse(readFileSync(join(dataDir, INSTANCE_PROVENANCE_FILE), "utf8")) as Record<string, unknown>;
-  return { fm, call, create, saved, ledgerFile, dataDir, configPath };
+  const creatorOf = (caller: string, target: string) => isCreator(fm.fleetConfig?.instances, caller, target);
+  const entry = (name: string) => fm.fleetConfig!.instances[name] as unknown as Record<string, unknown>;
+  return { fm, call, create, saved, creatorOf, entry, dataDir, configPath };
 }
 const denied = (caller: string) => `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`;
-/** Makes the ledger's file writes fail (or work again). */
-const failLedgerWrites = (fm: FleetManager, fail: boolean) => {
-  const p = fm.instanceProvenance as unknown as { write: unknown; realWrite?: unknown };
-  p.realWrite ??= p.write;
-  p.write = fail ? () => { throw new Error("EIO: disk full"); } : p.realWrite;
+const REFUSED = /^delete_instance refused: .* was replaced, or its creator was, while it was being deleted\. The delete stopped partway: /;
+
+/** A promise the test settles by hand. */
+function held<T>() { let release!: (v: T) => void; const promise = new Promise<T>(r => { release = r; }); return { promise, release }; }
+const replaceable = (f: ReturnType<typeof fleet>, name: string) =>
+  (f.fm.lifecycle as unknown as { daemons: Map<string, unknown> }).daemons.set(name, { collectHandoverContext: () => "" });
+const replace = async (f: ReturnType<typeof fleet>, name: string) => {
+  replaceable(f, name);
+  let result: unknown, error: string | undefined;
+  await f.fm.lifecycle.handleReplace({ name, reason: "test" }, (value, err) => { result = value; error = err; });
+  return { result, error };
 };
 
 describe("delete_instance: the agent itself, General, or the agent that created it", () => {
@@ -89,269 +107,108 @@ describe("delete_instance: the agent itself, General, or the agent that created 
     expect((await f.call("delete_instance", { name: grandkid }, kid)).error).toBeUndefined();
   });
 
-  it("deploy_template's caller is the deployed agents' creator", async () => {
+  it("deploy_template's caller is every deployed agent's creator", async () => {
     const f = fleet();
-    f.fm.fleetConfig!.templates = { pair: { instances: { a: { working_directory: temp("agend-4372-t-") } } } } as never;
-    const out = await f.call("deploy_template", { template: "pair", name: "d1", directory: temp("agend-4372-d-") }, "lead");
+    f.fm.fleetConfig!.templates = { pair: { instances: { a: {}, b: {} } } } as never;
+    const out = await f.call("deploy_template", { template: "pair", name: "d1", directory: repo(), branch: "main" }, "lead");
     expect(out.error).toBeUndefined();
-    const deployed = Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes("deployment:d1"))!;
-    expect(f.fm.instanceProvenance.isCreator("lead", deployed)).toBe(true);
-    expect((await f.call("delete_instance", { name: deployed }, "other")).error).toBe(denied("other"));
+    const members = Object.keys(f.fm.fleetConfig!.instances).filter(n => f.fm.fleetConfig!.instances[n]!.tags?.includes("deployment:d1"));
+    expect(members).toHaveLength(2);
+    for (const m of members) expect(f.creatorOf("lead", m)).toBe(true);
+    expect((await f.call("delete_instance", { name: members[0]! }, "other")).error).toBe(denied("other"));
   });
 
-  it("created_by, deployed_by or a nonce in fleet.yaml or the arguments grants nothing", async () => {
+  it("the record is written with the create, in the same save, and holds after a restart", async () => {
+    const f = fleet();
+    const saves = vi.spyOn(f.fm, "saveFleetConfig");
+    const kid = await f.create("lead");
+    const onDisk = f.saved();
+    expect(onDisk.lead!.agent_nonce).toMatch(NONCE);
+    expect(onDisk[kid]).toMatchObject({ created_by: "lead", creator_nonce: onDisk.lead!.agent_nonce });
+    expect(onDisk[kid]!.agent_nonce).toMatch(NONCE);
+    expect(onDisk[kid]!.agent_nonce).not.toBe(onDisk.lead!.agent_nonce);
+    // One save wrote both the child and its creator's nonce: nothing between them.
+    expect(saves.mock.calls.length).toBe(1);
+    const second = await f.create("lead");
+    expect(f.saved()[second]!.creator_nonce).toBe(onDisk.lead!.agent_nonce);     // the caller's nonce is minted once
+    const again = fleet({}, f.dataDir);
+    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
+  });
+});
+
+describe("bound by nonce, not name (#5104 review)", () => {
+  it("nonce compare: the creator named on a child, with another nonce (or none, or not a nonce), is not its creator", () => {
+    const n = "c".repeat(32);
+    const at = (lead: Record<string, unknown>, kid: Record<string, unknown>) => isCreator({ lead, kid } as never, "lead", "kid");
+    expect(at({ agent_nonce: n }, { created_by: "lead", creator_nonce: n })).toBe(true);
+    expect(at({ agent_nonce: "d".repeat(32) }, { created_by: "lead", creator_nonce: n })).toBe(false);
+    expect(at({}, { created_by: "lead", creator_nonce: n })).toBe(false);
+    expect(at({ agent_nonce: n }, { created_by: "lead" })).toBe(false);
+    expect(at({ agent_nonce: n }, { created_by: "other", creator_nonce: n })).toBe(false);
+    expect(at({ agent_nonce: "x" }, { created_by: "lead", creator_nonce: "x" })).toBe(false);
+    expect(at({ agent_nonce: n.toUpperCase() }, { created_by: "lead", creator_nonce: n.toUpperCase() })).toBe(false);
+    expect(isCreator({ lead: { agent_nonce: n, created_by: "lead", creator_nonce: n } } as never, "lead", "lead")).toBe(false);
+    expect(isCreator(undefined, "lead", "kid")).toBe(false);
+  });
+
+  it("an agent with none of the keys, or only created_by, has no creator", async () => {
     const f = fleet({ planted: { working_directory: temp("agend-4372-w-"), created_by: "other", deployed_by: "other" } });
     expect((await f.call("delete_instance", { name: "planted" }, "other")).error).toBe(denied("other"));
-    const kid = await f.create("lead", { created_by: "other" });
-    expect((await f.call("delete_instance", { name: kid }, "other")).error).toBe(denied("other"));
+  });
+
+  it("the replacement is not the old agent: a fresh nonce, no creator, and no authority over the old one's children, also after a restart", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    f.fm.fleetConfig!.instances[kid]!.tool_set = "coordinator";
+    const grandkid = await f.create(kid);
+    const oldKidNonce = f.entry(kid).agent_nonce;
+    expect((await replace(f, kid)).result).toMatchObject({ success: true, new_name: kid });
+    expect(f.entry(kid).agent_nonce).toMatch(NONCE);
+    expect(f.entry(kid).agent_nonce).not.toBe(oldKidNonce);
+    expect(f.entry(kid).created_by).toBeUndefined();
+    expect(f.entry(kid).creator_nonce).toBeUndefined();
+    expect(f.saved()[kid]!.agent_nonce).toBe(f.entry(kid).agent_nonce);
     expect(f.saved()[kid]!.created_by).toBeUndefined();
-  });
-});
-
-/** A promise the test settles by hand. */
-function held<T>() { let release!: (v: T) => void; const promise = new Promise<T>(r => { release = r; }); return { promise, release }; }
-/** A ledger on its own, with file writes that fail while `failing.on` is true. */
-function ledger() {
-  const failing = { on: false };
-  const path = join(temp("agend-4372-p-"), INSTANCE_PROVENANCE_FILE);
-  const p = new InstanceProvenance(path, undefined, ((file: string, data: string, opts: unknown) => {
-    if (failing.on) throw new Error("EIO: disk full");
-    writeFileSync(file, data, opts as never);
-  }) as never);
-  const onDisk = () => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}) as Record<string, unknown>;
-  return { p, failing, path, onDisk };
-}
-const replaceable = (f: ReturnType<typeof fleet>, name: string) =>
-  (f.fm.lifecycle as unknown as { daemons: Map<string, unknown> }).daemons.set(name, { collectHandoverContext: () => "" });
-const replace = async (f: ReturnType<typeof fleet>, name: string) => {
-  replaceable(f, name);
-  let result: unknown, error: string | undefined;
-  await f.fm.lifecycle.handleReplace({ name, reason: "test" }, (value, err) => { result = value; error = err; });
-  return { result, error };
-};
-
-describe("bound by nonce, not name (Fable's conditions 1 and 2; #5104 review)", () => {
-  it("nonce compare: an agent named as the creator, with another nonce, is not the creator", () => {
-    const { p } = ledger();
-    expect(p.recordChild("kid", "lead", p.pin("lead")!)).toBe(true);
-    expect(p.isCreator("lead", "kid")).toBe(true);
-    p.forget("lead");
-    p.recordChild("other-kid", "lead", p.pin("lead")!);   // lead gets a fresh nonce
-    expect(p.get("kid")).toMatchObject({ created_by: "lead" });
-    expect(p.isCreator("lead", "kid")).toBe(false);
-    expect(p.isCreator("lead", "other-kid")).toBe(true);
-    expect(p.isCreator("other", "kid")).toBe(false);
-    expect(p.isCreator("kid", "kid")).toBe(false);
-  });
-
-  it("creation reset: a name a save adds or removes loses its record before the save is written", () => {
-    const { p, onDisk } = ledger();
-    p.recordChild("kid", "lead", p.pin("lead")!);
-    p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } });
-    expect(p.get("lead")).toBeUndefined();
-    expect(Object.keys(onDisk())).not.toContain("lead");
-    expect(p.isCreator("lead", "kid")).toBe(false);
-    p.recordChild("kid2", "lead", p.pin("lead")!);
-    p.beforeSave({ instances: { lead: {}, kid2: {} } }, { instances: { lead: {} } });
-    expect(p.get("kid2")).toBeUndefined();
-    expect(Object.keys(onDisk())).not.toContain("kid2");
-    expect(p.get("lead")).toBeDefined();
-  });
-
-  it("P2-1: a restart while ledger writes still fail through a removal and a same-name re-create gives the new agent nothing: the re-create is refused", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    const lead = { ...f.fm.fleetConfig!.instances.lead! };
-    failLedgerWrites(f.fm, true);
-    expect((await f.call("delete_instance", { name: "lead" }, "admin")).error).toBeUndefined();
-    expect(Object.keys(f.ledgerFile())).toContain("lead");                    // the removal wasn't written
-    f.fm.fleetConfig!.instances.lead = lead as never;
-    expect(() => f.fm.saveFleetConfig()).toThrow(/AgEnD couldn't write which agent created which, so the change isn't saved/);
-    expect(f.saved().lead).toBeUndefined();
-    // A restart, the writes still failing from the start: lead isn't in fleet.yaml, so the reconcile drops it from
-    // memory, but the file keeps it, and a re-add is refused again.
-    const saving = vi.spyOn(InstanceProvenance.prototype as unknown as { save(): boolean }, "save").mockReturnValue(false);
+    expect((await f.call("delete_instance", { name: grandkid }, kid)).error).toBe(denied(kid));   // not its children's creator
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));   // nobody's child
     const again = fleet({}, f.dataDir);
-    expect(again.fm.instanceProvenance.get("lead")).toBeUndefined();
-    expect(Object.keys(again.ledgerFile())).toContain("lead");
-    again.fm.fleetConfig!.instances.lead = lead as never;
-    expect(() => again.fm.saveFleetConfig()).toThrow(/the change isn't saved/);
-    expect(again.saved().lead).toBeUndefined();
-    saving.mockRestore();
-    again.fm.saveFleetConfig();
-    expect(Object.keys(again.ledgerFile())).not.toContain("lead");
+    expect((await again.call("delete_instance", { name: grandkid }, kid)).error).toBe(denied(kid));
     expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-    expect((await fleet({}, f.dataDir).call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
   });
 
-  it("A: after a removal whose write failed, a re-add whose ledger write fails too is refused, though memory has no record", () => {
-    const { p, failing, onDisk } = ledger();
-    p.recordChild("kid", "lead", p.pin("lead")!);
-    failing.on = true;
-    p.beforeSave({ instances: { lead: {}, kid: {} } }, { instances: { kid: {} } });      // removal: best effort
-    expect(p.get("lead")).toBeUndefined();
-    expect(Object.keys(onDisk())).toContain("lead");
-    expect(() => p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } })).toThrow(/isn't saved/);
-    failing.on = false;
-    p.beforeSave({ instances: { kid: {} } }, { instances: { kid: {}, lead: {} } });
-    expect(Object.keys(onDisk())).not.toContain("lead");
-  });
-
-  it("A: an unreadable file may hold any name: a re-add needs a successful write", () => {
-    const { p, failing, path } = ledger();
-    writeFileSync(path, "{ not json");
-    failing.on = true;
-    expect(() => p.beforeSave({ instances: {} }, { instances: { lead: {} } })).toThrow(/isn't saved/);
-    failing.on = false;
-    p.beforeSave({ instances: {} }, { instances: { lead: {} } });
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({});
-  });
-
-  it("B: a broken ledger refuses no ordinary save and no create of a name it never had", async () => {
+  it("a replaced creator has no authority over its predecessor's children", async () => {
     const f = fleet();
-    failLedgerWrites(f.fm, true);
-    f.fm.fleetConfig!.instances.other!.description = "edited";
-    expect(() => f.fm.saveFleetConfig()).not.toThrow();
-    expect(f.saved().other!.description).toBe("edited");
     const kid = await f.create("lead");
-    expect(f.saved()[kid]).toBeDefined();
-  });
-
-  it("D: the admission pin is durable or absent: a failed mint creates the child with no creator, and no in-memory nonce", async () => {
-    const f = fleet();
-    const warn = vi.spyOn(f.fm.logger, "warn");
-    failLedgerWrites(f.fm, true);
-    const kid = await f.create("lead");
-    expect(f.saved()[kid]).toBeDefined();
-    expect(f.fm.instanceProvenance.get("lead")).toBeUndefined();
-    expect(f.fm.instanceProvenance.get(kid)).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.anything(), "instance provenance not saved");
-    failLedgerWrites(f.fm, false);
+    expect((await replace(f, "lead")).result).toMatchObject({ success: true });
     expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
   });
 
-  it("a failed record write at the commit leaves the child with no creator; the create still stands", async () => {
-    const f = fleet();
-    const p = f.fm.instanceProvenance as unknown as { write: (...a: unknown[]) => void };
-    const real = p.write; let writes = 0;
-    p.write = (...a: unknown[]) => { if (++writes === 2) throw new Error("EIO: disk full"); real(...a); };   // 1: the pin, 2: the child
-    const kid = await f.create("lead");
-    expect(f.saved()[kid]).toBeDefined();
-    expect(f.fm.instanceProvenance.get("lead")).toBeDefined();
-    expect(f.fm.instanceProvenance.get(kid)).toBeUndefined();
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-
-  it("interruption between the config and ledger writes: a create whose record never got written has no creator after a restart", async () => {
-    const f = fleet();
-    vi.spyOn(f.fm.instanceProvenance, "recordChild").mockReturnValue(false);   // the process ends between the two writes
-    const kid = await f.create("lead");
-    const again = fleet({}, f.dataDir);
-    expect(again.fm.instanceProvenance.get(kid)).toBeUndefined();
-    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-
-  it("interruption between the ledger and config writes: a replace whose drop was written, then cut off, leaves the agent with less authority, never more", async () => {
+  it("rollback: a replace that fails restores the old entry, nonces included, so the agent is still its children's creator", async () => {
     const f = fleet();
     const kid = await f.create("lead");
-    vi.spyOn(f.fm, "saveFleetConfig").mockImplementationOnce(() => { failLedgerWrites(f.fm, true); throw new Error("the process ends"); });
-    expect((await replace(f, "lead")).error).toMatch(/Failed to replace instance/);
-    const again = fleet({}, f.dataDir);
-    expect(again.saved().lead).toBeDefined();
-    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-
-  it("startup reconcile: a record whose agent isn't in fleet.yaml goes, in memory and in the file", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    expect(Object.keys(f.ledgerFile())).toEqual(expect.arrayContaining(["lead", kid]));
-    const doc = yaml.load(readFileSync(f.configPath, "utf8")) as { instances: Record<string, unknown> };
-    delete doc.instances.lead;
-    writeFileSync(f.configPath, yaml.dump(doc));
-    const again = fleet({}, f.dataDir);
-    expect(again.fm.instanceProvenance.get("lead")).toBeUndefined();
-    expect(Object.keys(again.ledgerFile())).not.toContain("lead");
-    expect(again.fm.instanceProvenance.get(kid)).toMatchObject({ created_by: "lead" });
-  });
-
-  it("a reload drops the record of an agent re-added by hand, in memory and in the file", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    const doc = yaml.load(readFileSync(f.configPath, "utf8")) as { instances: Record<string, unknown> };
-    const lead = doc.instances.lead;
-    delete doc.instances.lead;
-    writeFileSync(f.configPath, yaml.dump(doc));
-    failLedgerWrites(f.fm, true);
-    f.fm.loadConfig(f.configPath);
-    expect(Object.keys(f.ledgerFile())).toContain("lead");
-    failLedgerWrites(f.fm, false);
-    doc.instances.lead = lead;
-    writeFileSync(f.configPath, yaml.dump(doc));
-    f.fm.loadConfig(f.configPath);
-    expect(Object.keys(f.ledgerFile())).not.toContain("lead");
-    expect(fleet({}, f.dataDir).fm.instanceProvenance.isCreator("lead", kid)).toBe(false);
-  });
-
-  it("a missing ledger reads as no creator, never as a match: no file, or no ledger at all (a FleetManager with no dataDir)", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    rmSync(join(f.dataDir, INSTANCE_PROVENANCE_FILE));
-    const again = fleet({}, f.dataDir);
-    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-    // No ledger at all: the creator check finds nothing to match.
-    const noLedger = Object.create(again.fm, { instanceProvenance: { value: undefined } });
-    let error: string | undefined;
-    await outboundHandlers.get("delete_instance")!(noLedger as never, { name: kid }, (_r, e) => { error = e; }, { instanceName: "lead" } as never);
-    expect(error).toBe(denied("lead"));
-    expect(again.saved()[kid]).toBeDefined();
-  });
-
-  it("an unreadable ledger file: nobody is anyone's creator", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    writeFileSync(join(f.dataDir, INSTANCE_PROVENANCE_FILE), "{ not json");
-    const again = fleet({}, f.dataDir);
-    expect((await again.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-});
-
-describe("replace_instance (Fable's condition 3)", () => {
-  it("the replacement is not the old agent: it loses its record durably, and so its authority over the old one's children", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    expect((await replace(f, "lead")).result).toMatchObject({ success: true, new_name: "lead" });
-    expect(f.fm.instanceProvenance.get("lead")).toBeUndefined();
-    expect(Object.keys(f.ledgerFile())).not.toContain("lead");
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-    expect((await fleet({}, f.dataDir).call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-
-  it("P2-1: a replace whose drop can't be written is refused before its save; the agent keeps its record", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    failLedgerWrites(f.fm, true);
-    expect((await replace(f, "lead")).error).toMatch(/AgEnD couldn't write which agent created which, so the agent isn't replaced/);
-    failLedgerWrites(f.fm, false);
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
-  });
-
-  it("a rollback whose restore can't be written keeps no record in memory either: memory never grants more than the file", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    vi.spyOn(f.fm.lifecycle, "start").mockImplementationOnce(async () => { failLedgerWrites(f.fm, true); throw new Error("spawn failed"); });
-    expect((await replace(f, "lead")).error).toMatch(/Failed to replace instance/);
-    expect(f.fm.instanceProvenance.get("lead")).toBeUndefined();
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
-  });
-
-  it("rollback restore: a replace that fails puts the record back, so the agent is still its children's creator", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    const before = f.fm.instanceProvenance.get("lead");
+    const before = { ...f.entry("lead") };
     vi.spyOn(f.fm.lifecycle, "start").mockRejectedValueOnce(new Error("spawn failed"));
     expect((await replace(f, "lead")).error).toMatch(/Failed to replace instance/);
-    expect(f.fm.instanceProvenance.get("lead")).toEqual(before);
+    expect(f.entry("lead").agent_nonce).toBe(before.agent_nonce);
+    expect(f.saved().lead!.agent_nonce).toBe(before.agent_nonce);
     expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
+  });
+
+  it("a creator removed, then re-made under its name, has none of the old one's authority", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const dir = f.entry("lead").working_directory as string;
+    expect((await f.call("delete_instance", { name: "lead" }, "admin")).error).toBeUndefined();
+    expect((await settingsRequest(f.fm, "/api/settings/fleet/instances", "POST", { name: "lead", working_directory: dir, tool_set: "coordinator" })).status).toBe(200);
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
+    const made = await f.create("lead");                                 // its own first create mints a new nonce
+    expect(f.creatorOf("lead", made)).toBe(true);
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
+  });
+
+  it("an entry the save didn't write (no fleet.yaml path) never grants: the dataDir-less FleetManager reads no creator", () => {
+    const fm = Object.create(FleetManager.prototype) as FleetManager;
+    expect(isCreator((fm as unknown as { fleetConfig?: { instances?: never } }).fleetConfig?.instances, "lead", "kid")).toBe(false);
   });
 });
 
@@ -374,23 +231,32 @@ describe("P2-2: a create credits the caller pinned at admission", () => {
     gates[0]!.release(String(902));
     const { result, error } = await creating;
     expect(error).toBeUndefined();
-    expect(f.fm.instanceProvenance.get(result.name)).toBeUndefined();
+    expect(f.entry(result.name).created_by).toBeUndefined();
     expect((await f.call("delete_instance", { name: result.name }, "lead")).error).toBe(denied("lead"));
   });
 
-  it("a held deploy_template member whose caller is replaced meanwhile credits nobody", async () => {
+  it("(a) a deploy pins its caller once: a caller replaced between two members credits it with the first only", async () => {
     const f = fleet();
-    f.fm.fleetConfig!.templates = { pair: { instances: { a: { working_directory: temp("agend-4372-t-") } } } } as never;
+    f.fm.fleetConfig!.templates = { pair: { instances: { a: {}, b: {} } } } as never;
     const gates = holdTopics(f);
-    const deploying = f.call("deploy_template", { template: "pair", name: "d1", directory: temp("agend-4372-d-") }, "lead");
+    const deploying = f.call("deploy_template", { template: "pair", name: "d1", directory: repo(), branch: "main" }, "lead");
     await until(() => gates.length === 1);
-    expect((await replace(f, "lead")).result).toMatchObject({ success: true });
     gates[0]!.release(String(903));
+    await until(() => gates.length === 2);                                   // the first member is committed
+    expect((await replace(f, "lead")).result).toMatchObject({ success: true });
+    gates[1]!.release(String(904));
     expect((await deploying).error).toBeUndefined();
-    const member = Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes("deployment:d1"))!;
-    expect(member).toBeDefined();
-    expect(f.fm.instanceProvenance.get(member)).toBeUndefined();
-    expect((await f.call("delete_instance", { name: member }, "lead")).error).toBe(denied("lead"));
+    const [first, second] = ["a", "b"].map(role => Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes(`role:${role}`))!);
+    expect(f.entry(first!).created_by).toBe("lead");                         // the old lead's: no authority for the new one
+    expect(f.entry(second!).created_by).toBeUndefined();
+    for (const m of [first!, second!]) expect((await f.call("delete_instance", { name: m }, "lead")).error).toBe(denied("lead"));
+  });
+
+  it("a create whose caller is replaced before its admission pin credits the replacement, never the old one", async () => {
+    const f = fleet();
+    expect((await replace(f, "lead")).result).toMatchObject({ success: true });
+    const kid = await f.create("lead");
+    expect(f.creatorOf("lead", kid)).toBe(true);
   });
 });
 
@@ -410,7 +276,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect((await replace(f, kid)).result).toMatchObject({ success: true });
     const stop = vi.mocked(f.fm.lifecycle.stop); stop.mockClear();
     gate.release();
-    expect((await deleting).error).toMatch(/^delete_instance refused: .* changed while it was being deleted/);
+    expect((await deleting).error).toMatch(REFUSED);
     expect(f.saved()[kid]).toBeDefined();
     expect(stop).not.toHaveBeenCalledWith(kid, expect.anything());
   });
@@ -423,7 +289,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     await entered.promise;
     expect((await replace(f, "lead")).result).toMatchObject({ success: true });
     gate.release();
-    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect((await deleting).error).toMatch(REFUSED);
     expect(f.saved()[kid]).toBeDefined();
   });
 
@@ -436,9 +302,9 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     await entered.promise;
     expect((await f.call("delete_instance", { name: kid }, "admin")).error).toBeUndefined();
     expect(await f.create("lead", { directory: dir })).toBe(kid);
-    expect(f.fm.instanceProvenance.isCreator("lead", kid)).toBe(true);
+    expect(f.creatorOf("lead", kid)).toBe(true);
     gate.release();
-    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect((await deleting).error).toMatch(REFUSED);
     expect(f.saved()[kid]).toBeDefined();
   });
 
@@ -455,7 +321,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect((await replace(f, kid)).result).toMatchObject({ success: true });
     const stop = vi.mocked(f.fm.lifecycle.stop); stop.mockClear();
     gate.release();
-    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect((await deleting).error).toMatch(REFUSED);
     expect(group).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
     expect(worktree).not.toHaveBeenCalled();
@@ -474,7 +340,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect((await replace(f, "lead")).result).toMatchObject({ success: true });
     stop.mockClear();
     gate.release(null);
-    expect((await deleting).error).toMatch(/changed while it was being deleted/);
+    expect((await deleting).error).toMatch(REFUSED);
     expect(stop).not.toHaveBeenCalledWith(kid, expect.anything());
     expect(stop).not.toHaveBeenCalledWith(kid);
     expect(f.saved()[kid]).toBeDefined();
@@ -486,9 +352,57 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     const routing = (f.fm as unknown as { routing: { unregister(...a: unknown[]): unknown } }).routing;
     f.fm.fleetConfig!.instances[kid]!.topic_id = 904 as never;
     const real = routing.unregister.bind(routing);
-    vi.spyOn(routing, "unregister").mockImplementation((...a: unknown[]) => { f.fm.instanceProvenance.forget(kid); return real(...a); });
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toMatch(/changed while it was being deleted/);
+    // The caller gets another nonce (as a replace would give it) in the last synchronous step before the commit.
+    vi.spyOn(routing, "unregister").mockImplementation((...a: unknown[]) => { f.entry("lead").agent_nonce = "e".repeat(32); return real(...a); });
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toMatch(REFUSED);
     expect(f.saved()[kid]).toBeDefined();
+  });
+
+  it("the refusal is the approved text, byte for byte", () => {
+    expect(`delete_instance refused: ${new RemovalGrantEndedError("kid").message}.`).toBe("delete_instance refused: kid was replaced, or its creator was, while it was being deleted. The delete stopped partway: kid is still in the fleet, but it may be stopped and may have lost its schedules and team places.");
+  });
+
+  it("(b) the worktree helper asks the grant at every check, the last right before rm: a grant ending at any of them keeps the worktree", async () => {
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, stdio: "pipe" });
+    const run = async (endsAt: number | null) => {
+      const f = fleet();
+      const source = temp("agend-4372-src-");
+      git(source, "init", "-q", "-b", "main"); git(source, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x");
+      const path = join(temp("agend-4372-wt-"), "wt");
+      git(source, "worktree", "add", "-q", "-b", "kid-br", path);
+      f.fm.fleetConfig!.instances.kid = { working_directory: path, worktree_source: source } as never;
+      let asked = 0;
+      const authorization = authorizeExplicitInstanceRemoval("delete-instance-tool", { stillGranted: () => endsAt === null || asked++ < endsAt });
+      const err = await f.fm.lifecycle.removeWorktreeKeepingWork("kid", undefined, null, authorization).then(() => null, (e: unknown) => e);
+      return { err, kept: existsSync(join(path, ".git")), asked };
+    };
+    const all = await run(null);
+    expect(all.err).toBeNull();
+    expect(all.kept).toBe(false);
+    const count = (await run(Number.MAX_SAFE_INTEGER)).asked;
+    expect(count).toBeGreaterThanOrEqual(5);
+    for (const endsAt of [0, count - 1]) {
+      const r = await run(endsAt);
+      expect(r.err, `ends at check ${endsAt}`).toBeInstanceOf(RemovalGrantEndedError);
+      expect(r.kept, `ends at check ${endsAt}`).toBe(true);
+    }
+  });
+
+  it("the Windows branch asks the grant before and after the stop, and in the native removal's own predicate", async () => {
+    const f = fleet();
+    f.fm.fleetConfig!.instances.win = { runtime: "windows", working_directory: "C:\\w" } as never;
+    const removed: Array<() => boolean> = [];
+    vi.spyOn(f.fm as unknown as { nativeInstanceRuntime(): unknown }, "nativeInstanceRuntime").mockReturnValue({ remove: (_n: string, current: () => boolean) => { removed.push(current); } } as never);
+    let granted = false;
+    const auth = authorizeExplicitInstanceRemoval("delete-instance-tool", { stillGranted: () => granted });
+    await expect(f.fm.removeInstance("win", auth)).rejects.toBeInstanceOf(RemovalGrantEndedError);
+    expect(removed).toHaveLength(0);
+    granted = true;
+    await f.fm.removeInstance("win", auth);
+    expect(removed).toHaveLength(1);
+    expect(removed[0]!()).toBe(true);
+    granted = false;
+    expect(removed[0]!()).toBe(false);
   });
 
   it("General and self deletes carry no grant", async () => {
@@ -572,8 +486,99 @@ describe("deployed_by: only deploy_template writes it (Fable's condition 4)", ()
   it("teardown is unchanged: the agents' creator who didn't deploy them can't tear them down", async () => {
     const f = fleet();
     const kid = await f.create("lead", { tags: ["deployment:d2"] });
-    expect(f.fm.instanceProvenance.isCreator("lead", kid)).toBe(true);
+    expect(f.creatorOf("lead", kid)).toBe(true);
     expect((await f.call("teardown_deployment", { name: "d2" }, "lead")).error).toMatch(/^teardown_deployment denied: AgEnD has no record of who deployed "d2"/);
     expect(f.saved()[kid]).toBeDefined();
+  });
+});
+
+describe("Fleet-written keys: only the Fleet writes them (Fable's B conditions 1, 3 and 6)", () => {
+  const plantedIn = (e: Record<string, unknown> | undefined) => PROVENANCE_KEYS.filter(k => e?.[k] === (PLANTED as Record<string, unknown>)[k]);
+
+  it("table: every input path drops all three keys, and the Fleet's own values are what stays", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const mine = { ...f.entry(kid) }, leadNonce = f.entry("lead").agent_nonce;
+    let created = "";
+    const paths: Array<[string, () => Promise<unknown>, () => Record<string, unknown> | undefined]> = [
+      ["Settings PATCH", () => settingsRequest(f.fm, `/api/settings/fleet/instances/${kid}`, "PATCH", { description: "p", ...PLANTED }), () => f.entry(kid)],
+      ["Settings POST (collection)", () => settingsRequest(f.fm, "/api/settings/fleet/instances", "POST", { name: "s1", working_directory: temp("agend-4372-w-"), ...PLANTED }), () => f.entry("s1")],
+      ["Settings POST (named)", () => settingsRequest(f.fm, "/api/settings/fleet/instances/s2", "POST", { working_directory: temp("agend-4372-w-"), ...PLANTED }), () => f.entry("s2")],
+      ["Settings defaults PUT", () => settingsRequest(f.fm, "/api/settings/fleet/defaults", "PUT", { ...PLANTED }), () => f.fm.fleetConfig!.defaults as Record<string, unknown>],
+      ["update_instance_config", () => f.call("update_instance_config", { name: kid, config: { description: "u", ...PLANTED } }, "admin"), () => f.entry(kid)],
+      ["update_fleet_defaults", () => f.call("update_fleet_defaults", { defaults: { ...PLANTED } }, "admin"), () => f.fm.fleetConfig!.defaults as Record<string, unknown>],
+      ["create_instance arguments", async () => { created = await f.create("other", { ...PLANTED, created_by: "lead", creator_nonce: leadNonce }); }, () => f.entry(created)],
+      ["replace_instance arguments", async () => { replaceable(f, "other"); await f.call("replace_instance", { name: "other", reason: "t", ...PLANTED }, "other"); }, () => f.entry("other")],
+    ];
+    for (const [what, run, read] of paths) {
+      await run();
+      expect(plantedIn(read()), what).toEqual([]);
+      expect(plantedIn(f.saved()[kid]), what).toEqual([]);
+    }
+    expect(f.creatorOf("lead", kid)).toBe(true);
+    for (const k of PROVENANCE_KEYS) expect(f.entry(kid)[k]).toBe(mine[k]);
+    expect(f.entry(created).created_by).toBe("other");
+    expect(f.creatorOf("lead", created)).toBe(false);
+    expect(f.creatorOf("other", created)).toBe(false);                       // other was replaced since: a fresh nonce
+    for (const n of ["s1", "s2"]) for (const k of PROVENANCE_KEYS) expect(f.entry(n)[k], `${n}.${k}`).toBeUndefined();
+    const defaults = (yaml.load(readFileSync(f.configPath, "utf8")) as any).defaults ?? {};
+    for (const k of PROVENANCE_KEYS) expect(defaults[k], `defaults.${k}`).toBeUndefined();
+  });
+
+  it("a fleet default naming a creator reaches no agent (getEffectiveInstanceDefaults drops all three)", async () => {
+    const eff = getEffectiveInstanceDefaults({ ...PLANTED, deployed_by: "other" } as never) as Record<string, unknown>;
+    for (const k of [...PROVENANCE_KEYS, "deployed_by"]) expect(eff[k], k).toBeUndefined();
+    const dir = temp("agend-4372-fleet-");
+    writeFileSync(join(dir, "fleet.yaml"), yaml.dump({ defaults: { ...PLANTED }, instances: {
+      other: { working_directory: temp("agend-4372-w-"), tool_set: "coordinator", agent_nonce: PLANTED.creator_nonce },
+      kid: { working_directory: temp("agend-4372-w-") },
+      admin: { working_directory: temp("agend-4372-w-"), general_topic: true },
+    } }));
+    const f = fleet({}, dir);
+    expect(f.entry("kid").created_by).toBeUndefined();
+    expect((await f.call("delete_instance", { name: "kid" }, "other")).error).toBe(denied("other"));
+  });
+
+  it("a deploy_template member from a template carrying the keys gets the Fleet's own", async () => {
+    const f = fleet();
+    f.fm.fleetConfig!.templates = { one: { instances: { a: { ...PLANTED } } } } as never;
+    expect((await f.call("deploy_template", { template: "one", name: "d9", directory: temp("agend-4372-d-") }, "lead")).error).toBeUndefined();
+    const member = Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes("deployment:d9"))!;
+    expect(plantedIn(f.entry(member))).toEqual([]);
+    expect(f.creatorOf("lead", member)).toBe(true);
+  });
+
+  it("condition 3: a stale entry sent back after a replace can't bring the old nonces back", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const got = await settingsRequest(f.fm, "/api/settings/fleet", "GET", {});
+    const stale = (got.body.instances ?? got.body.fleet?.instances)[kid];
+    expect((await replace(f, kid)).result).toMatchObject({ success: true });
+    const fresh = f.entry(kid).agent_nonce;
+    expect((await settingsRequest(f.fm, `/api/settings/fleet/instances/${kid}`, "PATCH", { ...stale, description: "late" })).status).toBe(200);
+    expect(f.entry(kid)).toMatchObject({ description: "late", agent_nonce: fresh });
+    expect(f.entry(kid).created_by).toBeUndefined();
+    expect(f.saved()[kid]).toMatchObject({ agent_nonce: fresh });
+    expect(f.saved()[kid]!.created_by).toBeUndefined();
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBe(denied("lead"));
+  });
+
+  it("condition 3: a Settings write whose request was read before a replace commits the keys of the entry as it is at the commit", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const stale = { ...f.entry(kid) };
+    // The body arrives only after the replace: commitInstance merges onto the live entry, and the keys are the live ones.
+    const req = new EventEmitter() as EventEmitter & { method: string; destroy(): void };
+    req.method = "PATCH"; req.destroy = () => undefined;
+    const done = new Promise<number>(resolve => {
+      let status = 0;
+      const res = { writeHead(code: number) { status = code; }, end() { resolve(status); } };
+      expect(handleSettingsRequest(req as never, res as never, new URL(`http://localhost/api/settings/fleet/instances/${kid}`), f.fm as never)).toBe(true);
+    });
+    expect((await replace(f, kid)).result).toMatchObject({ success: true });
+    req.emit("data", Buffer.from(JSON.stringify({ ...stale, description: "held" }))); req.emit("end");
+    expect(await done).toBe(200);
+    expect(f.entry(kid).agent_nonce).not.toBe(stale.agent_nonce);
+    expect(f.entry(kid).creator_nonce).toBeUndefined();
   });
 });

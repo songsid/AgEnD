@@ -30,7 +30,8 @@ export function authorizeExplicitInstanceRemoval(source: ExplicitInstanceRemoval
 export class RemovalGrantEndedError extends Error {
   readonly code = "grant_ended";
   constructor(readonly instance: string) {
-    super(`${instance} changed while it was being deleted (replaced, or its creator was), so the delete stopped`);
+    super(`${instance} was replaced, or its creator was, while it was being deleted. The delete stopped partway: ${instance} is `
+      + `still in the fleet, but it may be stopped and may have lost its schedules and team places`);
     this.name = "RemovalGrantEndedError";
   }
 }

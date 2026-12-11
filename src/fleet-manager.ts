@@ -153,7 +153,6 @@ import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
 import { GeneralManagedFileError } from "./runtime-general-protocol.js";
 import { GeneralBindings, generalBindingRevision, parseGeneralSwitchInput, switchGeneralLocation, type GeneralSwitchInput, type GeneralBindingRecord } from "./general-binding.js";
 import { confirmGeneralHostExit } from "./general-host-owner.js";
-import { InstanceProvenance, INSTANCE_PROVENANCE_FILE } from "./instance-provenance.js";
 import { settingsFingerprint, SettingsExecution, SettingsExecutionError, settingsRevision, noteSettingsWrite, settingsFileResource, assertSettingsLease, trySettingsLease, waitSettingsLease, settingsUndo, undoSettingsPaths, type SettingsUndo, type SettingsLease } from "./settings-transaction.js";
 import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
@@ -6247,11 +6246,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     hooks.register("test-room-scenes", person => { this.scenes.purge(person); });   // with each scene's switches (actions, signals)
     return hooks;
   })();
-  private instanceProvenanceStore?: InstanceProvenance;
-  /** M-4372: which agent created which, kept out of fleet.yaml (instance-provenance.ts). */
-  get instanceProvenance(): InstanceProvenance {
-    return this.instanceProvenanceStore ??= new InstanceProvenance(join(this.dataDir, INSTANCE_PROVENANCE_FILE), { warn: (obj, msg) => this.logger.warn(obj, msg) });
-  }
   /** How often a person may upload or delete a skin pack; memory only, as the offices' limiter. */
   readonly officeSkinWrites = new OfficeWriteLimiter(undefined, { perWindow: 10, windowMs: 60_000 });
   /** How often a person may save the offices (PUT /ui/offices); memory only, as the appearance limiter. */
@@ -11294,9 +11288,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.loadedFleetSource = selected;
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
-    // M-4372: at startup and reload, a record whose agent isn't in fleet.yaml goes (and a drop the file never got is
-    // written again). Memory never holds a record for a name the config lacks, so a name added by hand has none.
-    if (this.dataDir) this.instanceProvenance.reconcile(loaded);
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
@@ -22313,8 +22304,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3147 r2: a changed or removed Hub representative's consent is invalidated durably BEFORE the change is written.
     this.observeHubAgentIncarnations(true);
     if (!this.savedFleetConfigSnapshot) this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
-    // M-4372 (#5104 review): likewise, a name this save adds or removes loses its creator record durably first.
-    if (this.dataDir) this.instanceProvenance.beforeSave(this.savedFleetConfigSnapshot, this.fleetConfig);
     normalizeNoticeDelivery(this.fleetConfig);
     normalizeOfficeStorage(this.fleetConfig);
     explicitPatches = explicitPatches.flatMap(patch => {
@@ -22729,9 +22718,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {
-      execution?.assert();assertExplicitInstanceRemoval(authorization);
-      if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name); execution?.assert(); }
-      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()),execution);return;
+      execution?.assert();assertExplicitInstanceRemoval(authorization);assertRemovalGranted(authorization,name);
+      if (isNativePaneInstance(this.fleetConfig?.instances[name])) { await this.stopInstance(name); execution?.assert(); assertRemovalGranted(authorization,name); }
+      // M-4372: a creator delete's grant is asked by the removal's own predicate too.
+      this.nativeInstanceRuntime().remove(name,()=>!this.shuttingDown && (!execution || execution.current()) && (!authorization.stillGranted || authorization.stillGranted()),execution);return;
     }
     if (execution) return this.lifecycle.runTransition(name, transition => this.removeInstanceOwned(name, authorization, execution, transition));
     return this.removeInstanceOwned(name, authorization);
@@ -22769,7 +22759,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
       const group = await this.lifecycle.agentProcessGroup(name); check();
       await this.lifecycle.stop(name, transition); check();
-      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); check();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group, authorization); check();
     }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing
