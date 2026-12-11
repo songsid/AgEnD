@@ -439,4 +439,99 @@ describe("M-4396: the Hub's sending bubble", () => {
     expect(rows).toHaveLength(2);
     expect([...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Same words")).length).toBe(2);
   });
+
+  // ── Prism on #5159, round 4 ──────────────────────────────────────────────────────────────────────────────────────
+  it("a stalled upload's late answer after its replacement changes nothing: Retry posts the replacement's file under its key", async () => {
+    await withTiming(60_000, 300, async () => {
+      const { pg, posts, releaseUpload, uploadsAsked } = await roomPage("room-weekly", 1, { holdUploads: true });
+      choose(pg); await until(() => uploadsAsked() === 1);
+      await type(msgIn(pg), "Replaced upload"); sendBtn(pg);
+      await until(() => bubble(pg)?.classList.contains("out-failed"));  // the first upload stalled: cut off
+      act(pg, "retryOut");                                              // uploads it again (attempt 1)
+      await until(() => uploadsAsked() === 2);
+      releaseUpload(1);                                                 // the replacement lands; its post is refused once
+      await until(() => posts.length === 1);
+      await until(() => bubble(pg)?.classList.contains("out-failed"));
+      releaseUpload(0); await settle(60);                               // the first upload answers late, with another file
+      act(pg, "retryOut");
+      await until(() => posts.length === 2);
+      expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
+      expect(posts[1].files).toEqual(posts[0].files);
+      await until(() => !bubble(pg));
+    });
+  });
+
+  it("a post answered after its deadline, with no stream event: the late answer settles it — drawn, the bubble gone", async () => {
+    await withTiming(300, 60_000, async () => {
+      const { pg, posts, releasePost } = await roomPage("room-weekly", 0, { quietOnce: true });
+      await type(msgIn(pg), "Answered late"); sendBtn(pg);
+      await until(() => posts.length === 1);
+      await until(() => bubble(pg)?.classList.contains("out-failed"));  // past the deadline: unanswered
+      releasePost();                                                    // the Hub's answer: stored
+      await until(() => !bubble(pg));
+      expect([...pg.root.querySelectorAll(".hub-room-page .thread .msg")].some((m: any) => m.textContent.includes("Answered late") && !m.classList.contains("out"))).toBe(true);
+      expect(posts).toHaveLength(1);
+    });
+  });
+
+  it("the changed-file case with the key's record gone (the bounded map let it go): a new key, a second post, the first kept", async () => {
+    const thread = await import("/ui/js/hub-room-thread.js" as string);
+    const { pg, fx, posts } = await roomPage("room-weekly", 0, { lostQuietOnce: true });
+    await attach(pg);
+    await type(msgIn(pg), "Same words"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    act(pg, "putBackOut");
+    await until(() => !bubble(pg) && chips(pg).length === 1);
+    fire(pg.root.querySelector(".hub-room-page .hub-pending-files .file-chip .chip-x") as any, "click");
+    await until(() => chips(pg).length === 0);
+    await attach(pg);
+    thread.forgetHubPostKeys();                                         // as after 500 later sends
+    const stored = fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.find((m: any) => m.id === "msg-lost-quiet")!;
+    fx.emit("message.added", { roomId: "room-weekly", message: stored });
+    await until(() => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].some((m: any) => m.textContent.includes("Same words") && !m.classList.contains("out")));
+    sendBtn(pg);
+    await until(() => posts.length === 2);
+    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    expect(posts[1].files[0]).not.toBe(posts[0].files[0]);
+    await until(() => bubbles(pg).length === 0);
+    expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Same words")).toHaveLength(2);
+  });
+
+  it("a stalled upload answering while its replacement is still uploading is ignored: the post waits for the replacement's file", async () => {
+    await withTiming(60_000, 300, async () => {
+      const { pg, posts, releaseUpload, uploadsAsked } = await roomPage("room-weekly", 0, { holdUploads: true });
+      choose(pg); await until(() => uploadsAsked() === 1);
+      await type(msgIn(pg), "Fenced upload"); sendBtn(pg);
+      await until(() => bubble(pg)?.classList.contains("out-failed"));
+      (await import("/ui/js/hub-room-thread.js" as string)).hubOutboxTiming.stallMs = 60_000;   // the replacement may take its time
+      act(pg, "retryOut");
+      await until(() => uploadsAsked() === 2);
+      releaseUpload(0);                                                 // the stalled attempt answers first: not this file's
+      await new Promise((r) => setTimeout(r, 500));                     // past the bubble's next looks at its files
+      expect(posts).toHaveLength(0);
+      releaseUpload(1);
+      await until(() => posts.length === 1);
+      expect(posts[0].files).toEqual(["aaaaaaaa-0000-4000-8000-0000000000e2"]);   // the replacement's (answered second)
+      await until(() => !bubble(pg));
+    });
+  });
+
+  it("the changed-file case with the key's record gone and no row of it in the room yet: still a new key and a second post", async () => {
+    const thread = await import("/ui/js/hub-room-thread.js" as string);
+    const { pg, fx, posts } = await roomPage("room-weekly", 0, { lostQuietOnce: true });
+    await attach(pg);
+    await type(msgIn(pg), "Same words"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    act(pg, "putBackOut");
+    await until(() => !bubble(pg) && chips(pg).length === 1);
+    fire(pg.root.querySelector(".hub-room-page .hub-pending-files .file-chip .chip-x") as any, "click");
+    await until(() => chips(pg).length === 0);
+    await attach(pg);
+    thread.forgetHubPostKeys();                                         // nothing on this page knows the key's files now
+    sendBtn(pg);
+    await until(() => posts.length === 2);
+    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);  // unknown payload: never the old key
+    await until(() => bubbles(pg).length === 0);
+    expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Same words")).toHaveLength(2);
+  });
 });

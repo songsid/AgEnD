@@ -76,6 +76,10 @@ const freshPostKey = () => {
 /** A row of mine carrying this post key (the Hub scopes a key to the room and its author); never my own local stand-in. */
 const mineWithKey = (m, key, me) => !!m && !!key && m.idempotencyKey === key && !!me && m.author?.id === me && !String(m.id).startsWith("local:");
 const sameAuthor = (a, b) => (a?.author?.id || "") === (b?.author?.id || "");
+/** A post's file ids as one comparable string (dashes aside: the Hub and a page may write a file id either way). */
+const fileSig = (ids) => (ids || []).map((x) => String(typeof x === "string" ? x : x?.id || "").replace(/-/g, "")).join(",");
+/** Prism on #5159: a stored row is a bubble's post only when it is the bubble's bound payload (text and files). */
+const rowIsPost = (m, post) => !!post && String(m.text ?? "") === String(post.text ?? "") && fileSig(m.files) === fileSig(post.files);
 export function hubChatWide() { try { return localStorage.getItem(WIDE_KEY) === "on"; } catch { return false; } }
 function setHubChatWide(on) { try { if (on) localStorage.setItem(WIDE_KEY, "on"); else localStorage.removeItem(WIDE_KEY); } catch { /* this tab only */ } }
 /** The Fleet chat's narrow screen (panel-chat.js narrowScreen): no 「全寬」 there — the column is the screen's already. */
@@ -362,7 +366,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       const me = st.detail?.me?.id || meId;
       // A bubble is matched only once its post is bound (its exact payload and wire key): before that its key is the
       // composer's guess, which an earlier post with other files may hold.
-      if (me) for (const e of outbox.list()) if (e.bound && st.messages.some((m) => mineWithKey(m, e.key, me))) outbox.retire(e.clientId, { quiet: true });
+      if (me) for (const e of outbox.list()) if (e.bound && st.messages.some((m) => mineWithKey(m, e.key, me) && rowIsPost(m, e.post))) outbox.retire(e.clientId, { quiet: true });
       const outs = outbox.list();
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
@@ -766,6 +770,8 @@ const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? 
  */
 /** #5146 review: each post key's files as sent (ids, joined), for the page's life; bounded, the oldest first out. */
 const keyFilesSent = new Map();
+/** Tests only: the bounded map's oldest entries gone (as after 500 later sends). */
+export function forgetHubPostKeys() { keyFilesSent.clear(); }
 function noteKeyFiles(key, files) {
   keyFilesSent.delete(key); keyFilesSent.set(key, files);
   while (keyFilesSent.size > 500) keyFilesSent.delete(keyFilesSent.keys().next().value);
@@ -828,22 +834,28 @@ function makeOutbox() {
 export const hubOutboxTiming = { postMs: 60_000, stallMs: 90_000 };
 function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(); outboxes.set(key, o); } return o; }
 const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
-function outPatchFileIn(box, key, fields) {
-  const e = box.list().find((x) => x.files.some((f) => f.key === key));
+/**
+ * One file of a bubble moved on — only by the upload attempt that owns it now (Prism on #5159): an attempt the bubble
+ * gave up on (stalled, replaced by Retry's) can no longer write its late progress, file or refusal over the current one.
+ * `attempt` 0 is the composer's own upload, handed to the bubble with its chip.
+ */
+function outPatchFileIn(box, key, fields, attempt) {
+  const e = box.list().find((x) => x.files.some((f) => f.key === key && (f.attempt || 0) === attempt));
   if (!e) return false;
   const next = { ...fields, ...(fields.state === "ready" ? { state: "done" } : {}), ...(fields.url ? { hubUrl: fields.url } : {}) };
-  box.patch(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
+  box.patch(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key && (f.attempt || 0) === attempt ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
   return true;
 }
 async function reuploadOut(box, client, roomId, f) {
-  if (!f.file) { outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") }); return; }
-  outPatchFileIn(box, f.key, { state: "uploading", loaded: 0 });
+  const was = f.attempt || 0, n = was + 1;
+  if (!f.file) { outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, ""), attempt: n }, was); return; }
+  if (!outPatchFileIn(box, f.key, { state: "uploading", loaded: 0, id: null, attempt: n }, was)) return;
   let r, last = 0;
   try {
-    r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }); } });
+    r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }, n); } });
   } catch { r = { ok: false, status: 0, code: "unreachable" }; }
-  if (r && r.ok && r.file) outPatchFileIn(box, f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size });
-  else outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") });
+  if (r && r.ok && r.file) outPatchFileIn(box, f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size }, n);
+  else outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") }, n);
 }
 /**
  * One sending bubble out: its files up (each with its bar), then — after every earlier send of the room — the post, with
@@ -856,9 +868,11 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     let e = box.take(clientId);
     if (!e || !box.current(g)) return;
     box.patch(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
-    for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reuploadOut(box, client, roomId, f);
+    // A bound send (posted once already) is its snapshot: the same post again, whatever its files show since.
+    if (!e.bound) for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reuploadOut(box, client, roomId, f);
     let seen = "", movedAt = Date.now();
     for (;;) {
+      if (e.bound) break;
       e = box.take(clientId);
       if (!e || !box.current(g)) return;
       const now = e.files.map((f) => `${f.key}:${f.state}:${f.loaded || 0}`).join("|");
@@ -866,7 +880,7 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
       else if (Date.now() - movedAt > hubOutboxTiming.stallMs) {
         // An upload with no progress: its file fails (cut off), so the bubble does, and the room's queue goes on.
         const why = t("chat.uploadNoConnection");                // the Fleet chat's own words for a cut-off upload
-        box.patch(clientId, (x) => ({ ...x, files: x.files.map((f) => (f.state === "done" ? f : { ...f, state: "failed", error: hf("failed", f.name, why) })) }));
+        box.patch(clientId, (x) => ({ ...x, files: x.files.map((f) => (f.state === "done" ? f : { ...f, state: "failed", error: hf("failed", f.name, why), attempt: (f.attempt || 0) + 1 })) }));
         continue;
       }
       const bad = e.files.find((f) => f.state === "failed");
@@ -877,22 +891,36 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     await ticket.before;                                    // the room's earlier sends post first
     e = box.take(clientId);
     if (!e || !box.current(g)) return;
-    const ids = e.files.map((f) => f.id);
     // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
-    // Prism on #5159: decided here, once, and bound to the bubble with its payload — Retry keeps it.
-    let key = e.key;
+    // Prism on #5159: decided here, once, and bound to the bubble with the exact post (its snapshot) — Retry keeps both.
+    // The composer's key is reused only where its payload is known to be this one (the key's files as sent, or my stored
+    // row with it); unknown (the bounded map let it go, and the room holds no row of it) is a new key: the Hub refuses a
+    // known key with another payload, which would leave nothing to recover.
+    let key = e.key, post = e.post;
     if (!e.bound) {
-      if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
+      const ids = e.files.map((f) => f.id), sig = fileSig(ids), me = box.store?.detail()?.me?.id || "";
+      const row = me ? box.store?.raw().find((m) => mineWithKey(m, key, me)) : null;
+      const proven = key === clientId || (keyFilesSent.has(key) ? fileSig(keyFilesSent.get(key).split(",").filter(Boolean)) === sig : row ? fileSig(row.files) === sig : false);
+      if (!proven) key = freshPostKey();
       noteKeyFiles(key, ids.join(","));
-      box.patch(clientId, (x) => ({ ...x, key, bound: true }));
+      post = { text: e.text, mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}) };
+      box.patch(clientId, (x) => ({ ...x, key, post, bound: true }));
     }
-    const body = { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key };
+    const body = { ...post, idempotencyKey: key };
     let r, timer = null;
+    const sending = Promise.resolve().then(() => client.sendRoomMessage(roomId, body)).catch(() => ({ ok: false, status: 0, code: "unreachable" }));
     try {
-      r = await Promise.race([client.sendRoomMessage(roomId, { text: e.text, ...body }),
-        new Promise((res) => { timer = setTimeout(() => res({ ok: false, status: 0, code: "unreachable", timedOut: true }), hubOutboxTiming.postMs); })]);
-    } catch { r = { ok: false, status: 0, code: "unreachable" }; }
-    finally { if (timer) clearTimeout(timer); }
+      r = await Promise.race([sending, new Promise((res) => { timer = setTimeout(() => res({ ok: false, status: 0, code: "unreachable", timedOut: true }), hubOutboxTiming.postMs); })]);
+    } finally { if (timer) clearTimeout(timer); }
+    // Prism on #5159: past its deadline the post is still out — its answer, when it comes, still settles this send (the
+    // same bound post, in this session): a success is drawn in the room open then and the bubble gives way.
+    if (r?.timedOut) void sending.then((late) => {
+      if (!late?.ok || !box.current(g)) return;
+      const x = box.take(clientId);
+      if (!x || !x.bound || x.key !== key) return;
+      box.store?.acceptSent(late);
+      box.retire(clientId);
+    });
     if (!box.current(g)) return;
     // Prism on #5159: the answer goes to the room's store open now — the room may have been left and opened again while
     // the post was out, and its new store may have read the room before the Hub stored it (no stream event comes after).
@@ -900,7 +928,7 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     // Stored after all (my own row with its key came back on the stream though the answer was lost): sent. With the room
     // left, the room read when it is opened again settles it the same way (createRoomStore's changed).
     const st0 = box.store, me = st0?.detail()?.me?.id || "";
-    const stored = !r?.ok && !!st0?.raw().some((m) => mineWithKey(m, key, me));
+    const stored = !r?.ok && !!st0?.raw().some((m) => mineWithKey(m, key, me) && rowIsPost(m, post));
     if (!box.take(clientId)) return;                        // deleted meanwhile
     if (r?.ok || stored) { box.retire(clientId); return; }
     box.patch(clientId, (x) => ({ ...x, key, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
@@ -1019,7 +1047,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
       total: f.total || f.size || 0, state: f.state === "ready" ? "done" : f.state === "failed" ? "failed" : "uploading", ...(f.text ? { text: f.text } : {}) };
     return { ...x, url: outImage(x) };
   };
-  const outPatchFile = (key, fields) => outPatchFileIn(outbox, key, fields);
+  const outPatchFile = (key, fields) => outPatchFileIn(outbox, key, fields, 0);   // the composer's own upload (attempt 0)
   const inBox = (key) => filesRef.current.some((f) => f.key === key);
   // A chip sent while it uploads goes on in its bubble: uploadChosen asks where it is now.
   const follow = {
