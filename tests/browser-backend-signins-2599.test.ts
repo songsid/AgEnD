@@ -8,6 +8,7 @@ import { readPendingBackendSignIns, writePendingBackendSignIns } from "../src/ba
 import { createStructuredSignInTransport, structuredSignInEnvironment } from "../src/structured-signin-transport.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
 import type { StructuredBackend } from "../src/structured-signin.js";
+import { registerExecutableFixture } from "./support/process-guard.js";
 
 const dirs: string[] = [], coordinators: BrowserBackendSignIns[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "agend-signins-test-")); dirs.push(dir); return dir; };
@@ -163,6 +164,7 @@ it.skipIf(process.platform === "win32")("offers the native switch when the login
   mkdirSync(serviceBin); mkdirSync(terminalBin);
   const claude = join(serviceBin, "claude");
   writeFileSync(claude, '#!/usr/bin/env node\nconsole.log("synthetic Claude");\n', { mode: 0o755 });
+  registerExecutableFixture(claude);
   symlinkSync("/bin/sh", join(serviceBin, "sh"));
   symlinkSync(process.execPath, join(terminalBin, "node"));
   env.PATH = serviceBin;
@@ -172,7 +174,7 @@ it.skipIf(process.platform === "win32")("offers the native switch when the login
 
   let exitCode: number | undefined;
   vi.mocked(native.start).mockImplementation(async ({ command, cwd }) => {
-    const result = spawnSync("/bin/sh", ["-c", command], { cwd, env: { PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 5000 });
+    const result = spawnSync("/bin/sh", ["-c", command], { cwd, env: { PATH: `${serviceBin}:/usr/bin:/bin` }, encoding: "utf8", timeout: 5000 });
     exitCode = result.status ?? undefined;
     expect(result.stderr).toContain("node");
   });
