@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
+import { applyHubMigrations } from "../src/hub/db.js";
+import { HUB_EMAIL_MIGRATION } from "../src/hub/email/schema.js";
+import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 import { HubEmail } from "../src/hub/email/service.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { sendHubEmail } from "../src/hub/email/transport.js";
@@ -252,37 +256,166 @@ it("persists the queue and rechecks the read cursor after an in-flight directory
   expect(f.r.db.prepare("SELECT count(*) AS count FROM hub_email_queue").get()).toEqual({ count: 0 });
 });
 
-it("starts a group answer's unread delay when the answer arrives", async () => {
+async function groupAnswerFixture(ownAgent = false) {
   const f = await fixture();
   await f.configure();
-  const fleetId = randomUUID(), exposureId = randomUUID(), link = f.r.link(fleetId, f.r.admin, 1, ["welcome-caps-v1", "room-ask-v1", "room-answer-buttons-v1", "room-react-ack-v1"]);
+  const owner = ownAgent ? f.asterKey : f.r.admin;
+  const fleetId = randomUUID(), exposureId = randomUUID(), link = f.r.link(fleetId, owner, 1,
+    ["welcome-caps-v1", "room-ask-v1", "room-answer-buttons-v1", "room-react-ack-v1"]);
   await f.r.http.receive(f.r.frame("exposure.snapshot", {
     revision: 1,
-    exposures: [{ id: exposureId, fleetId, owner: f.r.admin, displayName: "Room Agent", revision: 1,
+    exposures: [{ id: exposureId, fleetId, owner, displayName: "Room Agent", revision: 1,
       state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }],
   }, link) as never, link);
-  expect((await f.r.call(f.admin, "POST", f.path + "/members", { kind: "agent", id: exposureId })).status).toBe(200);
-  expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", { enabled: true, mention: true, direct: true, answer: true, lang: "en" })).status).toBe(200);
-  expect((await f.r.call(f.aster, "POST", f.path + "/messages", {
-    text: "private group question", mentions: [exposureId], idempotencyKey: randomUUID(),
-  })).status).toBe(200);
-  const questions = () => f.r.sent.flatMap(({ frame }) => frame.type === "room.ask" ? [frame.payload] : []);
-  await vi.waitFor(() => expect(questions()).toHaveLength(1));
+  if (ownAgent) expect((await f.r.call(f.admin, "PATCH", f.path, { membersCanAddOwnAgents: true })).status).toBe(200);
+  expect((await f.r.call(ownAgent ? f.aster : f.admin, "POST", f.path + "/members", { kind: "agent", id: exposureId })).status).toBe(200);
+  const prefs = async (change: { enabled?: boolean; mention?: boolean; answer?: boolean }) => {
+    expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", {
+      enabled: true, mention: true, direct: true, answer: false, lang: "en", ...change,
+    })).status).toBe(200);
+  };
+  const ask = async () => {
+    expect((await f.r.call(f.aster, "POST", f.path + "/messages", {
+      text: "private group question", mentions: [exposureId], idempotencyKey: randomUUID(),
+    })).status).toBe(200);
+    const questions = () => f.r.sent.flatMap(({ frame }) => frame.type === "room.ask" ? [frame.payload] : []);
+    await vi.waitFor(() => expect(questions()).toHaveLength(1));
+    return questions()[0]!.messageId;
+  };
+  const answer = async (messageId: string, text: string, answerId = randomUUID()) => {
+    const result = await f.r.http.receive(f.r.frame("room.answer", { messageId, exposureId, roomId: f.room, answerId, text }, link) as never, link);
+    expect(result).toMatchObject({ type: "room.answer-ack", payload: { messageId, answerId } });
+    const { reply_id } = f.r.db.prepare("SELECT reply_id FROM hub_room_deliveries WHERE id=?").get(messageId) as { reply_id: string };
+    return reply_id;
+  };
+  return { ...f, exposureId, link, ask, answer, prefs };
+}
+
+it("starts a group answer's unread delay when the answer arrives", async () => {
+  const f = await groupAnswerFixture();
+  await f.prefs({ answer: true });
+  const messageId = await f.ask();
   const acknowledged = await f.r.http.receive(f.r.frame("room.react", {
-    messageId: questions()[0]!.messageId, exposureId, roomId: f.room, emoji: "👍", acknowledge: true,
-  }, link) as never, link);
+    messageId, exposureId: f.exposureId, roomId: f.room, emoji: "👍", acknowledge: true,
+  }, f.link) as never, f.link);
   expect(acknowledged).toMatchObject({ payload: { ok: true, acknowledged: true } });
   expect(f.r.db.prepare("SELECT count(*) AS count FROM hub_email_queue").get()).toEqual({ count: 0 });
   await f.tick(16 * minute);
   expect(f.mail.received).toHaveLength(0);
-  await f.r.http.receive(f.r.frame("room.answer", { messageId: questions()[0]!.messageId, exposureId, roomId: f.room,
-    answerId: randomUUID(), text: "private group answer" }, link) as never, link);
+  await f.answer(messageId, "private group answer");
   await f.tick(14 * minute);
   expect(f.mail.received).toHaveLength(0);
   await f.tick(minute);
   expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>",
     text: expect.stringContaining("Answer to your question · Room Agent · Sample Room") });
   expect(f.mail.received[0]!.text).not.toContain("private group");
+});
+
+it.each([false, true])("emails the asker and another mentioned person from the asker's own agent (answer email on: %s)", async answer => {
+  const f = await groupAnswerFixture(true);
+  await f.prefs({ answer });
+  const ask = await f.ask(), answerId = randomUUID(), text = "@Aster and @Rose private answer";
+  const message = await f.answer(ask, text, answerId);
+  await f.answer(ask, text, answerId);
+  const unread = f.r.db.prepare("SELECT person,kind FROM hub_email_unread WHERE message_id=? ORDER BY person").all(message);
+  expect(unread).toEqual(expect.arrayContaining([f.asterKey, f.roseKey].map(person => ({
+    person: personKeyString(person), kind: "mention",
+  }))));
+  expect(unread).toHaveLength(2);
+  await f.tick(14 * minute);
+  expect(f.mail.received).toHaveLength(0);
+  await f.tick(minute);
+  expect(f.mail.received.map(mail => mail.to).sort()).toEqual(["<aster@example.test>", "<rose@example.test>"]);
+  for (const mail of f.mail.received) {
+    expect(mail.text).toContain("Mention · Room Agent · Sample Room");
+    expect(mail.text).not.toMatch(/Answer to your question|private answer/);
+  }
+  expect(f.r.db.prepare("SELECT 1 FROM hub_email_queue WHERE message_id=?").get(message)).toBeUndefined();
+  await f.tick(31 * minute);
+  expect(f.mail.received).toHaveLength(2);
+});
+
+it("keeps the opted-in answer email when the asker turns off mentions before delivery", async () => {
+  const f = await groupAnswerFixture();
+  await f.prefs({ answer: true });
+  await f.answer(await f.ask(), "@Aster private answer");
+  await f.prefs({ answer: true, mention: false });
+  await f.tick(15 * minute);
+  expect(f.mail.received).toHaveLength(1);
+  expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>",
+    text: expect.stringContaining("Answer to your question · Room Agent · Sample Room") });
+  expect(f.mail.received[0]!.text).not.toContain("Mention ·");
+});
+
+it.each(["already read", "left room", "post before join", "audience before join", "archived", "mention off", "email off"])(
+  "does not email an answered mention when %s",
+  async boundary => {
+    const f = await groupAnswerFixture();
+    if (boundary === "mention off") await f.prefs({ mention: false });
+    if (boundary === "email off") await f.prefs({ enabled: false });
+    const message = await f.answer(await f.ask(), "@Aster private answer");
+    const row = () => f.r.db.prepare("SELECT 1 FROM hub_email_unread WHERE message_id=?").get(message);
+    if (boundary === "mention off" || boundary === "email off") {
+      expect(f.r.db.prepare("SELECT 1 FROM hub_email_queue WHERE message_id=?").get(message)).toBeUndefined();
+    } else {
+      expect(row()).toBeTruthy();
+      if (boundary === "already read") {
+        expect((await f.r.call(f.aster, "POST", f.path + "/read", { upTo: message })).status).toBe(200);
+      } else if (boundary === "archived") {
+        expect((await f.r.call(f.admin, "PATCH", f.path, { archived: true })).status).toBe(200);
+      } else if (boundary === "left room") {
+        const member = f.r.db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND subject=?").get(f.room, personKeyString(f.asterKey)) as { id: string };
+        expect((await f.r.call(f.admin, "DELETE", f.path + "/members/" + member.id)).status).toBe(200);
+      } else {
+        const { sequence } = f.r.db.prepare("SELECT sequence FROM hub_room_posts WHERE id=?").get(message) as { sequence: number };
+        const joined = sequence + (boundary === "post before join" ? 1 : 0);
+        const audience = joined - (boundary === "audience before join" ? 1 : 0);
+        f.r.db.prepare("UPDATE hub_room_members SET joined_sequence=? WHERE room_id=? AND subject=?").run(joined, f.room, personKeyString(f.asterKey));
+        f.r.db.prepare("UPDATE hub_room_post_lineage SET audience_sequence=? WHERE post_id=?").run(audience, message);
+      }
+      expect(row()).toBeUndefined();
+    }
+    await f.tick(15 * minute);
+    expect(f.mail.received).toHaveLength(0);
+  },
+);
+
+it("upgrades the v1 email schema without resetting preferences, queue, relay settings or delivery state", () => {
+  const db = new Database(":memory:");
+  try {
+    const previous = HUB_HTTP_MIGRATIONS.map(m => m.component === HUB_EMAIL_MIGRATION.component ? HUB_EMAIL_MIGRATION : m);
+    applyHubMigrations(db, previous);
+    const key = "corp/" + randomUUID();
+    db.prepare("INSERT INTO hub_people(person,realm,object_id,display_name,login_label,status,last_checked_at) VALUES(?,'corp',?,'Aster','aster','active',1)")
+      .run(key, key.slice("corp/".length));
+    db.prepare("INSERT INTO hub_email_prefs(person,mention,answer,lang) VALUES(?,0,1,'zh-TW')").run(key);
+    db.prepare("INSERT INTO hub_email_queue VALUES(?,'answer','fixture-room','fixture-answer',14)").run(key);
+    db.prepare("INSERT INTO hub_email_delivery(person,next_at,failures) VALUES(?,17,2)").run(key);
+    db.prepare("UPDATE hub_email_settings SET enabled=1,config=?,credential='opaque-envelope',skipped=3").run('{"host":"smtp.example.test"}');
+    db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES('room','Sample Room',?,1)").run(key);
+    db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES('member','room','person',?,'member',0)").run(key);
+    const insertPost = db.prepare(`INSERT INTO hub_room_posts
+      (id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,digest,mentions,created_at,stage)
+      VALUES(?,'room',?,'agent','agent',?,'Sample Agent','fixture','digest','["member"]',1,?)`);
+    const state = () => ["settings", "prefs", "queue", "delivery"].map(table => db.prepare(`SELECT * FROM hub_email_${table}`).all());
+    db.prepare("UPDATE hub_email_prefs SET mention=1 WHERE person=?").run(key);
+    insertPost.run("historical", 1, key, "answered");
+    const before = state();
+    const version = () => db.prepare("SELECT version FROM hub_schema WHERE component=?").get(HUB_EMAIL_MIGRATION.component);
+    expect(version()).toEqual({ version: 1 });
+    applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
+    applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
+    expect(version()).toEqual({ version: 2 });
+    expect(state()).toEqual(before);
+    insertPost.run("new-answer", 2, key, "answered");
+    insertPost.run("unfinished", 3, key, "not-answered");
+    expect(db.prepare("SELECT message_id FROM hub_email_unread WHERE person=? ORDER BY message_id").all(key))
+      .toEqual([{ message_id: "new-answer" }]);
+    expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect(() => applyHubMigrations(db, previous)).toThrow(/s3-email-notifications v2/);
+  } finally {
+    db.close();
+  }
 });
 
 it.each(["closed room", "ineligible owner", "read permission removed", "proof retired before send"])(

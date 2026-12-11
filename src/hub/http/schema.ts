@@ -1,4 +1,4 @@
-import { HUB_EMAIL_MIGRATION } from "../email/schema.js";
+import { HUB_EMAIL_ANSWER_MENTIONS_MIGRATION } from "../email/schema.js";
 import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
@@ -201,7 +201,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   Object.freeze({ component: "s3-nested-grants", version: 1, up(db: Database.Database) {
     db.exec("ALTER TABLE hub_grants ADD COLUMN include_nested INTEGER NOT NULL DEFAULT 0 CHECK(include_nested IN (0,1))");
   } }),
-  HUB_EMAIL_MIGRATION,
+  HUB_EMAIL_ANSWER_MENTIONS_MIGRATION,
   // M-4150 B: a person's AD group facts, kept per (person, the nested-group ids a check asks about), as their eligibility
   // is kept on hub_people (HubCore.keptGroups). Only a complete answer for an active person; refreshed every 12 hours
   // while used in the last 7 days, dropped after 7 days unused, on 'disabled'/'unknown', and on a directory-settings save.
