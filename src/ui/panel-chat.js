@@ -494,12 +494,20 @@ export function boot({ stream, boot: bootData, deps = {} }) {
 
 // ── Code wrap: this browser's choice (agend_code_wrap). On a phone, code wraps whatever it is (app.css).
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-let codeWrap = stored("agend_code_wrap") === "1";
-const wrapListeners = new Set();
-function toggleWrap() {
-  codeWrap = !codeWrap;
+// M-4394 (#5146 review): one choice for the Fleet chat and the Hub. Read from storage each time (a chat drawn, Wrap
+// pressed), and a change goes to the page's one set of listeners (Symbol.for("agend.codeWrap"), the Hub's too, with no
+// import either way): whichever side changed it, the other follows at once.
+const codeWrapListeners = () => (globalThis[Symbol.for("agend.codeWrap")] ??= new Set());
+// The choice as it is now lives on the page too (#5146 review): storage is what a reload starts from, and a browser that
+// refuses to store it still turns it over on each press.
+const WRAP_ON = Symbol.for("agend.codeWrap.on");
+const codeWrapNow = () => (typeof globalThis[WRAP_ON] === "boolean" ? globalThis[WRAP_ON] : stored("agend_code_wrap") === "1");
+/** Wrap on a code block: this browser's choice turned over. Exported for the Hub ↔ Fleet test (#5146). */
+export function toggleWrap() {
+  const codeWrap = !codeWrapNow();
+  globalThis[WRAP_ON] = codeWrap;
   try { localStorage.setItem("agend_code_wrap", codeWrap ? "1" : "0"); } catch { /* this page only */ }
-  for (const fn of wrapListeners) fn(codeWrap);
+  for (const fn of [...codeWrapListeners()]) { try { fn(codeWrap); } catch { /* one listener's error stops no other */ } }
 }
 
 async function copyText(text) {
@@ -660,7 +668,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     } catch(error) { if (lease.current()) toast(error.message || t("chat.disconnected"),false); }
     finally { if (lease.current()) setRecovering(false); }
   };
-  const [wrap, setWrap] = useState(codeWrap);
+  const [wrap, setWrap] = useState(codeWrapNow);
   const wide = useStore(chatWide).on;
   useStore(activityPrefs); useStore(activityInfoStore);          // AGEND-181: the ⋯ menu's Show activity / Show thinking
   const view = useRef(null), split = useRef(null), thread = useRef(null), bg = useRef(null), effectSurface = useRef(null);
@@ -674,7 +682,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     const img = bg.current;
     if (img && img.style && theme && theme.background) img.style.setProperty("--th-bg-opacity", String(theme.background.opacity));
   }, [themeKey]);
-  useEffect(() => { wrapListeners.add(setWrap); return () => wrapListeners.delete(setWrap); }, []);
+  useEffect(() => {
+    setWrap(codeWrapNow());                              // shown again: the choice as it is now
+    const set = codeWrapListeners(); set.add(setWrap);
+    return () => set.delete(setWrap);
+  }, []);
   // First visit to this instance's chat on this page: its history (a navigation — it counts as use). Back again: nothing.
   // #2188: left before it answered (passing through on the way to another chat) — the read is aborted.
   useEffect(() => {
