@@ -54,7 +54,7 @@ function reasonGroup(reason: string | null): Reason {
   if (reason === "offline") return "offline";
   if (reason === "expired") return "timedOut";
   if (["revoked", "denied", "stale", "retired", "publication-changed"].includes(reason ?? "")) return "permissionEnded";
-  if (["incompatible", "interrupted", "rejected", "stopped", "refused", "owner-stopped-sharing"].includes(reason ?? "")) return "stoppedOrRefused";
+  if (["incompatible", "interrupted", "rejected", "stopped", "refused", "owner-stopped-sharing", "author-withdrawn", "asker-withdrawn"].includes(reason ?? "")) return "stoppedOrRefused";
   // unavailable/uncertain do not prove that the Fleet was offline.
   return "unknown";
 }

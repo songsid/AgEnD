@@ -158,6 +158,8 @@ export function allBar(detail) {
 }
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
+// M-4399: Withdraw — my open question taken back (the Fleet chat's Stop, in a Hub chat).
+register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your question (Esc)" }, "zh-TW": { label: "撤回", title: "撤回你的問題（Esc）" } });
 // M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
 register("hubRoomPace", {
   en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
@@ -203,6 +205,9 @@ export function retryable(r) {
  * the files waiting, drawn first in the box (where the 1:1 chat puts its PendingFiles). Neither given: no Attach.
  * M-4169: `waiting` — the room's read is out: the box in its full shape, held (no words of the room's, nothing sent).
  * M-4170: a read still out after SLOW_READ_MS (not one that failed: `readFailed`) says so in the held box ("Loading…").
+ * M-4399: `withdraw` ({ onClick, busy }) — one of my questions is open (the caller gives none while files are waiting or
+ * uploading: the box is then about to send them): with nothing in the box, Send is Withdraw (as the
+ * Fleet chat's Send is Stop while its agent works), and Esc withdraws, unless a dialog or menu that Esc closes is open.
  */
 const SLOW_READ_MS = 1000;
 /**
@@ -246,7 +251,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
 }
-export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false }) {
+export function RoomComposer({ draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -349,6 +354,9 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     if (palette && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setPick((i) => (i + (e.key === "ArrowDown" ? 1 : palette.length - 1)) % palette.length); return; }
     if (palette && (e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); complete(chosen); return; }
     if (palette && e.key === "Escape") { e.preventDefault(); setCaret(-1); return; }
+    // M-4399: Esc withdraws my open question (the Fleet chat's Esc stops its reply) — not while something Esc closes is open.
+    if (e.key === "Escape" && withdraw && !withdraw.busy && !closed && !waiting && !e.defaultPrevented
+      && !document.querySelector("dialog[open], .menu-list, .pop")) { e.preventDefault(); withdraw.onClick(); return; }
     // Enter sends, Shift+Enter is a new line — the Fleet chat's own rule (and a phone's).
     if (globalThis.AgendChatRender?.composerKey(e, { touch: touchScreen() }) === "send") { e.preventDefault(); void send(); }
   };
@@ -380,7 +388,9 @@ export function RoomComposer({ draftKey = "", store, detail, reply = null, onRep
     <${ComposerInput} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
-      send=${{ hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
+      send=${withdraw && !value.trim() && !canSendEmpty && !waiting
+        ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t("hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
+        : { hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
   ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and a group room's @agent hint after it. */ ""}
