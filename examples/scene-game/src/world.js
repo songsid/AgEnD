@@ -153,6 +153,7 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
     const member = members.get(id);
     if (!member || member.state === state || !Object.hasOwn(stateLabels, state)) return;
     members.set(id, { ...member, state });
+    startWaitingErrands();
     invalidate();
   };
   let casting = null;
@@ -198,6 +199,17 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
   };
   const residence = (person, context) => person.residences?.findLast(({ when }) => requirementsMet(when, storyProgress(), context))?.locationId;
   const errandTravelMs = 2e3;
+  // An errand sent during its agent's turn waits until the agent has answered: its clock starts when the character sets out.
+  const errandTimes = (start, duration) => ({ arrives: start + errandTravelMs, leaves: start + errandTravelMs + duration, expires: start + 2 * errandTravelMs + duration });
+  const startWaitingErrands = (now = Date.now()) => {
+    let started = false;
+    for (const [id, move] of movement) {
+      if (move.kind !== "errand" || !move.waiting || character(id)?.state === "working") continue;
+      Object.assign(move, { waiting: false }, errandTimes(now, move.duration));
+      started = true;
+    }
+    return started;
+  };
   function errandPhase(move, now = Date.now()) {
     if (now < move.arrives) return "outbound";
     if (now < move.leaves) return "doing";
@@ -395,24 +407,20 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
       if (origin === locationId) return "角色已經在那個地點了";
       if (!locationOpen(locationId)) return "那個地點現在去不了";
       if (locationWorld(content2.locations[origin]) !== locationWorld(content2.locations[locationId])) return "那個地點在另一個世界，走不過去";
-      const arrives = Date.now() + errandTravelMs;
-      const leaves = arrives + durationSeconds * 1e3;
-      movement.set(person.id, {
-        kind: "errand",
-        origin,
-        where: locationId,
-        description,
-        arrives,
-        leaves,
-        expires: leaves + errandTravelMs,
-        phase: "outbound"
-      });
+      const duration = durationSeconds * 1e3, waiting = person.state === "working";
+      movement.set(person.id, { kind: "errand", origin, where: locationId, description, duration, waiting, phase: "outbound", ...errandTimes(waiting ? Infinity : Date.now(), duration) });
       invalidate();
       return true;
     },
     cancelErrand(id) {
       const move = movement.get(id);
       if (move?.kind !== "errand" || errandPhase(move) === "returning") return false;
+      if (move.waiting) {
+        // Not set out yet: she simply stays.
+        movement.delete(id);
+        invalidate();
+        return true;
+      }
       const now = Date.now();
       Object.assign(move, { arrives: now, leaves: now, expires: now + errandTravelMs, phase: "returning" });
       invalidate();
@@ -430,13 +438,14 @@ function createWorld(content2, chosenOutfit = () => null, storyProgress = () => 
       if (move.kind === "errand") {
         const phase = errandPhase(move, now);
         const until = phase === "outbound" ? move.arrives : phase === "doing" ? move.leaves : move.expires;
-        return { kind: move.kind, phase, locationId: move.where, description: move.description, remaining: Math.ceil((until - now) / 1e3) };
+        return { kind: move.kind, phase, locationId: move.where, description: move.description, remaining: Math.ceil((move.waiting ? errandTravelMs : until - now) / 1e3) };
       }
       return { kind: move.kind, remaining: Number.isFinite(move.expires) ? Math.ceil((move.expires - now) / 1e3) : 0 };
     },
     expireActorMoves() {
       let changed = false;
       const now = Date.now();
+      if (startWaitingErrands(now)) changed = true;
       for (const [id, location] of talkLocations) {
         if (location.expires <= now) {
           talkLocations.delete(id);
