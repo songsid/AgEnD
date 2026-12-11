@@ -3,15 +3,16 @@
  * the transcript carried the way a profile switch carries it, resumed with `--continue`). Fixtures:
  * tests/fixtures/claude-2.1.339-account-m4238 (account and folder replaced with placeholders; `.ansi.txt` keeps the colours).
  *
- * The question is answered "Copy to <account> and continue" only after AgEnD's own switch, for exactly the account it
- * switched to, one verified key per screen; anything else is held for a person.
+ * The question is answered "Copy to <account> and continue", one verified key per screen. M-4417 (the user's rule,
+ * 12-11): on every switch, AgEnD's own or not, any organization, to the account the screen names; held (with a card a
+ * person answers) only when the screen is not consistent enough to act on.
  */
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ClaudeCodeBackend, claudeAccountOwnerDialogActive, claudeAccountOwnerState } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeAccountOwnerCard, claudeAccountOwnerDialogActive, claudeAccountOwnerState } from "../src/backend/claude-code.js";
 import {
   CLAUDE_ACCOUNT_SWITCH_FILE, CLAUDE_ACCOUNT_SWITCH_TTL_MS, claudeAccountDisplay, readClaudeAccountSwitch, writeClaudeAccountSwitch,
 } from "../src/backend/claude-account-switch.js";
@@ -27,6 +28,9 @@ const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-m4238-")); d
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/claude-2.1.339-account-m4238/${name}.pane.txt`, import.meta.url), "utf8");
 const ACCOUNT = "new-user@example.test (Example Org)";
+/** M-4417: an unrecorded switch to another organization — the captures with the account replaced. */
+const CROSS = "someone@other-org.test (Other Org)";
+const cross = (name: string) => fixture(name).split(ACCOUNT).join(CROSS);
 const composer = "\n────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)\n";
 
 type Entry = { pattern: RegExp; isActive?: (p: string) => boolean; keys: string[]; holdOnly?: boolean; blocksDelivery?: boolean; inputBlocked?: boolean;
@@ -60,14 +64,15 @@ describe("M-4238 the real 2.1.339 account question", () => {
     }
   });
 
-  it("with no switch record, both steps are held in both tables: no key, deliveries and input blocked", () => {
+  it("M-4417: with no switch record, and to another organization, the same walk in both tables", () => {
     const { backend } = withRecord();
-    for (const n of ["dialog", "down1", "down2", "confirm", "confirm-up"]) {
+    const want: Record<string, string[]> = { dialog: ["Down"], down1: ["Down"], down2: ["Enter"], confirm: ["Up"], "confirm-up": ["Enter"] };
+    for (const read of [fixture, cross]) for (const [n, keys] of Object.entries(want)) {
       for (const [table, t] of tables(backend)) {
-        const d = first(t, fixture(n));
-        expect(d?.description, `${n} ${table}`).toBe(HOLD);
-        expect(d!.keys).toEqual([]);
-        expect(d!.holdOnly && d!.blocksDelivery && d!.inputBlocked).toBe(true);
+        const d = first(t, read(n));
+        expect(d?.keys, `${n} ${table}`).toEqual(keys);
+        expect(d!.holdOnly).toBeUndefined();
+        expect(d!.blocksDelivery && d!.inputBlocked).toBe(true);
       }
     }
   });
@@ -94,33 +99,48 @@ describe("M-4238 the real 2.1.339 account question", () => {
     }
   });
 
-  it("held instead when the record names another account, is stale or from the future, or the two rows disagree", () => {
+  it("M-4417: the record never decides (another account in it, stale, from the future); the screen's account is copied to", () => {
     const now = Date.now();
     for (const record of [{ account: "other@example.test (Example Org)" }, { account: "new-user@example.test (Other Org)" },
       { at: now - CLAUDE_ACCOUNT_SWITCH_TTL_MS - 1000 }, { at: now + 60_000 }]) {
       const { backend } = withRecord(record);
-      for (const n of ["dialog", "down2", "confirm-up"]) for (const [table, t] of tables(backend)) expect(first(t, fixture(n))?.description, `${JSON.stringify(record)} ${n} ${table}`).toBe(HOLD);
+      for (const [n, keys] of [["dialog", ["Down"]], ["down2", ["Enter"]], ["confirm-up", ["Enter"]]] as const) {
+        for (const [table, t] of tables(backend)) expect(first(t, fixture(n))?.keys, `${JSON.stringify(record)} ${n} ${table}`).toEqual(keys);
+      }
     }
-    // "Logged in as" names someone else than the Copy row (or the title says another account): never answered.
+  });
+
+  it("held (with the account card) when the first step's rows disagree: \"Logged in as\" names someone else than the Copy row", () => {
     const { backend } = withRecord({});
     const loggedOther = fixture("down2").replace(`Logged in as  ${ACCOUNT}`, "Logged in as  other@example.test (Example Org)");
-    const confirmOther = fixture("confirm-up").replace(`Copy this session to ${ACCOUNT}?`, "Copy this session to other@example.test (Example Org)?");
-    for (const p of [loggedOther, confirmOther]) for (const [table, t] of tables(backend)) expect(first(t, p)?.description, table).toBe(HOLD);
+    for (const [table, t] of tables(backend)) {
+      const d = first(t, loggedOther) as Entry & { remoteCard?: (p: string) => unknown };
+      expect(d?.description, table).toBe(HOLD);
+      expect(d!.remoteCard).toBe(claudeAccountOwnerCard);
+    }
   });
 
-  it("a backend called without an instance (this null) never answers", () => {
+  it("a backend called without an instance (this null) answers the same, with no record to spend", () => {
     const t = ClaudeCodeBackend.prototype.getStartupDialogs.call(null) as Entry[];
-    expect(first(t, fixture("down2"))?.keys).toEqual([]);
+    expect(first(t, fixture("down2"))?.keys).toEqual(["Enter"]);
   });
 
-  it("the confirming Enter logs the choice and spends the record; a second question then waits for a person", () => {
+  it("the confirming Enter logs the choice (the account the screen named) and spends the record; a second question is answered too", () => {
     const { dir, backend } = withRecord({});
+    first(backend.getRuntimeDialogs!() as Entry[], fixture("down2"));          // the first step names the account
     const d = first(backend.getRuntimeDialogs!() as Entry[], fixture("confirm-up"))!;
     expect(d.answerLog?.event).toBe("claude_account_copied");
-    expect(d.answerLog!.detail()).toEqual({ from: "profile-a", to: "profile-b", account: ACCOUNT });
+    expect(d.answerLog!.detail()).toEqual({ account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true });
     d.onAnswered!();
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
-    expect(first(backend.getRuntimeDialogs!() as Entry[], fixture("dialog"))?.description).toBe(HOLD);
+    expect(first(backend.getRuntimeDialogs!() as Entry[], fixture("dialog"))?.keys).toEqual(["Down"]);
+  });
+
+  it("M-4417: unrecorded and cross-org, the log names the account the dialog named, recorded false", () => {
+    const { backend } = withRecord();
+    first(backend.getRuntimeDialogs!() as Entry[], cross("down2"));
+    const d = first(backend.getRuntimeDialogs!() as Entry[], cross("confirm-up"))!;
+    expect(d.answerLog!.detail()).toEqual({ account: CROSS, recorded: false });
   });
 
   it("the daemon emits the Log line (detail read before onAnswered) and the fleet writes it to the agent's Log", () => {
@@ -148,6 +168,10 @@ describe("M-4238 the real 2.1.339 account question", () => {
     daemon.emit("dialog_answer_logged", events[0]);
     expect(insert).toHaveBeenCalledWith("worker", "claude_account_copied", { to: "profile-b" });
     expect(LOG_EVENT_TYPES.has("claude_account_copied")).toBe(true);
+    // M-4417: no account in the detail, no chat line; with one, the agent's chat says which account it continues on.
+    expect(ctx.notifyInstanceTopic).not.toHaveBeenCalled();
+    daemon.emit("dialog_answer_logged", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
+    expect(ctx.notifyInstanceTopic).toHaveBeenCalledWith("worker", expect.stringContaining(`AgEnD copied it to ${CROSS} and continued there`));
   });
 });
 
@@ -197,10 +221,10 @@ describe("M-4238 the switch record", () => {
  */
 describe("M-4238 one key per screen through the real daemon", () => {
   const NEXT: Record<string, string> = { "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up", "confirm-up|Enter": "copied" };
-  function rig(opts: { advance: boolean }) {
+  function rig(opts: { advance: boolean; unrecorded?: true }) {
     const dir = scratch();
     writeFileSync(join(dir, "window-id"), "@9");
-    writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
+    if (!opts.unrecorded) writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const daemon: any = new Daemon("worker", {
       working_directory: dir, backend: "claude-code", log_level: "silent",
@@ -211,7 +235,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
     const state = { screen: "dialog" };
     const keys: string[] = [];
     daemon.tmux = {
-      capturePane: vi.fn(async () => fixture(state.screen)),
+      capturePane: vi.fn(async () => (opts.unrecorded ? cross : fixture)(state.screen)),
       isWindowAlive: vi.fn(async () => true),
       sendSpecialKey: vi.fn(async (key: string) => {
         keys.push(key);
@@ -259,8 +283,17 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await startupScan(daemon, 30_000);
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
-    expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { from: "profile-a", to: "profile-b", account: ACCOUNT } }]);
+    expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
+  });
+
+  it("M-4417: an unrecorded cross-org switch — the same walk at startup, logged with the account the dialog named", async () => {
+    vi.useFakeTimers();
+    const { daemon, state, keys, logged } = rig({ advance: true, unrecorded: true });
+    await startupScan(daemon, 30_000);
+    expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
+    expect(state.screen).toBe("copied");
+    expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } }]);
   });
 
   it("runtime: the captured walk gets exactly Down, Down, Enter, Up, Enter", async () => {
@@ -272,5 +305,31 @@ describe("M-4238 one key per screen through the real daemon", () => {
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
     expect(logged).toHaveLength(1);
+  });
+});
+
+describe("M-4417 the account card (when AgEnD does not answer it itself)", () => {
+  it("first step: the continue choice and Exit by their physical rows; Change login stays in the pane; no Esc; humanOnly", () => {
+    const card = claudeAccountOwnerCard(fixture("down2"))!;
+    expect(card).toMatchObject({ kind: "question", title: "Claude Code", page: "options", noSkip: true, webOnly: true, humanOnly: true, cursor: 2 });
+    expect(card.options.map(o => [o.n, o.title, o.row])).toEqual([[1, "Exit Claude Code", 0], [2, `Copy to ${ACCOUNT} and continue`, 2]]);
+    expect(card.options.every(o => o.confirmation?.message)).toBe(true);
+    expect(card.question).toContain("This session belongs to another account");
+    // Moving the cursor is the same card (identity has no cursor).
+    expect(claudeAccountOwnerCard(fixture("dialog"))!.identity).toBe(card.identity);
+    expect(claudeAccountOwnerCard(fixture("dialog"))!.cursor).toBe(0);
+  });
+
+  it("second step: Continue and Go Back, the cursor where the screen has it; another card than the first step", () => {
+    const card = claudeAccountOwnerCard(fixture("confirm"))!;
+    expect(card.options.map(o => [o.title, o.row])).toEqual([["Continue", 0], ["Go Back", 1]]);
+    expect([card.cursor, claudeAccountOwnerCard(fixture("confirm-up"))!.cursor]).toEqual([1, 0]);
+    expect(card.question).toContain(`Copy this session to ${ACCOUNT}?`);
+    expect(card.identity).not.toBe(claudeAccountOwnerCard(fixture("dialog"))!.identity);
+  });
+
+  it("no card off the dialog: after the copy, or a quote above the composer", () => {
+    for (const n of ["copied", "next-message", "relaunch"]) expect(claudeAccountOwnerCard(fixture(n)), n).toBeNull();
+    expect(claudeAccountOwnerCard(`${fixture("dialog").trimEnd()}\n● quoted\n${composer}`)).toBeNull();
   });
 });

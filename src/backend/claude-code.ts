@@ -968,21 +968,70 @@ export function claudeAccountOwnerDialogActive(pane: string): boolean {
 }
 
 /**
- * M-4238: the user's choice (12-08) for a switch AgEnD made: copy the conversation to the new account and continue. Only
- * while this instance's switch record is live (claude-account-switch.ts) and the screen names exactly that record's
- * account — "Logged in as" and the "Copy to … and continue" option on the first step, the title on the second. One key
- * per screen, each on a verified cursor: Down from Exit / Change login, Enter on Copy; Up from Go Back, Enter on Continue.
- * Never Escape (it exits on the first step), never Enter on any other row. The last Enter spends the record and puts the
- * choice on the agent's Log tab. Anything else falls through to the hold below them.
+ * M-4238 / M-4417: the user's rule (12-08, widened 12-11): Claude's account question is always answered by copying the
+ * conversation to the account the dialog names and continuing — after AgEnD's own profile switch, a switch AgEnD did not
+ * make, and a cross-organization one alike. Only on a screen that is consistent: on the first step "Logged in as" names
+ * the same account as the "Copy to … and continue" option (or is absent), on the second the title names it. One key per
+ * screen, each on a verified cursor: Down from Exit / Change login, Enter on Copy; Up from Go Back, Enter on Continue.
+ * Never Escape (it exits on the first step), never Enter on any other row. The last Enter puts the choice on the agent's
+ * Log tab and its chat (and spends AgEnD's own switch record, when there is one). Anything else falls through to the
+ * hold below them, with a card a person answers (claudeAccountOwnerCard).
  */
-function claudeAccountCopyEntries(instanceDir: () => string | null): StartupDialog[] {
+/**
+ * M-4417: the account question as a card a person answers (web, Discord, Telegram), for when AgEnD did not answer it
+ * itself (the screen was not consistent enough to act on). The dialog's options are not numbered, so the generic
+ * selection card cannot read it. Offered: its continue choices ("Copy to … and continue", or a "Continue this session
+ * as …" variant) and "Exit Claude Code", each by its physical row (the cursor walks the real list); "Change login" stays
+ * in the pane. The second step offers Continue and Go Back. Esc is never offered: on the first step it exits.
+ */
+export function claudeAccountOwnerCard(pane: string): RemoteQuestionCard | null {
+  const state = claudeAccountOwnerState(pane);
+  if (!state) return null;
+  const rows = claudeRows(pane).slice(-30);
+  const card = (step: string, question: string, labels: string[], options: RemoteCardOption[], cursor: number | null): RemoteQuestionCard => ({
+    kind: "question", identity: createHash("sha256").update(`claude-account-owner:${step}\n${question}\n${labels.join("\n")}`).digest("hex"),
+    title: "Claude Code", question, page: "options", options, freeText: false, cursor, typed: null, rowWidth: 0,
+    noSkip: true, webOnly: true, humanOnly: true,
+  });
+  const words = (from: number, to: number) => rows.slice(from, to).map(r => r.trim()).filter(r => r && !/^[─━▔▁]{8,}$/.test(r)).join("\n");
+  if (state.step === "confirm") {
+    let title = -1;
+    for (let i = rows.length - 1; i >= 0; i--) if (ACCOUNT_COPY_TITLE.test(rows[i]!)) { title = i; break; }
+    const at = rows.map((r, i) => ACCOUNT_COPY_OPTION.test(r) && i > title ? i : -1).filter(i => i >= 0);
+    if (title < 0 || at.length !== 2) return null;
+    const labels = at.map(i => ACCOUNT_COPY_OPTION.exec(rows[i]!)![2]!);
+    const options = labels.map((label, row): RemoteCardOption => ({ n: row + 1, title: label, recommended: false, description: null, row }));
+    return card("confirm", words(title, at[0]!), labels, options, state.cursor === "continue" ? 0 : state.cursor === "back" ? 1 : null);
+  }
+  const at = rows.map((r, i) => ACCOUNT_OWNER_OPTION.test(r) ? i : -1).filter(i => i >= 0);
+  if (!at.length) return null;
+  let title = 0;
+  for (let i = at[0]! - 1; i >= 0; i--) if (ACCOUNT_OWNER_TITLE.test(rows[i]!)) { title = i; break; }
+  const labels = at.map(i => ACCOUNT_OWNER_OPTION.exec(rows[i]!)![1]!.trim());
+  const cursors = at.map((i, k) => /^[ \t]*❯/.test(rows[i]!) ? k : -1).filter(k => k >= 0);
+  const options: RemoteCardOption[] = [];
+  labels.forEach((label, row) => {
+    if (label.startsWith("Change login")) return;
+    const exit = label.startsWith("Exit Claude Code");
+    options.push({ n: options.length + 1, title: label, recommended: false, description: null, row,
+      confirmation: exit ? { title: label, message: t("claude.account_card.exit_confirm"), confirmLabel: label }
+        : { title: label, message: t("claude.account_card.continue_confirm"), confirmLabel: label } });
+  });
+  if (!options.some(o => !o.title.startsWith("Exit Claude Code"))) return null;
+  return card("choose", words(title, at[0]!), labels, options, cursors.length === 1 ? cursors[0]! : null);
+}
+
+/** M-4417: per backend, the account its account question last named (the lists are rebuilt per scan; this outlives them). */
+const accountNamed = new WeakMap<object, string>();
+const ACCOUNT_NAMED_NO_BACKEND = {};
+function claudeAccountCopyEntries(instanceDir: () => string | null, owner: object = ACCOUNT_NAMED_NO_BACKEND): StartupDialog[] {
   const live = (pane: string): { state: ClaudeAccountOwnerState; account: string } | null => {
     const state = claudeAccountOwnerState(pane);
     if (!state) return null;
-    const record = readClaudeAccountSwitch(instanceDir());
-    if (!record) return null;
-    const named = state.step === "choose" ? state.account === record.account && state.copyTarget === record.account : state.target === record.account;
-    return named ? { state, account: record.account } : null;
+    const account = state.step === "choose" ? (state.copyTarget !== null && (state.account === null || state.account === state.copyTarget) ? state.copyTarget : null) : state.target;
+    if (!account) return null;
+    accountNamed.set(owner, account);
+    return { state, account };
   };
   const at = (step: "choose" | "confirm", cursors: readonly string[]) => (pane: string): boolean => {
     const s = live(pane)?.state;
@@ -994,21 +1043,22 @@ function claudeAccountCopyEntries(instanceDir: () => string | null): StartupDial
   const base = { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, blocksDelivery: true, inputBlocked: true, verifyAfterKeys: true } as const;
   return [
     { ...base, isActive: at("choose", ["exit"]), keys: ["Down"], autoResolutionKey: "claude-account-copy-from-exit",
-      description: "Claude account question after AgEnD's own profile switch — moving from Exit toward \"Copy to … and continue\"" },
+      description: "Claude account question — moving from Exit toward \"Copy to … and continue\"" },
     { ...base, isActive: at("choose", ["change"]), keys: ["Down"], autoResolutionKey: "claude-account-copy-from-change",
-      description: "Claude account question after AgEnD's own profile switch — moving from Change login to \"Copy to … and continue\"" },
+      description: "Claude account question — moving from Change login to \"Copy to … and continue\"" },
     { ...base, isActive: at("choose", ["copy"]), keys: ["Enter"], autoResolutionKey: "claude-account-copy-choose",
-      description: "Claude account question after AgEnD's own profile switch — choosing \"Copy to … and continue\"" },
+      description: "Claude account question — choosing \"Copy to … and continue\"" },
     { ...base, isActive: at("confirm", ["back"]), keys: ["Up"], autoResolutionKey: "claude-account-copy-to-continue",
-      description: "Claude account copy confirmation after AgEnD's own profile switch — moving to Continue" },
+      description: "Claude account copy confirmation — moving to Continue" },
     {
       ...base, isActive: at("confirm", ["continue"]), keys: ["Enter"], autoResolutionKey: "claude-account-copy-confirm",
-      description: "Claude account copy confirmation after AgEnD's own profile switch — confirming the copy",
+      description: "Claude account copy confirmation — confirming the copy",
       answerLog: {
         event: "claude_account_copied",
-        detail: () => { const r = readClaudeAccountSwitch(instanceDir()); return r ? { from: r.from ?? "default", to: r.to ?? "default", account: r.account } : {}; },
+        // M-4417: the account copied to is the one the screen named; AgEnD's own switch record, when there is one, adds its profiles.
+        detail: () => { const r = readClaudeAccountSwitch(instanceDir()); return { account: accountNamed.get(owner) ?? r?.account ?? "", ...(r ? { from: r.from ?? "default", to: r.to ?? "default", recorded: true } : { recorded: false }) }; },
       },
-      onAnswered: () => { const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
+      onAnswered: () => { accountNamed.delete(owner); const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
     },
   ];
 }
@@ -2076,9 +2126,9 @@ export class ClaudePaneDetectors {
       // do not recognise is held for a human instead.
       { pattern: CLAUDE_CONFIRM_IDENTITY_PATTERN, isActive: claudeUnrecognisedConfirmActive, keys: [], holdOnly: true, blocksDelivery: true, description: "Claude trust/Bypass Permissions screen (unrecognised shape) — holding for a human, never auto-selecting" },
       // M-4238: a resume after a profile switch shows the account question at once, before the prompt (captured on 2.1.339).
-      ...claudeAccountCopyEntries(() => this?.accountSwitchDir() ?? null),
+      ...claudeAccountCopyEntries(() => this?.accountSwitchDir() ?? null, this ?? undefined),
       { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, isActive: claudeAccountOwnerDialogActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
-        parkedAdvice: "claude-account-owner", remoteCard: claudeSelectionCard,
+        parkedAdvice: "claude-account-owner", remoteCard: claudeAccountOwnerCard,
         description: "Claude account dialog: this session belongs to another account" },
       { pattern: /Resume Session/i, keys: ["Escape"], description: "Claude resume session picker — start fresh" },
     ];
@@ -2251,9 +2301,9 @@ export class ClaudePaneDetectors {
         description: "Claude Auto mode can't check actions (gateway) — waiting for a person, never auto-answered" },
       // M-4238: 2.1.339's account question (this conversation belongs to another account). Answered only after AgEnD's own
       // profile switch, to the account it switched to; otherwise held: its default row and Esc both exit Claude Code.
-      ...claudeAccountCopyEntries(() => this?.accountSwitchDir() ?? null),
+      ...claudeAccountCopyEntries(() => this?.accountSwitchDir() ?? null, this ?? undefined),
       { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, isActive: claudeAccountOwnerDialogActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
-        parkedAdvice: "claude-account-owner", remoteCard: claudeSelectionCard,
+        parkedAdvice: "claude-account-owner", remoteCard: claudeAccountOwnerCard,
         description: "Claude account dialog: this session belongs to another account" },
       // M-4111: 2.1.335's classifier-billing notice at a checked tool call. A person answers it from the card's buttons.
       { pattern: CLAUDE_CLASSIFIER_BILLING_PATTERN, isActive: claudeClassifierBillingActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,

@@ -1522,10 +1522,15 @@ export class InstanceLifecycle {
       this.notifyParked(name, "dialog_parked", text, category ? t("fleet.interaction_parked", place, category) : t("fleet.dialog_parked", place, data.description));
     }, this.ctx.logger, `daemon.dialog_parked[${name}]`));
 
-    // M-4238: an answer AgEnD made that a person would want to see (Claude's account question after AgEnD's own profile
-    // switch): a line on the agent's Log tab, nothing in the channel.
+    // M-4238: an answer AgEnD made that a person would want to see: a line on the agent's Log tab. M-4417: Claude's account
+    // question is now answered on every switch (the user's rule), so its copy is said in the agent's chat too, naming the
+    // account the conversation now continues on.
     daemon.on("dialog_answer_logged", safeHandler((data: { name: string; event: string; detail: Record<string, unknown> }) => {
       this.ctx.eventLog?.insert(name, data.event, data.detail);
+      if (data.event === "claude_account_copied" && typeof data.detail.account === "string" && data.detail.account) {
+        const label = this.ctx.fleetConfig?.instances[name]?.display_name?.trim() || name;
+        this.ctx.notifyInstanceTopic(name, t("inst.claude_account_copied", label, noPlaceMarkers(data.detail.account)));
+      }
     }, this.ctx.logger, `daemon.dialog_answer_logged[${name}]`));
 
     // #2897: the held dialog is gone (closed, answered, auto-answered) — its notices go with it.
