@@ -295,8 +295,8 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
       roomMessage: m.id,
-      shareablePreview: kind === "agent" && !m.removed && !!m.answerTo &&
-        (direct || byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
+      shareablePreview: kind === "agent" && !m.removed && (direct ? m.id.endsWith(":answer")
+        : !!m.answerTo && byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
       canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
       canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
       ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
