@@ -23,7 +23,8 @@ import { scanJsonl } from "./cache-scan.js";
 import { addSpeed, addTurn, claudeLine, codexLine, codexRebuild, emptyLedger, grokLine, museLine, KEEP_DAYS, pruneLedger, reviveLedger, type FileCursor, type Ledger, type TranscriptKind } from "./cache-ledger.js";
 import { analyzeLedger, type InstanceAnalysis } from "./cache-analysis.js";
 import { PRICES_CHECKED, PRICE_SOURCES } from "./cache-prices.js";
-import { addCoverage, carryPruned, foldHours, pruneDays, readDays, readLifetime, writeDays, type UsageDays, type UsageLifetime } from "./usage-rollup.js";
+import { addCoverage, carryPruned, emptyDays, foldHours, pruneDays, readDays, readLifetime, writeDays, type UsageDays, type UsageLifetime } from "./usage-rollup.js";
+import type { UsageHourRange } from "./usage-report.js";
 import { officeLevels, type OfficeLevel } from "./office-levels.js";
 import type { KiroScanInput, KiroScanOutput } from "./kiro-usage-scan.js";
 import type { KiroHistoryInput, KiroHistoryOutput } from "./kiro-history-scan.js";
@@ -999,7 +1000,7 @@ export class CacheService {
    * #2122: what the usage report reads — each instance's ledger and rollup as they are now, or why it has none. Never
    * reads a transcript (a catch-up is started, not waited for).
    */
-  async usageData(): Promise<{ scanning: CacheReport["scanning"]; instances: Array<{ inst: CacheInstance; status: InstanceReport["status"]; with?: string[]; ledger: Ledger; days: UsageDays }> }> {
+  async usageData(hours?: UsageHourRange): Promise<{ scanning: CacheReport["scanning"]; instances: Array<{ inst: CacheInstance; status: InstanceReport["status"]; with?: string[]; ledger: Ledger; days: UsageDays }> }> {
     this.start();
     void this.kick();
     const insts = this.o.instances();
@@ -1012,8 +1013,23 @@ export class CacheService {
       // and prunes it from the ledger later, so both copies hold it (the report counts it once, by the checkpoint) or
       // one does — never neither. Copies, so a pass that runs while the next instance is loaded changes nothing here.
       const live = this.ledgers.get(inst.name)!;
-      const ledger: Ledger = { ...emptyLedger(), hours: structuredClone(live.hours), ...(live.writesSeen ? { writesSeen: true } : {}) };   // what the report reads
-      const days = structuredClone(this.rollups.get(inst.name)!);
+      const rollup = this.rollups.get(inst.name)!;
+      const ledger = emptyLedger();
+      if (live.writesSeen) ledger.writesSeen = true;
+      let days: UsageDays;
+      if (hours) {
+        // Hour reports use the checkpoint but never the daily rows. Keep only the requested whole hours in the snapshot.
+        const hourMs = 3_600_000;
+        const first = Math.floor(hours.fromMs / hourMs) * hourMs;
+        for (const [key, hour] of Object.entries(live.hours)) {
+          const h = Number(key);
+          if (h >= first && h < hours.toMs && h > rollup.checkpoint) ledger.hours[key] = structuredClone(hour);
+        }
+        days = { ...emptyDays(), checkpoint: rollup.checkpoint };
+      } else {
+        ledger.hours = structuredClone(live.hours);
+        days = structuredClone(rollup);
+      }
       // `status` is about collecting now; what it measured before (another backend, a directory it did not share yet)
       // is in `ledger` and `days` either way.
       const kind = kindOf(inst.backend), others = shared.get(inst.name);
