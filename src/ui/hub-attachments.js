@@ -69,6 +69,9 @@ export async function uploadChosen(client, roomId, fileList, { current, set, ali
   // `loaded` / `total` (the client reports them).
   const inBox = (key) => current().some((f) => f.key === key);
   const wanted = live || inBox;
+  // Prism on #5159: a file a bubble took (sent while it uploads) goes on after the room is left — its message is still
+  // being sent; the box's own files stop there, as before.
+  const going = (key) => alive() || (!!live && live(key) && !inBox(key));
   const put = patch || ((key, fields) => set(current().map((f) => (f.key === key ? { ...f, ...fields } : f))));
   const chosen = [...(fileList || [])], refusals = [];
   const room = Math.max(0, MAX_FILES - current().length);
@@ -77,12 +80,12 @@ export async function uploadChosen(client, roomId, fileList, { current, set, ali
   // M-3311 (3): a long paste's chip keeps its text, for the Fleet chat's 「改為文字」 (PendingFiles' onAsText).
   if (admitted.length) set([...current(), ...admitted.map(({ file, key }) => ({ key, name: file.name, size: file.size, state: "uploading", file, loaded: 0, total: file.size || 0, ...(pastedTexts.has(file) ? { text: pastedTexts.get(file) } : {}) }))]);
   for (const { file, key } of admitted) {
-    if (!alive()) break;
+    if (!going(key)) continue;
     if (!wanted(key)) continue;
     let r, last = 0;
-    const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (alive() && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
+    const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (going(key) && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
     try { r = await client.upload(roomId, file, { onProgress }); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
-    if (!alive()) break;
+    if (!going(key)) continue;
     if (r && r.ok && r.file) put(key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || file.size || 0, total: r.file.size || file.size || 0 });
     else {
       const text = hf("failed", file.name, uploadRefusal(r));

@@ -334,12 +334,12 @@ const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
  */
-export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = {}) {
+export function createRoomStore(roomId, { client, meId = "", pinsOn = false, outbox = makeOutbox(), describeOut = null } = {}) {
   const subs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
-  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null, outgoing: [] };
+  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false;
   // The room's committed order (Ridge: `sequence`, from the stored row): a waiting answer replaced in place, or an event that
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
@@ -350,10 +350,16 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
     agentBusy: st.detail?.room?.kind === "direct" && st.detail.room.agent?.reported === true && st.detail.room.agent?.presence === "working" });
-    // M-4396: my messages still being sent (or failed), after the room's rows — the shared thread's sending bubble. One the
-    // Hub already has (its key came back on the stream, even when the send's own answer was lost) gives way to that copy.
-    if (st.outgoing.length) st.outgoing = st.outgoing.filter((e) => !st.messages.some((m) => m.idempotencyKey === e.key && !String(m.id).startsWith("local:")));
-    if (st.outgoing.length) st.view = [...st.view, ...st.outgoing.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })) }))];
+    // M-4396: my messages still being sent (or failed), after the room's rows — the shared thread's sending bubble, from the
+    // room's outbox (it outlives this store). Once the room is read, one the Hub already has (its key came back on the
+    // stream, or is in a page read after the room was opened again, even when the send's own answer was lost) is retired
+    // in favour of that copy: reconciled before it is ever shown as failed.
+    if (st.loaded) {
+      for (const e of outbox.list()) if (st.messages.some((m) => m.idempotencyKey === e.key && !String(m.id).startsWith("local:"))) outbox.retire(e.clientId, { quiet: true });
+      const outs = outbox.list();
+      if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
+        outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
+    }
     for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
@@ -576,6 +582,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     return st.messages.some((m) => m.id === wanted);
   }
   void refresh();
+  const offOutbox = outbox.subscribe(() => { if (st.live) changed(); });
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
@@ -583,11 +590,11 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
     filesV1: true,
-    // M-4396: my messages being sent, drawn as the shared thread's sending bubble (the room page owns their sending).
-    outgoing: () => st.outgoing,
-    addOutgoing(e) { st.outgoing = [...st.outgoing, e]; changed(); },
-    patchOutgoing(clientId, fn) { let hit = false; st.outgoing = st.outgoing.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) changed(); return hit; },
-    dropOutgoing(clientId) { const n = st.outgoing.length; st.outgoing = st.outgoing.filter((e) => e.clientId !== clientId); if (st.outgoing.length !== n) changed(); },
+    // M-4396: my messages being sent, drawn as the shared thread's sending bubble (the room's outbox holds them).
+    outgoing: () => outbox.list(),
+    addOutgoing(e) { outbox.add(e); },
+    patchOutgoing(clientId, fn) { return outbox.patch(clientId, fn); },
+    dropOutgoing(clientId) { outbox.retire(clientId); },
     async send(text, { mentions = [], replyTo, files, idempotencyKey: retryKey, draw = true } = {}) {
       // M-4027: a retry of the same draft passes the key its first try used — the Hub stores one post per key, so a post
       // that was committed but whose answer was lost is not stored twice. Anything else is a new post with a new key.
@@ -691,7 +698,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     // M-4116: my own message still being sent (`local:`, no Hub id yet) is not a place to read to: the row before it is.
     markRead() { let last = null; for (let i = st.messages.length - 1; i >= 0 && !last; i--) if (!st.messages[i].id.startsWith("local:")) last = st.messages[i]; return last ? client.markRoomRead(roomId, last.id) : Promise.resolve({ ok: true }); },
     refresh, catchUp, clickButton: actions.clickButton, vote: actions.vote, busy: actions.busy, mine: actions.mine,
-    stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); },
+    stop() { st.live = false; subs.clear(); unsubscribe(); actions.stop(); offOutbox(); },
   };
 }
 
@@ -743,10 +750,120 @@ function noteKeyFiles(key, files) {
   keyFilesSent.delete(key); keyFilesSent.set(key, files);
   while (keyFilesSent.size > 500) keyFilesSent.delete(keyFilesSent.keys().next().value);
 }
+/**
+ * M-4396 (Prism on #5159): my sends still going, or failed, kept per signed-in room (the composer's draft key) for the
+ * page's life — not in the mounted room store: a bubble and its files outlive leaving the room, a send that fails after
+ * leaving is there (with its files and key) when the room is opened again, and one whose answer was lost is reconciled
+ * against the room's stored rows by its key when the room is read again. Posts go out in the order they were sent, per
+ * room (uploads run side by side). A session boundary (forgetHubOutbox, from panel-hub.js) drops them all and fences any
+ * still in flight; each one leaving the outbox releases its local picture previews.
+ */
+const outboxes = new Map();
+let outboxEpoch = 0;
+const freeOutFiles = (e) => { for (const f of e?.files || []) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } } };
+export function forgetHubOutbox() {
+  const all = [...outboxes.values()];
+  outboxes.clear(); outboxEpoch++;
+  for (const o of all) o.drop();
+}
+function makeOutbox() {
+  const epoch = outboxEpoch, subs = new Set();
+  let list = [], turn = Promise.resolve(), dead = false, store = null;
+  const notify = () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+  return {
+    list: () => list,
+    take: (clientId) => list.find((e) => e.clientId === clientId) || null,
+    add(e) { if (dead) return; list = [...list, e]; notify(); },
+    patch(clientId, fn) { let hit = false; list = list.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) notify(); return hit; },
+    /** Out of the outbox (sent, stored, deleted, put back): its local previews go with it. */
+    retire(clientId, { quiet = false } = {}) {
+      const e = list.find((x) => x.clientId === clientId);
+      if (!e) return null;
+      freeOutFiles(e); list = list.filter((x) => x !== e);
+      if (!quiet) notify();
+      return e;
+    },
+    drop() { dead = true; for (const e of list) freeOutFiles(e); list = []; notify(); },
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+    /** A send's place in the room's post order, taken when it is sent: `before` settles when every earlier post has. */
+    queue() { const before = turn; let done = () => {}; turn = new Promise((r) => { done = r; }); return { before, done }; },
+    current: () => !dead && epoch === outboxEpoch,
+    /** The room's store while its page is open (its send draws the Hub's copy at once; its rows tell a lost answer). */
+    get store() { return store; }, set store(s) { store = s; },
+  };
+}
+function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(); outboxes.set(key, o); } return o; }
+const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
+function outPatchFileIn(box, key, fields) {
+  const e = box.list().find((x) => x.files.some((f) => f.key === key));
+  if (!e) return false;
+  const next = { ...fields, ...(fields.state === "ready" ? { state: "done" } : {}), ...(fields.url ? { hubUrl: fields.url } : {}) };
+  box.patch(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
+  return true;
+}
+async function reuploadOut(box, client, roomId, f) {
+  if (!f.file) { outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") }); return; }
+  outPatchFileIn(box, f.key, { state: "uploading", loaded: 0 });
+  let r, last = 0;
+  try {
+    r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }); } });
+  } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+  if (r && r.ok && r.file) outPatchFileIn(box, f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size });
+  else outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") });
+}
+/**
+ * One sending bubble out: its files up (each with its bar), then — after every earlier send of the room — the post, with
+ * its key, as a retry of it must. Not tied to the page: the room may be left meanwhile (the post goes straight to the
+ * Hub, and its outcome stays in the outbox for when the room is opened again).
+ */
+async function deliverOut(box, client, roomId, clientId, ticket) {
+  try {
+    let e = box.take(clientId);
+    if (!e) return;
+    box.patch(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
+    for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reuploadOut(box, client, roomId, f);
+    for (;;) {
+      e = box.take(clientId);
+      if (!e || !box.current()) return;
+      const bad = e.files.find((f) => f.state === "failed");
+      if (bad) { box.patch(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
+      if (!e.files.some((f) => f.state !== "done")) break;
+      await new Promise((res) => setTimeout(res, 150));
+    }
+    await ticket.before;                                    // the room's earlier sends post first
+    e = box.take(clientId);
+    if (!e || !box.current()) return;
+    const ids = e.files.map((f) => f.id);
+    // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
+    let key = e.key;
+    if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
+    noteKeyFiles(key, ids.join(","));
+    const body = { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key };
+    const store = box.store;
+    let r;
+    try { r = store ? await store.send(e.text, { ...body, draw: false }) : await client.sendRoomMessage(roomId, { text: e.text, ...body }); }
+    catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    if (!box.current()) return;
+    const sentKey = typeof r?.sentKey === "string" ? r.sentKey : key;
+    // Stored after all (its key came back on the stream though the answer was lost): sent. With the room left, the room
+    // read when it is opened again settles it the same way (createRoomStore's changed).
+    const stored = !r?.ok && !!box.store?.raw().some((m) => m.idempotencyKey === sentKey && !String(m.id).startsWith("local:"));
+    if (!box.take(clientId)) return;                        // deleted meanwhile
+    if (r?.ok || stored) { box.retire(clientId); return; }
+    box.patch(clientId, (x) => ({ ...x, key: sentKey, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
+  } finally { ticket.done(); }
+}
 export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
-  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId, scope]);
+  // M-4396: the composer's words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
+  // neither: the code itself, and the words straight into the box).
+  const bubbleRef = useRef(null);
+  const refusalOf = (r) => bubbleRef.current?.refusal?.(r) || (r && (r.error || r.code)) || "failed";
+  // M-4396 (Prism on #5159): this signed-in room's sends, kept beyond this page (hubOutbox above).
+  const outbox = useMemo(() => hubOutbox(draftKey || `${scope}\u0000${roomId}`), [roomId, scope, draftKey]);
+  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn, outbox, describeOut: (r) => refusalOf(r) }), [roomId, scope]);
+  useEffect(() => { outbox.store = store; return () => { if (outbox.store === store) outbox.store = null; }; }, [outbox, store]);
   const [pinsOpen, setPinsOpen] = useState(false);
   useEffect(() => () => store.stop(), [store]);
   const [, tick] = useState(0);
@@ -842,95 +959,39 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
   const pageFiles = pageCarriesFiles(client, store), takesFiles = pageFiles && roomTakesFiles(detail?.room) && !closed;
   // M-4396: my message is drawn at once as the Fleet chat's sending bubble (chat-thread.js outgoingHtml), its files with
   // their upload bars; a failed one offers Retry (the same post key: never stored twice), Put back and Delete.
-  // The composer's own words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
-  // neither: the code itself, and the words straight into the box).
-  const bubbleRef = useRef(null);
-  const refusalOf = (r) => bubbleRef.current?.refusal?.(r) || (r && (r.error || r.code)) || "failed";
-  const outTake = (clientId) => store.outgoing().find((x) => x.clientId === clientId) || null;
-  const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
+  const outTake = (clientId) => outbox.take(clientId);
   const outFile = (f) => {
     const preview = !f.url && f.file && /^image\//.test(String(f.file.type || "")) && globalThis.URL?.createObjectURL ? globalThis.URL.createObjectURL(f.file) : undefined;
     const x = { key: f.key, name: f.name, size: f.size || 0, mime: f.mime, file: f.file, id: f.id || null, hubUrl: f.url, preview, loaded: f.loaded || 0,
       total: f.total || f.size || 0, state: f.state === "ready" ? "done" : f.state === "failed" ? "failed" : "uploading", ...(f.text ? { text: f.text } : {}) };
     return { ...x, url: outImage(x) };
   };
-  const freeOut = (e) => { for (const f of e?.files || []) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } } };
-  const outPatchFile = (key, fields) => {
-    const e = store.outgoing().find((x) => x.files.some((f) => f.key === key));
-    if (!e) return false;
-    const next = { ...fields, ...(fields.state === "ready" ? { state: "done" } : {}), ...(fields.url ? { hubUrl: fields.url } : {}) };
-    store.patchOutgoing(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
-    return true;
-  };
+  const outPatchFile = (key, fields) => outPatchFileIn(outbox, key, fields);
   const inBox = (key) => filesRef.current.some((f) => f.key === key);
   // A chip sent while it uploads goes on in its bubble: uploadChosen asks where it is now.
   const follow = {
-    live: (key) => inBox(key) || store.outgoing().some((e) => e.files.some((f) => f.key === key)),
+    live: (key) => inBox(key) || outbox.list().some((e) => e.files.some((f) => f.key === key)),
     patch: (key, fields) => { if (inBox(key)) setFiles(filesRef.current.map((f) => (f.key === key ? { ...f, ...fields } : f))); else outPatchFile(key, fields); },
     failed: (key, text) => !inBox(key) && outPatchFile(key, { state: "failed", error: text }),
   };
-  const reupload = async (clientId, f) => {
-    if (!f.file) { outPatchFile(f.key, { state: "failed", error: hf("failed", f.name, "") }); return; }
-    outPatchFile(f.key, { state: "uploading", loaded: 0 });
-    let r, last = 0;
-    try {
-      r = await client.upload(room.id || roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFile(f.key, { loaded, total }); } });
-    } catch { r = { ok: false, status: 0, code: "unreachable" }; }
-    if (r && r.ok && r.file) outPatchFile(f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size });
-    else outPatchFile(f.key, { state: "failed", error: hf("failed", f.name, "") });
-  };
-  // #5146 review: a send that fails (or is cut off uploading) after the person left the room goes back into the room's
-  // draft with its key, as before the bubble: the bubble lives in this page's store and would go with it.
-  const keepAfterLeaving = (e) => bubbleRef.current?.restore?.(e.ask.draftKey, { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply,
-    retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key } }, e.ask.since, e.ask.epoch);
-  // This send's room is no longer the page's (closed, or another room opened in its place).
-  const storeNow = useRef(store); storeNow.current = store;
-  const left = () => !alive.current || storeNow.current !== store;
-  /** One sending bubble out: its files up (each with its bar), then the post — with its key, as a retry of it must. */
-  const deliver = async (clientId) => {
-    let e = outTake(clientId);
-    if (!e) return;
-    store.patchOutgoing(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
-    for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reupload(clientId, f);
-    for (;;) {
-      e = outTake(clientId);
-      if (!e) return;
-      if (left()) { keepAfterLeaving(e); return; }
-      const bad = e.files.find((f) => f.state === "failed");
-      if (bad) { store.patchOutgoing(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
-      if (!e.files.some((f) => f.state !== "done")) break;
-      await new Promise((res) => setTimeout(res, 150));
-    }
-    const ids = e.files.map((f) => f.id);
-    // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
-    let key = e.key;
-    if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
-    noteKeyFiles(key, ids.join(","));
-    const r = await store.send(e.text, { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key, draw: false });
-    // Stored after all (its key came back on the stream though the answer was lost): sent — nothing comes back.
-    const stored = !r?.ok && store.raw().some((m) => m.idempotencyKey === (typeof r?.sentKey === "string" ? r.sentKey : key) && !String(m.id).startsWith("local:"));
-    if (stored) { freeOut(outTake(clientId)); store.dropOutgoing(clientId); return; }
-    if (!r?.ok && left()) { keepAfterLeaving({ ...e, key: typeof r?.sentKey === "string" ? r.sentKey : key }); return; }
-    if (!outTake(clientId)) return;                       // deleted meanwhile
-    if (r?.ok) { freeOut(outTake(clientId)); store.dropOutgoing(clientId); return; }
-    store.patchOutgoing(clientId, (x) => ({ ...x, key: typeof r?.sentKey === "string" ? r.sentKey : key, outgoing: { state: "failed", error: refusalOf(r || {}) } }));
-  };
+  const deliver = (clientId) => void deliverOut(outbox, client, roomId, clientId, outbox.queue());
   const outSeq = useRef(0);
-  const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") void deliver(clientId); };
-  const deleteOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state !== "failed") return; freeOut(e); store.dropOutgoing(clientId); };
+  const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") deliver(clientId); };
+  const deleteOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state !== "failed") return; outbox.retire(clientId); };
   /** A failed send back in the box: its words before what is typed there now, its mentions, its reply (if none is started), its files. */
   const putBackOut = (clientId) => {
     const e = outTake(clientId);
     if (!e || e.outgoing.state !== "failed") return;
-    store.dropOutgoing(clientId);
+    // Prism on #5159: its files must all fit beside what the box holds now — else the bubble stays, and the box says why.
+    if (e.files.length > Math.max(0, MAX_FILES - filesRef.current.length)) { setFileMsg(hf("tooMany", MAX_FILES)); return; }
+    outbox.retire(clientId);
     const put = { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply, retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key } };
     if (!bubbleRef.current?.putBack?.(put) && e.ask.source) putBackText(input.current, e.ask.source);
     if (e.ask.reply && !reply) setReply(e.ask.reply);
-    const room0 = Math.max(0, MAX_FILES - filesRef.current.length), back = e.files.slice(0, room0);
+    const back = e.files;
     const ready = back.filter((f) => f.state === "done").map((f) => ({ key: f.key, name: f.name, size: f.size, state: "ready", id: f.id, mime: f.mime, url: f.hubUrl, file: f.file, ...(f.text ? { text: f.text } : {}) }));
     if (ready.length) setFiles([...filesRef.current, ...ready]);
     const again = back.filter((f) => f.state !== "done" && f.file).map((f) => f.file);
-    for (const f of e.files) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } }
     if (again.length) void uploadChosen(client, room.id || roomId, again, { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow });
     setTimeout(() => input.current?.focus(), 0);
   };
@@ -983,8 +1044,8 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
         draftKey: typeof opts.draftKey === "string" ? opts.draftKey : draftKey, since: opts.since, epoch: opts.epoch } };
     if (chips.length) setFiles([]);
     setFileMsg("");
-    store.addOutgoing(e);
-    void deliver(clientId);
+    outbox.add(e);
+    deliver(clientId);
     return { ok: true, sentKey: clientId };
   } }), [store]);
   // The Hub assistant's one-to-one is named by its flag, in this viewer's words (its stored name is a fallback).

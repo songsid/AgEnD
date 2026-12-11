@@ -7,6 +7,7 @@
  * - Delete drops the bubble; nothing is posted.
  * - Retry is the same post (its key), so a post is never stored twice.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -27,16 +28,24 @@ const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; g.fetch = realFetch; });
 
 const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
-/** A room page whose message posts fail `fail` times (refused, never stored), then go through; files are taken. */
-async function roomPage(roomId: string, fail = 1) {
-  const fx = createHubRoomsFixture(), posts: any[] = [];
-  let left = fail;
+/**
+ * A room page whose message posts fail `fail` times (refused, never stored), then go through; files are taken.
+ * `holdUploads`: each upload waits for releaseUploads(). `lostOnce`: the first post waits for releasePost(), is stored by
+ * the Hub, and its answer is lost (the network fails).
+ */
+async function roomPage(roomId: string, fail = 1, { holdUploads = false, lostOnce = false } = {}) {
+  const fx = createHubRoomsFixture(), posts: any[] = [], heldUploads: Array<() => void> = [];
+  let left = fail, lost = lostOnce, heldPost: (() => void) | null = null;
   const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
   g.fetch = async (url: string, init?: any) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, "");
-    if (path === `/hub/v1/rooms/${roomId}/files` && init?.method === "POST") return json(200, { file: { id: FILE_ID, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${FILE_ID}` } });
+    if (path === `/hub/v1/rooms/${roomId}/files` && init?.method === "POST") {
+      if (holdUploads) await new Promise<void>((r) => heldUploads.push(r));
+      return json(200, { file: { id: FILE_ID, name: "plan.png", size: 1024, mime: "image/png", url: `/hub/v1/rooms/${roomId}/files/${FILE_ID}` } });
+    }
     if (path === `/hub/v1/rooms/${roomId}/messages` && init?.method === "POST") {
       posts.push(JSON.parse(init.body));
+      if (lost) { lost = false; await new Promise<void>((r) => { heldPost = r; }); await fx.fetch(url, init); throw new TypeError("Failed to fetch"); }
       if (left > 0) { left--; return json(503, { error: "busy", code: "busy" }); }
     }
     const res: any = await fx.fetch(url, init);
@@ -51,18 +60,25 @@ async function roomPage(roomId: string, fail = 1) {
   await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
   await until(() => pg.root.querySelector(".hub-room-page #msgIn"));
   const box = pg.root.querySelector(".hub-room-page #msgIn") as any;
-  return { pg, fx, posts, box };
+  return { pg, fx, posts, box, releaseUploads: () => { for (const r of heldUploads.splice(0)) r(); }, releasePost: () => { const r = heldPost; heldPost = null; r?.(); } };
 }
+const msgIn = (pg: AppPage) => pg.root.querySelector(".hub-room-page #msgIn") as any;
+const openRoom = async (pg: AppPage, roomId: string) => {
+  router.navigate(`/ui/hub?room=${roomId}`);
+  await until(() => pg.root.querySelector(`.hub-room-page`) && msgIn(pg));
+  await settle(20);
+};
 const type = async (box: any, text: string) => { box.value = text; box.selectionStart = text.length; fire(box, "input"); await settle(5); };
 const sendBtn = (pg: AppPage) => fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
 const bubble = (pg: AppPage) => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
 const act = (pg: AppPage, a: string) => fire(bubble(pg).querySelector(`[data-act="${a}"]`), "click");
 const chips = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")].map((c: any) => c.getAttribute("data-state"));
-const attach = async (pg: AppPage) => {
+const choose = (pg: AppPage, n = 1) => {
   const input = pg.root.querySelector('.hub-room-page input[type="file"]') as any;
-  Object.defineProperty(input, "files", { value: [new File([new Uint8Array(1024)], "plan.png", { type: "image/png" })], configurable: true });
-  fire(input, "change"); await until(() => chips(pg).includes("ready"));
+  Object.defineProperty(input, "files", { value: Array.from({ length: n }, (_, i) => new File([new Uint8Array(1024)], `plan-${i}.png`, { type: "image/png" })), configurable: true });
+  fire(input, "change");
 };
+const attach = async (pg: AppPage, n = 1) => { choose(pg, n); await until(() => chips(pg).length >= n && chips(pg).every((c) => c === "ready")); };
 
 describe("M-4396: the Hub's sending bubble", () => {
   it("group room: a failed send keeps its bubble with Retry, Put back and Delete, and the box is free at once", async () => {
@@ -157,5 +173,113 @@ describe("M-4396: the Hub's sending bubble", () => {
     await until(() => posts.length === 2 && !bubble(pg));
     expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
     expect(fx.rooms.find((r: any) => r.id === "room-helper")!.messages.filter((m: any) => m.text === "One more question")).toHaveLength(1);
+  });
+
+  // ── Prism on #5159 ───────────────────────────────────────────────────────────────────────────────────────────────
+  it("a failed bubble outlives leaving the room: back in it, the bubble, its file and its buttons are there; Put back brings the file back", async () => {
+    const { pg, posts } = await roomPage("room-weekly");
+    await attach(pg);
+    await type(msgIn(pg), "With the plan");
+    sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    await openRoom(pg, "room-rd");
+    expect(bubble(pg)).toBeNull();                                      // another room's thread: not this send's
+    await openRoom(pg, "room-weekly");
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    expect(bubble(pg).querySelectorAll(".out-file")).toHaveLength(1);
+    act(pg, "putBackOut");
+    await until(() => !bubble(pg));
+    expect(chips(pg)).toEqual(["ready"]);
+    expect(msgIn(pg).value).toBe("With the plan");
+    expect(posts).toHaveLength(1);
+  });
+
+  it("posts go out in the order sent: a first send held by its upload, then a words-only send — the box free for both, the second waits", async () => {
+    const { pg, posts, releaseUploads } = await roomPage("room-weekly", 0, { holdUploads: true });
+    choose(pg);
+    await until(() => chips(pg).includes("uploading"));
+    await type(msgIn(pg), "First, with a file");
+    sendBtn(pg);
+    await until(() => bubble(pg));
+    expect(msgIn(pg).value).toBe("");
+    await type(msgIn(pg), "Second, words only");
+    sendBtn(pg);
+    await settle(60);
+    expect(posts).toHaveLength(0);                                      // the second waits for the first's post
+    releaseUploads();
+    await until(() => posts.length === 2);
+    expect(posts.map((x) => x.text)).toEqual(["First, with a file", "Second, words only"]);
+    expect(posts[0].files).toEqual([FILE_ID]);
+  });
+
+  it("Put back into a full box keeps the bubble and its file (a file-only send); the box says why", async () => {
+    const { pg, posts } = await roomPage("room-weekly");
+    await attach(pg);
+    sendBtn(pg);                                                        // the file alone
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    await attach(pg, 10);                                               // the box full again
+    act(pg, "putBackOut");
+    await settle(20);
+    expect(bubble(pg)?.classList.contains("out-failed")).toBe(true);
+    expect(bubble(pg).querySelectorAll(".out-file")).toHaveLength(1);
+    expect(chips(pg)).toHaveLength(10);
+    expect(pg.root.querySelector(".hub-room-page p.note[role=alert]")?.textContent).toContain("At most 10 files");
+    expect(posts).toHaveLength(1);
+  });
+
+  it("stored with its file, its answer lost, the room left meanwhile: opened again, the Hub's copy stands — no bubble, no second post", async () => {
+    const { pg, fx, posts, releasePost } = await roomPage("room-weekly", 0, { lostOnce: true });
+    await attach(pg);
+    await type(msgIn(pg), "Stored, answer lost");
+    sendBtn(pg);
+    await until(() => posts.length === 1);
+    await openRoom(pg, "room-rd");
+    releasePost(); await settle(40);                                    // stored by the Hub; the answer never came
+    await openRoom(pg, "room-weekly");
+    await until(() => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].some((m: any) => m.textContent.includes("Stored, answer lost") && !m.classList.contains("out")));
+    expect(bubble(pg)).toBeNull();
+    expect(msgIn(pg).value).toBe("");
+    await settle(40);
+    expect(posts).toHaveLength(1);
+    expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Stored, answer lost")).toHaveLength(1);
+  });
+
+  it("a picture sent while it uploads: its local preview is released once its bubble gives way", async () => {
+    const made: string[] = [], freed: string[] = [];
+    const real = { create: g.URL.createObjectURL, revoke: g.URL.revokeObjectURL };
+    g.URL.createObjectURL = () => { const u = `blob:preview-${made.length}`; made.push(u); return u; };
+    g.URL.revokeObjectURL = (u: string) => { freed.push(u); };
+    try {
+      const { pg, releaseUploads } = await roomPage("room-weekly", 0, { holdUploads: true });
+      choose(pg);
+      await until(() => chips(pg).includes("uploading"));
+      await type(msgIn(pg), "A picture");
+      sendBtn(pg);
+      await until(() => made.length === 1);                             // the bubble draws it from the file itself
+      expect(freed).toEqual([]);
+      releaseUploads();
+      await until(() => !bubble(pg));
+      expect(freed).toEqual(made);
+    } finally { g.URL.createObjectURL = real.create; g.URL.revokeObjectURL = real.revoke; }
+  });
+
+  it("a session boundary drops the room's sends: one still uploading never posts, and its bubble goes", async () => {
+    const { pg, posts, releaseUploads } = await roomPage("room-weekly", 0, { holdUploads: true });
+    choose(pg);
+    await until(() => chips(pg).includes("uploading"));
+    await type(msgIn(pg), "Sent just before signing out");
+    sendBtn(pg);
+    await until(() => bubble(pg));
+    (await import("/ui/js/hub-room-thread.js" as string)).forgetHubOutbox();   // the session boundary's own step (below)
+    await openRoom(pg, "room-rd"); await openRoom(pg, "room-weekly");   // the room again
+    releaseUploads(); await settle(80);
+    expect(posts).toHaveLength(0);
+    expect(bubble(pg)).toBeNull();
+  });
+
+  it("the session boundary forgets the room outboxes beside the drafts (panel-hub.js, through the module namespace)", () => {
+    const src = readFileSync(new URL("../src/ui/panel-hub.js", import.meta.url), "utf8");
+    expect(src).toContain('import * as hubRoomThread from "./hub-room-thread.js";');
+    expect(src).toMatch(/was\.login !== next\.login \|\| was\.csrf !== next\.csrf\)\) \{ forgetHubDrafts\(\); hubRoomThread\.forgetHubOutbox\?\.\(\); \}/);
   });
 });

@@ -49,6 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
+import * as hubRoomThread from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
@@ -258,7 +259,8 @@ function setSession(next) {
   if (!next || !was || was.login !== next.login) clearHubMeId();
   // M-4394 (#5146 review): drafts are one sign-in's — a sign-out, or in as someone else, drops them (and fences the sends
   // still out under the old session: a refusal that lands later restores nothing).
-  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) forgetHubDrafts();
+  // M-4396: the room outboxes too (read through the namespace: a tab that kept an older hub-room-thread.js still links).
+  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) { forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
   session = next;
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
@@ -2296,4 +2298,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
