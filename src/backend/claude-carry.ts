@@ -34,6 +34,8 @@ export interface CarryRequest {
   fromConfigDir: string;
   toConfigDir: string;
   now?: () => number;
+  /** Once the transcript is in place, before the new CLI may append. */
+  onTranscriptPlaced?: (copy: { path: string; ino: number; size: number }) => void;
   /** Free bytes on the target's filesystem; injectable for tests. */
   freeBytes?: (dir: string) => Promise<number>;
 }
@@ -207,7 +209,9 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
         await rm(tmpFolder, { recursive: true, force: true });
       }
     }
+    const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
     await rename(tmpFile, target);
+    if (staged) req.onTranscriptPlaced?.({ path: target, ino: staged.ino, size: staged.size });
   } catch (err) {
     // Never lose either: what was moved aside goes back, what was placed comes out.
     if (backup && backupFolder) {

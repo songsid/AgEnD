@@ -15509,7 +15509,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
     let result: CarryResult;
     try {
-      result = await carryClaudeConversation({ sessionId, workingDirectory: sw.workingDirectory ?? "", fromConfigDir: dir(sw.from), toConfigDir: dir(sw.to) });
+      const workingDirectory = sw.workingDirectory ?? "";
+      const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
+      const request = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
+        ? await this.cacheServiceFor().withClaudeProfileSwitch({
+          name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
+          claudeConfigDir: fromConfigDir, profile: sw.from ?? "default",
+        }, sessionId, onTranscriptPlaced => carryClaudeConversation({ ...request, onTranscriptPlaced }))
+        : await carryClaudeConversation(request);
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
     }
