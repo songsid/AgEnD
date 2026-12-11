@@ -62,14 +62,14 @@ describe("the token file never crosses its read limit (M-4378)", () => {
     const tokens = new MuseDoorTokens(dir);
     const { record, secret } = tokens.create("live", "person:test:1", "Owner");
     const file = JSON.parse(readFileSync(museDoorTokensPath(dir), "utf8"));
-    const filler = (i: number, label: string) => ({ id: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, verifier: `sha256:${"a".repeat(64)}`,
-      label, personId: "person:test:1", personLabel: "Owner", createdAt: "2026-12-01T00:00:00.000Z", revokedAt: "2026-12-01T00:00:00.000Z" });
+    const filler = (i: number) => ({ id: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, verifier: `sha256:${"a".repeat(64)}`,
+      label: "x".repeat(64), personId: "person:test:1", personLabel: "Owner", createdAt: "2026-12-01T00:00:00.000Z", revokedAt: "2026-12-01T00:00:00.000Z" });
     const size = () => Buffer.byteLength(JSON.stringify(file) + "\n", "utf8");
-    let i = 0;
-    while (size() + 400 < MAX - spare) file.tokens.push(filler(i++, "x".repeat(64)));
-    const last = filler(i, "x"); file.tokens.push(last);
-    while (size() < MAX - spare && last.label.length < 64) last.label += "x";
-    if (size() > MAX - spare) last.label = last.label.slice(0, -1);
+    const target = MAX - spare, fillers: Array<{ personLabel: string }> = [];
+    // Whole rows while they fit, then the gap closed byte for byte through the fillers' personLabel (valid up to 128).
+    for (let i = 0; ; i++) { const r = filler(i); file.tokens.push(r); if (size() > target) { file.tokens.pop(); break; } fillers.push(r); }
+    for (const r of fillers) { const gap = target - size(); if (gap <= 0) break; r.personLabel += "x".repeat(Math.min(gap, 128 - r.personLabel.length)); }
+    expect(size()).toBe(target);
     writeFileSync(museDoorTokensPath(dir), JSON.stringify(file) + "\n");
     return { record, secret, bytes: size() };
   }
