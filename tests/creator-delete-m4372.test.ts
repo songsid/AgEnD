@@ -405,6 +405,18 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect(removed[0]!()).toBe(false);
   });
 
+  it("a Windows pane agent: a grant that ends during its stop removes nothing", async () => {
+    const f = fleet();
+    f.fm.fleetConfig!.instances.pane = { runtime: "windows", native_adapter: "pane", working_directory: "C:\\p" } as never;
+    const remove = vi.fn();
+    vi.spyOn(f.fm as unknown as { nativeInstanceRuntime(): unknown }, "nativeInstanceRuntime").mockReturnValue({ remove } as never);
+    let granted = true;
+    vi.spyOn(f.fm, "stopInstance").mockImplementation(async () => { granted = false; return { backgroundWorkEnded: true }; });
+    const auth = authorizeExplicitInstanceRemoval("delete-instance-tool", { stillGranted: () => granted });
+    await expect(f.fm.removeInstance("pane", auth)).rejects.toBeInstanceOf(RemovalGrantEndedError);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it("General and self deletes carry no grant", async () => {
     const f = fleet();
     const [k1, k2] = [await f.create("lead"), await f.create("lead")];
