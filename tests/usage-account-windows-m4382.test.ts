@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error — a browser module with no TypeScript declarations.
 import { accountUsageQuery, accountWindows } from "../src/ui/shared/usage-window.js";
 
 const HOUR = 3_600_000;
