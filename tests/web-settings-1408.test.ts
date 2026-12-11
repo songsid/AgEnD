@@ -745,6 +745,19 @@ describe("the other ways in: Developer YAML and the setup wizard hand over to th
   }
   const editAgents = (m: any) => { m.instances.alpha.description = "A3"; delete m.instances.beta; m.instances.gamma = { working_directory: "/w/g" }; };
 
+  it("M-4386 (Prism #5128): a YAML value the editor cannot read as fleet.yaml does is refused in words, and nothing is staged", async () => {
+    await mount("advanced", "settings:advanced|1|en"); await settle(6);
+    btn(p.root.querySelector(".s-dev"), "YAML").click(); await settle(2);
+    if (!p.root.querySelector("textarea.s-yaml")) { btn(p.root.querySelector(".s-dev"), "Edit").click(); await settle(2); }
+    const ta = p.root.querySelector("textarea.s-yaml");
+    ta.value = ta.value.replace(/allowed_users:\n(\s+)- "?7"?/, 'allowed_users:\n$1- "\\q7"'); fire(ta, "input"); await settle(2);
+    expect(ta.value).toContain('"\\q7"');
+    btn(p.root.querySelector(".s-dev"), "Apply").click(); await settle(4);
+    expect(p.root.querySelector(".s-dev .feedback")?.textContent).toContain(`The editor can't read "\\q7" reliably.`);
+    expect(p.root.querySelector(".s-pending")).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
   it("Developer (#2347): Apply stages the edit in the Save bar — nothing written; Save writes it in order, then one apply", async () => {
     await mount("advanced", "settings:advanced|1|en"); await settle(6);
     await applyModel(editAgents);

@@ -12,6 +12,8 @@ import { homedir, platform } from "node:os";
 import { stdin, stdout } from "node:process";
 import { execSync, spawnSync as spawnSyncImpl } from "node:child_process";
 import yaml from "js-yaml";
+// M-4386: fleet.yaml is read keeping long platform IDs as text, so a write-back never rounds them.
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { BACKENDS, validateBotToken, verifyBotToken } from "./setup-wizard.js";
 import { ensureWorkspaceGit, getAgendHome } from "./paths.js";
 import { envLineKey } from "./env-file.js";
@@ -234,7 +236,7 @@ function readDiscordToken(): string | null {
   // Try bot_token_env from fleet.yaml first
   if (existsSync(FLEET_CONFIG_PATH)) {
     try {
-      const fleet = yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
+      const fleet = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
       const envName = fleet?.channel?.bot_token_env;
       if (envName) {
         const m = content.match(new RegExp(`^${envName}=(\\S+)`, "m"));
@@ -572,7 +574,7 @@ async function restartFleetIfRunning(): Promise<void> {
 /** Add a second Discord bot ("persona") that shares the primary's guild and
  * answers on behalf of selected instances (via their channel_id binding). */
 async function addPersonaBot(rl: import("node:readline/promises").Interface): Promise<void> {
-  const config = yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
+  const config = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
   // Normalize singular channel → channels array.
   if (config.channel && !config.channels) {
     config.channels = [{ ...config.channel, id: config.channel.id ?? config.channel.type }];
@@ -727,7 +729,7 @@ export async function runQuickstart(): Promise<void> {
     // Check existing config
     if (existsSync(FLEET_CONFIG_PATH)) {
       // Persona bot is only offered when there's already a Discord channel.
-      const existingCfg = yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
+      const existingCfg = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")) as Record<string, any>;
       const hasDiscord = existingCfg?.channel?.type === "discord"
         || (existingCfg?.channels ?? []).some((c: any) => c.type === "discord");
       console.log(`  ${yellow("fleet.yaml already exists.")} What would you like to do?`);
@@ -747,7 +749,7 @@ export async function runQuickstart(): Promise<void> {
       if (action === "1") {
         // ── Add allowed users to existing fleet.yaml ──
         const raw = readFileSync(FLEET_CONFIG_PATH, "utf-8");
-        const config = yaml.load(raw) as Record<string, any>;
+        const config = loadYamlKeepingIds(raw) as Record<string, any>;
         // Pick which connection to update (P3: show id + group_id for disambiguation)
         let pickIndex = 0;
         if (config.channels && Array.isArray(config.channels) && config.channels.length > 1) {
@@ -793,7 +795,7 @@ export async function runQuickstart(): Promise<void> {
       if (action === "2") {
         // ── Add another platform ──
         const raw = readFileSync(FLEET_CONFIG_PATH, "utf-8");
-        const config = yaml.load(raw) as Record<string, any>;
+        const config = loadYamlKeepingIds(raw) as Record<string, any>;
 
         // Normalize channel → channels
         if (config.channel && !config.channels) {
@@ -1024,7 +1026,7 @@ export async function runQuickstart(): Promise<void> {
 
     // #2910 review: what the fleet being replaced connected with (its bot tokens leave .env on the web-only path).
     let oldFleet: unknown = null;
-    try { if (existsSync(FLEET_CONFIG_PATH)) oldFleet = yaml.load(readFileSync(FLEET_CONFIG_PATH, "utf-8")); } catch { /* unreadable: nothing to retire */ }
+    try { if (existsSync(FLEET_CONFIG_PATH)) oldFleet = loadYamlKeepingIds(readFileSync(FLEET_CONFIG_PATH, "utf-8")); } catch { /* unreadable: nothing to retire */ }
 
     // Backup existing fleet.yaml before overwriting (action === "4" / start fresh).
     // Fail-closed: if the backup cannot be written, abort the overwrite so the

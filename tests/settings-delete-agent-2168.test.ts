@@ -134,8 +134,9 @@ describe("a refusal is said in words", () => {
     i18n.setLang("en");
   });
   it("the banner and a failed row use it, never the bare code", () => {
-    expect(SRC).toContain('tn("applyStepFailed", applyErrorText(op.error))');
-    expect(SRC).toContain('s.error ? applyErrorText(s.error) : tn("applyFailed")');
+    // M-4386: the server's sentence rides along (applyErrorText says it only for a long-ID refusal); still never the bare code.
+    expect(SRC).toContain('tn("applyStepFailed", applyErrorText(op.error, op.message))');
+    expect(SRC).toContain('s.error ? applyErrorText(s.error, s.message) : tn("applyFailed")');
     expect(SRC).not.toMatch(/tn\("applyStepFailed", op\.error\)|\(s\.error \|\| tn\("applyFailed"\)\)/);
   });
 });
