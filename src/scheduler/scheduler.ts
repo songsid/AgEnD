@@ -356,9 +356,9 @@ export class Scheduler {
     }
   }
 
-  deleteByInstanceOrThread(instanceName: string, threadId: string): number {
+  deleteByInstanceOrThread(instanceName: string, threadId: string | null): number {
     const affected = this.db.list().filter(
-      (s) => s.target === instanceName || s.reply_thread_id === threadId,
+      (s) => s.target === instanceName || (threadId !== null && s.reply_thread_id === threadId),
     );
     for (const s of affected) {
       this.stopJob(s.id);
