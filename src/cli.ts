@@ -91,7 +91,7 @@ import { DeliveryOutbox, deliveryStatusSelector, type DeliveryStatusSelector } f
 import { DeliveryStatusArgs } from "./outbound-schemas.js";
 import type { CpuProfile } from "./cpu-profile.js";
 import { requestCpuProfile } from "./profile-control.js";
-import { requestSettingsConfirmation, type SettingsInspection } from "./settings-control.js";
+import { confirmInspectedSettingsChange, requestSettingsConfirmation, type SettingsInspection } from "./settings-control.js";
 import { canonicalCliEntry, selfCommand } from "./cli-entry.js";
 import { DIRECT_FLEET_START_ENV, redirectsToService, serviceRunsHome, startedByServiceManager } from "./service-owner.js";
 import { handOff, shouldHandOff } from "./launchd-handoff.js";
@@ -469,18 +469,23 @@ settingsCommand.command("confirm <id>").option("--yes", "Explicit noninteractive
     try {
       const inspected = await requestSettingsConfirmation(DATA_DIR, { action: "inspect", id }) as SettingsInspection;
       console.log([t("settings_confirm.source", settingsSourceLabel(inspected.pending_change.source)), t("settings_confirm.requester", inspected.pending_change.requested_by), ...inspected.pending_change.summary].join("\n"));
-      let confirmed = options.yes === true;
-      if (!confirmed) {
-        if (!process.stdin.isTTY) throw new Error(t("settings_confirm.cli_interactive"));
-        const { createInterface } = await import("node:readline/promises");
-        const input = createInterface({ input: process.stdin, output: process.stdout });
-        try { confirmed = (await input.question(t("settings_confirm.cli_question"))).trim().toLowerCase() === "y"; } finally { input.close(); }
+      let change = inspected.pending_change;
+      let declined = false;
+      if (change.state === "pending") {
+        let confirmed = options.yes === true;
+        if (!confirmed) {
+          if (!process.stdin.isTTY) throw new Error(t("settings_confirm.cli_interactive"));
+          const { createInterface } = await import("node:readline/promises");
+          const input = createInterface({ input: process.stdin, output: process.stdout });
+          try { confirmed = (await input.question(t("settings_confirm.cli_question"))).trim().toLowerCase() === "y"; } finally { input.close(); }
+        }
+        declined = !confirmed;
+        change = confirmed ? await confirmInspectedSettingsChange(DATA_DIR, inspected)
+          : (await requestSettingsConfirmation(DATA_DIR, { action: "reject", ticket: inspected.ticket })).pending_change;
       }
-      const result = await requestSettingsConfirmation(DATA_DIR, { action: confirmed ? "confirm" : "reject", ticket: inspected.ticket });
-      console.log(settingsOutcomeText(result.pending_change));
-      // S-35: the reason a confirmed change failed, on its own line.
-      if (result.pending_change.outcome?.detail) console.log(`  ${result.pending_change.outcome.detail}`);
-      if (result.pending_change.state !== "applied" && confirmed) process.exitCode = 1;
+      console.log(settingsOutcomeText(change));
+      if (change.outcome?.detail) console.log(`  ${change.outcome.detail}`);
+      if (change.state !== "applied" && !declined) process.exitCode = 1;
     } catch (err) { console.error((err as Error).message); process.exitCode = 1; }
   });
 settingsCommand.command("reject <id>").description("Reject a pending Settings change on this host").action(async (id: string) => {
