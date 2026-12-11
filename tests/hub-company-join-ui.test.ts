@@ -219,6 +219,16 @@ describe("company join UI", () => {
     fire(button(p, "Connect as Carol"), "click"); await settle(12);
     expect(calls.filter(c => c.init.method === "POST")).toMatchObject([{ path: "/hub/v1/join/approve", init: { body: JSON.stringify({ requestId: id }), headers: { "X-AgEnD-Hub-CSRF": "private-csrf" } } }]);
   });
+  it.each(["pending", "identity-approved", "issued"])("shows the recorded redeem deadline only while approved (%s)", async state => {
+    const redeemDeadline = Date.now() + 25_000;
+    fetcher(() => ({ ok: true, state, label: "Fleet A", outerDeadline: Date.now() + 600_000, redeemDeadline }));
+    const p = await mount(hub.HubCompanyJoinPage, { session: { login: "carol", csrf: "csrf" } }, "https://hub.example.test/ui/hub?join=" + id);
+    if (state === "identity-approved") {
+      expect(p.root.textContent).toContain(`Keep AgEnD running. Your Fleet has until ${new Date(redeemDeadline).toLocaleString()} to finish connecting.`);
+    } else {
+      expect(p.root.textContent).not.toContain("Keep AgEnD running.");
+    }
+  });
   it("a Hub limit refusal uses plain limit copy, with no success or silent retry", async () => {
     fetcher((path, init) => path.includes("/browser?") ? { ok: true, state: "pending", label: "Fleet A", outerDeadline: Date.now() + 600_000 } : { ok: false, code: "limit-reached" });
     const p = await mount(hub.HubCompanyJoinPage, { session: { login: "carol", csrf: "csrf" } }, "https://hub.example.test/ui/hub?join=" + id);

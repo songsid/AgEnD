@@ -162,7 +162,7 @@ agent whose task is lost or sent twice. `source_key` is unique, so a settle that
   can call, so a late retry always finds it and never starts a second agent. Rows are removed only for a token that no
   longer exists or is revoked, because that token can never call again. Instead of pruning, a token holds at most 1,000
   operations, counted in the reserve's transaction. Past that, a new handoff is refused with `"This token has reached
-  its limit of 1,000 handoff requests. Create a new token in Settings › Access & security › Muse access."`
+  its limit of 1,000 handoff requests. Create a new token in Settings › Access & security › Personal assistant."`
   `reserved` rows are never removed, but the reconcile settles them.
 - **Read:** a retry, and the reconcile after a restart, read the row. They never recompute it.
 - **Which agent is the operation's (#5089 review).** The create writes `door_operation: <token id>:<operation_id>` on
@@ -263,9 +263,9 @@ The result messages are the ones quoted above, plus:
   <reason>"` for any other create refusal. An unknown `backend` is refused by the argument check.
 - `in_progress`: `"This handoff is still starting. Check again shortly."`
 - A token at its cap: `"This token has reached its limit of 1,000 handoff requests. Create a new token in Settings ›
-  Access & security › Muse access."`
+  Access & security › Personal assistant."`
 - A call whose own authority has ended: `"This connection is no longer allowed. Create a new token in Settings › Access &
-  security › Muse access."`
+  security › Personal assistant."`
 
 The agent's default description and the first task's header are in section 4. All of these are English, like every
 door text. The leader passed them with the build (#5089).

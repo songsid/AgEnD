@@ -131,6 +131,14 @@ describe("#2347 §6: the registry is what Settings draws", () => {
 
 describe("#2347 §6: what a search finds", () => {
   const ids = (q: string) => reg.searchSettings(q).map((e: any) => e.id);
+  it("finds Personal assistant by either label and each example", () => {
+    for (const query of ["Personal assistant", "個人助理", "Muse", "Grok Bot", "Dot", "Claude Duet"]) {
+      const entry = reg.searchSettings(query).find((result: any) => result.id === "muse.access");
+      expect(entry, query).toMatchObject({ section: "access", target: "#museDoor" });
+      expect(reg.settingLabel(entry, "en")).toBe("Personal assistant");
+      expect(reg.settingLabel(entry, "zh-TW")).toBe("個人助理");
+    }
+  });
   it("\"token\": the Cloudflare token, a connection's bot token and the provider API keys", () => {
     expect(ids("token")).toEqual(expect.arrayContaining(["access.cloudflare-token", "chat.new-connection", "agents.provider-keys"]));
   });

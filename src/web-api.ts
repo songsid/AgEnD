@@ -2989,7 +2989,7 @@ export function handleWebRequest(
       const refused = () => {
         if (res.destroyed) return;
         res.setHeader("WWW-Authenticate", `Bearer realm="fleet-muse-door"`);
-        json(res, 401, { error: "invalid_token", message: "Create a new token in Settings › Access & security › Muse access." });
+        json(res, 401, { error: "invalid_token", message: "Create a new token in Settings › Access & security › Personal assistant." });
       };
       if (!checkMuseDoorCall(tokens, bearer, link, bindingOk)) { refused(); return; }
       let message: unknown;

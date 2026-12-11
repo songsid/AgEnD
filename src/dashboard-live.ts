@@ -4,9 +4,9 @@
  * (web-experimental.ts). Its own module so the agent CLI's private module tree (web-experimental's importers) stays as it is.
  */
 import { readFileSync } from "node:fs";
-import yaml from "js-yaml";
 import { fleetConfigPath } from "./web-experimental.js";
 import { dashboardFeaturesOffIn, type DashboardFeature } from "./dashboard-permissions.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 /**
  * The dashboard features switched off for `instance` in the fleet config as it is on disk now (dashboard-permissions.ts):
@@ -14,7 +14,7 @@ import { dashboardFeaturesOffIn, type DashboardFeature } from "./dashboard-permi
  */
 export function readDashboardOff(dataDir: string, instance: string, fallback: DashboardFeature[]): DashboardFeature[] {
   try {
-    return dashboardFeaturesOffIn(yaml.load(readFileSync(fleetConfigPath(dataDir), "utf8")), instance);
+    return dashboardFeaturesOffIn(loadYamlKeepingIds(readFileSync(fleetConfigPath(dataDir), "utf8")), instance);
   } catch { return fallback; }
 }
 /** Polls fleet.yaml; `changed` gets the new list when it differs. */

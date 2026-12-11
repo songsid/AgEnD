@@ -1,4 +1,5 @@
 import { register, t } from "/assets/app-i18n.js";
+import { dateTimeText } from "/assets/clock-text.js";
 /** Hub-only join page and Administration contents; the shell remains panel-hub's. */
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
@@ -15,11 +16,11 @@ const { HubJoinCard } = joinSteps, stepsGateRoles = joinSteps.joinAdmissionV1 ==
 // M-2921 (spec 1.1): the Hub tab's own words for closing itself and for E13 (its own namespace: a cached older
 // company-join dictionary must not leave a key showing).
 register("hubJoinOne", {
-  en: { closing: "Connected. You can close this tab.",
+  en: { closing: "Connected. You can close this tab.", redeemUntil: "Keep AgEnD running. Your Fleet has until {0} to finish connecting.",
     offerPending: "Another connection with a pairing code is still in progress for you. Finish or stop it on the Hub first." },
-  "zh-TW": { closing: "已連接。可以關閉這個分頁。", offerPending: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。" },
+  "zh-TW": { closing: "已連接。可以關閉這個分頁。", redeemUntil: "請讓 AgEnD 保持執行。Fleet 必須在 {0} 前完成連接。", offerPending: "你有另一個用配對碼的連接還沒完成。請先在 Hub 完成或停止它。" },
 });
-const hj1 = key => t(`hubJoinOne.${key}`);
+const hj1 = (key, ...args) => t(`hubJoinOne.${key}`, ...args);
 // S-294: the 「讓成員加入」 card's refusal, in its own namespace with its consumer (a tab can keep an older company-join
 // dictionary from a join flow it loaded first; that one has no such key).
 register("hubJoinManage", {
@@ -119,6 +120,7 @@ export function HubCompanyJoinPage({ session }) {
     ${view === undefined ? html`<${Skeleton} variant="form" lines=${3} label=${hj("loading")} />` : null}
     ${view?.ok ? html`<${CompanyJoinLead} context=${view} />
       ${view.state === "pending" ? !error ? html`<div class="field-row"><button class="btn btn-primary" type="button" disabled=${busy} onClick=${connect}>${hj("connectAs", session.displayName || session.login)}</button></div>` : null : terminal && !view.issued && codeFailure && error ? null : html`<p role="status">${view.state === "acknowledged" ? hj(view.connected ? "done" : "offline") : terminal ? joinError(view.reason || view.state) : hj("approved")}</p>`}
+      ${view.state === "identity-approved" && Number.isFinite(view.redeemDeadline) ? html`<p class="note">${hj1("redeemUntil", dateTimeText(view.redeemDeadline))}</p>` : null}
       ${view.issued && terminal && view.state !== "acknowledged" ? html`<p class="note">${hj("issued")}</p>` : null}
       ${view.returnPath ? html`<div class="field-row"><a class="btn btn-sm" href=${view.returnPath} rel="noreferrer">${hj("return")}</a></div>` : null}` : view ? html`<${ErrorState} message=${joinError(view.code)} onRetry=${retry} />` : null}
     ${approval.queued ? html`<p class="note" role="status">${queueMessage(approval.retryAttempt)}</p>` : null}

@@ -107,6 +107,8 @@ export const LOG_EVENT_TYPES: ReadonlySet<string> = new Set([
   "claude_account_copied",
   // M-4350 PR 2: a sub-topic's lifecycle (sub-topic-controller.ts).
   "sub_topic_started", "sub_topic_closed", "sub_topic_archived", "sub_topic_reopened", "sub_topic_deleted",
+  // M-4417 (Prism #5144): AgEnD answered it (copy and continue), but the screen never proved a new copy.
+  "claude_account_copy_unconfirmed",
 ]);
 
 export type LogAnswer =
