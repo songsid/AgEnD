@@ -51,6 +51,13 @@ import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, dra
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
 // M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
 register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Waiting for {0} to answer." }, "zh-TW": { line: "擁有者已設定分享原則。正在等 {0} 回答。" } });
+// M-4399: a question its asker withdrew (the line where its answer would be, its progress part, the reason) and the toasts.
+register("hubWithdraw", {
+  en: { line: "Withdrawn by the person who asked", prog: "Withdrawn {0}", reason: "The person who asked withdrew this question",
+    refused: "This question can't be withdrawn anymore.", failed: "Couldn't withdraw the question. Try again." },
+  "zh-TW": { line: "提問的人已撤回", prog: "已撤回 {0}", reason: "提問的人撤回了這個問題",
+    refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。" },
+});
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });
 
 register("hubDirectPosts",{en:{mute:"Mute this agent’s own messages",muted:"{0}’s own messages are off.",mutedNotice:"{0}’s own messages are off; your questions still get answers.",unmuted:"This agent can send you messages again.",failed:"Could not change this preference. Please try again."},"zh-TW":{mute:"關閉這個 Agent 主動發來的訊息",muted:"已關閉 {0} 主動發來的訊息。",mutedNotice:"已關閉 {0} 主動發來的訊息；你問的問題仍會回答。",unmuted:"這個 Agent 現在可以再次主動發來訊息。",failed:"無法變更這項設定，請再試一次。"}});
@@ -138,17 +145,19 @@ export function systemText(m) {
  */
 const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 const REASON = { "share-needs-reshare":"noAnswerReshare", "finished-without-answer":"reasonUnanswered",expired: "reasonExpired", unavailable: "reasonUnavailable", interrupted: "reasonInterrupted", retired: "reasonRetired", unknown: "reasonUnknown" };
-export function askReason(code) { return REASON[code] ? hroom(REASON[code]) : ""; }
+export function askReason(code) { return code === "withdrawn" ? t("hubWithdraw.reason") : REASON[code] ? hroom(REASON[code]) : ""; }
 export function askState(ask) {
   if (!ask || !Number.isSafeInteger(ask.total) || ask.total < 1) return null;
   const answered = count(ask.answered), working = count(ask.working), later = count(ask.later);
-  const failed = count(ask.failed), blocked = count(ask.blocked);
+  const failed = count(ask.failed), blocked = count(ask.blocked), withdrawn = count(ask.withdrawn);
   const reason = typeof ask.reason === "string" && ask.reason ? ask.reason : "";
   const parts = [[answered, "progAnswered"], [working, "progWorking"], [later, "progLater"], [failed, "progFailed"], [blocked, "progBlocked"]]
     .filter(([n]) => n > 0).map(([n, k]) => hroom(k, String(n)));
-  const allIn = answered + failed + blocked >= ask.total && working < 1 && later < 1;
-  if (ask.total === 1 || (allIn && failed < 1 && blocked < 1)) {
-    const delivery = answered >= ask.total ? "delivered" : working >= 1 ? "processing" : failed >= 1 ? "failed" : blocked >= 1 ? "cancelled" : "queued";
+  // M-4399: answers that ended because the question was withdrawn — a part of their own, after the others.
+  if (withdrawn > 0) parts.push(t("hubWithdraw.prog", String(withdrawn)));
+  const allIn = answered + failed + blocked + withdrawn >= ask.total && working < 1 && later < 1;
+  if (ask.total === 1 || (allIn && failed < 1 && blocked < 1 && withdrawn < 1)) {
+    const delivery = answered >= ask.total ? "delivered" : working >= 1 ? "processing" : failed >= 1 ? "failed" : blocked >= 1 || withdrawn >= 1 ? "cancelled" : "queued";
     return { delivery, ...(reason && (delivery === "failed" || delivery === "cancelled") ? { reason } : {}) };
   }
   return { line: parts.join(" · "), ...(reason ? { reason } : {}) };
@@ -187,7 +196,7 @@ function nextAfterMine(m, messages, meId) {
 function askOf(m, messages) {
   const ask = m && m.ask;
   if (!ask) return ask;
-  if (Number.isSafeInteger(ask.failed) || Number.isSafeInteger(ask.blocked)) return ask;
+  if (Number.isSafeInteger(ask.failed) || Number.isSafeInteger(ask.blocked) || Number.isSafeInteger(ask.withdrawn)) return ask;
   const notAns = messages.filter((x) => x.answerTo === m.id && x.stage === "not-answered").length;
   return notAns ? { ...ask, failed: notAns } : ask;
 }
@@ -308,9 +317,12 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", ...quoteWords(quoted) } } : {}),
-      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired"].includes(m.reasonCode)) ? { text: m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
+      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t("hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
       out.push({ boot: BOOT, id: num(`access-ended:${m.id}`), role: "status", sender: "", text: regrantText("ended"), bare: true, wrap: true });
+    // M-4399: my 1:1 question, withdrawn: the line where its answer would be (a group room's answer rows say it themselves).
+    if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
+      out.push({ boot: BOOT, id: num(`withdrawn:${m.id}`), role: "status", sender: "", text: t("hubWithdraw.line"), bare: true, wrap: true });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "share-needs-reshare")
       out.push({ boot: BOOT, id: num(`unavailable:${m.id}`), role: "status", sender: "", text: hroom("noAnswerReshare"), bare: true, wrap: true });
     if (foldAfter) out.push({ boot: BOOT, id: num(`expand:${foldAfter.arg}`), role: "status", sender: "", text: "", bare: true, fold: true, action: foldAfter });
@@ -639,6 +651,36 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       if (st.live && r?.ok && m && Array.isArray(r.reactions)) { if (r.reactions.length) m.reactions = r.reactions; else delete m.reactions; changed(); }
       return r;
     },
+    /**
+     * M-4399: my newest question that still has an open answer (queued or being worked on), as the composer's Withdraw
+     * offers it; null when none. Mine: a person's own words (not an app's on my behalf), not one still being sent.
+     */
+    myOpenQuestion() {
+      if (closedNow()) return null;
+      const me = st.detail?.me?.id || meId;
+      const rows = this.pendingAnswers();
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const q = st.messages.find((x) => x.id === rows[i].answerTo);
+        if (q && !q.removed && !q.id.startsWith("local:") && q.author?.kind === "person" && !q.author.via && q.author.id === me) return q.id;
+      }
+      return null;
+    },
+    /** M-4399: withdraw my open question; its open answers end as withdrawn here at once (the stream brings the same). */
+    async withdraw(messageId) {
+      if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
+      const result = await client.withdrawRoomQuestion(roomId, messageId);
+      if (st.live && result?.ok) {
+        const direct = st.detail?.room?.kind === "direct";
+        for (const m of [...st.messages]) {
+          if (m.answerTo === messageId && !m.text && (m.stage === "working" || m.stage === "queued")) {
+            live(direct ? { id: m.id, roomId, at: m.at, author: m.author, sequence: m.sequence, text: "", mentions: [], removed: "with-question" }
+              : { ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
+          } else if (direct && m.id === messageId) live({ ...m, stage: "not-answered", reasonCode: "asker-withdrawn" });
+        }
+        changed();
+      }
+      return result;
+    },
     async deleteMessage(messageId) {
       const result = await client.deleteRoomMessage(roomId, messageId);
       if (st.live && result?.ok) {
@@ -768,6 +810,19 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     });
     return () => { off(); release(); };
   }, [store]);
+  // M-4399: Withdraw my open question (the composer's Send turns into it; Esc too). One at a time; a refusal or a failure
+  // says which (refused: answered meanwhile, or not mine; failed: the Hub did not answer — try again).
+  const [withdrawing, setWithdrawing] = useState(false);
+  const withdrawQuestion = async () => {
+    const id = store.myOpenQuestion?.();
+    if (!id || withdrawing) return;
+    setWithdrawing(true);
+    const r = await store.withdraw(id).catch(() => null);
+    if (alive.current) setWithdrawing(false);
+    if (r?.ok || r?.code === "closed") return;
+    const refused = [403, 404, 409].includes(Number(r?.status)) || ["not-open", "denied", "not-found"].includes(r?.code);
+    toast(t(refused ? "hubWithdraw.refused" : "hubWithdraw.failed"), false);
+  };
   // dev-claude2's room settings (hub-room-settings.js), opened from the header or the members panel.
   const [settings, setSettings] = useState(null);
   const [ownAgents, setOwnAgents] = useState(null);
@@ -1080,7 +1135,8 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
-          attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
+          attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")}
+          withdraw=${store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}

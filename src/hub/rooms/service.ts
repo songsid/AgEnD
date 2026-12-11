@@ -379,9 +379,10 @@ export class HubGroupRooms {
       ...(row.stage ? { stage: row.stage } : {}), ...(row.answer_to ? { answerTo: row.answer_to } : {}), ...this.filesOf(row, batchDb),
       ...read(db => { const a = this.agents.progress(db, row.id), b = this.assistant.progress(db, row.id);
         const total = (a?.total ?? 0)+(b?.total ?? 0), failed = (a?.failed ?? 0)+(b?.failed ?? 0), blocked = (a?.blocked ?? 0)+(b?.blocked ?? 0);
+        const withdrawn = (a?.withdrawn ?? 0)+(b?.withdrawn ?? 0);   // M-4399
         const ask = a || b ? { total, answered: (a?.answered ?? 0)+(b?.answered ?? 0), working: (a?.working ?? 0)+(b?.working ?? 0), later: (a?.later ?? 0)+(b?.later ?? 0),
-          ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}),
-          ...(total === 1 && (failed === 1 || blocked === 1) && (a?.reason || b?.reason) ? { reason: (a?.reason || b?.reason)! } : {}) } : undefined;
+          ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
+          ...(total === 1 && (failed === 1 || blocked === 1 || withdrawn === 1) && (a?.reason || b?.reason) ? { reason: (a?.reason || b?.reason)! } : {}) } : undefined;
         // The retained parent records who asked when the answer was queued. Do not infer from this viewer or the
         // delivery's owner: an agent can ask too, and an absent owner's via post uses its agent member as a fallback id.
         const asker = row.answer_to ? db.prepare(`SELECT p.author_id AS id FROM hub_room_posts p
@@ -394,8 +395,11 @@ export class HubGroupRooms {
         const stopped = row.stage === "not-answered" && reason === "owner-stopped-sharing";
         const missing = row.stage === "not-answered" && reason === "finished-without-answer";
         const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";
+        // M-4399: an answer that ended because its asker withdrew the question (an agent's delivery, or the room assistant's call).
+        const withdrawnRow = row.stage === "not-answered" && (reason === "asker-withdrawn" || row.author_kind === "assistant"
+          && !!db.prepare("SELECT 1 FROM hub_room_assistant_calls WHERE reply_id=? AND reason='withdrawn'").get(row.id));
         const reactions = this.reactions(db, row.id), buttons = row.author_kind === "agent" ? this.buttons.view(db, row.id, id => this.memberName(db, id)) : undefined;
-        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
+        return { ...(policyStatus ? {reasonCode: policyStatus} : {}), ...(reactionAck ? {acknowledgedByReaction:true as const} : {}), ...(lapsed ? {reasonCode:"share-needs-reshare" as const} : {}), ...(withdrawnRow ? { reasonCode: "asker-withdrawn" as const } : {}), ...(missing?{reasonCode:"finished-without-answer" as const}:{}),...(stopped ? { reasonCode: "owner-stopped-sharing" as const } : {}), ...(ask ? { ask } : {}), ...(asker ? { askedBy: asker.id } : {}), ...(this.assistant.warning(db, row.id) ? { warning: "assistant-unavailable" as const } : {}), ...(reactions.length ? { reactions } : {}), ...(buttons ? { buttons } : {}) }; }) };
   }
   /** M-3127: a post's reactions, each emoji in the order it first appeared, its members in the order they reacted. */
   private reactions(db: DB, postId: string): NonNullable<RoomMessage["reactions"]> {
@@ -1328,6 +1332,45 @@ export class HubGroupRooms {
     }
     if (removed.erased.length) this.emit({ type: "room.changed", roomId, data: { roomId } });
     return { ok: true, removed: removed.by };
+  }
+
+  /**
+   * M-4399: the asker withdraws their own question while an answer to it is still open (queued or being worked on). Only
+   * the person who asked: an agent's owner, a room manager and an app are refused, unlike delete. The question stays, with
+   * its text; every open answer to it ends as not answered with the reason `asker-withdrawn`, whether or not an agent
+   * already started (its delivery is retired, so an answer that arrives later is discarded; a room-assistant call is
+   * failed, so its answer is refused at commit). Nothing open: 409 not-open. Audited room.question-withdrawn.
+   */
+  async withdrawQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; withdrawn: number }> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const person = await this.who(ctx);
+    const done = this.core.atomic((db, tx) => {
+      this.room(db, roomId);
+      const post = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(messageId, roomId) as PostRow | undefined;
+      if (!post) throw new HubRoomRefusal(404, "not-found");
+      const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
+        .get(roomId, person) as MemberRow | undefined;
+      if (!member) throw new HubProtocolError("not-found");
+      if (post.author_kind !== "person" || post.author_subject !== person) throw new HubProtocolError("denied");
+      this.visiblePost(db, roomId, member, messageId);
+      if (post.deleted_at != null) throw new HubRoomRefusal(409, "not-open");
+      const open = db.prepare("SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND state IN ('queued','sent')")
+        .all(post.id) as Array<{ reply_id: string }>;
+      const calls = db.prepare("SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state IN ('queued','working')")
+        .all(post.id) as Array<{ reply_id: string }>;
+      if (!open.length && !calls.length) throw new HubRoomRefusal(409, "not-open");
+      const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
+      for (const reply of replies) db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(reply);
+      db.prepare("UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE parent_id=? AND state IN ('queued','sent')").run(post.id);
+      db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='withdrawn' WHERE parent_id=? AND state IN ('queued','working')").run(post.id);
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
+        action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
+      const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
+      return { count: replies.length, rows };
+    }, this.fence(ctx));
+    for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
+    this.emit({ type: "room.changed", roomId, data: { roomId } });
+    return { ok: true, withdrawn: done.count };
   }
 
   /**

@@ -508,11 +508,13 @@ describe("a room on the page", () => {
       fire(doc, "selectionchange"); await new Promise((r) => setTimeout(r, 200)); await settle(5);
       const pill = doc.querySelector(".quote-pop button") as any;
       expect(pill?.textContent).toBe(lang === "en" ? "Quote" : "引用");
-      expect((pg.root.querySelector(".hub-room-page #sendBtn") as any).disabled, "an empty box: Send off").toBe(true);
+      // M-4399: my @all question in this room still has answers waiting, so the empty box's button is Withdraw, not Send.
+      expect((pg.root.querySelector(".hub-room-page #sendBtn") as any).className, "an empty box: Withdraw, not Send").toContain("is-stop");
       pill.click(); await settle(10);
       expect((pg.root.querySelector(".hub-room-page #msgIn") as any).value).toBe(`> ${passage}\n`);
       // Fable on #4155: through the box's own typing path — the composer's state took the quote, so Send is on.
       expect((pg.root.querySelector(".hub-room-page #sendBtn") as any).disabled).toBe(false);
+      expect((pg.root.querySelector(".hub-room-page #sendBtn") as any).className).not.toContain("is-stop");
     } finally { restore(); }
   });
   it("M-3311 (2): no Quote in a room that is closed (archived)", async () => {

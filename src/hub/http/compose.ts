@@ -1350,6 +1350,24 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
       return send(res, 200, result);
     }
+    // M-4399: the asker withdraws their own open question (it stays; its open answers end). Group rooms and 1:1 chats.
+    if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/withdraw$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      const viewer = signedIn();
+      csrf();
+      const roomId = uuid(r[1]), messageId = uuid(r[2]);
+      if (groupRooms.has(roomId)) {
+        const result = await guard(() => groupRooms.withdrawQuestion(ctx, roomId, messageId));
+        return send(res, 200, { ok: true, withdrawn: result.withdrawn });
+      }
+      const result = await guard(() => rooms.withdrawOwnQuestion(ctx, roomId, messageId));
+      if (!result.ok) return send(res, 409, { code: "not-open" });
+      const audiencePerson = personKeyString(viewer.person);
+      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId }, audiencePerson });
+      groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: messageId + ":answer" }, audiencePerson });
+      groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, { ok: true, withdrawn: 1 });
+    }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/reactions$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf(); const roomId = uuid(r[1]);
