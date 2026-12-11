@@ -219,6 +219,7 @@ export class HubSessions {
         .get(digest(token)) as { id: string; realm: string; object_id: string } | undefined;
       if (!row) return;
       db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(row.id);
+      this.core.deps.companyJoin?.sessionEnded(row.id);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person: { realm: row.realm, objectId: row.object_id } }, action: "session.signed-out", result: "completed" });
     });
   }

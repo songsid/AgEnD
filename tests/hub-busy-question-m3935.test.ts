@@ -13,7 +13,7 @@ import { createMemberReceive } from "../src/hub/compose/member.js";
 import { operationDigest, sha256, signAsker } from "../src/hub/identity.js";
 import type { HubQuestion } from "../src/hub/types.js";
 
-type Scenario={name:string;skew:number;failures:number;reason?:string;expected:"queued"|"failed"|"rejected";expiresMs?:number;cancel?:"close"|"revoke"|"replace";duplicate?:boolean;other?:boolean;dropFirst?:boolean;overflow?:"count"|"bytes"};
+type Scenario={name:string;skew:number;failures:number;reason?:string;expected:"queued"|"failed"|"rejected";expiresMs?:number;clockRefusal?:"expired"|"future";cancel?:"close"|"revoke"|"replace";duplicate?:boolean;other?:boolean;dropFirst?:boolean;overflow?:"count"|"bytes"};
 const scenarios:Scenario[]=[
  {name:"incoming question count stays bounded at32",skew:0,failures:0,expected:"queued",overflow:"count"},
  {name:"incoming question bytes stay bounded at1MiB",skew:0,failures:0,expected:"queued",overflow:"bytes"},
@@ -23,8 +23,9 @@ const scenarios:Scenario[]=[
  {name:"exchange timeout on a current link retries only the question",skew:0,failures:0,expected:"queued",dropFirst:true},
  {name:"retry exhaustion becomes an asker-visible failed receipt",skew:0,failures:3,expected:"failed"},
  {name:"permanent revocation becomes a rejected receipt without retry",skew:0,failures:3,reason:"revoked",expected:"rejected"},
- {name:"Fleet clock ahead over5s fails only that question",skew:-6000,failures:0,expected:"failed"},
- {name:"outside1s allowance fails only that question",skew:1500,failures:0,expected:"failed"},
+ {name:"Fleet clock ahead over5s fails only that question",skew:-6000,failures:0,expected:"failed",clockRefusal:"expired"},
+ {name:"1.5s inside the new future allowance queues the question",skew:1500,failures:0,expected:"queued"},
+ {name:"2.5s outside the new future allowance fails only that question",skew:2500,failures:0,expected:"failed",clockRefusal:"future"},
  {name:"question expiry stops a pending retry",skew:0,failures:3,expected:"failed",expiresMs:500},
  {name:"close cancels the question retry",skew:0,failures:3,expected:"failed",cancel:"close"},
  {name:"revocation cancels the old-version retry",skew:0,failures:3,expected:"failed",cancel:"revoke"},
@@ -116,7 +117,7 @@ it.each(scenarios)("M3935 $name", async scenario => {
     expect(firstLink.current()).toBe(true);expect(holds).toEqual([]);
     expect(stage(first.identity.messageId)).toBe("consumed");expect(stage(busy.identity.messageId)).toBe("consumed");
     const calls=requests.filter(x=>x.messageId===target);
-    if(scenario.failures||scenario.dropFirst||Math.abs(scenario.skew)>1000){
+    if(scenario.failures||scenario.dropFirst||scenario.clockRefusal){
       expect(new Set(calls.map(x=>x.operationId)).size).toBe(1);
       expect(new Set(calls.map(x=>x.requestId)).size).toBe(calls.length);
       expect(calls.length).toBe(scenario.expected==="rejected"||scenario.expiresMs?1:scenario.expected==="failed"?3:2);
@@ -134,7 +135,18 @@ it.each(scenarios)("M3935 $name", async scenario => {
         expect(JSON.parse(issued.get(value.decisionId)!)).toEqual(value);
       }
     }
-    if(Math.abs(scenario.skew)>1000){expect(clockLogs.length).toBe(3);for(const log of clockLogs)expect(Object.keys(log).sort()).toEqual(["bound","expiresOffsetMs","maximumFutureMs"]);}
+    if(scenario.clockRefusal){
+      expect(clockLogs).toHaveLength(3);
+      for(const log of clockLogs)expect(log).toEqual({bound:scenario.clockRefusal,expiresOffsetMs:expect.any(Number),maximumFutureMs:7000});
+      hubAheadMs=0;
+      const next=question();
+      await send(next);
+      await vi.waitFor(()=>expect(stage(next.identity.messageId)).toBe("queued"));
+      expect(firstLink.current()).toBe(true);
+      expect(holds).toEqual([]);
+    }else{
+      expect(clockLogs).toEqual([]);
+    }
     await vi.waitFor(()=>expect(((client as any).questionWork?.size??0)).toBe(0));
   } finally {release();await client?.close();db?.close();await r.close();}
 },10000);

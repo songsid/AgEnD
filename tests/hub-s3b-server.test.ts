@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { s3bRig, WEB_ORIGIN } from "./helpers/hub-s3b-rig.js";
 import { readHubCookie, hubCookieName } from "../src/hub/sessions.js";
 import { HUB_SHELL_DROPS } from "../src/web-api.js";
-import { verifyAsker, operationDigest } from "../src/hub/identity.js";
+import { verifyAsker, verifyLease, operationDigest } from "../src/hub/identity.js";
 import type { HubFleetExposure as HubExposure, HubServerFrame, PersonKey } from "../src/hub/types.js";
 
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -347,6 +347,25 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     await expect(answer(lease, "changed")).rejects.toMatchObject({ code: "conflict" });
     const read = await rig.call(a, "GET", `/hub/v1/rooms/${roomId}/messages`);
     expect(read.json.entries[0]).toMatchObject({ question: "Q3?", answer: text, receipt: { stage: "answered" } });
+  });
+
+  it("refuses an expired Hub release even when the skewed Fleet accepts the original lease at its future edge", async () => {
+    let now = Date.now();
+    rig = await s3bRig({ now: () => now });
+    const { a, roomId, link } = await world(rig);
+    rig.setTransport(false);
+    const ask = await rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "Question" });
+    const messageId = ask.json.receipt.messageId, answerId = randomUUID(), text = "Answer", contentDigest = sha(text);
+    const request = { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer" as const, answer: { answerId, contentDigest } };
+    const response = await rig.http.receive(rig.frame("authorize.request", request, link) as never, link) as any;
+    expect(response.payload.ok).toBe(true);
+    const lease = response.payload.lease;
+    expect(lease.expiresAt - now).toBe(4_000);
+    expect(verifyLease(lease, request, { linkEpoch: link.linkEpoch, revocationVersion: rig.store.read().revocationVersion, now: lease.expiresAt - 7_000 })).toEqual(lease);
+    now = lease.expiresAt;
+    await expect(rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest, releaseLease: lease }, link) as never, link))
+      .rejects.toMatchObject({ code: "expired" });
+    expect(rig.db.prepare("SELECT answer_ref FROM hub_messages WHERE id=?").get(messageId)).toEqual({ answer_ref: null });
   });
 
   it("a release lease is spent only on the link it was issued on (a replaced link's lease is refused)", async () => {
