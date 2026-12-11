@@ -635,8 +635,10 @@ export function createThread(list, scroller, opts) {
         body.hidden = false; show.textContent = tr("chat.tcHide");
       } finally { if (mine === epoch) showing = false; }
     };
+    // The card's own copy: the clipboard write, then its feedback only if the chat has not left since (Prism #5140).
+    const copyNow = async (t, mine) => { const ok = await opts.copyText(t); if (mine === epoch) flashCopy(copy, ok); };
     copy.onclick = async () => {
-      if (raw !== null) { copyFrom(copy, raw); return; }
+      if (raw !== null) { await copyNow(raw, epoch); return; }
       // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to
       // this click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy.
       const C = globalThis.ClipboardItem, clip = globalThis.navigator?.clipboard;
@@ -652,7 +654,7 @@ export function createThread(list, scroller, opts) {
       }
       const t = await got;
       if (mine !== epoch) return;
-      if (t !== null) copyFrom(copy, t); else flashCopy(copy, false);
+      if (t !== null) await copyNow(t, mine); else flashCopy(copy, false);
     };
   }
   /** How many elements an HTML string would build: its opening tags (escaped text has none). */

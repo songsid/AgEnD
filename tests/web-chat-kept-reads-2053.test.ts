@@ -155,6 +155,32 @@ describe("M-4385: a text card's Copy after its held read was dropped", () => {
     expect([calls.length, card.querySelector(".tc-body").textContent.includes("NEW body"), card.querySelector(".tc-body").textContent.includes("OLD")]).toEqual([2, true, false]);
   });
 
+  it("Prism #5140: a clipboard write held when the chat left says nothing over a newer Copy, cached or freshly read", async () => {
+    globalThis.fetch = vi.fn((url: string) => /^\/ui\/file\//.test(url)
+      ? Promise.resolve({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("the body").buffer })
+      : new Promise(() => {})) as any;
+    const doc = await chat([file(ID2, "notes.md")]);
+    const writes: Array<{ text: string; settle: (ok: boolean) => void }> = [];
+    Object.defineProperty(globalThis.navigator, "clipboard", { value: { writeText: (text: string) => new Promise<void>((res, rej) => writes.push({ text, settle: (ok) => (ok ? res() : rej(new Error("denied"))) })) }, configurable: true });
+    delete (globalThis as any).ClipboardItem;
+    (globalThis as any).isSecureContext = true;
+    if ((globalThis as any).window) (globalThis as any).window.isSecureContext = true;
+    const card = doc.querySelector(".text-card");
+    for (const cached of [false, true]) {
+      await click(card.querySelector(".tc-copy"));             // read (or cached), then its clipboard write is held
+      expect(writes.length, `cached ${cached}`).toBe(1);
+      await show("x", cached ? "four" : "two");
+      await show("w", cached ? "five" : "three");
+      await click(card.querySelector(".tc-copy"));             // the newer Copy: its write succeeds
+      writes[1]!.settle(true); await settle(); await settle();
+      expect(card.querySelector(".tc-copy").textContent, `cached ${cached}`).toBe("Copied");
+      writes[0]!.settle(false); await settle(); await settle(); await settle();   // the old write fails late
+      expect(card.querySelector(".tc-copy").textContent, `cached ${cached}`).toBe("Copied");
+      writes.splice(0);
+      await new Promise(r => setTimeout(r, 1300));             // the label returns to Copy before the next round
+    }
+  });
+
   it("Prism #5140: Show, leave while its read is held, come back, Show again: it reads and opens; the old read changes nothing", async () => {
     const calls: Array<(body: string) => void> = [];
     globalThis.fetch = vi.fn((url: string) => /^\/ui\/file\//.test(url)
