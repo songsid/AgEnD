@@ -258,3 +258,27 @@ it("1:1: my waiting question with no waiting row yet is still offered for withdr
   expect(st2.myOpenQuestion()).toBeNull();
   st2.stop();
 });
+
+// Prism #5154 round 3: the newest open question wins across both forms; a text-less answer that is not a waiting row
+// (a file-only answer) does not make a question open.
+it("1:1: a newer live question beats an older one with its waiting row; the request names the newer one", async () => {
+  const { thread } = await load();
+  const asked: string[] = [];
+  const rows = () => [
+    { id: "q1", roomId: "r", at: 1, author: me, text: "Older", mentions: [], stage: "working", receiptStage: "consumed" },
+    { id: "q1:answer", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q1", stage: "working", startedAt: 2 },
+    { id: "q2", roomId: "r", at: 3, author: me, text: "Files only", mentions: [], stage: "working", receiptStage: "consumed" },
+    { id: "q2:answer", roomId: "r", at: 4, author: agent, text: "", mentions: [], replyTo: "q2", files: [{ id: "f", name: "a.txt", size: 1, mime: "text/plain", url: "/x" }] },
+  ];
+  const c = streamClient(rows, { kind: "direct" });
+  c.client.withdrawRoomQuestion = (async (_r: string, id: string) => { asked.push(id); return { ok: true, withdrawn: 1 }; }) as any;
+  const st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+  await until(() => st.loaded());
+  expect(st.myOpenQuestion()).toBe("q1");             // q2's file-only answer is not a waiting row
+  c.emit("message.added", { roomId: "r", message: { id: "q3", roomId: "r", at: 5, author: me, text: "Newer, live", mentions: [], stage: "working", receiptStage: "queued" } });
+  expect(st.myOpenQuestion()).toBe("q3");
+  await st.withdraw(st.myOpenQuestion());
+  expect(asked).toEqual(["q3"]);
+  expect(st.myOpenQuestion()).toBe("q1");             // the older one is still open, and offered next
+  st.stop();
+});
