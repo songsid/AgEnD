@@ -8,6 +8,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { ROOM_PINS_MAX } from "../src/hub/rooms/service.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
+import type { IncomingMessage } from "node:http";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { HubPolicyService } from "../src/hub/policy.js";
 import type { HubExposure } from "../src/hub/types.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
@@ -160,4 +164,42 @@ it("#5153 review: a full list is one authorization — 50 pins read with one roo
     expect(views.mock.calls.length).toBeLessThanOrEqual(2);                           // directPins' check + the one batched read
     expect(single).not.toHaveBeenCalled();
   } finally { views.mockRestore(); single.mockRestore(); }
+});
+
+it("#5153 review (Fable): an app acting for the asker gets nothing — list, pin and unpin are refused (denied)", async () => {
+  const w = await world();
+  const q = await w.ask("mine");
+  await pin(w.a, w.room, q);
+  const core = new HubCore(r!.httpDeps, r!.sql), sessions = new HubSessions(core), service = new HubRoomsService(core, new HubPolicyService(core));
+  const asker = sessions.context({ headers: { cookie: w.a.cookie } } as IncomingMessage);
+  const app = { ...asker, application: { id: randomUUID(), name: "Fixture app" } };
+  await expect(service.directPins(app, w.room)).rejects.toMatchObject({ code: "denied" });
+  await expect(service.setDirectPin(app, w.room, q, true)).rejects.toMatchObject({ code: "denied" });
+  await expect(service.setDirectPin(app, w.room, q, false)).rejects.toMatchObject({ code: "denied" });
+  expect(await service.directPins(asker, w.room)).toEqual([expect.objectContaining({ messageId: q })]);   // the asker's own context: as before
+  expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_direct_room_pins").get()).toEqual({ n: 1 });
+});
+
+it("#5153 review (Fable): pins.changed reaches the asker's own stream (which room only), never the agent's owner", async () => {
+  const w = await world(), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 5000);
+  try {
+    const open = async (cookie: string) => {
+      const res = await fetch(`${r!.base}/hub/v1/rooms/events`, { headers: { Cookie: cookie }, signal: stop.signal });
+      const reader = res.body!.getReader(); let text = "";
+      const until = async (needle: string) => { while (!text.includes(needle)) { const c = await reader.read(); if (c.done) throw new Error("ended"); text += new TextDecoder().decode(c.value); } return text; };
+      await until(": connected");
+      return { until, text: () => text };
+    };
+    const asker = await open(w.a.cookie), owner = await open(w.o.cookie);
+    const q = await w.ask("pin me");
+    await pin(w.a, w.room, q);
+    await pin(w.a, w.room, q, false);
+    const seen = await asker.until("event: pins.changed");
+    await new Promise((done) => setTimeout(done, 300));
+    const events = (t: string) => t.split("\n\n").filter((e) => e.startsWith("event: pins.changed"));
+    expect(events(asker.text()).length).toBeGreaterThanOrEqual(1);
+    for (const e of events(asker.text())) expect(JSON.parse(e.split("\ndata: ")[1]!)).toEqual({ roomId: w.room });
+    expect(seen).toContain("event: pins.changed");
+    expect(events(owner.text()), "the owner hears nothing of the asker's pins").toEqual([]);
+  } finally { clearTimeout(timer); stop.abort(); }
 });
