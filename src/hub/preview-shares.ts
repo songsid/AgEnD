@@ -18,7 +18,6 @@ export type HubPreviewShareView = {
   createdAt: number;
   expiresAt: number;
   title?: string;
-  selected?: true;
 };
 
 /** One mounted Hub's snapshots and single-use frame tickets. The anonymous reader supplies no identity. */
@@ -41,20 +40,20 @@ export class HubPreviewShares {
     } });
   }
 
-  create(input: { owner: string; ownerLabel: string; source: string; html: string; title: string; minutes: number; maxLifetimeMs: number; keys: HubPreviewSourceKeys; current(): boolean }) {
+  create(input: { owner: string; ownerLabel: string; html: string; title: string; minutes: number; maxLifetimeMs: number; keys: HubPreviewSourceKeys; current(): boolean }) {
     this.sweep();
     if (!HUB_PREVIEW_SHARE_MINUTES.some(minutes => minutes === input.minutes)) return { ok: false, error: "duration" } as const;
     if (!input.current()) return { ok: false, error: "unavailable" } as const;
-    const made = this.shares.create({ owner: input.owner, instance: input.source, html: input.html, title: input.title, minutes: input.minutes, maxLifetimeMs: input.maxLifetimeMs });
+    const made = this.shares.create({ owner: input.owner, instance: input.keys.room, html: input.html, title: input.title, minutes: input.minutes, maxLifetimeMs: input.maxLifetimeMs });
     if (!made.ok) return made;
     this.sources.set(made.share.id, { ownerLabel: oneLine(input.ownerLabel), keys: input.keys, current: input.current });
-    return { ok: true, token: made.token, share: this.project(made.share, input.owner, input.source) } as const;
+    return { ok: true, token: made.token, share: this.project(made.share, input.owner) } as const;
   }
 
-  list(owner: string | null, admin: boolean, selectedSource?: string): HubPreviewShareView[] {
+  list(owner: string | null, admin: boolean): HubPreviewShareView[] {
     this.sweep();
     return this.shares.list().filter(share => admin || share.owner === owner)
-      .map(share => this.project(share, owner, selectedSource));
+      .map(share => this.project(share, owner));
   }
 
   revoke(id: string, owner: string | null, admin: boolean): boolean {
@@ -109,11 +108,11 @@ export class HubPreviewShares {
     return null;
   }
 
-  private project(share: PageShare, owner: string | null, selectedSource?: string): HubPreviewShareView {
+  private project(share: PageShare, owner: string | null): HubPreviewShareView {
     return {
       id: share.id, sharer: this.sources.get(share.id)?.ownerLabel ?? "",
       createdAt: share.createdAt, expiresAt: share.expiresAt,
-      ...(share.owner === owner ? { title: share.title, ...(share.instance === selectedSource ? { selected: true as const } : {}) } : {}),
+      ...(share.owner === owner ? { title: share.title } : {}),
     };
   }
 }

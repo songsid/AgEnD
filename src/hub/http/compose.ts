@@ -485,7 +485,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
             const now = core.now();
             const current = () => live() && previewShares.current() && core.now() >= now && core.now() < deadline;
             const result = previewShares.store.create({
-              owner, ownerLabel: session.displayName, source: JSON.stringify([input.room, input.answer, input.page]),
+              owner, ownerLabel: session.displayName,
               html: source.html, title: source.title, minutes: input.minutes, maxLifetimeMs: Math.min(source.expiresAt, deadline) - now,
               keys: { person: owner, session: session.sessionId, room: input.room, exposure: source.exposure,
                 grant: source.grant, posts: source.posts, content: source.content, attachment: source.attachment },

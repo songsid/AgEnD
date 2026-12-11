@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { HubPreviewShares } from "../src/hub/preview-shares.js";
 import { hubPreviewRig, seedPreviewAnswer } from "./helpers/hub-preview-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 
@@ -143,4 +144,33 @@ describe("Hub preview page share", () => {
     } finally { await w.rig.close(); }
   }, 30_000);
 
+});
+
+describe("preview share lifetimes", () => {
+  it("supports the four choices and never runs beyond the source deadline", () => {
+    const start = 1000;
+    let clock = start;
+    for (const minutes of [15, 60, 480, 1440]) {
+      clock = start;
+      const store = new HubPreviewShares(() => clock);
+      const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
+      const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
+        minutes, maxLifetimeMs: Infinity, keys, current: () => true });
+      if (!made.ok) throw Error(made.error);
+      expect(made.share.expiresAt - made.share.createdAt).toBe(minutes * 60_000);
+      const ticket = store.issueFrame(made.token)?.ticket;
+      expect(ticket).toBeTruthy();
+      clock += 30_000;
+      expect(store.takeFrame(ticket!)).toBeNull();
+      clock = start + minutes * 60_000;
+      expect(store.issueFrame(made.token)).toBeNull();
+    }
+    const store = new HubPreviewShares(() => clock);
+    const keys = { person: "person", session: "session", room: "room", exposure: "exposure", posts: [], content: [] };
+    const made = store.create({ owner: "person", ownerLabel: "Asker", html: HTML, title: "Page",
+      minutes: 15, maxLifetimeMs: 50, keys, current: () => true });
+    if (!made.ok) throw Error(made.error);
+    clock += 50;
+    expect(store.issueFrame(made.token)).toBeNull();
+  });
 });

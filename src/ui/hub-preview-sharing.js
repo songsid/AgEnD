@@ -141,7 +141,7 @@ function SharePageAction({ preview, Icon }) {
   const [read, reload] = useShares(preview.client, preview.scope);
   const [open, setOpen] = useState(false);
   if (!read?.canShare && !open) return null;
-  return html`<button type="button" class="btn btn-sm" title=${tp("shareTitle")} onClick=${() => setOpen(true)}>
+  return html`<button type="button" class="btn btn-sm" aria-label=${tp("share")} title=${tp("shareTitle")} onClick=${() => setOpen(true)}>
     <${Icon} name="link" size=${14}/><span class="lbl">${tp("share")}</span>
   </button>
   ${open ? html`<${HubShareDialog} preview=${preview} reload=${reload} onClose=${() => setOpen(false)}/>` : null}`;
