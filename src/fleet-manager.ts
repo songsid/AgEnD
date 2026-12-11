@@ -1403,6 +1403,26 @@ const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
 /** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
 const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
+/** M-4350: a human message's held-notes carry token (meta): read and removed before its receipt is made, never delivered.
+ *  A module function, not a method: deliverToInstance is also run on stand-in objects (its tests, the facade). */
+function takeSubTopicNotesCarry(payload: Record<string, unknown>): { payload: Record<string, unknown>; token: string | null } {
+  const meta = payload.meta as Record<string, unknown> | undefined;
+  const token = meta && typeof meta[SUB_TOPIC_NOTES_CARRY] === "string" ? meta[SUB_TOPIC_NOTES_CARRY] as string : null;
+  if (!token) return { payload, token: null };
+  const { [SUB_TOPIC_NOTES_CARRY]: _carry, ...rest } = meta!;
+  return { payload: { ...payload, meta: rest }, token };
+}
+/**
+ * M-4350 §9 / Prism #5126 r1 (7): an archived or closing sub-topic takes nothing but the Fleet's own sub-topic work (the
+ * conclusion prompt): asked at entry and again at the input boundary (stillCurrent), so a send admitted before a Close
+ * never lands after it, and no other delivery wakes an archived child.
+ */
+function subTopicDeliverable(config: FleetConfig | null | undefined, instanceName: string, options: DeliveryOptions): boolean {
+  if (options.subTopicSystem) return true;
+  const r = subTopicOf(config?.instances?.[instanceName]);
+  return !r || r.state === "open";
+}
+
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
 export class FleetManager extends PromptMechanism implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
@@ -13537,7 +13557,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   async deliverHumanToInstance(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined,
     originalBody: string, options?: DeliveryOptions): Promise<boolean | void> {
-    const carried = this.takeSubTopicNotesCarry(payload);
+    const carried = takeSubTopicNotesCarry(payload);
     const admitted = this.humanReceiptPayload(instanceName, carried.payload, origin, originalBody);
     const id = (admitted.meta as Record<string, string> | undefined)?.human_receipt_id;
     if(origin&&id&&requestContextPolicyInstalled(this.requestContextPolicy))nativeHumanInputs.set(admitted,{instance:instanceName,inputId:`human:hmsg-${id}`});
@@ -13610,11 +13630,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     payload: Record<string, unknown>,
     options: DeliveryOptions = {},
   ): Promise<boolean | void> {
-    if (!this.subTopicDeliverable(instanceName, options)) return false;
+    if (!subTopicDeliverable(this.fleetConfig, instanceName, options)) return false;
     // A carry token on a delivery that made no human receipt: never delivered; its notes are held again after the wait.
-    payload = this.takeSubTopicNotesCarry(payload).payload;
+    payload = takeSubTopicNotesCarry(payload).payload;
     { const asked = options, still = asked.stillCurrent;
-      if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => this.subTopicDeliverable(instanceName, asked) && still?.() !== false }; }
+      if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => !this.shuttingDown && options.stillCurrent?.() !== false,requestPayloadContinuations.get(payload))) return false;
     if (this.generalLocationDeliveryHold(instanceName)) return false;
     if (isNativeExecInstance(this.fleetConfig?.instances[instanceName])) {
@@ -19146,24 +19166,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
-  /** A human message's held-notes carry token (meta): read and removed before its receipt is made, never delivered. */
-  private takeSubTopicNotesCarry(payload: Record<string, unknown>): { payload: Record<string, unknown>; token: string | null } {
-    const meta = payload.meta as Record<string, unknown> | undefined;
-    const token = meta && typeof meta[SUB_TOPIC_NOTES_CARRY] === "string" ? meta[SUB_TOPIC_NOTES_CARRY] as string : null;
-    if (!token) return { payload, token: null };
-    const { [SUB_TOPIC_NOTES_CARRY]: _carry, ...rest } = meta!;
-    return { payload: { ...payload, meta: rest }, token };
-  }
-  /**
-   * §9 / Prism #5126 r1 (7): an archived or closing sub-topic takes nothing but the Fleet's own sub-topic work (the
-   * conclusion prompt): asked at entry and again at the input boundary (stillCurrent), so a send admitted before a Close
-   * never lands after it, and no other delivery wakes an archived child.
-   */
-  private subTopicDeliverable(instanceName: string, options: DeliveryOptions): boolean {
-    if (options.subTopicSystem) return true;
-    const r = subTopicOf(this.fleetConfig?.instances[instanceName]);
-    return !r || r.state === "open";
-  }
   private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   /** The sub-topic lifecycle (made on first use). */
