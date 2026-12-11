@@ -13,7 +13,8 @@ function request(options: { query?: string; owner?: boolean; admin?: boolean; ga
   let live = true, raw: unknown = { hub_member: { enabled: false } };
   const token = "fixture-token", exposureId = "fixture", host = "fixture.invalid";
   const sessions = options.named === undefined ? null : new WebSessionStore();
-  const session = sessions?.create({ tier: options.guest ? "guest" : "admin", surface: "gateway", exposureId, label: "fixture", tokenEpoch: tokenEpoch(token) });
+  const session = sessions?.create({ tier: options.guest ? "guest" : "admin", surface: "gateway", exposureId, label: "fixture",
+    tokenEpoch: tokenEpoch(token), ...(options.guest ? { owner: { adapterId: "discord", userId: "guest" } } : {}) });
   const req = Object.assign(new EventEmitter(), { method: "GET", url: "/api/settings/hub/membership" + (options.query ?? "?v=2"),
     headers: session ? { host, cookie: `__Host-agend_session=${session.sessionId}` } : { "x-agend-token": options.admin === false ? "wrong" : token } });
   if (options.gateway || session) bindGatewayRequest(req, { surface: "gateway", named: options.named, exposureId, expectedOrigin: `https://${host}`, isCurrent: () => live });

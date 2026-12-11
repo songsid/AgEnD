@@ -57,8 +57,8 @@ const button = (p: AppPage, label: string) => [...p.root.querySelectorAll("butto
 async function click(p: AppPage, label: string) { const b = button(p, label); expect(b, label).toBeTruthy(); fire(b, "click"); await settle(20); }
 describe("one Hub connection card", () => {
   it.each([
-    ["en", "To sign in with your company account, open Settings › Hub on the AgEnD computer."],
-    ["zh-TW", "要用公司帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。"],
+    ["en", "To sign in with your organization account, open Settings › Hub on the AgEnD computer."],
+    ["zh-TW", "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。"],
   ])("a fixed link shows the local sign-in note and keeps pairing-code entry available (%s)", async (language, note) => {
     const f = await fixture({ fixed: true, enabled: true, language });
     await until(() => f.p.root.querySelector("#hubAddress"));
@@ -75,7 +75,7 @@ describe("one Hub connection card", () => {
     const input = f.p.root.querySelector(".hub-exposure-main input");
     input.checked = true; fire(input, "change");
     await until(() => f.c.setExposed.mock.calls.length);
-    expect(f.c.setExposed).toHaveBeenCalledWith("atlas", true, 0, { dataViewId: "agent" });
+    expect(f.c.setExposed).toHaveBeenCalledWith("atlas", true, 0, { dataViewId: "agent", tools: [], contactLimit: true });
   });
   it.each(["en", "zh-TW"])("off and unconnected: one frame, main sign-in, manual switch under Advanced, no implicit writes (%s)", async language => {
     const f = await fixture({ language }); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
