@@ -162,7 +162,7 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
   let reloaded = false;
   if (shown.status === 0 && shown.stdout.trim() === "yes") {
     if (x.run("systemctl", [...user, "daemon-reload"]).status !== 0) {
-      return { kind: "failed", warning: changed ? "the service definition was refreshed, but systemd couldn't reload it" : "systemd needs a reload of the service definition, and it couldn't be done", command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
+      return { kind: "failed", warning: changed ? "AgEnD's service was updated, but systemd couldn't reload it" : "systemd needs to reload AgEnD's service, and the reload failed", command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
     }
     reloaded = true;
   }

@@ -149,12 +149,12 @@ describe("M-3770 2.5 wiring part 5: the service definition refreshed after the c
     const u = host({ changes: false, needReload: "yes" });
     expect(run(u)).toEqual({ kind: "unchanged", note: "the service definition is already current", reloaded: true });
     expect(u.calls).toEqual([`${BIN} --version`, `${BIN} install --no-activate`, "systemctl --user show -p NeedDaemonReload --value com.agend.fleet.service", "systemctl --user daemon-reload"]);
-    expect(run(host({ changes: false, needReload: "yes", reloadFails: true }))).toEqual({ kind: "failed", warning: "systemd needs a reload of the service definition, and it couldn't be done", command: "systemctl --user daemon-reload" });
+    expect(run(host({ changes: false, needReload: "yes", reloadFails: true }))).toEqual({ kind: "failed", warning: "systemd needs to reload AgEnD's service, and the reload failed", command: "systemctl --user daemon-reload" });
   });
 
   it("failures are warnings naming the command, never a rollback; a bin that isn't the committed version is skipped", () => {
     expect(run(host({ installFails: true }))).toEqual({ kind: "failed", warning: "the service definition couldn't be refreshed (exit 1)", command: `${BIN} install --no-activate` });
-    expect(run(host({ reloadFails: true }))).toEqual({ kind: "failed", warning: "the service definition was refreshed, but systemd couldn't reload it", command: "systemctl --user daemon-reload" });
+    expect(run(host({ reloadFails: true }))).toEqual({ kind: "failed", warning: "AgEnD's service was updated, but systemd couldn't reload it", command: "systemctl --user daemon-reload" });
     const v = host({ version: "2.5.0" });
     expect(run(v)).toEqual({ kind: "skipped", warning: `${BIN} reports 2.5.0, not v2.5.1; the service definition wasn't refreshed`, command: `${BIN} install --no-activate` });
     expect(v.calls).toEqual([`${BIN} --version`]);
