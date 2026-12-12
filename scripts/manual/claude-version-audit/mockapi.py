@@ -16,6 +16,9 @@ Behaviour is chosen by a keyword in the last user text:
   MCPART   tool_use mcp__claude-artifacts__delete_artifact (mcp-tool-prompt.sh's MCP permission card, M-4095)
   EDITDEMO <file>  Read <file>, Edit it ("two" → "TWO"), Bash `echo edit-probe`, then a text reply: a settled screen with
            a prompt, a reply, an edit diff and a tool result, for the View-history check (view-history-sample.mts)
+  READOUT <path>  tool_use Read <path> (M-4447: a file outside the workspace → "Yes, allow reading from …" when asked)
+  QUOTA    HTTP 429 rate_limit_error with a subscription's unified rate-limit headers, rejected on the 5-hour window
+           (M-4447: the usage-limit pause, for a claude.ai-shaped home)
 otherwise a short text reply. Every request is appended to requests.log.
 """
 import json, sys, time, os
@@ -65,11 +68,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _json(self, code, obj):
+    def _json(self, code, obj, headers=None):
         data = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -101,6 +106,14 @@ class H(BaseHTTPRequestHandler):
             return self._json(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Claude Code 2.1.220 does not support this model; version 2.1.280 or newer is required"}})
         if "E400BAD" in text and not tool_result:
             return self._json(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "messages.1.content.0: unexpected field mock_probe"}})
+        if "QUOTA" in text and not tool_result:
+            reset = str(int(time.time()) + 7200)
+            return self._json(429, {"type": "error", "error": {"type": "rate_limit_error", "message": "mock usage limit"}}, {
+                "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": reset,
+                "anthropic-ratelimit-unified-representative-claim": "five_hour",
+                "anthropic-ratelimit-unified-5h-status": "rejected", "anthropic-ratelimit-unified-5h-reset": reset,
+                "anthropic-ratelimit-unified-5h-utilization": "1.0", "anthropic-ratelimit-unified-fallback": "unavailable",
+                "retry-after": "7200"})
         for kw, code, etype in (("E529", 529, "overloaded_error"), ("E401", 401, "authentication_error"), ("E429", 429, "rate_limit_error"), ("E500", 500, "api_error")):
             if kw in text and not tool_result:
                 return self._json(code, {"type": "error", "error": {"type": etype, "message": f"mock {etype}"}})
@@ -118,6 +131,9 @@ class H(BaseHTTPRequestHandler):
             blocks = [("text", "Edited the file and printed the marker.")]
         elif tool_result:
             blocks = [("text", "tool finished")]
+        elif "READOUT " in text:
+            path = text.split("READOUT ", 1)[1].split()[0]
+            blocks = [("named", ("Read", {"file_path": path}))]; stop = "tool_use"
         elif "MCPART" in text:
             blocks = [("named", ("mcp__claude-artifacts__delete_artifact", {"slug": "00000000-0000-4000-8000-000000000001", "artifact_title": "Example artifact with a fairly long title for wrapping"}))]; stop = "tool_use"
         elif "BASHPERM" in text:
