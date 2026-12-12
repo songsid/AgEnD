@@ -124,7 +124,8 @@ export class RuntimeTranscriptSource implements TranscriptSource {
           events.contextResets = (events.contextResets ?? 0) + 1;
         }
         // M-4428 PR3: a compaction for the chat's line (a baseline's events are dropped below: history is never told).
-        for (const c of before.provider === "codex" ? this.compactions.observe(entry) : [claudeCompactionOf(entry)]) if (c) events.records!.push(["compaction", c]);
+        if (before.provider === "codex") events.records!.push(...this.compactions.observe(entry));
+        else { const c = claudeCompactionOf(entry); if (c) events.records!.push(["compaction", c]); }
         if (before.provider === "codex") {
           // After a gap an orphan end proves no closed turn. Only a subsequent start re-establishes the ledger.
           const orphanEnd = !this.state.turnKnown && entry.type === "event_msg" && ["task_complete", "turn_aborted"].includes(entry.payload?.type);
@@ -139,6 +140,7 @@ export class RuntimeTranscriptSource implements TranscriptSource {
       }
       this.reference = { ...before, cursor: batch.cursor }; this.followed = batch.complete; this.deferred = false;
       if (wasBaseline) {
+        this.compactions.dropPending();                    // Prism on #5179: one still waiting at the seam is history too
         if (batch.complete) {
           this.baseline = false;
           if (this.state.openTurn) this.pendingTurns.push({ kind: "start", turnId: this.state.openTurn });

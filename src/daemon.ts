@@ -39,7 +39,7 @@ import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorkt
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
 import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
-import { compactionTrigger, type Compaction } from "./compaction-divider.js";
+import { compactionTrigger, type CompactIntent, type Compaction } from "./compaction-divider.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -1925,8 +1925,11 @@ export class Daemon extends EventEmitter {
   private transcriptActivityAt = 0;
   /** M-4428: keeps the newest automatic compaction its transcript shows (autocompact.json). */
   private autocompactRecorder: AutocompactRecorder | null = null;
-  /** M-4428 PR3: when (wall clock, ms) AgEnD last wrote a /compact to this pane — a Codex compaction after it is that /compact. */
-  private compactWrittenAt: number | null = null;
+  /**
+   * M-4428 PR3: the last /compact AgEnD wrote to this pane whose delivery was proven, and the launch it was written under —
+   * what can make a Codex compaction (which names no trigger) a /compact (compactionTrigger). Used once.
+   */
+  private compactIntent: CompactIntent | null = null;
   /** #1641: the launch and composer a stuck pane's idle evidence is about, and since when (performance.now()); see recoverStuck. */
   private stuckRecoveryKey: string | null = null;
   private stuckRecoverySince = 0;
@@ -6327,6 +6330,7 @@ export class Daemon extends EventEmitter {
     // The checkpoint and the launch are taken together, right before the paste (each attempt takes them again); the
     // notice carries those — never the launch at notice time, which a respawn in between would relabel.
     let told = false;
+    let compactWrite: CompactIntent | null = null;
     let checkpoint: { path: string; ino: number; size: number } | null = null;
     let owner: string | null = null;
     // Board 907c7899: kiro says how a /compact ended only on its own pane; read from the pane just before this write.
@@ -6405,10 +6409,12 @@ export class Daemon extends EventEmitter {
           preserveExactBytes: true,
           // #1690: our own /model holds every other delivery from its write on — before the lock is released, so a steer
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
-          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (contextReset === "compact") this.compactWrittenAt = Date.now(); if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
+          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (contextReset === "compact") compactWrite = { writtenAt: Date.now(), launch: launchIdentity(this.interactionOwner()) }; if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
           ...(notifyWritten ? { beforePaneWrite: takeCheckpoint, ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)
+        // M-4428 PR3 (Prism on #5179): a /compact counts as sent only once its delivery is proven — never on the write alone.
+        if (delivered && compactWrite) this.compactIntent = compactWrite;
         if (delivered) this.finishDurableSubmission(durableAttempt ?? null, verdict);
         else if (durableAttempt && verdict.paneWriteStarted) {
           const unproven = `${verdict.phase ?? "raw-paste"}:${verdict.proof ?? "unverified"}`;
@@ -8664,10 +8670,14 @@ export class Daemon extends EventEmitter {
       this.autocompactRecorder.note(point, monitor.autocompactWindow(point));
     });
     // M-4428 PR3: the web chat's compaction line. Codex names no trigger: a /compact AgEnD wrote shortly before is its cause.
+    // Prism on #5179: Codex's line waits for its size after — its place in the chat is taken when it is first seen.
+    monitor.on("compaction_seen", (at: number) => {
+      if (this.transcriptMonitor === monitor && ownsLaunch()) this.broadcastFleetMessage({ type: "compaction_seen", at });
+    });
     monitor.on("compaction", (c: Compaction) => {
       if (this.transcriptMonitor !== monitor || !ownsLaunch()) return;
-      const trigger = compactionTrigger(c, this.compactWrittenAt);
-      if (trigger === "manual" && !c.trigger) this.compactWrittenAt = null;   // that /compact is told once
+      const trigger = compactionTrigger(c, this.compactIntent, launchIdentity(this.interactionOwner()));
+      if (trigger === "manual" && !c.trigger) this.compactIntent = null;     // that /compact is told once
       this.broadcastFleetMessage({ type: "compaction", at: c.at, trigger, pre: c.pre, post: c.post });
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);

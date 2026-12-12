@@ -18803,9 +18803,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "raw_paste_written") {
           // Board 003648ac: a web /compact's paste reached the pane (or never will): its watch starts, or ends as lost.
           if (typeof msg.id === "string") this.compactWatchService?.pasted(name, msg.id, msg.outcome === "written", { owner: msg.owner, checkpoint: msg.checkpoint, pane: msg.pane });
-        } else if (msg.type === "compaction") {
+        } else if (msg.type === "compaction" || msg.type === "compaction_seen") {
           // M-4428 PR3: the agent's conversation was compacted — a line in its web chat (only its current daemon says so).
-          if (this.instanceIpcClients.get(name) === ipc) this.noteCompaction(name, msg);
+          if (this.instanceIpcClients.get(name) === ipc) { if (msg.type === "compaction_seen") this.placeCompaction(name, msg); else this.noteCompaction(name, msg); }
         } else if (msg.type === "compact_pane_result") {
           // Board 907c7899: kiro's pane said how that /compact ended.
           if (typeof msg.id === "string") this.compactWatchService?.paneResult(name, msg.id, msg.owner, msg.outcome);
@@ -22750,7 +22750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     clean("search",()=>this.searchIndex?.removeInstance(name));
     clean("files",()=>this.webFiles.forget(name));
     clean("compact",()=>this.compactWatchService?.forget(name));
-    clean("compactions",()=>this.compactionsTold.delete(name));
+    clean("compactions",()=>{this.compactionsTold.delete(name);this.compactionPlaces.delete(name);});
     clean("preferences",()=>this.webPrefs.forgetInstance(name));
     clean("pins",()=>{if(this.pinStore.forget(name))this.emitSseEvent("pins",{instance:name,rev:this.pinStore.rev()});});
     clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name);this.officePackToolsInstance?.forget(name);});
@@ -30616,12 +30616,29 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Push an SSE event to all connected Web UI clients. */
   /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
   private compactionsTold = new Map<string, number>();
+  /**
+   * Prism on #5179: places taken in the web chat for compactions seen and not yet told (Codex waits for its size after) —
+   * so the line stands where it happened, before what was said meanwhile. A few per instance; one never told is a gap.
+   */
+  private compactionPlaces = new Map<string, Array<{ at: number; id: number }>>();
+  private placeCompaction(name: string, msg: Record<string, unknown>): void {
+    const at = typeof msg.at === "number" && Number.isFinite(msg.at) && msg.at > 0 ? msg.at : null;
+    if (at === null || at > Date.now() + 60_000 || at <= (this.compactionsTold.get(name) ?? 0)) return;
+    const places = (this.compactionPlaces.get(name) ?? []).filter(p => p.at !== at);
+    places.push({ at, id: this.webChatHistory.reserve() });
+    this.compactionPlaces.set(name, places.slice(-4));
+  }
   private noteCompaction(name: string, msg: Record<string, unknown>): void {
     const c = compactionFromMessage(msg);
     if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
     this.compactionsTold.set(name, c.at);
+    const places = this.compactionPlaces.get(name) ?? [];
+    const place = places.find(p => p.at === c.at);
+    const rest = places.filter(p => p.at > c.at);                  // a place for one at or before this one is never used
+    if (rest.length) this.compactionPlaces.set(name, rest); else this.compactionPlaces.delete(name);
     const compaction = webCompactionOf(c)!;
-    this.emitSseEvent("message", { instance: name, sender: "AgEnD", role: "status", text: compactionText(compaction, t), ts: new Date(c.at).toISOString(), compaction });
+    this.emitSseEvent("message", { instance: name, sender: "AgEnD", role: "status", text: compactionText(compaction, t), ts: new Date(c.at).toISOString(), compaction,
+      ...(place ? { reserved: place.id } : {}) });
   }
 
   emitSseEvent(event: string, data: unknown): void {
