@@ -5793,7 +5793,14 @@ export class Daemon extends EventEmitter {
     if (!notice?.unconfirmed || notice.unconfirmedAttempt !== attempt) return;
     const part = notice.unconfirmed;
     notice.unconfirmed = undefined; notice.unconfirmedAttempt = undefined;
-    if (!notice.text.split("\n\n").includes(part)) notice.text = notice.text ? `${notice.text}\n\n${part}` : part;
+    // Fable #5165: the merged notice stays two lines. A real Claude composer collapses a longer paste ("[Pasted text #1
+    // +N lines]") and the delivery's Enter is then withheld, so a second denial adds its body to the first one's line
+    // (one tag line), never a new paragraph. The same body again adds nothing.
+    const nl = part.indexOf("\n"), tag = nl >= 0 ? part.slice(0, nl) : "", body = nl >= 0 ? part.slice(nl + 1) : part;
+    if (!notice.text) notice.text = part;
+    else if (tag && notice.text.startsWith(`${tag}\n`)) {
+      if (!notice.text.slice(tag.length + 1).includes(body)) notice.text = `${notice.text} ${body}`;
+    } else if (!notice.text.includes(part)) notice.text = `${notice.text} ${part.replace(/\n/g, " ")}`;
   }
 
   private async deliverPendingDialogNotice(): Promise<void> {

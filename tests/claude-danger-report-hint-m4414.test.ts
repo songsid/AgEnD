@@ -215,8 +215,11 @@ describe("M-4433: the daemon pastes the notice built from the screen it answered
     await vi.advanceTimersByTimeAsync(10_000);
     expect(pastes).toHaveLength(1);
     const sent = pastes[0]!;
-    expect(sent).toContain(claudeDangerousBlockedNotice(onNo(live)));
-    expect(sent).toContain(claudeDangerousBlockedNotice(onNo(main346)));
+    // Fable #5165: one tag line, then both refusals on the second line: still two lines, so a real composer keeps it
+    // expanded (a longer paste collapses and its Enter would be withheld).
+    const body = (n: string) => n.slice(n.indexOf("\n") + 1);
+    expect(sent.split("\n")).toHaveLength(2);
+    expect(sent).toBe(`${claudeDangerousBlockedNotice(onNo(live))} ${body(claudeDangerousBlockedNotice(onNo(main346)))}`);
     daemon.freezeRuntimeMonitors();
   });
   // Prism #5165 P2 (round 3): the Esc fallback takes title variants SHELL_TITLE does not, so its request identity must
@@ -251,8 +254,10 @@ describe("M-4433: the daemon pastes the notice built from the screen it answered
     expect(keys).toEqual(["Enter", "Enter"]);
     expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
     const sent: string = daemon.submitSystemPaste.mock.calls[0][0];
+    const body = (n: string) => n.slice(n.indexOf("\n") + 1);
+    expect(sent.split("\n")).toHaveLength(2);                            // one tag line; both refusals on line 2
     expect(sent).toContain(claudeDangerousBlockedNotice(onNo(live)));      // A: the subagent's rmdir
-    expect(sent).toContain(claudeDangerousBlockedNotice(onNo(main346)));   // B: the main agent's own
+    expect(sent).toContain(body(claudeDangerousBlockedNotice(onNo(main346))));   // B: the main agent's own
     expect(claudeDangerousBlockedNotice(onNo(live))).not.toBe(claudeDangerousBlockedNotice(onNo(main346)));
     daemon.freezeRuntimeMonitors();
   });
