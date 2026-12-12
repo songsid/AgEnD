@@ -10,11 +10,12 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { coredumpFilterLaunchPrefix, disableCoredumpMemory, limitFleetCoreDumps } from "../src/coredump-filter.js";
 import { processStartMs, runningFleetPredatesInstall } from "../src/update-check.js";
 import { renderSystemdUnit } from "../src/service-installer.js";
+import { finish, newAttemptId, openAttempt } from "../src/update-journal.js";
 import { fakeBusctl } from "./support/fake-busctl.js";
 
 /**
@@ -296,6 +297,26 @@ exit 0
     // pid 1 (init) predates everything and is alive — still not a fleet.
     expect(update(1).restarted).toBe(false);
   });
+
+  // Prism #5177 (S-261): an open or unresolved attempt refuses `agend update` before the same-version branch, which would
+  // otherwise restart the fleet or point at `agend start` under the attempt's fence.
+  it.skipIf(!existsSync(cli) || !linux)("an open or manual-recovery update journal: refused before the already-installed branch — nothing started, restarted or installed", () => {
+    for (const stage of ["open", "manual"] as const) {
+      const journal = (path: string) => {
+        const home = dirname(path), id = newAttemptId(new Date("2026-12-12T08:00:00Z"), "abababab");
+        const r = openAttempt(home, { id, kind: "update", updater: { pid: 4_200_011, start: { processStart: "x" } }, from: { name: "@songsid/agend", version: "2.5.0", integrity: null },
+          to: { name: "@songsid/agend", version: "2.5.1", integrity: null }, extra: { fleets: [] } });
+        if (!r.ok) throw new Error(r.reason);
+        if (stage === "manual") finish(home, r.attempt, { kind: "manual-recovery", reason: "rig" });
+      };
+      const { r, out, calls, restarted } = update(null, { pidFile: journal });
+      expect(restarted, `${stage}\n${out}`).toBe(false);
+      expect(calls.some(c => /^systemctl --user (start|restart)/.test(c) || c.startsWith("npm install")), `${stage}\n${out}`).toBe(false);
+      expect(r.stderr, `${stage}\n${out}`).toMatch(stage === "open" ? /Not updated: an update is already in progress \(\d{8}T\d{6}Z-abababab, opened\)/ : /Not updated: update attempt \d{8}T\d{6}Z-abababab, manual-recovery needs manual recovery\. Run `agend update --resolve`\./);
+      expect(r.stderr, `${stage}\n${out}`).not.toContain("the fleet is not running");
+      expect(r.status, `${stage}\n${out}`).toBe(1);
+    }
+  }, 60_000);
 
   // #1829 ⑥: the target installed, no fleet running → never "Already up to date": verified, then the exact next step.
   it.skipIf(!existsSync(cli) || !linux)("no fleet.pid, or a pid that is gone → 'installed but not running — run: agend start', exit 1, nothing started", () => {

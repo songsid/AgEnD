@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { selectUpdatePhase, updateTxOf, type PhaseInputs } from "../src/update-phase.js";
+import { selectUpdatePhase, unresolvedAttemptRefusal, updateTxOf, type PhaseInputs } from "../src/update-phase.js";
 import { updateRequestContextMode } from "../src/update-request-context.js";
 
 const cleanup: Array<() => void> = [];
@@ -42,6 +42,22 @@ describe("S-261 gate (b): the request-context mode as the update transaction see
     const odd = scratch();
     mkdirSync(join(odd, "delivery-outbox.db"));
     expect(updateRequestContextMode(odd)).toBe("unknown");
+  });
+
+  it("Fable #5177: another user's database is never opened (no -wal/-shm left root-owned): unknown; the owner's own is read", () => {
+    let opened = 0;
+    const read = () => { opened++; return { mode: "off" }; };
+    expect(updateRequestContextMode("/h", read, () => 1000, 0)).toBe("unknown");
+    expect(opened).toBe(0);
+    expect(updateRequestContextMode("/h", read, () => 1000, 1000)).toBe("off");
+    expect(updateRequestContextMode("/h", read, () => null, 0), "no database: the reader decides").toBe("off");
+    expect(opened).toBe(2);
+  });
+
+  it("Fable #5177 (1): the fleet's /update/idle answer carries its request-context check, as barrier.arm does", () => {
+    const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
+    expect(fm).toMatch(/res\.end\(JSON\.stringify\(fleetIdleAnswer\(this\.updateBarrierSnapshot\(\), this\.updateRequestContextOn\(\)\)\)\);/);
+    expect(fm).toMatch(/private armUpdateBarrier\(attempt: UpdateAttemptRecord\): ControlResult \{[\s\S]{0,300}?if \(this\.updateRequestContextOn\(\)\) return \{ status: "ok", value: "refused" \};/);
   });
 
   it("selection: On or unknown keeps today's updater, with the reason; Off with everything else in place is Phase 2", () => {
@@ -91,5 +107,30 @@ describe("S-261: the flip itself", () => {
     expect(cli).toMatch(/\.option\("--recover", "Recover an interrupted update whose updater is gone"\)/);
     expect(cli).toMatch(/\.addOption\(new Option\("--clear <attempt-or-path>", "[^"\n]*"\)\.hideHelp\(\)\)/);
     expect(cli).toMatch(/\.addOption\(new Option\("--go-back <attempt>", "[^"\n]*"\)\.hideHelp\(\)\)/);
+  });
+});
+
+describe("Prism #5177: an unresolved attempt refuses every updater path, the same-version repair too", () => {
+  it("the refusal: open, closing, manual and unreadable refuse (selection says the same); none doesn't", () => {
+    const attempt = { id: "20261212T080000Z-abababab", stage: "trial" };
+    expect(unresolvedAttemptRefusal({ journal: "none" })).toBeNull();
+    expect(unresolvedAttemptRefusal({ journal: "open", attempt })).toBe("an update is already in progress (20261212T080000Z-abababab, trial)");
+    expect(unresolvedAttemptRefusal({ journal: "closing" })).toBe("the previous update is still finishing; try again shortly");
+    expect(unresolvedAttemptRefusal({ journal: "manual", attempt: { ...attempt, stage: "manual-recovery" } })).toMatch(/needs manual recovery\. Run `agend update --resolve`\.$/);
+    expect(unresolvedAttemptRefusal({ journal: "unknown" })).toMatch(/^the update journal can't be read\./);
+    const base: PhaseInputs = { switchedOn: false, preflightClass: "stop", runningTx: 0, targetTx: 0, service: null, requestContext: "off", journal: "open", attempt };
+    expect(selectUpdatePhase(base)).toEqual({ refuse: true, why: unresolvedAttemptRefusal(base) });
+  });
+
+  it("cli.ts: checked after --resolve / --recover (they stay open) and before launchd's hand-off, the same-version branch and every probe", () => {
+    const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+    const action = cli.slice(cli.indexOf('.command("update")'));
+    const at = action.indexOf("const why = unresolvedAttemptRefusal(");
+    expect(at).toBeGreaterThan(action.indexOf("await resolveOrRecover(opts);"));
+    expect(at).toBeGreaterThan(action.indexOf('if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);\n    // Prism #5177'));
+    for (const later of ["handOffLaunchdActivation(\"update\")", "if (shouldSkipUpdate(pkgVersion, targetVersion, opts.force)) {", "── M-3770 2.5: the update transaction (Phase 2)"]) {
+      expect(action.indexOf(later), later).toBeGreaterThan(at);
+    }
+    expect(action.slice(at, at + 600)).toMatch(/if \(why\) \{[\s\S]*?process\.exitCode = 1;\s*return;\s*\}/);
   });
 });

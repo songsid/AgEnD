@@ -1648,6 +1648,21 @@ program
       process.exit(1);
     }
     if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
+    // Prism #5177: an open or unresolved update attempt refuses this command before anything else runs — the same-version
+    // repair below restarts the fleet too, and must not under an attempt's fence. --resolve / --recover (above) stay open.
+    {
+      const [{ readCurrent }, { unresolvedAttemptRefusal }] = await Promise.all([import("./update-journal.js"), import("./update-phase.js")]);
+      let journal: ReturnType<typeof readCurrent> | null = null;
+      try { journal = readCurrent(DATA_DIR); } catch { /* unreadable: refused below */ }
+      const why = unresolvedAttemptRefusal(journal === null ? { journal: "unknown" } : {
+        journal: journal.state, ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}) });
+      if (why) {
+        console.error(`\n  ✗ Not updated: ${why}\n`);
+        setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${why}` });
+        process.exitCode = 1;
+        return;
+      }
+    }
     // #1871: on launchd the activation boots out the fleet this agent session runs in; the update must outlive that.
     {
       const { getServicePath, getSystemServicePath, detectPlatform } = await import("./service-installer.js");

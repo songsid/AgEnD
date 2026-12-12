@@ -11,11 +11,24 @@
  * The other direction is S-230's own: On refuses while an update attempt is open (#4519's interlock, under the home update
  * lock), so an On that commits after this read still meets the fleet's check when the barrier is armed.
  */
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { readRequestContextBootState } from "./request-context-boot.js";
+
+/** The outbox database's owner uid (null: absent, or unreadable — the reader itself decides then). */
+function outboxOwner(home: string): number | null {
+  try { return lstatSync(join(home, "delivery-outbox.db")).uid; } catch { return null; }
+}
 
 export type UpdateRequestContextMode = "off" | "on" | "unknown";
 
-export function updateRequestContextMode(home: string, read: (home: string) => { mode: string } | null = readRequestContextBootState): UpdateRequestContextMode {
+export function updateRequestContextMode(home: string, read: (home: string) => { mode: string } | null = readRequestContextBootState,
+  owner: (home: string) => number | null = outboxOwner, uid: number | null = process.getuid?.() ?? null): UpdateRequestContextMode {
+  // Fable #5177: a read-only open of a WAL database with no sidecars creates -wal/-shm, which then stay. Another user's
+  // database (`sudo -E agend update` on the user's home) is never opened, so none are left root-owned: "unknown", which
+  // keeps today's updater (as a root updater of a user install does anyway).
+  const own = owner(home);
+  if (own !== null && uid !== null && own !== uid) return "unknown";
   let state: { mode: string } | null;
   try { state = read(home); } catch { return "unknown"; }
   if (state === null || state.mode === "off") return "off";

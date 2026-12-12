@@ -38,6 +38,27 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
     expect(lockFiles(s)).toEqual([]);
   });
 
+  it("Prism #5177 (S-261 gate (b)): On or unreadable at the locked entry, with no old fleet — not run, no attempt, no install hand, every lock released", () => {
+    for (const mode of ["on", "unknown"] as const) {
+      const s = scratch();
+      const installs: string[] = [], seen: boolean[] = [];
+      const e = { ...env(s), installEnv: { run: (c: string) => { installs.push(c); return { status: 0 }; } },
+        requestContextMode: (home: string) => { seen.push(existsSync(join(home, ".update.lock"))); return mode; } };
+      const r = runTransactionUpdate(input(s), e);
+      expect(r).toEqual({ ran: false, reason: mode === "on" ? "request-based contact approvals are on" : "whether request-based contact approvals are on can't be read" });
+      expect(seen, "asked once, while this update holds the home lock").toEqual([true]);
+      expect(readCurrent(s.home).state).toBe("none");
+      expect(installs).toEqual([]);
+      expect(lockFiles(s)).toEqual([]);
+    }
+  });
+
+  it("…and Off at the locked entry goes on to the next check (here: an install that can't be proven)", () => {
+    const s = scratch();
+    const r = runTransactionUpdate(input(s), { ...env(s), requestContextMode: () => "off" });
+    expect(r).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
+  });
+
   it("another live update's home lock: refused before anything else is taken", () => {
     const s = scratch();
     writeFileSync(join(s.home, ".update.lock"), JSON.stringify({ pid: process.pid, processStart: START.processStart, prefix: s.home, targetSpec: "x", agendHome: s.home,

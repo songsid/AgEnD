@@ -10,6 +10,7 @@
  *   5. releases the state lease and the locks in reverse.
  * Every effect is injected, so the whole sequence runs against a scratch home with stand-in fleets.
  */
+import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
@@ -57,6 +58,12 @@ export interface Phase2Env {
   /** The proof's bound (default 90 s; the rig's is shorter). */
   proveMs?: number;
   /**
+   * S-261 gate (b), asked again under the home update lock (Prism #5177): S-230's persisted mode. Selection read it before
+   * the idle wait; an On that committed since (its activation holds this same lock) must not see an attempt opened, with
+   * or without an old fleet to refuse the barrier. Default: the real reader.
+   */
+  requestContextMode?(home: string): UpdateRequestContextMode;
+  /**
    * The update receipt's stage (Fable part 5 (d)), in today's words: stopping (the old fleet), downloading (the
    * install), installed, starting (the trial, its proof and the commit — minutes, with the fleet's own hold notice).
    */
@@ -80,6 +87,10 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: i.prefix }, x.lockDeps);
     if (!home.ok) return { ran: false, reason: home.reason };
     held.push(home);
+    const mode = (x.requestContextMode ?? updateRequestContextMode)(i.home);
+    if (mode !== "off") return { ran: false, reason: mode === "on"
+      ? "request-based contact approvals are on"
+      : "whether request-based contact approvals are on can't be read" };
     const prefix = acquireInstallLock(i.prefix, { spec, agendHome: i.home }, x.lockDeps);
     if (!prefix.ok) return { ran: false, reason: prefix.reason };
     held.push(prefix);
