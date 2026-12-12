@@ -203,7 +203,7 @@ describe.skipIf(process.platform === "win32")("#3130 review: disconnect, routing
     await expect(withdrawMemberExposuresOffline(rig.memberHome, hubId)).rejects.toThrow(/partial/);
   });
 
-  it("receive: a question's receipt answers that question's requestId; revoke fences; the Hub's receipt is acknowledged", async () => {
+  it("receive: a question's receipt answers that question's requestId; retired revoke frames are refused; the Hub's receipt is acknowledged", async () => {
     const sent: any[] = [];
     const receipt = { messageId: randomUUID(), contentDigest: "c".repeat(64), stage: "queued", sequence: 1 } as never;
     const calls: string[] = [];
@@ -216,9 +216,9 @@ describe.skipIf(process.platform === "win32")("#3130 review: disconnect, routing
     const link = { linkEpoch: 7, revocationVersion: 0, current: () => true, send: async (f: unknown) => { sent.push(f); }, exchange: async () => ({}) } as any;
     await receive({ v: 1, type: "question", requestId: "q-req-123", linkEpoch: 7, payload: {} } as any, link);
     expect(sent).toEqual([{ v: 1, type: "receipt", requestId: "q-req-123", linkEpoch: 7, payload: receipt }]);
-    await receive({ v: 1, type: "revoke", requestId: "r", linkEpoch: 7, payload: {} } as any, link);
+    await expect(receive({ v: 1, type: "revoke", requestId: "r", linkEpoch: 7, payload: {} } as any, link)).rejects.toThrow(/unexpected/);
     await receive({ v: 1, type: "receipt", requestId: "a", linkEpoch: 7, payload: receipt } as any, link);
-    expect(calls).toEqual(["fence", "ack"]);
+    expect(calls).toEqual(["ack"]);
     await expect(receive({ v: 1, type: "authorize.result", requestId: "x", linkEpoch: 7, payload: {} } as any, link)).rejects.toThrow(/unexpected/);
     const stale = { ...link, current: () => false };
     await receive({ v: 1, type: "question", requestId: "q2", linkEpoch: 7, payload: {} } as any, stale);

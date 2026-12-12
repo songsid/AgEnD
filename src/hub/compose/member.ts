@@ -337,7 +337,7 @@ export async function sendSharingPolicyWait(link: HubMemberLink, requestId: stri
 
 /**
  * S5's receive routing for the member link (agreed with S1, hub-s51-compose): question → admit → the receipt on the
- * same link, answering the question's own requestId; revoke → fence; receipt (the Hub's ACK) → journal.acknowledge;
+ * same link, answering the question's own requestId; receipt (the Hub's ACK) → journal.acknowledge;
  * anything else is refused. Never ordinary fleet delivery.
  */
 /** M-3313: hand a received frame's content to the Fleet's look (sawText) — never throwing into the link's routing. */
@@ -394,7 +394,6 @@ export function createMemberReceive(deps: {
         await sendSharingPolicyWait(l, frame.requestId, { scope: "direct", messageId: question.identity.messageId, exposureId: question.identity.exposureId, waiting: deps.policyWaiting(question.identity.messageId) });
       return;
     }
-    if (frame.type === "revoke") return deps.admission.fence(frame.payload);
     if (frame.type === "receipt") return deps.journal.acknowledge(frame.payload);
     if (frame.type === "error" && (frame.payload.code === "denied" || frame.payload.code === "unavailable")) {
       // The Hub may refuse publication independently of the saved member credential.
