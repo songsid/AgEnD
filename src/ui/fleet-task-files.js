@@ -14,7 +14,7 @@ import "/assets/chat-render.js";
 import "/assets/chat-strings.js";
 import { Icon } from "/assets/ui-icons.js";
 import { loadHtmlAttachment, sizeLabel } from "/assets/html-attachment.js";
-import { MdBody, commentHtml } from "./fleet-task-md.js";
+import { MdBody, commentHtml, copyText } from "./fleet-task-md.js";
 import { relTime } from "./fleet-task-common.js";
 
 register("taskfiles", {
@@ -138,22 +138,68 @@ function HtmlPreview({ f }) {
   </div>`;
 }
 
-/** A text file's "Show": read once (capped), then drawn; "Hide" folds it again. */
+/**
+ * A text file's "Show" and "Copy" (M-4408, as the chat's text card, M-4385). One read serves both: the same capped same-origin
+ * read (TEXT_MAX), shared while it is under way and kept once it is done. Show draws it ("Hide" folds it again; JSON re-indented);
+ * Copy copies the whole raw file as written, not only the lines Show draws. Over the cap or gone: nothing is copied, the note says why.
+ */
 function TextPreview({ f, kind }) {
   const [text, setText] = useState(null);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [copied, setCopied] = useState(null);              // null | "ok" | "fail": the button says how the last Copy went, for a moment
+  const raw = useRef(null), pending = useRef(null), live = useRef(true), flash = useRef(0);
+  useEffect(() => { live.current = true; return () => { live.current = false; clearTimeout(flash.current); }; }, []);
+  /** The file's raw text, or null (the note says why). A read under way is joined, never started twice. */
+  const read = () => {
+    if (raw.current !== null) return Promise.resolve(raw.current);
+    if (pending.current) return pending.current;
+    setNote(t("taskfiles.loading"));
+    const fail = (reason) => { pending.current = null; if (live.current) setNote(t(reason === "over" || reason === "large" ? "taskfiles.over" : reason === "gone" ? "taskfiles.gone" : "taskfiles.failed")); return null; };
+    const p = loadHtmlAttachment(att(f), undefined, { ask: TEXT_MAX, max: TEXT_MAX }).then((r) => {
+      if (!r.ok) return fail(r.reason);
+      pending.current = null; raw.current = r.code;
+      if (live.current) setNote("");
+      return r.code;
+    }, () => fail("failed"));
+    pending.current = p;
+    return p;
+  };
   async function toggle() {
     if (text !== null) { setOpen(!open); return; }
-    setNote(t("taskfiles.loading"));
-    const r = await loadHtmlAttachment(att(f), undefined, { ask: TEXT_MAX, max: TEXT_MAX });
-    if (!r.ok) { setNote(t(r.reason === "over" || r.reason === "large" ? "taskfiles.over" : r.reason === "gone" ? "taskfiles.gone" : "taskfiles.failed")); return; }
-    let body = r.code;
+    const got = await read();
+    if (got === null || !live.current) return;
+    let body = got;
     if (/\.json$/i.test(f.name)) { try { body = JSON.stringify(JSON.parse(body), null, 2); } catch { /* shown as written */ } }
-    setNote(""); setText(body); setOpen(true);
+    setText(body); setOpen(true);
+  }
+  const done = (ok) => {
+    if (!live.current) return;
+    clearTimeout(flash.current);
+    setCopied(ok ? "ok" : "fail");
+    flash.current = setTimeout(() => { if (live.current) setCopied(null); }, 1200);
+  };
+  async function copy() {
+    if (raw.current !== null) { done(await copyText(raw.current)); return; }
+    // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to this
+    // click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy.
+    const C = globalThis.ClipboardItem, clip = globalThis.navigator && globalThis.navigator.clipboard;
+    const got = read();
+    if (typeof C === "function" && clip && typeof clip.write === "function" && globalThis.isSecureContext) {
+      const blob = got.then((s) => { if (s === null) throw new Error("unread"); return new Blob([s], { type: "text/plain" }); });
+      blob.catch(() => { /* observed: the clipboard gets the rejection; a write refused before reading it leaves it unhandled otherwise */ });
+      let ok = false;
+      try { await clip.write([new C({ "text/plain": blob })]); ok = true; }
+      catch { const s = await got; ok = s !== null && live.current && await copyText(s); }   // refused for another reason: the usual way, now the text is here
+      done(ok);
+      return;
+    }
+    const s = await got;
+    done(s !== null && await copyText(s));
   }
   return html`<div class="tf-text">
-    <div class="tf-actions"><button type="button" class="btn btn-sm" aria-expanded=${open ? "true" : "false"} onClick=${() => void toggle()}>${t(open ? "taskfiles.hide" : "taskfiles.show")}</button></div>
+    <div class="tf-actions"><button type="button" class="btn btn-sm" aria-expanded=${open ? "true" : "false"} onClick=${() => void toggle()}>${t(open ? "taskfiles.hide" : "taskfiles.show")}</button>
+      <button type="button" class="btn btn-sm tf-copy" onClick=${() => void copy()}>${t(copied === "ok" ? "chat.copied" : copied === "fail" ? "chat.copyFailed" : "chat.copy")}</button></div>
     <div class="pv-note tf-note" role="status">${note}</div>
     ${open && text !== null ? html`<${TextBody} text=${text} kind=${kind} />` : null}
   </div>`;
