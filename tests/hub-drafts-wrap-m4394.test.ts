@@ -415,3 +415,57 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     } finally { g[Symbol.for("agend.codeWrap")].delete(fleetPanel); }
   });
 });
+
+describe("M-4461 inactive rooms and delayed sends", () => {
+  it("clearing rooms releases their keys without evicting unsent drafts or a pending send", () => {
+    composer.forgetHubDrafts();
+    const epoch = composer.hubDraftEpoch(), key = "room\nann\nsession\npending";
+    composer.keepHubDraft(key, { text: "pending" });
+    composer.keepHubDraft(key, null);
+    const pending = composer.hubDraftVersion(key);
+    // Inspect only the maps that actually saw these room keys. No production test API.
+    const maps = new Set<Map<string, unknown>>(), original = Map.prototype.set;
+    try {
+      Map.prototype.set = function(this: Map<string, unknown>, k: any, v: any) {
+        if (typeof k === "string" && k.startsWith("room\nann\nsession\nchurn")) maps.add(this);
+        return original.call(this, k, v);
+      } as typeof original;
+      for (let i = 0; i < 1000; i++) {
+        const room = "room\nann\nsession\nchurn" + i;
+        composer.keepHubDraft(room, { text: "message " + i });
+        if (i % 10 !== 0) composer.keepHubDraft(room, null);
+      }
+    } finally { Map.prototype.set = original; }
+    expect(maps.size).toBeGreaterThan(0);
+    for (const map of maps) expect([...map.keys()].filter(k => k.includes("\nchurn"))).toHaveLength(100);
+    expect(composer.restoreHubDraft(key, { text: "pending" }, pending, epoch)).toBe(true);
+    composer.hubDraftsSessionChanged("ann\nsession", null);
+    composer.hubDraftsSessionChanged(null, "ann\nnew");
+    for (let i = 0; i < 1000; i += 10) expect(composer.hubDraft("room\nann\nnew\nchurn" + i)?.text).toBe("message " + i);
+    composer.forgetHubDrafts();
+  });
+  it("a late failure cannot restore after type-clear, settlement, another send or sign-out", () => {
+    composer.forgetHubDrafts();
+    const key = "ask\nann\nsession\nroom", epoch = composer.hubDraftEpoch();
+    const start = () => {
+      composer.keepHubDraft(key, { text: "words" });
+      composer.keepHubDraft(key, null);
+      return composer.hubDraftVersion(key);
+    };
+    const restore = (token: unknown) => composer.restoreHubDraft(key, { text: "old" }, token, epoch);
+    const old = start();
+    composer.keepHubDraft(key, { text: "new" });
+    composer.keepHubDraft(key, null);
+    expect(restore(old)).toBe(false);
+    const done = start();
+    composer.finishHubDraftSend(key, done);
+    expect(restore(done)).toBe(false);
+    const first = start(), second = start();
+    composer.finishHubDraftSend(key, first);
+    expect(restore(first)).toBe(false);
+    expect(restore(second)).toBe(true);
+    const expired = start();
+    composer.forgetHubDrafts();
+    expect(restore(expired)).toBe(false);
+  });
+});
