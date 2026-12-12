@@ -10,6 +10,7 @@ import { readBoundedWebBody } from "./web-body.js";
 import { ClaudeCredentialError, type ClaudeCredentialKind, type ClaudeCredentialMetadata, type CredentialActor } from "./claude-credential-vault.js";
 export interface ClaudeCredentialApi {
   claudeSetupTokenOperation?(owner:SetupTokenOwner,request:SetupTokenRequest):Promise<SetupTokenView>;
+  claudeEnvToken?(profile: string | null): boolean;
   claudeCredentialMetadata?(profile: string | null): ClaudeCredentialMetadata | null;
   writeClaudeCredential?(profile: string | null, revision: number, change: { kind: ClaudeCredentialKind; value: string } | "subscription" | null, actor: CredentialActor): ClaudeCredentialMetadata;
   claudeCredentialConsumers?(profile:string|null):{users:string[];revision:string};
@@ -49,7 +50,7 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
     try {
       if ([...url.searchParams.keys()].some(k => k !== "profile") || url.searchParams.getAll("profile").length > 1) throw new ClaudeCredentialError("invalid");
       const parsed = profileSchema.safeParse(url.searchParams.get("profile")); if (!parsed.success) throw new ClaudeCredentialError("invalid");
-      json(res, 200, { credential: ctx.claudeCredentialMetadata(parsed.data),...(ctx.claudeCredentialConsumers?{consumers:ctx.claudeCredentialConsumers(parsed.data)}:{}) });
+      json(res, 200, { credential: ctx.claudeCredentialMetadata(parsed.data), ...(ctx.claudeEnvToken?.(parsed.data) ? { envSetupToken: true } : {}),...(ctx.claudeCredentialConsumers?{consumers:ctx.claudeCredentialConsumers(parsed.data)}:{}) });
     } catch (e) { const code = e instanceof ClaudeCredentialError ? e.code : "unavailable"; json(res, status[code], { error: "credential_" + code }); }
     return true;
   }

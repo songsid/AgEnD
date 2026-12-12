@@ -1,4 +1,5 @@
 /** Native adapter for the closed driver. Tests inject TerminalBackend; never a fleet pane. */
+import { claudeSubscriptionArgs } from "./claude-env-login.js";
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { fingerprintStore, storeWrittenSince } from "./credential-store-proof.js";
 import { tmpdir } from "node:os";
@@ -107,6 +108,7 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
             keptIn = () => !!storePath && storeWrittenSince(storePath, before);
           }
         }
+        if (claude && argv[1] === "auth" && argv[2] === "login") argv = [argv[0]!, ...claudeSubscriptionArgs(environment), ...argv.slice(1)];
         const envArgs = Object.entries(environment).map(([key, value]) => shellQuote(`${key}=${value}`)).join(" ");
         const codex = argv[0] === "codex" ? codexHostSelection(options.dataDir) : null;
         if (codex) argv = [codex.binary, ...argv.slice(1)];

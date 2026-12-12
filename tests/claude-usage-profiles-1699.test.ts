@@ -16,7 +16,7 @@ import { filterUsageProviders, formatUsageSummary } from "../src/usage/usage-api
 import { claudeKeychainService, claudeProfileConfigDir } from "../src/backend/claude-code.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 
-const ENV_KEYS = ["HOME", "AGEND_HOME", "CLAUDE_HOME", "CLAUDE_CODE_OAUTH_TOKEN", "USER"] as const;
+const ENV_KEYS = ["HOME", "AGEND_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_HOME", "CLAUDE_CODE_OAUTH_TOKEN", "USER"] as const;
 const saved: Record<string, string | undefined> = {};
 let root = "", agend = "";
 /** The bearer of every usage request. */
@@ -69,6 +69,19 @@ function statusline(instance: string, used: number, transcriptPath: string, ageM
 }
 
 describe("one row per Claude subscription", () => {
+  it("reads each stored subscription for usage while agents retain the process setup-token", async () => {
+    delete process.env.CLAUDE_HOME;
+    process.env.CLAUDE_CONFIG_DIR = join(root, "relocated");
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "dummy-agent";
+    credentials(process.env.CLAUDE_CONFIG_DIR, "dummy-shared");
+    credentials(profileHome("work"), "dummy-work");
+    setClaudeKeychainForTests({ platform: "linux", read: async () => null, username: () => "test" });
+    expect(session(await fetchClaudeUsage())).toBe(11);
+    expect(session(await fetchClaudeUsage(profileHome("work"), { profile: "work" }))).toBe(22);
+    expect(bearers).toEqual(["dummy-shared", "dummy-work"]);
+    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("dummy-agent");
+  });
+
   it("two profiles: two claude:<profile> rows, each read with its own token — never the shared one; the default login on the host has its own row (#2236)", async () => {
     credentials(process.env.CLAUDE_HOME!, "dummy-shared");
     credentials(profileHome("work"), "dummy-work");

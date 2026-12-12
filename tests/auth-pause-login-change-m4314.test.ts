@@ -14,6 +14,7 @@ import {
 } from "../src/pause-marker.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers, type OutboundContext } from "../src/outbound-handlers.js";
+import { fire } from "./helpers/mini-dom.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 
 const dirs: string[] = [];
@@ -201,6 +202,25 @@ describe("the Connect dialog names its account and says when it is already conne
   afterEach(async () => { await p.unmount(); });
   const mount = async (profile?: string) => { await p.mount(h(C.ClaudeCredentialsDialog, { ...(profile ? { profile } : {}), initial: "subscription", onClose: () => {} })); await settle(12); };
   const text = () => p.root.textContent.replace(/\s+/g, " ");
+
+  it.each(["en", "zh-TW"])("starts subscription sign-in without replacing the agent token (%s)", async language => {
+    i18n.setLang(language, { store: false });
+    const start = vi.fn();
+    const request = vi.spyOn(globalThis, "fetch");
+    try {
+      row = { scope: { kind: "host" }, profile: null, state: "usable", envSetupToken: true };
+      await p.mount(h(C.ClaudeCredentialsDialog, { initial: "subscription", onClose: () => {}, continueSubscription: start }));
+      await settle(12);
+      expect(text()).toContain(language === "en" ? "Your agents keep using the setup-token" : "Agent 會繼續使用 setup-token");
+      expect(p.root.querySelector(".credential-connected")).toBeNull();
+      const button = p.root.querySelector(".btn-primary");
+      expect(button.disabled).toBe(false);
+      fire(button, "click");
+      await settle(12);
+      expect(start).toHaveBeenCalledOnce();
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    } finally { request.mockRestore(); }
+  });
 
   it.each([
     ["en", "Account: Default connection (this computer’s shared Claude login)", "Account: “teamlogin”", "This account is already connected as t***@example.com. Connect it again only to replace its sign-in.", "This account is already connected. Connect it again only to replace its sign-in."],

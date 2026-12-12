@@ -177,3 +177,16 @@ it("`started` is not called for a run that was already going when the cards were
   expect(seen).toEqual([]);
   h.cards.dispose();
 });
+
+it("offers subscription sign-in in the single Claude dialog while the agent checklist is satisfied", async () => {
+  const view = { selected: ["claude-code"], pending: [], states: { "claude-code": "valid" }, claudeAgentOnly: true };
+  const dialog = browser({ dashboard: true, dialog: true, focus: "claude-code" }, view);
+  const checklist = browser({ dashboard: true }, view);
+  await dialog.flush();
+  await checklist.flush();
+  expect(dialog.texts()).toContain("Connect account");
+  expect(dialog.texts()).not.toContain("Reconnect");
+  expect(checklist.texts()).toContain("Reconnect");
+  dialog.cards.dispose();
+  checklist.cards.dispose();
+});

@@ -16,6 +16,7 @@ register("claudeCredentials", {
   named: "“{0}”", defaultLong: "Default connection (this computer’s shared Claude login)",
   signedIn: "This account is already connected. Connect it again only to replace its sign-in.", signedInAs: "This account is already connected as {0}. Connect it again only to replace its sign-in.",
   help: "What’s this?", method: "Connection method", subscription: "Subscription login", oauth: "Token from setup-token", api: "Anthropic API key",
+  envTokenHint: "This sign-in lets AgEnD read your usage. Your agents keep using the setup-token.",
   subscriptionHint: "Continue to Claude’s official sign-in page.",
   oauthHint: "Paste a subscription token you already obtained with setup-token. This uses your Claude subscription; subscription limits still apply.",
   apiHint: "Create a key in Anthropic Console. API usage is billed separately from a Claude subscription.",
@@ -35,6 +36,7 @@ register("claudeCredentials", {
   named: "「{0}」", defaultLong: "預設連接（這台電腦共用的 Claude 登入）",
   signedIn: "這個帳號已經連接。只有要更換它的登入時，才需要重新連接。", signedInAs: "這個帳號已經以 {0} 連接。只有要更換它的登入時，才需要重新連接。",
   help: "這是什麼？", method: "連接方式", subscription: "訂閱帳號登入", oauth: "貼上 setup-token", api: "貼上 Anthropic API key",
+  envTokenHint: "登入後，AgEnD 就能讀取你的用量。Agent 會繼續使用 setup-token。",
   subscriptionHint: "前往 Claude 官方網站完成登入。",
   oauthHint: "貼上你已透過 setup-token 取得的訂閱權杖。這會使用 Claude 訂閱，仍受訂閱額度限制。",
   apiHint: "在 Anthropic Console 建立 API key。API 用量另行計費，不包含在 Claude 訂閱中。",
@@ -87,10 +89,11 @@ export function connectedAccount(row){
  return {identity:row.identity?.apiKey===true?null:identityText(row.identity)||null};
 }
 async function loadConnection(profile){
- const [result,row]=await Promise.all([api(profile),accountRow(profile)]);const connected=connectedAccount(row);
- if(result.ok)return {...result,local:true,connected};
+ const [result,row]=await Promise.all([api(profile),accountRow(profile)]);const envSetupToken=result.envSetupToken===true||row?.envSetupToken===true;
+ const connected=envSetupToken?null:connectedAccount(row);
+ if(result.ok)return {...result,local:true,connected,envSetupToken};
  if(result.error!=="credential_local_verified_required")return result;
- if(!row||row.credentialUnavailable)return result;return {ok:true,local:false,credential:row.credential||null,connected};
+ if(!row||row.credentialUnavailable)return result;return {ok:true,local:false,credential:row.credential||null,connected,envSetupToken};
 }
 /** M-4314: the account this dialog changes, unmistakably: a named one in quotes, the default one said to be the shared login. */
 export function credentialAccountLabel(profile){return profile?credentialText("named",profile):credentialText("defaultLong");}
@@ -112,7 +115,9 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  const close=()=>{if(input.current)input.current.value="";active.current=false;(onClose||closeDialog)();};
  const load=()=>{setRead(null);void loadConnection(profile).then(result=>{if(active.current)setRead(result);});};
  useEffect(()=>{active.current=true;load();return()=>{active.current=false;if(input.current)input.current.value="";};},[profile]);
+ const usageSubscription=method==="subscription"&&read?.envSetupToken;
  const save=async()=>{
+  if(usageSubscription){close();continueSubscription?.();return;}
   setError("");if(!read?.ok){setError(credentialError(read?.error));return;}
   if(!read.local){
    // Public/native sign-in retains its existing flow; changing a managed source remains local-only.
@@ -149,7 +154,7 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  <p><strong>${d("profile")}: ${credentialAccountLabel(profile)}</strong></p>
  ${read?.ok&&read.connected?html`<p role="status" class="note credential-connected">${read.connected.identity?d("signedInAs",read.connected.identity):d("signedIn")}</p>`:null}
  <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
- <p>${d(method+"Hint")}</p>
+ <p>${d(usageSubscription?"envTokenHint":method+"Hint")}</p>
  ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
  ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
  ${method!=="subscription"?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
