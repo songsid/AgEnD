@@ -1,0 +1,2 @@
+{"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429, "error": "rate_limit", "timestamp": "2026-12-12T13:46:48.182Z", "version": "2.1.346", "message": {"role": "assistant", "content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 11:46pm (Asia/Taipei)"}]}}
+{"type": "system", "subtype": "informational", "content": "Usage limit reached · set to continue automatically at 11:46pm", "level": "notice", "timestamp": "2026-12-12T13:46:48.183Z", "version": "2.1.346"}

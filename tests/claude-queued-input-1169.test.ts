@@ -82,6 +82,8 @@ const QUEUED = ["busy-queued", "busy-queued-long", "long-busy-queued", "tool-que
   .concat("claude-2.1.340-busy-queued.pane.txt")
   // …and the 2.1.341 audit's (the same marker).
   .concat("claude-2.1.341-busy-queued.pane.txt")
+  // …and the 2.1.346 audit's (M-4447, the same marker).
+  .concat("claude-2.1.346-busy-queued.pane.txt")
   // …and the 2.1.325 audit's.
   .concat("claude-2.1.325-busy-queued.pane.txt");
 
