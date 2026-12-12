@@ -586,7 +586,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1119,
+     "line": 1125,
      "symbol": "claudeAccountCopyEntries.answerLog.event"
     },
     {
@@ -594,7 +594,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1141,
+     "line": 1147,
      "symbol": "CLAUDE_ACCOUNT_OWNER_NOT_SENT"
     },
     {
@@ -602,7 +602,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1141,
+     "line": 1147,
      "symbol": "CLAUDE_ACCOUNT_OWNER_NOT_SENT"
     },
     {
@@ -610,7 +610,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1158,
+     "line": 1164,
      "symbol": "CLASSIFIER_BILLING_TITLE"
     },
     {
@@ -618,7 +618,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1158,
+     "line": 1164,
      "symbol": "CLASSIFIER_BILLING_TITLE"
     },
     {
@@ -626,7 +626,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/claude-code.ts",
-     "line": 1159,
+     "line": 1165,
      "symbol": "CLASSIFIER_BILLING_FOOTER"
     },
     {
@@ -634,7 +634,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1160,
+     "line": 1166,
      "symbol": "CLAUDE_CLASSIFIER_BILLING_PATTERN"
     },
     {
@@ -642,7 +642,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1160,
+     "line": 1166,
      "symbol": "CLAUDE_CLASSIFIER_BILLING_PATTERN"
     },
     {
@@ -650,7 +650,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1222,
+     "line": 1228,
      "symbol": "THEME_TITLE"
     },
     {
@@ -658,7 +658,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1225,
+     "line": 1231,
      "symbol": "THEME_BELOW_ROW"
     },
     {
@@ -666,7 +666,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1225,
+     "line": 1231,
      "symbol": "THEME_BELOW_ROW"
     },
     {
@@ -674,7 +674,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1225,
+     "line": 1231,
      "symbol": "THEME_BELOW_ROW"
     },
     {
@@ -682,7 +682,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1225,
+     "line": 1231,
      "symbol": "THEME_BELOW_ROW"
     },
     {
@@ -690,7 +690,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1239,
+     "line": 1245,
      "symbol": "claudeSecurityNotesActive"
     },
     {
@@ -698,7 +698,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1240,
+     "line": 1246,
      "symbol": "claudeSecurityNotesActive"
     },
     {
@@ -706,7 +706,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1248,
+     "line": 1254,
      "symbol": "claudeTerminalSetupActive"
     },
     {
@@ -714,7 +714,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1250,
+     "line": 1256,
      "symbol": "claudeTerminalSetupActive"
     },
     {
@@ -722,7 +722,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1251,
+     "line": 1257,
      "symbol": "claudeTerminalSetupActive"
     },
     {
@@ -730,7 +730,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1273,
+     "line": 1279,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -738,7 +738,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1274,
+     "line": 1280,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -746,7 +746,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1290,
+     "line": 1296,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -754,7 +754,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1296,
+     "line": 1302,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -762,7 +762,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1296,
+     "line": 1302,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -770,7 +770,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1296,
+     "line": 1302,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -778,7 +778,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1297,
+     "line": 1303,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -786,7 +786,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1303,
+     "line": 1309,
      "symbol": "claudeLoginScreenActive.NO_ROW"
     },
     {
@@ -794,7 +794,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1303,
+     "line": 1309,
      "symbol": "claudeLoginScreenActive.NO_ROW"
     },
     {
@@ -802,7 +802,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1306,
+     "line": 1312,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -810,7 +810,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/claude-code.ts",
-     "line": 1311,
+     "line": 1317,
      "symbol": "claudeLoginScreenActive"
     },
     {
@@ -818,7 +818,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1329,
+     "line": 1335,
      "symbol": "CLAUDE_RETRY_WAIT"
     },
     {
@@ -826,7 +826,7 @@
      "kind": "template",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1334,
+     "line": 1340,
      "symbol": "CLAUDE_RETRY_WHEN"
     },
     {
@@ -834,7 +834,7 @@
      "kind": "string",
      "surface": "idle-busy",
      "file": "src/backend/claude-code.ts",
-     "line": 1365,
+     "line": 1371,
      "symbol": "CLAUDE_LIVE_TAIL"
     },
     {
@@ -842,7 +842,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1379,
+     "line": 1385,
      "symbol": "CLAUDE_DANGEROUS_COMMAND_PROMPT"
     },
     {
@@ -850,7 +850,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1381,
+     "line": 1387,
      "symbol": "DANGER_FOOTER"
     },
     {
@@ -858,7 +858,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1432,
+     "line": 1438,
      "symbol": "CLAUDE_BASH_PERMISSION_FOOTER"
     },
     {
@@ -866,7 +866,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1461,
+     "line": 1467,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -874,7 +874,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1464,
+     "line": 1470,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -882,7 +882,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1464,
+     "line": 1470,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -890,7 +890,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1464,
+     "line": 1470,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -898,7 +898,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1464,
+     "line": 1470,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -906,7 +906,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1465,
+     "line": 1471,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -914,7 +914,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1484,
+     "line": 1490,
      "symbol": "CLAUDE_BACKGROUND_WORK_EXIT"
     },
     {
@@ -922,7 +922,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1492,
+     "line": 1498,
      "symbol": "claudeBackgroundWorkExitActive"
     },
     {
@@ -930,7 +930,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1493,
+     "line": 1499,
      "symbol": "claudeBackgroundWorkExitActive"
     },
     {
@@ -938,7 +938,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -946,7 +946,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -954,7 +954,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -962,7 +962,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -970,7 +970,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -978,7 +978,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1502,
+     "line": 1508,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -986,7 +986,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1540,
+     "line": 1546,
      "symbol": "FILE_SEND_ONLY_QUESTION"
     },
     {
@@ -994,7 +994,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1540,
+     "line": 1546,
      "symbol": "FILE_SEND_ONLY_QUESTION"
     },
     {
@@ -1002,7 +1002,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1010,7 +1010,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1018,7 +1018,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1026,7 +1026,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1034,7 +1034,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1042,7 +1042,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1050,7 +1050,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1551,
+     "line": 1557,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1058,7 +1058,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1679,
+     "line": 1685,
      "symbol": "claudeMcpToolPrompt"
     },
     {
@@ -1066,7 +1066,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1686,
+     "line": 1692,
      "symbol": "claudeMcpToolPrompt.isNote"
     },
     {
@@ -1074,7 +1074,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1686,
+     "line": 1692,
      "symbol": "claudeMcpToolPrompt.isNote"
     },
     {
@@ -1082,7 +1082,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1725,
+     "line": 1731,
      "symbol": "claudeMcpToolCardRowsAccounted"
     },
     {
@@ -1090,7 +1090,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1753,
+     "line": 1759,
      "symbol": "claudeMcpToolCard"
     },
     {
@@ -1098,7 +1098,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1759,
+     "line": 1765,
      "symbol": "claudeMcpToolCard.cutRow2"
     },
     {
@@ -1106,15 +1106,127 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1762,
+     "line": 1768,
      "symbol": "claudeMcpToolCard.question"
+    },
+    {
+     "text": "Bash command",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1840,
+     "symbol": "claudeDangerWarning"
+    },
+    {
+     "text": "PowerShell command",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1840,
+     "symbol": "claudeDangerWarning"
+    },
+    {
+     "text": "Run PowerShell command",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1840,
+     "symbol": "claudeDangerWarning"
+    },
+    {
+     "text": "Run command",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1840,
+     "symbol": "claudeDangerWarning"
+    },
+    {
+     "text": "can't rule out a dangerous removal",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1851,
+     "symbol": "claudeDangerWarning"
+    },
+    {
+     "text": "this request",
+     "kind": "regex",
+     "surface": "other",
+     "file": "src/backend/claude-code.ts",
+     "line": 1853,
+     "symbol": "AUTO_DENY_ROW_LIKE"
+    },
+    {
+     "text": "ctrl+x r to report unwanted prompt",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1869,
+     "symbol": "claudeDangerousBlockedNotice.title"
+    },
+    {
+     "text": "from the",
+     "kind": "regex",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1871,
+     "symbol": "claudeDangerousBlockedNotice.agent"
+    },
+    {
+     "text": "your subagent",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1872,
+     "symbol": "claudeDangerousBlockedNotice.who"
+    },
+    {
+     "text": "Claude Code flagged it as a dangerous `",
+     "kind": "template",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1875,
+     "symbol": "claudeDangerousBlockedNotice.flagged"
+    },
+    {
+     "text": "Claude Code flagged it as a removal it couldn't read safely.",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1875,
+     "symbol": "claudeDangerousBlockedNotice.flagged"
+    },
+    {
+     "text": ". The person did not decline it, and it did not run.",
+     "kind": "template",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1877,
+     "symbol": "claudeDangerousBlockedNotice"
+    },
+    {
+     "text": "AgEnD's safety guard refused a dangerous command from ",
+     "kind": "template",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1877,
+     "symbol": "claudeDangerousBlockedNotice"
+    },
+    {
+     "text": "Do not retry it or rewrite it to get past the guard. Delete with literal paths in a separate command, move the files to the trash or recycle bin, or ask the person to run it themselves.",
+     "kind": "string",
+     "surface": "approval",
+     "file": "src/backend/claude-code.ts",
+     "line": 1879,
+     "symbol": "claudeDangerousBlockedNotice"
     },
     {
      "text": "outdated_cli",
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2057,
+     "line": 2161,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1122,7 +1234,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2059,
+     "line": 2163,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1130,7 +1242,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2059,
+     "line": 2163,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1138,7 +1250,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2066,
+     "line": 2170,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1146,7 +1258,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2070,
+     "line": 2174,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1154,7 +1266,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2070,
+     "line": 2174,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1162,7 +1274,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2070,
+     "line": 2174,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1170,7 +1282,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2070,
+     "line": 2174,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1178,7 +1290,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2073,
+     "line": 2177,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1186,7 +1298,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2076,
+     "line": 2180,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1194,7 +1306,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2085,
+     "line": 2189,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1202,7 +1314,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2085,
+     "line": 2189,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1210,7 +1322,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2085,
+     "line": 2189,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1218,7 +1330,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2085,
+     "line": 2189,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1226,7 +1338,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2085,
+     "line": 2189,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1234,7 +1346,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2086,
+     "line": 2190,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1242,7 +1354,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2090,
+     "line": 2194,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1250,7 +1362,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2094,
+     "line": 2198,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1258,7 +1370,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2135,
+     "line": 2239,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1266,7 +1378,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2135,
+     "line": 2239,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1274,7 +1386,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2135,
+     "line": 2239,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1282,7 +1394,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2158,
+     "line": 2262,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1290,7 +1402,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2158,
+     "line": 2262,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1298,7 +1410,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2203,
+     "line": 2307,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1306,7 +1418,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2290,
+     "line": 2394,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.interactionKind"
     },
     {
@@ -1314,7 +1426,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2396,
+     "line": 2526,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1322,7 +1434,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2396,
+     "line": 2526,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1330,7 +1442,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2434,
+     "line": 2564,
      "symbol": "ClaudeCodeBackend.getErrorPatterns"
     },
     {
@@ -1338,7 +1450,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 2621,
+     "line": 2751,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -1346,7 +1458,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 2621,
+     "line": 2751,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -1354,7 +1466,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2713,
+     "line": 2843,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1362,7 +1474,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2713,
+     "line": 2843,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1370,7 +1482,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2713,
+     "line": 2843,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1558,43 +1670,11 @@
      "symbol": "LOGIN_FLOWS.claude-code.failures.pattern"
     },
     {
-     "text": "Bash command",
-     "kind": "regex",
-     "surface": "approval",
-     "file": "src/selection-card.ts",
-     "line": 42,
-     "symbol": "SHELL_TITLE"
-    },
-    {
      "text": "runs on",
      "kind": "regex",
      "surface": "approval",
      "file": "src/selection-card.ts",
-     "line": 42,
-     "symbol": "SHELL_TITLE"
-    },
-    {
-     "text": "PowerShell command",
-     "kind": "regex",
-     "surface": "approval",
-     "file": "src/selection-card.ts",
-     "line": 43,
-     "symbol": "SHELL_TITLE"
-    },
-    {
-     "text": "Run PowerShell command",
-     "kind": "regex",
-     "surface": "approval",
-     "file": "src/selection-card.ts",
-     "line": 43,
-     "symbol": "SHELL_TITLE"
-    },
-    {
-     "text": "Run command",
-     "kind": "regex",
-     "surface": "approval",
-     "file": "src/selection-card.ts",
-     "line": 43,
+     "line": 44,
      "symbol": "SHELL_TITLE"
     },
     {
@@ -1602,7 +1682,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/selection-card.ts",
-     "line": 44,
+     "line": 46,
      "symbol": "SHELL_TITLE"
     },
     {
@@ -1610,7 +1690,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/selection-card.ts",
-     "line": 44,
+     "line": 46,
      "symbol": "SHELL_TITLE"
     },
     {
@@ -1618,7 +1698,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/selection-card.ts",
-     "line": 44,
+     "line": 46,
      "symbol": "SHELL_TITLE"
     },
     {
@@ -1626,7 +1706,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/selection-card.ts",
-     "line": 44,
+     "line": 46,
      "symbol": "SHELL_TITLE"
     }
    ]
@@ -3038,7 +3118,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 6753,
+     "line": 6787,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3194,7 +3274,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16352,
+     "line": 16434,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3202,7 +3282,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3210,7 +3290,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3218,7 +3298,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3226,7 +3306,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3234,7 +3314,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3242,7 +3322,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16353,
+     "line": 16435,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3250,7 +3330,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16354,
+     "line": 16436,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3258,7 +3338,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16456,
+     "line": 16538,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3266,7 +3346,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16587,
+     "line": 16672,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3274,7 +3354,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16587,
+     "line": 16672,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]

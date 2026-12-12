@@ -585,7 +585,15 @@ export interface RuntimeDialog {
    * Send the notice only after {@link verifyAfterKeys} observes this dialog
    * gone.  The text is code-owned and must never include command arguments.
    */
-  postDismissNotice?: { text: string; label: string; retryAfterDismissal?: boolean };
+  postDismissNotice?: { text: string; label: string; retryAfterDismissal?: boolean;
+    /** M-4433: the notice built from the screen that was answered (code-owned, never command arguments); `text` if it throws. */
+    build?: (pane: string) => string;
+    /**
+     * Prism #5165 P2: the request on this screen ONLY when its card is complete and positively identified (a partial
+     * repaint gives null), never logged or sent. When the screen right after the key shows a complete request different
+     * from the answered one, the answered prompt is proven gone and its notice is confirmed; otherwise nothing is.
+     */
+    completeRequest?: (pane: string) => string | null };
   /**
    * A key used only for the daemon's generation fence.  Implementations must
    * return a stable, non-secret value; never include pane contents or tokens.

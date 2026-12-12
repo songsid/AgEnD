@@ -43,7 +43,9 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeDaemon(initialPane = DANGER_YES) {
+// Prism #5165 P1: the Yes-cursor menu gets Down only, Enter on a later poll that sees No. The notice tests below start on No
+// (one Enter, as before); the Yes path has its own tests.
+function makeDaemon(initialPane = DANGER_NO) {
   const dir = mkdtempSync(join(tmpdir(), "agend-danger-dialog-")); dirs.push(dir);
   writeFileSync(join(dir, "window-id"), "@9");
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -62,7 +64,8 @@ function makeDaemon(initialPane = DANGER_YES) {
     isWindowAlive: vi.fn(async () => true),
     sendSpecialKey: vi.fn(async (key: string) => {
       keys.push(key);
-      if (key === "Enter" && (state.pane === DANGER_YES || state.pane === DANGER_NO)) state.pane = READY;
+      if (key === "Down" && state.pane === DANGER_YES) state.pane = DANGER_NO;   // Claude moves the cursor to No
+      else if (key === "Enter" && state.pane === DANGER_NO) state.pane = READY;
       return true;
     }),
     pasteText: vi.fn(async () => true),
@@ -116,12 +119,38 @@ describe("Claude dangerous-command prompt recognition", () => {
 });
 
 describe("runtime dangerous-command self-heal", () => {
-  it("sends Down+Enter for Yes, verifies the menu is gone, and injects one system notice", async () => {
+  it("on Yes: Down only; Enter on the next poll whose fresh screen shows No; then one system notice (Prism #5165 P1)", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys } = makeDaemon(DANGER_YES);
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Down"]);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(keys).toEqual(["Down", "Enter"]);
+    expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it("a Down Claude ignores (the cursor stays on Yes) never gets an Enter (Prism #5165 P1)", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux, state } = makeDaemon(DANGER_YES);
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });   // the screen never changes
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.pane).toBe(DANGER_YES);
+    expect(keys.length).toBeGreaterThan(0);
+    expect(keys.every(k => k === "Down")).toBe(true);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it("on No: Enter, verifies the menu is gone, and injects one system notice", async () => {
     vi.useFakeTimers();
     const { daemon, keys, tmux } = makeDaemon();
     daemon.startErrorMonitor();
     await vi.advanceTimersByTimeAsync(5_500);
-    expect(keys).toEqual(["Down", "Enter"]);
+    expect(keys).toEqual(["Enter"]);
     expect(tmux.capturePane.mock.calls.length).toBeGreaterThanOrEqual(3); // scan, in-lock re-read, post-key proof
     expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
     expect(daemon.submitSystemPaste.mock.calls[0][0]).toContain("[system:dangerous-command-blocked]");
@@ -134,7 +163,7 @@ describe("runtime dangerous-command self-heal", () => {
     const { daemon, keys, logger } = repaintAfterDenial();
     try {
       await vi.advanceTimersByTimeAsync(5_500);
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
       expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "capture-watermark" }), expect.any(String));
       claudeTranscriptRecord({
@@ -145,7 +174,7 @@ describe("runtime dangerous-command self-heal", () => {
       }, (...event) => { if (event[0] === "user_prompt") daemon.noteClaudePrompt(event[1]); });
       await vi.advanceTimersByTimeAsync(10_000);
       expect(daemon.submitSystemPaste).toHaveBeenCalledTimes(1);
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
@@ -168,7 +197,7 @@ describe("runtime dangerous-command self-heal", () => {
     if (immediate) daemon.startErrorMonitor();
     try {
       await vi.advanceTimersByTimeAsync(5_500);
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
       if (!immediate) {
         expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(5_000);
@@ -177,7 +206,7 @@ describe("runtime dangerous-command self-heal", () => {
       expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
       await vi.advanceTimersByTimeAsync(5_000);
       expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
@@ -207,12 +236,12 @@ describe("runtime dangerous-command self-heal", () => {
     daemon.startErrorMonitor();
     try {
       await vi.advanceTimersByTimeAsync(5_500);
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
       expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
       expect(daemon.submitSystemPaste.mock.calls[0][0]).toContain("[system:dangerous-command-blocked]");
       await vi.advanceTimersByTimeAsync(15_000);
       expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), "Safety dialog notice dropped");
     } finally { daemon.freezeRuntimeMonitors(); }
   });
@@ -227,7 +256,7 @@ describe("runtime dangerous-command self-heal", () => {
       if (event === "managed input") daemon.rememberPaste("New request", daemon.spawnGeneration);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
@@ -250,7 +279,7 @@ describe("runtime dangerous-command self-heal", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(pastes).toBe(1);
       expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ ageMs: expect.any(Number), submitted: true }), "Safety dialog notice delivered after a wait");
-      expect(keys).toEqual(["Down", "Enter", "Enter"]);
+      expect(keys).toEqual(["Enter", "Enter"]);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(pastes).toBe(1);
     } finally { daemon.freezeRuntimeMonitors(); }
@@ -279,7 +308,7 @@ describe("runtime dangerous-command self-heal", () => {
       busy = false;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(pastes).toBe(1);
-      expect(keys).toEqual(["Down", "Enter", "Enter"]);
+      expect(keys).toEqual(["Enter", "Enter"]);
       expect(followUps()).toHaveLength(1);
       expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ submitted: true }), "Safety dialog notice delivered after a wait");
     } finally { daemon.freezeRuntimeMonitors(); }
@@ -316,7 +345,7 @@ describe("runtime dangerous-command self-heal", () => {
       daemon.spawnGeneration++;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
       expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "pane-replaced" }), "Safety dialog notice dropped");
     } finally { daemon.freezeRuntimeMonitors(); }
   });
@@ -338,7 +367,7 @@ describe("runtime dangerous-command self-heal", () => {
       await vi.advanceTimersByTimeAsync(25_000);
       expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "paste-failed", mayHavePasted: !notSent }), expect.any(String));
       expect(pasteCount).toBe(notSent ? 2 : 1);
-      expect(keys).toEqual(notSent ? ["Down", "Enter", "Enter"] : ["Down", "Enter"]);
+      expect(keys).toEqual(notSent ? ["Enter", "Enter"] : ["Enter"]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
@@ -353,7 +382,7 @@ describe("runtime dangerous-command self-heal", () => {
     try {
       await vi.advanceTimersByTimeAsync(25_000);
       expect(tmux.pasteBuffer).toHaveBeenCalledOnce();
-      expect(keys).toEqual(["Down", "Enter"]);
+      expect(keys).toEqual(["Enter"]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
@@ -367,7 +396,10 @@ describe("runtime dangerous-command self-heal", () => {
     daemon.freezeRuntimeMonitors();
   });
 
-  it("holds an unknown cursor and never risks selecting Yes", async () => {
+  // M-4433 / Prism #5165 P2: Esc needs Claude's own warning in its place (the `│` block after the command box); this
+  // synthetic menu has none, so it is held for a person with no key. The live layout's unknown cursor (with the warning) is
+  // cancelled with Esc: tests/claude-danger-report-hint-m4414.test.ts.
+  it("holds an unknown cursor without Claude's warning in place and never risks selecting Yes", async () => {
     vi.useFakeTimers();
     const { daemon, keys } = makeDaemon(DANGER_UNKNOWN);
     daemon.startErrorMonitor();
@@ -377,16 +409,48 @@ describe("runtime dangerous-command self-heal", () => {
     daemon.freezeRuntimeMonitors();
   });
 
-  it("does not resend a safety choice while the same menu remains visible", async () => {
+  // Prism #5165 P2: the budget belongs to the request. A different dangerous command painted straight over an exhausted one
+  // (no clear frame between) gets its own Enter.
+  it("a different request on the same menu shape gets a fresh attempt after the first one's budget is spent", async () => {
     vi.useFakeTimers();
-    const { daemon, keys, tmux } = makeDaemon();
-    // The fake tmux accepts the key but leaves the menu painted, modelling a
-    // slow/failed Claude repaint. The generation fence must prevent a second
-    // Down+Enter on each five-second poll.
+    const { daemon, keys, tmux, state } = makeDaemon();
     tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });
     daemon.startErrorMonitor();
-    await vi.advanceTimersByTimeAsync(16_000);
-    expect(keys).toEqual(["Down", "Enter"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter"]);
+    state.pane = DANGER_NO.replace("command preview: rm -rf -- \"$TARGET\"/*", "command preview: rm -rf -- \"$OTHER\"/*");
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter", "Enter"]);
+    // …and its own budget: up to 3 sends of its own, not what is left of the first one's.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter", "Enter", "Enter", "Enter"]);
+    daemon.freezeRuntimeMonitors();
+  });
+
+  // Prism #5165 P2: a key Claude swallowed is not a denial. The prompt is then resolved by a person: no "it did not run".
+  it("an ignored No followed by a person's own resolution sends no denial notice", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux, state, logger } = makeDaemon();
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });   // never takes
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    state.pane = READY;                                       // the person answered it themselves (no key of ours did it)
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "denial-unconfirmed" }), "Safety dialog notice dropped");
+    daemon.freezeRuntimeMonitors();
+  });
+
+  it("re-sends the declining Enter on the same menu at most 3 times in all, never anything else", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux } = makeDaemon();
+    // The fake tmux accepts the key but leaves the menu painted, modelling a slow/failed Claude repaint. Prism #5165 P1:
+    // Enter on No (every meaning declines) is retrySafe — at most 3 sends while the same menu stays, never Down or Yes.
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter"]);
     expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
     daemon.freezeRuntimeMonitors();
   });
@@ -403,10 +467,10 @@ describe("runtime dangerous-command self-heal", () => {
     });
     daemon.startErrorMonitor();
     await vi.advanceTimersByTimeAsync(5_500);
-    expect(keys).toEqual(["Down", "Enter"]);
+    expect(keys).toEqual(["Enter"]);
     expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5_500);
-    expect(keys).toEqual(["Down", "Enter", "Enter"]);
+    expect(keys).toEqual(["Enter", "Enter"]);
     expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
     daemon.freezeRuntimeMonitors();
   });

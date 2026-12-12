@@ -141,7 +141,7 @@ describe("M-4095: Claude's MCP tool permission card", () => {
     for (const v of ["2.1.316", "2.1.333"]) {
       const rm = readFileSync(join(fixtures, `claude-${v}-bypass-dangerous-rm-prompt.pane.txt`), "utf8");
       expect(claudeShellCommandCardProven(rm), v).toBe(true);
-      expect(acting(rm)[0].keys, v).toEqual(["Down", "Enter"]);
+      expect(acting(rm)[0].keys, v).toEqual(["Down"]);                               // Prism #5165 P1: Enter on a later poll
       const onNo = readFileSync(join(fixtures, `claude-${v}-danger-enter-swallowed.pane.txt`), "utf8");
       expect(acting(onNo)[0].keys, v).toEqual(["Enter"]);
     }

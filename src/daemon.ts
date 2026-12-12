@@ -1795,7 +1795,16 @@ export class Daemon extends EventEmitter {
    * been): a newer prompt or a delivered message does not settle it, as the agent would otherwise believe the person refused.
    */
   private pendingDialogNotice: {
+    /** The confirmed denials: what is delivered (empty while the only one is still unconfirmed). */
     text: string;
+    /**
+     * Prism #5165 P2: the newest denial's notice while it is unconfirmed — its key was accepted, but no capture since has
+     * shown its prompt gone. A key Claude swallowed is not a denial (a person may resolve that prompt their own way), so
+     * this part is delivered only once a post-key capture proves the prompt went away; otherwise it is dropped.
+     */
+    unconfirmed?: string;
+    /** Prism #5165 P2: the key attempt that owes `unconfirmed`; only that attempt's own verified dismissal confirms it. */
+    unconfirmedAttempt?: number;
     label: string;
     dialog: string;
     /** Monotonic time of the No, for the age logged when the notice waits. */
@@ -1808,7 +1817,7 @@ export class Daemon extends EventEmitter {
   private autoResolvedDialogKey: string | null = null;
   private autoResolvedDialogGeneration = 0;
   /** RuntimeDialog.retrySafe: the sends made to the visible dialog of that key, in this spawn (monotonic time of the last). */
-  private retrySafeSends: { key: string; spawn: number; count: number; lastMono: number } | null = null;
+  private retrySafeSends: { key: string; spawn: number; count: number; lastMono: number; request?: string } | null = null;
   /** Per-launch safety phases survive startup handoff, redraws and failed/uncertain key ACKs. */
   private launchDialogClaims: { spawn: number; attempt: number; keys: Set<string> } | null = null;
   /**
@@ -5583,7 +5592,7 @@ export class Daemon extends EventEmitter {
           }
           const autoKey = dialog.autoResolutionKey;
           if (dialog.verifyAfterKeys && autoKey
-            && ((this.hasAutoDialogClaim(dialog) && !this.retrySafeDue(dialog)) || this.retrySafeHeld(dialog))) {
+            && ((this.hasAutoDialogClaim(dialog, pane) && !this.retrySafeDue(dialog, pane)) || this.retrySafeHeld(dialog, pane))) {
             // A previous poll sent the safety choice but the CLI has not
             // repainted yet. Never send another Enter into the same screen
             // (a retrySafe dialog's keys may be re-sent: retrySafeDue).
@@ -5627,11 +5636,13 @@ export class Daemon extends EventEmitter {
             // not evidence that the old request was answered, and the one-minute fallback must keep running.
             if (this.dialogAnswers?.key === Daemon.answerKey(dialog) && this.dialogAnswers.screen !== before) this.endDialogEpisode(dialog.requestIdentity !== undefined);
             if (dialog.verifyAfterKeys && autoKey
-              && ((this.hasAutoDialogClaim(dialog) && !this.retrySafeDue(dialog)) || this.retrySafeHeld(dialog))) return;
-            if (dialog.verifyAfterKeys && autoKey) this.claimAutoDialog(dialog);
-            this.noteRetrySafeSend(dialog);
+              && ((this.hasAutoDialogClaim(dialog, currentPane) && !this.retrySafeDue(dialog, currentPane)) || this.retrySafeHeld(dialog, currentPane))) return;
+            if (dialog.verifyAfterKeys && autoKey) this.claimAutoDialog(dialog, currentPane);
+            this.noteRetrySafeSend(dialog, currentPane);
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
+            let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
+            let noticeRequest: string | undefined;   // Prism #5165 P2: the request that attempt answered
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5655,12 +5666,20 @@ export class Daemon extends EventEmitter {
               if (sent && keyIndex === dialog.keys.length - 1) {
                 answered = true;
                 const notice = dialog.postDismissNotice;
-                // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
-                // while one is owed replaces it; the text is the same).
+                // M-4268: owed whatever input arrived around the key: one notice per denial episode.
                 if (notice?.retryAfterDismissal) {
-                  this.pendingDialogNotice = {
-                    ...notice, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
-                  };
+                  // M-4433: the text as the answered screen gives it (the build reads that screen only), else the static one.
+                  let text = notice.text;
+                  if (notice.build) { try { text = notice.build(keyScreen) || notice.text; } catch { text = notice.text; } }
+                  // Prism #5165 P2: each notice describes its own request. It waits unconfirmed until a post-key capture
+                  // shows its prompt gone; a second denial while one is still owed joins the confirmed text (one message,
+                  // both refusals) instead of replacing it.
+                  const owed = this.pendingDialogNotice;
+                  noticeAttempt = ++this.dialogNoticeAttempt;
+                  try { noticeRequest = notice.completeRequest?.(keyScreen) || undefined; } catch { noticeRequest = undefined; }
+                  this.pendingDialogNotice = owed && owed.label === notice.label
+                    ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
+                    : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
                 }
               }
               if (!sent) {
@@ -5688,9 +5707,19 @@ export class Daemon extends EventEmitter {
                 ? dialogs.some(candidate => candidate.inputBlocked && Daemon.dialogMatches(candidate, afterKeysPane))
                 : Daemon.dialogMatches(dialog, afterKeysPane);
               if (dialogStillActive) {
+                // Prism #5165 P2: a complete, positively different request on screen right after our key proves ours went
+                // away (its denial is confirmed) though the new one still blocks the paste. The same request, a partial
+                // repaint (clipped title or card top), or a screen whose request cannot be read proves nothing.
+                let after: string | undefined;
+                try { after = noticeAttempt !== undefined ? dialog.postDismissNotice?.completeRequest?.(afterKeysPane) || undefined : undefined; } catch { after = undefined; }
+                if (noticeAttempt !== undefined && noticeRequest !== undefined && after !== undefined && after !== noticeRequest) {
+                  this.confirmPendingDialogNotice(noticeAttempt);
+                }
                 followUpFailure = "dialog-still-present";
                 return;
               }
+              // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
+              if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
                 this.unverifyInteraction(afterKeysMono, afterKeysOrder);
                 followUpFailure = "capture-watermark";
@@ -5758,12 +5787,34 @@ export class Daemon extends EventEmitter {
   }
 
   /** Called under the pane write lock. A possibly delivered paste spends the notice even if submission is uncertain. */
+  /** Prism #5165 P2: the newest denial's notice joins the confirmed text (the same text again adds nothing). */
+  private confirmPendingDialogNotice(attempt: number): void {
+    const notice = this.pendingDialogNotice;
+    if (!notice?.unconfirmed || notice.unconfirmedAttempt !== attempt) return;
+    const part = notice.unconfirmed;
+    notice.unconfirmed = undefined; notice.unconfirmedAttempt = undefined;
+    // Fable #5165: the merged notice stays two lines. A real Claude composer collapses a longer paste ("[Pasted text #1
+    // +N lines]") and the delivery's Enter is then withheld, so a second denial adds its body to the first one's line
+    // (one tag line), never a new paragraph. The same body again adds nothing.
+    const nl = part.indexOf("\n"), tag = nl >= 0 ? part.slice(0, nl) : "", body = nl >= 0 ? part.slice(nl + 1) : part;
+    if (!notice.text) notice.text = part;
+    else if (tag && notice.text.startsWith(`${tag}\n`)) {
+      if (!notice.text.slice(tag.length + 1).includes(body)) notice.text = `${notice.text} ${body}`;
+    } else if (!notice.text.includes(part)) notice.text = `${notice.text} ${part.replace(/\n/g, " ")}`;
+  }
+
   private async deliverPendingDialogNotice(): Promise<void> {
     const notice = this.pendingDialogNotice;
     if (!notice) return;
     const retire = () => {
       if (this.pendingDialogNotice === notice) this.pendingDialogNotice = null;
     };
+    // Prism #5165 P2: a denial whose prompt never went away after our key is not one: no "it did not run" for it.
+    if (notice.unconfirmed !== undefined) {
+      notice.unconfirmed = undefined;
+      this.logger.warn({ dialog: notice.dialog, reason: "denial-unconfirmed" }, "Safety dialog notice dropped");
+    }
+    if (!notice.text) { retire(); return; }
     if (!notice.current()) {
       retire();
       this.logger.warn({ dialog: notice.dialog, reason: "pane-replaced" }, "Safety dialog notice dropped");
@@ -11041,7 +11092,7 @@ export class Daemon extends EventEmitter {
     return active;
   }
 
-  private hasAutoDialogClaim(dialog: RuntimeDialog): boolean {
+  private hasAutoDialogClaim(dialog: RuntimeDialog, pane?: string): boolean {
     const key = dialog.autoResolutionKey;
     if (!key) return false;
     if (dialog.oncePerLaunch) {
@@ -11049,7 +11100,8 @@ export class Daemon extends EventEmitter {
       return claims !== null && claims.spawn === this.spawnGeneration && claims.attempt === this.launchAttempt
         && claims.keys.has(key);
     }
-    return this.autoResolvedDialogGeneration === this.spawnGeneration && this.autoResolvedDialogKey === key;
+    return this.autoResolvedDialogGeneration === this.spawnGeneration && this.autoResolvedDialogKey === key
+      && this.sameRequest(dialog, pane, this.autoResolvedDialogRequest);
   }
 
   /**
@@ -11057,11 +11109,11 @@ export class Daemon extends EventEmitter {
    * dialog that declares its keys safe to repeat, within its send budget, and once `afterMs` has passed since the last
    * send to it in this spawn.
    */
-  private retrySafeDue(dialog: RuntimeDialog): boolean {
+  private retrySafeDue(dialog: RuntimeDialog, pane?: string): boolean {
     const retry = dialog.retrySafe, key = dialog.autoResolutionKey;
     if (!retry || !key || dialog.oncePerLaunch || !dialog.verifyAfterKeys) return false;
     const sends = this.retrySafeSends;
-    if (!sends || sends.key !== key || sends.spawn !== this.spawnGeneration) return false;  // no send of ours to repeat
+    if (!sends || sends.key !== key || sends.spawn !== this.spawnGeneration || !this.sameRequest(dialog, pane, sends.request)) return false;  // no send of ours to repeat
     return sends.count < retry.max && performance.now() - sends.lastMono >= retry.afterMs;
   }
 
@@ -11070,22 +11122,39 @@ export class Daemon extends EventEmitter {
    * is spent, or `afterMs` has not passed). Holds even when the one-shot claim was released — a failed or uncertain key
    * ACK releases it — so the budget can never be bypassed (#3589 review).
    */
-  private retrySafeHeld(dialog: RuntimeDialog): boolean {
+  private retrySafeHeld(dialog: RuntimeDialog, pane?: string): boolean {
     const key = dialog.autoResolutionKey, sends = this.retrySafeSends;
-    if (!dialog.retrySafe || !key || !sends || sends.key !== key || sends.spawn !== this.spawnGeneration) return false;
-    return !this.retrySafeDue(dialog);
+    if (!dialog.retrySafe || !key || !sends || sends.key !== key || sends.spawn !== this.spawnGeneration || !this.sameRequest(dialog, pane, sends.request)) return false;
+    return !this.retrySafeDue(dialog, pane);
   }
 
   /** Count one send of a retrySafe dialog's keys (the first one included). */
-  private noteRetrySafeSend(dialog: RuntimeDialog): void {
+  private noteRetrySafeSend(dialog: RuntimeDialog, pane?: string): void {
     const key = dialog.autoResolutionKey;
     if (!dialog.retrySafe || !key) return;
-    const sends = this.retrySafeSends;
-    const same = sends !== null && sends.key === key && sends.spawn === this.spawnGeneration;
-    this.retrySafeSends = { key, spawn: this.spawnGeneration, count: (same ? sends!.count : 0) + 1, lastMono: performance.now() };
+    const sends = this.retrySafeSends, request = Daemon.requestOf(dialog, pane);
+    const same = sends !== null && sends.key === key && sends.spawn === this.spawnGeneration && this.sameRequest(dialog, pane, sends.request);
+    this.retrySafeSends = { key, spawn: this.spawnGeneration, count: (same ? sends!.count : 0) + 1, lastMono: performance.now(), ...(request !== undefined ? { request } : {}) };
   }
 
-  private claimAutoDialog(dialog: RuntimeDialog): void {
+  /**
+   * Prism #5165 P2: the request a one-shot claim or a retry budget belongs to — the backend's request identity on this
+   * screen — so a different request with the same route (another dangerous command painted straight over the first, no
+   * clear frame between) gets its own answer and its own budget. undefined: the dialog names no request (as before).
+   */
+  private static requestOf(dialog: RuntimeDialog, pane: string | undefined): string | undefined {
+    if (pane === undefined || !dialog.requestIdentity) return undefined;
+    try { return dialog.requestIdentity(pane) ?? undefined; } catch { return undefined; }
+  }
+  private sameRequest(dialog: RuntimeDialog, pane: string | undefined, recorded: string | undefined): boolean {
+    const now = Daemon.requestOf(dialog, pane);
+    return now === undefined || recorded === undefined || now === recorded;
+  }
+  private autoResolvedDialogRequest: string | undefined;
+  /** Prism #5165 P2: numbers each notice-owing key attempt (see pendingDialogNotice.unconfirmedAttempt). */
+  private dialogNoticeAttempt = 0;
+
+  private claimAutoDialog(dialog: RuntimeDialog, pane?: string): void {
     const key = dialog.autoResolutionKey;
     if (!key) return;
     if (dialog.oncePerLaunch) {
@@ -11098,6 +11167,7 @@ export class Daemon extends EventEmitter {
     }
     this.autoResolvedDialogGeneration = this.spawnGeneration;
     this.autoResolvedDialogKey = key;
+    this.autoResolvedDialogRequest = Daemon.requestOf(dialog, pane);
   }
 
   /** Whether a runtime prompt currently owns the pane's stdin. */
@@ -11153,7 +11223,7 @@ export class Daemon extends EventEmitter {
       // this spawn is not what the screen is waiting on any more — the entry
       // after it (typically a hold) describes it.
       if (dialog.verifyAfterKeys && dialog.autoResolutionKey
-        && this.hasAutoDialogClaim(dialog)
+        && this.hasAutoDialogClaim(dialog, pane)
         && dialogs.some(other => other !== dialog && Daemon.dialogMatches(other, pane))) continue;
       this.trackDialogParked(dialog, pane);
       this.trackRemoteCard(dialog, pane, probeMono);

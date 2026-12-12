@@ -95,9 +95,10 @@ describe("fixtures", () => {
     expect(hit(AFTER)).toBeUndefined();
     // the reason the prompt can never be left to the ready check: its own menu row carries the ready glyph
     expect(b.getReadyPattern().test(PROMPT)).toBe(true);
-    // the retrySafe flag is on the cold-resume answer only
+    // the retrySafe flag is on answers whose every meaning is safe to repeat only: the cold-resume Escape, and (Prism #5165 P1)
+    // the dangerous-command menu's declining Enter on No and its Esc cancel
     const retrySafe = [...b.getStartupDialogs!(), ...b.getRuntimeDialogs!()].filter(d => d.retrySafe).map(d => d.autoResolutionKey);
-    expect(new Set(retrySafe)).toEqual(new Set(["claude-cold-resume-prompt"]));
+    expect(new Set(retrySafe)).toEqual(new Set(["claude-cold-resume-prompt", "claude-dangerous-command-no", "claude-dangerous-command-unread"]));
   });
 });
 

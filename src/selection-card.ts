@@ -38,10 +38,13 @@ export const SELECTION_REQUEST_MAX = 128_000;
  * source after a dim "· ": `from the <name> agent`, `from a subagent`, `from the "<name>" workflow`, `from a workflow`,
  * `from a remote cloud agent`, `from the <name> plugin`, `from a plugin`. Matching only the bare title held every
  * subagent's dangerous command for a person, with no buttons: "Bash command · from the general-purpose agent" (2.1.335).
+ * M-4414: when Claude offers reporting the prompt, the same row ends in a right-aligned dim hint, `ctrl+x r to report
+ * unwanted prompt` (in 2.1.341–2.1.346) — matched exactly, after at least two spaces; anything else after the title fails.
  */
 export const SHELL_TITLE = new RegExp("^[ \\t]*(?:Bash command(?: \\((?:unsandboxed|runs on [^()]+)\\))?"
   + "|PowerShell command(?: \\(unsandboxed\\))?|Run command|Run PowerShell command)"
-  + "(?: · from (?:the \"[^\"]+\" workflow|a workflow|the .+ agent|a subagent|a remote cloud agent|the .+ plugin|a plugin))?[ \\t]*$");
+  + "(?: · from (?:the \"[^\"]+\" workflow|a workflow|the .+? agent|a subagent|a remote cloud agent|the .+? plugin|a plugin))?"
+  + "(?:[ \\t]{2,}ctrl\\+x r to report unwanted prompt)?[ \\t]*$");
 const CODEX_COMMAND_TITLE = /^[ \t]*Would you like to run the following command\?[ \t]*$/;
 /** Only a provider-owned whole countdown row is mutable; command arguments and option labels never are. */
 const AUTO_DENY_ROW = /^[ \t]*⚠[ \t]+Claude Code will automatically (?:deny|block) this request in (?:\d+:\d\d|about \d+ (?:minute|second)s?)(?:, to avoid (?:blocking progress on|holding up) an unattended session)?[ \t]*$/;
