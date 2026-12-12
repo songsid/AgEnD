@@ -1,10 +1,10 @@
 /**
  * M-4440 (the user 12-12): focus mode is one switch for every chat, kept in this browser. Through the real panel-chat.js
  * and chat-thread.js in the mini DOM: the switch refilters the chat on screen at once, another chat opens with focus on,
- * and turning it off there brings every hidden row back.
+ * and turning it off there brings every hidden row back. Another tab's switch (the storage event) moves this page too.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { installDom, settle } from "./helpers/mini-dom.js";
+import { installDom, MiniEvent, settle } from "./helpers/mini-dom.js";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 
 const ORIGIN = "http://127.0.0.1:19280";
@@ -47,5 +47,26 @@ describe("M-4440 one focus switch for every chat", () => {
     expect([has("Leader → x: hi"), has("report x")]).toEqual([true, true]);
     await show("w");
     expect([has("Leader → w: hi"), has("report w")]).toEqual([true, true]);
+  });
+  it("another tab turns it on, then Show all there: this open page, its value already held, follows both, its switch and rows", async () => {
+    await show("w");
+    const sw = () => current.document.querySelector(".focus-switch")?.getAttribute("aria-checked");
+    const strip = () => current.document.querySelectorAll(".focus-strip").length;
+    const otherTab = async (key: string | null, value: string | null) => {
+      if (value === null) localStorage.removeItem("agend_chat_focus"); else localStorage.setItem("agend_chat_focus", value);
+      const e: any = new MiniEvent("storage", { cancelable: false }); e.key = key; e.eventPhase = 2; e.target = current.window;
+      (current.window as any)._fire(e, false); await settle();
+    };
+    panel.setFocus(false); await settle();                           // held in this page: off
+    expect([sw(), strip(), has("Leader → w: hi")]).toEqual(["false", 0, true]);
+    await otherTab("agend_chat_focus", "1");
+    expect([panel.focusOf(), sw(), strip(), has("Leader → w: hi"), has("report w")]).toEqual([true, "true", 1, false, true]);
+    await otherTab("agend_other_key", null);                         // another key: ignored, though the stored value is now off
+    expect([panel.focusOf(), sw()]).toEqual([true, "true"]);
+    await otherTab("agend_chat_focus", null);                        // Show all over there
+    expect([panel.focusOf(), sw(), strip(), has("Leader → w: hi")]).toEqual([false, "false", 0, true]);
+    await otherTab("agend_chat_focus", "1"); await otherTab(null, null);   // a clear() of the storage: off
+    expect([panel.focusOf(), sw(), has("Leader → w: hi")]).toEqual([false, "false", true]);
+    expect(localStorage.getItem("agend_chat_focus")).toBe(null);
   });
 });

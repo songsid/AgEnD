@@ -834,16 +834,29 @@ register("chatFocus", {
 const FOCUS_KEY = "agend_chat_focus";
 export const focusStore = createStore({ on: null });
 /** M-4440: one focus state for every chat, kept in this browser (localStorage: another chat, a reload and a new tab keep it). */
+const readFocus = () => { try { return localStorage.getItem(FOCUS_KEY) === "1"; } catch { return false; } };
 export function focusOf() {
-  const { on } = focusStore.get(); if (on !== null) return on;
-  try { return localStorage.getItem(FOCUS_KEY) === "1"; } catch { return false; }
+  const { on } = focusStore.get(); return on !== null ? on : readFocus();
 }
-export function setFocus(on) {
-  try { if (on) localStorage.setItem(FOCUS_KEY, "1"); else localStorage.removeItem(FOCUS_KEY); } catch { /* storage blocked: this page only */ }
-  focusStore.set({ on: !!on });
+function applyFocus(on) {
+  focusStore.set({ on });
   // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter). Every chat
   // on screen (split view shows two); a kept one off screen is drawn through the filter when it is shown again.
   for (const name of mountedThreads.keys()) keptThreads.get(name)?.thread.render(rowsOf(name), { refilter: true });
+}
+export function setFocus(on) {
+  try { if (on) localStorage.setItem(FOCUS_KEY, "1"); else localStorage.removeItem(FOCUS_KEY); } catch { /* storage blocked: this page only */ }
+  applyFocus(!!on);
+}
+/** Another tab's (or window's) switch: this page follows, through the same update, without writing it back. */
+const focusSynced = new WeakSet();
+function followFocus(win) {
+  if (!win || focusSynced.has(win) || typeof win.addEventListener !== "function") return;
+  focusSynced.add(win);
+  win.addEventListener("storage", (e) => {
+    if (e && e.key !== FOCUS_KEY && e.key !== null) return;
+    const on = readFocus(); if (on !== focusOf()) applyFocus(on);
+  });
 }
 /**
  * For the person: their own messages (sent, sending or failed), the agent's replies to them, and AgEnD's own lines to
@@ -1018,6 +1031,7 @@ function Thread({ name, label = name, th, bindings }) {
     // Kept only while it can be shown as it is: the same language, and this page's own document.
     if (e && (e.lang !== lang() || e.list.ownerDocument !== doc)) { letGo(e, true); keptThreads.delete(name); e = undefined; }
     const owner = {}; mountedThreads.set(name, owner);
+    followFocus(doc.defaultView ?? globalThis.window);                        // M-4440: focus is one state in this browser
     const kept = !!e;
     if (e) keptThreads.delete(name);
     else e = threadEntry(name, doc);
