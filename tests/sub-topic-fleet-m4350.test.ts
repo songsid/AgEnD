@@ -4,7 +4,8 @@
  * and the status row.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -494,4 +495,26 @@ describe("sub-topic removal and guest scope", () => {
       expect(existsSync(parentDir)).toBe(true);
     }
   });
+});
+
+it.each(["outside", "link", "sibling", "inside"])("M-4458 checks the %s Git destination against project_roots", async kind => {
+  const { fm, dataDir, parentDir } = fleet();
+  const repo = join(parentDir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", "-q", repo]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base", "--allow-empty"]);
+  symlinkSync(dataDir, join(parentDir, "link"), "dir");
+  fm.fleetConfig.project_roots = [kind === "sibling" ? repo : parentDir];
+  const destination = kind === "outside" ? join(dataDir, "outside") : kind === "link" ? "../link/new" :
+    kind === "inside" ? "../nested/new" : undefined;
+  let error: string | undefined;
+  await fm.lifecycle.handleCreate({ topic_name: "branch-test", directory: repo, branch: "topic", worktree_path: destination },
+    (_r: unknown, e?: string) => { error = e; });
+  if (kind === "inside") {
+    expect(error).toBeUndefined();
+    expect(existsSync(join(parentDir, "nested/new/.git"))).toBe(true);
+  } else {
+    expect(error).toContain("not under project_roots");
+    expect(execFileSync("git", ["-C", repo, "branch", "--list", "topic"], { encoding: "utf8" })).toBe("");
+  }
 });

@@ -3198,37 +3198,38 @@ export class InstanceLifecycle {
       }
     }
 
-    // Enforce project_roots boundary when configured. Use realpathSync so
-    // symlinks cannot be used to escape the allowed roots (a directory under
-    // an allowed root that symlinks to `/etc` would otherwise pass the string
-    // prefix check).
     const roots = this.ctx.fleetConfig?.project_roots;
-    // M-4350: a sub-topic outside a git repo gets AgEnD's own empty folder (<agend home>/sub-topics/<child>); a git one
-    // branches from its parent's folder, which is checked here as for any agent.
-    if (directory && roots?.length && !(subTopic?.record.folder === "folder")) {
+    const allowedDirectory = (path: string, create = false): boolean => {
+      if (!roots?.length) return true;
       let resolved: string;
       try {
-        resolved = realpathSync(resolve(directory));
+        // Git creates missing parents. Check the nearest existing ancestor, including
+        // the target itself when present. A dangling link must fail realpath.
+        let ancestor = resolve(path);
+        while (create) {
+          try { lstatSync(ancestor); break; }
+          catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT" || dirname(ancestor) === ancestor) throw err;
+            ancestor = dirname(ancestor);
+          }
+        }
+        resolved = realpathSync(ancestor);
+        if (create && !statSync(resolved).isDirectory()) throw new Error();
       } catch {
-        respond(null, `Directory "${directory}" is not accessible`);
-        return;
+        respond(null, `Directory "${path}" is not accessible`);
+        return false;
       }
       const allowed = roots.some(r => {
-        const raw = resolve(r.replace(/^~/, process.env.HOME || "~"));
-        let root: string;
         try {
-          root = realpathSync(raw);
-        } catch {
-          // Root doesn't exist on disk — cannot be a valid boundary.
-          return false;
-        }
-        return resolved === root || resolved.startsWith(root + pathSep);
+          const root = realpathSync(resolve(r.replace(/^~/, process.env.HOME || "~")));
+          return resolved === root || resolved.startsWith(root.endsWith(pathSep) ? root : root + pathSep);
+        } catch { return false; }
       });
-      if (!allowed) {
-        respond(null, `Directory "${directory}" is not under project_roots. Allowed: ${roots.join(", ")}`);
-        return;
-      }
-    }
+      if (!allowed) respond(null, `Directory "${path}" is not under project_roots. Allowed: ${roots.join(", ")}`);
+      return allowed;
+    };
+    // Folder-kind sub-topics use AgEnD's own empty folder.
+    if (directory && subTopic?.record.folder !== "folder" && !allowedDirectory(directory)) return;
 
     // Check for duplicate early (before worktree creation) — only when directory is known and no branch
     if (directory && !branch) {
@@ -3289,11 +3290,11 @@ export class InstanceLifecycle {
 
         const customPath = args.worktree_path;
         if (customPath) {
-          worktreePath = customPath.replace(/^~/, process.env.HOME || "~");
+          worktreePath = resolve(directory!, customPath.replace(/^~/, process.env.HOME || "~"));
         } else {
           const repoName = basename(directory!);
           const safeBranch = branch.replace(/\//g, "-");
-          worktreePath = join(dirname(directory!), `${repoName}-${safeBranch}`);
+          worktreePath = resolve(dirname(directory!), `${repoName}-${safeBranch}`);
         }
 
         let branchExists = false;
@@ -3324,6 +3325,7 @@ export class InstanceLifecycle {
           return;
         }
 
+        if (!allowedDirectory(worktreePath, true)) return;
         const acquired = (): void => { acquiredWorktree = true; workDir = worktreePath!; acquiredDirectory = statSync(workDir); };
         if (detach) {
           await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, branch], { cwd: directory }, acquired);

@@ -4874,17 +4874,27 @@ export function handleWebRequest(
   // M-4350 (sub-topic chats §3): what a delete would discard, asked by the delete dialogs before they ask the person.
   const changesMatch = path.match(/^\/ui\/instances\/(.+)\/worktree-changes$/);
   if (method === "GET" && changesMatch) {
+    const admission = adminAdmissionOf(req, url, ctx);
+    if (!admission || guestRequestOf(req)) { json(res, 403, { error: "admin_required" }); return true; }
     const name = decodeURIComponent(changesMatch[1]);
     const config = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, name) ? ctx.fleetConfig.instances[name] : undefined;
     if (!config) { json(res, 404, { error: `Instance not found: ${name}` }); return true; }
+    const finish = (result: { worktree: boolean; changes: number | null }) => {
+      if (adminAdmissionOf(req, url, ctx) !== admission) { json(res, 403, { error: "admin_required" }); return; }
+      json(res, 200, result);
+    };
     void worktreeChanges(config, ctx.getInstanceDir(name)).then(
-      (w) => json(res, 200, w ? { worktree: true, changes: w.changes } : { worktree: false, changes: 0 }),
-      () => json(res, 200, { worktree: true, changes: null }));
+      (w) => finish(w ? { worktree: true, changes: w.changes } : { worktree: false, changes: 0 }),
+      () => finish({ worktree: true, changes: null }));
     return true;
   }
 
   const deleteMatch = path.match(/^\/ui\/instances\/(.+)\/delete$/);
   if (method === "POST" && deleteMatch) {
+    // A confirmed Settings replay has its own execution permit, rechecked by permitWebContinuation.
+    const execution = isSettingsReplay(req) ? settingsRequestExecution(req) : undefined;
+    const admission = execution ? null : adminAdmissionOf(req, url, ctx);
+    if ((!execution && !admission) || guestRequestOf(req)) { json(res, 403, { error: "admin_required" }); return true; }
     const name = decodeURIComponent(deleteMatch[1]);
     if (!ctx.fleetConfig?.instances[name]) {
       json(res, 404, { error: `Instance not found: ${name}` });
@@ -4894,11 +4904,11 @@ export function handleWebRequest(
       try {
         const body = await parseBody(req);
         if (!permitWebContinuation(req, res, ctx)) return;
+        if (!execution && adminAdmissionOf(req, url, ctx) !== admission) { json(res, 403, { error: "admin_required" }); return; }
         if (body.confirm !== `delete ${name}`) {
           json(res, 400, { error: `Confirmation required: { "confirm": "delete ${name}" }` });
           return;
         }
-        const execution = settingsRequestExecution(req);
         // M-4350: the dialog showed the worktree's uncommitted changes and the person chose to delete anyway.
         const authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: body.discard_changes === true });
         // The same removal as delete_instance: the agent, then its own topic (the user's default), said truthfully.

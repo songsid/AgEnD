@@ -88,3 +88,10 @@ describe("the account profile label stays readable", () => {
     }
   });
 });
+
+it("M-4458 keeps creator attribution but omits lifecycle nonces from the worker view", async () => {
+  const dev = { created_by: "general", agent_nonce: "agent-id", creator_nonce: "creator-id" };
+  const { result } = await call({ fleetConfig: { instances: { dev } } }, { scope: "instance", name: "dev" }, "worker");
+  expect(result.config).toEqual({ created_by: "general" });
+  expect(dev).toMatchObject({ agent_nonce: "agent-id", creator_nonce: "creator-id" });
+});

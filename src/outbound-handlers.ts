@@ -1628,7 +1628,8 @@ const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
     const cfg = ctx.fleetConfig?.instances[v.data.name];
     if (!cfg) { respond(null, `Instance '${v.data.name}' not found`); return; }
     // #4561 F1: credentials an agent never reads — by name, and by shape (webhooks, headers, URL userinfo and queries).
-    respond({ name: v.data.name, config: redactForAgent(cfg) });
+    const { agent_nonce: _agent, creator_nonce: _creator, ...visible } = cfg;
+    respond({ name: v.data.name, config: redactForAgent(visible) });
   } else {
     respond({ defaults: redactForAgent(ctx.fleetConfig?.defaults ?? {}) });
   }

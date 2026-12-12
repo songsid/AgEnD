@@ -660,7 +660,7 @@ export class HubRoomsService {
         if (held.length - gone.length >= ROOM_PINS_MAX) throw new HubRoomRefusal(409, "pins-full");
       }
       db.prepare("INSERT INTO hub_direct_room_pins(room_id,person,message_id,pinned_at) VALUES(?,?,?,?)").run(roomId, me, messageId, this.core.now());
-    });
+    }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
   }
 
   async deleteOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; related?: string; clearedAnswer: boolean }> {
