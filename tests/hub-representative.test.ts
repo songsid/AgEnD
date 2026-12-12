@@ -588,7 +588,7 @@ describe("Hub representative adapter (#3145)", () => {
     expect(f.stage(q.identity.messageId)).toBe("consumed");
   });
 
-  it("M-4460 #3147 P2: a crash between the input intent and the representative's own transition is held uncertain, never re-queued", async () => {
+  async function recoveredUncertainInput() {
     const f = fixture();
     f.publish();
     f.offline();
@@ -603,6 +603,26 @@ describe("Hub representative adapter (#3145)", () => {
     f.db.prepare("UPDATE hub_representative_questions SET state='dispatching', cid='hub-crash' WHERE message_id=?").run(q.identity.messageId);
     const again = new HubRepresentativeExecution((f.rep as unknown as { options: ConstructorParameters<typeof HubRepresentativeExecution>[0] }).options);
     again.recover();
+    return { f, q, again };
+  }
+
+  it.each([
+    { reason: "uncertain", answer: "saved answer" },
+    { reason: "revoked", answer: null },
+  ])("M-4460 withdrawal preserves a hold with reason $reason and answer $answer", async ({ reason, answer }) => {
+    const { f, q, again } = await recoveredUncertainInput();
+    const { messageId, roomId } = q.identity;
+    f.db.prepare("UPDATE hub_representative_questions SET reason=?, answer=? WHERE message_id=?").run(reason, answer, messageId);
+    const finish = vi.spyOn(f.journal, "finishWithoutAnswer");
+    expect(again.withdrawQueued(messageId, roomId)).toBe(false);
+    expect(finish).not.toHaveBeenCalled();
+    expect(f.stage(messageId)).toBe("uncertain");
+    expect(f.db.prepare("SELECT state, reason, answer FROM hub_representative_questions WHERE message_id=?").get(messageId))
+      .toEqual({ state: "held", reason, answer });
+  });
+
+  it("M-4460 #3147 P2: a crash between the input intent and the representative's own transition is held uncertain, never re-queued", async () => {
+    const { f, q, again } = await recoveredUncertainInput();
     expect(f.state(q.identity.messageId)).toEqual({ state: "held", reason: "uncertain" });
     expect(f.stage(q.identity.messageId)).toBe("uncertain");
     expect(again.attentionItems()).toHaveLength(1);
