@@ -39,6 +39,7 @@ import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorkt
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
 import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
+import type { Compaction } from "./compaction-divider.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -8659,6 +8660,10 @@ export class Daemon extends EventEmitter {
       // The window in force when it was written, only when the monitor's statusline reads show it; the point is shown
       // only while that conversation reports that window.
       this.autocompactRecorder.note(point, monitor.autocompactWindow(point));
+    });
+    // M-4428 PR3: the web chat's compaction line — what the CLI recorded (Codex records no trigger: none is named).
+    monitor.on("compaction", (c: Compaction) => {
+      if (this.transcriptMonitor === monitor && ownsLaunch()) this.broadcastFleetMessage({ type: "compaction", at: c.at, trigger: c.trigger, pre: c.pre, post: c.post });
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});

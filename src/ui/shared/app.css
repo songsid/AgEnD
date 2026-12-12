@@ -991,6 +991,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .click-chip .click-link:hover, .click-chip .click-link:focus-visible { text-decoration: underline; }
 .click-mark { flex: none; }
 .msg.agent { align-self: stretch; }
+/* M-4428 PR3: where the conversation was compacted — one centred muted line between dashed rules, its time inline. On a
+   phone the words wrap inside the middle and the rules keep a short length either side. */
+.msg.compact-line { align-self: stretch; display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-sm); color: var(--text-3); }
+.msg.compact-line::before, .msg.compact-line::after { content: ""; flex: 1 1 var(--s-5); min-width: var(--s-5); border-top: 1px dashed var(--border); }
+.msg.compact-line .cl-text { flex: 0 1 auto; text-align: center; }
+.msg.compact-line .meta { display: inline; margin: 0; font-size: inherit; color: inherit; }
 /* #1672: a status line (another instance's message, a daemon notice): muted plain text, no bubble; a long one folds.
    Its class is `status-line`, never `status`: that is the header's inline-flex badge class, and on a message it turned
    the meta, body and tools into one flex row. */
