@@ -1514,6 +1514,8 @@ export function isHubQuestionMeta(meta: Record<string, string>): boolean {
   return meta.from_instance === HUB_REPORT_TARGET && meta.request_kind === "query" && /^hub-[A-Za-z0-9-]+$/.test(meta.correlation_id ?? "");
 }
 
+/** M-4418: the IPC routes that put input into the pane (each numbered by the Fleet for the conclusion fence's drain proof). */
+export const INPUT_ROUTES = new Set(["fleet_inbound", "raw_paste", "steer", "btw", "fleet_schedule_trigger"]);
 export class Daemon extends EventEmitter {
   /** #1314: fleet-directory fallbacks already reported to the topic (once per daemon, per field and path). */
   private readonly promptFileFallbackNoticed = new Set<string>();
@@ -7058,14 +7060,38 @@ export class Daemon extends EventEmitter {
   private inputsSettledAt = 0;
   /** M-4350: /raw pastes waiting on the paste lock (they bypass the paste queue's count). */
   private rawPastesPending = 0;
-  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0) this.inputsSettledAt = Date.now(); }
+  /**
+   * M-4418: the Fleet's inputs, by the sequence it stamps on each (`inputSeq`, per daemon process): the highest number
+   * through which every one has arrived here, on any of its streams. A quiet probe's answer carries it, so the Fleet can
+   * tell an input still buffered on a replaced stream (a gap) from a stream that drained.
+   */
+  private inputSeqThrough = 0;
+  private inputSeqAhead = new Set<number>();
+  private noteInputSeq(seq: unknown): void {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= this.inputSeqThrough) return;
+    if (seq !== this.inputSeqThrough + 1) { if (this.inputSeqAhead.size < 10_000) this.inputSeqAhead.add(seq); return; }
+    this.inputSeqThrough = seq;
+    while (this.inputSeqAhead.delete(this.inputSeqThrough + 1)) this.inputSeqThrough++;
+  }
+  /**
+   * M-4418 (Prism on #5166): inputs on the other turn-producing routes (raw_paste, steer, btw, a schedule's trigger),
+   * from receipt until the chain each joined (the paste lock, the steer lock, the wake) settles — waiting there, they
+   * are on their way too.
+   */
+  private routedInputsPending = 0;
+  private holdRoutedInput(settled: Promise<unknown>): void {
+    this.routedInputsPending++;
+    void Promise.resolve(settled).catch(() => {}).finally(() => { this.routedInputsPending--; this.noteInputsSettled(); });
+  }
+  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0) this.inputsSettledAt = Date.now(); }
   /**
    * M-4350: whether any received input is still on its way into the pane (admitted, queued, or being written), and
    * when the last one finished. A sub-topic's conclusion prompt goes in only on an idle observed after that moment:
    * every earlier input was then pasted and its turn ended before the prompt's stamp.
    */
   deliveryQueueState(): { empty: boolean; settledAt: number } {
-    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && !this.paneWriteLock.isBusy, settledAt: this.inputsSettledAt };
+    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0 && !this.paneWriteLock.isBusy,
+      settledAt: this.inputsSettledAt };
   }
 
   getWorkingRecoveryState(): RecoveryLive {
@@ -7288,6 +7314,8 @@ export class Daemon extends EventEmitter {
   /** Shared Fleet inputs: socket and native transports retain the same wake, epoch and raw-paste semantics. */
   private handleFleetMessage(msg: Record<string, unknown>, send: (reply: Record<string, unknown>) => void, current = () => true): boolean {
     if (msg.type === "hub_room_tools_changed") { this.ipcServer?.broadcast({type:"hub_room_tools_changed"}); return true; }
+    // M-4418: every turn-producing input the Fleet numbered, at receipt — whatever its route.
+    if (INPUT_ROUTES.has(msg.type as string)) this.noteInputSeq(msg.inputSeq);
     if (msg.type === "query_sessions") {
       send({ type: "query_sessions_response", sessions: [] });
       send(this.hubAnswerTurnStateMessage());   // M-3660
@@ -7317,26 +7345,30 @@ export class Daemon extends EventEmitter {
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
+      this.holdRoutedInput(this.pasteLock);   // M-4418: until the paste lock it joined (its wake and write) settles
     } else if (msg.type === "config_update") {
       this.applyConfigUpdate(msg.config);
     } else if (msg.type === "steer") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.steerMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "btw") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.btwMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "fleet_schedule_trigger") {
       const payload = msg.payload as Record<string, unknown>;
       const meta = msg.meta as Record<string, string>;
       const deliveryEpoch = this.captureDeliveryEpoch(msg.delivery_epoch);
-      void this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
+      // M-4418: on its way from receipt until it is in the paste queue (which counts it from there) or the wake failed.
+      this.holdRoutedInput(this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
         this.logger.error({ err: (err as Error).message }, "Wake failed for scheduled delivery");
-      });
+      }));
     } else if (msg.type === "query_instance_state") {
       void this.respondToInstanceStateQuery(msg, undefined, send);
     } else if (msg.type === "sub_topic_quiet_probe") {
       // M-4350: answered in order on this connection, so every input the Fleet wrote before it is counted, or settled.
-      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState() });
+      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState(), inputsThrough: this.inputSeqThrough });
     } else return false;
     return true;
   }

@@ -547,7 +547,7 @@ import type { InstanceState, InstanceStateSnapshot, InteractionOwner, Interactio
 import type { RemoteCardAction, RemoteCardOutcome } from "./remote-card-answer.js";
 import { redactSecrets } from "./tool-progress.js";
 import { idleGateTimeoutLog } from "./idle-gate-log.js";
-import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
+import { DEFAULT_STUCK_TIMEOUT_MS, INPUT_ROUTES, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
 import type { InstanceRunner } from "./adapters/types.js";
 import { cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
@@ -18779,9 +18779,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ipc: InstanceClient = native
       ? new NativeDaemonClient(daemon as Daemon /* a native pane is always the tmux runner, which is a Daemon */, () => this.daemons.get(name) === daemon && (!this.instanceIpcClients.has(name) || this.instanceIpcClients.get(name) === ipc))
       : new IpcClient(sockPath);
+    // M-4418: every input this Fleet writes to the daemon process carries the next number of that process's sequence
+    // (on whichever of its clients), so a later probe can prove each one arrived (stampInputs).
+    this.stampInputs(name, ipc);
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      this.ipcClientGen.set(name, (this.ipcClientGen.get(name) ?? 0) + 1);   // M-4418
       // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
       // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
       { const wrote = this.wroteToDaemon.get(name); if (wrote && wrote === this.daemons.get(name)) this.ipcStreamUncertain.set(name, wrote); }
@@ -18902,7 +18906,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "sub_topic_quiet") {
           // M-4350: the answer to a sub-topic quiet probe (subTopicQuietProbe), by its id.
           const waiter = typeof msg.id === "string" ? this.subTopicQuietWaiters.get(msg.id) : undefined;
-          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER }); }
+          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER,
+            ...(typeof msg.inputsThrough === "number" ? { inputsThrough: msg.inputsThrough } : {}) }); }
         } else if (msg.type === "instance_state" || msg.type === "instance_state_response") {
           this.cacheInstanceExecutionState(name, msg);
           if (msg.type === "instance_state_response") {
@@ -19212,23 +19217,67 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
-  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
+  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number; inputsThrough?: number }) => void>();
   /** The daemon each instance's last Fleet write went to (M-4350). */
   private wroteToDaemon = new Map<string, unknown>();
   /** A daemon whose IPC client was replaced after a write to it: its stream can't be proven while it runs (M-4350). */
   private ipcStreamUncertain = new Map<string, unknown>();
+  /** M-4418: the last input number this Fleet stamped for each daemon process (its object: one per incarnation). */
+  private inputsStamped = new WeakMap<object, number>();
+  /** M-4418: the last numbered input written to each instance: its number, and the operation token it carried (if any). */
+  private lastStampedInput = new Map<string, { n: number; op: string | null }>();
+  /** M-4418: each instance's client installs, counted — a proof stands only for the client (and install) it was asked on. */
+  private ipcClientGen = new Map<string, number>();
+  /**
+   * No input stamped for this instance since `mark` — or, once the conclusion itself was handed off, its own write as the
+   * one after it (known by its operation token, set by that hand-off; never by its words: another input with the same
+   * text is another input, Prism on #5166). Before the send no write is excused.
+   */
+  private stampedSinceProof(name: string, mark: number, op: string): boolean {
+    const now = this.inputsStampedNow(name), last = this.lastStampedInput.get(name);
+    return now === mark || (now === mark + 1 && last?.n === now && last.op === op);
+  }
+  /** The highest input number stamped for this instance's current daemon (0: none yet). */
+  private inputsStampedNow(name: string): number { const d = this.daemons.get(name); return d && typeof d === "object" ? this.inputsStamped.get(d) ?? 0 : 0; }
+  /**
+   * Each input this client writes (every turn-producing route, INPUT_ROUTES) carries the next number of the daemon process
+   * the client was installed for. A client whose process has been replaced writes no more input: its number would be one
+   * the new process never sees (Prism on #5166).
+   */
+  private stampInputs(name: string, ipc: InstanceClient): void {
+    const daemon = this.daemons.get(name), raw = ipc.send.bind(ipc);
+    ipc.send = (m: unknown) => {
+      const msg = m as Record<string, unknown> | null;
+      if (!msg || typeof msg !== "object" || !INPUT_ROUTES.has(msg.type as string)) return raw(m);
+      if (!daemon || typeof daemon !== "object" || this.daemons.get(name) !== daemon) return false;
+      const n = (this.inputsStamped.get(daemon) ?? 0) + 1;
+      const ok = raw({ ...msg, inputSeq: n });
+      // Prism on #5166: written to this process, whatever the path (a direct steer, btw or raw send too) — a reconnect
+      // after it is then unproven until the drain proof covers this number.
+      if (ok) {
+        this.inputsStamped.set(daemon, n); this.wroteToDaemon.set(name, daemon);
+        // Which operation wrote it (a sub-topic conclusion's own hand-off carries its token): never what it said.
+        const op = (msg.meta as Record<string, unknown> | undefined)?.sub_topic_op;
+        this.lastStampedInput.set(name, { n, op: typeof op === "string" ? op : null });
+      }
+      return ok;
+    };
+  }
   /**
    * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
    * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
    * still buffered when the probe was sent. Null: no answer in `waitMs` (or no connection).
    */
-  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number } | null> {
+  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number; inputsThrough?: number; sentThrough: number; client: unknown; gen: number } | null> {
     const ipc = this.instanceIpcClients.get(name);
     if (!ipc?.connected) return Promise.resolve(null);
     const id = `sub-topic-quiet-${randomUUID()}`;
+    // M-4418: the inputs stamped when the probe goes (synchronously, with the send): every one must have arrived for the
+    // answer to prove the daemon's streams drained. One written after it is no part of the proof.
+    const sentThrough = this.inputsStampedNow(name), gen = this.ipcClientGen.get(name) ?? 0;
     return new Promise(resolve => {
       const timer = setTimeout(() => { this.subTopicQuietWaiters.delete(id); resolve(null); }, waitMs);
-      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve(answer); });
+      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve({ ...answer, sentThrough, client: ipc, gen }); });
       if (!ipc.send({ type: "sub_topic_quiet_probe", id })) { clearTimeout(timer); this.subTopicQuietWaiters.delete(id); resolve(null); }
     });
   }
@@ -19278,15 +19327,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
       }),
       // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
-      tell: async (name, text, opts) => { let pinned: unknown = null; return (await this.deliverToInstance(name, {
+      tell: async (name, text, opts) => { let pinned: unknown = null, pinnedMark = -1, pinnedGen = -1; const op = randomUUID(); return (await this.deliverToInstance(name, {
         type: "fleet_inbound", content: text, targetSession: name,
-        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "", sub_topic_op: op },
       }, {
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
         // The close still current, and once the probe has proven a stream, that same client to the very hand-off (the
         // send checks this and takes its client in one step): a reconnect after the proof sends nothing.
-        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || this.instanceIpcClients.get(name) === pinned) } : {}),
+        // Prism on #5166: and no input stamped since the proof (a raw paste on that same client, during the hand-off's
+        // last awaits, would go before the conclusion and its reply be taken for it) — the conclusion's own write aside.
+        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || (this.instanceIpcClients.get(name) === pinned
+          && (this.ipcClientGen.get(name) ?? 0) === pinnedGen && this.stampedSinceProof(name, pinnedMark, op))) } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
@@ -19308,15 +19360,42 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // may still be buffered there, and no probe on this one can order it — a later write doesn't change that.
             // No conclusion then.
             if (this.ipcStreamUncertain.has(name) && this.ipcStreamUncertain.get(name) === this.daemons.get(name)) {
-              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
-              return false;
+              // M-4418: proven again when the daemon says every input this Fleet stamped for it before the probe has
+              // arrived (on any of its streams) — then nothing is buffered on the replaced one. A gap: no conclusion.
+              // Prism on #5166: the proof stands only for the client it was asked on, in that install (a reconnect since is
+              // another stream), and it must cover every input stamped up to now, not only up to the probe.
+              const uncertain = this.ipcStreamUncertain.get(name), proof = await this.subTopicQuietProbe(name, 2000);
+              if (opts.stillCurrent && !opts.stillCurrent()) return false;
+              const proven = !!proof && typeof proof.inputsThrough === "number" && proof.sentThrough > 0
+                && proof.inputsThrough >= Math.max(proof.sentThrough, this.inputsStampedNow(name))
+                && this.instanceIpcClients.get(name) === proof.client && (this.ipcClientGen.get(name) ?? 0) === proof.gen
+                && this.daemons.get(name) === uncertain && this.ipcStreamUncertain.get(name) === uncertain;
+              if (!proven) {
+                // An older daemon (no numbers) proves nothing, now or later; a gap may still fill, until the close's time.
+                if (!proof || typeof proof.inputsThrough !== "number" || this.shuttingDown || performance.now() >= until
+                  || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
+                  this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
+                  return false;
+                }
+                await new Promise<void>(res => setTimeout(res, 500));
+                continue;
+              }
+              this.ipcStreamUncertain.delete(name);
+              this.logger.info({ instance: name, through: proof.inputsThrough }, "The sub-topic child's reconnected stream drained: every earlier input arrived");
+              continue;
             }
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
             const answer = await this.subTopicQuietProbe(name, 2000);
             if (opts.stillCurrent && !opts.stillCurrent()) return false;
             const seen = this.instanceStateCache.get(name);
-            if (answer?.empty && this.instanceIpcClients.get(name) === ipc && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
-              pinned = ipc; opts.onInput!(Date.now()); return true;
+            // Prism on #5166: the proof binds the input numbers too — no input stamped since the probe went (else asked again
+            // below, within the close's time),
+            // and a daemon that numbers says every one arrived; the send's fence then keeps that mark to the hand-off.
+            const mark = this.inputsStampedNow(name);
+            if (answer?.empty && mark === answer.sentThrough && this.instanceIpcClients.get(name) === ipc && answer.client === ipc && (this.ipcClientGen.get(name) ?? 0) === answer.gen
+              && (typeof answer.inputsThrough !== "number" || answer.inputsThrough >= mark)
+              && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
+              pinned = ipc; pinnedMark = mark; pinnedGen = answer.gen; opts.onInput!(Date.now()); return true;
             }
             const daemon = this.daemons.get(name);
             if (!told && performance.now() - began > 10_000) {
