@@ -89,6 +89,27 @@ describe("the sidebar", () => {
     [g.querySelector(".v-group-head .grow").textContent, [...g.querySelectorAll(".inst-name")].map((n: any) => n.textContent)]);
   const sortBtn = (pg: AppPage) => pg.root.querySelector("#instanceList .nav-sort-btn") as any;
 
+  it("M-4428: a compact row shows its context share after the time, in one left-aligned column; a share alone when there is no reply yet; none for a Windows agent", async () => {
+    const { pg, nav } = await sidebar([I("two", 2), I("hours", 11 * 60, { context_pct: 99.4 }), I("never", null), I("win", 3, { runtime: "windows" })]);
+    nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
+    const meta = (name: string) => [...(rowOf(pg, name).querySelector(".inst-line2 > .inst-meta")?.children || [])].map((c: any) => [c.className.replace(/ fresh$/, ""), c.textContent]);   // a recent reply is highlighted too
+    expect(meta("two")).toEqual([["inst-when", "2 min ago"], ["inst-when inst-when-short", "2 min"], ["inst-ctx", "40%"]]);
+    expect(meta("hours")).toEqual([["inst-when", "11 h ago"], ["inst-when inst-when-short", "11 h"], ["inst-ctx", "99%"]]);
+    expect(meta("never")).toEqual([["inst-ctx", "40%"]]);                      // no reply yet: the share still shows
+    expect(meta("win")).toEqual([["inst-when", "3 min ago"], ["inst-when inst-when-short", "3 min"]]);   // no share for a Windows agent
+    // zh-TW: 「11 小時前 99%」, and 「11 小時」 for a narrow row.
+    (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
+    expect(meta("hours")).toEqual([["inst-when", "11 小時前"], ["inst-when inst-when-short", "11 小時"], ["inst-ctx", "99%"]]);
+  });
+  it("M-4428 (app.css): the column is left-aligned and wide enough for the longest; a narrow row shows the short time; the phone's detailed rows show the share after the time", async () => {
+    const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).toContain(".inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }");
+    expect(css).toMatch(/@container nav-row \(max-width: 170px\) \{\s*\.inst-nav\.compact \.inst-meta > \.inst-when:not\(\.inst-when-short\) \{ display: none; \}\s*\.inst-nav\.compact \.inst-meta > \.inst-when-short \{ display: inline; \}/);
+    expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-meta { min-width: 7em; }");
+    expect(css).toContain(".sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline;");
+    expect(css).not.toContain("data-m4428-narrow");                            // the prototype's variant B is gone
+  });
   it("B5: the name and its % on the first line; the time at the end of the second; fresh ones highlighted and fading", async () => {
     const { pg } = await sidebar([I("fresh", 0.4), I("two", 2), I("old", 25), I("hours", 180), I("days", 4 * 1440), I("never", null)]);
     const line = (name: string, sel: string) => [...rowOf(pg, name).querySelector(sel).children].map((c: any) => [c.className.split(" ")[0], c.textContent]);

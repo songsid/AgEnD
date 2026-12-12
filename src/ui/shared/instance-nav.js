@@ -501,6 +501,10 @@ export function replyAge(it, now = Date.now()) {
   return Number.isFinite(at) ? Math.max(0, (now - at) / 60000) : null;
 }
 /** "just now", "2 min ago", "3 h ago", "yesterday", "4 d ago" — in the page's language. */
+/** M-4428: a compact (or phone) row's context share after its time (「11 小時前 99%」); none for a Windows agent or no share. */
+const ctxText = (it) => (it && it.runtime !== "windows" && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : "");
+/** M-4428: the time without its "ago" word, for a narrow row (the % is never the one cut). */
+const shortWhen = (text) => String(text || "").replace(/\s*ago$/, "").replace(/前$/, "");
 export function replyText(mins) {
   if (mins < 1) return tn("replyJustNow");
   if (mins < 60) return tn("replyMinutes", { n: Math.floor(mins) });
@@ -826,7 +830,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    const two = !!secondary || !!act;
+    // M-4428: the share follows the time where the user asked for it — compact rows and the phone's detailed list; the
+    // desk's detailed rows keep their % column on the first line (and their second line as it was).
+    const metaRow = compact || drawerLayout(), share = metaRow ? ctxText(it) : "";
+    const two = !!secondary || !!act || !!share;
     const menuItems = [
       canStar ? { key: "favorite", label: t(`agentRow.${starred ? "remove" : "add"}`), icon: "star", disabled: full,
         iconClass: starred ? "menu-starred" : undefined,
@@ -858,7 +865,11 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${label}>${label}</span>
           ${!compact ? html`<span class="v-meta">${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
-          ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
+          ${metaRow && (act || share) ? html`<span class="inst-meta">
+            ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
+            ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`}>${shortWhen(act.text)}</span>` : null}
+            ${share ? html`<span class="inst-ctx">${share}</span>` : null}</span>`
+            : act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
