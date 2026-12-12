@@ -4,7 +4,7 @@ import { readdirSync, realpathSync, renameSync, rmSync, unlinkSync } from "node:
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { AgentSecretError, validSecretName, validSecretValue } from "./agent-secrets.js";
-import { checkedSecretPath, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
+import { checkedSecretPath, readAgentSecretKey, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
 import { AGENT_SECRET_EXPECTED_LABEL, AGENT_SECRET_FIELD, AGENT_SECRET_FIELD_LIMIT, inspectAgentSecret, splitAgentSecret } from "./agent-secret-segments.js";
 
 const DATA_LIMIT = 16 * 1024;
@@ -105,7 +105,7 @@ export class AgentSecretStore {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       finally { generated.fill(0); }
     }
-    const key = readSecretBytes(this.keyPath, 32);
+    const key = readAgentSecretKey(this.keyDirectory);
     if (key?.length === 32) return key;
     key?.fill(0);
     throw new AgentSecretError("folder");
