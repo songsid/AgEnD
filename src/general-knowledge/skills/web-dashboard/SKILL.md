@@ -735,7 +735,7 @@ Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); 
 error shows the numbers from the last good read (up to a week old), greyed, with "expired · cached at 14:05" (or "not
 updated" / "couldn't read") and what to do under it; a window that has reset since says "reset since …" with no number.
 #4112: in the grouped view's one line per account the cached mark is a clock beside the name (the words in its tooltip).
-`get_usage` rows carry `stale: true`, `cachedAt`, `staleCause` (expired / transient / error) and `resetPassed` on such
+`get_usage` summarizes stale data in status and window text. With `detail: true`, rows carry `stale: true`, `cachedAt`, `staleCause` (expired / transient / error) and `resetPassed` on such
 metrics; read them as old. A provider never read successfully still shows its error. A good read clears the mark.
 
 **Profiles and plan badges.** Each Claude credential profile has its own row: the card says "Claude" with the
@@ -757,24 +757,22 @@ expired (rewrote), tokens rewritten, expiry cost, keep-warm pings and their cost
 days). Money is list price (date shown); quota effects are estimates. `get_cache_report` gives the fleet to General,
 coordinators and full-profile instances, and each other instance only its own row.
 
-**The usage report** (the `get_usage_report` tool, and Fleet → **Usage**, `/ui/fleet/usage`, #2122; the ◔ dialog's
-**By agent →** opens it). Per instance (or backend,
-model, credential profile, team): input, output, reasoning, cache read and cache write tokens, requests, delivered messages,
-and an amount, over today / 7d / month / all / custom days in the fleet's timezone. **Speed** (「速度」, #3066):
-output tokens per second ("{N} tok/s"), and **Speed by model**; "no timing in its transcripts" where a backend has none. **Every amount is the
-API-equivalent at list price — not money spent** (subscriptions aren't billed per token): say "API-equivalent", never
-"spent". Measured for Claude Code, Codex, Grok, Muse, OpenCode and Antigravity; **estimated** for Kiro (it records no token counts). Marks to repeat in words:
-- `cost_reported`: the model has no list price in AgEnD's table, so the amount is what the CLI (Grok, OpenCode's provider) reported.
-- `estimated` (a row) / `includes_estimates` (the totals, with `amountEstimated`): Kiro's tokens are estimated from text
-  size, not measured — say "estimated" and give the estimated part apart.
+**The usage report** (#2122): Fleet → **Usage** (`/ui/fleet/usage`) or ◔ → **By agent →**.
+`get_usage_report` rows and totals give `key`, `total`, `cacheRead`, `output`, `requests` and `amount`.
+Use `detail: true` for lists, input, reasoning, cache writes, delivered messages, speed and flags.
+Group by instance, backend, model, credential profile or team over today / 7d / month / all / custom days (fleet timezone).
+**Speed** (「速度」, #3066) and **Speed by model** show output tok/s or "no timing in its transcripts".
+Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode and Antigravity are measured.
+Check flags before reporting amounts or estimates:
+- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing.
+- `estimated` (row) / `includes_estimates` (totals): Kiro estimates tokens from text size. Say "estimated" and give `amountEstimated` separately.
 - `cache_write_not_reported`: Codex and Muse record no cache writes, so they are neither shown as 0 nor priced.
 - `not_priced`: the tokens are shown, the amount isn't.
 - `source_unknown`: read before #2122, when which backend and profile read it was not recorded (backend and profile
   "unknown" — never today's).
 
-Each hour keeps the backend whose reader read it and the profile it was read under, so an instance that changes
-backend or profile keeps its history as it was. `notMeasured` lists kiro and the other backends with their reason;
-they are never a $0 row, and what such an instance measured before still shows. Messages are counted per instance, so
+Each hour retains its original backend and profile. `notMeasured` gives reasons for missing rows.
+Keep historical measurements and never infer $0. Messages are counted per instance, so
 by backend they go under its backend now. Coverage only says "read" for a catch-up that listed and read every source
 (an unreadable directory or transcript is not covered, never a 0). Scope as
 `get_cache_report`. The dashboard reaches it over the public link too unless `web.usage_report_on_public_link: false`
