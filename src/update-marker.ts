@@ -306,6 +306,20 @@ export function setUpdateProgressStage(
 }
 
 /**
+ * Prism #5177: a refusal before this updater wrote any marker of its own fails only the record its launch handed it (the
+ * fleet's receipt, `startedAt`), never another updater's in-progress record. False: not that receipt, or already complete.
+ */
+export function failLaunchReceipt(dataDir: string, receipt: number, error: string): boolean {
+  return setLaunchReceiptStage(dataDir, receipt, "failed", { error });
+}
+/** The same rule for any outcome (an "Already up to date" completion): only the launch's own receipt, never a settled one. */
+export function setLaunchReceiptStage(dataDir: string, receipt: number, stage: "failed" | "complete", details: { error?: string; version?: string }): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker?.progress || marker.startedAt !== receipt || marker.progress.stage === "complete") return false;
+  return setUpdateProgressStage(dataDir, stage, details);
+}
+
+/**
  * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
  * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
  */

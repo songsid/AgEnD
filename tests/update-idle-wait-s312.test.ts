@@ -263,8 +263,9 @@ describe("S-312: agend update waits before any lock or attempt — every launch,
     expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
     expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
     // F2: the update's own "in progress" mark comes after the wait, never before it.
-    const mark = cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });");
-    expect(waits.some(i => i < mark && mark < tx)).toBe(true);
+    // Prism #5177: written once the transaction holds the home lock (its homeHeld hook, an argument of runTransactionUpdate).
+    const mark = cli.indexOf("homeHeld: () => markOwnUpdate({ writerBound: true }),");
+    expect(waits.some(i => i < tx && tx < mark)).toBe(true);
     // Crash alerts and a full restart defer only to an update past its wait.
     const fm = readFileSync(join(__dirname, "..", "src", "fleet-manager.ts"), "utf8");
     expect(fm).toMatch(/isPlannedRestart\(\): boolean \{[\s\S]{0,200}return this\.shuttingDown \|\| isUpdateUnderway\(this\.dataDir\);/);

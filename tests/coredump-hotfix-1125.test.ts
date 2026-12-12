@@ -16,6 +16,8 @@ import { coredumpFilterLaunchPrefix, disableCoredumpMemory, limitFleetCoreDumps 
 import { processStartMs, runningFleetPredatesInstall } from "../src/update-check.js";
 import { renderSystemdUnit } from "../src/service-installer.js";
 import { finish, newAttemptId, openAttempt } from "../src/update-journal.js";
+import { beginUpdateProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
+import { webUpdateTarget } from "../src/web-update.js";
 import { fakeBusctl } from "./support/fake-busctl.js";
 
 /**
@@ -208,7 +210,7 @@ describe("`agend update` when the package is already current (built CLI copy, st
    * Runs `agend update --beta` from a fresh COPY of dist/: its cli.js mtime is
    * "now", so a process started before the copy predates the install.
    */
-  function update(fleetPid: number | null, opts: { installedVersion?: string; pidFile?: (path: string) => void } = {}) {
+  function update(fleetPid: number | null, opts: { installedVersion?: string; pidFile?: (path: string) => void; keep?: (home: string) => void } = {}) {
     const home = tmp();
     try {
       const agendHome = join(home, ".agend");
@@ -264,6 +266,7 @@ exit 0
         encoding: "utf8", timeout: 60_000,
       });
       const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+      opts.keep?.(home);
       return { r, calls, fixtureHome: home, out: `${r.stdout}\n${r.stderr}`, restarted: calls.some(c => /^systemctl --user restart com\.agend\.fleet/.test(c)) };
     } finally {
       // The synchronous child and all reads are finished. Do not accumulate two
@@ -302,6 +305,7 @@ exit 0
   // otherwise restart the fleet or point at `agend start` under the attempt's fence.
   it.skipIf(!existsSync(cli) || !linux)("an open or manual-recovery update journal: refused before the already-installed branch — nothing started, restarted or installed", () => {
     for (const stage of ["open", "manual"] as const) {
+      let after = "";
       const journal = (path: string) => {
         const home = dirname(path), id = newAttemptId(new Date("2026-12-12T08:00:00Z"), "abababab");
         const r = openAttempt(home, { id, kind: "update", updater: { pid: 4_200_011, start: { processStart: "x" } }, from: { name: "@songsid/agend", version: "2.5.0", integrity: null },
@@ -309,7 +313,20 @@ exit 0
         if (!r.ok) throw new Error(r.reason);
         if (stage === "manual") finish(home, r.attempt, { kind: "manual-recovery", reason: "rig" });
       };
-      const { r, out, calls, restarted } = update(null, { pidFile: journal });
+      let record = "";
+      const withRecord = (path: string) => {
+        journal(path);
+        // Another updater's in-progress record (its own receipt, its own pid): Prism #5177 round 2 — never rewritten here.
+        const home = dirname(path), at = Date.now() - 3_000;
+        if (!beginUpdateProgress(home, webUpdateTarget(at), at) || !setUpdateProgressStage(home, "starting")) throw new Error("record not written");
+        if (readUpdateProgress(home)?.progress.stage !== "starting") throw new Error("record not readable");
+        record = readFileSync(join(home, "update-in-progress.json"), "utf8");
+        recordPath = join(home, "update-in-progress.json");
+      };
+      let recordPath = "";
+      const { r, out, calls, restarted } = update(null, { pidFile: path => { withRecord(path); }, keep: (home: string) => { after = readFileSync(join(home, ".agend", "update-in-progress.json"), "utf8"); } });
+      expect(recordPath, stage).not.toBe("");
+      expect(after, `${stage}: the other updater's record is byte for byte as it was`).toBe(record);
       expect(restarted, `${stage}\n${out}`).toBe(false);
       expect(calls.some(c => /^systemctl --user (start|restart)/.test(c) || c.startsWith("npm install")), `${stage}\n${out}`).toBe(false);
       expect(r.stderr, `${stage}\n${out}`).toMatch(stage === "open" ? /Not updated: an update is already in progress \(\d{8}T\d{6}Z-abababab, opened\)/ : /Not updated: update attempt \d{8}T\d{6}Z-abababab, manual-recovery needs manual recovery\. Run `agend update --resolve`\./);

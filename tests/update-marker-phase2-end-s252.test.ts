@@ -78,11 +78,12 @@ describe("S-252: a CLI update's marker counts only while its writer runs", () =>
   it("cli.ts: only the transaction (Phase 2) writes the tagged marker; today's updater's writes don't", () => {
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const at = cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), end = cli.indexOf("── #2264: the target release installs itself ──");
-    const tagged = [...cli.matchAll(/markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, \{ writerBound: true \}\)/g)].map(m => m.index!);
+    // Prism #5177: through markOwnUpdate (the one writer), from the transaction's homeHeld hook — once it holds the home lock.
+    const tagged = [...cli.matchAll(/markOwnUpdate\(\{ writerBound: true \}\)/g)].map(m => m.index!);
     expect(tagged).toHaveLength(1);
     expect(tagged[0]!).toBeGreaterThan(at);
     expect(tagged[0]!).toBeLessThan(end);
-    expect(cli.slice(at, end)).toMatch(/markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, \{ writerBound: true \}\);[^\n]*\n\s*const r = runTransactionUpdate\(/);
-    expect(cli.match(/writerBound/g)).toHaveLength(1);
+    expect(cli.slice(at, end)).toMatch(/const r = runTransactionUpdate\([\s\S]*?homeHeld: \(\) => markOwnUpdate\(\{ writerBound: true \}\),/);
+    expect(cli.match(/writerBound: true \}\)/g), "one tagged write: the transaction's").toHaveLength(1);
   });
 });

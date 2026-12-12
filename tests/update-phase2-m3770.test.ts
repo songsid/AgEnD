@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readCurrent } from "../src/update-journal.js";
+import { newAttemptId, openAttempt, readCurrent } from "../src/update-journal.js";
 import { phase2Words, runTransactionUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { HostEnv } from "../src/update-host.js";
 
@@ -51,6 +51,32 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
       expect(installs).toEqual([]);
       expect(lockFiles(s)).toEqual([]);
     }
+  });
+
+  it("Prism #5177 round 2: an attempt that opened after selection is found under the home lock — terminal, the record never written, nothing opened, locks released", () => {
+    const s = scratch();
+    const opened = openAttempt(s.home, { id: newAttemptId(new Date("2026-12-12T08:30:00Z"), "cdcdcdcd"), kind: "update", updater: { pid: 4_200_015, start: { processStart: "x" } },
+      from: { name: "@songsid/agend", version: "2.5.0", integrity: null }, to: { name: "@songsid/agend", version: "2.5.1", integrity: null }, extra: { fleets: [] } });
+    if (!opened.ok) throw new Error(opened.reason);
+    let held = 0, asked = 0;
+    const r = runTransactionUpdate(input(s), { ...env(s), homeHeld: () => { held++; }, requestContextMode: () => { asked++; return "off"; } });
+    expect(r).toEqual({ ran: false, terminal: true, reason: `an update is already in progress (${opened.attempt.id}, opened)` });
+    expect([held, asked]).toEqual([0, 0]);
+    expect(readCurrent(s.home)).toMatchObject({ state: "open", attempt: { id: opened.attempt.id, stage: "opened" } });
+    expect(lockFiles(s)).toEqual([]);
+  });
+
+  it("…the record is written once, after the home lock, the journal and request-context; a ran:false before that leaves it unwritten", () => {
+    const s = scratch();
+    let held = 0;
+    const r = runTransactionUpdate(input(s), { ...env(s), homeHeld: () => { held++; }, requestContextMode: () => "off" });
+    expect(r).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
+    expect(r).not.toHaveProperty("terminal");
+    expect(held).toBe(1);
+    const off = scratch();
+    let none = 0;
+    runTransactionUpdate(input(off), { ...env(off), homeHeld: () => { none++; }, requestContextMode: () => "on" });
+    expect(none).toBe(0);
   });
 
   it("…and Off at the locked entry goes on to the next check (here: an install that can't be proven)", () => {

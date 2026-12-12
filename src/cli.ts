@@ -48,7 +48,8 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { acquireHomeUpdateLock, admitFleetStart, installPrefixOf } from "./home-update-lock.js";
 import { admitServiceCommand } from "./service-lock.js";
-import { claimHandoff, fleetStartGate } from "./update-journal.js";
+import { claimHandoff, fleetStartGate, readCurrent } from "./update-journal.js";
+import { unresolvedAttemptRefusal } from "./update-phase.js";
 import { takeSharedLease } from "./state-lease.js";
 import { ensureAgendHome } from "./agend-home.js";
 import { spawnSync, execSync, execFileSync } from "node:child_process";
@@ -71,7 +72,7 @@ import {
   pidAlive,
   processStartMs,
 } from "./update-check.js";
-import { clearUpdateMarker, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
+import { clearUpdateMarker, failLaunchReceipt, markUpdateInProgress, setLaunchReceiptStage, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
 import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
@@ -199,6 +200,65 @@ program.hook("preAction", async (_hooked, action) => {
     console.error(["", ...startFailureLines(failure, DATA_DIR), ""].join("\n"));
   } catch { /* the banner never stands in a command's way */ }
 });
+
+/**
+ * Prism #5177: an open, closing or unresolved update attempt, read now (null: none stands in the way). One text with
+ * selection's (unresolvedAttemptRefusal); a journal that can't be read refuses.
+ */
+function unresolvedAttemptSync(): string | null {
+  let journal: ReturnType<typeof readCurrent> | null = null;
+  try { journal = readCurrent(DATA_DIR); } catch { /* unreadable: refused below */ }
+  return unresolvedAttemptRefusal(journal === null ? { journal: "unknown" } : {
+    journal: journal.state, ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}) });
+}
+
+/**
+ * Prism #5177: `agend update` refused before it wrote a marker of its own. The record its launch handed it (a web or chat
+ * /update's receipt) says so; any other updater's in-progress record is left exactly as it is.
+ */
+function refuseUpdate(why: string): void {
+  console.error(`\n  ✗ Not updated: ${why}\n`);
+  failUpdateRecord(`Not updated: ${why}`);
+  process.exitCode = 1;
+}
+
+/**
+ * Prism #5177 / leader: `agend update` writes its update record (markUpdateInProgress) only once it holds the home update
+ * lock — no other updater can be mid-update on this home then. Until it does, a failure lands only on the record its launch
+ * handed it (the fleet's receipt); another updater's in-progress record is never written.
+ */
+let updateMarkerOwned = false;
+function markOwnUpdate(opts: { writerBound?: true } = {}): void {
+  markUpdateInProgress(DATA_DIR, Date.now(), process.pid, opts);
+  updateMarkerOwned = true;
+}
+function failUpdateRecord(error: string): void {
+  if (updateMarkerOwned) { if (!setUpdateProgressStage(DATA_DIR, "failed", { error })) clearUpdateMarker(DATA_DIR); return; }
+  if (UPDATE_LAUNCH.receipt !== undefined) failLaunchReceipt(DATA_DIR, UPDATE_LAUNCH.receipt, error);
+}
+
+/**
+ * Prism #5177: the boundary before a path that restarts the fleet or installs outside the transaction (the same-version
+ * repair, the target's own installer). The home update lock — the lock an attempt opens under, and S-230's activation
+ * takes — then the journal read again under it: no attempt can open until this process exits (the lock is held till
+ * then). `installPrefix` is the install whose fleet the path restarts, so that fleet's start is admitted under it.
+ */
+async function holdHomeForUpdate(spec: string, installPrefix: string | null): Promise<string | null> {
+  const [{ randomBytes }, admission] = [await import("node:crypto"), createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null }];
+  // A checkout (no global install prefix): a held lock would keep the fleet it restarts from starting (admitFleetStart
+  // admits only the holder's own prefix), so the journal read is all there is.
+  if (!installPrefix) return unresolvedAttemptSync();
+  try { ensureAgendHome(DATA_DIR); } catch (err) { return `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})`; }
+  const { holdHomeForStep } = await import("./update-home-hold.js");
+  return holdHomeForStep({
+    acquire: () => acquireHomeUpdateLock(DATA_DIR, { spec, installPrefix }, {
+      pid: process.pid, processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId,
+      newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: message => console.log(message),
+    }),
+    unresolved: unresolvedAttemptSync,
+    onExit: release => { process.once("exit", release); },
+  });
+}
 
 /**
  * M-3770 (#4480 §4.2): before claiming fleet.lock, take the home update lock: another install's update in progress on
@@ -1650,18 +1710,10 @@ program
     if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
     // Prism #5177: an open or unresolved update attempt refuses this command before anything else runs — the same-version
     // repair below restarts the fleet too, and must not under an attempt's fence. --resolve / --recover (above) stay open.
+    // A snapshot: each path that restarts or installs reads it again under the home update lock (holdHomeForUpdate).
     {
-      const [{ readCurrent }, { unresolvedAttemptRefusal }] = await Promise.all([import("./update-journal.js"), import("./update-phase.js")]);
-      let journal: ReturnType<typeof readCurrent> | null = null;
-      try { journal = readCurrent(DATA_DIR); } catch { /* unreadable: refused below */ }
-      const why = unresolvedAttemptRefusal(journal === null ? { journal: "unknown" } : {
-        journal: journal.state, ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}) });
-      if (why) {
-        console.error(`\n  ✗ Not updated: ${why}\n`);
-        setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${why}` });
-        process.exitCode = 1;
-        return;
-      }
+      const why = unresolvedAttemptSync();
+      if (why) { refuseUpdate(why); return; }
     }
     // #1871: on launchd the activation boots out the fleet this agent session runs in; the update must outlive that.
     {
@@ -1678,7 +1730,7 @@ program
       const found = await npmForUpdate();
       if (!found.ok) {
         console.error(`\n  ✗ Not updated: ${found.reason}\n`);
-        setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${found.reason}` });
+        failUpdateRecord(`Not updated: ${found.reason}`);
         process.exitCode = 1;
         return;
       }
@@ -1697,7 +1749,7 @@ program
       // M-3805: npm set to skip install scripts would install a release that cannot start: stop before anything changes.
       if (updateScriptsIgnored(process.env, explicit)) {
         const stop = scriptsIgnoredStop();
-        console.error(`\n${stop}\n`); setUpdateProgressStage(DATA_DIR, "failed", { error: stop.trim() }); process.exitCode = 1; return;
+        console.error(`\n${stop}\n`); failUpdateRecord(stop.trim()); process.exitCode = 1; return;
       }
       applyUpdateNpmBounds(process.env, explicit);
       applyUpdateAllowScripts(process.env, explicit);   // M-3805: npm 12 runs AgEnD's install scripts only when allowed
@@ -1706,7 +1758,7 @@ program
       // stop here, nothing changed. Its config unreadable: nothing is asked, the update goes on as before.
       const registry = updateRegistry(explicit);
       const stop = registry ? registryStop(spawnSync("npm", ["ping", "--registry", registry], { encoding: "utf-8", timeout: 120_000, stdio: ["ignore", "ignore", "pipe"] })) : null;
-      if (stop) { console.error(`\n${stop}\n`); setUpdateProgressStage(DATA_DIR, "failed", { error: stop.trim() }); process.exitCode = 1; return; }
+      if (stop) { console.error(`\n${stop}\n`); failUpdateRecord(stop.trim()); process.exitCode = 1; return; }
     }
     // The channel follows the version being replaced — this CLI's own package — so an alpha or beta stays on its channel.
     const tag = getUpdateSelector(opts, pkgVersion);
@@ -1720,7 +1772,7 @@ program
     const ownerRefusal = fleetServiceOwner.updateRefusal(DATA_DIR, { locale: getLocale() });
     if (ownerRefusal) {
       console.error(ownerRefusal);
-      setUpdateProgressStage(DATA_DIR, "failed", { error: ownerRefusal });
+      failUpdateRecord(ownerRefusal);
       process.exitCode = 1;
       return;
     }
@@ -1746,9 +1798,7 @@ program
       if (restartOutcome === "failed") {
         // No new fleet is coming up to clear the marker — do it here, or the next
         // 15 minutes of genuine crashes would go unreported.
-        if (!setUpdateProgressStage(DATA_DIR, "failed", { error: "fleet restart failed" })) {
-          clearUpdateMarker(DATA_DIR);
-        }
+        failUpdateRecord("fleet restart failed");
         process.exitCode = 1;
       }
       if (restartOutcome === "pending") process.exitCode = 75;
@@ -1889,7 +1939,7 @@ program
           return;
         }
         console.error(outcome.message);
-        if (!setUpdateProgressStage(DATA_DIR, "failed", { error: outcome.message.trim() })) clearUpdateMarker(DATA_DIR);
+        failUpdateRecord(outcome.message.trim());
         process.exitCode = 1;
       }
     };
@@ -1920,7 +1970,7 @@ program
         if (!verified.ok) {
           const message = `${verified.message}\n  Not restarting the fleet onto it. Reinstall a working version: npm install -g --allow-scripts=@songsid/agend @songsid/agend@<version>`;
           console.error(message);
-          setUpdateProgressStage(DATA_DIR, "failed", { error: message.trim() });
+          failUpdateRecord(message.trim());
           process.exitCode = 1;
         }
         return verified;
@@ -1935,7 +1985,10 @@ program
         const verified = await verifyInstalled();
         if (!verified.ok) return;
         console.log(`  ✓ v${pkgVersion} verified — restarting the fleet onto it.\n`);
-        markUpdateInProgress(DATA_DIR);
+        // Prism #5177: the journal again, under the home update lock, before the restart (an attempt may have opened since).
+        const held = await holdHomeForUpdate(`restart onto @songsid/agend@${pkgVersion}`, installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
+        if (held) { refuseUpdate(held); return; }
+        markOwnUpdate();
         await activateVerified(verified, false);
         return;
       }
@@ -1957,7 +2010,8 @@ program
         return;
       }
       console.log(`\n  ✓ Already up to date (v${pkgVersion})\n`);
-      setUpdateProgressStage(DATA_DIR, "complete", { version: pkgVersion });
+      // Prism #5177: only the record this launch was handed — another updater's in-progress record is never completed.
+      if (UPDATE_LAUNCH.receipt !== undefined) setLaunchReceiptStage(DATA_DIR, UPDATE_LAUNCH.receipt, "complete", { version: pkgVersion });
       await import("./windows-shortcuts.js").then(m => m.printUpdateShortcutsHint(DATA_DIR)).catch(() => { /* a hint never fails an update */ });
       return;
     }
@@ -1966,7 +2020,7 @@ program
       const message = downgradeRefusal(pkgVersion, tag, targetVersion!);
       console.error(`\n  ✗ ${message}\n`);
       // A chat-started /update is waiting on this: say why it stops here.
-      setUpdateProgressStage(DATA_DIR, "failed", { error: message });
+      failUpdateRecord(message);
       process.exitCode = 1;
       return;
     }
@@ -2006,7 +2060,7 @@ program
       if (verdict.kind === "refuse") {
         console.error(`\n${verdict.message}\n`);
         // A chat-started /update (Discord, Telegram, an agent) is waiting on this: the reason is its outcome.
-        setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${verdict.summary}. Nothing was changed.` });
+        failUpdateRecord(`Not updated: ${verdict.summary}. Nothing was changed.`);
         process.exitCode = 1;
         return;
       }
@@ -2061,12 +2115,7 @@ program
       if (switchedOn && "phase" in choice && choice.phase === 1) {
         console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update that couldn't claim the machine keeps it" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
       }
-      if ("refuse" in choice) {
-        console.error(`\n  ✗ Not updated: ${choice.why}\n`);
-        setUpdateProgressStage(DATA_DIR, "failed", { error: `Not updated: ${choice.why}` });
-        process.exitCode = 1;
-        return;
-      }
+      if ("refuse" in choice) { refuseUpdate(choice.why); return; }
       if (choice.phase === 2 && targetVersion && npmPrefixFound && !needsSudo) {
         const [{ runTransactionUpdate, phase2Words }, { realHostEnv }, { realHands }, { randomBytes }, { createRequire }] = await Promise.all([
           import("./update-phase2.js"), import("./update-host.js"), import("./update-recovery/recover.js"), import("node:crypto"), import("node:module")]);
@@ -2093,7 +2142,6 @@ program
           process.exitCode = 1;
           return;
         }
-        markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
@@ -2101,8 +2149,13 @@ program
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
           waitHandedBack: done => hands.waitHandedBack(done),
           progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {}); },
+          // Prism #5177: the record is written once the home lock is held and nothing stands in the way ("preparing" until the
+          // barrier holds; S-252).
+          homeHeld: () => markOwnUpdate({ writerBound: true }),
           log: line => console.log(line),
         });
+        // Prism #5177: an open or unresolved attempt found under the home lock stops here — never today's updater after it.
+        if (!r.ran && r.terminal) { refuseUpdate(r.reason); return; }
         // Nothing opened (the install couldn't be proven, or a lock was refused) and every lock released: this host keeps
         // updating the way it does today (Fable part 5 (b)), and says why.
         if (!r.ran) {
@@ -2139,8 +2192,14 @@ program
     const viaInstaller = !needsSudo && targetVersion !== null && shipsInstaller();
     if (!needsSudo && !viaInstaller) console.log(t("cli.no_own_installer", pkg));
     if (viaInstaller) {
+      // Prism #5177: the journal again, under the home update lock, before the target's own installer runs. Its prefix is
+      // the one npm installs into, so the fleet it restarts is admitted under this hold.
+      let installerPrefix: string | null = npmPrefixFound;
+      try { if (npmPrefixFound) installerPrefix = realpathSync(npmPrefixFound); } catch { /* as found */ }
+      const held = await holdHomeForUpdate(pkg, installerPrefix);
+      if (held) { refuseUpdate(held); return; }
       console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`);
-      markUpdateInProgress(DATA_DIR);
+      markOwnUpdate();
       setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion! });
       // AGEND_UPDATE_OWNER_PID: the marker this process just wrote is the installer's to carry on (and no one else's).
       // M-3812: from the filesystem (drive) root, never the folder `agend update` was started in. Inside a project npm
@@ -2171,15 +2230,13 @@ program
     // old daemon reports each one as a crash. The new fleet deletes the marker
     // once it finishes starting; it also expires on its own, so an update that
     // dies here does not silence real alerts.
-    markUpdateInProgress(DATA_DIR);
+    // Prism #5177: the record is written in the install's lock below, once the home update lock is held and the journal is
+    // read again under it — never over another updater's record. A failure before that lands only on this launch's receipt.
     const failUpdate = (message: string): never => {
-      if (!setUpdateProgressStage(DATA_DIR, "failed", { error: message.trim() })) {
-        clearUpdateMarker(DATA_DIR);
-      }
+      failUpdateRecord(message.trim());
       console.error(message);
       process.exit(1);
     };
-    setUpdateProgressStage(DATA_DIR, "downloading");
 
     if (needsSudo) {
       // ── nvm path: install without sudo ──
@@ -2230,6 +2287,11 @@ program
           try { ensureAgendHome(DATA_DIR); } catch (err) { return { ok: false as const, path: DATA_DIR, reason: `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})` }; }
           const home = acquireHomeUpdateLock(DATA_DIR, { spec: pkg, installPrefix }, lockDeps);
           if (!home.ok) return home;
+          // Prism #5177: the journal again under the home update lock, before npm changes anything.
+          const unresolved = unresolvedAttemptSync();
+          if (unresolved) { home.release(); return { ok: false as const, path: DATA_DIR, reason: unresolved }; }
+          markOwnUpdate();
+          setUpdateProgressStage(DATA_DIR, "downloading");
           const lock = acquireInstallLock(prefix, { spec: pkg, agendHome: DATA_DIR }, lockDeps);
           if (!lock.ok) { home.release(); return lock; }
           releaseLock = () => { lock.release(); home.release(); };

@@ -113,7 +113,7 @@ describe("M-2797 (rig): the registry is asked before anything, never a stale cac
     // The exact stop, as one statement right after the ping: a dead branch (`if (false)`), a missing return or a stop that
     // is not recorded as the update's failure turns this red.
     const block = action.slice(pinged, action.indexOf("lookupTargetVersion(tag)"));
-    expect(block).toMatch(/\n\s*if \(stop\) \{ console\.error\(`\\n\$\{stop\}\\n`\); setUpdateProgressStage\(DATA_DIR, "failed", \{ error: stop\.trim\(\) \}\); process\.exitCode = 1; return; \}\n/);
+    expect(block).toMatch(/\n\s*if \(stop\) \{ console\.error\(`\\n\$\{stop\}\\n`\); failUpdateRecord\(stop\.trim\(\)\); process\.exitCode = 1; return; \}\n/);   // Prism #5177: the launch's own record only
   });
   it("Prism #3543: the ping asks the registry AgEnD comes from — the @songsid scope's, else the registry, else npm's default; unknown config → no ping", () => {
     expect(updateRegistry(parseNpmConfigLs(LS('registry = "https://down.example/"\n@songsid:registry = "https://up.example/"')))).toBe("https://up.example/");
