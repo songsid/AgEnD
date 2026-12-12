@@ -2221,14 +2221,15 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       const provider = validateProvider(String(config.backendOptions.provider));
       cmd += ` -c ${shellQuote(`model_provider="${provider}"`)}`;
     }
-    // #1811: the configured effort, when the catalog entry of the model that will run lists it (launch-effort.ts); else
+    // #1811/M-4438: use the model's levels, or the menu defaults for an unlisted explicit model. Otherwise
     // a quiet note. That model is proven from the command line or the config files codex reads (#1813 review).
     const runs = resolveCodexLaunchModel({
       isolatedHome: this.isolatedCodexHome, sharedHome: this.sharedCodexHome,
       model: config.model, workingDirectory: config.workingDirectory,
     });
     const effort = codexEffort(config.effort, runs.proven
-      ? readCodexModelEffortLevels({ isolatedHome: this.isolatedCodexHome, sharedHome: this.sharedCodexHome, model: runs.model })
+      ? readCodexModelEffortLevels({ isolatedHome: this.isolatedCodexHome, sharedHome: this.sharedCodexHome, model: runs.model,
+          fallbackForMissingModel: !!config.model && !config.backendOptions?.provider })
       : { model: runs.model, levels: null, unproven: true });
     if (effort.arg) cmd += effort.arg;
     // M-2446: the per-agent speed (codex-speed.ts) — Fast only where the running model's catalog entry offers it.
