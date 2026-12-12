@@ -288,6 +288,7 @@ describe("explicit row-scoped forwards (#1756)", () => {
 describe("pending forwarded receipts (#3578)", () => {
   const pending = "Could not accept the message for delivery: Forwarded message verification is pending delivery confirmation; check delivery_status and retry this forward after it is delivered. Do not resend the original message.";
   const unavailable = "Could not accept the message for delivery: Forwarded message verification is unavailable";
+  const uncertain = "Could not accept the message for delivery: Forwarded message verification is unavailable: that receipt was never confirmed as delivered (state uncertain), so it cannot be forwarded. Check it with delivery_status, and forward a receipt that shows delivered.";
   function human(outbox: DeliveryOutbox) {
     const row = outbox.createHumanReceipt({ targetInstance: "leader", originalBody: "Approve only this resource", inputKind: "fleet_inbound",
       managerBootId: "manager", origin: nativeHumanOrigin("discord", "mock-bot", "mock-human", "Test person", false, "mock-platform-message")! });
@@ -325,7 +326,8 @@ describe("pending forwarded receipts (#3578)", () => {
     if(state==="delivered")receipt.delivered();else if(state==="uncertain")outbox.markHumanReceiptUncertain(receipt.id.slice(5),"leader");
     expect((await send(ctx,"outsider","worker",[receipt.id])).error).toBe(unavailable);
     expect((await send(ctx,"outsider","worker",["hmsg-missing"])).error).toBe(unavailable);
-    if(state==="uncertain")expect((await send(ctx,"leader","worker",[receipt.id])).error).toBe(unavailable);
+    // M-4442: the owner, who can read it as uncertain, is told so and what to do; anyone else still sees only unavailable.
+    if(state==="uncertain")expect((await send(ctx,"leader","worker",[receipt.id])).error).toBe(uncertain);
   });
   it.each(["queued","delivered","uncertain","failed","cancelled"])("hidden %s normal references reveal no pending/existence distinction", async state=>{
     const {ctx,outbox}=harness(),row=original(outbox);

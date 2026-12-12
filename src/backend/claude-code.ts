@@ -532,11 +532,12 @@ const CLAUDE_BOX_RULE = /^─{10,}$/;
  * M-4346: the frame's upper rule, which carries the session's title once it has one (`/rename`, kept across a restart),
  * right-aligned: `────…──── my-title ─` (2.1.341, tests/fixtures/claude-2.1.341-titled-box.pane.txt). The lower rule stays
  * bare (CLAUDE_BOX_RULE): the box is still found from the bottom up, so a quoted or dialog rule with words in it never
- * starts one.
+ * starts one. M-4442: a long title is cut to fit, leaving only `────── ` before it (2.1.346, a branched session's
+ * first-message title ending `(Branch 2)`: 6 dashes on a 120-column pane), so a titled rule needs 4; a bare one still 10.
  */
-const CLAUDE_BOX_TOP_RULE = /^─{10,}(?: \S(?:.*\S)? ─+)?$/;
+const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+)$/;
 /** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
-const CLAUDE_BOX_TOP_RULE_SRC = "─{10,}(?: \\S(?:[^\\n]*\\S)? ─+)?";
+const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+)";
 /**
  * Rows Claude paints under the box: the statusLine, the permission-mode line, a hint ("paste again to expand"). More
  * than this many non-blank rows below the lower rule and that rule is not the live box's (a quoted capture, a dialog).
@@ -1071,7 +1072,7 @@ export function claudeAccountCopiedNow(pane: string, account: string): boolean {
   if (claudeAccountOwnerDialogActive(pane)) return false;
   const rows = claudeRows(pane);
   let box = -1;
-  for (let i = rows.length - 1; i >= 1; i--) if (/^[ \t]*❯/.test(rows[i]!) && /^─{10,}/.test(rows[i - 1]!.trim())) { box = i - 1; break; }
+  for (let i = rows.length - 1; i >= 1; i--) if (/^[ \t]*❯/.test(rows[i]!) && (/^─{10,}/.test(rows[i - 1]!.trim()) || CLAUDE_BOX_TOP_RULE.test(rows[i - 1]!.trim()))) { box = i - 1; break; }
   if (box < 1) return false;
   let i = box - 1;
   while (i >= 0 && rows[i]!.trim() === "") i--;
