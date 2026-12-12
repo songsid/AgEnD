@@ -281,6 +281,28 @@ describe("/ui/instance/:name: the read-only config summary Details shows (#1523 
 });
 
 describe("/ui/instance/:name new fields (B2 wiring)", () => {
+  it("M-4428 PR2: Claude's window, the tokens in use and its last automatic compaction (the status row's rule); none without a share", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dataDir = mkdtempSync(join(tmpdir(), "m4428-api-"));
+    try {
+      const dir = (n: string) => join(dataDir, "instances", n);
+      for (const n of ["atlas", "sol"]) mkdirSync(dir(n), { recursive: true });
+      writeFileSync(join(dir("atlas"), "statusline.json"), JSON.stringify({ session_id: "s-1", context_window: { context_window_size: 1_000_000, used_percentage: 62,
+        current_usage: { input_tokens: 0, cache_creation_input_tokens: 20_000, cache_read_input_tokens: 600_000 } } }));
+      writeFileSync(join(dir("atlas"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5, sessionId: "s-1", window: 1_000_000 }));
+      writeFileSync(join(dir("sol"), "statusline.json"), JSON.stringify({ context_window: { context_window_size: 1_000_000 } }));
+      writeFileSync(join(dir("sol"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5, sessionId: "s-1", window: 1_000_000 }));
+      const ctx = makeCtx({ dataDir, getInstanceDir: dir,
+        fleetConfig: { channel: { group_id: 1 }, defaults: { backend: "claude-code" }, instances: { atlas: { working_directory: "/w" }, sol: { working_directory: "/w" } }, teams: {} } } as never);
+      const read = async (n: string) => { const d = JSON.parse((await callAndWait("GET", `/ui/instance/${n}`, undefined, ctx)).body);
+        return Object.fromEntries(["context_pct", "context_window", "context_used", "autocompact_seen"].filter((k) => k in d).map((k) => [k, d[k]])); };
+      expect(await read("atlas")).toEqual({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 });
+      expect(await read("sol")).toEqual({ context_pct: null });
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+
   it("returns model, model_source, effort, effort_source, context_pct, display_name", async () => {
     const ctx = makeCtx({
       fleetConfig: {

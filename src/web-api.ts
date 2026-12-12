@@ -88,6 +88,7 @@ import type { Schedule, ScheduleRetry } from "./scheduler/types.js";
 import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
 import { TASK_REF_SEPARATOR, cardsForRefs, taskReadWay, taskRefBlock, taskRefCodes, taskRefView } from "./chat-task-refs.js";
 import { readStatuslineModel, resolveInstanceContext } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import { z } from "zod";
 import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
@@ -4842,6 +4843,9 @@ export function handleWebRequest(
     // Context: aligned with /ctx — resolveInstanceContext, not statusline
     const { context } = resolveInstanceContext(ctx.dataDir, name, backend, { source: ctx.getPaneContextSource?.(name) });
     const context_pct = context; // null when unavailable, not 0
+    // M-4428: the window, the tokens in use and Claude's last automatic compaction (the status row's rule).
+    const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+      autocompact: backend === "claude-code" ? readAutocompactCached(ctx.getInstanceDir(name)) : null });
     // Model: Claude Code has live statusline, others use the effective resolver (aligned with /ctx).
     const statuslineModel = backend === "claude-code" ? readStatuslineModel(ctx.dataDir, name) : null;
     const resolved = ctx.resolveInstanceModel?.(name);
@@ -4880,6 +4884,7 @@ export function handleWebRequest(
       ...(room ? { room: { name: room.name, channel_id: room.channel_id, adapter_id: room.adapter_id } } : {}),
       backend,
       context_pct,
+      ...contextWindow,
       model,
       model_source,
       ...(backend === "claude-code" ? { model_observation: ctx.modelObservationForInstance?.(name) ?? null } : {}),

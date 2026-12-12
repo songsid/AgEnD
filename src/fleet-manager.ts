@@ -308,6 +308,7 @@ import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
 import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
 import { WebhookEmitter } from "./webhook-emitter.js";
@@ -38065,6 +38066,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
       // context_pct: null when unavailable, not 0
       const context_pct = context ?? null;
+      // M-4428: the window, the tokens in use and Claude's last automatic compaction, where the CLI reports them.
+      const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+        autocompact: backend === "claude-code" ? readAutocompactCached(this.getInstanceDir(name)) : null });
       // Model: Only Claude Code has live statusline; others use the effective resolver.
       // statuslineModel gives the /ctx-aligned display_name+id combo for Claude (readStatuslineModel's rule).
       // Non-Claude backends must NOT read statusline.json model (may be stale from previous Claude run).
@@ -38135,6 +38139,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // `state` (presentation: may be awaiting_input) and `execution_state` (working / idle / stuck, or null —
         // what the dashboard's activity events carry) come from instancePresentation (#1212).
         context_pct,
+        ...contextWindow,
         cost,
         model,
         model_source,

@@ -43,7 +43,7 @@ function windowOf(width: number) {
   };
   return { mm, resize(w: number) { width = w; for (const [q, e] of queries) { const now = matches(q, w); if (now !== e.matches) { e.matches = now; for (const f of e.listeners) f(); } } } };
 }
-async function app(width: number) {
+async function app(width: number, inst: Record<string, unknown> = {}) {
   const win = windowOf(width);
   const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" } });
   mounted.push(pg);
@@ -53,7 +53,7 @@ async function app(width: number) {
   const { applyStatus } = await import("/assets/app-store.js");
   const { Shell } = await import("/assets/app-shell.js");
   startRouter(pg.window);
-  applyStatus({ instances: [{ ...base }] });
+  applyStatus({ instances: [{ ...base, ...inst }] });
   await pg.mount(h(Shell, { panels: PANELS(), onNewInstance() {} }));
   await settle(8);
   return { pg, win };
@@ -65,6 +65,12 @@ describe("M-3167: one composer between a phone and a wide desk", () => {
     const { pg } = await app(920);
     expect([$(pg, ".composer-tools .ctx-ring") !== null, $(pg, ".composer-pick b")?.textContent, $(pg, ".composer-pick")?.getAttribute("title")])
       .toEqual([true, "Opus 5.5", expect.stringContaining("claude-opus-5-5")]);
+  });
+  it("M-4428 PR2: the ring's tooltip adds the window and the tokens in use, then where it last compacted on its own (its name stays the share)", async () => {
+    const { pg } = await app(920, { context_window: 1_000_000, context_used: 560_000, autocompact_seen: 967_000 });
+    const ring = $(pg, ".composer-tools .ctx-ring");
+    expect(ring.getAttribute("title")).toBe("Context 56% used\nContext window 1M · about 560k used\nLast compacted automatically at about 967k");
+    expect(ring.getAttribute("aria-label")).toBe("Context 56% used");
   });
   it("at 1600 px: no ring or chip in the composer (the header has the model)", async () => {
     const { pg } = await app(1600);
