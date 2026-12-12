@@ -220,6 +220,7 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
       (fm as any).fleetConfig = { instances: { worker: {}, other: {} } };
       for (const name of ["worker", "other"]) (fm as any).daemons.set(name, { stopWithdrawnHubTurn: async (cid: string) => { asked.push([name, cid]); if (next instanceof Error) throw next; return next; } });
       vi.spyOn(fm, "notifyInstanceTopic").mockImplementation((name: string, text: string) => { lines.push([name, text]); return true; });
+      vi.spyOn(fm as any, "webOnlyPromptPlace").mockReturnValue(null);   // a Fleet with a topic; the web-only case sets its own
       await run(fm, asked, lines, a => { next = a; });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   };
@@ -230,6 +231,15 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     expect(asked).toEqual([["worker", "hub-q1"]]);
     expect(lines).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
     expect(cancel).not.toHaveBeenCalled();                               // no queued message dropped, nothing else settled
+  }));
+  it("a web-only Fleet: the line is a status line in the agent's own web chat, not a Notice (rule-3 run 4)", withFm(async (fm, _asked, lines) => {
+    vi.spyOn(fm as any, "webOnlyPromptPlace").mockReturnValue({ adapter: {}, adapterId: "web", chatId: "web" });
+    const events: [string, any][] = [];
+    vi.spyOn(fm, "emitSseEvent").mockImplementation((event: string, data: unknown) => { events.push([event, data]); });
+    expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
+    expect(lines).toEqual([]);                                           // no topic, and so no Notice
+    expect(events.map(([e, d]) => [e, d.instance, d.sender, d.role, d.text])).toEqual([
+      ["message", "worker", "AgEnD", "status", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
   }));
   it("the agent is replaced while its daemon stops the turn: no line in the replacement's chat (Prism #5158 round 2)", withFm(async (fm, _asked, lines) => {
     (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => { (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => "stopped" }); return "stopped"; } });

@@ -5308,7 +5308,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped; the agent was replaced since, so no line");
       return "stopped";
     }
-    try { this.notifyInstanceTopic(agent, t("inst.hub_question_withdrawn")); }
+    // Rule-3 run 4: in the agent's own chat. A web-only Fleet has no topic, and notifyInstanceTopic would file the line in
+    // Notices there (#2910 D2), out of the chat, so the web chat gets it as a status line (like the Hub policy outcome).
+    try {
+      const text = t("inst.hub_question_withdrawn");
+      if (this.webOnlyPromptPlace()) this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
+      else this.notifyInstanceTopic(agent, text);
+    }
     catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the owner's line could not be posted"); }
     this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped");
     return "stopped";
