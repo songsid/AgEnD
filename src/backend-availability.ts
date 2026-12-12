@@ -35,6 +35,7 @@ import { binaryProbe, spawnProbeCommand, PROBE_DEADLINE_MS, type ProbeChild } fr
 import { BACKEND_INSTALLATION_INFO } from "./instance-lifecycle.js";
 import { KIRO_SUPPORTED_MIN } from "./backend/kiro.js";
 import { hostFacts } from "./cli-registry.js";
+import { codexHostSelection } from "./codex-host-selection.js";
 
 export type AvailabilityState = "usable" | "not_installed" | "not_signed_in" | "too_old" | "unknown";
 /** A login's state: `not_required` — the CLI talks to a provider of its own (codex's custom provider), no login of ours. */
@@ -262,6 +263,8 @@ export async function findExecutableIn(binary: string, dirs: readonly string[]):
 
 /** Found the way the launch finds it (resolveBinary): on PATH, else in a known install directory. */
 export async function resolveBackendBinary(backend: string): Promise<string | null | undefined> {
+  const selected = backend === "codex" ? codexHostSelection() : null;
+  if (selected) return findExecutableIn("codex", [dirname(selected.binary)]);
   const binary = BACKEND_INSTALLATION_INFO[backend]?.binary;
   if (!binary) return null;
   const onPath = await binaryProbe.probe(binary);

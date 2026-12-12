@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { TmuxTerminalBackend, shellQuote, segmentInput, type TerminalBackend } from "./web-terminal.js";
+import { codexHostSelection } from "./codex-host-selection.js";
 import type { StructuredSignInLaunch, StructuredSignInTransport } from "./structured-signin.js";
 import { hostFacts, hostIds } from "./cli-registry.js";
 import { credentialHomeSpec, credentialProfileArgs, credentialProfileEnv, credentialProfileHome, isCredentialProfileName, prepareCredentialProfileHome } from "./backend/credential-profile.js";
@@ -107,10 +108,13 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
           }
         }
         const envArgs = Object.entries(environment).map(([key, value]) => shellQuote(`${key}=${value}`)).join(" ");
+        const codex = argv[0] === "codex" ? codexHostSelection(options.dataDir) : null;
+        if (codex) argv = [codex.binary, ...argv.slice(1)];
         // Exec closes the shell boundary after the fixed login command exits.
         // Neither this spec nor env values come from browser-provided bytes.
         const login = "exec " + argv.map(shellQuote).join(" ");
-        const command = spec.logoutArgv ? spec.logoutArgv.map(shellQuote).join(" ") + " && " + login : login;
+        const logoutArgv = codex && spec.logoutArgv?.[0] === "codex" ? [codex.binary, ...spec.logoutArgv.slice(1)] : spec.logoutArgv;
+        const command = logoutArgv ? logoutArgv.map(shellQuote).join(" ") + " && " + login : login;
         dir = mkdtempSync(join(tmpdir(), "agend-signin-"));
         touched = true;
         await native.start({ socket, command: `exec env -i ${envArgs} sh -c ${shellQuote(command)}`, cwd: dir,

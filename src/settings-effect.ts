@@ -236,18 +236,20 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, input]),
       ...settingsSummary([plan.target === null ? translatedSummary("host_cli.update_latest", input.backend) : translatedSummary("host_cli.update", input.backend, plan.target)]), affectedConnections: [], authority: HUB_AUTHORITY } };
   }
-  // M-3307 (#4146): switching an npm-global Claude Code to Claude's native install, and then (a separate held change) removing the npm copy. Claude Code only; the request is
-  // exactly `{ backend: "claude-code" }`. Which release (the audited one) and which npm copy are the server's; whether the install is npm-global (or native, for the removal) is
-  // checked again when it runs.
+  // Switching the Fleet to a native Claude or standalone Codex install and removing the old npm copy are separate held changes.
+  // The server chooses the audited release and rechecks which install is active before applying either change.
   if (path === "/ui/host-native-switch" || path === "/ui/host-npm-remove") {
     if (method !== "POST") throw new SettingsConfirmationError(404, "unavailable");
     const b = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
-    if (!b || b.backend !== "claude-code" || Object.keys(b).length !== 1) throw new SettingsConfirmationError(400, "install_args");
-    const plan = hostUpdatePlan("claude-code");
+    if (!b || (b.backend !== "claude-code" && b.backend !== "codex") || Object.keys(b).length !== 1) throw new SettingsConfirmationError(400, "install_args");
+    const plan = hostUpdatePlan(b.backend);
     if (path === "/ui/host-native-switch" && (!plan || plan.target === null)) throw new SettingsConfirmationError(400, "unsupported");
-    const input = { backend: "claude-code", ...(path === "/ui/host-native-switch" ? { target: plan!.target } : {}) }, diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    const input = { backend: b.backend, ...(path === "/ui/host-native-switch" ? { target: plan!.target } : {}) }, diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    const summary = b.backend === "codex"
+      ? path === "/ui/host-native-switch" ? translatedSummary("host_cli.codex_switch", plan!.target!) : translatedSummary("host_cli.codex_npm_remove")
+      : path === "/ui/host-native-switch" ? translatedSummary("host_cli.native_switch", plan!.target!) : translatedSummary("host_cli.npm_remove");
     return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, input]),
-      ...settingsSummary([path === "/ui/host-native-switch" ? translatedSummary("host_cli.native_switch", plan!.target!) : translatedSummary("host_cli.npm_remove")]), affectedConnections: [], authority: HUB_AUTHORITY } };
+      ...settingsSummary([summary]), affectedConnections: [], authority: HUB_AUTHORITY } };
   }
   if (isRuntimeCliInstallPath(path)) {
     if (method !== "POST") throw new SettingsConfirmationError(404, "unavailable");

@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { codexHostSelection } from "../codex-host-selection.js";
 
 /** Observable execution state derived from the active CLI pane. */
 export type InstanceState = "idle" | "working" | "stuck";
@@ -1291,6 +1292,8 @@ export function noteResolvedBinary(name: string, path: string | null): void {
 }
 
 export function resolveBinary(name: string, fallbackDirs?: readonly string[]): string {
+  const selected = name === "codex" ? codexHostSelection() : null;
+  if (selected) return selected.binary;
   const hint = fallbackDirs ? undefined : resolvedHints.get(name);
   if (hint) return hint;
   return measureSyncWork("backend.resolveBinary", () => resolveBinarySync(name, fallbackDirs));

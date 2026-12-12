@@ -6,7 +6,8 @@
  *   before any window opens.
  * - The command carries the audited release (never "latest"); the page is told the version before and the release it goes to; afterwards the binary probe's version.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -216,5 +217,107 @@ describe("startWebInstall — update", () => {
     expect(update).not.toHaveBeenCalled();
     expect(fakeSessions[0]!.flow.command).toContain("https://x.ai/cli/install.sh | bash");
     expect(fakeSessions[0]!.flow.command).not.toContain("bash -s 1.0.106");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
+  function copies(version: string) {
+    const prefix = join(root, "npm prefix");
+    const npmBin = join(prefix, "bin");
+    const entry = join(prefix, "lib/node_modules/@openai/codex/bin");
+    const codexHome = join(home, ".codex");
+    const installed = join(codexHome, "packages/standalone");
+    const release = join(installed, "releases", version + "-linux-x86_64");
+    const bin = join(home, ".local/bin");
+    for (const path of [npmBin, entry, join(release, "bin"), bin]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(entry, "codex.js"), "#!/bin/sh\necho codex 0.169.0\n", { mode: 0o755 });
+    symlinkSync(join(entry, "codex.js"), join(npmBin, "codex"));
+    writeFileSync(join(npmBin, "npm"), '#!/bin/sh\n[ "$1" = "--prefix" ] && [ "$2/bin/npm" -ef "$0" ] && [ "$3 $4 $5 $6" = "--global uninstall --ignore-scripts @openai/codex" ] && rm -- "$2/bin/codex"\n', { mode: 0o755 });
+    writeFileSync(join(release, "bin/codex"), `#!/bin/sh\necho codex ${version}\n`, { mode: 0o755 });
+    symlinkSync(release, join(installed, "current"));
+    const standalone = join(bin, "codex");
+    symlinkSync(join(installed, "current/bin/codex"), standalone);
+    vi.stubEnv("PATH", `${npmBin}:${saved.PATH}`);
+    vi.stubEnv("CODEX_INSTALL_DIR", bin);
+    mkdirSync(join(root, "data"), { recursive: true });
+    vi.stubEnv("AGEND_FLEET_DATA_DIR", join(root, "data"));
+    binaryProbe.invalidate();
+    return { standalone, npmBin, codexHome };
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("verifies and selects standalone persistently, then removes only the saved npm copy after a separate confirmation", async () => {
+    const { SettingsExecution } = await import("../src/settings-transaction.js");
+    const { resolveBinary } = await import("../src/backend/types.js");
+    const { resolveBackendBinary } = await import("../src/backend-availability.js");
+    const { auditedVersion } = await import("../src/cli-audited.js");
+    const { standalone, npmBin } = copies(auditedVersion("codex")!);
+    const { fm, reporter } = fleet();
+    const gate = () => new SettingsExecution({ current: () => true, snapshot: () => null });
+    const retire = gate(), select = gate(), early = gate();
+    try {
+      expect(await resolveBackendBinary("codex")).toBe(join(npmBin, "codex"));
+      expect(await fm.startWebInstall("codex", reporter(), early, "remove-npm")).toEqual({ refused: "no_npm_copy" });
+      expect(await fm.startWebInstall("codex", reporter(), undefined, "native")).toEqual({ refused: "not_allowed" });
+      const results = reporter();
+      const path = process.env.PATH;
+      expect(await fm.startWebInstall("codex", results, select, "native")).toEqual({ started: true });
+      expect(results.done).toHaveBeenCalledWith(expect.objectContaining({ ok: true, verified: true }));
+      expect(fakeSessions).toHaveLength(0);
+      expect(resolveBinary("codex")).toBe(standalone);
+      expect(await resolveBackendBinary("codex")).toBe(standalone);
+      expect(process.env.PATH).toBe(path);
+      expect(readFileSync(join(npmBin, "codex"), "utf8")).toContain("0.169.0");
+      const restarted = fleet().fm;
+      vi.spyOn(restarted as any, "otherNpmChanging").mockResolvedValue([]);
+      expect(await restarted.startWebInstall("codex", results, retire, "remove-npm")).toEqual({ started: true });
+      expect(fakeSessions).toHaveLength(1);
+      execFileSync("sh", ["-c", fakeSessions[0]!.flow.command], { env: process.env });
+      expect(() => readFileSync(join(npmBin, "codex"))).toThrow();
+      expect(readFileSync(standalone, "utf8")).toContain(auditedVersion("codex"));
+    } finally {
+      for (const execution of [retire, select, early]) execution.close();
+    }
+  });
+
+  it("refuses an unaudited standalone switch and keeps the npm launcher effective", async () => {
+    const { SettingsExecution } = await import("../src/settings-transaction.js");
+    const { resolveBackendBinary } = await import("../src/backend-availability.js");
+    const { npmBin } = copies("9.9.9");
+    const { fm, reporter } = fleet();
+    const execution = new SettingsExecution({ current: () => true, snapshot: () => null });
+    try {
+      expect(await fm.startWebInstall("codex", reporter(), execution, "native")).toEqual({ refused: "codex_standalone_unverified" });
+      expect(await resolveBackendBinary("codex")).toBe(join(npmBin, "codex"));
+      expect(fakeSessions).toHaveLength(0);
+    } finally { execution.close(); }
+  });
+
+  it("updates the effective standalone copy to the audited version with profile changes confined to scratch", async () => {
+    const { saveCodexHostSelection } = await import("../src/codex-host-selection.js");
+    const { auditedVersion } = await import("../src/cli-audited.js");
+    const { standalone, codexHome, npmBin } = copies("0.169.0");
+    const { fm, reporter } = fleet();
+    mkdirSync(join(root, "data"), { recursive: true });
+    saveCodexHostSelection(join(root, "data"), { binary: standalone, npmBinary: join(npmBin, "codex") });
+    writeFileSync(join(home, ".bashrc"), "user profile\n");
+    const result = join(root, "invocation");
+    vi.stubEnv("INVOCATION", result);
+    writeFileSync(join(npmBin, "curl"), [
+      "#!/bin/sh",
+      '[ "$3" = "-o" ] || exit 1',
+      'cat > "$4" <<\'INSTALLER\'',
+      'printf "%s\\n" "$1" "$2" "$CODEX_HOME" "$CODEX_INSTALL_DIR" "$(command -v codex)" "$HOME" > "$INVOCATION"',
+      'printf "installer profile" > "$HOME/.bashrc"',
+      "INSTALLER",
+    ].join("\n"), { mode: 0o755 });
+    expect(await fm.startWebInstall("codex", reporter(), undefined, "update")).toEqual({ started: true });
+    execFileSync("sh", ["-c", fakeSessions[0]!.flow.command], { env: process.env });
+    const invocation = readFileSync(result, "utf8").trim().split("\n");
+    expect(invocation.slice(0, 5)).toEqual(["--release", auditedVersion("codex"), codexHome, join(home, ".local/bin"), standalone]);
+    expect(invocation[5]).not.toBe(home);
+    expect(() => readFileSync(join(invocation[5]!, ".bashrc"))).toThrow();
+    expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("user profile\n");
   });
 });

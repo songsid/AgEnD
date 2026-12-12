@@ -157,6 +157,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("bin", "post-commit", "cloudflared install"),
   home(".env", "post-commit", "quickstart settings"),
   home("classicBot.yaml", "post-commit", "ClassicBot"),
+  home("codex-host-selection.json", "post-commit", "confirmed host Codex launcher selection"),
   home("credential-vault", "post-commit", "credential vault"),
   // S-338: in the snapshot like .env and credential-vault, so a rollback restores the secrets and recorded tool lists
   // together with the fleet.yaml mcp_servers they belong to.
