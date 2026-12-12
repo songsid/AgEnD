@@ -249,6 +249,26 @@ export function keepHubDraft(key, draft) {
 // no CSRF — and it comes back under the key of that login's session now (setHubDraftSession). Another login: dropped.
 let hubSession = null, hubSessionKnown = null, knownNow = () => {};
 hubSessionKnown = new Promise((r) => { knownNow = r; });
+/**
+ * #5160 (leader): the Hub's session changed in this page (`login\nCSRF` before and now, null for none). Every draft goes
+ * as before (forgetHubDrafts: in-flight sends stay fenced), but the old login's are parked in memory — without the
+ * CSRF — and come back under the new key when that same login is signed in next; another login, never.
+ */
+let parked = null;   // { login, drafts: [[kind, id, draft]] }
+const restoredHub = new Set();   // `<copy>\0<key>\0<text>`: what one stored copy put back already (never twice)
+export function hubDraftsSessionChanged(was, next) {
+  if (was) {
+    const login = was.split("\n")[0], drafts = [];
+    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && (d.text || "").trim()) drafts.push([p[0], p.slice(3).join("\n"), d]); }
+    parked = drafts.length ? { login, drafts } : parked && parked.login === login ? parked : null;
+    forgetHubDrafts();
+  }
+  if (next) {
+    const login = next.split("\n")[0];
+    if (parked && parked.login === login) for (const [kind, id, d] of parked.drafts) { const key = `${kind}\n${next}\n${id}`; if (!hubDraft(key)) keepHubDraft(key, d); }
+    parked = null;                                            // restored for that login, or another person's: never shown
+  }
+}
 /** panel-hub.js: who the Hub page is signed in as now (`login\nCSRF`, or null). */
 export function setHubDraftSession(signedIn) {
   hubSession = signedIn || null;
@@ -258,23 +278,33 @@ const carriedKey = (key) => { const p = key.split("\n"); return p.length >= 4 ? 
 registerDraftSource({
   id: "hub",
   who: async () => { const login = await hubSessionKnown; return login ? `hub-login:${login}` : null; },
-  whoNow: () => (hubSession ? `hub-login:${hubSession.split("\n")[0]}` : null),
+  // Signed out with drafts parked (#5163 review): they are the parked login's, kept for that login alone.
+  whoNow: () => (hubSession ? `hub-login:${hubSession.split("\n")[0]}` : parked ? `hub-login:${parked.login}` : null),
   save: () => {
     const out = {};
-    for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
+    if (!hubSession && parked) for (const [kind, id, d] of parked.drafts) out[`${kind}\n${id}`] = d;   // no CSRF: none stored
+    else for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
     return Object.keys(out).length ? out : null;
   },
-  restore: (kept, owner) => {
+  restore: (kept, owner, from) => {
     // One snapshot of the session: the owner is proved against it, and every key is built from it (#5160 review).
     const snap = hubSession;
     if (!snap || !kept || typeof kept !== "object" || owner !== `hub-login:${snap.split("\n")[0]}`) return;
     for (const [k, d] of Object.entries(kept)) {
       const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
       const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
-      if (!hubDraft(key)) keepHubDraft(key, d);
+      // #5163 review: never over something typed since — the kept text goes below it (unless it is that very text, or
+      // was put back here already), and a box already on screen gets it through its watcher, as a refused send does.
+      const have = hubDraft(key), mark = from ? `${from}\u0000${key}\u0000${d.text}` : null;
+      if ((mark && restoredHub.has(mark)) || (have && have.text === d.text)) continue;
+      if (mark) restoredHub.add(mark);
+      const next = !have || !(have.text || "").trim() ? d : { ...have, text: `${have.text}\n\n${d.text}` };
+      keepHubDraft(key, next);
+      for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(next); } catch { /* one box's failure stops no other */ } }
     }
   },
-  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()), files: false }),
+  // Parked drafts count only while signed out — what `save` keeps then (signed in, they're back in hubDrafts or dropped).
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || (!hubSession && !!parked?.drafts.length), files: false }),
 });
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended

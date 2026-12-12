@@ -262,9 +262,16 @@ function setSession(next) {
   // same tab, forgets it (the next login's id is learned again from a room detail or the lazy resolve).
   if (!next || !was || was.login !== next.login) clearHubMeId();
   // M-4394 (#5146 review): drafts are one sign-in's — a sign-out, or in as someone else, drops them (and fences the sends
-  // still out under the old session: a refusal that lands later restores nothing).
+  // still out under the old session: a refusal that lands later restores nothing). #5160 (leader): the same login signing
+  // in again in this page gets its drafts back — hubDraftsSessionChanged parks them for that login (an older composer a
+  // tab kept has no such call: then they go, as before).
   // M-4396: the room outboxes too (read through the namespace: a tab that kept an older hub-room-thread.js still links).
-  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) { forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
+  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) {
+    const signed = (x) => (x && x.login ? `${x.login}\n${x.csrf || ""}` : null);
+    if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
+    else forgetHubDrafts();
+    hubRoomThread.forgetHubOutbox?.();
+  } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
   roomFavorites.configureHubFavorites?.(hubClient(), next);

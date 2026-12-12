@@ -677,15 +677,24 @@ export function createChatStore(deps) {
    * never after another sign-in; no handle, nothing kept.
    */
   function draftSource(auth = () => globalThis.AgendAuth) {
-    return { id: "chat", save: () => keptDrafts(), restore: (kept) => restoreDrafts(kept), unsent: () => unsentWork(),
+    return { id: "chat", save: () => keptDrafts(), restore: (kept, owner, from) => restoreDrafts(kept, owner, from), unsent: () => unsentWork(),
       who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
   }
-  /** M-4381 PR2: the text a reload kept, back in its chats (never over something typed since). */
-  function restoreDrafts(kept) {
+  /**
+   * M-4381 PR2: the text a reload kept, back in its chats. Never over something typed since: a chat that already holds
+   * text keeps it, and the kept text goes below it (#5163 review: both survive the next reload), unless it is in it.
+   */
+  const restoredChat = new Set();   // `<copy>\0<chat>\0<text>`: what one stored copy put back already (never twice)
+  function restoreDrafts(kept, owner, from) {
     if (!kept || typeof kept !== "object") return;
     for (const [name, text] of Object.entries(kept)) {
-      if (typeof text !== "string" || !text || (s.drafts[name] || "").trim()) continue;
-      s.drafts[name] = text; changed(name);
+      if (typeof text !== "string" || !text.trim()) continue;
+      // Not that very text again, nor this same copy's text put back here already (#5163 review: one stored copy is
+      // one draft instance — a later copy with the same words is a new draft, and comes back).
+      const have = s.drafts[name] || "", mark = from ? `${from}\u0000${name}\u0000${text}` : null;
+      if (have === text || (mark && restoredChat.has(mark))) continue;
+      if (mark) restoredChat.add(mark);
+      s.drafts[name] = have.trim() ? `${have}\n\n${text}` : text; changed(name);
     }
   }
   /** #3637: one page-local, compare-and-clear ticket. No outgoing requests or persistent storage. */
