@@ -371,13 +371,14 @@ describe("SubTopicController", () => {
     expect(h.instances["dev-sub1"]?.sub_topic?.keep).toBe(true);
     expect(h.ctl.pendingDeletions()).toEqual([]);
 
-    const c = harness({ git: true, instances: { "dev-sub1": child("dev", { title: "Gone", copied: ["soul.md", ".claude/skills/x/SKILL.md"] }) } });
+    const c = harness({ git: true, instances: { "dev-sub1": child("dev", { title: "Gone", branch: "sub/dev/gone", copied: ["soul.md", ".claude/skills/x/SKILL.md"] }) } });
     c.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 1 });
+    (c.ctl as any).commitPaths = async () => ["work.txt"];
     await c.ctl.sweep();
     c.state.removeError = null;
     expect(await c.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(c.ctl))).toEqual({ ok: true });
-    expect(c.calls.git).toContainEqual(["/w/dev-x", "add", "-A", "--", ".", ":(exclude,literal)soul.md", ":(exclude,literal).claude/skills/x/SKILL.md"]);
-    expect(c.calls.git).toContainEqual(["/w/dev-x", "commit", "-q", "-m", "Sub-topic Gone: work left uncommitted when it was deleted"]);
+    expect(c.calls.git).toContainEqual(["/w/dev-x", "add", "--", ":(literal)work.txt"]);
+    expect(c.calls.git).toContainEqual(["/w/dev-x", "commit", "-q", "-m", "Sub-topic Gone: work left uncommitted when it was deleted", "--only", "--", ":(literal)work.txt"]);
     expect(c.calls.removed).toEqual([["dev-sub1", false]]);
 
     const d = harness({ instances: { "dev-sub1": child("dev") } });
@@ -707,6 +708,7 @@ describe("Prism #5126 r3: grants and pins through every await", () => {
     h.instances["dev-sub1"]!.sub_topic = { ...h.instances["dev-sub1"]!.sub_topic!, state: "archived", archived_by: "close",
       archived_at: new Date(h.state.now - 31 * 86_400_000).toISOString() };
     h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: "/w/a", changes: 1 });
+    (h.ctl as any).commitPaths = async () => ["work.txt"];
     await h.ctl.sweep();
     const writes: string[] = [];
     let admitted = true, open!: () => void;
@@ -744,5 +746,81 @@ describe("Prism #5126 r3: grants and pins through every await", () => {
     await viWait(() => !(h.ctl as any).closing.has("dev-sub1"));
     expect(h.calls.lines.length).toBe(lines);
     expect(h.instances["dev-sub1"]?.sub_topic?.state).toBe("closing");   // the replacement's own record, untouched
+  });
+});
+
+describe("sub-topic boundaries", () => {
+  it("counts linked and oversized entries even when their contents match recorded writes", async () => {
+    const { recordAgendWrite } = await import("../src/agend-written.js");
+    const repo = tmp(), instance = tmp(), target = join(instance, "target");
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(target, "recorded");
+    symlinkSync(target, join(repo, "AGENTS.md"));
+    recordAgendWrite(instance, repo, join(repo, "AGENTS.md"), "recorded");
+    const large = Buffer.alloc(5 * 1024 * 1024);
+    writeFileSync(join(repo, "large"), large);
+    recordAgendWrite(instance, repo, join(repo, "large"), large);
+    expect((await worktreeChanges({ working_directory: repo, worktree_source: repo }, instance))?.changes).toBe(2);
+  });
+
+  it("counts a link to a FIFO without opening its target", async () => {
+    const repo = tmp(), instance = tmp(), pipe = join(instance, "pipe");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("mkfifo", [pipe]);
+    symlinkSync(pipe, join(repo, "AGENTS.md"));
+    // Bound even a regression that blocks inside a synchronous FIFO open.
+    const result = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import { worktreeChanges } from "./src/worktree-changes.ts";
+      const [repo, instance] = process.argv.slice(1);
+      const state = await worktreeChanges({ working_directory: repo, worktree_source: repo }, instance);
+      console.log(state?.changes);
+    `, repo, instance], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+    expect(result.trim()).toBe("1");
+  }, 15_000);
+
+  it("binds held notes and proposals across restart to the original parent", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "Private", startedBy: "Ann" });
+    const { id } = h.ctl.propose("dev", { title: "Draft" }) as { id: string };
+    const restart = () => new SubTopicController((h.ctl as any).host);
+    expect(restart().heldNotes("dev").block).toContain("Private");
+    expect(restart().proposal(id)).toBeTruthy();
+    h.instances.dev = { ...h.instances.dev!, agent_nonce: "b".repeat(32) };
+    for (const ctl of [h.ctl, restart()]) {
+      expect(ctl.heldNotes("dev").block).toBe("");
+      expect(ctl.proposalsOf("dev")).toEqual([]);
+      expect(ctl.proposal(id)).toBeNull();
+      expect(await ctl.answer(id, "dev", "start", "Ann")).toHaveProperty("error");
+    }
+  });
+
+  it("commits only safe work, leaving staged credentials and managed files outside history", async () => {
+    const repo = tmp();
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: repo, encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(repo, "tracked"), "old");
+    git("add", "tracked");
+    git("commit", "-qm", "base");
+    for (const file of ["tracked", "new.txt", ".env.local", "id_rsa", "credentials.json", "cert.pem", "test.key"]) writeFileSync(join(repo, file), "new");
+    writeFileSync(join(repo, "AGENTS.md"), "<!-- AGEND:a:BEGIN -->\nmanaged\n<!-- AGEND:a:END -->\n");
+    git("add", "test.key");
+    const h = harness();
+    const instance = (h.ctl as any).host.instanceDir("dev-sub1");
+    mkdirSync(instance, { recursive: true });
+    const { recordAgendWrite } = await import("../src/agend-written.js");
+    writeFileSync(join(repo, "managed.txt"), "generated");
+    recordAgendWrite(instance, repo, join(repo, "managed.txt"), "generated");
+    git("add", "managed.txt");
+    h.instances["dev-sub1"] = { ...child("dev", { state: "archived", archived_at: new Date(T0 - 40 * DAY).toISOString(), branch: "test" }), working_directory: repo, worktree_source: repo };
+    (h.ctl as any).host.git = async (_cwd: string, args: string[]) => git(...args);
+    h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: repo, changes: 7 });
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions()[0]?.files).toEqual(["tracked", "new.txt"]);
+    writeFileSync(join(repo, "late"), "after the card");
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(h.ctl))).toEqual({ error: "private_worktree_files" });
+    expect(git("ls-tree", "--name-only", "HEAD").trim().split("\n")).toEqual(["new.txt", "tracked"]);
+    expect(git("show", "HEAD:tracked")).toBe("new");
+    expect(git("diff", "--cached", "--name-only").trim().split("\n")).toEqual(["managed.txt", "test.key"]);
+    expect(h.calls.removed).toEqual([]);
   });
 });

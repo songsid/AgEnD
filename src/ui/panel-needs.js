@@ -470,13 +470,18 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
       body = await res.json().catch(() => ({}));
     } catch { /* the generic failure below */ }
     setClaim("acks", pendingKey, res?.ok ? "done" : null);
-    if (res?.ok && action === "keep") toast(t("subTopicNeeds.kept", item.subTopicPending.path));
+    if (body?.error === "private_worktree_files") toast(t("subTopicNeeds.privateFiles"), false);
+    else if (res?.ok && action === "keep") toast(t("subTopicNeeds.kept", item.subTopicPending.path));
     else if (!res?.ok) toast(typeof body.error === "string" && body.error ? body.error : t("app.failed"), false);
   };
   if (item.subTopicPending) return html`<article data-trust="permission" class="n-item" data-sub-topic-pending=${item.subTopicPending.child}>
     <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
     <div class="n-body"><div class="n-title"><strong>${itemReason(item)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
       ${item.subTopicPending.branch ? html`<p class="n-detail">${t("subTopicNeeds.body", item.subTopicPending.branch)}</p>` : null}
+      ${item.subTopicPending.files?.length ? html`<details class="n-detail">
+        <summary>${t("subTopicNeeds.files", item.subTopicPending.files.length)}</summary>
+        <ul>${item.subTopicPending.files.map(file => html`<li key=${file}><bdi>${file}</bdi></li>`)}</ul>
+      </details>` : null}
       <div class="n-actions">
         <button type="button" class="btn btn-sm btn-primary" disabled=${!!pendingAck} onClick=${() => resolvePending("keep")}>${t("subTopicNeeds.keep")}</button>
         ${item.subTopicPending.branch ? html`<button type="button" class="btn btn-sm" disabled=${!!pendingAck} onClick=${() => resolvePending("commit")}>${t("subTopicNeeds.commit")}</button>` : null}
