@@ -4,6 +4,7 @@
  * and `launchctl` on PATH are stubs; npm's prefix is a scratch directory — nothing real is installed or restarted.
  */
 import { spawnSync } from "node:child_process";
+import { readUpdateProgress } from "../src/update-marker.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +110,11 @@ exec '${process.execPath}' "$@"
   // The fleet's launch names its receipt (the record's startedAt; Prism #5177): a refused updater fails only that record.
   // `foreign`: a record that isn't this launch's (another updater's) — never written.
   const startedAt = Date.now();
-  if (c.chat || c.foreign) writeFileSync(marker, JSON.stringify({ startedAt, pid: 1, progress: { stage: "starting", target: { adapterId: "tg", chatId: "c", messageId: "m" } } }));
+  // The record's writer: the launching fleet (a pid no process has, #4858), which holds fleet.lock for a chat launch — a
+  // launch's receipt is written while its writer is still that fleet.
+  const LAUNCHER = 4_200_027;
+  if (c.chat || c.foreign) writeFileSync(marker, JSON.stringify({ startedAt, pid: LAUNCHER, progress: { stage: "starting", target: { adapterId: "tg", chatId: "c", messageId: "m" } } }));
+  if (c.chat) writeFileSync(join(agendHome, "fleet.lock"), JSON.stringify({ pid: LAUNCHER, nonce: "a".repeat(32), createdAt: new Date().toISOString(), role: "fleet" }) + "\n");
   const r = spawnSync(process.execPath, [join(pkg, "dist", "cli.js"), "update"], {
     env: { ...process.env, AGEND_ALLOW_TEST_FLEET_CONTROL: "1", AGEND_INSTANCE_NAME: "", HOME: home, AGEND_HOME: agendHome, PATH: `${bin}:/usr/bin:/bin`, npm_config_prefix: home,
       ...(c.chat ? { AGEND_UPDATE_LAUNCH_RECEIPT: String(startedAt) } : {}) },
@@ -119,7 +124,8 @@ exec '${process.execPath}' "$@"
   return {
     r, calls, out: `${r.stdout}\n${r.stderr}\n${calls.join("\n")}`,
     installs: calls.filter(x => / install -g /.test(x)),
-    marker: existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : null,
+    // As every reader sees it: a launch's receipt-scoped outcome projected onto its record (Prism #5177).
+    marker: existsSync(marker) ? (readUpdateProgress(agendHome) ?? JSON.parse(readFileSync(marker, "utf8"))) : null,
   };
 }
 const pinsFor = (id: string | null) => (id ? { [`@songsid/agend-node-${id}`]: "22.23.3" } : {});

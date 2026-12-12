@@ -237,7 +237,7 @@ describe("the hint after agend update", () => {
     const update = cli.slice(cli.indexOf('.command("update")\n  .description("Update AgEnD'), cli.indexOf('\nprogram\n  .command(', cli.indexOf('.command("update")\n  .description("Update AgEnD')));
     const hint = String.raw`await import\("./windows-shortcuts.js"\)\.then\(m => m\.printUpdateShortcutsHint\(DATA_DIR\)\)\.catch\(`;
     expect(update).toMatch(new RegExp(String.raw`if \(outcome\.ok\) ` + hint));
-    expect(update).toMatch(new RegExp(String.raw`Already up to date[^\n]*\n[^\n]*setUpdateProgressStage[^\n]*\n\s*` + hint));      // a hint never fails an update
+    expect(update).toMatch(new RegExp(String.raw`Already up to date[^\n]*\n[^\n]*updateRecordOutcome\("complete"[^\n]*\n\s*` + hint));   // Prism #5177: the launch's own record      // a hint never fails an update
     expect(update).not.toMatch(/runShortcuts|Install-AgendShortcuts|powershell/);
   });
 });

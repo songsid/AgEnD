@@ -46,10 +46,11 @@ import { homedir, totalmem, freemem, userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
-import { acquireHomeUpdateLock, admitFleetStart, installPrefixOf } from "./home-update-lock.js";
+import { acquireHomeUpdateLock, admitFleetStart, holdsHomeUpdateLock, installPrefixOf } from "./home-update-lock.js";
 import { admitServiceCommand } from "./service-lock.js";
 import { claimHandoff, fleetStartGate, readCurrent } from "./update-journal.js";
 import { unresolvedAttemptRefusal } from "./update-phase.js";
+import { holdHomeForStep, writeUnderHomeLock } from "./update-home-hold.js";
 import { takeSharedLease } from "./state-lease.js";
 import { ensureAgendHome } from "./agend-home.js";
 import { spawnSync, execSync, execFileSync } from "node:child_process";
@@ -72,13 +73,13 @@ import {
   pidAlive,
   processStartMs,
 } from "./update-check.js";
-import { clearUpdateMarker, failLaunchReceipt, markUpdateInProgress, setLaunchReceiptStage, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
+import { clearOwnUpdateMarker, clearUpdateMarker, markUpdateInProgress, setRecordOutcome, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
 import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
 import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detachedProcessStart, detachedProcessExited, type DetachedOwnerState } from "./fleet-stop-budget.js";
 import { fleetServiceOwner } from "./fleet-service-owner.js";
-import { acquireFleetLock, isFleetStartCommandLine, readProcessCommandLine, releaseProcessFleetLock, setProcessFleetLock } from "./fleet-lock.js";
+import { acquireFleetLock, isFleetStartCommandLine, readFleetLockRecord, readProcessCommandLine, releaseProcessFleetLock, setProcessFleetLock } from "./fleet-lock.js";
 import { limitFleetCoreDumps } from "./coredump-filter.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { SYSTEMD_RESTART_TIMEOUT_MS, getServicePath, getSystemServicePath, serviceDefinitionHome } from "./service-installer.js";
@@ -227,37 +228,71 @@ function refuseUpdate(why: string): void {
  * lock — no other updater can be mid-update on this home then. Until it does, a failure lands only on the record its launch
  * handed it (the fleet's receipt); another updater's in-progress record is never written.
  */
-let updateMarkerOwned = false;
+let ownRecordStartedAt: number | null = null;
 function markOwnUpdate(opts: { writerBound?: true } = {}): void {
-  markUpdateInProgress(DATA_DIR, Date.now(), process.pid, opts);
-  updateMarkerOwned = true;
+  const startedAt = sharedWrite("this update's start", () => markUpdateInProgress(DATA_DIR, Date.now(), process.pid, opts));
+  if (startedAt !== false) ownRecordStartedAt = startedAt;
+}
+/**
+ * Prism #5177 (round 3): every outcome is scoped to one record by its startedAt AND its writer — a takeover keeps the
+ * startedAt but not the pid, so another updater's record never matches.
+ * - Owned (this updater wrote its record): that record, while its writer is still this process.
+ * - Not yet owned: the record the launch handed it (its receipt), while its writer is still the fleet that launched it
+ *   (fleet.lock's pid) or this process.
+ */
+function updateRecordOutcome(stage: "failed" | "complete", details: { error?: string; version?: string; warning?: string; cleanupCommand?: string }): boolean {
+  if (ownRecordStartedAt !== null) return setRecordOutcome(DATA_DIR, ownRecordStartedAt, [process.pid], stage, details);
+  if (UPDATE_LAUNCH.receipt === undefined) return false;
+  const launcher = readFleetLockRecord(DATA_DIR)?.pid;
+  return setRecordOutcome(DATA_DIR, UPDATE_LAUNCH.receipt, launcher ? [launcher, process.pid] : [process.pid], stage, details);
 }
 function failUpdateRecord(error: string): void {
-  if (updateMarkerOwned) { if (!setUpdateProgressStage(DATA_DIR, "failed", { error })) clearUpdateMarker(DATA_DIR); return; }
-  if (UPDATE_LAUNCH.receipt !== undefined) failLaunchReceipt(DATA_DIR, UPDATE_LAUNCH.receipt, error);
+  if (updateRecordOutcome("failed", { error })) return;
+  // This updater's own record with no progress to carry the failure (a typed update): removed, only while it is still its own.
+  const own = ownRecordStartedAt;
+  if (own !== null) sharedWrite("removing its record", () => clearOwnUpdateMarker(DATA_DIR, own));
 }
 
 /**
- * Prism #5177: the boundary before a path that restarts the fleet or installs outside the transaction (the same-version
- * repair, the target's own installer). The home update lock — the lock an attempt opens under, and S-230's activation
- * takes — then the journal read again under it: no attempt can open until this process exits (the lock is held till
- * then). `installPrefix` is the install whose fleet the path restarts, so that fleet's start is admitted under it.
+ * Prism #5177 (round 3, leader): `agend update` holds the home update lock — the lock every attempt opens under, and
+ * S-230's activation takes — from its start until it exits, so every write to the shared update record happens under it
+ * (sharedWrite refuses any other) and every gate is read under it, never on a snapshot. `installPrefix` names the install
+ * whose fleet the update restarts (admitFleetStart admits only the holder's own prefix; none, a checkout: its fleet start
+ * is admitted with a note). A step for another prefix swaps the lock (takeHome again), reading the journal again.
  */
-async function holdHomeForUpdate(spec: string, installPrefix: string | null): Promise<string | null> {
-  const [{ randomBytes }, admission] = [await import("node:crypto"), createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null }];
-  // A checkout (no global install prefix): a held lock would keep the fleet it restarts from starting (admitFleetStart
-  // admits only the holder's own prefix), so the journal read is all there is.
-  if (!installPrefix) return unresolvedAttemptSync();
+let heldHome: { installPrefix: string | null; release(): void } | null = null;
+let homeExitHooked = false;
+function releaseHome(): void { const held = heldHome; heldHome = null; held?.release(); }
+function homeLockDeps() {
+  const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null };
+  return { pid: process.pid, processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId,
+    newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) };
+}
+/** Take the home lock (or keep it, for the same prefix) and read the journal under it. Null: held. A string: refused. */
+function takeHome(spec: string, installPrefix: string | null): string | null {
+  // Held for this prefix already: the journal is read again anyway (Fable #5177: every acting step reads it under the lock).
+  if (heldHome && heldHome.installPrefix === installPrefix && holdsHomeUpdateLock(DATA_DIR, process.pid, homeLockDeps())) return unresolvedAttemptSync();
+  releaseHome();
   try { ensureAgendHome(DATA_DIR); } catch (err) { return `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})`; }
-  const { holdHomeForStep } = await import("./update-home-hold.js");
-  return holdHomeForStep({
-    acquire: () => acquireHomeUpdateLock(DATA_DIR, { spec, installPrefix }, {
-      pid: process.pid, processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId,
-      newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: message => console.log(message),
-    }),
+  let lock: { release(): void } | null = null;
+  const why = holdHomeForStep({
+    acquire: () => { const l = acquireHomeUpdateLock(DATA_DIR, { spec, ...(installPrefix ? { installPrefix } : {}) }, homeLockDeps()); if (l.ok) lock = l; return l; },
     unresolved: unresolvedAttemptSync,
-    onExit: release => { process.once("exit", release); },
+    onExit: () => { /* releaseHome, registered once below */ },
   });
+  if (why) return why;
+  if (!lock) return "the home update lock could not be taken";
+  heldHome = { installPrefix, release: (lock as { release(): void }).release };
+  if (!homeExitHooked) { homeExitHooked = true; process.once("exit", releaseHome); }
+  return null;
+}
+/**
+ * The only way this command writes the shared update record (markOwnUpdate, progress stages, the S-312 wait marks, the
+ * cleanup outcome, Go back's claim): checked against the lock file itself right before the write. Not held: not written,
+ * and said on the console. A launch's receipt-scoped outcome (setRecordOutcome) is that launch's own file, not shared.
+ */
+function sharedWrite<T>(what: string, write: () => T): T | false {
+  return writeUnderHomeLock(() => holdsHomeUpdateLock(DATA_DIR, process.pid, homeLockDeps()), what, write, line => console.log(line));
 }
 
 /**
@@ -342,11 +377,11 @@ async function waitForIdleFleetBeforeUpdate(create: boolean): Promise<"go-on" | 
   const r = await w.waitForIdleFleet({
     ask: () => w.askFleetIdle(port, token), sleep: ms => new Promise(res => setTimeout(res, ms)), now: () => performance.now(),
     log: line => console.log(line), maxMs,
-    onWait: () => { marked = m.markUpdateWaiting(DATA_DIR, { now: Date.now(), pid: process.pid, untilMs: maxMs + 60_000, create }); },
+    onWait: () => { marked = sharedWrite("the idle wait", () => m.markUpdateWaiting(DATA_DIR, { now: Date.now(), pid: process.pid, untilMs: maxMs + 60_000, create })) === true; },
     stillMine: () => !marked || m.holdsUpdateWait(DATA_DIR, process.pid),
   });
   if (r === "superseded") return r;
-  if (marked) m.endUpdateWait(DATA_DIR, process.pid, r === "timeout" ? "timeout" : "go-on");
+  if (marked) sharedWrite("the idle wait's end", () => m.endUpdateWait(DATA_DIR, process.pid, r === "timeout" ? "timeout" : "go-on"));
   return r === "timeout" ? "timeout" : "go-on";
 }
 
@@ -393,6 +428,10 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
   const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
   const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
+  // Prism #5177 (round 3): the home update lock first, held until this command exits, the journal read under it — so the
+  // wait's mark below and Go back's claim are written under it (sharedWrite).
+  const homeRefused = takeHome("go back", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
+  if (homeRefused) { console.error(`  ✗ Not gone back: ${homeRefused}. Nothing was changed.`); process.exitCode = 1; return; }
   // A web Go back's record is the fleet's: it is marked waiting, never given a stage here (the fleet writes those).
   const waited = await waitForIdleFleetBeforeUpdate(false);
   if (waited !== "go-on") {
@@ -407,7 +446,8 @@ async function goBackFromCli(committedId: string): Promise<void> {
     waitHandedBack: done => hands.waitHandedBack(done),
     log: line => console.log(line),
     guard: realGoBackGuard,
-    claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
+    claimProgress: () => { const claimed = sharedWrite("Go back's claim", () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch)); return claimed === false ? "this Go back doesn't hold the home update lock" : claimed; },
+    ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, release: releaseHome } } : {}),
   });
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
@@ -1708,11 +1748,11 @@ program
       process.exit(1);
     }
     if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
-    // Prism #5177: an open or unresolved update attempt refuses this command before anything else runs — the same-version
-    // repair below restarts the fleet too, and must not under an attempt's fence. --resolve / --recover (above) stay open.
-    // A snapshot: each path that restarts or installs reads it again under the home update lock (holdHomeForUpdate).
+    // Prism #5177 (round 3): the home update lock, taken now and held until this command exits, then the journal read under
+    // it — an open or unresolved attempt refuses here, before anything else runs, and none can open while this update runs.
+    // Every shared record write below happens under it (sharedWrite). --resolve / --recover (above) stay open.
     {
-      const why = unresolvedAttemptSync();
+      const why = takeHome("agend update", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
       if (why) { refuseUpdate(why); return; }
     }
     // #1871: on launchd the activation boots out the fleet this agent session runs in; the update must outlive that.
@@ -1780,7 +1820,7 @@ program
     // The restart stage, shared by a real update and by the stale-fleet case.
     const restartFleetForUpdate = (command: string, args: string[], version: string): "restarted" | "pending" | "failed" => {
       console.log("  Restarting fleet...");
-      setUpdateProgressStage(DATA_DIR, "stopping", { version });
+      sharedWrite("the restart", () => setUpdateProgressStage(DATA_DIR, "stopping", { version }));
       // `agend restart` may synchronously wait for a Type=notify service to finish
       // a multi-minute stop/start and send READY=1. Keep this parent wrapper alive
       // longer than the restart command's own bounded wait.
@@ -1898,7 +1938,7 @@ program
             if (!cleanupReceipt) return;
             try {
               const { writeCleanupOutcome } = await import("./update-marker.js");
-              writeCleanupOutcome(DATA_DIR, cleanupReceipt, result);
+              sharedWrite("the cleanup outcome", () => writeCleanupOutcome(DATA_DIR, cleanupReceipt, result));
             } catch { /* receipt unverifiable: retire already ran; stdout stands */ }
           };
           if (!retireResult.ok) {
@@ -1985,8 +2025,8 @@ program
         const verified = await verifyInstalled();
         if (!verified.ok) return;
         console.log(`  ✓ v${pkgVersion} verified — restarting the fleet onto it.\n`);
-        // Prism #5177: the journal again, under the home update lock, before the restart (an attempt may have opened since).
-        const held = await holdHomeForUpdate(`restart onto @songsid/agend@${pkgVersion}`, installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
+        // Prism #5177: the restart acts only under the home update lock for this install (held since the command began).
+        const held = takeHome(`restart onto @songsid/agend@${pkgVersion}`, installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
         if (held) { refuseUpdate(held); return; }
         markOwnUpdate();
         await activateVerified(verified, false);
@@ -2010,8 +2050,7 @@ program
         return;
       }
       console.log(`\n  ✓ Already up to date (v${pkgVersion})\n`);
-      // Prism #5177: only the record this launch was handed — another updater's in-progress record is never completed.
-      if (UPDATE_LAUNCH.receipt !== undefined) setLaunchReceiptStage(DATA_DIR, UPDATE_LAUNCH.receipt, "complete", { version: pkgVersion });
+      updateRecordOutcome("complete", { version: pkgVersion });   // Prism #5177: this launch's own record only
       await import("./windows-shortcuts.js").then(m => m.printUpdateShortcutsHint(DATA_DIR)).catch(() => { /* a hint never fails an update */ });
       return;
     }
@@ -2138,7 +2177,7 @@ program
         if (waited === "timeout") {
           const line = `  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`;
           console.error(line);
-          setUpdateProgressStage(DATA_DIR, "failed", { error: line.trim() });
+          failUpdateRecord(line.trim());   // Prism #5177: before any claim — the launch's own record only
           process.exitCode = 1;
           return;
         }
@@ -2148,10 +2187,12 @@ program
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
           waitHandedBack: done => hands.waitHandedBack(done),
-          progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {}); },
+          progress: stage => { sharedWrite(`the ${stage} stage`, () => setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {})); },
           // Prism #5177: the record is written once the home lock is held and nothing stands in the way ("preparing" until the
           // barrier holds; S-252).
           homeHeld: () => markOwnUpdate({ writerBound: true }),
+          // Prism #5177 (round 3): the home lock this command has held since it began (used when it names this prefix).
+          ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, release: releaseHome } } : {}),
           log: line => console.log(line),
         });
         // Prism #5177: an open or unresolved attempt found under the home lock stops here — never today's updater after it.
@@ -2164,7 +2205,9 @@ program
         const words = phase2Words(r, targetVersion);
         for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
         // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command.
-        setUpdateProgressStage(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
+        // Prism #5177: the home lock is released by now — the outcome goes to this updater's own record only (a successor's
+        // record, published meanwhile, is never written).
+        updateRecordOutcome(words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
           : { version: targetVersion, ...(words.notice ? { warning: words.notice, ...(words.command ? { cleanupCommand: words.command } : {}) } : {}) });
         process.exitCode = words.exitCode;
         return;
@@ -2196,11 +2239,11 @@ program
       // the one npm installs into, so the fleet it restarts is admitted under this hold.
       let installerPrefix: string | null = npmPrefixFound;
       try { if (npmPrefixFound) installerPrefix = realpathSync(npmPrefixFound); } catch { /* as found */ }
-      const held = await holdHomeForUpdate(pkg, installerPrefix);
+      const held = takeHome(pkg, installerPrefix);
       if (held) { refuseUpdate(held); return; }
       console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`);
       markOwnUpdate();
-      setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion! });
+      sharedWrite("its download", () => setUpdateProgressStage(DATA_DIR, "downloading", { version: targetVersion! }));
       // AGEND_UPDATE_OWNER_PID: the marker this process just wrote is the installer's to carry on (and no one else's).
       // M-3812: from the filesystem (drive) root, never the folder `agend update` was started in. Inside a project npm
       // exec puts its node_modules/.bin first on PATH, and the installer would run on that project's own `node`. `pkg`
@@ -2212,7 +2255,7 @@ program
       // The installer records its own failure; one that never started (npm could not fetch it) is recorded here.
       const progress = readUpdateProgress(DATA_DIR)?.progress;
       if (progress && progress.stage !== "failed" && progress.stage !== "complete") {
-        setUpdateProgressStage(DATA_DIR, "failed", { error: `the installer for ${pkg} did not run (npm exec exited ${installer.status ?? installer.signal ?? installer.error?.message}); nothing was changed` });
+        failUpdateRecord(`the installer for ${pkg} did not run (npm exec exited ${installer.status ?? installer.signal ?? installer.error?.message}); nothing was changed`);
       }
       process.exitCode = installer.status || 1;
       return;
@@ -2285,16 +2328,15 @@ program
           // A home no fleet has made yet (an update right after a fresh install) is made here, privately, as the fleet
           // lock makes it: the lock lives in it, and a missing home is no reason to refuse.
           try { ensureAgendHome(DATA_DIR); } catch (err) { return { ok: false as const, path: DATA_DIR, reason: `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})` }; }
-          const home = acquireHomeUpdateLock(DATA_DIR, { spec: pkg, installPrefix }, lockDeps);
-          if (!home.ok) return home;
-          // Prism #5177: the journal again under the home update lock, before npm changes anything.
-          const unresolved = unresolvedAttemptSync();
-          if (unresolved) { home.release(); return { ok: false as const, path: DATA_DIR, reason: unresolved }; }
+          // Prism #5177 (round 3): this install's home lock — the one held since the command began when it names this prefix,
+          // else swapped, the journal read again under it — before npm changes anything. Held until this process exits.
+          const homeRefused = takeHome(pkg, installPrefix);
+          if (homeRefused) return { ok: false as const, path: DATA_DIR, reason: homeRefused };
           markOwnUpdate();
-          setUpdateProgressStage(DATA_DIR, "downloading");
+          sharedWrite("its download", () => setUpdateProgressStage(DATA_DIR, "downloading"));
           const lock = acquireInstallLock(prefix, { spec: pkg, agendHome: DATA_DIR }, lockDeps);
-          if (!lock.ok) { home.release(); return lock; }
-          releaseLock = () => { lock.release(); home.release(); };
+          if (!lock.ok) return lock;
+          releaseLock = () => { lock.release(); };
           return { ok: true, token: lock.token };
         },
       },
@@ -2319,7 +2361,7 @@ program
     const agendPath = installed.agendPath;
     const newVersion = installed.version;
     console.log(`\n  ✓ Installed: v${newVersion} (${agendPath}; opened a database on its Node)`);
-    setUpdateProgressStage(DATA_DIR, "installed", { version: newVersion });
+    sharedWrite("the install", () => setUpdateProgressStage(DATA_DIR, "installed", { version: newVersion }));
 
     await activateVerified(installed, needsSudo);
   });

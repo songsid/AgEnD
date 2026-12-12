@@ -70,6 +70,12 @@ export interface Phase2Env {
    */
   homeHeld?(): void;
   /**
+   * Prism #5177 (round 3): the home update lock the caller already holds (taken at `agend update`'s start and kept till it
+   * exits, so every shared record write happens under it). Used as this update's own when it names the same install
+   * prefix — never released here; otherwise released first and the lock taken afresh for this prefix.
+   */
+  heldHome?: { installPrefix: string | null; release(): void };
+  /**
    * The update receipt's stage (Fable part 5 (d)), in today's words: stopping (the old fleet), downloading (the
    * install), installed, starting (the trial, its proof and the commit — minutes, with the fleet's own hold notice).
    */
@@ -91,9 +97,12 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
   const releaseAll = () => { lease?.release(); lease = null; for (const l of held.splice(0).reverse()) if (l.ok) l.release(); };
   try {
     // 1. home → prefix → service (§3.4), each proven free or its holder proven gone.
-    const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: i.prefix }, x.lockDeps);
-    if (!home.ok) return { ran: false, reason: home.reason };
-    held.push(home);
+    if (!(x.heldHome && x.heldHome.installPrefix === i.prefix)) {
+      x.heldHome?.release();
+      const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: i.prefix }, x.lockDeps);
+      if (!home.ok) return { ran: false, reason: home.reason };
+      held.push(home);
+    }
     // Prism #5177: the journal again under the home lock — the lock every attempt opens under. Open, unresolved or unreadable
     // is terminal (no updater may run under it); a closing one is finished by openAttempt below.
     const journal = readCurrent(i.home, io);
@@ -243,9 +252,13 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
   let lease: Lease | null = null;
   const releaseAll = () => { lease?.release(); lease = null; for (const l of held.splice(0).reverse()) if (l.ok) l.release(); };
   try {
-    const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: prefixPath }, x.lockDeps);
-    if (!home.ok) return { ran: false, reason: home.reason };
-    held.push(home);
+    // Prism #5177 (round 3): the caller's held home lock when it names this install's prefix; otherwise afresh.
+    if (!(x.heldHome && x.heldHome.installPrefix === prefixPath)) {
+      x.heldHome?.release();
+      const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: prefixPath }, x.lockDeps);
+      if (!home.ok) return { ran: false, reason: home.reason };
+      held.push(home);
+    }
     const prefix = acquireInstallLock(prefixPath, { spec, agendHome: i.home }, x.lockDeps);
     if (!prefix.ok) return { ran: false, reason: prefix.reason };
     held.push(prefix);

@@ -23,3 +23,17 @@ export function holdHomeForStep(d: HomeHoldDeps): string | null {
   d.onExit(() => home.release());
   return null;
 }
+
+/**
+ * Prism #5177 (round 3, leader): an updater's write to the SHARED update record (the marker every reader and every other
+ * updater sees) happens only while this process holds the home update lock — `held` reads the lock file itself, right
+ * before the write. Not held: not written, and said (`log`). A launch's receipt-scoped outcome is that launch's own file and
+ * doesn't come here; the fleet's own launch records are the fleet's, written before any updater runs.
+ */
+export function writeUnderHomeLock<T>(held: () => boolean, what: string, write: () => T, log: (line: string) => void): T | false {
+  if (!held()) {
+    log(`  (the update record wasn't changed for ${what}: this update doesn't hold the home update lock)`);
+    return false;
+  }
+  return write();
+}

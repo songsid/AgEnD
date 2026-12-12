@@ -122,20 +122,61 @@ describe("Prism #5177: an unresolved attempt refuses every updater path, the sam
     expect(selectUpdatePhase(base)).toEqual({ refuse: true, why: unresolvedAttemptRefusal(base) });
   });
 
-  it("cli.ts: checked after --resolve / --recover (they stay open) and before launchd's hand-off, the same-version branch and every probe", () => {
+  it("cli.ts: the home lock is taken (and the journal read under it) after --resolve / --recover and before launchd's hand-off, the same-version branch and every probe", () => {
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const action = cli.slice(cli.indexOf('.command("update")'));
-    const at = action.indexOf("const why = unresolvedAttemptSync();\n      if (why) { refuseUpdate(why); return; }");
+    const at = action.indexOf('const why = takeHome("agend update", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));\n      if (why) { refuseUpdate(why); return; }');
     expect(at).toBeGreaterThan(action.indexOf("await resolveOrRecover(opts);"));
     for (const later of ["handOffLaunchdActivation(\"update\")", "if (shouldSkipUpdate(pkgVersion, targetVersion, opts.force)) {", "── M-3770 2.5: the update transaction (Phase 2)"]) {
       expect(action.indexOf(later), later).toBeGreaterThan(at);
     }
   });
+
 });
 
-describe("Prism #5177 round 2 / leader sweep: every gate re-made under the home lock its step holds; no other updater's record written", () => {
+describe("Prism #5177 round 3 / leader: no shared write without the home lock, no snapshot gate, refusals only on the launch's own receipt", () => {
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
   const action = cli.slice(cli.indexOf('.command("update")'));
+  const SHARED = /\b(setUpdateProgressStage|markUpdateInProgress|markUpdateWaiting|endUpdateWait|clearOwnUpdateMarker|clearUpdateMarker|writeCleanupOutcome|claimGoBackProgress|beginUpdateProgress|beginClaimedUpdateProgress)\(/;
+
+  it("THE CLASS: every shared update-record write in cli.ts goes through sharedWrite (the home-lock check), and sharedWrite refuses without the lock", async () => {
+    const unguarded = cli.split("\n").map((line, n) => ({ line, n: n + 1 })).filter(({ line }) => SHARED.test(line) && !/\bimport\b/.test(line) && !line.includes("sharedWrite("));
+    expect(unguarded, "a shared write outside sharedWrite").toEqual([]);
+    expect(cli).toMatch(/function sharedWrite<T>\(what: string, write: \(\) => T\): T \| false \{\s*return writeUnderHomeLock\(\(\) => holdsHomeUpdateLock\(DATA_DIR, process\.pid, homeLockDeps\(\)\), what, write, line => console\.log\(line\)\);/);
+    const { writeUnderHomeLock } = await import("../src/update-home-hold.js");
+    const said: string[] = []; let wrote = 0;
+    expect(writeUnderHomeLock(() => false, "the restart", () => ++wrote, l => said.push(l))).toBe(false);
+    expect([wrote, said]).toEqual([0, ["  (the update record wasn't changed for the restart: this update doesn't hold the home update lock)"]]);
+    expect(writeUnderHomeLock(() => true, "the restart", () => ++wrote, l => said.push(l))).toBe(1);
+  });
+
+  it("…and the check reads the lock file itself: held by this process is held; free, or another live process's, isn't", async () => {
+    const { acquireHomeUpdateLock, holdsHomeUpdateLock } = await import("../src/home-update-lock.js");
+    const START = "Sat Dec 12 08:00:00 2026";
+    const deps = (pid: number) => ({ pid, processStart: (p: number) => (p === process.pid || p === 4_200_019 ? START : null), exists: (p: number) => p === process.pid || p === 4_200_019,
+      newToken: () => "a".repeat(32), now: () => new Date(), log: () => {} });
+    const home = scratch();
+    expect(holdsHomeUpdateLock(home, process.pid, deps(process.pid)), "free").toBe(false);
+    const mine = acquireHomeUpdateLock(home, { spec: "agend update" }, deps(process.pid));
+    expect(mine.ok).toBe(true);
+    expect(holdsHomeUpdateLock(home, process.pid, deps(process.pid))).toBe(true);
+    if (mine.ok) mine.release();
+    const other = acquireHomeUpdateLock(home, { spec: "agend update" }, deps(4_200_019));
+    expect(other.ok).toBe(true);
+    expect(holdsHomeUpdateLock(home, process.pid, deps(process.pid)), "another live updater's").toBe(false);
+  });
+
+  it("Fable #5177 (a): a checkout's lock names no prefix, and a fleet start beside it is still admitted (with a note) — so a checkout's restart can act under the lock", async () => {
+    const { acquireHomeUpdateLock, admitFleetStart } = await import("../src/home-update-lock.js");
+    const START = "Sat Dec 12 08:00:00 2026";
+    const deps = (pid: number) => ({ pid, processStart: (p: number) => (p === process.pid || p === 4_200_023 ? START : null), exists: (p: number) => p === process.pid || p === 4_200_023,
+      newToken: () => "b".repeat(32), now: () => new Date(), log: () => {} });
+    const home = scratch();
+    const update = acquireHomeUpdateLock(home, { spec: "agend update" }, deps(4_200_023));      // the updater: no install prefix
+    expect(update.ok).toBe(true);
+    const start = admitFleetStart(home, null, deps(process.pid));                               // the checkout's fleet starting
+    expect(start).toMatchObject({ ok: true, note: expect.stringMatching(/^the home update lock could not be taken/) });
+  });
 
   it("the boundary: clear at the first read but open when the step comes — refused, the lock released at once, nothing held", async () => {
     const { holdHomeForStep } = await import("../src/update-home-hold.js");
@@ -145,11 +186,7 @@ describe("Prism #5177 round 2 / leader sweep: every gate re-made under the home 
       unresolved: () => { log.push("journal"); return journal(); },
       onExit: () => { log.push("held-till-exit"); },
     });
-    let opened = false;
-    const first = opened ? "open" : null;                                   // the command's first read: nothing in the way
-    expect(first).toBeNull();
-    opened = true;                                                           // an attempt opens during the version lookup
-    expect(holdHomeForStep(deps(() => opened ? "an update is already in progress (x, opened)" : null))).toBe("an update is already in progress (x, opened)");
+    expect(holdHomeForStep(deps(() => "an update is already in progress (x, opened)"))).toBe("an update is already in progress (x, opened)");
     expect(log).toEqual(["journal", "release"]);
     log.length = 0;
     expect(holdHomeForStep(deps(() => null))).toBeNull();
@@ -161,50 +198,53 @@ describe("Prism #5177 round 2 / leader sweep: every gate re-made under the home 
     expect(log).toEqual(["journal", "release"]);
   });
 
-  it("cli.ts: the same-version restart, the target's installer and the in-process install each read the journal under the home lock, then write their record", () => {
-    const restart = action.indexOf("const held = await holdHomeForUpdate(`restart onto @songsid/agend@${pkgVersion}`");
-    expect(restart).toBeGreaterThan(0);
-    expect(action.indexOf("markOwnUpdate();\n        await activateVerified(verified, false);")).toBeGreaterThan(restart);
-    const installer = action.indexOf("const held = await holdHomeForUpdate(pkg, installerPrefix);");
+  it("cli.ts: no snapshot gate — the journal is read only under the lock (takeHome); the restart, the installer and the in-process install each act under this install's lock", () => {
+    // Read only inside takeHome — under the lock, on both its paths (Fable #5177: a held lock still reads it again).
+    const take = cli.slice(cli.indexOf("function takeHome("), cli.indexOf("function sharedWrite<T>"));
+    expect(cli.match(/unresolvedAttemptSync\(\)(?!:)/g)?.length, "one direct call: takeHome's held path").toBe(1);
+    expect(take).toMatch(/holdsHomeUpdateLock\(DATA_DIR, process\.pid, homeLockDeps\(\)\)\) return unresolvedAttemptSync\(\);/);
+    expect(take).toMatch(/unresolved: unresolvedAttemptSync,/);
+    expect(action.indexOf("const held = takeHome(`restart onto @songsid/agend@${pkgVersion}`")).toBeLessThan(action.indexOf("markOwnUpdate();\n        await activateVerified(verified, false);"));
+    const installer = action.indexOf("const held = takeHome(pkg, installerPrefix);");
     expect(installer).toBeGreaterThan(action.indexOf("if (viaInstaller) {"));
-    expect(action.indexOf('const installer = spawnSync("npm", ["exec", "--yes", "--package", pkg, "--", "agend-install", "--upgrade"')).toBeGreaterThan(action.indexOf("markOwnUpdate();", installer));
-    const lock = action.indexOf("const home = acquireHomeUpdateLock(DATA_DIR, { spec: pkg, installPrefix }, lockDeps);");
-    expect(action.slice(lock, lock + 700)).toMatch(/if \(!home\.ok\) return home;[\s\S]*?const unresolved = unresolvedAttemptSync\(\);\s*if \(unresolved\) \{ home\.release\(\); return \{ ok: false as const, path: DATA_DIR, reason: unresolved \}; \}\s*markOwnUpdate\(\);/);
+    expect(action.indexOf('const installer = spawnSync("npm", ["exec", "--yes", "--package", pkg, "--", "agend-install", "--upgrade"')).toBeGreaterThan(installer);
+    expect(action).toMatch(/const homeRefused = takeHome\(pkg, installPrefix\);\s*if \(homeRefused\) return \{ ok: false as const, path: DATA_DIR, reason: homeRefused \};\s*markOwnUpdate\(\);/);
+    const goBack = cli.slice(cli.indexOf("async function goBackFromCli"), cli.indexOf("async function resolveOrRecover"));
+    expect(goBack.indexOf('const homeRefused = takeHome("go back"')).toBeLessThan(goBack.indexOf("await waitForIdleFleetBeforeUpdate(false)"));
   });
 
-  it("cli.ts: a terminal ran:false stops the command before today's updater; the transaction writes its record only once the home lock is held", () => {
+  it("cli.ts: a terminal ran:false stops before today's updater; both runners get the held lock; the final outcome and the timeout go to this update's own record only", () => {
     const stop = action.indexOf("if (!r.ran && r.terminal) { refuseUpdate(r.reason); return; }");
     expect(stop).toBeGreaterThan(0);
     expect(action.indexOf("The update transaction can't run here")).toBeGreaterThan(stop);
-    expect(action).toMatch(/homeHeld: \(\) => markOwnUpdate\(\{ writerBound: true \}\),/);
-  });
-
-  it("cli.ts: the update record is written only through markOwnUpdate; refusals before it reach only the launch's receipt", () => {
-    expect(cli.match(/markUpdateInProgress\(/g)?.length, "one writer: markOwnUpdate").toBe(1);
-    expect(cli).toMatch(/function markOwnUpdate\(opts: \{ writerBound\?: true \} = \{\}\): void \{\s*markUpdateInProgress\(DATA_DIR, Date\.now\(\), process\.pid, opts\);\s*updateMarkerOwned = true;/);
-    expect(cli).toMatch(/function failUpdateRecord\(error: string\): void \{\s*if \(updateMarkerOwned\) \{[^}]*\}[^\n]*\n\s*if \(UPDATE_LAUNCH\.receipt !== undefined\) failLaunchReceipt\(DATA_DIR, UPDATE_LAUNCH\.receipt, error\);/);
-    const early = action.slice(0, action.indexOf("if (shouldSkipUpdate("));
-    expect(early, "no direct record write before the same-version branch").not.toMatch(/setUpdateProgressStage\(DATA_DIR, "failed"/);
+    expect(cli.match(/\.\.\.\(heldHome \? \{ heldHome: \{ installPrefix: heldHome\.installPrefix, release: releaseHome \} \} : \{\}\),/g)).toHaveLength(2);
+    expect(action).toMatch(/updateRecordOutcome\(words\.exitCode \? "failed" : "complete"/);
+    expect(action).toMatch(/the fleet isn't idle — nothing was changed\.`;\s*console\.error\(line\);\s*failUpdateRecord\(line\.trim\(\)\);/);
+    expect(cli).toMatch(/function updateRecordOutcome\([^)]*\): boolean \{\s*if \(ownRecordStartedAt !== null\) return setRecordOutcome\(DATA_DIR, ownRecordStartedAt, \[process\.pid\], stage, details\);/);
     const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(fm).toMatch(/\.\.\.\(own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\) \} : \{\}\),/);
   });
 });
 
-describe("Prism #5177 round 2: a launch's receipt is the only record a refused updater writes", () => {
-  it("failLaunchReceipt / setLaunchReceiptStage: only the matching receipt, never a completed one, never another updater's", async () => {
-    const { beginUpdateProgress, failLaunchReceipt, setLaunchReceiptStage, readUpdateProgress } = await import("../src/update-marker.js");
+describe("Prism #5177 round 3: an outcome lands on exactly one record — its startedAt AND its writer", () => {
+  it("setRecordOutcome: a takeover (same startedAt, another updater's pid) is never written; the launch's own writer is; a completed record never changes", async () => {
+    const { beginUpdateProgress, markUpdateInProgress, setRecordOutcome, readUpdateProgress } = await import("../src/update-marker.js");
     const { webUpdateTarget } = await import("../src/web-update.js");
-    const home = scratch(), mine = Date.now() - 5_000, other = mine + 1_000;
-    beginUpdateProgress(home, webUpdateTarget(other), other);                 // another updater's in-progress record
+    const home = scratch(), at = Date.now() - 5_000, LAUNCHER = process.pid, OTHER = 4_200_021;
+    beginUpdateProgress(home, webUpdateTarget(at), at);                      // the fleet's launch record (writer: this pid here)
+    markUpdateInProgress(home, Date.now(), OTHER);                           // another updater takes it over: startedAt kept, pid changed
     const before = readFileSync(join(home, "update-in-progress.json"), "utf8");
-    expect(failLaunchReceipt(home, mine, "Not updated: x")).toBe(false);
-    expect(setLaunchReceiptStage(home, mine, "complete", { version: "2.5.0" })).toBe(false);
+    expect(setRecordOutcome(home, at, [LAUNCHER], "failed", { error: "Not updated: x" }), "same startedAt, another writer").toBe(false);
+    expect(readUpdateProgress(home)!.progress.stage).toBe("preparing");
     expect(readFileSync(join(home, "update-in-progress.json"), "utf8")).toBe(before);
-    beginUpdateProgress(home, webUpdateTarget(mine), mine);                   // this launch's own receipt
-    expect(failLaunchReceipt(home, mine, "Not updated: x")).toBe(true);
-    expect(readUpdateProgress(home)!.progress).toMatchObject({ stage: "failed", error: "Not updated: x" });
-    beginUpdateProgress(home, webUpdateTarget(mine), mine);
-    expect(setLaunchReceiptStage(home, mine, "complete", { version: "2.5.0" })).toBe(true);
-    expect(failLaunchReceipt(home, mine, "late")).toBe(false);                // completed: never failed afterwards
+    beginUpdateProgress(home, webUpdateTarget(at), at);                      // the launch's own record again
+    const shared = readFileSync(join(home, "update-in-progress.json"), "utf8");
+    expect(setRecordOutcome(home, at, [LAUNCHER], "failed", { error: "Not updated: x" })).toBe(true);
+    expect(readUpdateProgress(home)!.progress).toMatchObject({ stage: "failed", error: "Not updated: x", failedStage: "preparing" });
+    expect(readFileSync(join(home, "update-in-progress.json"), "utf8"), "the shared marker itself is never rewritten").toBe(shared);
+    beginUpdateProgress(home, webUpdateTarget(at + 1), at + 1);
+    expect(setRecordOutcome(home, at + 1, [LAUNCHER], "complete", { version: "2.5.0" })).toBe(true);
+    expect(setRecordOutcome(home, at + 1, [LAUNCHER], "failed", { error: "late" }), "completed: never failed afterwards").toBe(false);
+    expect(setRecordOutcome(home, at + 2, [LAUNCHER], "failed", { error: "x" }), "another receipt").toBe(false);
   });
 });
