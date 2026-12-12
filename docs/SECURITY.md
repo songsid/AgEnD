@@ -15,6 +15,8 @@ AgEnD defends against:
 
 A process running as the **same OS user as the fleet** is treated as the owner (fleet decision 64a289a0, #3327). Such a process can read `~/.agend/web.token`, edit `fleet.yaml`, read credentials and run the CLIs directly. Blocking it on one HTTP route would give no real protection. Use a separate OS user, or an isolated container, for anything that must not have the owner's authority.
 
+AgEnD stores each agent's secrets separately and encrypts them outside the workspace. The Fleet's OS account can read the encryption key, so other agents running as that account can still access those secrets. Deleting an agent discards AgEnD's copy of its secrets. Replacing an agent with `replace_instance` keeps them for its fresh session.
+
 Inside that model, AgEnD still keeps sensitive steps on the human path, as defence in depth, without adding clicks:
 - **The host's sign-in code:** `/auth/issue-code`, which is what `agend web` uses, answers only a direct request from this computer: a loopback peer and a loopback Host, with no forwarding header. The web token used from elsewhere, or through a proxy, cannot mint a dashboard session. You can still type the printed code into a browser anywhere.
 - **Pairing a computer:** creating a pairing code and approving a computer take an administrator session on the directly reached dashboard, with its cookie and CSRF value. These are the page's own **Connect a computer** and **Approve computer** buttons. The bare `X-Agend-Token` header is refused.

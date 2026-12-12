@@ -87,6 +87,14 @@ export class SecretRequests {
   bind(id: string, messageId: string): void { const r = this.open.get(id); if (r) r.messageId = messageId; }
   get(id: string): SecretRequest | undefined { return this.open.get(id); }
 
+  /** A removed instance's open forms cannot save into a future instance with the same name. */
+  forgetInstance(instance: string): SecretRequest[] {
+    const removed = [...this.open.values()].filter(r => r.instance === instance);
+    for (const r of removed) this.end(r.id);
+    this.asked.delete(instance);
+    return removed;
+  }
+
   /** Whether `actor` may answer ask `id` now: the open ask, or why not. Nothing changes (a Discord click asks this). */
   check(id: string, actor: { adapterId: string; userId: string }): SecretRequest | { refused: SecretClaimRefusal; request?: SecretRequest } {
     const r = typeof id === "string" ? this.open.get(id) : undefined;

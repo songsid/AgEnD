@@ -253,6 +253,7 @@ export function getUnsafeInstanceDaemonPidReason(pid: number, dataDir: string): 
 export interface CredentialHold { published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void }
 
 export interface LifecycleContext {
+  commitInstanceRemoval?(name: string, persist: () => void): void;
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
@@ -536,6 +537,8 @@ export interface LifecycleReplaceArgs {
   name: string;
   reason?: string;
 }
+
+class ReplacementGrantEndedError extends Error {}
 
 /** Suppress duplicate auth alerts for the same backend within this window. */
 const AUTH_ALERT_COOLDOWN_MS = 5 * 60_000;
@@ -3046,9 +3049,14 @@ export class InstanceLifecycle {
       };
       // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
       // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
-      const commit = (): void => {
+      const commitAndPersist = (): void => {
         commitTo();
         persist();
+      };
+      const commit = (): void => {
+        check();
+        if (this.ctx.commitInstanceRemoval) this.ctx.commitInstanceRemoval(name, commitAndPersist);
+        else commitAndPersist();
       };
       if (execution) execution.mutate(commit); else { check(); commit(); }
     } catch (error) {
@@ -3585,13 +3593,32 @@ export class InstanceLifecycle {
   async handleReplace(
     args: LifecycleReplaceArgs,
     respond: (result: unknown, error?: string) => void,
+    stillGranted?: () => boolean,
+  ): Promise<void> {
+    try {
+      await this.runTransition(args.name, transition => this.replaceInTransition(args, respond, transition, stillGranted));
+    } catch (error) {
+      if (!(error instanceof ReplacementGrantEndedError)) throw error;
+      respond(null, "The replacement stopped because the target or your authority changed. Check the agent's status before trying again.");
+    }
+  }
+
+  private async replaceInTransition(
+    args: LifecycleReplaceArgs,
+    respond: (result: unknown, error?: string) => void,
+    transition: TransitionHandle,
+    stillGranted?: () => boolean,
   ): Promise<void> {
     const instanceName = args.name;
     const reason = args.reason || "replaced";
 
     const oldConfig = this.ctx.fleetConfig?.instances[instanceName];
+    if (stillGranted && !stillGranted()) throw new ReplacementGrantEndedError();
     if (!oldConfig) { respond(null, `Instance not found: ${instanceName}`); return; }
     if (oldConfig.general_topic) { respond(null, "Cannot replace the General instance"); return; }
+    const check = (): void => {
+      if (this.ctx.fleetConfig?.instances[instanceName] !== oldConfig || (stillGranted && !stillGranted())) throw new ReplacementGrantEndedError();
+    };
 
     // 1. Collect handover context from daemon ring buffer (before stopping)
     let handoverContext = "";
@@ -3605,26 +3632,30 @@ export class InstanceLifecycle {
     const topicId = savedConfig.topic_id;
 
     // 3. Stop old instance (reversible — config still in fleet.yaml)
-    await this.stop(instanceName);
+    await this.stop(instanceName, transition, undefined, check);
+    check();
     const oldIpc = this.ctx.instanceIpcClients.get(instanceName);
-    if (oldIpc) { await oldIpc.close(); this.ctx.instanceIpcClients.delete(instanceName); }
-
-    // 4. Release routing for the replacement, which uses the same name and topic.
-    // Leave the config in place between saves so other instances keep that identity as their parent.
-    if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
+    if (oldIpc) {
+      await oldIpc.close();
+      check();
+      if (this.ctx.instanceIpcClients.get(instanceName) === oldIpc) this.ctx.instanceIpcClients.delete(instanceName);
+    }
 
     // 5. Clean instanceDir to avoid stale rotation-state.json / crash-history
     const instanceDir = this.ctx.getInstanceDir(instanceName);
     // The replacement starts a fresh context: forget the conversations the old one owned (kiro, #906).
     try {
       const { createBackend } = await import("./backend/factory.js");
+      check();
       const effective = savedConfig.backend ?? this.ctx.fleetConfig?.defaults?.backend ?? "claude-code";
       createBackend(effective, instanceDir)?.forget?.(instanceName);
-    } catch { /* best effort */ }
+    } catch (error) { if (error instanceof ReplacementGrantEndedError) throw error; }
     try {
       const { rm } = await import("node:fs/promises");
+      check();
       await rm(instanceDir, { recursive: true, force: true });
-    } catch { /* best effort */ }
+    } catch (error) { if (error instanceof ReplacementGrantEndedError) throw error; }
+    check();
 
     // 6. Create new instance with same config, reusing topic AND name: a
     // respawn is not a rename, so an old long name keeps its long form and
@@ -3637,17 +3668,23 @@ export class InstanceLifecycle {
     // M-4372: nor is it the agent its creator made, or the creator of the old one's children: a fresh nonce of its own
     // and no creator, in the same save (a rollback restores the old entry, nonces included).
     renewProvenance(instanceConfig);
+    const ownsReplacement = () => this.ctx.fleetConfig?.instances[newName] === instanceConfig;
     try {
+      // Commit the replacement under the old entry's grant. Its own config keeps the topic, name and secret partition.
+      if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });
       this.ctx.saveFleetConfig();
 
-      await this.start(newName, instanceConfig, true);
+      await this.start(newName, instanceConfig, true, undefined, transition);
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
       await this.ctx.connectIpcToInstance(newName);
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
 
       // 7. Send handover context via fleet_inbound (standard message delivery path)
       if (handoverContext) {
         await new Promise(r => setTimeout(r, 3_000));
+        if (!ownsReplacement()) throw new ReplacementGrantEndedError();
         const newIpc = this.ctx.instanceIpcClients.get(newName);
         if (newIpc) {
           const handoverMsg = `[system:handover]\nYou are replacing instance "${instanceName}" (reason: ${reason}).\n\n${handoverContext}\n\nResume work based on this context. Do NOT reply to this message — wait for the next user message.`;
@@ -3669,7 +3706,9 @@ export class InstanceLifecycle {
       });
     } catch (err) {
       // Rollback: restore old instance config (new instance failed to start)
-      if (this.daemons.has(newName)) await this.stop(newName).catch(() => {});
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
+      if (this.daemons.has(newName)) await this.stop(newName, transition).catch(() => {});
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
       delete this.ctx.fleetConfig!.instances[newName];
       // Restore old config so user doesn't lose both instances
       this.ctx.fleetConfig!.instances[instanceName] = savedConfig;

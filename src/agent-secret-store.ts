@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { readdirSync, realpathSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { AgentSecretError, validSecretName, validSecretValue } from "./agent-secrets.js";
@@ -109,23 +109,59 @@ export class AgentSecretStore {
   private metaPath(name: string): string { return join(this.directory, `${name}.meta.json`); }
   private aad(name: string): Buffer { return Buffer.from(`agend.agent-secret.v1\0${this.instance}\0${name}`); }
 
+  private withRootWrite<T>(work: () => T): T {
+    const path = join(this.root, ".write-lock.sqlite");
+    if (!checkedSecretPath(path, "file")) {
+      try { writeSecretBytes(path, Buffer.alloc(0), false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+    if (!checkedSecretPath(path, "file")) throw new AgentSecretError("folder");
+    // SQLite owns the cross-process lock and releases it if a CLI exits during a file update.
+    const coordination = new Database(path, { fileMustExist: true, timeout: 2_000 });
+    try { return coordination.transaction(work).immediate(); }
+    finally { coordination.close(); }
+  }
+
   private withWrite<T>(create: boolean, work: () => T): T {
     return protect(() => {
       const rootExists = secretDirectory(this.root, false);
       if (!rootExists && !create) throw new AgentSecretError("not_found");
       this.key(!rootExists && create).fill(0);
       if (!rootExists) secretDirectory(this.root, true);
-      if (!secretDirectory(this.directory, create)) throw new AgentSecretError("not_found");
-      const path = join(this.root, ".write-lock.sqlite");
-      if (!checkedSecretPath(path, "file")) {
-        try { writeSecretBytes(path, Buffer.alloc(0), false); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      return this.withRootWrite(() => {
+        if (!secretDirectory(this.directory, create)) throw new AgentSecretError("not_found");
+        return work();
+      });
+    });
+  }
+
+  /** Detach the partition before publishing the removal, and restore it if that save fails. */
+  removePartition(persist: () => void, assertWritable: () => void): boolean {
+    if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) {
+      persist();
+      return true;
+    }
+    assertWritable();
+    return this.withRootWrite(() => {
+      if (!secretDirectory(this.directory, false)) { persist(); return true; }
+      const retired = join(this.root, `.removed-${randomUUID()}`);
+      renameSync(this.directory, retired);
+      try {
+        syncSecretDirectory(this.root);
+        persist();
+      } catch (error) {
+        renameSync(retired, this.directory);
+        syncSecretDirectory(this.root);
+        throw error;
       }
-      if (!checkedSecretPath(path, "file")) throw new AgentSecretError("folder");
-      // SQLite owns the cross-process lock and releases it if a CLI exits during a file update.
-      const coordination = new Database(path, { fileMustExist: true, timeout: 2_000 });
-      try { return coordination.transaction(work).immediate(); }
-      finally { coordination.close(); }
+      try {
+        rmSync(retired, { recursive: true, force: true });
+        syncSecretDirectory(this.root);
+        return true;
+      } catch {
+        // A later same-name agent cannot open the detached partition even if reclamation fails.
+        return false;
+      }
     });
   }
 
