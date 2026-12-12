@@ -5642,6 +5642,7 @@ export class Daemon extends EventEmitter {
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
             let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
+            let noticeRequest: string | undefined;   // Prism #5165 P2: the request that attempt answered
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5675,6 +5676,7 @@ export class Daemon extends EventEmitter {
                   // both refusals) instead of replacing it.
                   const owed = this.pendingDialogNotice;
                   noticeAttempt = ++this.dialogNoticeAttempt;
+                  noticeRequest = Daemon.requestOf(dialog, keyScreen) || undefined;
                   this.pendingDialogNotice = owed && owed.label === notice.label
                     ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
                     : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
@@ -5705,6 +5707,13 @@ export class Daemon extends EventEmitter {
                 ? dialogs.some(candidate => candidate.inputBlocked && Daemon.dialogMatches(candidate, afterKeysPane))
                 : Daemon.dialogMatches(dialog, afterKeysPane);
               if (dialogStillActive) {
+                // Prism #5165 P2: a positively different request on screen right after our key proves ours went away
+                // (its denial is confirmed) though the new one still blocks the paste. The same request, or a screen
+                // whose request cannot be read, proves nothing: that attempt stays unconfirmed.
+                const after = noticeAttempt !== undefined ? Daemon.requestOf(dialog, afterKeysPane) || undefined : undefined;
+                if (noticeAttempt !== undefined && noticeRequest !== undefined && after !== undefined && after !== noticeRequest) {
+                  this.confirmPendingDialogNotice(noticeAttempt);
+                }
                 followUpFailure = "dialog-still-present";
                 return;
               }

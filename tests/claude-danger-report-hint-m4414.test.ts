@@ -229,6 +229,58 @@ describe("M-4433: the daemon pastes the notice built from the screen it answered
     expect(keys).toEqual(Array(6).fill("Escape"));
     daemon.freezeRuntimeMonitors();
   });
+  // Prism #5165 P2 (round 4): A's No takes and the very next capture is a different dangerous prompt B (no unblocked frame
+  // between). B on screen proves A went away: A's denial is confirmed though B still blocks the paste; both are reported.
+  it("A→B→idle: the first denial is not lost when the next prompt is already up", async () => {
+    vi.useFakeTimers();
+    const { daemon, state, keys } = rig(onNo(live));
+    state.after = onNo(main346);                              // A's Enter takes; B is painted at once
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    state.after = READY;                                      // B's Enter takes; the agent is idle
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(keys).toEqual(["Enter", "Enter"]);
+    expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+    const sent: string = daemon.submitSystemPaste.mock.calls[0][0];
+    expect(sent).toContain(claudeDangerousBlockedNotice(onNo(live)));      // A: the subagent's rmdir
+    expect(sent).toContain(claudeDangerousBlockedNotice(onNo(main346)));   // B: the main agent's own
+    expect(claudeDangerousBlockedNotice(onNo(live))).not.toBe(claudeDangerousBlockedNotice(onNo(main346)));
+    daemon.freezeRuntimeMonitors();
+  });
+  // …while the same request still on screen after the key (Claude ignored it) proves nothing: no notice for it.
+  it("the same request still up after the key, then the person resolves it: no notice", async () => {
+    vi.useFakeTimers();
+    const { daemon, state, keys } = rig(onNo(live));
+    daemon.tmux.sendSpecialKey = vi.fn(async (k: string) => { keys.push(k); return true; });   // ignored
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    state.pane = READY;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
+  // …and a next screen whose request cannot be read (a cold-resume prompt has no command card) is ambiguous: A stays
+  // unconfirmed, and when that dialog is dismissed nothing is reported for A.
+  it("A's key, then at once a blocking dialog with no readable request: ambiguous, no notice", async () => {
+    vi.useFakeTimers();
+    const coldResume = readFileSync(new URL("./fixtures/claude-2.1.322-cold-resume-live-summary-newfocus.pane.txt", import.meta.url), "utf8");
+    const { daemon, state, keys } = rig(onNo(live));
+    daemon.tmux.sendSpecialKey = vi.fn(async (k: string) => {
+      keys.push(k);
+      if (k === "Enter" && /❯ 2\. No/.test(state.pane)) state.pane = coldResume;
+      else if (k === "Escape" && state.pane === coldResume) state.pane = READY;
+      return true;
+    });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(keys).toEqual(["Enter", "Escape"]);
+    expect(state.pane).toBe(READY);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
   // Prism #5165 P2 (round 3): only the denial's own key can confirm it. An ignored No, then the person resolves that
   // prompt and another auto-answered dialog (a cold-resume prompt) is dismissed: still no "it did not run".
   it("an ignored No is not confirmed by another dialog's verified dismissal", async () => {
