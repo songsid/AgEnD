@@ -521,10 +521,11 @@ used percentages and relative resets, vendor-reported binding windows, stale/cac
 hints, and Codex reset tickets/credits. Missing binding evidence is not a guess.
 Use `detail: true` (CLI `--detail`) for the complete JSON including capacity and
 localization metadata; do not request it routinely. A shared capacity footnote
-appears once. `get_usage_report` keeps the API-equivalent basis once at the top
-and omits speed stats by default; `detail: true` restores its full legacy shape.
-Amounts are API-equivalents, never money spent. Both report modes preserve the
-caller scope and estimated/not-priced marks. Web usage and `/usage` are unchanged.
+appears once. `get_usage_report` returns `key`, `total`, `cacheRead`, `output`,
+`requests` and `amount` in each row and the totals. Amounts are API-equivalents.
+Use `detail: true` for instance, model, profile and backend lists, speed and flags.
+Check those flags before describing estimates or pricing coverage. Both modes
+preserve caller scope. Web usage and `/usage` are unchanged.
 
 The admin `/status` table lists instance, backend, credential profile, model,
 context, effort and execution state, without a cost column. Usage reports retain
