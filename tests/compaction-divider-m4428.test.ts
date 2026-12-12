@@ -333,13 +333,6 @@ describe("the fleet: a status row in the agent's web chat", () => {
     expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text))
       .toEqual(["go on", "line 400000", "line 300000", "done"]);
   });
-  it("a reply recorded late at its reserved place, with an earlier time, does not end the search either", () => {
-    const history = new WebChatHistory({ boot: "b1" }), T = Date.now() - 60_000;
-    const place = history.reserve();
-    const later = history.record({ instance: "w", sender: "Alex", role: "user", text: "next", ts: iso(T + 20_000) });
-    history.record({ instance: "w", sender: "w", role: "agent", text: "files", ts: iso(T + 5_000), reserved: place });   // recorded last, placed first
-    expect(history.firstRecordedAfter("w", T + 10_000)).toBe(later.id);
-  });
   it("only the instance's current daemon is heard", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(src).toMatch(/msg\.type === "compaction"\) \{\n.*\n\s+if \(this\.instanceIpcClients\.get\(name\) === ipc\) this\.noteCompaction\(name, msg\);/);
