@@ -290,7 +290,7 @@ export class TranscriptMonitor extends EventEmitter {
               if (line === null && typeof item.record !== "string") line = await readWholeLine(current, item.at, item.record.bytes);
               if (generation !== this.generation || this.transcriptPath !== current) return;
               if (line !== null) { try { const entry = JSON.parse(line); this.processModelEntry(entry); this.processClaudeTurnEntry(entry);
-                const autocompact = autocompactPointOf(entry); if (autocompact) this.emit("autocompact", autocompact); } catch { /* Malformed record. */ } }
+                const autocompact = autocompactPointOf(entry); if (autocompact) this.emit("autocompact", autocompact, false); } catch { /* Malformed record. */ } }
             }
           }
 
@@ -369,9 +369,10 @@ export class TranscriptMonitor extends EventEmitter {
     if (!history && entry.type === "system" && entry.subtype === "compact_boundary" && entry.isSidechain !== true) {
       this.emit("context_reset");
     }
-    // M-4428: where Claude last compacted on its own — history too (a real past compaction); the keeper keeps the newest.
+    // M-4428: where Claude last compacted on its own — history too (a real past compaction; the keeper keeps the newest),
+    // told as replayed (live false) so no window of today is bound to it.
     const autocompact = autocompactPointOf(entry);
-    if (autocompact) this.emit("autocompact", autocompact);
+    if (autocompact) this.emit("autocompact", autocompact, !history);
     // M-3791: private same-turn draft evidence; history is never a new answer.
     if (!history && Number.isFinite(at)) this.emit("reply_draft_record", entry);
     this.processModelEntry(entry);

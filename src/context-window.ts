@@ -69,6 +69,21 @@ export function contextFacts(backend: string, opts: { statusline?: unknown; auto
   return { context_window: window, ...(used != null ? { context_used: used } : {}), ...(seen ? { autocompact_seen: seen } : {}) };
 }
 
+/** How near a boundary's own time must be to when it is read for the statusline then to be its conversation's window. */
+export const AUTOCOMPACT_FRESH_MS = 10 * 60_000;
+
+/**
+ * The window to keep with a point: the statusline's, only when the boundary was read as it happened (`live`: not a
+ * replayed record — the startup tail, a transcript read again from its top — and its own time within
+ * AUTOCOMPACT_FRESH_MS) and the statusline is the same conversation's. Else null, and the point is never shown: a replayed
+ * boundary may come from before a model switch in the same conversation, so today's window says nothing about it.
+ */
+export function autocompactWindow(point: AutocompactPoint, live: boolean, statusline: unknown, now = Date.now()): number | null {
+  if (!live || Math.abs(now - point.at) > AUTOCOMPACT_FRESH_MS) return null;
+  const sl = statuslineWindow(statusline);
+  return sl.sessionId === point.sessionId ? sl.window : null;
+}
+
 /** The statusline Claude last wrote in an instance folder (undefined when there is none or it is unreadable). */
 export function readStatuslineIn(instanceDir: string): unknown {
   try { return JSON.parse(readFileSync(join(instanceDir, "statusline.json"), "utf-8")); } catch { return undefined; }

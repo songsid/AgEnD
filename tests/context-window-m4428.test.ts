@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AUTOCOMPACT_FILE, AutocompactRecorder, autocompactPointOf, contextFacts, readAutocompactCached, statuslineWindow } from "../src/context-window.js";
+import { AUTOCOMPACT_FILE, AUTOCOMPACT_FRESH_MS, AutocompactRecorder, autocompactPointOf, autocompactWindow, contextFacts, readAutocompactCached, readStatuslineIn, statuslineWindow } from "../src/context-window.js";
 import { parseTokenContextRatio } from "../src/context-percent.js";
 import { TranscriptMonitor } from "../src/transcript-monitor.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -107,7 +107,7 @@ describe("the transcript monitor tells an automatic compaction", () => {
     const path = join(dir, "s.jsonl");
     writeFileSync(path, JSON.stringify(boundary({ timestamp: "2000-01-01T00:00:00.000Z" })) + "\n");
     monitor.setTranscriptPath(path);
-    const seen: unknown[] = []; monitor.on("autocompact", (p) => seen.push(p));
+    const seen: unknown[] = [], live: boolean[] = []; monitor.on("autocompact", (p, l) => { seen.push(p); live.push(l); });
     await monitor.pollIncrement();
     const past = { preTokens: 400_123, at: Date.parse("2000-01-01T00:00:00.000Z"), sessionId: "s-1" };
     expect(seen).toEqual([past]);
@@ -117,13 +117,44 @@ describe("the transcript monitor tells an automatic compaction", () => {
     appendFileSync(path, JSON.stringify(boundary({ timestamp: "2099-01-01T00:00:01.000Z" }, { trigger: "auto", preTokens: 967_097 })) + "\n");
     await monitor.pollIncrement(); await monitor.pollIncrement();
     expect(seen).toEqual([past, { preTokens: 967_097, at: Date.parse("2099-01-01T00:00:01.000Z"), sessionId: "s-1" }]);
+    expect(live).toEqual([false, true]);                    // the one already there is told as replayed
   });
 
-  it("the daemon keeps what its own monitor tells in the instance folder", () => {
+  it("the daemon keeps what its own monitor tells in the instance folder, with the window autocompactWindow allows", () => {
     const src = readFileSync("src/daemon.ts", "utf8");
-    expect(src).toMatch(/monitor\.on\("autocompact", \(point: AutocompactPoint\) => \{\s*if \(this\.transcriptMonitor !== monitor \|\| typeof this\.instanceDir !== "string"\) return;\s*this\.autocompactRecorder \?\?= new AutocompactRecorder\(this\.instanceDir/);
-    // The window kept with it is the statusline's only when that statusline is the same conversation's.
-    expect(src).toMatch(/const sl = statuslineWindow\(readStatuslineIn\(this\.instanceDir\)\);\s*this\.autocompactRecorder\.note\(point, sl\.sessionId === point\.sessionId \? sl\.window : null\);/);
+    expect(src).toMatch(/monitor\.on\("autocompact", \(point: AutocompactPoint, live: boolean\) => \{\s*if \(this\.transcriptMonitor !== monitor \|\| typeof this\.instanceDir !== "string"\) return;\s*this\.autocompactRecorder \?\?= new AutocompactRecorder\(this\.instanceDir/);
+    expect(src).toMatch(/this\.autocompactRecorder\.note\(point, autocompactWindow\(point, live, readStatuslineIn\(this\.instanceDir\)\)\);/);
+  });
+  it("a window is bound only to a boundary read as it happened, in the conversation the statusline is", () => {
+    const now = Date.parse("2026-12-12T05:00:00.000Z"), point = { preTokens: 700_000, at: now - 5_000, sessionId: "s-1" };
+    expect(autocompactWindow(point, true, STATUSLINE, now)).toBe(1_000_000);
+    expect(autocompactWindow(point, false, STATUSLINE, now)).toBeNull();                                   // replayed
+    expect(autocompactWindow({ ...point, at: now - AUTOCOMPACT_FRESH_MS - 1 }, true, STATUSLINE, now)).toBeNull();   // not fresh
+    expect(autocompactWindow(point, true, { ...STATUSLINE, session_id: "s-2" }, now)).toBeNull();          // another conversation
+    expect(autocompactWindow(point, true, undefined, now)).toBeNull();
+  });
+
+  // Prism on #5173 (r2): a 150k compaction from a 200k window, then a same-conversation switch to 1M, then this build's
+  // first start. The startup tail replays the boundary; today's statusline is the same conversation at 1M.
+  it("Prism r2: a boundary the startup tail replays is kept with no window, so it never shows or turns the % amber", async () => {
+    const path = join(dir, "s-1.jsonl"), startedAt = Date.now() - 1000;
+    writeFileSync(path, JSON.stringify(boundary({ timestamp: new Date(Date.now() - 60_000).toISOString() }, { trigger: "auto", preTokens: 150_000 })) + "\n");
+    await new Promise((r) => setTimeout(r, 20));                                      // the file predates the monitor
+    const statusline = { ...STATUSLINE, _agendLaunchId: "launch-A", transcript_path: path, context_window: { ...STATUSLINE.context_window, used_percentage: 13,
+      current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 128_000 } } };
+    writeFileSync(join(dir, "statusline.json"), JSON.stringify(statusline));
+    const monitor = new TranscriptMonitor(dir, createLogger("silent"), null, () => ({ id: "launch-A", startedAt }) as never);
+    const recorder = new AutocompactRecorder(dir), told: Array<[unknown, boolean]> = [];
+    monitor.on("autocompact", (p, live) => { told.push([p, live]); recorder.note(p, autocompactWindow(p, live, readStatuslineIn(dir))); });
+    await monitor.pollIncrement(); await recorder.idle();
+    expect(told).toEqual([[expect.objectContaining({ preTokens: 150_000, sessionId: "s-1" }), false]]);
+    expect(readAutocompactCached(dir)).toMatchObject({ preTokens: 150_000, sessionId: "s-1", window: null });
+    expect(contextFacts("claude-code", { statusline, autocompact: readAutocompactCached(dir) })).toEqual({ context_window: 1_000_000, context_used: 128_000 });
+    // The next one it sees happen is bound, and shown.
+    appendFileSync(path, JSON.stringify(boundary({ timestamp: new Date().toISOString() }, { trigger: "auto", preTokens: 900_000 })) + "\n");
+    await monitor.pollIncrement(); await recorder.idle();
+    expect(told.at(-1)![1]).toBe(true);
+    expect(contextFacts("claude-code", { statusline, autocompact: readAutocompactCached(dir) })).toEqual({ context_window: 1_000_000, context_used: 128_000, autocompact_seen: 900_000 });
   });
 });
 
