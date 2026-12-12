@@ -15,7 +15,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise<void>((r) => s.close(() => r())); }
 });
 
-async function rig() {
+async function rig(revokeAfterDispatch = false) {
   const token = "a".repeat(48), sessions = new WebSessionStore();
   const admin = sessions.create({ tier: "admin", surface: "local", label: "admin", tokenEpoch: tokenEpoch(token) });
   const calls: any[] = [];
@@ -30,6 +30,8 @@ async function rig() {
   };
   const ctx: any = {
     webToken: token, webSessions: sessions,
+    getInstanceDir: () => "/unused",
+    removeInstance: async (name: string) => { calls.push(["remove", name]); },
     fleetConfig: { instances: { dev: { working_directory: "/w" },
       "dev-sub1": { working_directory: "/w2", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "archived", folder: "folder" } },
       "dev-sub2": { working_directory: "/w3", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "closing", folder: "folder" } } } },
@@ -37,7 +39,10 @@ async function rig() {
     subTopics: () => ctl, emitSseEvent: () => {}, markStatusDirty: () => {}, getUiStatus: () => ({}),
     logger: { error() {}, info() {}, warn() {}, debug() {} },
   };
-  const s = createServer((req, res) => { handleWebRequest(req, res, new URL(req.url!, `http://${req.headers.host}`), ctx); });
+  const s = createServer((req, res) => {
+    handleWebRequest(req, res, new URL(req.url!, `http://${req.headers.host}`), ctx);
+    if (revokeAfterDispatch) sessions.revokeById(admin.sessionId);
+  });
   servers.push(s); s.listen(0, "127.0.0.1"); await once(s, "listening");
   const base = `http://127.0.0.1:${(s.address() as any).port}`;
   const as = (sessionId: string) => (path: string, body?: unknown) => fetch(base + path, {
@@ -100,4 +105,25 @@ describe("sub-topic web routes", () => {
     for (const a of ["start", "close", "reopen", "proposal", "pending"]) expect(isPublicWebRoute("POST", `/ui/sub-topics/${a}`), a).toBe(isPublicWebRoute("POST", "/ui/instances"));
     expect(isPublicWebRoute("POST", "/ui/sub-topics/other")).toBe(false);
   });
+});
+
+it.each(["worktree-changes", "delete"])("M-4458 requires an admin before looking up a target for %s", async action => {
+  const r = await rig();
+  const who = r.sessions.create({ tier: "guest", surface: "local", label: "g", tokenEpoch: tokenEpoch(r.token), owner: { adapterId: "telegram", userId: "7" } });
+  const path = "/ui/instances/absent/" + action;
+  const body = action === "delete" ? { confirm: "delete absent" } : undefined;
+  const response = await r.as(who.sessionId)(path, body);
+  expect([response.status, await response.json()]).toEqual([403, { error: "admin_required" }]);
+  expect((await r.call(path, body)).status).toBe(404);
+});
+
+it.each(["worktree-changes", "delete"])("M-4458 checks the same admin after dispatch for %s", async action => {
+  const path = "/ui/instances/dev/" + action;
+  const body = action === "delete" ? { confirm: "delete dev" } : undefined;
+  const revoked = await rig(true);
+  expect((await revoked.call(path, body)).status).toBe(403);
+  expect(revoked.calls).toEqual([]);
+  const live = await rig();
+  expect((await live.call(path, body)).status).toBe(200);
+  expect(live.calls).toEqual(action === "delete" ? [["remove", "dev"]] : []);
 });
