@@ -30623,7 +30623,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30638,6 +30638,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         click: m.click,
         links: m.links,
         channel: m.channel,
+        crossInstance: m.crossInstance,                  // M-4432: one agent's message to another
         from: m.from,
         replyTo: m.replyTo,
         cards: m.cards,

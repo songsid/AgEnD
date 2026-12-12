@@ -824,6 +824,50 @@ function trimKept(current) {
 }
 const mountedThreads = new Map();
 const keptThreads = new Map();                 // name → { thread, list, sink, lang }
+
+// ── M-4432 (#5162): focus mode — only the messages meant for the person, per chat and per tab, nothing deleted. ──
+register("chatFocus", {
+  en: { onlyForYou: "Only messages for you", switchLabel: "Focus", lead: "Show only messages for you", hidden: "{0} hidden", showAll: "Show all" },
+  "zh-TW": { onlyForYou: "只看給你的訊息", switchLabel: "專注", lead: "只顯示給你的訊息", hidden: "已隱藏 {0} 則", showAll: "顯示全部" },
+});
+const FOCUS_KEY = (name) => `agend_chat_focus:${name}`;
+export const focusStore = createStore({});
+/** Whether this chat is in focus mode in this tab (sessionStorage: a reload keeps it, another tab or a closed one doesn't). */
+export function focusOf(name) {
+  const s = focusStore.get(); if (Object.hasOwn(s, name)) return s[name] === true;
+  try { return sessionStorage.getItem(FOCUS_KEY(name)) === "1"; } catch { return false; }
+}
+export function setFocus(name, on) {
+  try { if (on) sessionStorage.setItem(FOCUS_KEY(name), "1"); else sessionStorage.removeItem(FOCUS_KEY(name)); } catch { /* storage blocked: this page only */ }
+  focusStore.set((s) => ({ ...s, [name]: !!on }));
+  // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter).
+  const kept = keptThreads.get(name); if (kept) kept.thread.render(rowsOf(name), { refilter: true });
+}
+/**
+ * For the person: their own messages (sent, sending or failed), the agent's replies to them, and AgEnD's own lines to
+ * them. Not: tool and activity steps, and one agent's messages to another — marked by the server (`crossInstance`); a
+ * row from before that mark is known by what it always was: a status line with an instance link and an arrow label.
+ */
+export const forMe = (x) => {
+  if (!x || x.role === "activity") return false;
+  if (x.role !== "status") return true;
+  if (x.crossInstance === true) return false;
+  return !(Array.isArray(x.links) && x.links.length && / → /.test(String(x.text || "").split("\n")[0]));
+};
+/** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
+function FocusStrip({ name, hidden }) {
+  useStore(focusStore);
+  if (!focusOf(name)) return null;
+  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
+    <button type="button" class="btn btn-sm" onClick=${() => setFocus(name, false)}>${t("chatFocus.showAll")}</button></div>`;
+}
+/** The switch under the box (a phone's status line): the same state as the button and the strip. */
+function FocusSwitch({ name }) {
+  useStore(focusStore);
+  const on = focusOf(name);
+  return html`<button type="button" role="switch" class=${`focus-switch${on ? " on" : ""}`} aria-checked=${on ? "true" : "false"} title=${t("chatFocus.lead")}
+    onClick=${() => setFocus(name, !on)}><span>${t("chatFocus.switchLabel")}</span><span class="focus-track" aria-hidden="true"><span class="focus-knob"></span></span></button>`;
+}
 /** Tests only: let every kept thread go. */
 export function forgetKeptThreads() { for (const e of keptThreads.values()) letGo(e, true); keptThreads.clear(); }
 function letGo(e, own) { e.thread.dispose(own); e.list.remove(); }
@@ -836,8 +880,19 @@ function threadEntry(name, doc) {
   list.setAttribute("aria-live", "off");
   list.setAttribute("aria-label", t("chat.conversationWith", name));
   const e = { list, sink: null, lang: lang(), thread: null };
+  // M-4432: the button that turns focus on shows while nothing on screen is for the person (and focus is off) — looked
+  // at once per frame, after the thread's own scroll and draw reports.
+  let offerFrame = 0;
+  const askOffer = () => {
+    if (offerFrame) return;
+    offerFrame = (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(() => {
+      offerFrame = 0;
+      const th = e.thread; if (!th || !e.sink?.setOffer) return;
+      e.sink.setOffer(!focusOf(name) && th.hiddenCount > 0 && !th.inView((x) => forMe(x)));
+    });
+  };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -870,6 +925,8 @@ function threadEntry(name, doc) {
     mentions: (kind, id) => (mentionIndex ? mentionIndex.name(kind, id) : null),   // #1682: mention names
     taskRefs: taskRefIndex ? taskChipInfo : undefined,                          // A person's and an agent's task numbers as chips
     activity: { mount: (node, group) => mountActivity(node, group, activityCtx(name)) },   // AGEND-181: the timeline's blocks
+    // M-4432: focus mode — its rule, whether it is on, and a jump to a row it hides (focus goes off, the row is shown).
+    focus: { rule: forMe, on: () => focusOf(name), onUnhide: () => setFocus(name, false) },
   });
   e.thread = thread;
   return e;
@@ -946,6 +1003,9 @@ function Thread({ name, label = name, th, bindings }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
+  const [offer, setOffer] = useState(false);                                   // M-4432: nothing on screen is for the person
+  const [hidden, setHidden] = useState(0);                                     // M-4432: rows the focus rule hides (the thread counts)
+  const focusOn = useStore(focusStore)[name] ?? focusOf(name);
   const [empty, setEmpty] = useState(false);
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
@@ -965,7 +1025,7 @@ function Thread({ name, label = name, th, bindings }) {
     const shownAt = now();
     const thread = e.thread, sc = scroller.current, ls = e.list;
     ls.setAttribute("aria-label",t("chat.conversationWith",label));
-    e.sink = { setJump, setEmpty };
+    e.sink = { setJump, setEmpty, setOffer, setHidden };
     host.current.append(ls);
     thread.attach(sc);
     th.current = thread;
@@ -1051,7 +1111,7 @@ function Thread({ name, label = name, th, bindings }) {
     const linked = /^#m=([0-9a-f]{1,32}-\d{1,15})$/.exec(pane.hash || "");
     if (linked) void th.current?.jumpTo(linked[1]);
   }, [name, pane?.hash]);
-  return html`<${Fragment}><div class="scroller" ref=${scroller}>
+  return html`<${Fragment}><${FocusStrip} name=${name} hidden=${hidden} /><div class="scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}
@@ -1059,7 +1119,9 @@ function Thread({ name, label = name, th, bindings }) {
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
       <${Icon} name="down" size=${16} /><span class="jump-text">${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</span>${
-        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}</div>
+        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}${
+      /* M-4432: nothing on screen is for the person (and focus is off): the way into focus mode, above 最新. */
+      offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(name, true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
   </${Fragment}>`;
 }
 
@@ -1093,7 +1155,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${QuickActions} name=${name} inst=${inst} lease=${lease} />
     ${s.waking[name] ? html`<p class="send-waking" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus>${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
   </div></div></div>`;
 }
@@ -1388,7 +1450,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       : commands ? html`<button type="button" class="chat-meta-left chat-meta-model" title=${t("chat.chipModel", label)} aria-label=${t("chat.chipModel", label)}
           onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}><span>${label}${tail}</span><span class="chev" aria-hidden="true">⌄</span></button>`
       : html`<span class="chat-meta-left" data-composer-focus><span data-composer-focus>${label}${tail}</span></span>`}
-    <span class="chat-meta-right" data-composer-focus>${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
+    <span class="chat-meta-right" data-composer-focus><${FocusSwitch} name=${name} />${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
