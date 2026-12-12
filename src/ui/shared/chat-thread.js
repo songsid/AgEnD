@@ -834,6 +834,24 @@ export function createThread(list, scroller, opts) {
   const atBottom = () => R().isNearBottom(scroller.scrollTop, scroller.clientHeight, scroller.scrollHeight, 1);
   // M-3272: scrolled back past an unloaded newest end, the pill stays (the live chat is not below what is drawn).
   function reportJump() { opts.onJump({ show: !nearBottom() || opts.detached?.() === true, unseen }); }
+  /**
+   * M-4432: whether a row on screen now satisfies `pred` — the rows are in order, so the first one reaching the view is
+   * found by halving (a few measurements, whatever the chat holds), then only the rows on screen are read.
+   */
+  function inView(pred) {
+    // In the list's own order (older rows drawn later sit above, though the node map holds them last).
+    const rows = [...(list.children || [])], of = new Map();
+    for (const v of nodes.values()) of.set(v.node, v.x);
+    if (!rows.length) return false;
+    const box = scroller.getBoundingClientRect?.(); if (!box) return false;
+    let lo = 0, hi = rows.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; const r = rows[mid].getBoundingClientRect?.(); if (r && r.bottom > box.top) hi = mid; else lo = mid + 1; }
+    for (let i = lo; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect?.(); if (!r || r.top >= box.bottom) break;
+      const x = of.get(rows[i]); if (x && pred(x)) return true;
+    }
+    return false;
+  }
   function toBottom() { snap(); scroller.scrollTop = scroller.scrollHeight; pinned = true; mark(); }
   /**
    * #2184: a thread's height is rarely a whole number of pixels, and a pinned view's offset is: so each time older messages
@@ -1006,7 +1024,9 @@ export function createThread(list, scroller, opts) {
   function draw(drawOpts) {
     // AGEND-181: activity rows (a turn's thinking and tool steps above its reply) are drawn only when the page gave a
     // way to (opts.activity) — never part of a message: not copied, replied to, counted as unread or reached by ↑/↓.
-    const shown = msgs.slice(startIndex()).filter((x) => x.role !== "activity" || opts.activity);
+    // M-4432: a focus mode keeps only what the page says is for the person (opts.keep) — filtered here, once per pass, so
+    // the kept nodes (and their html) are reused as they are and a hidden row costs nothing to bring back.
+    const shown = msgs.slice(startIndex()).filter((x) => (x.role !== "activity" || opts.activity) && (!opts.keep || opts.keep(x)));
     const keep = new Set(shown.map(msgKey));
     for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
     let prev = null, added = 0;
@@ -1247,5 +1267,5 @@ export function createThread(list, scroller, opts) {
     if (!button) return false;
     openPicker(button); return true;
   }
-  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, get unseen() { return unseen; } };
+  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; } };
 }

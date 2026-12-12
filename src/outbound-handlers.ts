@@ -768,6 +768,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
       instance, sender: displayLabel(senderLabel), role: "status", text: out.text, ts: new Date().toISOString(),
       ...(out.textLinks.length ? { links: out.textLinks } : {}),
       ...(posted ? { channel: true } : {}),
+      crossInstance: true,                     // M-4432: one agent's message to another (the chat's focus mode hides it)
       ...(requestView?{requestProvenance:requestView.view}:{}),
     });
   };

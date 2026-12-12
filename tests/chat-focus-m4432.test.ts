@@ -1,0 +1,119 @@
+/**
+ * M-4432 (#5162, the user 12-12, both toggles): a focus mode in the web chat shows only the messages meant for the
+ * person — their own, the agent's replies to them, AgEnD's own lines to them — and hides tool/activity steps and one
+ * agent's messages to another. One state per chat and per tab (sessionStorage), nothing deleted: the switch under the box
+ * (a phone's status line), the button shown while nothing on screen is for the person, the strip with Show all.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { page, type AppPage } from "./helpers/app-harness.js";
+import { installDom } from "./helpers/mini-dom.js";
+import { WebChatHistory } from "../src/web-chat-history.js";
+
+const ts = (i: number) => new Date(1_800_000_000_000 + i * 1000).toISOString();
+const row = (id: number, over: Record<string, unknown>) => ({ boot: "b", id, instance: "w", sender: "w", text: `row ${id}`, ts: ts(id), ...over });
+
+describe("M-4432 the rule: what is for the person", () => {
+  let chat: any, pg: AppPage;
+  beforeAll(async () => { pg = page({ url: "http://127.0.0.1:19280/ui/chat/w", storage: { agend_lang: "en" } }); chat = await import("/ui/js/panel-chat.js"); });
+  afterAll(() => pg.restore());
+  it("keeps the person's messages, the agent's replies and AgEnD's own lines; hides steps and agent-to-agent rows", () => {
+    const f = chat.forMe;
+    expect(f(row(1, { role: "user" }))).toBe(true);
+    expect(f(row(2, { role: "agent", buttons: { id: "b", buttons: [] }, attachments: [{ name: "a.txt" }] }))).toBe(true);
+    expect(f(row(3, { role: "user", boot: "out", outgoing: { state: "failed" } }))).toBe(true);
+    expect(f(row(4, { role: "status", sender: "AgEnD", text: "w stopped." }))).toBe(true);           // AgEnD to the person
+    expect(f(row(5, { role: "status", sender: "w", text: "a reply on a web-only fleet" }))).toBe(true);
+    expect(f(row(6, { role: "status", crossInstance: true, text: "Leader → w: on it" }))).toBe(false);   // marked by the server
+    expect(f(row(7, { role: "status", text: "w → Prism: pushed", links: [{ start: 4, end: 9, url: "/ui/chat/p" }] }))).toBe(false);   // an older row
+    expect(f(row(8, { role: "status", text: "AgEnD: see → the log", links: [] }))).toBe(true);   // an arrow alone is not a cross row
+    expect(f({ role: "activity", boot: "act", id: "act:t1:0", group: {} })).toBe(false);
+  });
+  it("one state per chat and per tab: kept in sessionStorage, another chat untouched, nothing in localStorage", () => {
+    expect([chat.focusOf("w"), chat.focusOf("x")]).toEqual([false, false]);
+    chat.setFocus("w", true);
+    expect([chat.focusOf("w"), chat.focusOf("x"), sessionStorage.getItem("agend_chat_focus:w"), localStorage.getItem("agend_chat_focus:w")]).toEqual([true, false, "1", null]);
+    chat.focusStore.set({});                                         // a reload of this tab: read back from sessionStorage
+    expect(chat.focusOf("w")).toBe(true);
+    chat.setFocus("w", false);
+    expect([chat.focusOf("w"), sessionStorage.getItem("agend_chat_focus:w")]).toEqual([false, null]);
+  });
+  it("the approved words, EN and zh-TW", async () => {
+    const i18n = await import("/assets/app-i18n.js") as any;
+    const words = () => ["chatFocus.onlyForYou", "chatFocus.switchLabel", "chatFocus.lead", "chatFocus.showAll"].map((k) => i18n.t(k)).concat(i18n.t("chatFocus.hidden", 12));
+    i18n.setLang("en");
+    expect(words()).toEqual(["Only messages for you", "Focus", "Show only messages for you", "Show all", "12 hidden"]);
+    i18n.setLang("zh-TW");
+    try { expect(words()).toEqual(["只看給你的訊息", "專注", "只顯示給你的訊息", "顯示全部", "已隱藏 12 則"]); }
+    finally { i18n.setLang("en"); }
+  });
+});
+
+describe("M-4432 the server: an agent-to-agent line is marked, kept across a restart, and only on a status line", () => {
+  it("recorded with crossInstance and restored with it after a restart; never on a person's or an agent's message", () => {
+    let saved: unknown[] = [];
+    const store = { schedule: (_instance: string, rows: () => unknown[]) => { saved = rows(); } } as never;
+    const h = new WebChatHistory({ boot: "b1", store });
+    const cross = h.record({ instance: "w", sender: "Leader", role: "status", text: "Leader → w: on it", ts: ts(1), crossInstance: true });
+    const user = h.record({ instance: "w", sender: "Alex", role: "user", text: "hi", ts: ts(2), crossInstance: true });
+    const agent = h.record({ instance: "w", sender: "w", role: "agent", text: "hello", ts: ts(3), crossInstance: true });
+    expect([cross.crossInstance, user.crossInstance, agent.crossInstance]).toEqual([true, undefined, undefined]);
+    expect((saved as any[]).map((r) => r.crossInstance)).toEqual([true, undefined, undefined]);   // what is written to disk
+    const again = new WebChatHistory({ boot: "b2" });                 // the next fleet start
+    again.restore("w", saved);
+    expect(again.list("w").map((m: any) => m.crossInstance)).toEqual([true, undefined, undefined]);
+  });
+});
+
+describe("M-4432 the thread: hidden rows filtered once per pass, and what is on screen", () => {
+  let thread: any, i18n: any;
+  beforeAll(async () => {
+    // @ts-expect-error — a JS module of the app, with no types
+    await import("../src/ui/chat-render.js");
+    const base = installDom({ storage: { agend_tour_done: "1" } });
+    thread = await import("/ui/js/chat-thread.js");
+    await import("/ui/js/chat-strings.js");
+    i18n = await import("/assets/app-i18n.js");
+    base.restore();
+  });
+  let pg: AppPage | null = null;
+  afterEach(() => { pg?.restore(); pg = null; });
+  function mount(keep: (x: any) => boolean) {
+    pg = page({ storage: { agend_tour_done: "1" } });
+    const doc = pg.document as any;
+    const scroller = doc.createElement("div"), list = doc.createElement("div");
+    scroller.append(list); doc.body.append(scroller);
+    const th = thread.createThread(list, scroller, {
+      t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: (x: any) => x.role === "user", onJump() {}, onEmpty() {},
+      setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {}, keep,
+    });
+    return { list, th, scroller };
+  }
+  const rows = [row(1, { role: "user" }), row(2, { role: "status", crossInstance: true, text: "Leader → w: hi" }), row(3, { role: "agent", text: "report" })];
+  it("rows the page hides are not drawn; the kept rows keep their nodes when the filter changes", () => {
+    let focus = false;
+    const { list, th } = mount((x) => !focus || x.role !== "status");
+    th.render(rows);
+    const text = () => (list.textContent || "");
+    expect([list.children.length, text().includes("Leader → w: hi")]).toEqual([3, true]);
+    const agentNode = list.querySelector('[data-key="b-3"]');
+    focus = true; th.render(rows);
+    expect([list.children.length, text().includes("Leader → w: hi")]).toEqual([2, false]);
+    expect(list.querySelector('[data-key="b-3"]')).toBe(agentNode);   // the same node: not rebuilt
+    focus = false; th.render(rows);
+    expect([list.children.length, text().includes("Leader → w: hi")]).toEqual([3, true]);   // nothing deleted
+  });
+  it("inView answers from the rows on screen, in the list's order", () => {
+    const { list, th, scroller } = mount(() => true);
+    th.render(rows);
+    const kids = [...list.children] as any[];
+    // The test DOM has no layout: give each row a box (40 px tall, stacked) and the scroller a 40 px window on row 2.
+    kids.forEach((n, i) => { n.getBoundingClientRect = () => ({ top: i * 40 - 40, bottom: i * 40, height: 40 }); });
+    (scroller as any).getBoundingClientRect = () => ({ top: 0, bottom: 40, height: 40 });
+    const keyOf = (x: any) => `${x.boot}-${x.id}`;
+    const onScreen: string[] = [];
+    th.inView((x: any) => { onScreen.push(keyOf(x)); return false; });
+    expect(onScreen).toEqual([keyOf(rows[1])]);                         // only row 2 (40–80 px, shifted by -40) is on screen
+    expect(th.inView((x: any) => x.role === "status")).toBe(true);
+    expect(th.inView((x: any) => x.role === "agent")).toBe(false);
+  });
+});

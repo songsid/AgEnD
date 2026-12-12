@@ -1412,6 +1412,31 @@ img.amb-p { object-fit: contain; }
    tab order and the accessibility tree, and keyboard focus shows it again. Reduced motion: no fade, just gone. */
 .jump-latest.is-idle:not(:focus-visible) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .jump-latest { transition: none; } }
+/* M-4432 (#5162): focus mode — only the messages meant for the person. The offer sits where 最新 does, above it when
+   both show; the strip heads the thread while focus is on; the switch lives in the line under the box (a phone's
+   status line). */
+.focus-offer {
+  position: absolute; bottom: calc(var(--s-3) + 40px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-full); box-shadow: var(--shadow-2);
+  padding: 6px var(--s-4); font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer; min-height: 32px;
+}
+.jump-dock:not(:has(.jump-latest)) .focus-offer { bottom: var(--s-3); }
+.focus-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); flex: 0 0 auto;
+  margin: var(--s-2) auto; padding: 4px var(--s-3); max-width: calc(100% - 2 * var(--s-3));
+  border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs);
+}
+.focus-switch {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; min-height: 32px; border: 0; background: none;
+  color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer;
+}
+.focus-track { position: relative; display: inline-block; width: 28px; height: 16px; border-radius: var(--r-full); background: var(--border); transition: background 150ms ease; }
+.focus-knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); transition: left 150ms ease; }
+.focus-switch.on { color: var(--text); }
+.focus-switch.on .focus-track { background: var(--accent); }
+.focus-switch.on .focus-knob { left: 14px; }
+.focus-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+@media (prefers-reduced-motion: reduce) { .focus-track, .focus-knob { transition: none; } }
 .dock { flex-shrink: 0; padding: 0 max(var(--s-5), env(safe-area-inset-right)) max(var(--s-3), env(safe-area-inset-bottom)) max(var(--s-5), env(safe-area-inset-left)); }
 .dock-col { max-width: var(--col); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-2); }
 /* M3540: reserve an 8px gutter in normal flow; its bottom uses existing dock padding, avoiding a double keyboard gap. */
