@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, realpathSync, renameSync, rmSync, unlinkSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { AgentSecretError, validSecretName, validSecretValue } from "./agent-secrets.js";
 import { checkedSecretPath, readSecretBytes, secretDirectory, syncSecretDirectory, writeSecretBytes } from "./agent-secret-files.js";
@@ -17,6 +17,7 @@ const testState = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("none") }),
   z.strictObject({ state: z.enum(["passed", "failed"]), at: z.number().int().nonnegative(), command: z.string().max(200), exit: z.number().int() }),
 ]);
+const usageSchema = z.strictObject({ savedAt: z.number(), count: z.number().int().positive(), command: z.string().max(80) });
 const sealedRecord = z.strictObject({
   v: z.literal(1), revision: z.uuid(), level: levelSchema, state: z.enum(["unsplit", "split"]),
   fields: z.record(z.string().regex(AGENT_SECRET_FIELD), z.string().refine(validSecretValue)),
@@ -213,13 +214,14 @@ export class AgentSecretStore {
     this.writeMeta(name, record);
   }
 
-  put(nameInput: unknown, value: unknown, opts: { replace?: boolean; level?: AgentSecretLevel; savedBy: string; source?: "owner" | "migrated" | "hub"; expects?: string[] }): AgentSecretView {
+  put(nameInput: unknown, value: unknown, opts: { replace?: boolean; expectedRevision?: string; level?: AgentSecretLevel; savedBy: string; source?: "owner" | "migrated" | "hub"; expects?: string[] }): AgentSecretView {
     const name = nameOf(nameInput);
     if (!validSecretValue(value) || Buffer.byteLength(value) > DATA_LIMIT || !opts.savedBy || opts.savedBy.length > 256 ||
         (opts.level !== undefined && !levelSchema.safeParse(opts.level).success) ||
         (opts.expects !== undefined && !expectsSchema.safeParse(opts.expects).success)) throw new AgentSecretError("invalid_value");
     return this.withWrite(true, () => {
       const prior = this.read(name);
+      if (opts.expectedRevision !== undefined && prior?.revision !== opts.expectedRevision) throw new AgentSecretError("refused");
       if (prior && !opts.replace) throw new AgentSecretError("exists");
       const migrated = opts.source === "migrated";
       const level = opts.level ?? prior?.level ?? (migrated ? "secret" : "top_secret");
@@ -228,6 +230,7 @@ export class AgentSecretStore {
       const record: RecordData = { v: 1, revision: randomUUID(), level, fields: migrated ? { value } : { raw: value },
         state: migrated ? "split" : "unsplit", savedBy: opts.savedBy, savedAt: Date.now(), source: opts.source ?? "owner",
         test: { state: "none" }, testRuns: prior?.testRuns ?? [], ...(opts.expects ? { expects: [...opts.expects] } : {}) };
+      if (checkedSecretPath(this.usagePath(name), "file")) unlinkSync(this.usagePath(name));
       this.write(name, record, !!prior);
       return view(name, record);
     });
@@ -243,7 +246,49 @@ export class AgentSecretStore {
     });
   }
 
-  list(repairProjection = true): Array<AgentSecretView | { name: string; state: "broken" }> {
+  // Separate metadata so older builds can still read the sealed record.
+  private usagePath(name: string): string { return join(this.directory, name + ".usage.json"); }
+  private usage(name: string, record: RecordData) {
+    const bytes = readSecretBytes(this.usagePath(name), 2048);
+    if (!bytes) return undefined;
+    const usage = usageSchema.parse(JSON.parse(bytes.toString("utf8")));
+    return usage.savedAt === record.savedAt ? usage : undefined;
+  }
+
+  /** Count admitted uses once per selected name, without arguments or output. */
+  recordUses(selected: AgentSecretUse[], executable: string): void {
+    if (!selected.some(item => item.level === "top_secret")) return;
+    this.withWrite(false, () => {
+      const command = basename(executable);
+      const safe = /^[A-Za-z0-9._-]{1,80}$/.test(command) &&
+        selected.every(item => Object.values(item.fields).every(value => !command.includes(value))) ? command : "[redacted]";
+      for (const item of selected) {
+        const name = nameOf(item.name);
+        const record = this.require(name);
+        if (record.revision !== item.revision) throw new AgentSecretError("refused");
+        if (record.level !== "top_secret") continue;
+        const count = (this.usage(name, record)?.count ?? 0) + 1;
+        writeSecretBytes(this.usagePath(name), Buffer.from(JSON.stringify({ savedAt: record.savedAt, count, command: safe })), true);
+      }
+    });
+  }
+
+  /** Only an explicit action against this exact encrypted record can lower its level. */
+  changeLevel(nameInput: unknown, revision: unknown, actor: string, level: unknown, confirmed: boolean): AgentSecretView {
+    const name = nameOf(nameInput);
+    return this.withWrite(false, () => {
+      const record = this.require(name);
+      if (record.revision !== revision || record.source === "hub" || level === record.level ||
+          (level !== "top_secret" && level !== "secret") ||
+          (level === "secret" && (!confirmed || !actor || actor !== record.savedBy))) throw new AgentSecretError("refused");
+      record.level = level;
+      record.revision = randomUUID();
+      this.write(name, record, true);
+      return view(name, record);
+    });
+  }
+
+  list(repairProjection = true, includeRevision = false): Array<(AgentSecretView & { revision?: string; usage?: z.infer<typeof usageSchema> }) | { name: string; state: "broken" }> {
     return protect(() => {
       if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) return [];
       const names = [...new Set(readdirSync(this.directory).flatMap(file => {
@@ -253,7 +298,8 @@ export class AgentSecretStore {
       return names.map(name => {
         let record: RecordData;
         try { record = this.require(name); } catch { return { name, state: "broken" }; }
-        if (!repairProjection) return view(name, record);
+        const result = { ...view(name, record), ...(includeRevision ? { revision: record.revision, usage: this.usage(name, record) } : {}) };
+        if (!repairProjection) return result;
         try {
           // Re-read under the write lock before repairing a stale projection. Reads never trust it.
           const expected = JSON.stringify(view(name, record));
@@ -261,7 +307,7 @@ export class AgentSecretStore {
             this.withWrite(false, () => this.writeMeta(name, this.require(name)));
           }
         } catch { /* Authenticated data still governs inspection and use. */ }
-        return view(name, record);
+        return result;
       });
     });
   }
@@ -345,6 +391,7 @@ export class AgentSecretStore {
       if (!record && !projection) throw new AgentSecretError("not_found");
       if (record) unlinkSync(path);
       if (projection) unlinkSync(meta);
+      if (checkedSecretPath(this.usagePath(name), "file")) unlinkSync(this.usagePath(name));
       syncSecretDirectory(this.directory);
     });
   }

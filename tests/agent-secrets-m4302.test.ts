@@ -340,3 +340,18 @@ describe("§3 the agent page: list and delete", () => {
     expect((await web(h, "GET", "/ui/secrets?instance=general", session(h, { authorized: false }))).status).toBe(403);
   });
 });
+
+it("the level route requires verified explicit confirmation, stays revision-bound and reports only metadata", async () => {
+  const h = rig(), who = session(h);
+  await web(h, "POST", "/ui/secrets", who, { instance: "general", name: "gh", value: CANARY });
+  const list = await web(h, "GET", "/ui/secrets?instance=general", who);
+  const row = list.body.secrets[0];
+  expect(row).toMatchObject({ canLower: true, level: "top_secret" });
+  const body = { name: "gh", instance: "general", revision: row.revision, level: "secret", confirm: true };
+  const change = (actor: Who, over = {}) => web(h, "POST", "/ui/secrets/level", actor, { ...body, ...over });
+  expect((await change(session(h, { authorized: false }))).status).toBe(403);
+  expect((await change(who, { confirm: false })).status).toBe(403);
+  expect((await change(who)).status).toBe(200);
+  expect((await change(who, { level: "top_secret" })).status).toBe(403);
+  expect(JSON.stringify([list.body, h.sse, h.activity])).not.toContain(CANARY);
+});

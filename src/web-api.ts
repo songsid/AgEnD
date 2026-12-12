@@ -682,7 +682,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   emitSseEvent(event: string, data: unknown): void;
   /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
   agentSecretWritesHeld?(): boolean;
-  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string; ownerAdapter?: string; savedBy?: string }, value: unknown, level?: "secret" | "top_secret"): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -3795,8 +3795,8 @@ export function handleWebRequest(
     return true;
   }
   // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
-  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) {
-    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete" || path === "/ui/secrets/level"))) {
+    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/level" ? "level" : path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
     return true;
   }
 
@@ -5928,7 +5928,7 @@ const secretSavesByServer = new WeakMap<WebApiContext, Map<string, { at: number;
  * into an answer, a log, the chat's history, the channel, the search index or the receipt. The agent gets one line
  * (its name and path), delivered as the person, the line being all any of those keep.
  */
-function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete"): void {
+function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete" | "level"): void {
   const arrival = webAuthorityOf(req, url, ctx);
   const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
   void (async () => {
@@ -5967,7 +5967,11 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       return [code === "exists" ? 409 : code === "refused" ? 403 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
     };
     if (op === "list") {
-      try { answer(200, { secrets: store.list(!held) }); } catch (err) { answer(...refused(err)); }
+      try { answer(200, { secrets: store.list(!held, true).map(row => {
+        if (row.state === "broken") return row;
+        const { savedBy, ...info } = row;
+        return { ...info, canLower: savedBy === person.key };
+      }) }); } catch (err) { answer(...refused(err)); }
       return;
     }
     const tell = async (line: string): Promise<boolean> => {
@@ -5989,6 +5993,13 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", text: line, ts, messageId, ...(person.bound ? { from: person.voterKey } : {}) });
       return delivered !== false;
     };
+    if (op === "level") {
+      let updated;
+      try { updated = store.changeLevel(body.name, body.revision, person.key, body.level, body.confirm === true); }
+      catch (err) { answer(...refused(err)); return; }
+      const told = await tell(agentSecretSavedLine(person.name, updated.name, updated.level));
+      answer(200, { updated: true, told }); return;
+    }
     if (op === "delete") {
       try { store.delete(body.name); } catch (err) { answer(...refused(err)); return; }
       const told = await tell(agentSecretDeletedLine(person.name, body.name as string));
@@ -6007,7 +6018,7 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       let saved: ReturnType<typeof store.put>;
       const level = body.level;
       if (level !== undefined && level !== "secret" && level !== "top_secret") return refused(new AgentSecretError("invalid_value"));
-      try { saved = store.put(body.name, value, { replace: body.replace === true, savedBy: person.key, level }); } catch (err) { return refused(err); }
+      try { saved = store.put(body.name, value, { replace: body.replace === true, expectedRevision: typeof body.revision === "string" ? body.revision : undefined, savedBy: person.key, level }); } catch (err) { return refused(err); }
       const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.level));
       return [200, { saved: true, name: saved.name, level: saved.level, told }];
     })();
@@ -6039,7 +6050,12 @@ function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, ur
     if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
     const person = webPersonOf(req, url, ctx);
     if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-    const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
+    if (body.level !== undefined && body.level !== "secret" && body.level !== "top_secret") {
+      answer(400, { error: "secret_request_invalid_value" }); return;
+    }
+    const out = await ctx.answerSecretRequest(String(body.id ?? ""), {
+      adapterId: "web", userId: person.userId, savedBy: person.key, ownerAdapter: webAccountOf(req, url, ctx)?.owner?.adapterId,
+    }, body.value, body.level);
     body.value = undefined;
     if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
     if (out.refused === "updating") {

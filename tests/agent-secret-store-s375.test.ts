@@ -96,3 +96,29 @@ it("counts a test before a child can start and enforces the hourly limit after r
   expect(() => after.admitTest("token", 9)).toThrow("limit");
   expect(after.admitTest("token", 3_600_000).fields.raw).toBe(sample);
 });
+
+it("only the original saver can explicitly lower the exact current revision", () => {
+  const { store } = world();
+  store.put("token", sample, owner);
+  const first = store.use("token").revision;
+  expect(() => store.changeLevel("token", first, "other", "secret", true)).toThrow("refused");
+  expect(() => store.changeLevel("token", first, owner.savedBy, "secret", false)).toThrow("refused");
+  store.put("token", sample, { ...owner, replace: true });
+  expect(() => store.changeLevel("token", first, owner.savedBy, "secret", true)).toThrow("refused");
+  expect(() => store.get("token", "raw")).toThrow("refused");
+  store.changeLevel("token", store.use("token").revision, owner.savedBy, "secret", true);
+  expect(store.get("token", "raw")).toBe(sample);
+  store.changeLevel("token", store.use("token").revision, "other", "top_secret", false);
+  expect(() => store.get("token", "raw")).toThrow("refused");
+});
+
+it("reports only a use count and safe executable name for the current value", () => {
+  const { store } = world();
+  store.put("token", sample, owner);
+  store.recordUses([store.use("token")], "/private/path/node");
+  expect(store.list(false, true)).toMatchObject([{ usage: { command: "node", count: 1 } }]);
+  store.recordUses([store.use("token")], sample);
+  expect(store.list(false, true)).toMatchObject([{ usage: { command: "[redacted]", count: 2 } }]);
+  store.put("token", "new-value", { ...owner, replace: true });
+  expect(store.list(false, true)).toMatchObject([{ usage: undefined }]);
+});

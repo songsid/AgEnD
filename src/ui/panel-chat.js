@@ -79,7 +79,7 @@ register("composerMenu", {
 register("secretAsk", {
   en: {
     group: "Ask for a secret", value: "Secret value for {0}", save: "Save", forWho: "Only {0} can answer.",
-    waitDiscord: "Waiting for {0} to answer in Discord.", waitTelegram: "Waiting for {0} to answer in Telegram.", saved: "{0} saved \"{1}\".", ended: "This ask ended.",
+    saved: "{0} saved \"{1}\".", ended: "This ask ended.",
     done: "Saved. The agent was told how to use it.", e_not_for_you: "This ask is for someone else.", e_gone: "This ask has ended.",
     e_invalid_value: "The value must be 1 to 4,000 characters.", e_not_verified: "Only a verified administrator can answer.",
     e_failed: "Couldn't save the secret. Try again.",
@@ -87,7 +87,7 @@ register("secretAsk", {
   },
   "zh-TW": {
     group: "索取機密", value: "{0} 的機密內容", save: "儲存", forWho: "只有 {0} 可以回覆。",
-    waitDiscord: "等待 {0} 在 Discord 回覆。", waitTelegram: "等待 {0} 在 Telegram 回覆。", saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
+    saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
     done: "已儲存，並已告訴 Agent 如何使用。", e_not_for_you: "這次索取的對象是其他人。", e_gone: "這次索取已結束。",
     e_invalid_value: "內容須為 1 到 4,000 個字元。", e_not_verified: "只有已驗證的管理員可以回覆。",
     e_failed: "無法儲存機密，請再試一次。",
@@ -869,7 +869,7 @@ function threadEntry(name, doc) {
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
     setPreviewOptIn, copyText, download: downloadHtml, toggleWrap,
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
-    answerSecretRequest: guestPage() ? undefined : (id, value) => store.answerSecretRequest(name, id, value),   // M-4302 P2
+    openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
@@ -979,6 +979,7 @@ function Thread({ name, label = name, th, bindings }) {
   const [jump, setJump] = useState({ show: false, unseen: 0 });
   const [empty, setEmpty] = useState(false);
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
+  const [ask, setAsk] = useState(null);
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
   useLayoutEffect(() => { keptThreads.get(name)?.list.setAttribute("aria-label",t("chat.conversationWith",label)); },[name,label]);
   useLayoutEffect(() => {
@@ -996,7 +997,7 @@ function Thread({ name, label = name, th, bindings }) {
     const shownAt = now();
     const thread = e.thread, sc = scroller.current, ls = e.list;
     ls.setAttribute("aria-label",t("chat.conversationWith",label));
-    e.sink = { setJump, setEmpty };
+    e.sink = { setJump, setEmpty, setAsk };
     host.current.append(ls);
     thread.attach(sc);
     th.current = thread;
@@ -1086,7 +1087,9 @@ function Thread({ name, label = name, th, bindings }) {
     const linked = /^#m=([0-9a-f]{1,32}-\d{1,15})$/.exec(pane.hash || "");
     if (linked) void th.current?.jumpTo(linked[1]);
   }, [name, pane?.hash]);
-  return html`<${Fragment}><div class="scroller" ref=${scroller}>
+  return html`<${Fragment}>
+    ${ask?.name === name && html`<${SecretDialog} key=${ask.request.id} instance=${name} label=${label} request=${ask.request} onClose=${() => setAsk(null)} />`}
+    <div class="scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}

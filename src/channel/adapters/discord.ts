@@ -34,9 +34,6 @@ import {
   ComponentType,
   PermissionFlagsBits,
   MessageFlags,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   MessageType,
   MessageReferenceType,
   Events,
@@ -812,22 +809,12 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         // otherwise leave it unacknowledged and Discord shows "interaction failed /
         // expired" right away. deferUpdate is a no-op edit, safe even if we then
         // decide not to act on it.
-        // M-4302 P2 (docs/design/agent-secrets.md §4.3): an agent's ask for a secret. Its button opens a form, which must
-        // be the click's first answer — so before the deferUpdate below. The fleet decides (in memory, at once) whether
-        // the clicker is the person asked; anyone else is told privately. The form's answer is taken here and handed
-        // only to the fleet's listener: never logged, never serialized (no field, component or value in any line).
+        // Secret buttons only point to the dashboard. Ignore fields from pre-upgrade modals.
         if (interaction.isButton() && typeof interaction.customId === "string" && interaction.customId.startsWith(SECRET_ASK_BUTTON_PREFIX)) {
           const id = interaction.customId.slice(SECRET_ASK_BUTTON_PREFIX.length);
           let answered = false;
           const heard = this.emitFromClient(client, generation, "secret_request_click", {
             id, userId: interaction.user.id,
-            showModal: (title: string, label: string) => {
-              answered = true;
-              void interaction.showModal(new ModalBuilder().setCustomId(`${SECRET_ASK_MODAL_PREFIX}${id}`).setTitle(title.slice(0, 45))
-                .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId("value")
-                  .setLabel(label.slice(0, 45)).setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(4000))))
-                .catch(() => { /* expired: Discord says the click failed */ });
-            },
             notice: (text: string) => {
               answered = true;
               void interaction.reply({ content: text, flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -837,12 +824,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           return;
         }
         if (typeof interaction.isModalSubmit === "function" && interaction.isModalSubmit() && typeof interaction.customId === "string" && interaction.customId.startsWith(SECRET_ASK_MODAL_PREFIX)) {
-          const id = interaction.customId.slice(SECRET_ASK_MODAL_PREFIX.length);
-          try { await interaction.deferReply({ flags: MessageFlags.Ephemeral }); } catch { return; }
-          let value = "";
-          try { value = interaction.fields.getTextInputValue("value"); } catch { value = ""; }
-          const done = (text: string) => { void interaction.editReply({ content: text }).catch(() => {}); };
-          if (!this.emitFromClient(client, generation, "secret_request_submit", { id, userId: interaction.user.id, value, done })) done(t("secret.ask_gone"));
+          await interaction.reply({ content: t("secret.ask_gone"), flags: MessageFlags.Ephemeral }).catch(() => {});
           return;
         }
         if (interaction.isButton()) {
@@ -1749,7 +1731,9 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     let first: Awaited<ReturnType<typeof channel.send>> | undefined;
     let last: Awaited<ReturnType<typeof channel.send>> | undefined;
     // #1266: a reply's buttons go on the last part (built first: too many buttons is an error before anything is sent).
-    const replyRows = opts?.replyPoll ? discordPollRows(opts.replyPoll) : opts?.replyButtons?.length ? buttonRows(opts.replyButtons) : null;
+    const replyRows = opts?.replyPoll ? discordPollRows(opts.replyPoll) : opts?.replyButtons?.length ? buttonRows(opts.replyButtons)
+      : opts?.urlButtons?.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
+        ...opts.urlButtons.map(b => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(b.label).setURL(b.url)))] : null;
     // #2281: `replyTo` makes the first part a native reply (a Discord snowflake only). failIfNotExists: false — a reply
     // to a message deleted since is sent as a plain message by Discord itself.
     const replyTo = opts?.replyTo && /^\d{15,25}$/.test(opts.replyTo) ? opts.replyTo : undefined;
