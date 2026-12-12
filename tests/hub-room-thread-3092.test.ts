@@ -81,6 +81,42 @@ it("an archived direct chat still offers retry for a service failure", async () 
   finally { restore(); }
 });
 
+describe("M-4397 live announcements", () => {
+  it.each([["en", "New message from Alex"], ["zh-TW", "Alex 傳來新訊息"]])("names only new incoming posts in %s", async (lang, line) => {
+    const roomId = "room-weekly";
+    const { pg, fx, restore } = await roomPage(roomId, lang);
+    try {
+      const status = pg.root.querySelector(".hub-announcements")!;
+      expect(status.getAttribute("aria-live")).toBe("polite");
+      expect(status.textContent).toBe("");
+      const post = { id: "fresh", roomId, at: Date.now(), author: { kind: "person", id: "alex", name: "Alex" }, text: "Hello", mentions: [] };
+      fx.emit("message.added", { roomId, message: { ...post, id: "mine", author: { ...FIXTURE_ME, kind: "person" } } });
+      fx.emit("message.added", { roomId: "elsewhere", message: post });
+      expect(status.textContent).toBe("");
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.updated", { roomId, message: { ...post, text: "Edited" } });
+      expect(status.textContent).toBe(line);
+      fx.emit("message.added", { roomId, message: { ...post, id: "another" } });
+      expect(status.textContent).toBe(line + line);
+    } finally { restore(); }
+  });
+  it("announces the first actual reply once, even when it replaces a waiting row", async () => {
+    const roomId = "room-report";
+    const { pg, fx, restore } = await roomPage(roomId, "zh-TW");
+    try {
+      const status = pg.root.querySelector(".hub-announcements")!;
+      const row = { id: "waiting:answer", roomId, at: Date.now(), author: { kind: "agent", id: "exp-x", name: "Atlas" }, text: "", mentions: [], answerTo: "waiting" };
+      fx.emit("message.added", { roomId, message: { ...row, stage: "working" } });
+      expect(status.textContent).toBe("");
+      const answer = { ...row, stage: "answered", text: "Result" };
+      fx.emit("message.updated", { roomId, message: answer });
+      fx.emit("message.updated", { roomId, message: answer });
+      expect(status.textContent).toBe("Atlas 已回覆");
+    } finally { restore(); }
+  });
+});
+
 describe("the thread's mapping (pure)", () => {
   it.each([
     ["en", "Reopened", "Not answered: access ended before a reply"],
@@ -264,6 +300,8 @@ describe("older pages and a quote jump (M-3126)", () => {
     const { client, calls } = pagingClient();
     const st = thread.createRoomStore("g1", { client, meId: "me" });
     await until(() => st.loaded());
+    const notices: unknown[] = [];
+    st.subscribe((incoming: unknown[] = []) => notices.push(...incoming));
     expect(st.raw().map((m: any) => m.id)).toEqual(history.slice(30).map((m) => m.id));
     expect(st.more()).toBe(true);
     const quote = st.messages().find((x: any) => x.text === "quote");
@@ -272,6 +310,7 @@ describe("older pages and a quote jump (M-3126)", () => {
     expect(st.raw().some((m: any) => m.id === "m0")).toBe(true);
     expect(st.more()).toBe(false);
     expect(calls.some((c) => c.before)).toBe(true);
+    expect(notices).toEqual([]);
     expect(st.messages().find((x: any) => x.text === "quote").replyTo.text).toBe("old 0");
     st.stop();
   });

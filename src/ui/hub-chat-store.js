@@ -58,23 +58,29 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
 }
 
 /**
- * The store of one room: `subscribe(fn)` (fn() on any change) → unsubscribe; `messages()`, `room()`, `working()` (the
+ * The store of one room: `subscribe(fn)` (fn(incoming) on any change, with senders only for new answers) → unsubscribe; `messages()`, `room()`, `working()` (the
  * question being worked on, if any: { since }), `closed()`, `loaded()` (first successful history read); `refresh()` (a read now); `send(text, extras)`;
  * F's `clickButton(setId, index)`, `vote(setId, options)`, `busy(setId)`, `mine(setId)`; `stop()`.
  */
 export function createHubChatStore(room, { client = hubClient(), me = "", reason, progress, timers = globalThis, doc = typeof document !== "undefined" ? document : null } = {}) {
   const subs = new Set();
   const st = { live: true, timer: 0, inflight: false, entries: [], room: { ...room }, closed: false, loaded: false, error: null, accessDenied: false, accessEpoch: 0, availabilityEpoch: 0, pending: [], full: false, reads: 0, farTurn: 0 };
-  const emit = () => { for (const fn of subs) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+  let historyComplete = false;
+  const emit = (incoming) => { for (const fn of subs) { try { fn(incoming); } catch { /* a subscriber's own failure */ } } };
   const merge = (got) => {
     const byId = new Map(st.entries.map((e) => [e.messageId, e]));
+    let answers = 0;
     for (const e of got) {
+      // The first read can span several pages. Later polls revisit unanswered questions and open buttons.
+      if (historyComplete && e.answer !== undefined && !e.reopened && byId.get(e.messageId)?.answer === undefined)
+        answers++;
       const next = { ...byId.get(e.messageId), ...e };
       // A returned entry is complete: removed/retained-away controls must not survive in the cache.
       if (!e.buttons) delete next.buttons;
       byId.set(e.messageId, next);
     }
     st.entries = [...byId.values()].sort((a, b) => a.sequence - b.sequence);
+    return answers;
   };
   const schedule = (ms) => { timers.clearTimeout(st.timer); if (st.live && !st.closed) st.timer = timers.setTimeout(poll, ms); };
   async function poll() {
@@ -105,7 +111,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     if (!st.live) return;
     if (r.ok) {
       const got = r.entries || [], known = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
-      merge(got);
+      const answers = merge(got);
       // More may follow only when a page came back full AND reached past what was known (a re-read tail page of exactly
       // PAGE rows is not "more").
       st.full = got.length >= PAGE && got[got.length - 1].sequence > known;
@@ -118,7 +124,10 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       if (r.room && availabilityCurrent) { st.room = { ...st.room, ...r.room }; if (!Object.prototype.hasOwnProperty.call(r.room, "quota")) delete st.room.quota; }
       st.pending = st.pending.filter((p) => !st.entries.some((e) => e.messageId === p.messageId));
       if (r.room && accessEpoch === st.accessEpoch) st.accessDenied = false;
-      st.loaded = true; st.error = null; emit(); schedule(availabilityCurrent && !again ? POLL_MS : 0); return;
+      if (!st.full) historyComplete = true;
+      st.loaded = true; st.error = null;
+      emit(answers ? Array.from({ length: answers }, () => ({ sender: st.room.exposureName, reply: true })) : undefined);
+      schedule(availabilityCurrent && !again ? POLL_MS : 0); return;
     }
     if (r.code === "revoked" || r.code === "not-found") { st.closed = true; emit(); return; }
     if (r.code === "denied") { st.accessDenied = true; st.accessEpoch++; }

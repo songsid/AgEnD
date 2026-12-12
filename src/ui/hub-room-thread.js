@@ -354,7 +354,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
 /** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
 const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
 /**
- * One room's store: `subscribe(fn)` → unsubscribe; `detail()` (the room GET: room, me, members, settings), `messages()`
+ * One room's store: `subscribe(fn)` → unsubscribe (fn receives senders only for live messages); `detail()` (the room GET: room, me, members, settings), `messages()`
  * (the thread's), `raw()` (seam-1 messages), `loaded()`, `error()`, `closed()` (archived, or I am no longer in it), `room()`;
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
@@ -386,7 +386,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         st.messages[i] = { id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" };
     }
   };
-  const changed = () => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  const changed = (incomingId) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
@@ -405,7 +405,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
     }
-    for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+    const row = typeof incomingId === "string" && st.view.find((x) => x.roomMessage === incomingId);
+    const incoming = row && !row.mine && row.sender ? [{ sender: row.sender, reply: agentDirect() }] : undefined;
+    for (const fn of [...subs]) { try { fn(incoming); } catch { /* a subscriber's own failure */ } } };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     // A key is the author's (the Hub scopes it to the room and author): another person's row with the same key is another post.
@@ -571,6 +573,16 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!st.live) return;
     if (r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
   }
+  // An event can fill an existing waiting row. Edits, reactions, history and reconnect pages stay silent.
+  const onMessage = (added) => (d) => {
+    if (!st.live || d?.roomId !== roomId) return;
+    const m = d.message;
+    const prev = m && st.messages.find((x) => x.id === m.id);
+    const fresh = prev ? prev.answerTo && !prev.text && ["queued", "working"].includes(prev.stage) : added;
+    live(m);
+    if (!added && d.parent) liveParent(d.parent);
+    changed(fresh && m?.roomId === roomId && !m.removed && (m.text || m.files?.length || m.buttons) ? m.id : undefined);
+  };
   const on = (fn) => (data) => { if (st.live && data && data.roomId === roomId) { fn(data); changed(); } };
   // M-3127 B: an answer's buttons and polls — the direct chat's own actions (one key per intent, my vote kept in this tab),
   // on this room's messages; the Hub says who may press (403 not-asker) and closes polls.
@@ -578,8 +590,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     client, entries: () => st.view, refresh: () => refresh(), changed: () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } },
   });
   const unsubscribe = typeof client.subscribeRooms === "function" ? client.subscribeRooms({
-    "message.added": on((d) => live(d.message)),
-    "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
+    "message.added": onMessage(true),
+    "message.updated": onMessage(false),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
     "presence.changed": on((d) => { livePresence.set(d.memberId, { at: ++presenceTick, presence: d.presence, presenceNote: d.presenceNote, presenceReason: d.presenceReason });
