@@ -86,6 +86,11 @@ describe("Codex: context_compacted, sized by the requests either side", () => {
     expect([cx.started("t2", started + 60), cx.count(31_000, iso(AT + 60_500)), cx.done(iso(AT + 62_000)), cx.complete("t2", iso(AT + 62_050))].flatMap((l) => c.observe(l)))
       .toEqual([{ at: AT + 62_000, trigger: null, pre: 31_000, post: null, turn: { startedAt: (started + 60) * 1000, user: false, ended: true } }]);
   });
+  it("one read outside any task (after the last one ended) carries no task, so it can never be tied to a /compact", () => {
+    const c = new CodexCompactions();
+    const events = [cx.started("t", 1785229200), cx.complete("t", iso(AT - 1_000)), cx.done(iso(AT)), cx.count(9_000, iso(AT + 2_000))].flatMap((l) => c.observe(l));
+    expect(events).toEqual([{ at: AT, trigger: null, pre: null, post: 9_000 }]);
+  });
   it("Prism r2 on #5179: Codex compacts right after task_started, before the turn's own prompt — the prompt that follows still counts", () => {
     const c = new CodexCompactions(), started = 1785229200;
     const events = [cx.started("t", started), cx.done(iso(AT)), { timestamp: iso(AT + 5), type: "event_msg", payload: { type: "user_message", message: "go on" } },
