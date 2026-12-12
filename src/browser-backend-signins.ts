@@ -12,6 +12,8 @@ export interface BrowserBackendSignInDeps {
   allowed?(backend:string):boolean;
   current(owner: object): boolean;
   installed(): Promise<readonly string[]>;
+  /** Agent authentication can satisfy the checklist without proving subscription sign-in. */
+  checkClaudeAgentAuth?(): Promise<AuthCheckResult>;
   checkAuth(backend: StructuredBackend): Promise<AuthCheckResult>;
   /** The sign-in check of a CLI the page names only the console command for (cli-registry.ts: `host.firstRunSignIn` with mode "console"). */
   checkConsoleAuth?(backend: OnboardingBackend): Promise<AuthCheckResult>;
@@ -32,6 +34,7 @@ export interface BrowserBackendSignInSnapshot {
   pending: OnboardingBackend[];
   skipped: OnboardingBackend[];
   states: Partial<Record<OnboardingBackend, AuthCheckResult | "console_only" | "not_installed">>;
+  claudeAgentOnly?: true;
   login: StructuredSignInView | null;
   ready: boolean;
   /** The selected CLIs the first-run list only names the console command for (cli-registry.ts: `host.firstRunSignIn.mode === "console"`); the page draws no Sign in for them there. */
@@ -50,6 +53,7 @@ export class BrowserBackendSignIns {
   private closed = false;
   private refreshInFlight: Promise<void> | null = null;
   private refreshed = false;
+  private claudeAgentOnly = false;
   private checklistRevision = 0;
 
   constructor(private readonly deps: BrowserBackendSignInDeps) {
@@ -81,7 +85,7 @@ export class BrowserBackendSignIns {
   snapshot(owner: object): BrowserBackendSignInSnapshot {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     return { selected: [...this.record.selected], pending: [...this.record.pending], skipped: [...this.skipped],
-      states: { ...this.states }, login: this.run?.session.view(owner) ?? null, ready: this.ready,
+      ...(this.claudeAgentOnly ? { claudeAgentOnly: true as const } : {}), states: { ...this.states }, login: this.run?.session.view(owner) ?? null, ready: this.ready,
       console: this.record.selected.filter(backend => (ONBOARDING_CONSOLE_BACKENDS as readonly string[]).includes(backend)) };
   }
   async refresh(owner: object, force = false): Promise<BrowserBackendSignInSnapshot> {
@@ -101,6 +105,12 @@ export class BrowserBackendSignIns {
             if (!current()) return;
             checked[backend] = status;
           }
+          const agentOnly = checked["claude-code"] === "unknown" && this.run?.backend === "claude-code" && !this.terminal(this.run)
+            ? this.claudeAgentOnly
+            : checked["claude-code"] === "invalid" && await this.deps.checkClaudeAgentAuth?.() === "valid";
+          if (!current()) return;
+          this.claudeAgentOnly = agentOnly;
+          if (agentOnly) checked["claude-code"] = "valid";
           // Publish the whole scan only while it still owns this checklist.
           Object.assign(this.states, checked);
           this.record.pending = selected.filter(backend => checked[backend] !== "valid");
@@ -143,8 +153,9 @@ export class BrowserBackendSignIns {
         if ((event.phase === "done" || (event.phase === "failed" && event.reason))
           && this.current(owner) && this.run?.session === session) {
           this.checklistRevision++; this.refreshed = false;
+          if (backend === "claude-code" && event.phase === "done") this.claudeAgentOnly = false;
           this.states[backend] = event.phase === "done" ? "valid" : "unknown";
-          this.record.pending = event.phase === "done" ? this.record.pending.filter(value => value !== backend)
+          this.record.pending = event.phase === "done" || (backend === "claude-code" && this.claudeAgentOnly) ? this.record.pending.filter(value => value !== backend)
             : [...new Set([...this.record.pending, backend])];
           this.persist();
         }
@@ -153,7 +164,8 @@ export class BrowserBackendSignIns {
     });
     const run: Run = { session, owner, backend }; this.run = run; // reserve before the installed await
     this.checklistRevision++; this.refreshed = false;
-    this.record.pending = [...new Set([...this.record.pending, backend])]; this.skipped.delete(backend); this.persist();
+    if (!(backend === "claude-code" && this.claudeAgentOnly)) this.record.pending = [...new Set([...this.record.pending, backend])];
+    this.skipped.delete(backend); this.persist();
     const installed = await this.deps.installed();
     if (!this.current(owner) || this.run !== run) { await session.cancel(); throw new Error("signin_session_expired"); }
     if (!installed.includes(backend)) { await session.cancel(); this.states[backend] = "not_installed"; return this.snapshot(owner); }

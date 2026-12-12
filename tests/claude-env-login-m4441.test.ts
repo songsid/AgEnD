@@ -194,3 +194,31 @@ it("masks settings only in the selected profile's subscription status check", as
       expect.any(Number), expect.objectContaining({ CLAUDE_CONFIG_DIR: named }));
   } finally { setAuthCheckRunnerForTests(null); }
 });
+
+it.each(["oauth_token", "api_key"])("a working %s satisfies the checklist but cannot complete usage sign-in", async method => {
+  const { setAuthCheckRunnerForTests } = await import("../src/login-flows.js");
+  const { readPendingBackendSignIns, writePendingBackendSignIns } = await import("../src/backend-signin-pending.js");
+  const key = method === "oauth_token" ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
+  vi.stubEnv(key, token);
+  writePendingBackendSignIns(root, { version: 1, selected: ["claude-code"], pending: ["claude-code"] });
+  const c = fm.browserBackendSignIns, owner = {};
+  const start = vi.fn();
+  c.deps.current = () => true;
+  c.deps.installed = async () => ["claude-code"];
+  c.deps.changed = () => {};
+  c.deps.transport = () => ({ start, capture: async () => "", status: async () => ({ alive: true }), close: async () => {} });
+  setAuthCheckRunnerForTests(async (_argv, _ms, env) => {
+    const loggedIn = !!(env ?? process.env)[key];
+    return { code: loggedIn ? 0 : 1, output: JSON.stringify({ loggedIn, authMethod: method }) };
+  });
+  try {
+    expect(await c.refresh(owner)).toMatchObject({ ready: true, pending: [], states: { "claude-code": "valid" }, claudeAgentOnly: true });
+    await c.begin(owner, "claude-code");
+    expect(start).toHaveBeenCalledOnce();
+    expect((await c.refresh(owner, true)).pending).toEqual([]);
+    await c.cancel(owner);
+    expect(readPendingBackendSignIns(root).pending).toEqual([]);
+    vi.stubEnv(key, undefined);
+    expect((await c.refresh(owner, true)).pending).toEqual(["claude-code"]);
+  } finally { setAuthCheckRunnerForTests(null); await c.close(); }
+});

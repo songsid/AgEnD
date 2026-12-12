@@ -28316,6 +28316,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
+      checkClaudeAgentAuth: () => checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!),
       checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),

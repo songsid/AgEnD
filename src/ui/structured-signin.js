@@ -189,7 +189,7 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
       // M-3238 (Argon): the account dialog for ONE account names the CLI in its title — no second heading here.
       const single = dialog && !!focus;
       if (!single) el("h3", name(backend), card);
-      const state = view.states[backend], pending = view.pending.includes(backend), skipped = view.skipped.includes(backend);
+      const state = single && backend === "claude-code" && view.claudeAgentOnly ? "invalid" : view.states[backend], pending = view.pending.includes(backend), skipped = view.skipped.includes(backend);
       const login = view.login?.backend === backend ? view.login : null;
       const active = login && login.phase !== "done" && !(login.phase === "failed" && login.reason);
       let url = null;
