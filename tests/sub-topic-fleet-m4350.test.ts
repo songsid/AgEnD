@@ -246,4 +246,62 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(row).toMatchObject({ parent: "dev", sub_topic: { title: "Fix", state: "open", folder: "worktree", branch: "sub/dev/fix", started_by: "Ann" } });
     expect(h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev").sub_topic).toBeUndefined();
   });
+
+  it("M-4418: each input written to a daemon process is numbered in that process's sequence, on whichever client; nothing else is", () => {
+    const h = fleet();
+    const proc1 = {}, proc2 = {}, sent: any[] = [];
+    let ok = true;
+    const client: any = { connected: true, send: (m: any) => { if (ok) sent.push(m); return ok; } };
+    h.fm.daemons.set("w", proc1);
+    (h.fm as any).stampInputs("w", client);
+    const second: any = { connected: true, send: (m: any) => { sent.push(m); return true; } };
+    (h.fm as any).stampInputs("w", second);
+    client.send({ type: "fleet_inbound", content: "a" });
+    second.send({ type: "fleet_inbound", content: "b" });                       // another client of the same process: next number
+    client.send({ type: "sub_topic_quiet_probe", id: "p" });                    // not an input: unnumbered
+    ok = false; expect(client.send({ type: "fleet_inbound", content: "lost" })).toBe(false);   // not written: no number used
+    ok = true; client.send({ type: "fleet_inbound", content: "c" });
+    expect(sent.map((m) => m.inputSeq ?? null)).toEqual([1, 2, null, 3]);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(3);
+    h.fm.daemons.set("w", proc2);                                               // a new daemon process: its own sequence
+    expect((h.fm as any).inputsStampedNow("w")).toBe(0);
+    client.send({ type: "fleet_inbound", content: "d" });
+    expect(sent.at(-1).inputSeq).toBe(1);
+  });
+
+  it("M-4418: a reconnect after a delivery: the conclusion goes when the daemon proves every input stamped before the probe arrived; a gap keeps it out", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => (await o.beforeInput()) ? true : false) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    let through = 1;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through }));
+      return true;
+    } });
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
+    (h.fm as any).inputsStamped.set("dev-sub1", { daemon: proc, n: 2 });       // two inputs written to this process
+    h.fm.wroteToDaemon.set("dev-sub1", proc); h.fm.ipcStreamUncertain.set("dev-sub1", proc);
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    const tell = () => host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: (ms: number) => { stamped = ms; } });
+    // Input 2 is still on the replaced stream (the daemon has 1): no conclusion, and the stream stays unproven.
+    expect(await tell()).toBe(false);
+    expect(stamped).toBeNull();
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(true);
+    // It arrived: every stamped input is in — proven again, and the conclusion goes.
+    through = 2;
+    expect(await tell()).toBe(true);
+    expect(typeof stamped).toBe("number");
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(false);
+    // An older daemon (no numbers in its answer) proves nothing: kept out, as before.
+    h.fm.ipcStreamUncertain.set("dev-sub1", proc); stamped = null;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0 }));
+      return true;
+    } });
+    expect(await tell()).toBe(false);
+    expect(stamped).toBeNull();
+  });
 });

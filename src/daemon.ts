@@ -7058,6 +7058,19 @@ export class Daemon extends EventEmitter {
   private inputsSettledAt = 0;
   /** M-4350: /raw pastes waiting on the paste lock (they bypass the paste queue's count). */
   private rawPastesPending = 0;
+  /**
+   * M-4418: the Fleet's inputs, by the sequence it stamps on each (`inputSeq`, per daemon process): the highest number
+   * through which every one has arrived here, on any of its streams. A quiet probe's answer carries it, so the Fleet can
+   * tell an input still buffered on a replaced stream (a gap) from a stream that drained.
+   */
+  private inputSeqThrough = 0;
+  private inputSeqAhead = new Set<number>();
+  private noteInputSeq(seq: unknown): void {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= this.inputSeqThrough) return;
+    if (seq !== this.inputSeqThrough + 1) { if (this.inputSeqAhead.size < 10_000) this.inputSeqAhead.add(seq); return; }
+    this.inputSeqThrough = seq;
+    while (this.inputSeqAhead.delete(this.inputSeqThrough + 1)) this.inputSeqThrough++;
+  }
   private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0) this.inputsSettledAt = Date.now(); }
   /**
    * M-4350: whether any received input is still on its way into the pane (admitted, queued, or being written), and
@@ -7298,6 +7311,7 @@ export class Daemon extends EventEmitter {
       // M-4350: counted from receipt (before the wake), until the paste queue holds it (released once, with no extra
       // microtask before the hand-off).
       this.admittedInputs++;
+      this.noteInputSeq(msg.inputSeq);   // M-4418
       let admitted = true;
       const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; } };
       void this.wake().then(() => {
@@ -7336,7 +7350,7 @@ export class Daemon extends EventEmitter {
       void this.respondToInstanceStateQuery(msg, undefined, send);
     } else if (msg.type === "sub_topic_quiet_probe") {
       // M-4350: answered in order on this connection, so every input the Fleet wrote before it is counted, or settled.
-      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState() });
+      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState(), inputsThrough: this.inputSeqThrough });
     } else return false;
     return true;
   }

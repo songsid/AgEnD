@@ -41,12 +41,27 @@ describe("M-4350: the daemon's input count for the conclusion fence", () => {
     expect(d.deliveryQueueState().empty).toBe(false);
     const answers: any[] = [];
     d.handleFleetMessage({ type: "sub_topic_quiet_probe", id: "p1" }, (m: unknown) => { answers.push(m); });
-    expect(answers).toEqual([{ type: "sub_topic_quiet", id: "p1", empty: false, settledAt: before.settledAt }]);
+    expect(answers).toEqual([{ type: "sub_topic_quiet", id: "p1", empty: false, settledAt: before.settledAt, inputsThrough: 0 }]);
     const heldAt = Date.now();
     wake();
     await vi.waitFor(() => expect(pushed).toEqual(["sent before Close"]));
     const after = d.deliveryQueueState();
     expect(after.empty).toBe(true);
     expect(after.settledAt).toBeGreaterThanOrEqual(heldAt);
+  });
+
+  it("M-4418: the Fleet's input numbers — the answer says through which every one arrived, across streams; a gap holds it back", () => {
+    const d = daemon();
+    vi.spyOn(d, "wake").mockImplementation(() => new Promise<void>(() => {}));
+    const probe = (id: string) => { const a: any[] = []; d.handleFleetMessage({ type: "sub_topic_quiet_probe", id }, (m: unknown) => { a.push(m); }); return a[0].inputsThrough; };
+    expect(probe("q0")).toBe(0);
+    d.handleFleetMessage({ type: "fleet_inbound", content: "one", meta: {}, inputSeq: 1 }, () => {});
+    d.handleFleetMessage({ type: "fleet_inbound", content: "three", meta: {}, inputSeq: 3 }, () => {});   // two still on an old stream
+    expect(probe("q1")).toBe(1);
+    d.handleFleetMessage({ type: "fleet_inbound", content: "two", meta: {}, inputSeq: 2 }, () => {});     // it arrives late
+    expect(probe("q2")).toBe(3);
+    d.handleFleetMessage({ type: "fleet_inbound", content: "unnumbered", meta: {} }, () => {});          // not the Fleet's numbers
+    d.handleFleetMessage({ type: "fleet_inbound", content: "again", meta: {}, inputSeq: 2 }, () => {});
+    expect(probe("q3")).toBe(3);
   });
 });
