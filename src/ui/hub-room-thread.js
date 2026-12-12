@@ -87,6 +87,10 @@ const freshPostKey = () => {
 };
 /** A row of mine carrying this post key (the Hub scopes a key to the room and its author); never my own local stand-in. */
 const mineWithKey = (m, key, me) => !!m && !!key && m.idempotencyKey === key && !!me && m.author?.id === me && !String(m.id).startsWith("local:");
+const isMine = (author, meId) => author?.kind === "person" && !author.via && author.id === meId;
+const hasContent = (m) => !m.removed && !m.acknowledgedByReaction && !!(m.text || m.files?.length || m.buttons);
+// A waiting row, a no-answer marker and a reaction acknowledgement can all precede the first real answer.
+const fillsAnswer = (prev, m) => prev?.answerTo && !prev.removed && !hasContent(prev) && hasContent(m);
 const sameAuthor = (a, b) => (a?.author?.id || "") === (b?.author?.id || "");
 /** A post's file ids as one comparable string (dashes aside: the Hub and a page may write a file id either way). */
 const fileSig = (ids) => (ids || []).map((x) => String(typeof x === "string" ? x : x?.id || "").replace(/-/g, "")).join(",");
@@ -283,7 +287,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       if (folded && at === ANSWERS_SHOWN - 1) foldAfter = { label: hroom("expandRest", String(list.length - ANSWERS_SHOWN)), arg: m.answerTo };
       lastShown = at >= 0 && at === (folded ? ANSWERS_SHOWN - 1 : list.length - 1);
     }
-    const id = num(m.id), mine = kind === "person" && !author.via && author.id === meId;
+    const id = num(m.id), mine = isMine(author, meId);
     if (m.removed) {
       if (m.removed === "with-question") continue;
       const text = m.removed === "author" ? hroom(m.deletedQuestionAndAnswer ? "deletedQuestionAndAnswer" : "deletedBy", author.name || "")
@@ -354,7 +358,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
 /** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
 const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
 /**
- * One room's store: `subscribe(fn)` → unsubscribe; `detail()` (the room GET: room, me, members, settings), `messages()`
+ * One room's store: `subscribe(fn)` → unsubscribe (fn receives senders only for live messages); `detail()` (the room GET: room, me, members, settings), `messages()`
  * (the thread's), `raw()` (seam-1 messages), `loaded()`, `error()`, `closed()` (archived, or I am no longer in it), `room()`;
  * `send(text, { mentions, replyTo })` → the client's answer (a refusal's code is the caller's to word; a soft warning is
  * stored and drawn), `older()`, `findQuoted(key)`, `markRead()`, `refresh()`, `stop()`. M-3127 B: `clickButton` / `vote` / `busy` / `mine` are the direct chat's button actions (hub-button-actions.js), on group and supported direct rooms.
@@ -386,7 +390,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         st.messages[i] = { id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" };
     }
   };
-  const changed = () => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  const changed = (notice) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
@@ -405,15 +409,22 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
     }
-    for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+    const incoming = notice?.sender ? [notice] : undefined;
+    for (const fn of [...subs]) { try { fn(incoming); } catch { /* a subscriber's own failure */ } } };
+  // A completed direct reply carries replyTo instead of answerTo and no stage. Replace its placeholder
+  // wholesale so a file-only answer cannot inherit "working", or a late group reply inherit a hidden marker.
+  const mergedRow = (prev, m) => {
+    if (!prev || m.removed || prev.removed === "with-question" || prev.id.startsWith("local:") || fillsAnswer(prev, m)) return m;
+    const next = { ...prev, ...m };
+    if (!("reactions" in m)) delete next.reactions;
+    return next;
+  };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     // A key is the author's (the Hub scopes it to the room and author): another person's row with the same key is another post.
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey && sameAuthor(x, m)));
-    // The server always sends the whole message: one without reactions has none left (M-3127), never the old ones.
-    // M-3951: my message drawn at send (`local:`) is replaced whole: its optimistic stage never outlives the Hub's copy.
-    if (i >= 0 && (m.removed || st.messages[i].removed === "with-question" || st.messages[i].id.startsWith("local:"))) st.messages[i] = m;
-    else if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
+    if (i >= 0) st.messages[i] = mergedRow(st.messages[i], m);
+    else st.messages.push(m);
   };
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
@@ -474,7 +485,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
    *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
   const pageRow = (m, since, x) => {
     if (x && !x.id.startsWith("local:") && rowAt.get(x.id) > since) return x;
-    let next = !x || m.removed || x.removed === "with-question" || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
+    let next = mergedRow(x, m);
     if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
     return next;
   };
@@ -571,6 +582,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (!st.live) return;
     if (r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
   }
+  // An event can fill an existing waiting row. Edits, reactions, history and reconnect pages stay silent.
+  const onMessage = (added) => (d) => {
+    if (!st.live || d?.roomId !== roomId) return;
+    const m = d.message;
+    const prev = m && st.messages.find((x) => sameRow(x, m));
+    // Use the event before folding: a sixth answer can disappear behind "show more" as it arrives.
+    const fresh = m?.roomId === roomId && typeof m.id === "string" && m.author?.kind !== "system"
+      && (prev ? fillsAnswer(prev, m) : added && hasContent(m));
+    const sender = fresh && authorLine(m.author, isMine(m.author, st.detail?.me?.id || meId), st.detail?.room?.kind === "direct");
+    live(m);
+    if (!added && d.parent) liveParent(d.parent);
+    changed(sender ? { sender, reply: agentDirect() } : undefined);
+  };
   const on = (fn) => (data) => { if (st.live && data && data.roomId === roomId) { fn(data); changed(); } };
   // M-3127 B: an answer's buttons and polls — the direct chat's own actions (one key per intent, my vote kept in this tab),
   // on this room's messages; the Hub says who may press (403 not-asker) and closes polls.
@@ -578,8 +602,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     client, entries: () => st.view, refresh: () => refresh(), changed: () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } },
   });
   const unsubscribe = typeof client.subscribeRooms === "function" ? client.subscribeRooms({
-    "message.added": on((d) => live(d.message)),
-    "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
+    "message.added": onMessage(true),
+    "message.updated": onMessage(false),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
     "presence.changed": on((d) => { livePresence.set(d.memberId, { at: ++presenceTick, presence: d.presence, presenceNote: d.presenceNote, presenceReason: d.presenceReason });

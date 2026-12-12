@@ -6,6 +6,7 @@ import { assetUrl } from "/assets/asset-url.js";
 
 register("hubChat", {
   en: {
+    incoming: "New message from {0}",
     navSearch: "Search", notices: "Notices", noticesTitle: "Notices", noNotices: "No security notices", noticesLead: "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it.", settings: "Settings", signedIn: "Signed in", signOut: "Sign out",
     // M-3190: the chat launcher (新對話, or 對話 with nothing to open)
     launchTitle: "Who do you want to talk to today?", launchOwner: "Owner: {0}", launchInRoom: "In #{0}", launchGo: "Chat →", launchFilter: "Filter agents",
@@ -42,6 +43,7 @@ register("hubChat", {
     back: "Chats",
   },
   "zh-TW": {
+    incoming: "{0} 傳來新訊息",
     navSearch: "搜尋", notices: "通知", noticesTitle: "通知", noNotices: "沒有安全通知", noticesLead: "有新的 Fleet 連接到這個 Hub 時，會在這裡通知你。如果你不認得它，請撤銷。", settings: "設定", signedIn: "已登入", signOut: "登出",
     launchTitle: "今天想找哪位 Agent？", launchOwner: "擁有者：{0}", launchInRoom: "位於 #{0}", launchGo: "聊天 →", launchFilter: "篩選 Agent",
     launchNone: "還沒有人直接分享 Agent 給你", launchNoneHint: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。", launchNoneHintRooms: "請 Agent 的擁有者允許你提問，對方可以在自己 Fleet 的「設定 → Hub」中設定。你也可以到你的房間與房間裡的 Agent 協作。", launchMyRooms: "查看我的房間",

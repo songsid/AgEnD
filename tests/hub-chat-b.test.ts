@@ -75,6 +75,22 @@ describe("createHubChatStore", () => {
       ask: async (...a: unknown[]) => { calls.push(["ask", ...a]); return { ok: true, receipt: { messageId: "m9", stage: "queued", at: 5 } }; } };
   }
   const room = { id: "11111111-2222-4333-8444-555555555555", exposureName: "Sales numbers", features: [] };
+  it("M-4397 skips every initial history page and announces a polled answer just once", async () => {
+    const t = fakeTimers();
+    const past = Array.from({ length: S.PAGE }, (_, i) => ({ sequence: i + 1, messageId: "m" + i, answer: "old", receipt: { stage: "answered" } }));
+    const q = { messageId: "pending", sequence: S.PAGE + 2, question: "Q" };
+    const a = { ...q, answer: "A", receipt: { stage: "answered" } };
+    const c = client([past, [{ ...a, messageId: "older", sequence: S.PAGE + 1 }, q], [q], [a], [a]].map(entries => ({ ok: true, entries })));
+    const s = S.createHubChatStore(room, { client: c, timers: t, doc: null });
+    const notices: unknown[] = [];
+    s.subscribe((batch: unknown[] = []) => notices.push(...batch));
+    await flush();
+    for (let n = 0; n < 2; n++) { t.run(); await flush(); }
+    expect(notices).toEqual([]);
+    for (let n = 0; n < 2; n++) { t.run(); await flush(); }
+    expect(notices).toEqual([{ sender: room.exposureName, reply: true }]);
+    s.stop();
+  });
   it("qualifies a definite refusal until a fresh room check, without closing on unknown", async () => {
     const t = fakeTimers(), c = client([{ ok: true, entries: [], room }]);
     c.ask = async () => ({ ok: false, code: "denied" }) as any;

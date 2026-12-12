@@ -1524,7 +1524,26 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       if (high > view && sc.scrollTop >= 96) return;
       void store.older();
     };
-    const off = store.subscribe(() => { thread.render(store.messages()); maybeOlder(); });
+    // Keep the live region outside the redrawn log. Separate additions let the same author speak twice.
+    const announcements = doc.createElement("div");
+    announcements.className = "sr-only hub-announcements";
+    announcements.setAttribute("role", "status");
+    announcements.setAttribute("aria-live", "polite");
+    announcements.setAttribute("aria-atomic", "false");
+    announcements.setAttribute("aria-relevant", "additions");
+    host.current.append(announcements);
+    let clearAnnouncements;
+    const off = store.subscribe((incoming) => {
+      thread.render(store.messages()); maybeOlder();
+      for (const { sender, reply } of incoming || []) {
+        const line = doc.createElement("div");
+        line.textContent = reply ? t("chat.a11yReplied", sender || name) : hc("incoming", sender);
+        announcements.append(line);
+        if (announcements.childElementCount > 20) announcements.firstElementChild.remove();
+        clearTimeout(clearAnnouncements);
+        clearAnnouncements = setTimeout(() => { announcements.textContent = ""; }, 10000);
+      }
+    });
     // M-4394: Wrap on any code block wraps this thread's code (and every other Hub thread's), as the Fleet chat does.
     const onWrap = (on) => list.classList.toggle("wrap-code", !!on);
     const wrapSet = codeWrapListeners(); wrapSet.add(onWrap);
@@ -1584,6 +1603,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       offActions(); offQuote(); offCells();
       paging = false;
       off(); offOpt(); offPanel(); wrapSet.delete(onWrap); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
+      clearTimeout(clearAnnouncements); announcements.remove();
       thread.dispose(true); list.remove(); th.current = null; if (threadRef && threadRef.current === thread) threadRef.current = null;
     };
   }, [store]);
