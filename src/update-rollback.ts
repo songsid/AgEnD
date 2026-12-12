@@ -23,6 +23,7 @@ import { restorePackage, restoreUnit } from "./update-package-restore.js";
 import { removeRecoveryRoute, unitPreimagePath, writeRecoveryRoute } from "./update-recovery/route.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { ackGeneration, advance, attemptDir, defaultJournalIo, finish, planGeneration, revokeHandoff, substep, voidGeneration,
   type AttemptRecord, type FleetGeneration, type GenerationName, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 
@@ -188,16 +189,18 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
 
   // 1b. S-261 (Prism #5177): a rollback generation that took over and then died before the hand-back (a crash, a reboot,
   //     a clean exit) is journaled dead, so a fresh one is started from the fence below — the restores, already recorded,
-  //     aren't redone. Its stale fleet.lock is re-taken by ensureFence; a clean exit that removed the lock leaves none, so
-  //     the fence is made afresh here (createUpdateFence: this runs in recover.cjs too).
+  //     aren't redone. Its stale fleet.lock is re-taken by ensureFence. A clean exit that removed the lock leaves none: the
+  //     fence is made afresh here — from the DURABLE state (the latest rollback generation journaled dead, fleet.lock truly
+  //     absent), so a run that stopped after the dead mark, or whose fence creation failed once, resumes here too. A lock
+  //     that's present but unreadable or someone else's isn't touched here: ensureFence refuses it (createUpdateFence:
+  //     this runs in recover.cjs too).
   if (!didSubstep(a, "hand-back")) {
     const last = [...generationsOf(a)].reverse().find(g => g.gen === "rollback" && g.consumed && !g.dead);
-    if (last?.pid !== undefined && !d.isProcessAlive(last.pid)) {
-      a = ackGeneration(home, a, last.nonce, last.pid, { dead: true }, io);
-      if (readFleetLockRecord(home) === null) {
-        const created = createUpdateFence(home, { pid: d.self.pid, attemptId: a.id });
-        if (!created.ok && !/appeared meanwhile/.test(created.reason)) return fail(`fleet.lock can't be taken as this attempt's fence (${created.reason})`, false);
-      }
+    if (last?.pid !== undefined && !d.isProcessAlive(last.pid)) a = ackGeneration(home, a, last.nonce, last.pid, { dead: true }, io);
+    const latest = [...generationsOf(a)].reverse().find(g => g.gen === "rollback" && g.consumed);
+    if (latest?.dead && !existsSync(join(home, "fleet.lock"))) {
+      const created = createUpdateFence(home, { pid: d.self.pid, attemptId: a.id });
+      if (!created.ok && !/appeared meanwhile/.test(created.reason)) return fail(`AgEnD couldn't take the Fleet lock (fleet.lock) for this update (${created.reason})`, false);
     }
   }
 
