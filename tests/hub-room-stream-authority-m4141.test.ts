@@ -483,3 +483,18 @@ it("closes a passive stream exactly when its kept directory answer becomes stale
     expect(await stream.remaining()).not.toContain("Needs a fresh eligibility answer");
   } finally { stop.abort(); await hub.close(); }
 });
+
+it("disconnects an idle viewer on directory revocation without a member-link frame or another post", async () => {
+  const hub = await s3bRig({ realAudit: true });
+  try {
+    await mountAuthority(hub);
+    hub.addPerson("viewer");
+    const viewer = await hub.signIn("viewer");
+    const stream = await openStream(hub.base, viewer.cookie, AbortSignal.timeout(5000));
+    await stream.until(": connected");
+    hub.setEligible("viewer", false);
+    await hub.refreshPerson("viewer");
+    expect(await stream.remaining()).not.toContain("event: message.added");
+    expect([401, 403]).toContain((await hub.call(viewer, "GET", "/hub/v1/rooms?v=2")).status);
+  } finally { await hub.close(); }
+});

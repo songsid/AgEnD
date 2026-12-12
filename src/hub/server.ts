@@ -12,7 +12,7 @@ import {HUB_ROOM_MEMBERS_CAPABILITY} from "./room-members-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "./room-brief-model.js";
 import {HUB_AGENT_INTRO_CAPABILITY} from "./agent-intro-model.js";
 import { HUB_AGENT_CHARACTERS_CAPABILITY, HUB_AGENT_PICTURES_CAPABILITY } from "./agent-pictures-model.js";
-import { HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY } from "./agent-catalog-model.js";
+import { HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY } from "./agent-catalog-model.js";
 import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "./room-mention-feedback-model.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "./room-context-model.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, type HubOwnerRequest, type HubOwnerResult } from "./owner-manage-model.js";
@@ -56,7 +56,7 @@ export function hubWelcomeCapabilities(configured:readonly string[],member:reado
   const noticeReview = member.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY)
     && member.includes("pairing-notices-v1") && member.includes("welcome-caps-v1");
   const roomFileCount = member.includes(HUB_ROOM_FILE_COUNT_CAPABILITY) && member.includes(HUB_ROOM_ASK_CAPABILITY) && member.includes("welcome-caps-v1");
-  const offered = configured.filter(c => c !== HUB_ROOM_FILE_COUNT_CAPABILITY || roomFileCount).filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_RESTART_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_QUESTION_WITHDRAW_CAPABILITY||member.includes(c))&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_EXPOSURE_REQUEST_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
+  const offered = configured.filter(c => c !== "exposure-request-v1").filter(c => c !== HUB_ROOM_FILE_COUNT_CAPABILITY || roomFileCount).filter(c=>(c!==HUB_PAIRING_NOTICE_REVIEW_CAPABILITY||noticeReview)&&(c!==HUB_RESTART_NOTICE_CAPABILITY||member.includes(c))&&(c!==HUB_QUESTION_WITHDRAW_CAPABILITY||member.includes(c))&&(c!==HUB_SHARING_WAIT_CAPABILITY||member.includes(c))&&(c!==HUB_NO_REPLY_RECEIPT_CAPABILITY||member.includes(c))&&(c!==HUB_ROOM_ASKER_IDENTITY_CAPABILITY||(member.includes(c)&&member.includes(HUB_ROOM_ASK_CAPABILITY)&&member.includes("welcome-caps-v1")))&&(![HUB_ROOM_ASKER_IDENTITY_CAPABILITY,HUB_FLEET_UPDATE_CAPABILITY,HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,HUB_AGENT_CATALOG_CAPABILITY,HUB_AGENT_CATALOG_LAPSE_CAPABILITY,HUB_AGENT_INTRO_CAPABILITY,HUB_AGENT_PICTURES_CAPABILITY,HUB_AGENT_CHARACTERS_CAPABILITY,HUB_ROOM_BRIEF_CAPABILITY,HUB_ROOM_HISTORY_CAPABILITY,HUB_ROOM_MEMBERS_CAPABILITY,HUB_ROOM_ANSWER_STATUS_CAPABILITY,HUB_ROOM_REACT_ACK_CAPABILITY,HUB_ASKER_NAME_CAPABILITY,HUB_DIRECT_POST_CAPABILITY,HUB_QUESTION_CLOSE_CAPABILITY,HUB_OWNER_MANAGE_CAPABILITY].includes(c)||member.includes(HUB_FLEET_UPDATE_CAPABILITY)));
   // M-3940: a member up to 2.4.0-beta.31 refuses a welcome over 32 names and falls back to its legacy offer for the rest of
   // its run (no question close, Fleet updates, asker names or direct posts). Keep its welcome at 32.
   // M-3942: the trim never drops a protected name; the rest keep the list's order, its tail (the newest features) goes first.
@@ -279,7 +279,6 @@ export class HubServer {
       if(!connection.briefOffered||!context.features.has(HUB_ROOM_CONTEXT_CAPABILITY))throw new HubProtocolError("incompatible");
       (context.features as Set<string>).add(HUB_ROOM_BRIEF_CAPABILITY);
     }
-    if ((frame.type === "exposure.request-result" || frame.type === "exposure.undo") && !context.features.has(HUB_EXPOSURE_REQUEST_CAPABILITY)) throw new HubProtocolError("incompatible");
     if ((frame.type === "room.context-state" || frame.type === "room.context-input") && !context.features.has(HUB_ROOM_CONTEXT_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "question.close" && !context.features.has(HUB_QUESTION_CLOSE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (!connection.ready && !["fleet.info", "exposure.snapshot", "reconcile", "error"].includes(frame.type)) throw new HubProtocolError("unavailable");
@@ -384,7 +383,6 @@ export class HubServer {
     if (frame.type === "owner.result") throw new HubProtocolError("incompatible");   // only ever the reply to the member's own call
     if ((frame.type === "agent.pictures-result" || frame.type === "agent.picture-result") && !connection.context.features.has(HUB_AGENT_PICTURES_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "agent.catalog-refresh" && !connection.context.features.has(HUB_AGENT_CATALOG_CAPABILITY)) throw new HubProtocolError("incompatible");
-    if ((frame.type === "exposure.request" || frame.type === "exposure.request-ack" || frame.type === "exposure.undo-result") && !connection.context.features.has(HUB_EXPOSURE_REQUEST_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice" && (!connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-v2" && (!connection.context.features.has("pairing-notices-v2") || !connection.context.features.has("pairing-notices-v1") || !connection.context.features.has("welcome-caps-v1"))) throw new HubProtocolError("incompatible");
     if (frame.type === "pairing.notice-reviewed" && !connection.context.features.has(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY)) throw new HubProtocolError("incompatible");

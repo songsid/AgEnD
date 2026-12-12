@@ -278,3 +278,24 @@ describe("#3370 directory grant recipients", () => {
     expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
   });
 });
+
+it("bounds and overlaps independent first-sign-in label reads without exchanging recipients", async () => {
+  const w = await world();
+  const logins = Array.from({ length: 9 }, (_, i) => "reader" + i);
+  for (const login of logins) {
+    w.r.addPerson(login);
+    expect((await w.grant({ login })).status).toBe(200);
+  }
+  let active = 0, peak = 0;
+  const read = w.r.directory.checkEligibility.bind(w.r.directory);
+  vi.spyOn(w.r.directory, "checkEligibility").mockImplementation(async key => {
+    peak = Math.max(peak, ++active);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      return await read(key);
+    } finally { active--; }
+  });
+  const view = await w.r.call(w.browser, "GET", "/hub/v1/exposures");
+  expect(view.json.mine[0].grants.map((g: { subjectLogin: string }) => g.subjectLogin).sort()).toEqual(logins);
+  expect(peak).toBe(4);
+});

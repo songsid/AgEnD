@@ -1,11 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
-import { HubAgentCatalogs } from "../src/hub/agent-catalog.js";
-import { HubCore } from "../src/hub/http/core.js";
-import { HubSharingRequests } from "../src/hub/sharing-requests.js";
 import { personKeyString } from "../src/hub/identity.js";
-import type { HubRequestContext, HubFleetExposure } from "../src/hub/types.js";
+import type { HubFleetExposure } from "../src/hub/types.js";
 let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await rig?.close(); rig = undefined; });
 async function world(ownerAdmin = false) {
@@ -25,18 +22,6 @@ async function world(ownerAdmin = false) {
   const browser = await r.signIn(ownerAdmin ? "admin" : "owner");
   return { r, now: () => now, owner, reader, fleetId, link, exposureId, exposure, snapshot, browser };
 }
-it("refuses a directory-shaped app context and a replaced session before queueing", async () => {
-  const w = await world(), core = new HubCore(w.r.httpDeps, w.r.sql), catalogs = new HubAgentCatalogs(core), queue = new HubSharingRequests(core, catalogs);
-  const session = w.r.db.prepare("SELECT id FROM hub_sessions WHERE person=?").get(personKeyString(w.owner)) as { id: string };
-  const ctx: HubRequestContext = { requestId: randomUUID(), requirePerson: async () => w.owner, requireAdmin: async () => { throw Error("unused"); }, isCurrent: () => true,
-    current: async () => ({ kind: "directory", person: w.owner, sessionId: `mcp:${session.id}` }) };
-  const input = { idempotencyKey: randomUUID(), fleetId: w.fleetId, catalogRevision: "a".repeat(64), share: ["Docs"], stop: [] };
-  await expect(queue.request(ctx, input)).rejects.toMatchObject({ code: "denied" });
-  ctx.current = async () => ({ kind: "directory", person: w.owner, sessionId: session.id });
-  w.r.db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(session.id);
-  await expect(queue.request(ctx, input)).rejects.toMatchObject({ code: "revoked" });
-  expect(w.r.db.prepare("SELECT * FROM hub_sharing_requests").all()).toEqual([]); queue.close();
-});
 it("does not revive a stopped list on an ordinary re-share", async () => {
   const w = await world(); await w.snapshot([w.exposure(1)], 1);
   const grant = (await w.r.fixtureGrant(w.browser, { exposureId: w.exposureId, exposureRevision: 1, login: "reader", days: 7 })).json.grant;
