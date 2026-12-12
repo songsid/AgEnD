@@ -190,6 +190,23 @@ describe("the real builders: fresh and resumed launches", () => {
     expect(b.consumeQuietLaunchNotes()).toHaveLength(1);
   });
 
+  it("M-4438: an unlisted model from config.toml alone gets no fallback effort", () => {
+    const dir = instanceDir();
+    const home = join(root, "codex-shared");
+    writeFileSync(join(home, "config.toml"), 'model = "unlisted"\n');
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [{ slug: "older" }] }));
+    const b = new CodexBackend(dir);
+    expect(b.buildCommand(config(dir, { effort: "low" }))).not.toContain("model_reasoning_effort");
+    expect(b.consumeQuietLaunchNotes()).toEqual([t("effort.launch_skipped", "low", "codex", t("effort.launch_codex_unknown_model", "unlisted"))]);
+  });
+
+  it.each(["{}", "{"])("M-4438: an explicit model needs a readable models list for fallback (cache %s)", cache => {
+    const dir = instanceDir();
+    writeFileSync(join(root, "codex-shared", "models_cache.json"), cache);
+    const b = new CodexBackend(dir);
+    expect(b.buildCommand(config(dir, { model: "unlisted", effort: "low" }))).not.toContain("model_reasoning_effort");
+  });
+
   it("codex: -c model_reasoning_effort, on a resume too, when the model's catalog lists the level", () => {
     const dir = instanceDir();
     writeFileSync(join(root, "codex-shared", "models_cache.json"), JSON.stringify({ models: [
