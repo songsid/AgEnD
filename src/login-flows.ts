@@ -36,6 +36,7 @@
  * untouched by design.
  */
 
+import { codexHostSelection } from "./codex-host-selection.js";
 import { claudeLoginScreenActive } from "./backend/claude-code.js";
 import { agyLoginScreenActive } from "./backend/antigravity.js";
 import { identityOf, parseClaudeAuthStatus, type AccountIdentity } from "./claude-auth-status.js";
@@ -422,7 +423,8 @@ export async function checkAuthIdentity(backend: string, env?: Record<string, st
 }
 /** A command with the arguments a named account's launch adds put right after the binary (`agy models` → `agy --app_data_dir <folder> models`). */
 export function withProfileArgs(argv: readonly string[], args: readonly string[] | undefined): string[] {
-  return args?.length ? [argv[0]!, ...args, ...argv.slice(1)] : [...argv];
+  const binary = argv[0] === "codex" ? codexHostSelection()?.binary : undefined;
+  return binary || args?.length ? [binary ?? argv[0]!, ...(args ?? []), ...argv.slice(1)] : [...argv];
 }
 /**
  * The STRICT reading for the isolation proof: "invalid" (signed out) only when the CLI exited non-zero AND said it is signed out (`signedOutPattern`). Any other failure (offline, a flag the

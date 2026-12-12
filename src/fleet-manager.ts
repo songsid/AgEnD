@@ -510,6 +510,8 @@ import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback
 import { admitProfileLogin, LoginController, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
+import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
+import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
 import { cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
@@ -6579,7 +6581,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const generation = this.settingsGeneration;
     const current = (): boolean => !this.shuttingDown && this.settingsGeneration === generation;
     const baselines = this.settingsBaselineReader = new SettingsBaselines({ dataDir: this.dataDir, configPath: () => this.configPath,
-      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown],
+      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown, codexHostSelection(this.dataDir)],
       generalLocation: input => this.previewGeneralLocation(input),
       requestContextControl: () => this.requestContextControl?.snapshot() ?? null,
       hubMembership: raw => hubMembershipSettings(raw),
@@ -28549,7 +28551,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let machines: Awaited<ReturnType<MachineAccounts["list"]>> = [];
     if (remoteRuntimeEnabled()) { try { machines = await this.machineAccounts.list(); } catch (err) { this.logger.debug({ err: (err as Error).message }, "Computer accounts not read"); } }
     const view=buildAccountsView({ targets, diskProfiles, agents, classic, fleetDefaults, usage, keepAlive, machines, installShown: this.webHostInstalls.view()?.backend ?? null,
-      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown() });
+      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown(),
+      codexInstall: await this.codexInstallShown() });
     for(const cli of view.clis)for(const row of cli.rows){
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
@@ -28583,6 +28586,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private claudeNpmCopyCache: { at: number; dir: string | null } | null = null;
+
+  private async codexInstallShown(): Promise<{ activePath?: string; switch?: true; removeNpm?: true } | undefined> {
+    const path = this.backendAvailabilityRows().find(row => row.backend === "codex")?.path;
+    if (!path || process.platform === "win32") return undefined;
+    const selection = codexHostSelection(this.dataDir);
+    const [multiple, npm, leftover] = await Promise.all([
+      otherCodexCopy(path, selection?.npmBinary), !selection && codexNpmCopy(path),
+      selection?.npmBinary ? codexNpmCopy(selection.npmBinary) : null,
+    ]);
+    return { ...(multiple ? { activePath: displayHostPath(path, homedir())! } : {}), ...(npm ? { switch: true as const } : {}),
+      ...(leftover ? { removeNpm: true as const } : {}) };
+  }
   /**
    * M-3307 (Fable note 1 on #4163): an npm copy of Claude Code on this computer, looked for afresh: the one a switch in this process found, else `<npm root -g>/@anthropic-ai/claude-code`
    * (a fresh login shell's npm), else the system prefixes' (/usr/lib, /usr/local/lib). The answer is kept a minute (the page reads it on each view). Null: none.
@@ -30005,7 +30020,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Reserve the fleet-wide window before the first await (shared with web
     // login). Owned by this method until the session is published.
     const claim = this.loginWindow.tryClaim("install", backend);
-    if (claim && await checkBinaryInstalledAsync(info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
+    if (claim && await this.hostInstallBinaryPresent(backend, info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
     if (!claim) return this.loginWindow.busyMessage(backend);
 
     // M-2281: the installer's output, live, in the chat that asked — no page shows this window.
@@ -30192,11 +30207,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()] ?? backendArg.toLowerCase();
     const base = BACKEND_INSTALLATION_INFO[backend];
     if (!base || isRemovedBackend(backend)) return { refused: "unsupported" };
+    if (mode === "native" || mode === "remove-npm") {
+      const migration = hostFacts(backend, "update")?.nativeMigration;
+      if (!migration) return { refused: "unsupported" };
+      if (migration === "select") return this.migrateHostCodex(mode, reporter, execution);
+    }
+    const updateCodex = process.platform !== "win32" && backend === "codex" && mode === "update";
+    let updatedCodexPath: string | undefined;
     // AGEND-136: an update runs the registry's `host.update` command with the audited release in it (hostUpdatePlan); the window, its judgement and its release are the install's.
     const plan = mode === "update" || mode === "native" ? hostUpdatePlan(backend) : null;
     if ((mode === "update" || mode === "native") && !plan) return { refused: "unsupported" };
-    // M-3307 (#4146): the switch and the npm copy's removal are Claude Code's alone.
-    if ((mode === "native" || mode === "remove-npm") && backend !== "claude-code") return { refused: "unsupported" };
     // remove-npm: the npm copy the switch found (its package directory), removed with npm of that same prefix (<prefix>/lib/node_modules/@anthropic-ai/claude-code).
     // Fable note 1 on #4163: found afresh, so a restart after the switch does not lose it.
     if (mode === "remove-npm") this.claudeNpmCopyCache = null;
@@ -30208,7 +30228,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const busy = await this.otherNpmChanging().catch(() => null);
       if (busy && busy.length) return { refused: "npm_busy", message: busy.map(row => `pid ${row.pid}: npm ${row.command}`).join("; ") };
     }
-    const info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
+    let info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
     // The fleet-wide window, claimed before the first await (shared with /login, chat's install and sign-in).
     const claim = this.loginWindow.tryClaim("install", backend);
     if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
@@ -30217,10 +30237,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3542 / AGEND-144 (Prism on #3539): the claim is a lock, not the asker's authority. The confirmed change's own execution (its session, role, confirmation and the settings it was held
     // against) is asked again after each wait (the binary check, the version refresh), and its admission ends at the tmux command that starts the installer (openInstallWindow → `launch`).
     const asker = (): boolean => { try { return !execution || execution.current(); } catch { return false; } };
-    const present = await checkBinaryInstalledAsync(base.binary);
+    const present = !updateCodex && await this.hostInstallBinaryPresent(backend, base.binary);
     if (mode === "install" && present) { this.loginWindow.release(claim); return { refused: "already" }; }
     // An update needs the CLI where the Accounts page found it: on the fleet's PATH, else (a fresh login shell, then) the installer's own directories (~/.grok/bin, ~/.opencode/bin …).
-    if ((mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
+    if (!updateCodex && (mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
     // M-3307: the switch is offered only over an npm-global install; the removal only once `claude` resolves to the native install (else nothing would be left).
     let nativeSwitchPath: string | undefined;
     if (mode === "native") {
@@ -30252,6 +30272,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!fresh) { this.loginWindow.release(claim); return { refused: "version_unreadable" }; }
       // AGEND-153: the named exception (`release: "latest-unaudited"`) is offered at any readable version (it goes to the vendor's newest, not to our audited release), so "behind" does not decide it.
       if (mode === "update" && cliUpdateView(backend, versionBefore, true, plan.target === null)?.button !== true) { this.loginWindow.release(claim); return { refused: "up_to_date" }; }
+      if (updateCodex) {
+        const installed = await standaloneCodex(fresh.path);
+        const command = installed && plan.target ? standaloneCodexUpdate(installed, plan.target) : null;
+        if (!command) { this.loginWindow.release(claim); return { refused: "codex_standalone_unverified" }; }
+        if (!asker() || !this.loginWindow.isCurrent(claim)) { this.loginWindow.release(claim); return { refused: "failed" }; }
+        updatedCodexPath = fresh.path;
+        info = { install: command };
+      }
       try { reporter.update?.(versionOf(versionBefore), plan.target); } catch { /* a view never stops the update */ }
     } else this.recordLoginFlow(backend, "install_only", "web");
     const opened = await this.openInstallWindow(backend, info, claim, {
@@ -30260,7 +30288,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok) {
+        if (ok && updateCodex) {
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
+          if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
+        } else if (ok) {
           // The installer may only have added the binary to a profile PATH; a fresh login shell sees that, the fleet's own PATH may not.
           const installedAt = await this.locateInstalledCli(backend, base.binary).catch(() => null);
           if (installedAt) {
@@ -30287,6 +30319,58 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { refused: "failed", message: opened.message };
     }
     return { started: true };
+  }
+
+  private async migrateHostCodex(mode: "native" | "remove-npm", reporter: HostInstallReporter, execution?: SettingsExecution): Promise<HostInstallStart> {
+    if (process.platform === "win32") return { refused: "unsupported" };
+    if (!execution || this.updateTrial || this.updateTrialLeaving) return { refused: "not_allowed" };
+    const claim = this.loginWindow.tryClaim("install", "codex");
+    if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
+    let openedWindow = false;
+    const current = () => execution.current() && this.loginWindow.isCurrent(claim) && !this.updateTrial && !this.updateTrialLeaving;
+    try {
+      const selection = codexHostSelection(this.dataDir);
+      const candidate = selection ? await standaloneCodex(selection.binary) : await findStandaloneCodex();
+      const target = hostUpdatePlan("codex")?.target;
+      const fresh = candidate ? await this.backendAvailability.freshVersion("codex", candidate.binary).catch(() => null) : null;
+      if (!candidate || !target || versionOf(fresh?.version) !== target ||
+        (await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+      if (mode === "native") {
+        if (selection) return { refused: "already" };
+        const path = await resolveBackendBinary("codex").catch(() => null);
+        const npmBinary = path && await codexNpmCopy(path) ? path : null;
+        if ((await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+        if (!current() || codexHostSelection(this.dataDir)) return { refused: "failed" };
+        execution.commit(() => saveCodexHostSelection(this.dataDir, { binary: candidate.binary, npmBinary }));
+        noteResolvedBinary("codex", candidate.binary);
+        void this.backendAvailability.refresh(["codex"], { force: true }).catch(() => {});
+        reporter.update?.(null, target);
+        reporter.done({ ok: true, detail: "", verified: true, version: target, signIn: false });
+        return { started: true };
+      }
+      if (!selection?.npmBinary) return { refused: "no_npm_copy" };
+      const codexAgentsRunning = () => [...this.daemons].some(([name]) => !isWindowsInstance(this.fleetConfig?.instances[name]) && this.backendNameOf(name) === "codex");
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if ((await this.otherNpmChanging().catch(() => null))?.length) return { refused: "npm_busy" };
+      const command = await retireCodexNpm(selection.npmBinary, candidate);
+      if (!command) return { refused: "no_npm_copy" };
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if (!current()) return { refused: "failed" };
+      const opened = await this.openInstallWindow("codex", { install: command }, claim, {
+        onProgress: pane => reporter.progress(pane),
+        onDone: async ({ ok, detail, cleanupFailed }) => {
+          this.activeInstall = null;
+          this.loginWindow.release(claim);
+          const removed = ok && !(await codexNpmCopy(selection.npmBinary!));
+          reporter.done({ ok: removed, detail, cleanupFailed, verified: removed, version: target, signIn: false });
+        },
+      }, execution);
+      if ("failure" in opened) return { refused: opened.failure === "shutting_down" ? "shutting_down" : "failed" };
+      openedWindow = true;
+      return { started: true };
+    } finally {
+      if (!openedWindow) this.loginWindow.release(claim);
+    }
   }
 
   /** M-3307: the npm copy of Claude Code the last switch found (its package directory), the one `remove-npm` removes. */
@@ -30329,13 +30413,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
   isCliInstalled(backend: string): boolean {
     const info = BACKEND_INSTALLATION_INFO[backend];
+    const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
+    if (selected) {
+      try { accessSync(selected.binary, fsConstants.X_OK); return statSync(selected.binary).isFile(); } catch { return false; }
+    }
     return !!info && checkBinaryInstalled(info.binary);
   }
 
   /** M-2281: isCliInstalled without holding the fleet loop (a chat click's path: `which` on a slow PATH can take seconds). */
   async isCliInstalledOffLoop(backend: string): Promise<boolean> {
     const info = BACKEND_INSTALLATION_INFO[backend];
-    return !!info && await checkBinaryInstalledAsync(info.binary);
+    return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
+  }
+
+  private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
+    return checkBinaryInstalledAsync(binary);
   }
 
   /** Abort the active install (`/login cancel`) and remove its window. */

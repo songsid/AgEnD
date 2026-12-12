@@ -39,7 +39,7 @@ export type HostInstallPhase = "running" | "ok" | "failed" | "cancelled" | "time
 
 /** Why a start was refused. Codes: the page words them in its own language. */
 export type HostInstallRefusal = "unsupported" | "already" | "busy" | "shutting_down" | "failed" | "not_allowed" | "not_installed" | "up_to_date" | "version_unreadable" | "cli_self_updating"
-  | "not_npm" | "still_npm" | "no_npm_copy" | "npm_busy";
+  | "not_npm" | "still_npm" | "no_npm_copy" | "npm_busy" | "codex_standalone_unverified" | "codex_agents_running";
 /**
  * What a run does: install a CLI that is not there, or take an installed one to AgEnD's audited release. M-3307 (#4146), Claude Code only: `native` installs the audited
  * release with Claude's own installer over an npm-global install (the switch); `remove-npm` then removes the npm copy, a separate step the person asks for.
@@ -229,7 +229,8 @@ export class WebHostInstalls {
   async begin(who: WebHostInstallRequester, backend: string, execution?: SettingsExecution, mode: HostInstallMode = "install"): Promise<{ install: HostInstallView } | { error: HostInstallRefusal | "not_allowed"; message?: string }> {
     execution?.assert();
     if (!this.deps.isLocalAdmin(who.handle)) return { error: "not_allowed" };
-    const allowed = mode === "update" ? this.deps.updatable?.(backend) === true : mode === "install" ? this.deps.installable(backend) : backend === "claude-code" && this.deps.updatable?.(backend) === true;
+    const allowed = mode === "update" ? this.deps.updatable?.(backend) === true : mode === "install" ? this.deps.installable(backend)
+      : !!hostFacts(backend, "update")?.nativeMigration && this.deps.updatable?.(backend) === true;
     if (!allowed) return { error: "unsupported" };
     const run: Run = {
       id: randomBytes(16).toString("hex"), backend, mode, fromVersion: null, targetVersion: null, latest: mode === "update" && hostFacts(backend, "update")?.release === "latest-unaudited", label: who.label, startedAt: this.now(), phase: "running", endedAt: null,

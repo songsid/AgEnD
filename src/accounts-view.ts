@@ -100,6 +100,7 @@ export interface AccountRow {
   version?: string;
   /** AGEND-136: where that version stands against AgEnD's audited release (cli-audited.ts), and whether the dashboard can update it (`button`). `via`: "dashboard", or "self" for a CLI that updates itself. */
   cliUpdate?: CliUpdateInfo;
+  codexInstall?: { activePath?: string; switch?: true; removeNpm?: true };
   /**
    * M-3307 (#4146): the host's Claude Code is an npm-global install. The page offers "Switch to Claude's native install" (the audited release through
    * claude.ai/install.sh), and afterwards a separate removal of this npm copy. `npmPackageDir` is what that removal deletes. Only on the host's default claude-code row.
@@ -196,6 +197,7 @@ export interface AccountsInput {
   versions?: ReadonlyMap<string, string | null>;
   /** M-3307: the kind of the host's Claude Code install (claude-install-kind.ts), read from the real path of the `claude` the fleet resolves. Absent: not read. */
   claudeInstall?: ClaudeInstall | null;
+  codexInstall?: AccountRow["codexInstall"];
 }
 
 const key = (backend: string, profile: string | null) => `${backend}\0${profile ?? ""}`;
@@ -274,6 +276,7 @@ export function buildAccountsView(input: AccountsInput): AccountsView {
     const updateFacts = hostFacts(backend, "update"), canUpdate = updateFacts !== null;
     const updateView = installed ? cliUpdateView(backend, printed, canUpdate, updateFacts?.release === "latest-unaudited") : null;
     const cliUpdate: CliUpdateInfo | null = updateView ? { ...updateView, via: canUpdate ? "dashboard" : "self" } : null;
+    const codexInstall = backend === "codex" && installed ? input.codexInstall : undefined;
     const hostRelevant = installOnly ? installable || (installed && !!cliUpdate) || (input.installShown === backend && !!def) : installed || installable || agents.length > 0 || classic.length > 0 || input.installShown === backend;
     if (!hostRelevant && !machineBlocks.length) continue;
     const rows: AccountRow[] = [];
@@ -290,6 +293,7 @@ export function buildAccountsView(input: AccountsInput): AccountsView {
       ...(def?.identity ? { identity: def.identity } : {}), ...(def?.hostCommand ? { hostCommand: def.hostCommand } : {}),
       ...(def?.install ? { install: def.install } : {}), ...(def?.update ? { update: def.update } : {}), ...(def?.reconnect ? { reconnect: true as const } : {}),
       ...(installed && versionOf(printed) ? { version: versionOf(printed)! } : {}), ...(cliUpdate ? { cliUpdate } : {}),
+      ...(codexInstall ? { codexInstall } : {}),
       ...(backend === "claude-code" && installed && input.claudeInstall?.kind === "npm-global" && input.claudeInstall.npmPackageDir ? { nativeSwitch: { npmPackageDir: input.claudeInstall.npmPackageDir } } : {}),
       ...(backend === "claude-code" && installed && input.claudeInstall?.kind === "native" && input.claudeInstall.npmLeftover ? { npmLeftover: { dir: input.claudeInstall.npmLeftover } } : {}),
       usedBy: usedBy(null), ...usageOf(null), ...keepAlive(null),

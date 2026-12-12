@@ -6,7 +6,8 @@
  *   before any window opens.
  * - The command carries the audited release (never "latest"); the page is told the version before and the release it goes to; afterwards the binary probe's version.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -216,5 +217,193 @@ describe("startWebInstall — update", () => {
     expect(update).not.toHaveBeenCalled();
     expect(fakeSessions[0]!.flow.command).toContain("https://x.ai/cli/install.sh | bash");
     expect(fakeSessions[0]!.flow.command).not.toContain("bash -s 1.0.106");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
+  function copies(version: string) {
+    const prefix = join(root, "npm prefix");
+    const npmBin = join(prefix, "bin");
+    const entry = join(prefix, "lib/node_modules/@openai/codex/bin");
+    const codexHome = join(home, ".codex");
+    const installed = join(codexHome, "packages/standalone");
+    const release = join(installed, "releases", version + "-linux-x86_64");
+    const bin = join(home, ".local/bin");
+    for (const path of [npmBin, entry, join(release, "bin"), bin]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(entry, "codex.js"), "#!/bin/sh\necho codex 0.169.0\n", { mode: 0o755 });
+    symlinkSync(join(entry, "codex.js"), join(npmBin, "codex"));
+    writeFileSync(join(npmBin, "npm"), '#!/bin/sh\n[ "$1" = "--prefix" ] && [ "$2/bin/npm" -ef "$0" ] && [ "$3 $4 $5 $6" = "--global uninstall --ignore-scripts @openai/codex" ] && rm -- "$2/bin/codex"\n', { mode: 0o755 });
+    writeFileSync(join(release, "bin/codex"), `#!/bin/sh\necho codex ${version}\n`, { mode: 0o755 });
+    symlinkSync(release, join(installed, "current"));
+    const standalone = join(bin, "codex");
+    symlinkSync(join(installed, "current/bin/codex"), standalone);
+    vi.stubEnv("PATH", `${npmBin}:${saved.PATH}`);
+    vi.stubEnv("CODEX_INSTALL_DIR", bin);
+    mkdirSync(join(root, "data"), { recursive: true });
+    vi.stubEnv("AGEND_FLEET_DATA_DIR", join(root, "data"));
+    binaryProbe.invalidate();
+    return { standalone, npmBin, codexHome };
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("verifies and selects standalone persistently, then removes only the saved npm copy after a separate confirmation", async () => {
+    const { SettingsExecution } = await import("../src/settings-transaction.js");
+    const { resolveBinary } = await import("../src/backend/types.js");
+    const { resolveBackendBinary } = await import("../src/backend-availability.js");
+    const { auditedVersion } = await import("../src/cli-audited.js");
+    const { standalone, npmBin } = copies(auditedVersion("codex")!);
+    const { fm, reporter } = fleet();
+    const gate = () => new SettingsExecution({ current: () => true, snapshot: () => null });
+    const retire = gate(), select = gate(), early = gate();
+    try {
+      expect(await resolveBackendBinary("codex")).toBe(join(npmBin, "codex"));
+      expect(await fm.startWebInstall("codex", reporter(), early, "remove-npm")).toEqual({ refused: "no_npm_copy" });
+      expect(await fm.startWebInstall("codex", reporter(), undefined, "native")).toEqual({ refused: "not_allowed" });
+      const results = reporter();
+      const path = process.env.PATH;
+      expect(await fm.startWebInstall("codex", results, select, "native")).toEqual({ started: true });
+      expect(results.done).toHaveBeenCalledWith(expect.objectContaining({ ok: true, verified: true }));
+      expect(fakeSessions).toHaveLength(0);
+      expect(resolveBinary("codex")).toBe(standalone);
+      expect(await resolveBackendBinary("codex")).toBe(standalone);
+      expect(process.env.PATH).toBe(path);
+      expect(readFileSync(join(npmBin, "codex"), "utf8")).toContain("0.169.0");
+      const restarted = fleet().fm;
+      vi.spyOn(restarted as any, "otherNpmChanging").mockResolvedValue([]);
+      expect(await restarted.startWebInstall("codex", results, retire, "remove-npm")).toEqual({ started: true });
+      expect(fakeSessions).toHaveLength(1);
+      execFileSync("sh", ["-c", fakeSessions[0]!.flow.command], { env: process.env });
+      expect(() => readFileSync(join(npmBin, "codex"))).toThrow();
+      expect(readFileSync(standalone, "utf8")).toContain(auditedVersion("codex"));
+      await fakeSessions[0]!.events.onDone({ ok: true, detail: "", cleanupFailed: false });
+      expect(results.done).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true, verified: true }));
+    } finally {
+      for (const execution of [retire, select, early]) execution.close();
+    }
+  });
+
+  it("refuses an unaudited standalone switch and keeps the npm launcher effective", async () => {
+    const { SettingsExecution } = await import("../src/settings-transaction.js");
+    const { resolveBackendBinary } = await import("../src/backend-availability.js");
+    const { npmBin } = copies("9.9.9");
+    const { fm, reporter } = fleet();
+    const execution = new SettingsExecution({ current: () => true, snapshot: () => null });
+    try {
+      expect(await fm.startWebInstall("codex", reporter(), execution, "native")).toEqual({ refused: "codex_standalone_unverified" });
+      expect(await resolveBackendBinary("codex")).toBe(join(npmBin, "codex"));
+      expect(fakeSessions).toHaveLength(0);
+    } finally { execution.close(); }
+  });
+
+  it("refuses a launcher that escapes the standalone releases directory", async () => {
+    const { standaloneCodex } = await import("../src/codex-host-install.js");
+    const { standalone, codexHome } = copies("0.177.1");
+    const unrelated = join(root, "unrelated", "bin");
+    mkdirSync(unrelated, { recursive: true });
+    writeFileSync(join(unrelated, "codex"), "#!/bin/sh\necho codex 0.177.1\n", { mode: 0o755 });
+    const current = join(codexHome, "packages/standalone/current");
+    rmSync(current);
+    symlinkSync(join(root, "unrelated"), current);
+    expect(await standaloneCodex(standalone)).toBeNull();
+  });
+
+  it.each(["standalone target changed", "standalone lost execute permission", "npm target changed"])("refuses retirement if the %s at launch", async change => {
+    const { standaloneCodex, retireCodexNpm } = await import("../src/codex-host-install.js");
+    const { standalone, npmBin } = copies("0.177.1");
+    const selected = (await standaloneCodex(standalone))!;
+    const npmBinary = join(npmBin, "codex");
+    const command = await retireCodexNpm(npmBinary, selected);
+    expect(command).toBeTruthy();
+    const replaced = join(root, "other-codex");
+    writeFileSync(replaced, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    if (change === "standalone lost execute permission") chmodSync(selected.release, 0o600);
+    else {
+      const launcher = change === "npm target changed" ? npmBinary : standalone;
+      rmSync(launcher);
+      symlinkSync(replaced, launcher);
+    }
+    expect(() => execFileSync("sh", ["-c", command!], { env: process.env })).toThrow();
+    expect(readFileSync(npmBinary, "utf8")).toBeTruthy();
+  });
+
+  it("fails closed on a corrupt selection even with an executable npm launcher on PATH", async () => {
+    const { CODEX_HOST_SELECTION_FILE } = await import("../src/codex-host-selection.js");
+    const { resolveBinary } = await import("../src/backend/types.js");
+    const { resolveBackendBinary } = await import("../src/backend-availability.js");
+    const { npmBin } = copies("0.177.1");
+    const npmBinary = join(npmBin, "codex");
+    expect(await resolveBackendBinary("codex")).toBe(npmBinary);
+    writeFileSync(join(root, "data", CODEX_HOST_SELECTION_FILE), "{");
+    expect(await resolveBackendBinary("codex")).toBeNull();
+    expect(resolveBinary("codex")).not.toBe(npmBinary);
+    expect(existsSync(resolveBinary("codex"))).toBe(false);
+  });
+
+  it("rejects a non-version release argument before building an installer command", async () => {
+    const { standaloneCodex, standaloneCodexUpdate } = await import("../src/codex-host-install.js");
+    const { standalone } = copies("0.177.1");
+    const install = (await standaloneCodex(standalone))!;
+    expect(standaloneCodexUpdate(install, "latest")).toBeNull();
+    expect(standaloneCodexUpdate(install, "0.177.1")).toContain("--release 0.177.1");
+  });
+
+  it("refuses retirement while a host Codex agent is running and verifies the npm copy is actually gone afterwards", async () => {
+    const { SettingsExecution } = await import("../src/settings-transaction.js");
+    const { saveCodexHostSelection } = await import("../src/codex-host-selection.js");
+    const { auditedVersion } = await import("../src/cli-audited.js");
+    const { standalone, npmBin } = copies(auditedVersion("codex")!);
+    saveCodexHostSelection(join(root, "data"), { binary: standalone, npmBinary: join(npmBin, "codex") });
+    const { fm, reporter } = fleet();
+    const npmBusy = vi.spyOn(fm as any, "otherNpmChanging").mockResolvedValue([]);
+    fm.fleetConfig!.instances.worker = { backend: "codex" } as any;
+    (fm as any).daemons.set("worker", {});
+    const gate = () => new SettingsExecution({ current: () => true, snapshot: () => null });
+    const busy = gate(), becameBusy = gate(), retire = gate();
+    const report = reporter();
+    try {
+      expect(await fm.startWebInstall("codex", report, busy, "remove-npm")).toEqual({ refused: "codex_agents_running" });
+      expect(fakeSessions).toHaveLength(0);
+      expect(npmBusy).not.toHaveBeenCalled();
+      (fm as any).daemons.delete("worker");
+      npmBusy.mockImplementationOnce(async () => {
+        (fm as any).daemons.set("worker", {});
+        return [];
+      });
+      expect(await fm.startWebInstall("codex", report, becameBusy, "remove-npm")).toEqual({ refused: "codex_agents_running" });
+      expect(fakeSessions).toHaveLength(0);
+      (fm as any).daemons.delete("worker");
+      expect(await fm.startWebInstall("codex", report, retire, "remove-npm")).toEqual({ started: true });
+      await fakeSessions[0]!.events.onDone({ ok: true, detail: "", cleanupFailed: false });
+      expect(report.done).toHaveBeenCalledWith(expect.objectContaining({ ok: false, verified: false }));
+      expect(readFileSync(join(npmBin, "codex"), "utf8")).toContain("0.169.0");
+    } finally { busy.close(); becameBusy.close(); retire.close(); }
+  });
+
+  it("updates the effective standalone copy to the audited version with profile changes confined to scratch", async () => {
+    const { saveCodexHostSelection } = await import("../src/codex-host-selection.js");
+    const { auditedVersion } = await import("../src/cli-audited.js");
+    const { standalone, codexHome, npmBin } = copies("0.169.0");
+    const { fm, reporter } = fleet();
+    mkdirSync(join(root, "data"), { recursive: true });
+    saveCodexHostSelection(join(root, "data"), { binary: standalone, npmBinary: join(npmBin, "codex") });
+    writeFileSync(join(home, ".bashrc"), "user profile\n");
+    const result = join(root, "invocation");
+    vi.stubEnv("INVOCATION", result);
+    writeFileSync(join(npmBin, "curl"), [
+      "#!/bin/sh",
+      '[ "$3" = "-o" ] || exit 1',
+      'cat > "$4" <<\'INSTALLER\'',
+      'printf "%s\\n" "$1" "$2" "$CODEX_HOME" "$CODEX_INSTALL_DIR" "$(command -v codex)" "$HOME" > "$INVOCATION"',
+      'printf "installer profile" > "$HOME/.bashrc"',
+      "INSTALLER",
+    ].join("\n"), { mode: 0o755 });
+    expect(await fm.startWebInstall("codex", reporter(), undefined, "update")).toEqual({ started: true });
+    execFileSync("sh", ["-c", fakeSessions[0]!.flow.command], { env: process.env });
+    const invocation = readFileSync(result, "utf8").trim().split("\n");
+    expect(invocation.slice(0, 5)).toEqual(["--release", auditedVersion("codex"), codexHome, join(home, ".local/bin"), standalone]);
+    expect(invocation[5]).not.toBe(home);
+    expect(() => readFileSync(join(invocation[5]!, ".bashrc"))).toThrow();
+    expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("user profile\n");
   });
 });
