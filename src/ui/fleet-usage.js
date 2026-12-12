@@ -10,6 +10,7 @@ import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { money, tokens } from "./fleet-cache.js";
 import { dateTimeText, timeText } from "/assets/clock-text.js";
+import { usageText } from "/assets/usage-meter.js";
 import { accountUsageQuery, windowWord } from "/assets/usage-window.js";
 
 register("fusage", {
@@ -439,7 +440,7 @@ export function UsageReport({ report, choice, setChoice, refresh, fetchedAt }) {
       <label>${tu("from")} <input type="date" value=${draft.from} max=${draft.to} onInput=${(e) => setDraft({ ...draft, from: e.target.value })} /></label>
       <label>${tu("to")} <input type="date" value=${draft.to} min=${draft.from} onInput=${(e) => setDraft({ ...draft, to: e.target.value })} /></label>
       <button type="submit" class="btn btn-sm">${tu("apply")}</button></form>` : null}
-    ${report.range.hours ? html`<p class="note">${tu("g_profile")} · ${report.range.hours.backend} · ${profileText(report.range.hours.profile)}
+    ${report.range.hours ? html`<p class="note">${tu("g_profile")} · ${report.range.hours.backend} · ${profileText(report.range.hours.profile)}${report.range.hours.pool ? " · " + (report.range.hours.pool === "Claude & others" ? usageText(report.range.hours.pool, { key: "usage.metric.agy_claude_others" }) : report.range.hours.pool) : ""}
       · ${dateTimeText(report.range.hours.fromMs)} – ${dateTimeText(report.range.hours.toMs)}
       ${report.range.hours.fromMs % 3_600_000 ? html`<br />${windowWord("boundary")}` : null}</p>` : null}
     <p class="us-basis" role="note" title=${tu("basisMore")}>${tu("basis", report.pricesChecked)}</p>
@@ -482,7 +483,8 @@ export function UsageTab({ lease }) {
     const fromMs = Number(query.get("fromMs")), toMs = Number(query.get("toMs"));
     const backend = query.get("backend"), profile = query.get("profile");
     if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs <= 0 || fromMs >= toMs || !backend || !profile) return ordinary;
-    return { ...ordinary, range: "hours", hours: { fromMs, toMs, backend, profile } };
+    const pool = query.get("pool");
+    return { ...ordinary, range: "hours", hours: { fromMs, toMs, backend, profile, ...(pool ? { pool } : {}) } };
   });
   const [version, setVersion] = useState(0);
   const [state, setState] = useState(null);

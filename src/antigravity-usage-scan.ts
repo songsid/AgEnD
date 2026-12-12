@@ -128,7 +128,11 @@ export function scanAntigravityUsage(input: AntigravityScanInput): AntigravitySc
   input.instances.forEach((i, k) => { for (const c of i.cwds) owner.set(c, k); });
   const failAll = () => { for (const o of out) o.failed = true; };
   let names: string[] = [];
-  try { names = readdirSync(input.dir).filter((n) => n.endsWith(".db")); } catch (err) { if (!gone(err)) failAll(); return { instances: out, index }; }
+  try { names = readdirSync(input.dir).filter((n) => n.endsWith(".db")); } catch (err) {
+    // A never-created folder is empty. A vanished folder cannot prove its databases were removed.
+    if (!gone(err) || input.instances.some(i => Object.keys(i.cursors).length)) failAll();
+    return { instances: out, index };
+  }
   for (const n of names) {
     const path = join(input.dir, n);
     let sig: string, mtime: number;

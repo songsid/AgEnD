@@ -30,6 +30,15 @@ const home = (text: string | null, mode = 0o600): string => {
 };
 
 describe("the account of an Antigravity sign-in", () => {
+  it("M-4423 reads default conversations beside the account under GEMINI_HOME", () => {
+    const root = scratch();
+    vi.stubEnv("GEMINI_HOME", root);
+    try {
+      const service = (FleetManager.prototype as any).cacheServiceFor.call({ dataDir: scratch() });
+      expect(service.o.antigravityDir("default")).toBe(join(root, "antigravity-cli", "conversations"));
+      expect(service.o.antigravityDir("work")).not.toContain(root);
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("is the whole id_token_email and nothing else of the file: no token, no expiry, no plan", () => {
     expect(parseAntigravityToken(tokenText())).toEqual({ maskedEmail: EMAIL });
     const out = JSON.stringify(parseAntigravityToken(tokenText()));

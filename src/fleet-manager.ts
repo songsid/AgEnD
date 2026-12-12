@@ -25230,7 +25230,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend === "claude-code") return this.credentialProfileOf(name, "claude-code") ?? "default";
     if (backend === "codex") return "unrecorded";
     if (backend === "kiro-cli") return this.credentialProfileOf(name, "kiro-cli") ?? "default";
-    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "antigravity") return "default";
+    if (backend === "antigravity") return this.credentialProfileOf(name, backend) ?? "default";
+    if (backend === "grok" || backend === "muse" || backend === "opencode") return "default";
     return undefined;
   }
   /** #2122 §10: a Kiro instance with a credential profile writes its classic store in that profile's home. */
@@ -25313,7 +25314,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2122 §10 step 4: muse keeps sessions under $XDG_DATA_HOME/muse (else ~/.local/share/muse), as muse.ts reads them.
       // #2122 §10 step 5: OpenCode's database, under XDG_DATA_HOME as opencode resolves it.
       // #2122 §10 step 6: agy's conversations, under ~/.gemini as the antigravity backend reads its settings.
-      antigravityDir: () => join(homedir(), ".gemini", "antigravity-cli", "conversations"),
+      antigravityDir: profile => profile === "default" ? join(credentialHomeSpec("antigravity")!.sharedRoot(), "conversations")
+        : join(credentialProfileStoreHome(this.dataDir, "antigravity", profile), "conversations"),
       // The version AgEnD's CLI probe last recorded for agy: its cache file, whatever its age (never runs agy).
       antigravityVersion: () => this.lastRecordedCliVersion("antigravity"),
       opencodeDbPath: () => join(process.env.XDG_DATA_HOME?.trim() || join(homedir(), ".local", "share"), "opencode", "opencode.db"),

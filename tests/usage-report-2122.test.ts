@@ -69,6 +69,31 @@ describe("M-4382 account windows", () => {
     expect(report("missing", "instance").rows).toEqual([]);
   });
 
+  it("M-4423 filters each account by pool before grouping, keeping Argon separate and unknown models out", () => {
+    const ledger = emptyLedger();
+    const c: FileCursor = { ...cursor(), kind: "antigravity" };
+    for (const [model, output] of [["gemini-3-pro", 1], ["gemini-4-argon-high", 2], ["claude-sonnet", 3], ["gpt-5", 4], ["unknown", 5], ["geminix", 6], ["jargon", 7], ["argon-high", 8]] as const) {
+      addTurn(ledger, c, turn(start + HOUR, model, { output }), 0, "work");
+    }
+    addTurn(ledger, c, turn(start + HOUR, "gemini-3-pro"), 0, "home");
+    const instances: UsageInstanceInput[] = [{ name: "worker", backend: "antigravity", team: null, status: "ok", ledger, days: emptyDays() }];
+    for (const [pool, total] of [["Gemini", 1001], ["Gemini 4 Argon", 1002], ["Argon", 1008], ["Claude & others", 2007]] as const) {
+      const hours = { ...range("work"), backend: "antigravity", pool };
+      const query = new URLSearchParams({ ...hours, fromMs: String(hours.fromMs), toMs: String(now) });
+      expect(usageHourRange(query, now)).toEqual(hours);
+      for (const group of ["instance", "model"] as const) {
+        const report = buildUsageReport({ ...base, instances, range: hours, group });
+        expect(report.totals.total).toBe(total);
+        expect(report.range.hours).toEqual(hours);
+      }
+      query.set("backend", "codex");
+      expect(usageHourRange(query, now)).toBeNull();
+      query.set("backend", "antigravity");
+      query.append("pool", "other");
+      expect(usageHourRange(query, now)).toBeNull();
+    }
+  });
+
   it("refuses unknown attribution and out-of-retention or reversed hour ranges", () => {
     const { fromMs, toMs, backend, profile } = range("work");
     const query = new URLSearchParams({ fromMs: String(fromMs), toMs: String(toMs), backend, profile });
