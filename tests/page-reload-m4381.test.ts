@@ -437,7 +437,29 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     st.restoreDrafts({ x: "plan" }, "who", "copy-2");
     expect(st.state.drafts.x).toBe("plan");
   });
-  it("#5163 review 5: a Hub draft restored, then sent, comes back again from a later page's copy with the same words", async () => {
+  it("M-4461 retains a bounded set of write IDs, without room text or session keys", async () => {
+    const C = await import("/ui/js/hub-room-composer.js") as any;
+    C.setHubDraftSession("ann\ncsrf-churn");
+    await tick();
+    const original = Set.prototype.add;
+    let marks: Set<string> | undefined;
+    try {
+      Set.prototype.add = function(this: Set<string>, value: string) {
+        if (typeof value === "string" && value.startsWith("churn-copy-")) marks = this;
+        return original.call(this, value);
+      } as typeof original;
+      for (let i = 0; i < 80; i++) {
+        sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr": { text: "unsent " + i } } } }, w: "churn-copy-" + i }));
+        fire("pageshow", { persisted: true });
+        await tick();
+        expect(C.hubDraft("room\nann\ncsrf-churn\nr")?.text).toBe("unsent " + i);
+        C.keepHubDraft("room\nann\ncsrf-churn\nr", null);
+      }
+    } finally { Set.prototype.add = original; }
+    expect(marks?.size).toBe(64);
+    expect([...marks!].every(id => /^churn-copy-\d+$/.test(id))).toBe(true);
+  });
+  it("M-4461 #5163 review 5: a Hub draft restored, then sent, comes back again from a later page's copy with the same words", async () => {
     const C = await import("/ui/js/hub-room-composer.js") as any;
     C.setHubDraftSession("ann\ncsrf-5");
     await tick();
@@ -448,6 +470,8 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     await back("copy-1");
     expect(C.hubDraft("room\nann\ncsrf-5\nr5")).toEqual({ text: "plan" });
     C.keepHubDraft("room\nann\ncsrf-5\nr5", null);                    // sent: the room's draft is empty
+    await back("copy-1");
+    expect(C.hubDraft("room\nann\ncsrf-5\nr5")).toBeNull();
     await back("copy-2");                                              // a later page wrote "plan" again
     expect(C.hubDraft("room\nann\ncsrf-5\nr5")).toEqual({ text: "plan" });
   });

@@ -225,7 +225,7 @@ const SLOW_READ_MS = 1000;
  * of a send whose outcome is unknown (retry) — kept for the page's life, as the Fleet chat keeps its drafts
  * (chat-store.js). Keyed by the caller (`draftKey`: the sign-in and the room), so a draft is only ever its own room's;
  * a successful send empties it; a session boundary drops them all.
- * #5146 review: each draft has a version (it moves only when what it holds changes) and the page an epoch (it moves when
+ * #5146 review: each pending send has a version (invalidated by an edit) and the page an epoch (it moves when
  * the drafts are dropped): a send that is refused after its composer is gone puts its draft back only when nothing newer
  * was typed for that room since the send emptied it, and only in the session it was sent from.
  */
@@ -233,7 +233,16 @@ const hubDrafts = new Map(), draftVersions = new Map();
 let draftEpoch = 0;
 const draftSig = (d) => (d && (d.text || d.reply) ? JSON.stringify([d.text || "", (d.bindings || []).map((b) => [b.id, b.name, b.start]), d.reply ?? null, d.retry ?? null]) : "");
 export function hubDraft(key) { return key ? hubDrafts.get(key) || null : null; }
-export function hubDraftVersion(key) { return draftVersions.get(key) || 0; }
+// M-4461: only an in-flight send needs a slot. Never reuse a token after deleting its room's entry.
+let nextDraftVersion = 0;
+export function hubDraftVersion(key) {
+  const version = ++nextDraftVersion;
+  if (key) draftVersions.set(key, version);
+  return version;
+}
+export function finishHubDraftSend(key, version) {
+  if (draftVersions.get(key) === version) draftVersions.delete(key);
+}
 export function hubDraftEpoch() { return draftEpoch; }
 /** A session boundary (signed out, another account, a session reset): every draft goes, and older sends are fenced. */
 export function forgetHubDrafts() { hubDrafts.clear(); draftVersions.clear(); draftEpoch++; }
@@ -242,7 +251,7 @@ export function keepHubDraft(key, draft) {
   const next = draftSig(draft);
   if (next === draftSig(hubDrafts.get(key))) return;                  // the same as kept: no new version
   if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
-  draftVersions.set(key, hubDraftVersion(key) + 1);
+  draftVersions.delete(key);
 }
 // M-4381 PR2: a reload keeps the rooms' unsent text, and a quiet one waits while there is any. #5160: only for the same
 // person, and never a credential in storage. A draft's key here is `<kind>\n<login>\n<CSRF>\n<id>` (panel-hub.js
@@ -256,7 +265,10 @@ hubSessionKnown = new Promise((r) => { knownNow = r; });
  * CSRF — and come back under the new key when that same login is signed in next; another login, never.
  */
 let parked = null;   // { login, drafts: [[kind, id, draft]] }
-const restoredHub = new Set();   // `<copy>\0<key>\0<text>`: what one stored copy put back already (never twice)
+// A reload hands over the entire source at once and consumes the storage slot. Keep only recent
+// write IDs for duplicate pageshow events, never a second copy of every draft or its session key.
+const restoredHub = new Set();
+const MAX_RESTORED_WRITES = 64;
 export function hubDraftsSessionChanged(was, next) {
   if (was) {
     const login = was.split("\n")[0], drafts = [];
@@ -291,14 +303,18 @@ registerDraftSource({
     // One snapshot of the session: the owner is proved against it, and every key is built from it (#5160 review).
     const snap = hubSession;
     if (!snap || !kept || typeof kept !== "object" || owner !== `hub-login:${snap.split("\n")[0]}`) return;
+    if (from) {
+      if (restoredHub.has(from)) return;
+      restoredHub.add(from);
+      if (restoredHub.size > MAX_RESTORED_WRITES) restoredHub.delete(restoredHub.values().next().value);
+    }
     for (const [k, d] of Object.entries(kept)) {
       const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
       const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
       // #5163 review: never over something typed since — the kept text goes below it (unless it is that very text, or
       // was put back here already), and a box already on screen gets it through its watcher, as a refused send does.
-      const have = hubDraft(key), mark = from ? `${from}\u0000${key}\u0000${d.text}` : null;
-      if ((mark && restoredHub.has(mark)) || (have && have.text === d.text)) continue;
-      if (mark) restoredHub.add(mark);
+      const have = hubDraft(key);
+      if (have && have.text === d.text) continue;
       const next = !have || !(have.text || "").trim() ? d : { ...have, text: `${have.text}\n\n${d.text}` };
       keepHubDraft(key, next);
       for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(next); } catch { /* one box's failure stops no other */ } }
@@ -337,7 +353,7 @@ export function putBackHubDraft(key, put) {
   return true;
 }
 export function restoreHubDraft(key, draft, since, epoch) {
-  if (!key || epoch !== draftEpoch || hubDraftVersion(key) !== since) return false;
+  if (!key || epoch !== draftEpoch || !since || draftVersions.get(key) !== since) return false;
   keepHubDraft(key, draft);
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
@@ -440,7 +456,10 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     holdSend(sendHold, true);
     let r;
     try { r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch, ...(retryFiles !== undefined ? { retryFiles } : {}) }); }
-    finally { queueMicrotask(() => holdSend(sendHold, false)); }   // after a refusal has put the draft back (below)
+    finally {
+      // Allow the synchronous refusal below to put the draft back before releasing its token.
+      queueMicrotask(() => { finishHubDraftSend(draftKey, since); holdSend(sendHold, false); });
+    }
     setBusy(false);
     // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
     retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;
