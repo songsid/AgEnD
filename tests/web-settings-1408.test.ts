@@ -639,6 +639,147 @@ describe("#1423: a change an admin must confirm", () => {
     expect(app.appStore.get().pendingChanges.map((x: any) => x.id)).toEqual(["d".repeat(32)]);
   });
 
+  it("M-4437 (Prism on #5169, the leader's review): with the real runner, a failed Apply's line closed with its × outside Settings leaves the unrun edit for Settings to stage again", async () => {
+    // The first write is answered (refused) only after the person has left Settings: the failure lands outside it.
+    const g = gate<{ status: number; body: unknown }>();
+    routes.push(r => (r.method === "PATCH" && r.url.endsWith("/alpha") ? g.p : undefined));
+    await mount(); await settle(6);
+    await stageDescription("alpha", "A2");
+    await stageDescription("beta", "B2");
+    btn(p.root.querySelector(".s-pending"), "Save").click();
+    await settle(2);
+    await p.unmount();
+    g.open({ status: 500, body: { error: "boom" } });
+    await vi.waitFor(() => expect(op()?.phase).toBe("failed"), { timeout: 8000 });
+    expect(op().leftover.length).toBeGreaterThan(0);                           // alpha's failed edit and beta's unrun one
+    nav.navigate("/ui/fleet");
+    await p.mount(h(shell.Shell, { panels: new Map([["fleet", { load: async () => () => h("div", { class: "panel" }, "fleet") }]]) }));
+    await settle(6);
+    const line = () => p.root.querySelector(".op-line") as any;
+    expect(line()?.textContent).toContain("Settings were not applied");
+    fire(line().querySelector(".op-close"), "click"); await settle(4);
+    expect(line()).toBeNull();
+    expect(op()?.phase).toBe("failed");                                        // the operation itself is untouched
+    await p.unmount();
+    nav.navigate("/settings");
+    await mount(); await settle(8);
+    expect(p.root.querySelector(".s-pending")?.textContent).toContain("2 unsaved");   // Settings stages both edits again
+    app.appStore.set({ opLineHidden: 0 });
+  }, 15_000);
+
+  it("M-4437 (Prism on #5169): closing a finished line hides that run only — Restart now on the same operation shows its progress (no ×) and its new result", async () => {
+    const RESTART_NEEDED = { id: "job1", status: "done", targets: [{ target: "fleet", kind: "restart", status: "restart-required" }] };
+    const RESTARTED = { id: "job1", status: "done", targets: [{ target: "fleet", kind: "restart", status: "done" }] };
+    let restarted = false;
+    const g = gate<{ body: unknown }>();
+    routes.push(r => {
+      if (r.method === "GET" && r.url === "/api/settings/apply/job1") return { body: restarted ? RESTARTED : RESTART_NEEDED };
+      if (r.method === "POST" && r.url === "/api/settings/restart-fleet") return g.p.then((v) => { restarted = true; return v; });
+      return undefined;
+    });
+    await mount(); await settle(6);
+    await stageDescription("alpha", "A2");
+    btn(p.root.querySelector(".s-pending"), "Save").click(); await settle(2);
+    await p.unmount();
+    await vi.waitFor(() => expect(op()?.phase).toBe("done"), { timeout: 8000 });
+    nav.navigate("/ui/fleet");
+    await p.mount(h(shell.Shell, { panels: new Map([["fleet", { load: async () => () => h("div", { class: "panel" }, "fleet") }]]) }));
+    await settle(6);
+    const line = () => p.root.querySelector(".op-line") as any;
+    expect(line()?.textContent).toContain("needs a restart");
+    const id = op().id;
+    fire(line().querySelector(".op-close"), "click"); await settle(4);
+    expect(line()).toBeNull();                                                 // that finished run: closed
+    // Restart now (Settings' own call) on the same operation; the person is not in Settings while it runs.
+    const restarting = apply.restartFleet();
+    await settle(4);
+    expect(op().id).toBe(id);                                                  // the same operation, a new run
+    expect(line()).not.toBeNull();                                             // its progress shows again ...
+    expect(line().querySelector(".op-close")).toBeNull();                      // ... busy: no ×
+    g.open({ body: { ok: true } });
+    await restarting;
+    await vi.waitFor(() => expect(op()?.restart).toBe("idle"), { timeout: 8000 });
+    await settle(4);
+    expect(line()?.textContent).toContain("Settings applied");                 // and its new result renders
+    await p.unmount();
+    app.appStore.set({ opLineHidden: 0 });
+  }, 20_000);
+
+  it("M-4437 (Prism on #5169): the settings line outside Settings — a clean finish hides itself; one that needs a look stays with its ×; hiding never drops the operation", async () => {
+    const base = { error: null, job: null, lostJob: false, restart: "idle", leftover: [] as unknown[] };
+    const step = (status: string) => ({ label: "Switch account", impact: "agent", status, error: null });
+    const done = (id: number, extra: Record<string, unknown> = {}) => ({ ...base, id, phase: "done", steps: [step("done")], ...extra });
+    app.appStore.set({ pendingChanges: [], settingsOp: done(10), opLineHidden: 0 });
+    nav.navigate("/ui/fleet");
+    const panels = new Map([["fleet", { load: async () => () => h("div", { class: "panel" }, "fleet") }]]);
+    // The line's own 6 s timer, held and run by hand; every other timer is real.
+    const held: Array<() => void> = [], heldIds: number[] = [], cleared = new Set<number>();
+    let nextId = 900_000;
+    const realSetTimeout = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) =>
+      (ms === 6000 ? (held.push(fn), heldIds.push(++nextId), nextId) : realSetTimeout(fn, ms, ...rest))) as any);
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(((id: any) => { if (typeof id === "number" && id > 900_000) cleared.add(id); else realClear(id); }) as any);
+    const line = () => p.root.querySelector(".op-line") as any;
+    try {
+      await p.mount(h(shell.Shell, { panels }));
+      await settle(6);
+      // A clean "applied": set to leave after 6 s, with a × meanwhile.
+      expect(line()?.textContent).toContain("Settings applied");
+      expect(line()?.querySelector(".op-close")?.getAttribute("aria-label")).toBe("Close");
+      expect(held).toHaveLength(1);
+      const staleId = heldIds[0]!;
+      const staleTimer = held.pop()!;
+      // A newer operation fails (two steps, one never run: its edit is a leftover for Settings) before the old timer runs.
+      app.appStore.set({ settingsOp: { ...base, id: 11, phase: "failed", steps: [step("failed"), step("pending")], leftover: [{ label: "Second", stageKey: "x" }] } }); await settle(4);
+      expect(held).toHaveLength(0);                                            // needs a look: no timer
+      expect(cleared.has(staleId)).toBe(true);                                 // the old timer was cancelled on the change
+      staleTimer(); await settle(4);                                           // ... and even if it ran late
+      expect(line()?.textContent).toContain("Settings were not applied");      // hides nothing newer
+      fire(line().querySelector(".op-close"), "click"); await settle(4);
+      expect(line()).toBeNull();                                               // the × hides the line ...
+      expect(app.appStore.get().settingsOp?.id).toBe(11);                      // ... and the operation stays,
+      expect(app.appStore.get().settingsOp?.leftover).toHaveLength(1);         // with the edit Settings will stage again
+      // A lost job, and a watch that ended while the job still said running: not known — the lost-job words, no timer.
+      app.appStore.set({ settingsOp: done(12, { lostJob: true }) }); await settle(4);
+      expect(line()?.textContent).toContain("Lost track of this apply");
+      expect(held).toHaveLength(0);
+      app.appStore.set({ settingsOp: done(13, { job: { id: "j", status: "running", targets: [] } }) }); await settle(4);
+      expect(line()?.textContent).toContain("Lost track of this apply");
+      expect(held).toHaveLength(0);
+      // A restart in flight is still going: no ×, no timer.
+      app.appStore.set({ settingsOp: done(14, { restart: "busy" }) }); await settle(4);
+      expect(line()).not.toBeNull();
+      expect(line().querySelector(".op-close")).toBeNull();
+      expect(held).toHaveLength(0);
+      // A job that failed with no failed row, and a step with a note: things to read — no timer.
+      app.appStore.set({ settingsOp: done(16, { job: { id: "j", status: "failed", targets: [] } }) }); await settle(4);
+      expect(line()?.textContent).toContain("Some settings were not applied");
+      expect(held).toHaveLength(0);
+      app.appStore.set({ settingsOp: { ...done(17), steps: [{ ...step("done"), note: "Saved; takes effect when AgEnD restarts." }] } }); await settle(4);
+      expect(held).toHaveLength(0);
+      // A clean one hides itself when its timer runs — not from under focus on its link or ×: then once focus leaves.
+      app.appStore.set({ settingsOp: done(18) }); await settle(4);
+      expect(held).toHaveLength(1);
+      const close = line().querySelector(".op-close");
+      close.focus?.(); p.document.activeElement = close;
+      held.pop()!(); await settle(4);
+      expect(line()).not.toBeNull();                                           // focused: stays
+      const out = new MiniEvent("focusout", { bubbles: true }); (out as any).relatedTarget = null; close.dispatchEvent(out); await settle(4);
+      expect(line()).toBeNull();                                               // focus left: gone
+      expect(app.appStore.get().settingsOp?.id).toBe(18);
+      // And a plain clean one when nothing has focus.
+      p.document.activeElement = p.document.body;
+      app.appStore.set({ settingsOp: done(19) }); await settle(4);
+      expect(held).toHaveLength(1);
+      held.pop()!(); await settle(4);
+      expect(line()).toBeNull();
+    } finally {
+      spy.mockRestore(); clearSpy.mockRestore();
+      await p.unmount();
+      app.appStore.set({ settingsOp: null, opLineHidden: 0 });
+    }
+  });
+
   it("the shell shows the request in any panel, and the operation as one line outside Settings", async () => {
     app.appStore.set({ pendingChanges: [{ ...VIEW("pending"), label: "Update main access", deadline: performance.now() + 60_000, withdraw: () => {}, dismiss: null }],
       settingsOp: { id: 1, phase: "writing", error: null, job: null, lostJob: false, restart: "idle", leftover: [], steps: [{ label: "Update main access", impact: "fleet", status: "waiting", error: null, pendingId: "d" }] } });
