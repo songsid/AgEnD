@@ -38,6 +38,7 @@ import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
+import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -1921,6 +1922,8 @@ export class Daemon extends EventEmitter {
   private transcriptTurns = new TranscriptTurnLedger();
   /** #1641: when this launch's transcript monitor last read anything (a turn boundary, a tool, assistant text); performance.now(). */
   private transcriptActivityAt = 0;
+  /** M-4428: keeps the newest automatic compaction its transcript shows (autocompact.json). */
+  private autocompactRecorder: AutocompactRecorder | null = null;
   /** #1641: the launch and composer a stuck pane's idle evidence is about, and since when (performance.now()); see recoverStuck. */
   private stuckRecoveryKey: string | null = null;
   private stuckRecoverySince = 0;
@@ -8648,6 +8651,12 @@ export class Daemon extends EventEmitter {
     monitor.on("reset", () => { if (this.transcriptMonitor === monitor) { this.transcriptTurns.reset(); this.transcriptActivityAt = 0; this.followLog.reset(); this.resetInboundPresentation(); } });
     monitor.on("context_reset", () => {
       if (this.transcriptMonitor === monitor && ownsLaunch()) this.resetInboundPresentation();
+    });
+    // M-4428: where Claude last compacted on its own, kept in the instance folder for the status row and Details.
+    monitor.on("autocompact", (point: AutocompactPoint) => {
+      if (this.transcriptMonitor !== monitor || typeof this.instanceDir !== "string") return;
+      this.autocompactRecorder ??= new AutocompactRecorder(this.instanceDir, (err) => this.logger.debug({ err }, "autocompact point not saved"));
+      this.autocompactRecorder.note(point);
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});

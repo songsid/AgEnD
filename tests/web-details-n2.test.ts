@@ -13,7 +13,8 @@ const mounted: AppPage[] = [];
 let calls: string[] = [];
 let detail: Record<string, unknown> = {};
 let failWrites = false;       // a settings write the server refuses
-let webDevExtra: Record<string, unknown> = {};   // keys web-dev has in fleet.yaml besides its directory and description
+let webDevExtra: Record<string, unknown> = {};
+let webDevDetail: Record<string, unknown> = {};   // M-4428: fields web-dev's Details read adds   // keys web-dev has in fleet.yaml besides its directory and description
 const live = (name: string, o: Record<string, unknown> = {}) => ({ name, status: "running", backend: "claude-code", model: "opus", context_pct: 10, tags: [], execution_state: "idle", ...o });
 const INSTANCES = [live("web-dev", { tags: ["Platform"] }), live("api-server", { status: "stopped" }), live("qa-bot", { status: "paused" }), live("classic-ops-1", { tags: ["classic"] }), live("loner", { card_v: "v1" })];
 /** #1629 r4 §1: loner's identity card, as GET /api/card/loner answers it (a person's tagline over the agent's bio). */
@@ -80,6 +81,7 @@ afterEach(async () => {
   held.clear();
   failWrites = false;
   webDevExtra = {};
+  webDevDetail = {};
   (globalThis as any).confirm = undefined;
   calls = [];
 });
@@ -93,7 +95,7 @@ async function app(path: string, opts: { matchNarrow?: boolean } = {}) {
   const pg = page({ url: `http://127.0.0.1:19280${path}`, storage: { agend_tour_done: "1" }, ...opts });
   mounted.push(pg);
   (globalThis as any).fetch = fakeFetch;
-  detail = { "web-dev": DETAIL("web-dev"), "api-server": { ...DETAIL("api-server"), status: "stopped", binding: { channel_id: "telegram", implicit: true, topic_id: null, general_topic: false } },
+  detail = { "web-dev": { ...DETAIL("web-dev"), ...webDevDetail }, "api-server": { ...DETAIL("api-server"), status: "stopped", binding: { channel_id: "telegram", implicit: true, topic_id: null, general_topic: false } },
     "qa-bot": { ...DETAIL("qa-bot"), status: "paused" }, "classic-ops-1": ROOM, loner: { ...DETAIL("loner"), binding: { channel_id: null, implicit: false, topic_id: null, general_topic: false } } };
   const { startRouter } = await import("/assets/app-nav.js");
   const { applyStatus } = await import("/assets/app-store.js");
@@ -616,4 +618,23 @@ describe("#1629 r4 §1: the identity card", () => {
       expect((pg.root.querySelector(".p-chat .th-bg") as any).style["--th-bg-opacity"]).toBe("0.35");
     } finally { themesStore.set({ themes: {} }); applyStatus({ instances: INSTANCES }); }
   });
+});
+
+it("M-4428 PR2: Details → Context says the window and the tokens in use, then where it last compacted on its own; the bar amber near that point", async () => {
+  webDevDetail = { context_pct: 35, context_window: 1_000_000, context_used: 350_000, autocompact_seen: 400_000 };
+  let pg = await app("/ui/fleet/agent/web-dev");
+  const note = () => pg.root.querySelector(".p-details [data-ctx-window]");
+  const fill = () => ([...pg.root.querySelectorAll(".p-details .kv")] as any[]).find((r) => r.querySelector(".k")?.textContent === "Context")?.querySelector(".progress-fill")?.className;
+  expect(note()?.innerHTML).toBe("Context window 1M · about 350k used<br>Last compacted automatically at about 400k");
+  expect(fill()).toBe("progress-fill warn");                       // 87.5 % of the point, though only 35 % of the window
+  webDevDetail = { context_pct: 30, context_window: 1_000_000, context_used: 300_000 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(note()?.innerHTML).toBe("Context window 1M · about 300k used<br>Claude Code decides when to compact");
+  expect(fill()).toBe("progress-fill");
+  webDevDetail = { backend: "codex", context_pct: 30 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(note()?.textContent).toBe("This CLI doesn't report its context window");
+  webDevDetail = { context_pct: null, context_window: 1_000_000 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(note()).toBeNull();
 });

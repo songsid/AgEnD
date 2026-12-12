@@ -21,6 +21,7 @@ import { onPrefsChanged, prefInForce, prefsWritable, savePref } from "./app-pref
 import "./view-strings.js";
 import { themesShown, themesStore } from "./app-themes.js";
 import { machineName } from "./machine-name.js";
+import { contextWindowLines, nearAutocompact } from "./context-window.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
@@ -168,6 +169,8 @@ export function instanceTooltip(it) {
   lines.push(line("tooltipModel", (modelText(it) || tn("tooltipUnavailable")) + src(it.model_source)));
   lines.push(line("tooltipStatus", status));
   lines.push(line("tooltipContext", context));
+  // M-4428: the window and tokens in use, and where it last compacted on its own (or that its CLI decides).
+  lines.push(...contextWindowLines(it, backendLabel(it.backend)));
   if (it.effort) lines.push(line("tooltipEffort", it.effort + src(it.effort_source)));
   if (typeof it.cost === "number" && it.cost > 0) lines.push(line("tooltipCost", `$${it.cost.toFixed(2)}`));
   if (typeof it.description === "string" && it.description.trim()) lines.push("", it.description.trim());
@@ -879,7 +882,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
           ${metaRow && (act || share) ? html`<span class="inst-meta">
             ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
             ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
-            ${share ? html`<span class="inst-ctx">${share}</span>` : null}</span>`
+            ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
             : act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}

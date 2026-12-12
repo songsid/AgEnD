@@ -132,6 +132,40 @@ describe("the sidebar", () => {
     expect(css).toContain(".sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline;");
     expect(css).not.toContain("data-m4428-narrow");                            // the prototype's variant B is gone
   });
+  it("M-4428 PR2: the % turns amber at 85 % of where it last compacted on its own — compact rows and the phone's detailed rows; never without a point", async () => {
+    const W = { context_window: 1_000_000 };
+    const { pg, nav } = await sidebar([
+      I("near", 2, { ...W, context_pct: 35, context_used: 350_000, autocompact_seen: 400_000 }),   // 87.5 % of the point
+      I("far", 2, { ...W, context_pct: 30, context_used: 300_000, autocompact_seen: 400_000 }),    // 75 %
+      I("past", 2, { ...W, context_pct: 99, autocompact_seen: 400_000 }),                          // no use given: the share of the window
+      I("nopoint", 2, { ...W, context_pct: 99, context_used: 990_000 }),                           // 99 %, but no point: never guessed
+      I("grok", 2, { backend: "grok", context_pct: 90, context_window: 500_000, context_used: 450_000 }),
+    ]);
+    const ctx = (name: string) => rowOf(pg, name).querySelector(".inst-meta > .inst-ctx")?.className;
+    nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
+    expect(["near", "far", "past", "nopoint", "grok"].map(ctx)).toEqual(["inst-ctx near", "inst-ctx", "inst-ctx near", "inst-ctx", "inst-ctx"]);
+    // The phone's detailed rows draw the same span (PR1's metaRow); its colour rule is the phone block's own (below).
+    const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).toContain(".inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }");
+    expect(css).toContain(".sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx.near { color: var(--warn); }");
+  });
+  it("M-4428 PR2: the row's tooltip says the window and the tokens in use, then where it last compacted on its own or that its CLI decides; EN and zh-TW", async () => {
+    const { nav } = await sidebar([]);
+    const tip = (o: Record<string, unknown>) => nav.instanceTooltip(I("a", 2, o)).split("\n").filter((l: string) => /Context|上下文|compact|壓縮/i.test(l));
+    expect(tip({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 }))
+      .toEqual(["Context: 62%", "Context window 1M · about 620k used", "Last compacted automatically at about 400k"]);
+    expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["Context: 12%", "Context window 200k · about 24k used", "Claude Code decides when to compact"]);
+    expect(tip({ backend: "grok", context_pct: 2, context_window: 500_000, context_used: 12_000 })).toEqual(["Context: 2%", "Context window 500k · about 12k used", "Grok Build decides when to compact"]);
+    expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["Context: 40%", "This CLI doesn't report its context window"]);
+    expect(tip({ context_pct: null, context_window: 1_000_000 })).toEqual(["Context: Unavailable"]);   // just compacted: no share, nothing more
+    expect(tip({ context_pct: 40 })).toEqual(["Context: 40%"]);   // Claude with no window in this frame (View's roster): nothing said about it
+    expect(tip({ runtime: "windows", context_pct: 40, context_window: 1_000_000 })).toEqual(["Context: 40%"]);
+    (await import("/assets/app-i18n.js")).setLang("zh-TW");
+    expect(tip({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 }))
+      .toEqual(["上下文：62%", "上下文視窗 1M · 已用約 620k", "上次在約 400k 時自動壓縮"]);
+    expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["上下文：12%", "上下文視窗 200k · 已用約 24k", "自動壓縮點：由 Claude Code 決定"]);
+    expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["上下文：40%", "上下文視窗：這個 CLI 沒有提供"]);
+  });
   it("B5: the name and its % on the first line; the time at the end of the second; fresh ones highlighted and fading", async () => {
     const { pg } = await sidebar([I("fresh", 0.4), I("two", 2), I("old", 25), I("hours", 180), I("days", 4 * 1440), I("never", null)]);
     const line = (name: string, sel: string) => [...rowOf(pg, name).querySelector(sel).children].map((c: any) => [c.className.split(" ")[0], c.textContent]);

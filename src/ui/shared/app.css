@@ -1852,6 +1852,8 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .inst-text { container-type: inline-size; container-name: nav-row; }
 .inst-ctx { display: none; }
 .inst-nav.compact .inst-ctx { display: inline; flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* M-4428: at or past 85 % of where it last compacted on its own. */
+.inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }
 .inst-nav.compact .inst-when-short { display: none; }
 @container nav-row (max-width: 170px) {
   .inst-nav.compact .inst-meta > .inst-when:not(.inst-when-short) { display: none; }
@@ -5701,6 +5703,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   /* M-4428: the phone's detailed rows have no % column; the share follows the time on the second line. */
   .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta { min-width: 8.6em; }
   .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline; flex: none; margin-inline-start: 0; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx.near { color: var(--warn); }
   .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }
   /* M-3722: two rows — ☰ and this page's name (a host-memory warning, its subtitle, under it, #4008 review), then every tab
      as an icon across the whole width, each a full touch target: eight no longer fit beside ☰ at 390 px. A tab's name stays

@@ -10,6 +10,7 @@ import type { Logger } from "./logger.js";
 import type { TranscriptCheckpoint, TranscriptSource } from "./transcript-sources.js";
 import { validateRuntimeTranscriptReference, type RuntimeTranscriptReference } from "./runtime-pane-transcript-protocol.js";
 import { LOOKS_PER_POLL, isClaudeAssistantHead, lastLineBoundary, readNewLines, readWholeLine, resolveLongLines } from "./transcript-jsonl.js";
+import { autocompactPointOf } from "./context-window.js";
 
 /**
  * How far before this monitor's attach boundary a record read from a file's start may still be this run's own: the CLI
@@ -288,7 +289,8 @@ export class TranscriptMonitor extends EventEmitter {
               let line = typeof item.record === "string" ? item.record : null;
               if (line === null && typeof item.record !== "string") line = await readWholeLine(current, item.at, item.record.bytes);
               if (generation !== this.generation || this.transcriptPath !== current) return;
-              if (line !== null) { try { const entry = JSON.parse(line); this.processModelEntry(entry); this.processClaudeTurnEntry(entry); } catch { /* Malformed record. */ } }
+              if (line !== null) { try { const entry = JSON.parse(line); this.processModelEntry(entry); this.processClaudeTurnEntry(entry);
+                const autocompact = autocompactPointOf(entry); if (autocompact) this.emit("autocompact", autocompact); } catch { /* Malformed record. */ } }
             }
           }
 
@@ -367,6 +369,9 @@ export class TranscriptMonitor extends EventEmitter {
     if (!history && entry.type === "system" && entry.subtype === "compact_boundary" && entry.isSidechain !== true) {
       this.emit("context_reset");
     }
+    // M-4428: where Claude last compacted on its own — history too (a real past compaction); the keeper keeps the newest.
+    const autocompact = autocompactPointOf(entry);
+    if (autocompact) this.emit("autocompact", autocompact);
     // M-3791: private same-turn draft evidence; history is never a new answer.
     if (!history && Number.isFinite(at)) this.emit("reply_draft_record", entry);
     this.processModelEntry(entry);
