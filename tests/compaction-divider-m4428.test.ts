@@ -402,6 +402,10 @@ describe("the fleet: a status row in the agent's web chat", () => {
     const line = history.record({ instance: "w", sender: "AgEnD", role: "status", text: "c", ts, compaction: {}, before: other.id });
     expect(line.before).toBeUndefined();
     expect(history.list("w").map((m: any) => m.text)).toEqual(["here", "c"]);
+    const theirs = history.reserve("x", Date.now() + 5_000);                           // a place held for another chat's reply
+    const line2 = history.record({ instance: "w", sender: "AgEnD", role: "status", text: "c2", ts, compaction: {}, before: theirs });
+    expect(line2.before).toBeUndefined();
+    expect(history.list("w").map((m: any) => m.text)).toEqual(["here", "c", "c2"]);
   });
   it("only the instance's current daemon is heard", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
