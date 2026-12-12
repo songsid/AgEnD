@@ -1225,32 +1225,55 @@ function PendingHow({ p }) {
 
 /**
  * Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel).
- * M-4437 (the user 12-12): a finished operation's line no longer stays for good — a clean "applied" closes by itself
- * after a few seconds; one that needs a look (failed, partly applied, a restart) stays until closed with its ×.
+ * M-4437 (the user 12-12): a finished operation's line no longer stays for good. A clean "applied" leaves by itself after a
+ * few seconds; one that needs a look (failed, partly applied, a restart, an outcome not known) stays until closed with
+ * its ×. Prism on #5169: the line is only hidden (by operation id, the newest hidden kept) — the operation itself stays,
+ * so Settings still has every edit it did not run; and a late timer for an older operation hides nothing newer.
  */
 const OP_DONE_MS = 6000;
+const hideOpLine = (id) => appStore.set({ opLineHidden: Math.max(Number(appStore.get().opLineHidden) || 0, id) });
 function OperationLine({ route }) {
-  const { settingsOp: op, opDismiss } = useStore(appStore);
-  const shown = !!op && !(route && route.panel === "settings");
+  const { settingsOp: op, opLineHidden } = useStore(appStore);
+  const shown = !!op && !(route && route.panel === "settings") && !(Number(opLineHidden) >= op.id);
   const restart = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required"));
-  const failedRows = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "failed"));
-  const busy = !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching");
-  const clean = !!op && !busy && op.phase !== "failed" && !restart && !failedRows && !(op.leftover && op.leftover.length);
+  // A failed job counts even when no row says so (a job-level failure).
+  const failedRows = !!(op && op.job && ((op.job.targets && op.job.targets.some(r => r.status === "failed")) || op.job.status === "failed"));
+  // A step's note (a token kept for the next start, a change waiting for a restart) is something to read, not to hide.
+  const noted = !!(op && op.steps.some(s => s.note || (Array.isArray(s.notes) && s.notes.length)));
+  // Still going: its writes, its job, or a restart it asked for (as operationActive() counts it).
+  const busy = !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching" || op.restart === "busy");
+  // Done, but not known how: the job was lost, or the watch ended while it still said it was running.
+  const unknown = !!op && !busy && op.phase === "done" && (op.lostJob === true || (!!op.job && op.job.status === "running"));
+  const clean = !!op && !busy && !unknown && op.phase === "done" && !restart && !failedRows && !noted && !(op.leftover && op.leftover.length)
+    && (!op.job || op.job.status === "done");
+  const lineRef = useRef(null);
   useEffect(() => {
-    if (!shown || !clean || typeof opDismiss !== "function") return undefined;
-    const timer = setTimeout(() => { opDismiss(); }, OP_DONE_MS);
-    return () => clearTimeout(timer);
-  }, [shown, clean, op && op.id, opDismiss]);
+    if (!shown || !clean) return undefined;
+    const id = op.id;
+    let off = null;
+    const timer = setTimeout(() => {
+      // Not from under a person's focus (its link or ×): it leaves once focus does.
+      const el = lineRef.current, doc = el && el.ownerDocument;
+      if (el && doc && el.contains(doc.activeElement)) {
+        const leave = (e) => { if (!el.contains(e.relatedTarget)) { el.removeEventListener("focusout", leave); hideOpLine(id); } };
+        el.addEventListener("focusout", leave); off = () => el.removeEventListener("focusout", leave);
+        return;
+      }
+      hideOpLine(id);
+    }, OP_DONE_MS);
+    return () => { clearTimeout(timer); off?.(); };
+  }, [shown, clean, op && op.id]);
   if (!shown) return null;
   const waiting = op.steps.some(s => s.status === "waiting");
   const done = op.steps.filter(s => s.status === "done").length;
   const text = op.phase === "writing" ? (waiting ? t("app.opWaiting") : t("app.opWriting", done, op.steps.length))
     : op.phase === "posting" || op.phase === "watching" ? t("app.opApplying")
-    : op.phase === "failed" ? t("app.opFailed") : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
-  return html`<div data-trust="status" class=${`conn op-line${busy ? "" : op.phase === "failed" || restart || failedRows ? " bad" : " ok"}`} role="status">
+    : op.phase === "failed" ? t("app.opFailed") : unknown ? t("settings.applyLostJob")
+    : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
+  return html`<div data-trust="status" ref=${lineRef} class=${`conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`} role="status">
     <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
-    ${busy || typeof opDismiss !== "function" ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
-      onClick=${() => { opDismiss(); }}><${Icon} name="close" size=${14} /></button>`}</div>`;
+    ${busy ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
+      onClick=${() => hideOpLine(op.id)}><${Icon} name="close" size=${14} /></button>`}</div>`;
 }
 
 /**

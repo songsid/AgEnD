@@ -2380,6 +2380,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .op-line { display: flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .op-line.ok { color: var(--ok); }
 .op-line.bad { color: var(--danger); }
+/* M-4437: the line's × — a full touch target where the pointer is a finger. */
+@media (pointer: coarse) { .op-line .op-close { min-width: 44px; min-height: 44px; } }
 /* #2347: saved changes waiting for an AgEnD restart — one line, the shared straight bar on its left. */
 .restart-line { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s-2); color: var(--text);
   --lbar-color: var(--warn); }
