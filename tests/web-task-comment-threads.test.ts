@@ -257,7 +257,7 @@ describe("4. the public link", () => {
   /** A card whose comments a hidden instance (spy) wrote, reacted to and resolved, and a visible one answered. */
   function hiddenThread(db: SchedulerDb) {
     const c = seed(db);
-    db.board.updateCard(SPY, c.code, { comment: "the vault code is 4711" });
+    db.board.updateCard(SPY, c.code, { comment: "the vault code is orchid-key" });
     const secret = comments(db)[0]!;
     db.board.updateCard(DEV, c.code, { comment: "noted", replyTo: secret.id });
     db.board.updateCard(ANN, c.code, { comment: "a visible root" });
@@ -272,7 +272,8 @@ describe("4. the public link", () => {
     const db = scratchDb();
     const { c, visible } = hiddenThread(db);
     const read = (await call(db, "GET", `/ui/tasks/cards/${c.code}`, undefined, { tier: "read" })).body;
-    expect(JSON.stringify(read)).not.toMatch(/spy|vault|4711|👀/);
+    // A numeric marker can also occur in the random card UUID. Keep scanning the entire response.
+    expect(JSON.stringify(read)).not.toMatch(/spy|vault|orchid-key|👀/);
     expect(read.comments.map((e: any) => [e.text, e.parentId])).toEqual([["noted", undefined], ["a visible root", undefined]]);
     const shown = read.comments.find((e: any) => e.id === visible.id);
     expect(shown.reactions).toEqual([{ emoji: "👍", by: [{ name: "Ann", kind: "person" }] }]);
@@ -284,7 +285,7 @@ describe("4. the public link", () => {
     const { c, secret } = hiddenThread(db);
     for (const opts of [{}, local]) {
       const read = (await call(db, "GET", `/ui/tasks/cards/${c.code}`, undefined, opts)).body;
-      expect(read.comments.map((e: any) => [e.text, e.parentId])).toEqual([["the vault code is 4711", undefined], ["noted", secret.id], ["a visible root", undefined]]);
+      expect(read.comments.map((e: any) => [e.text, e.parentId])).toEqual([["the vault code is orchid-key", undefined], ["noted", secret.id], ["a visible root", undefined]]);
       expect(read.comments[2].reactions.map((r: any) => r.emoji)).toEqual(["👀", "👍"]);
       expect(read.comments[2].resolved.by).toBe("spy");
     }
