@@ -6180,7 +6180,8 @@ export class Daemon extends EventEmitter {
    * M-4399 PR2 (Prism #5158): the Hub asker withdrew the question on `correlationId`. Interrupt only while this pane's own
    * Hub answer turn is exactly that question — checked and keyed inside paneWriteLock, so no write of another delivery
    * can start between the check and the key (that write sets its own turn first). Unlike the person's Stop, nothing is
-   * cleared or cancelled besides the key: queued deliveries stay queued. "stopped" only when the key was confirmed sent.
+   * cleared besides the key and that turn's reply guard: queued deliveries stay queued. "stopped" only when the key was
+   * confirmed sent.
    */
   async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "no-key"> {
     // Prism #5158 rounds 2–3: the pane as it is when the withdraw arrives. The Hub link that asked, this exact turn and this
@@ -6193,7 +6194,16 @@ export class Daemon extends EventEmitter {
       && this.launchFenceEpoch === fence && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen;
     return await this.paneWriteLock.run(async () => {
       if (!still()) return "not-current" as const;
-      return (await this.sendCancelKey(still).catch(() => false)) ? "stopped" as const : still() ? "no-key" as const : "not-current" as const;
+      if (!(await this.sendCancelKey(still).catch(() => false))) return still() ? "no-key" as const : "not-current" as const;
+      // Rule-3 runs 3–4: the withdrawn turn ended on purpose, as after the person's Stop. Its reply guard stands down, so
+      // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Only that
+      // turn's guard changes: queued deliveries stay queued, and the next one arms a turn of its own.
+      const guarded = this.turnReplyGuard.snapshot();
+      if (guarded && (guarded.target.hubRoute?.correlationId ?? guarded.target.correlationId) === correlationId) {
+        this.turnReplyGuard.cancelByUser();
+        this.clearReplyGuardConfirm();
+      }
+      return "stopped" as const;
     });
   }
 

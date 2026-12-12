@@ -232,14 +232,25 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
     expect(lines).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
     expect(cancel).not.toHaveBeenCalled();                               // no queued message dropped, nothing else settled
   }));
-  it("a web-only Fleet: the line is a status line in the agent's own web chat, not a Notice (rule-3 run 4)", withFm(async (fm, _asked, lines) => {
-    vi.spyOn(fm as any, "webOnlyPromptPlace").mockReturnValue({ adapter: {}, adapterId: "web", chatId: "web" });
-    const events: [string, any][] = [];
-    vi.spyOn(fm, "emitSseEvent").mockImplementation((event: string, data: unknown) => { events.push([event, data]); });
+  // Leader 12-12 (rule-3 run 4): the line takes notifyInstanceTopic's route, like every other topic notice.
+  it("a Fleet with a channel: the line goes to the agent's own topic", withFm(async (fm, _asked, lines) => {
+    vi.mocked(fm.notifyInstanceTopic).mockRestore();
+    (fm as any).fleetConfig.instances.worker = { topic_id: 42 };
+    const sent: [string, string][] = [];
+    vi.spyOn(fm as any, "sendToInstanceTopic").mockImplementation((name: unknown, text: unknown) => { sent.push([name as string, text as string]); return { sent: Promise.resolve(), failure: "x" }; });
     expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
-    expect(lines).toEqual([]);                                           // no topic, and so no Notice
-    expect(events.map(([e, d]) => [e, d.instance, d.sender, d.role, d.text])).toEqual([
-      ["message", "worker", "AgEnD", "status", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
+    expect(sent).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
+    expect(lines).toEqual([]);
+  }));
+  it("a web-only Fleet: the line is the agent's Notice, as every topic notice is there (#2910 D2)", withFm(async (fm) => {
+    vi.mocked(fm.notifyInstanceTopic).mockRestore();
+    vi.spyOn(fm as any, "webOnlyPromptPlace").mockReturnValue({ adapter: {}, adapterId: "web", chatId: "web" });
+    const notices: unknown[][] = [];
+    vi.spyOn(fm as any, "recordWebNotice").mockImplementation((...a: unknown[]) => { notices.push(a); return true; });
+    const topic = vi.spyOn(fm as any, "sendToInstanceTopic");
+    expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
+    expect(notices).toEqual([["instance", "The person who asked withdrew this Hub question, so the answer was stopped.", "worker"]]);
+    expect(topic).not.toHaveBeenCalled();
   }));
   it("the agent is replaced while its daemon stops the turn: no line in the replacement's chat (Prism #5158 round 2)", withFm(async (fm, _asked, lines) => {
     (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => { (fm as any).daemons.set("worker", { stopWithdrawnHubTurn: async () => "stopped" }); return "stopped"; } });
@@ -284,6 +295,33 @@ describe("the daemon interrupts only its own live turn for that question, under 
   }
   it("its live turn is that question: the key is sent, stopped", async () => {
     const x = daemon(); try { x.turn("hub-a"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("stopped"); expect(x.keys).toEqual(["Escape"]); } finally { x.done(); }
+  });
+  it("stopped: that turn's reply guard stands down as after a Stop (no reminder to answer a withdrawn question), rule-3 runs 3–4", async () => {
+    for (const target of [{ chatId: "c", correlationId: "hub-a" }, { chatId: "c", hubRoute: { correlationId: "hub-a" } as any }]) {
+      const x = daemon(); try {
+        x.turn("hub-a"); x.d.turnReplyGuard.arm(target);
+        const confirm = vi.spyOn(x.d, "clearReplyGuardConfirm");
+        expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("stopped");
+        expect(x.d.turnReplyGuard.snapshot().cancelledByUser).toBe(true);
+        expect(confirm).toHaveBeenCalled();
+        const stopped = x.d.turnReplyGuard.snapshot().generation;
+        expect(x.d.turnReplyGuard.arm({ chatId: "web", correlationId: "w1" })).toBe(stopped + 1);   // the next delivery arms its own turn
+        expect(x.d.turnReplyGuard.snapshot().target.correlationId).toBe("w1");
+        expect(x.d.turnReplyGuard.snapshot().cancelledByUser).toBe(false);
+      } finally { x.done(); }
+    }
+  });
+  it("the guard holds another turn, or no key went out: the guard is left as it is", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); x.d.turnReplyGuard.arm({ chatId: "web", correlationId: "w0" });
+      expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("stopped");
+      expect(x.d.turnReplyGuard.snapshot().cancelledByUser).toBe(false);
+    } finally { x.done(); }
+    const y = daemon(false); try {
+      y.turn("hub-a"); y.d.turnReplyGuard.arm({ chatId: "c", correlationId: "hub-a" });
+      expect(await y.d.stopWithdrawnHubTurn("hub-a")).toBe("no-key");
+      expect(y.d.turnReplyGuard.snapshot().cancelledByUser).toBe(false);
+    } finally { y.done(); }
   });
   it("another question's turn, or none: no key", async () => {
     const x = daemon(); try {
