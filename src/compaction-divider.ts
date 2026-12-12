@@ -1,13 +1,13 @@
 /**
- * M-4428 PR3: a line in the web chat where the agent's conversation was compacted — automatic or a /compact, when, and
- * how big the conversation was before and after.
+ * M-4428 PR3: a line in the web chat where the agent's conversation was compacted — automatic or a /compact (when the
+ * CLI says), when, and how big the conversation was before and after. Placed by its own time among the chat's rows.
  *
  * Only what the CLI writes:
  * - **Claude Code**: its `system` `compact_boundary` record (main conversation) says it all — `compactMetadata.trigger`
  *   ("auto" or "manual"), `preTokens` and `postTokens` (every version 2.1.234–2.1.346 seen writes both).
- * - **Codex**: its `event_msg` `context_compacted` says when. It names no trigger, so a compaction is a /compact only when
- *   it can be tied to one AgEnD sent (compactionTrigger); otherwise it is said without one, never guessed as automatic. The sizes are the `token_count` usage (input, cached included) of the last request before it and of the
- *   first one after it — the line waits for that request, or for its turn's end (then without sizes).
+ * - **Codex**: its `event_msg` `context_compacted` says when. It records no trigger, so its line names none (the leader,
+ *   #5179: never guessed either way). The sizes are the `token_count` usage (input, cached included) of the last request
+ *   before it and of the first one after it — the line waits for that request, or for its turn's end (then without sizes).
  * - Grok (only its "Compacting…" spinner), Kiro classic (its pane, for a /compact AgEnD sent), Antigravity (a transcript
  *   CHECKPOINT) and Kiro V3, Muse and OpenCode (nothing) get no line yet.
  *
@@ -15,14 +15,12 @@
  * forked rollout's copied history (re-stamped at the fork) is skipped up to the fork's first own turn.
  */
 export type CompactionTrigger = "auto" | "manual";
-/** One compaction as read: its record's time (ms), its trigger when the CLI or AgEnD knows it, and the sizes (tokens). */
-export interface Compaction { at: number; trigger: CompactionTrigger | null; pre: number | null; post: number | null; turn?: CompactionTurn }
+/** One compaction as read: its record's time (ms), its trigger when the CLI records one (Claude), and the sizes (tokens). */
+export interface Compaction { at: number; trigger: CompactionTrigger | null; pre: number | null; post: number | null }
 /** What the chat row keeps (web-chat-history.ts): each field only when known. */
 export interface WebCompaction { trigger?: CompactionTrigger; pre?: number; post?: number }
 
-/** A /compact AgEnD wrote is the cause of a compaction read within this long after it (compact-watch's own limit). */
-export const MANUAL_COMPACT_WINDOW_MS = 10 * 60_000;
-/** A record's clock may run a little behind the daemon's: a compaction stamped this much before the write still follows it. */
+/** A fork's own first task may be stamped a little before its session_meta: this much of clock slack. */
 const CLOCK_SLACK_MS = 5_000;
 
 const tokens = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
@@ -41,32 +39,24 @@ export function claudeCompactionOf(entry: unknown): Compaction | null {
 }
 
 /**
- * The Codex task a compaction ran in, as far as it was read when the compaction was told: when it started (ms), whether a
- * person's message is in it (before or after the compaction: Codex can compact right after `task_started`, before the
- * turn's own prompt is written), and whether it ended right after the compaction with no request in between.
- */
-export interface CompactionTurn { startedAt: number; user: boolean; ended: boolean }
-
-/**
  * Codex: follows one rollout's records in order and returns each compaction once its size after is known (the next
- * request's `token_count`), or its task ended without one. `reset()` when another file (or a gap) starts;
- * `dropPending()` at a baseline's end — what it read is history, a compaction still waiting there included.
+ * request's `token_count`), or its task ended without one. Never with a trigger: Codex records none. `reset()` when another
+ * file (or a gap) starts; `dropPending()` at a baseline's end — what it read is history, a compaction still waiting there
+ * included.
  */
 export class CodexCompactions {
   private lastUsed: number | null = null;
-  /** `turn` is the task's own record, read on until the compaction is told (a person's message after it still counts). */
-  private pending: { at: number; pre: number | null; turn: { startedAt: number; user: boolean } | null } | null = null;
-  private turn: { startedAt: number; user: boolean } | null = null;
+  private pending: { at: number; pre: number | null } | null = null;
   /** A forked rollout: its copied history is skipped until a turn that started at the fork or later. */
   private forkAt: number | null = null;
   private first = true;
 
-  reset(): void { this.lastUsed = null; this.pending = null; this.turn = null; this.forkAt = null; this.first = true; }
+  reset(): void { this.lastUsed = null; this.pending = null; this.forkAt = null; this.first = true; }
   dropPending(): void { this.pending = null; }
 
-  private told(post: number | null, ended = false): Compaction {
+  private told(post: number | null): Compaction {
     const p = this.pending!; this.pending = null;
-    return { at: p.at, trigger: null, pre: p.pre, post, ...(p.turn ? { turn: { ...p.turn, ended } } : {}) };
+    return { at: p.at, trigger: null, pre: p.pre, post };
   }
 
   observe(entry: unknown): Compaction[] {
@@ -78,14 +68,12 @@ export class CodexCompactions {
     // Only the file's own first line names its fork; a copied session_meta further down is history.
     if (r.type === "session_meta") { if (first && p && typeof p.forked_from_id === "string" && p.forked_from_id) this.forkAt = timeOf(p.timestamp); return out; }
     if (r.type !== "event_msg" || !p) return out;
-    if (p.type === "task_started") {
-      const started = typeof p.started_at === "number" && Number.isFinite(p.started_at) ? p.started_at * 1000 : timeOf(r.timestamp);
-      if (this.forkAt !== null && started !== null && started >= this.forkAt - CLOCK_SLACK_MS) this.forkAt = null;
-      this.turn = this.forkAt === null && started !== null ? { startedAt: started, user: false } : null;
+    if (p.type === "task_started" && this.forkAt !== null) {
+      const started = typeof p.started_at === "number" && Number.isFinite(p.started_at) ? p.started_at * 1000 : null;
+      if (started !== null && started >= this.forkAt - CLOCK_SLACK_MS) this.forkAt = null;
       return out;
     }
     if (this.forkAt !== null) return out;
-    if (p.type === "user_message") { if (this.turn) this.turn.user = true; return out; }
     if (p.type === "token_count") {
       const info = p.info as { last_token_usage?: { input_tokens?: unknown } } | null | undefined;
       const used = tokens(info?.last_token_usage?.input_tokens);
@@ -98,35 +86,13 @@ export class CodexCompactions {
       const at = timeOf(r.timestamp);
       if (at === null) return out;
       if (this.pending) out.push(this.told(null));
-      this.pending = { at, pre: this.lastUsed, turn: this.turn };
+      this.pending = { at, pre: this.lastUsed };
       this.lastUsed = null;
       return out;
     }
-    if (p.type === "task_complete" || p.type === "turn_aborted") {
-      if (this.pending) out.push(this.told(null, true));
-      this.turn = null;
-    }
+    if ((p.type === "task_complete" || p.type === "turn_aborted") && this.pending) out.push(this.told(null));
     return out;
   }
-}
-
-/**
- * A /compact AgEnD wrote to the pane and the CLI took (its delivery proven): when it was written, and under which launch.
- * Codex names no trigger, so only this can make one of its compactions a /compact.
- */
-export interface CompactIntent { writtenAt: number; launch: string }
-
-/**
- * The trigger a compaction is told with: the CLI's own; else "manual" only when it can be tied to a /compact AgEnD sent
- * (Prism on #5179: positive evidence, else none) — the same launch, and the compaction a task of its own: one that
- * started after the write, held no person's message, and ended right after the compaction with no request in between
- * (a person's turn always has its prompt and a request; Codex may compact before the prompt is written, but the prompt
- * follows in the same task). Within MANUAL_COMPACT_WINDOW_MS. Never guessed either way.
- */
-export function compactionTrigger(c: Compaction, intent: CompactIntent | null, launch: string): CompactionTrigger | null {
-  if (c.trigger) return c.trigger;
-  if (!intent || intent.launch !== launch || !c.turn || c.turn.user || !c.turn.ended) return null;
-  return c.turn.startedAt >= intent.writtenAt - CLOCK_SLACK_MS && c.at - intent.writtenAt <= MANUAL_COMPACT_WINDOW_MS ? "manual" : null;
 }
 
 /** A compaction as the daemon tells it to the fleet (validated again there: compactionFromMessage). */
