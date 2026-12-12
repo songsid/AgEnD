@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -59,4 +59,80 @@ it("does not migrate linked or publicly readable legacy values", async () => {
   expect(new AgentSecretStore(home, "atlas").list()).toEqual([]);
   expect(existsSync(legacy.path)).toBe(true);
   expect(existsSync(link)).toBe(true);
+});
+
+it.each(["empty", "moved", "previous"])("M-4462 seals a workspace after the %s scan even across roster changes", async kind => {
+  const home = scratch(), workspace = scratch();
+  const agent = { working_directory: workspace };
+  if (kind === "previous") {
+    // An older Fleet wrote only the workspace README.
+    await saveAgentSecret(workspace, "old", "fixture");
+    migrateAgentSecrets(scratch(), { atlas: agent });
+  } else {
+    if (kind === "moved") await saveAgentSecret(workspace, "old", "fixture");
+    migrateAgentSecrets(home, { atlas: agent });
+    rmSync(join(workspace, SECRETS_DIR, ".README"), { force: true });
+  }
+  const later = await saveAgentSecret(workspace, "later", "later-fixture");
+  expect(migrateAgentSecrets(home, { atlas: agent, other: agent }).moved.size).toBe(0);
+  expect(existsSync(later.path)).toBe(true);
+  for (const name of ["atlas", "other"]) expect(new AgentSecretStore(home, name).list().map(row => row.name)).not.toContain("later");
+});
+
+it("M-4462 retries only the original shared file and recipients after partial import", async () => {
+  const home = scratch(), workspace = scratch(), agent = { working_directory: workspace };
+  const original = await saveAgentSecret(workspace, "first", "fixture");
+  const other = new AgentSecretStore(home, "other");
+  other.put("first", "conflict", { savedBy: "fixture" });
+  const group = { atlas: agent, other: agent };
+  expect(migrateAgentSecrets(home, group).retained).toHaveLength(1);
+  other.delete("first");
+  const later = await saveAgentSecret(workspace, "later", "added-later");
+  expect(migrateAgentSecrets(home, { ...group, added: agent }).moved.size).toBe(0);
+  expect(new AgentSecretStore(home, "added").list()).toEqual([]);
+  expect(existsSync(original.path)).toBe(true);
+  expect(migrateAgentSecrets(home, { other: agent, atlas: agent }).retained).toEqual([]);
+  expect(other.get("first", "value")).toBe("fixture");
+  expect(existsSync(original.path)).toBe(false);
+  expect(existsSync(later.path)).toBe(true);
+});
+
+it("M-4462 leaves a changed pending file untouched", async () => {
+  const home = scratch(), workspace = scratch(), agent = { working_directory: workspace };
+  const original = await saveAgentSecret(workspace, "first", "fixture");
+  const store = new AgentSecretStore(home, "atlas");
+  store.put("first", "conflict", { savedBy: "fixture" });
+  migrateAgentSecrets(home, { atlas: agent });
+  store.delete("first");
+  writeFileSync(original.path, "changed-fixture");
+  expect(migrateAgentSecrets(home, { atlas: agent }).retained).toHaveLength(1);
+  expect(store.list()).toEqual([]);
+  expect(readFileSync(original.path, "utf8")).toBe("changed-fixture");
+});
+
+it("M-4462 does not re-import a deleted record when the notice is removed and the old name reused", async () => {
+  const home = scratch(), workspace = scratch(), group = { atlas: { working_directory: workspace } };
+  const legacy = await saveAgentSecret(workspace, "first", "initial");
+  const notice = join(workspace, SECRETS_DIR, ".README");
+  const first = migrateAgentSecrets(home, group);
+  expect(first.moved.get("atlas")).toEqual(["first"]);
+  expect(existsSync(legacy.path)).toBe(false);
+  rmSync(notice);
+  const later = await saveAgentSecret(workspace, "first", "newer");
+  new AgentSecretStore(home, "atlas").delete("first");
+  expect(migrateAgentSecrets(home, group).moved.size).toBe(0);
+  expect(readFileSync(later.path, "utf8")).toBe("newer");
+});
+
+it("M-4462 refuses a same-name replacement during a partial import", async () => {
+  const home = scratch(), workspace = scratch();
+  const agent = { working_directory: workspace, agent_nonce: "one" };
+  const original = await saveAgentSecret(workspace, "first", "initial");
+  const store = new AgentSecretStore(home, "atlas");
+  store.put("first", "conflict", { savedBy: "fixture" });
+  migrateAgentSecrets(home, { atlas: agent });
+  store.delete("first");
+  expect(migrateAgentSecrets(home, { atlas: { ...agent, agent_nonce: "two" } }).retained).toEqual([["atlas"]]);
+  expect(store.list()).toEqual([]);
+  expect(existsSync(original.path)).toBe(true);
 });
