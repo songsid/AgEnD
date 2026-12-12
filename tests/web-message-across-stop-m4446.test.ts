@@ -205,6 +205,9 @@ describe("a person's web message held while the agent starts, across a stop and 
     await sendWhileStartingThenStop(root, { user: "han", user_id: "1", chat_id: "chat", message_id: "m1", ts: new Date().toISOString() });
     const b = daemonOf(root, { ready: true, transcript: null });
     b.tmux.pasteBuffer.mockImplementation(async () => { setTimeout(() => b.daemon.fenceDeliveryWritesForStop(), 10); return false; });
+    // The failed paste goes through window recovery, which asks the real tmux (paneHost.listWindows): stubbed, so the
+    // outcome never depends on how long a real process takes under load (post-merge CI, d938797a).
+    vi.spyOn(b.daemon, "recoverWindow").mockResolvedValue(undefined);
     await b.daemon.reconcileQueuedHandoffs();
     await settle(10);
     expect(b.store.list()).toEqual([]);                    // removed at the paste attempt: nothing left to send later
