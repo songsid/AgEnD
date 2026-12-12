@@ -31,7 +31,8 @@
  * Ignored files are not counted, as git itself counts them (a worktree with only ignored files is "clean" to
  * `git worktree remove`): build output and dependencies would otherwise make every worktree read as holding work.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import { constants, existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { kiroServerKey, kiroWrapperPath } from "./backend/kiro-agent.js";
 import { agendWrittenHashes, sha256 } from "./agend-written.js";
@@ -136,13 +137,39 @@ function stripMcp(text: string, instanceDir: string, kiro: boolean): unknown {
 const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => x && typeof x === "object" && !Array.isArray(x)
   ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x);
 
+const MAX_MANAGED_BYTES = 4 * 1024 * 1024;
+
+// Never open a special file to classify it. Recheck the descriptor after open, and bound
+// the read itself so a concurrent append cannot turn a small stat into an unbounded read.
+async function managedBytes(path: string): Promise<Buffer> {
+  const before = await lstat(path);
+  if (!before.isFile() || before.size > MAX_MANAGED_BYTES) throw new Error("Not a managed file");
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const current = await handle.stat();
+    if (!current.isFile() || current.dev !== before.dev || current.ino !== before.ino || current.size !== before.size)
+      throw new Error("File changed during inspection");
+    const buffer = Buffer.alloc(current.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== current.size) throw new Error("File changed during read");
+    return buffer.subarray(0, offset);
+  } finally { await handle.close(); }
+}
+
+const PRIVATE_PATH = /(?:^|\/)(?:\.env[^/]*|[^/]*\.(?:pem|key|p12|pfx)|id_[^/]*|credentials[^/]*|\.ssh|\.aws|\.npmrc|\.netrc)(?:\/|$)/i;
+
 /**
  * The agent's worktree and what deleting it would discard, or null when the agent has no worktree of its own (no
  * `worktree_source`) or its folder is already gone (nothing left to lose). `instanceDir` is the agent's AgEnD folder,
  * which AgEnD's MCP entries name.
  */
 export async function worktreeChanges(config: { worktree_source?: string; working_directory?: string },
-  instanceDir: string): Promise<WorktreeState | null> {
+  instanceDir: string, commitPaths?: string[]): Promise<WorktreeState | null> {
   const path = config.working_directory;
   if (!config.worktree_source || !path || !existsSync(path)) return null;
   try {
@@ -159,25 +186,28 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       // A staged copy is something a person did (AgEnD never stages): it counts, whatever the path.
       const staged = code[0] !== " " && code[0] !== "?";
       // Whole files AgEnD writes: its bytes, exactly, or the person's.
-      const bytes = (): Buffer => readFileSync(join(path, file));
-      const oneOf = (texts: Set<string>): boolean => { const now = bytes(); return [...texts].some(t => now.equals(Buffer.from(t, "utf8"))); };
+      const hashes = staged ? [] : agendWrittenHashes(instanceDir, file);
+      if (!hashes.length && !SKILLS.test(file) && !KIRO_RECORDED.some(re => re.test(file)) &&
+          !KIRO_STEERING.test(file) && !INSTRUCTION_FILES.has(file) && !MCP_FILES.has(file)) return false;
+      const bytes = await managedBytes(join(path, file));
+      const oneOf = (texts: Set<string>): boolean => { return [...texts].some(t => bytes.equals(Buffer.from(t, "utf8"))); };
       // M-4350 PR 2: a file AgEnD recorded writing (a sub-topic's copies of its parent's soul.md and skills, §8.1), while
       // its bytes are still one of those writes.
-      if (!staged && agendWrittenHashes(instanceDir, file).includes(sha256(bytes()))) return true;
+      if (hashes.length && hashes.includes(sha256(bytes))) return true;
       const skill = SKILLS.exec(file);
       if (skill) {
         if (staged) return false;
-        if (skill[3] === undefined) return skill[2] === ".agend-managed-skills.json" && isManifest(bytes().toString("utf8"));
+        if (skill[3] === undefined) return skill[2] === ".agend-managed-skills.json" && isManifest(bytes.toString("utf8"));
         return skill[3] === "SKILL.md" && oneOf(skillImages(skill[2]!));
       }
       const recorded = KIRO_RECORDED.map(re => re.exec(file)).find(Boolean);
-      if (recorded) return !staged && agendWrittenHashes(instanceDir, recorded[1]!).includes(sha256(bytes()));
+      if (recorded) return !staged && agendWrittenHashes(instanceDir, recorded[1]!).includes(sha256(bytes));
       const steering = KIRO_STEERING.exec(file);
       if (steering && !INSTRUCTION_FILES.has(file)) return !staged && oneOf(steeringImages(steering[1]!));
       // The copies to judge: the worktree's, and the index's when something is staged ("A"/"M" in the first column).
       // They must match the committed copy (none for a new file) once AgEnD's own parts are taken out.
       const isNew = code === "??" || code[0] === "A";
-      const copies = async (): Promise<string[]> => [readFileSync(join(path, file), "utf8"), ...(staged ? [await show(`:${file}`)] : [])];
+      const copies = async (): Promise<string[]> => [bytes.toString("utf8"), ...(staged ? [await show(`:${file}`)] : [])];
       if (INSTRUCTION_FILES.has(file)) {
         const base = isNew ? "" : stripBlocks(await show(`HEAD:${file}`));
         return (await copies()).every(text => stripBlocks(text) === base);
@@ -196,7 +226,21 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       if (entry.length < 4) continue;
       let ours = false;
       try { ours = await agendOwned(entry.slice(0, 2), entry.slice(3)); } catch { /* unreadable: it counts */ }
-      if (!ours) { changes++; counted.add(entry.slice(3)); }
+      if (ours) continue;
+      changes++;
+      const file = entry.slice(3);
+      counted.add(file);
+      if (!commitPaths || PRIVATE_PATH.test(file) || file.includes("\uFFFD")) continue;
+      // Mixed instruction/config files can contain a local launcher even after a person edited them.
+      if (MCP_FILES.has(file) || INSTRUCTION_FILES.has(file) || KIRO_RECORDED.some(re => re.test(file))) continue;
+      if (entry[0] !== " " && entry[0] !== "?") {
+        // Do not overwrite a partially staged edit with the working copy or stage an unresolved merge.
+        if (entry[1] !== " " || !["A", "M"].includes(entry[0]!)) continue;
+        // A staged managed file counts for deletion, but must not ride an automatic commit.
+        try { if (await agendOwned("??", file)) continue; } catch { continue; }
+      }
+      const stat = await lstat(join(path, file)).catch(() => null);
+      if ((stat?.isFile() && stat.size <= MAX_MANAGED_BYTES) || (!stat && entry.startsWith(" D"))) commitPaths.push(file);
     }
     // An initialized submodule counts even when clean: its repository (branches and commits made there included) would
     // go with the worktree, and git itself never removes a worktree holding one.

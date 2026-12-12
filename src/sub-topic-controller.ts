@@ -103,7 +103,7 @@ export interface SubTopicStart {
 export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
-export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null; since: number;
+export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; changes: number | null; since: number;
   /** The archived child this choice is about: its start and archive times (a reopened or replaced child is another). */
   identity: string;
   /** This card's own id: a click names it, so an old card's click never answers a newer card for the same name. */
@@ -116,7 +116,7 @@ const SUB_TOPIC_CARRY_WAIT_MS = 15 * 60_000;
 
 export class SubTopicController {
   private notes = new Map<string, SubTopicNote[]>();
-  private proposals = new Map<string, SubTopicProposal>();
+  private proposals = new Map<string, SubTopicProposal & { parentNonce: string }>();
   private pendingDeletes = new Map<string, SubTopicPendingDelete>();
   private closing = new Set<string>();
   private pausing = new Set<string>();
@@ -129,7 +129,7 @@ export class SubTopicController {
 
   constructor(private readonly host: SubTopicHost) {
     this.notes = this.load<SubTopicNote[]>("sub-topic-notes.json");
-    this.proposals = this.load<SubTopicProposal>("sub-topic-proposals.json");
+    this.proposals = this.load<SubTopicProposal & { parentNonce: string }>("sub-topic-proposals.json");
   }
 
   // ── persistence (two small files in the data folder) ─────────────────────────
@@ -162,9 +162,26 @@ export class SubTopicController {
   private active = (name: string): number => { const r = this.record(name); return r ? activeSince(r, this.host.lastActive(name)) : this.host.lastActive(name); };
 
   // ── held notes (§9) ─────────────────────────────────────────────────────────
+  private ensureParentNonce(config: InstanceConfig): string {
+    if (!config.agent_nonce) {
+      config.agent_nonce = randomBytes(16).toString("hex");
+      try { this.host.save(); }
+      catch (error) { delete config.agent_nonce; throw error; }
+    }
+    return config.agent_nonce;
+  }
+
+  private parentCurrent(child: InstanceConfig): boolean {
+    const parent = this.config(child.parent!);
+    return !!parent && (!child.creator_nonce || child.creator_nonce === parent.agent_nonce);
+  }
+
   private hold(parent: string, note: Omit<SubTopicNote, "at">): void {
-    const list = [...(this.notes.get(parent) ?? []), { ...note, at: this.host.now() }].slice(-SUB_TOPIC_NOTES_HELD);
-    this.notes.set(parent, list);
+    const config = this.config(parent);
+    if (!config) return;
+    const key = "nonce:" + this.ensureParentNonce(config);
+    const list = [...(this.notes.get(key) ?? []), { ...note, at: this.host.now() }].slice(-SUB_TOPIC_NOTES_HELD);
+    this.notes.set(key, list);
     this.store("sub-topic-notes.json", this.notes);
   }
   /**
@@ -173,8 +190,10 @@ export class SubTopicController {
    * 15 minutes). `rebind` moves a carry to the receipt made for it; `release` holds them again at once.
    */
   heldNotes(parent: string): { block: string; carry: (key: string) => void; rebind: (from: string, to: string) => void; release: (key: string) => void } {
-    this.settleCarries(parent);
-    const held = (this.notes.get(parent) ?? []).filter(n => !this.carried.has(n));
+    const owner = this.config(parent)?.agent_nonce;
+    const nonce = owner && "nonce:" + owner;
+    if (nonce) this.settleCarries(nonce);
+    const held = nonce ? (this.notes.get(nonce) ?? []).filter(n => !this.carried.has(n)) : [];
     return {
       block: held.length ? notesBlock(held) : "",
       carry: key => { for (const n of held) this.carried.set(n, { key, at: this.host.now() }); },
@@ -186,8 +205,8 @@ export class SubTopicController {
   rebindCarry(from: string, to: string): void { for (const c of this.carried.values()) if (c.key === from) c.key = to; }
   /** The delivery didn't go: its notes are held again. */
   releaseCarry(key: string): void { for (const [n, c] of [...this.carried]) if (c.key === key) this.carried.delete(n); }
-  private settleCarries(parent: string): void {
-    const list = this.notes.get(parent) ?? [];
+  private settleCarries(nonce: string): void {
+    const list = this.notes.get(nonce) ?? [];
     const delivered = new Set<SubTopicNote>();
     for (const n of list) {
       const c = this.carried.get(n);
@@ -199,7 +218,7 @@ export class SubTopicController {
     if (!delivered.size) return;
     for (const n of delivered) this.carried.delete(n);
     const rest = list.filter(n => !delivered.has(n));
-    if (rest.length) this.notes.set(parent, rest); else this.notes.delete(parent);
+    if (rest.length) this.notes.set(nonce, rest); else this.notes.delete(nonce);
     this.store("sub-topic-notes.json", this.notes);
   }
 
@@ -221,9 +240,9 @@ export class SubTopicController {
       if (!upTo) return { error: "That message is no longer in the chat." };
       history = handoffWindow(upTo);
     }
-    // The parent pinned at admission: the same agent (its nonce, else its folder) must still be there at the commit.
     // Its nonce, else (an agent from before nonces) its very entry: a removed and re-made parent is another, whatever its folder.
-    const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (parentConfig.agent_nonce ? now.agent_nonce === parentConfig.agent_nonce : now === parentConfig);
+    const pin = parentConfig.agent_nonce;
+    const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (pin ? now.agent_nonce === pin : now === parentConfig);
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
@@ -231,7 +250,7 @@ export class SubTopicController {
     };
 
     const instances = this.host.instances();
-    // A name whose folder is still there (a deleted folder-kind child keeps its folder) is skipped too: never a
+    // A name whose folder is still there (for example after a failed cleanup) is skipped too: never a
     // previous child's files or CLI session.
     const subTopicsRoot = join(this.host.agendHome, "sub-topics");
     const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n)));
@@ -282,6 +301,7 @@ export class SubTopicController {
     });
     if ("error" in created) return created;
 
+    if (!samePinned(this.config(input.parent))) return { child: name };
     const handoff = handoffText({
       parent: input.parent, startedBy: input.startedBy, title, ...(brief ? { brief } : {}),
       ...(input.summary !== undefined ? { summary: input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) } : { history: history ?? [] }),
@@ -289,6 +309,7 @@ export class SubTopicController {
       historyPath: join(this.host.agendHome, "workspaces", input.parent, WEB_CHAT_FILE),
     });
     if (!await this.host.tell(name, handoff).catch(() => false)) this.host.logger.warn({ child: name }, "The sub-topic's handoff was not accepted");
+    if (!samePinned(this.config(input.parent))) return { child: name };
     this.host.chatLine(input.parent, `Sub-topic started: ${title}`, { label: title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "started", child: name, title });
     this.hold(input.parent, { kind: "started", title, child: name });
     this.host.event(name, "sub_topic_started", { parent: input.parent, title, by: input.startedBy, folder, ...(branch ? { branch } : {}) });
@@ -303,8 +324,9 @@ export class SubTopicController {
     const title = cleanTitle(input.title);
     if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
     const id = randomBytes(9).toString("base64url");
-    const proposal: SubTopicProposal = {
-      id, parent, title, at: this.host.now(), state: "pending",
+    const proposal = {
+      parentNonce: this.ensureParentNonce(config),
+      id, parent, title, at: this.host.now(), state: "pending" as const,
       brief: typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "",
       summary: typeof input.summary === "string" ? input.summary.slice(0, SUB_TOPIC_SUMMARY_MAX) : "",
     };
@@ -315,12 +337,15 @@ export class SubTopicController {
     this.host.chatLine(parent, `${parent} proposes a sub-topic: ${title}`, null, { kind: "proposal", title, proposal: id });
     return { id };
   }
-  proposal(id: string): SubTopicProposal | null { return this.proposals.get(id) ?? null; }
-  proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent); }
+  proposal(id: string): SubTopicProposal | null {
+    const p = this.proposals.get(id);
+    return p?.parentNonce && p.parentNonce === this.config(p.parent)?.agent_nonce ? p : null;
+  }
+  proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent && this.proposal(p.id)); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
   async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | { error: string }> {
     const p = this.proposals.get(id);
-    if (!p || p.parent !== parent) return { error: "unknown proposal" };
+    if (!p || !this.proposal(id) || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
     if (action === "decline") {
       this.proposals.set(id, { ...p, state: "declined", by: person });
@@ -402,7 +427,7 @@ export class SubTopicController {
     if (!now || now.state !== "closing" || closeIdentity(now) !== closePin) return;
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
     const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
-    if (this.config(parent)) {
+    if (this.parentCurrent(config)) {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
     }
@@ -434,12 +459,13 @@ export class SubTopicController {
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
     if (this.removing.has(child)) return { error: `${child} is being deleted` };
-    if (!this.config(config.parent!)) return { error: `${config.parent} is gone` };
+    if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
     const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
     if (capped) return { error: capped };
     this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
+    if (!this.parentCurrent(config)) return { ok: true };
     this.host.chatLine(config.parent!, `Sub-topic reopened: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "reopened", child, title: r.title });
     this.host.event(child, "sub_topic_reopened", { parent: config.parent });
     return { ok: true };
@@ -453,7 +479,7 @@ export class SubTopicController {
       const now = this.host.now(), instances = this.host.instances();
       const children = Object.entries(instances).flatMap(([name, c]) => { const r = subTopicOf(c); return r ? [[name, c, r] as const] : []; });
       for (const [name, config, r] of children) {
-        const orphan = !Object.hasOwn(instances, config.parent!);
+        const orphan = !this.parentCurrent(config);
         if (r.state === "closing" && !this.closing.has(name)) {
           // At start (or a close that was cut short): the close finishes. A closing child whose parent is gone closes
           // without a conclusion turn.
@@ -478,7 +504,7 @@ export class SubTopicController {
       for (const [name, config] of Object.entries(this.host.instances())) {
         const r = subTopicOf(config);
         if (!r || r.state !== "archived" || r.keep) continue;
-        if (!Object.hasOwn(this.host.instances(), config.parent!)) { due.add(name); continue; }
+        if (!this.parentCurrent(config)) { due.add(name); continue; }
         if (r.archived_at && now - Date.parse(r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.add(name);
         byParent.set(config.parent!, [...(byParent.get(config.parent!) ?? []), [name, r]]);
       }
@@ -518,7 +544,9 @@ export class SubTopicController {
     } catch (err) {
       const e = err as UncommittedLike;
       if (e?.code === "uncommitted_changes") {
-        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity, id: randomBytes(9).toString("base64url") });
+        const files = r.branch ? await this.commitPaths(config, name) : [];
+        if (!stillGranted()) return { error: e.message };
+        this.pendingDeletes.set(name, { ...(files.length ? { files } : {}), child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity, id: randomBytes(9).toString("base64url") });
         this.host.needsYouChanged();
         return { error: e.message };
       }
@@ -533,6 +561,14 @@ export class SubTopicController {
     return [...this.pendingDeletes.values()];
   }
 
+  private async commitPaths(config: InstanceConfig, child: string): Promise<string[]> {
+    const { worktreeChanges } = await import("./worktree-changes.js");
+    const paths: string[] = [];
+    const state = await worktreeChanges(config, this.host.instanceDir(child), paths);
+    const copied = new Set(config.sub_topic?.copied ?? []);
+    return state?.changes != null ? paths.filter(file => !copied.has(file)) : [];
+  }
+
   /** A person's choice on the uncommitted-work card: Keep, Commit to the branch, or Discard. */
   async resolvePendingDelete(child: string, action: "keep" | "commit" | "discard", id: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
     const pending = this.pendingDeletes.get(child);
@@ -543,18 +579,18 @@ export class SubTopicController {
       this.host.needsYouChanged();
       return { error: `${child} changed; nothing was done` };
     }
+    if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (action === "keep") {
       this.setRecord(child, rec => { rec.keep = true; });
       this.pendingDeletes.delete(child);
       this.host.needsYouChanged();
       return { ok: true };
     }
-    if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (action === "commit") {
       this.removing.add(child);
       try {
         // The person's click, with the repo's own identity and hooks. The copied files stay out: they are the parent's.
-        // One already staged would ride the commit, so that is refused, and the person commits there by hand.
+        // Preserve the manual review requirement for copies already staged. Limit both Git writes to the card.
         // The grant (the same archived child, the person's admission) is asked before each write: ended before `add`,
         // nothing is written; ended between `add` and `commit`, the work stays staged, uncommitted, and nothing is deleted.
         const dir = config.working_directory, copied = new Set(r.copied ?? []);
@@ -564,12 +600,18 @@ export class SubTopicController {
           const mixed = staged.filter(p => copied.has(p));
           if (mixed.length) return { error: `copied files are staged in ${dir} (${mixed.join(", ")}): commit there yourself, or Discard` };
           if (!granted()) return { error: `${child} changed; nothing was done` };
-          await this.host.git(dir, ["add", "-A", "--", ".", ...[...copied].map(p => `:(exclude,literal)${p}`)]);
+          const shown = new Set(pending.files);
+          const paths = (await this.commitPaths(config, child)).filter(file => shown.has(file));
+          if (!paths.length) return { error: "private_worktree_files" };
+          const specs = paths.map(file => `:(literal)${file}`);
+          if (!granted()) return { error: `${child} changed; nothing was done` };
+          await this.host.git(dir, ["add", "--", ...specs]);
           if (!granted()) return { error: `${child} changed: its work is staged in ${dir}, not committed, and nothing was deleted` };
-          await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
+          await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`, "--only", "--", ...specs]);
         } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
         this.pendingDeletes.delete(child);
-        return await this.deleteNow(child, false, pending.identity, stillAdmitted);
+        const result = await this.deleteNow(child, false, pending.identity, stillAdmitted);
+        return this.pendingDeletes.has(child) ? { error: "private_worktree_files" } : result;
       } finally { this.removing.delete(child); }
     }
     this.pendingDeletes.delete(child);

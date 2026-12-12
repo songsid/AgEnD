@@ -37567,6 +37567,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!grant || !Array.isArray(grant.instances)) return scope;
       const rooms = new Set((this.classicChannels?.getAll() ?? []).map((r) => r.instanceName));
       for (const name of grant.instances) {
+        if (subTopicOf(this.fleetConfig?.instances[name])) continue;
         if ((this.fleetConfig?.instances && Object.hasOwn(this.fleetConfig.instances, name)) || rooms.has(name)) scope.add(name);
       }
       return scope;
@@ -37576,7 +37577,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (world && world.accessManager.isAllowed(owner.userId)) {
       const named = world.accessManager.getMode() === "open" ? new Set(own(guests.open_instances, owner.adapterId) ?? []) : null;
       for (const name of Object.keys(this.fleetConfig?.instances ?? {})) {
-        if (this.getInstanceAdapterId(name) !== owner.adapterId || this.isClassicInstance(name)) continue;
+        if (subTopicOf(this.fleetConfig?.instances[name]) || this.getInstanceAdapterId(name) !== owner.adapterId || this.isClassicInstance(name)) continue;
         if (!named || named.has(name)) scope.add(name);
       }
     }

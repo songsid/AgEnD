@@ -19,13 +19,14 @@ type Daemon = InstanceType<typeof import("./daemon.js").Daemon>;
 import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
-import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync } from "node:fs";
+import { subTopicOf } from "./sub-topic.js";
+import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync, lstatSync, renameSync, mkdtempSync } from "node:fs";
 import { ensureInstanceDir } from "./private-dir.js";
 import { assertNoSessionOomStop } from "./session-oom-stop.js";
 import { execFileSync } from "node:child_process";
 import { execFile } from "./child-process.js";
 import { join, basename, dirname, resolve, sep as pathSep } from "node:path";
-import { access, unlink } from "node:fs/promises";
+import { access, unlink, rm } from "node:fs/promises";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
@@ -3067,6 +3068,23 @@ export class InstanceLifecycle {
     if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
     clearPausedMarker(this.ctx.getInstanceDir(name));
     if (preserveWorkspace) forget();
+    // Only detach a dedicated folder after persistence succeeds. Rename before yielding so
+    // delayed cleanup cannot remove a replacement child that later takes this name.
+    if (subTopicOf(config)?.folder === "folder" && !config.worktree_source) {
+      const root = join(getAgendHome(), "sub-topics");
+      const folder = join(root, name);
+      if (dirname(folder) === root && basename(folder) === name && config.working_directory === folder) {
+        try {
+          if (lstatSync(root).isDirectory() && lstatSync(folder).isDirectory()) {
+            const retired = mkdtempSync(join(root, ".retired-"));
+            renameSync(folder, join(retired, "child"));
+            await rm(retired, { recursive: true, force: true });
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.ctx.logger.warn({ err, name }, "Sub-topic folder cleanup failed");
+        }
+      }
+    }
     if (prepared) await prepared.finish();
     else if (keepWork && config.worktree_source) await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined);
 
@@ -3553,12 +3571,23 @@ export class InstanceLifecycle {
       return;
     }
 
+    const subTopic = subTopicOf(instanceConfig);
+    const personOnly = "Only a person can discard sub-topic work. Ask them to use the card in Needs you.";
+    if (subTopic && (args.discard_changes === true || subTopic.folder === "folder")) {
+      respond(null, personOnly);
+      return;
+    }
+
     // topic_deleted is the platform's answer, never the request; when the topic stays, topic_reason says why.
     let topic: TopicDeleteOutcome;
     try {
       topic = await this.ctx.removeInstanceAndTopic(instanceName,
         authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true, ...(stillGranted ? { stillGranted } : {}) }), { deleteTopic });
     } catch (err) {
+      if (subTopic && (err instanceof UncommittedWorktreeError || err instanceof AgentProcessRunningError)) {
+        respond(null, personOnly);
+        return;
+      }
       // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
       if (err instanceof UncommittedWorktreeError) {
         respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
