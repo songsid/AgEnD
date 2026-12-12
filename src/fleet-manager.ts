@@ -70,6 +70,7 @@ import type { RequestContextLaunchIdle, RequestContextLaunchRetirement } from ".
 import { requestContextDigest } from "./request-context-store.js";
 import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
+import { updateRequestContextMode } from "./update-request-context.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
 import type { RequestContextStartPreparation, RequestContextDaemonWork } from "./request-context-start.js";
@@ -1835,8 +1836,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async startUpdateHandback(nonce = process.env.AGEND_UPDATE_HANDOFF ?? "", waitMs = 15_000, sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))): Promise<void> {
     if (!/^[0-9a-f]{32}$/.test(nonce)) return;
     const own = { nonce, pid: process.pid };
-    const mine = (a: UpdateAttemptRecord) => a.stage === "abandoning"
-      && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === "old" && g.nonce === nonce) === true;
+    // The way back's restarted generation: abandon's `old`, or (S-261, the #5177 proof run) a rollback's `rollback` — the
+    // previous version restarted after a trial that didn't prove itself takes the held work back the same way.
+    const wayBack = (a: UpdateAttemptRecord) => a.stage === "abandoning" ? "old" : a.stage === "rolling-back" ? "rollback" : null;
+    const mine = (a: UpdateAttemptRecord) => { const gen = wayBack(a);
+      return gen !== null && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === gen && g.nonce === nonce) === true; };
     const until = performance.now() + waitMs;
     for (;;) {
       const read = readUpdateJournal(this.dataDir);
@@ -2351,10 +2355,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On). Request-context isn't on this
-   * line yet (#4519), so nothing can be On; #4519's wiring replaces this with its installation state (S-261's gate).
+   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On; S-261). On when this fleet's own
+   * publication serves (active or draining) or the persisted installation says so; an unreadable state counts as On.
+   * Asked only on `barrier.arm` and the idle question, never on the tick.
    */
-  private updateRequestContextOn(): boolean { return false; }
+  private updateRequestContextOn(): boolean {
+    const live = requestContextInstalledMode(this.requestContextPolicy);
+    if (live === "active" || live === "draining") return true;
+    return updateRequestContextMode(this.dataDir) !== "off";
+  }
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;
@@ -11812,7 +11821,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
       env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim && !claim.receiptless ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
-        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
+        // Prism #5177: every owned launch names its receipt, so an updater refused before it holds the home lock fails only
+        // that record, never another updater's.
+        ...(own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt) } : {}),
+        ...(goBack && own ? { [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
     });
     } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
@@ -36850,7 +36862,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
-  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
+  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; ownHomeLock?: string; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
     const { defaultReadinessDeps, runUpdatePreflight } = await import("./update-readiness.js");
     return runUpdatePreflight(opts, { ...defaultReadinessDeps(), home: this.dataDir });
   }
@@ -37799,7 +37811,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         // A launch of this fleet's own, still owned, shows its key: its marker is not another update (Prism #4854).
         const own = ownLaunchMarker(req.headers["x-agend-update-launch"], this.updateLaunch, this.webUpdateOwned);
-        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}) }).then(preflight => {
+        // Prism #5177: the asking updater holds the home update lock from its start; it shows that lock's token, so its own
+        // lock isn't another update (P8 compares it with the lock file's record; any other holder still blocks).
+        const homeLock = req.headers["x-agend-update-home-lock"];
+        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}), ...(typeof homeLock === "string" && /^[0-9a-f]{32,}$/.test(homeLock) ? { ownHomeLock: homeLock } : {}) }).then(preflight => {
           res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
           res.end(JSON.stringify({ preflight }));
         }, err => {

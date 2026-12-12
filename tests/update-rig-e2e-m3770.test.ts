@@ -50,7 +50,7 @@ function installPackage(pkgDir: string, binDir: string, version: string) {
   }
 }
 
-function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean } = {}) {
+function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean; held?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rig-"))); dirs.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), binDir = join(prefix, "bin");
   const pkgDir = join(prefix, "lib", "node_modules", "@songsid", "agend");
@@ -63,7 +63,7 @@ function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean } = 
   const startFleet = (label: string, env: Record<string, string> = {}) => {
     const err = openSync(join(root, `${label}.stderr`), "a");
     const child = spawn(process.execPath, ["--import", "tsx", STAND_IN, home, label], { cwd: REPO, detached: true, stdio: ["ignore", err, err],
-      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}), ...(label === "trial" && o.trialExits ? { RIG_TRIAL_EXIT: "1" } : {}) } });
+      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}), ...(label === "trial" && o.trialExits ? { RIG_TRIAL_EXIT: "1" } : {}), ...(label === "trial" && o.held ? { RIG_HELD: "1" } : {}) } });
     child.unref(); children.push(child); if (child.pid) everyPid.push(child.pid);
     return child;
   };
@@ -125,6 +125,22 @@ describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a deta
     expect(r.spawned.map(s => s.label)).toEqual(["trial", "old-again"]);
     until(() => r.events().some(e => e.startsWith("old-again up")));
     expect(readFleetLockRecord(r.home)?.role).toBe("fleet");
+  });
+
+  it("S-261 (the #5177 proof run): a message held while the trial ran is handed back to the previous version after the rollback — restart-old and hand-back journaled before rolled-back, the entry acknowledged", () => {
+    const r = rig({ unhealthy: true, held: true });
+    const old = r.startFleet("old");
+    until(() => readFleetLockRecord(r.home)?.pid === old.pid);
+    const out = runTransactionUpdate(r.input, r.env);
+    expect(out.ran && !out.result.ok && out.result.outcome, JSON.stringify(out)).toBe("rolled-back");
+    expect(r.events()).toEqual(expect.arrayContaining(["trial held RIG-HELD", "old-again hand-back admitted desk RIG-HELD"]));
+    const id = (out.ran && out.result.attempt.id) as string;
+    const steps = (out.ran ? out.result.attempt.history : []).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    expect(steps.indexOf("restart-old"), "journaled once the previous version is back").toBeGreaterThan(steps.indexOf("start-acknowledged"));
+    expect(steps.indexOf("hand-back")).toBeGreaterThan(steps.indexOf("restart-old"));
+    if (steps.includes("route-removed")) expect(steps.indexOf("route-removed")).toBeGreaterThan(steps.indexOf("hand-back"));
+    expect(existsSync(join(r.home, ".update-journal", "attempts", id, "inbox", "000000000001-web.json.acked")), "the held entry acknowledged").toBe(true);
+    expect(r.version()).toBe("2.5.0");
   });
 
   it("S-313: a trial that exits at once — rolled back without waiting out the 60 s takeover bound", () => {

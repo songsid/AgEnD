@@ -10,6 +10,8 @@
  *   5. releases the state lease and the locks in reverse.
  * Every effect is injected, so the whole sequence runs against a scratch home with stand-in fleets.
  */
+import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
+import { unresolvedAttemptRefusal } from "./update-phase.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
@@ -17,7 +19,7 @@ import { acquireInstallLock, type InstallLock, type InstallLockDeps } from "./in
 import { identityOf, openingIdentity, ownershipDiff, type OwnedService } from "./install-ownership.js";
 import { acquireServiceLock } from "./service-lock.js";
 import type { Lease } from "./state-lease.js";
-import { defaultJournalIo, newAttemptId, openAttempt, readAttemptRecord, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
+import { defaultJournalIo, newAttemptId, openAttempt, readAttemptRecord, readCurrent, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinition, type InstallHandEnv, type RefreshOutcome } from "./update-hands.js";
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
@@ -57,6 +59,23 @@ export interface Phase2Env {
   /** The proof's bound (default 90 s; the rig's is shorter). */
   proveMs?: number;
   /**
+   * S-261 gate (b), asked again under the home update lock (Prism #5177): S-230's persisted mode. Selection read it before
+   * the idle wait; an On that committed since (its activation holds this same lock) must not see an attempt opened, with
+   * or without an old fleet to refuse the barrier. Default: the real reader.
+   */
+  requestContextMode?(home: string): UpdateRequestContextMode;
+  /**
+   * Prism #5177: called once this update holds the home update lock and has found no attempt in the way and request-context
+   * Off — the first point where its update record may be written (no other updater can be mid-update on this home then).
+   */
+  homeHeld?(): void;
+  /**
+   * Prism #5177 (rounds 3–5): the home update lock the caller already holds (taken at `agend update`'s start and kept till
+   * it exits, so every shared record write happens under it). This update's own, never released here; for another install
+   * prefix its record is retargeted in place (`retarget`: the same token, ownership never lapses). Refused: terminal.
+   */
+  heldHome?: { installPrefix: string | null; retarget(installPrefix: string): string | null };
+  /**
    * The update receipt's stage (Fable part 5 (d)), in today's words: stopping (the old fleet), downloading (the
    * install), installed, starting (the trial, its proof and the commit — minutes, with the fleet's own hold notice).
    */
@@ -66,7 +85,8 @@ export interface Phase2Env {
 }
 
 export type Phase2Result =
-  | { ran: false; reason: string }
+  /** `terminal`: an open or unresolved attempt stands in the way — the caller stops; no other updater may run either. */
+  | { ran: false; reason: string; terminal?: true }
   | { ran: true; result: UpdateResult; refresh?: RefreshOutcome };
 
 export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result {
@@ -77,9 +97,28 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
   const releaseAll = () => { lease?.release(); lease = null; for (const l of held.splice(0).reverse()) if (l.ok) l.release(); };
   try {
     // 1. home → prefix → service (§3.4), each proven free or its holder proven gone.
-    const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: i.prefix }, x.lockDeps);
-    if (!home.ok) return { ran: false, reason: home.reason };
-    held.push(home);
+    if (x.heldHome) {
+      if (x.heldHome.installPrefix !== i.prefix) {
+        const why = x.heldHome.retarget(i.prefix);
+        if (why) return { ran: false, terminal: true, reason: why };
+      }
+    } else {
+      const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: i.prefix }, x.lockDeps);
+      if (!home.ok) return { ran: false, reason: home.reason };
+      held.push(home);
+    }
+    // Prism #5177: the journal again under the home lock — the lock every attempt opens under. Open, unresolved or unreadable
+    // is terminal (no updater may run under it); a closing one is finished by openAttempt below.
+    const journal = readCurrent(i.home, io);
+    if (journal.state === "open" || journal.state === "manual" || journal.state === "unknown") {
+      return { ran: false, terminal: true, reason: unresolvedAttemptRefusal(journal.state === "unknown" ? { journal: "unknown" }
+        : { journal: journal.state, attempt: { id: journal.attempt.id, stage: journal.attempt.stage } }) ?? "an update attempt stands in the way" };
+    }
+    const mode = (x.requestContextMode ?? updateRequestContextMode)(i.home);
+    if (mode !== "off") return { ran: false, reason: mode === "on"
+      ? "request-based contact approvals are on"
+      : "whether request-based contact approvals are on can't be read" };
+    x.homeHeld?.();
     const prefix = acquireInstallLock(i.prefix, { spec, agendHome: i.home }, x.lockDeps);
     if (!prefix.ok) return { ran: false, reason: prefix.reason };
     held.push(prefix);
@@ -104,7 +143,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
     // 2. The attempt, with that fleet as generation `old`.
     const opened = openAttempt(i.home, { id, kind: "update", updater: x.self, from: { name: i.target.name, version: old.version, integrity: old.integrity },
       to: { name: i.target.name, version: i.target.version, integrity: null }, extra: openingIdentity(ownership, old, oldFleet, x.date()) }, io);
-    if (!opened.ok) return { ran: false, reason: opened.reason };
+    if (!opened.ok) return { ran: false, terminal: true, reason: opened.reason };   // Prism #5177: never a fall-through
     x.log(`  Updating AgEnD v${old.version} → v${i.target.version} (update ${id})`);
     // 3. The hands.
     const bin = ownership.binLinks.agend;
@@ -217,9 +256,17 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
   let lease: Lease | null = null;
   const releaseAll = () => { lease?.release(); lease = null; for (const l of held.splice(0).reverse()) if (l.ok) l.release(); };
   try {
-    const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: prefixPath }, x.lockDeps);
-    if (!home.ok) return { ran: false, reason: home.reason };
-    held.push(home);
+    // Prism #5177 (rounds 3–5): the caller's held home lock, retargeted in place for this install's prefix; else afresh.
+    if (x.heldHome) {
+      if (x.heldHome.installPrefix !== prefixPath) {
+        const why = x.heldHome.retarget(prefixPath);
+        if (why) return { ran: false, reason: why };
+      }
+    } else {
+      const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: prefixPath }, x.lockDeps);
+      if (!home.ok) return { ran: false, reason: home.reason };
+      held.push(home);
+    }
     const prefix = acquireInstallLock(prefixPath, { spec, agendHome: i.home }, x.lockDeps);
     if (!prefix.ok) return { ran: false, reason: prefix.reason };
     held.push(prefix);

@@ -23,6 +23,7 @@ import { restorePackage, restoreUnit } from "./update-package-restore.js";
 import { removeRecoveryRoute, unitPreimagePath, writeRecoveryRoute } from "./update-recovery/route.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { ackGeneration, advance, attemptDir, defaultJournalIo, finish, planGeneration, revokeHandoff, substep, voidGeneration,
   type AttemptRecord, type FleetGeneration, type GenerationName, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 
@@ -49,6 +50,12 @@ export interface RollbackDeps {
   };
   /** Wait for fleet.lock to hold a `fleet` record with this nonce; its pid, or null on timeout — or sooner, once `exited`. */
   waitTakeover(nonce: string, exited?: () => boolean): number | null;
+  /**
+   * S-261 (the #5177 proof run): `hand-back` — the restarted previous version has taken the attempt's held inbox and
+   * deferred jobs back and acknowledged them (design §10: a rollback hands back "through the existing hand-back"), as
+   * abandon's `handBack`. Bounded by the caller; false: not yet (the attempt stays open and resumes).
+   */
+  handBack(attempt: AttemptRecord): boolean;
   newNonce?(): string;
   io?: JournalIo;
 }
@@ -180,10 +187,27 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
     a = advance(home, a, "rolling-back", { note: "the update didn't prove itself" }, io);
   }
 
-  // 2. the fence — unless the rollback generation already holds fleet.lock (a retry after its takeover): then the
-  //    restores are behind us, and step 4 acknowledges it.
+  // 1b. S-261 (Prism #5177): a rollback generation that took over and then died before the hand-back (a crash, a reboot,
+  //     a clean exit) is journaled dead, so a fresh one is started from the fence below — the restores, already recorded,
+  //     aren't redone. Its stale fleet.lock is re-taken by ensureFence. A clean exit that removed the lock leaves none: the
+  //     fence is made afresh here — from the DURABLE state (the latest rollback generation journaled dead, fleet.lock truly
+  //     absent), so a run that stopped after the dead mark, or whose fence creation failed once, resumes here too. A lock
+  //     that's present but unreadable or someone else's isn't touched here: ensureFence refuses it (createUpdateFence:
+  //     this runs in recover.cjs too).
+  if (!didSubstep(a, "hand-back")) {
+    const last = [...generationsOf(a)].reverse().find(g => g.gen === "rollback" && g.consumed && !g.dead);
+    if (last?.pid !== undefined && !d.isProcessAlive(last.pid)) a = ackGeneration(home, a, last.nonce, last.pid, { dead: true }, io);
+    const latest = [...generationsOf(a)].reverse().find(g => g.gen === "rollback" && g.consumed);
+    if (latest?.dead && !existsSync(join(home, "fleet.lock"))) {
+      const created = createUpdateFence(home, { pid: d.self.pid, attemptId: a.id });
+      if (!created.ok && !/appeared meanwhile/.test(created.reason)) return fail(`AgEnD couldn't take the Fleet lock (fleet.lock) for this update (${created.reason})`, false);
+    }
+  }
+
+  // 2. the fence — unless a rollback generation not journaled dead (1b proved the dead ones) already holds fleet.lock (a
+  //    retry after its takeover): then the restores are behind us, and step 4 acknowledges it.
   const holder = readFleetLockRecord(home);
-  const rollbackHolds = holder?.role === "fleet" && generationsOf(a).some(g => g.gen === "rollback" && g.nonce === holder.nonce);
+  const rollbackHolds = holder?.role === "fleet" && generationsOf(a).some(g => g.gen === "rollback" && g.nonce === holder.nonce && !g.dead);
   let fenceHandle: FleetLockHandle | null = null;
   if (!rollbackHolds) {
     const fence = ensureFence(home, a, d);
@@ -223,6 +247,16 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
   const started = startGeneration(home, a, "rollback", fenceHandle, d);
   a = started.attempt;
   if (!started.ok) return fail(started.reason, started.manual);
+
+  // 4b. S-261 (the #5177 proof run): the rollback generation takes the held work back before the attempt closes — the
+  // inbox (the old fleet's items and the trial's) and the deferred jobs, each claimed and acknowledged by the fleet's
+  // hand-back walk (handbackDue: `rolling-back`, `restart-old` journaled, this generation). Until then the attempt stays
+  // open and a later run resumes the wait; a held message is never left behind in a closed attempt.
+  if (!steps.done("hand-back")) {
+    if (!steps.done("restart-old")) steps.record("restart-old");
+    if (!d.handBack(a)) return fail("the previous version hasn't taken back the messages and jobs held during the update yet; it will when it next starts", false);
+    steps.record("hand-back");
+  }
 
   // 5. the route off, the manager reloaded, rolled-back
   if (id.ownership.service && !steps.done("route-removed")) {

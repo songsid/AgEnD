@@ -199,12 +199,13 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
 
   it("the fleet hands the key to its updater only, in the environment; the updater reads it once and passes it on to nothing", () => {
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(own \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: own\.key \} : \{\}\), \.\.\.\(claim && !claim\.receiptless \? \{\} : \{ \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \}\),\n[^\n]*\n\s*\.\.\.\(goBack && own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\), \[GO_BACK_SET_ASIDE_ENV\]: JSON\.stringify\(goBack\.setAside\) \} : \{\}\) \}/);
+    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(own \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: own\.key \} : \{\}\), \.\.\.\(claim && !claim\.receiptless \? \{\} : \{ \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \}\),\n(?:[^\n]*\n){3}\s*\.\.\.\(own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\) \} : \{\}\),\n\s*\.\.\.\(goBack && own \? \{ \[GO_BACK_SET_ASIDE_ENV\]: JSON\.stringify\(goBack\.setAside\) \} : \{\}\) \}/);
     expect(fm).toMatch(/ownLaunchMarker\(req\.headers\["x-agend-update-launch"\], this\.updateLaunch, this\.webUpdateOwned\)/);
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     expect(cli).not.toContain("AGEND_UPDATE_LAUNCH_KEY");                                       // read nowhere else
     expect(cli).not.toContain("AGEND_UPDATE_CHAT_LAUNCH");
-    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key)");
+    // Prism #5177 round 5: the home-lock token travels beside the key (its own row in the lock model).
+    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key, heldHome?.token)");
   });
 });
 

@@ -56,6 +56,8 @@ function rig(status: number | null, kind: "systemd" | "detached" = "systemd") {
   const context = createContext({ process, console, join, Promise, pkgVersion: "2.1.12", DATA_DIR: join(root, "data"), nvmSh: join(root, "unused-nvm.sh"), SYSTEMD_RESTART_TIMEOUT_MS: 1,
     spawnSync, readFileSync: fs.readFileSync, writeFileSync: fs.writeFileSync, realpathSync: fs.realpathSync, statSync: fs.statSync,
     withOrigin: () => ({}), withoutUpdateNpmBounds, setUpdateProgressStage: (_dir: string, stage: string) => { stages.push(stage); return true; }, clearUpdateMarker: vi.fn(),
+    // Prism #5177: the closures write the shared record through sharedWrite (here: the lock is held) and fail through failUpdateRecord.
+    sharedWrite: (_what: string, write: () => unknown) => write(), failUpdateRecord: () => { stages.push("failed"); },
     reportUpdateRestart: (value: number | null) => reportUpdateRestart(value, console),
     load: async (name: string) => { if (!(name in modules)) throw Error(`Unexpected inert import ${name}`); return modules[name]; },
     opts: { force: false },

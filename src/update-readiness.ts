@@ -412,7 +412,7 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * through), never the updater's own pid and parent. With a
  * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; ownHomeLock?: string; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -427,7 +427,7 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   if (install) seen(await checkWrite(d, install));
   seen(await checkCopy(d, install, runningRoot));
   seen(await checkSpace(d, d.home, install));
-  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker));
+  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker, opts.ownHomeLock));
   if (install && !opts.localOnly) {
     seen(await checkSource(d, install));
     if (opts.target) seen(await checkTarget(d, install, opts.target));

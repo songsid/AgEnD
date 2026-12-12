@@ -198,6 +198,38 @@ export function acquireInstallLock(prefix: string, target: { spec: string; agend
 }
 
 /** Remove the lock only while it is still exactly the one this process wrote; never another owner's. */
+/**
+ * Prism #5177 (round 5, the lock model): a holder changes the install prefix its lock names WITHOUT letting go — the
+ * record is still its own (live, this pid, the same token), and is replaced atomically by the same record with the new
+ * `installPrefix` (none: removed). Ownership never lapses, so no other holder can come between and gates read before
+ * stay valid. Not its own any more (another holder, stale, unreadable): refused, nothing changed. The returned lock's
+ * release matches the new record.
+ */
+export function retargetInstallLock(lock: { path: string; token: string }, installPrefix: string | undefined, deps: InstallLockDeps): InstallLock {
+  const text = readOrNull(lock.path);
+  const record = text === null ? null : parseInstallLock(text);
+  if (!record || record.token !== lock.token || record.pid !== deps.pid || holderState(record, deps) !== "live") {
+    return { ok: false, path: lock.path, reason: `the lock ${lock.path} isn't this update's own any more` };
+  }
+  const next: InstallLockRecord = { ...record };
+  if (installPrefix === undefined) delete next.installPrefix; else next.installPrefix = installPrefix;
+  const serialized = JSON.stringify(next) + "\n";
+  // Prism #5177: staged in a file this call creates exclusively (O_CREAT|O_EXCL: an existing path or a symlink there is an
+  // error, never written through), 0600 from its creation, then renamed over the lock. Only a staging file this call
+  // created is ever removed.
+  const temp = `${lock.path}.retarget-${deps.pid}-${deps.newToken().slice(0, 16)}`;
+  let created = false;
+  try {
+    writeFileSync(temp, serialized, { flag: "wx", mode: 0o600 });
+    created = true;
+    renameSync(temp, lock.path);
+  } catch (err) {
+    if (created) { try { unlinkSync(temp); } catch { /* renamed or gone */ } }
+    return { ok: false, path: lock.path, reason: `the lock ${lock.path} could not be rewritten (${(err as Error).message})` };
+  }
+  return { ok: true, path: lock.path, token: record.token, release: () => releaseIfOurs(lock.path, serialized, deps) };
+}
+
 function releaseIfOurs(path: string, serialized: string, deps: Pick<InstallLockDeps, "pid" | "log">): void {
   if (readOrNull(path) !== serialized) return;
   const aside = `${path}.release-${deps.pid}`;

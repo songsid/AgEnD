@@ -149,6 +149,29 @@ describe("M-3770 2.5: the fleet's hand-back ports", () => {
     } finally { clearTimeout(fm.updateHandbackTimer); }
   });
 
+  it("S-261 (the #5177 proof run): a rollback's restarted previous version walks the same hand-back — the held copy admitted (receipt stripped), acknowledged", async () => {
+    const { dir, outbox, fm } = fleet();
+    const NONCE = "c".repeat(32), ID = newAttemptId(new Date("2026-12-12T13:00:00Z"), "0badf00d");
+    const opened = openAttempt(dir, { id: ID, kind: "update", updater: { pid: UPDATER_PID, start: { processStart: "x" } },
+      from: { name: "@songsid/agend", version: "2.4.0", integrity: null }, to: { name: "@songsid/agend", version: "2.4.1", integrity: null } });
+    if (!opened.ok) throw new Error(opened.reason);
+    writeInboxItem(dir, ID, 1, "web", { kind: "copy", target: "worker", body: { type: "user_message", content: "during the failed update", meta: heldMeta("r-11") } });
+    let a: AttemptRecord = opened.attempt;
+    for (const stage of ["barrier", "stopping", "snapshotted", "rolling-back"] as const) a = advance(dir, a, stage);
+    a = planGeneration(dir, a, "rollback", NONCE);
+    a = ackGeneration(dir, a, NONCE, process.pid);                                                   // this process took over as the rollback generation
+    let sleeps = 0;
+    const sleep = async () => { sleeps += 1; if (sleeps === 2) a = substep(dir, a, "restart-old"); };  // the rollback driver journals it
+    await fm.startUpdateHandback(NONCE, 60_000, sleep);
+    try {
+      expect(sleeps).toBe(2);
+      expect(listHandback(dir, ID).map(e => e.acked)).toEqual([true]);
+      const copies = outbox.listPending().filter(d => d.kind === UPDATE_HANDBACK_COPY_KIND);
+      expect(copies.map(d => [d.targetInstance, d.payload.content])).toEqual([["worker", "during the failed update"]]);
+      expect(Object.keys((copies[0]!.payload as { meta: Record<string, string> }).meta).filter(k => k.startsWith("human_"))).toEqual([]);
+    } finally { clearTimeout(fm.updateHandbackTimer); }
+  });
+
   it("the start walk does nothing for a start without a handoff nonce, or one that isn't this attempt's old generation", async () => {
     const { dir, fm } = fleet();
     const ID = newAttemptId(new Date("2026-11-26T16:00:00Z"), "0badcafe");

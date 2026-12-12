@@ -7,8 +7,8 @@
  * version>` (never a dist-tag), and is read again from the INSTALLED package.json before the trial (§10.1). Absent or
  * malformed is 0.
  *
- * Until the flip (S-261, after 2.4.0 and the leader's call) the transaction is also switched off here: no release
- * declares `updateTx` yet, and `AGEND_UPDATE_TX` must be "1" for selection to consider Phase 2 at all.
+ * S-261 (the flip, leader 12-12): releases declare `updateTx` 1 and the switch is on unless `AGEND_UPDATE_TX` is "0", the
+ * way back to today's updater alone.
  */
 import type { PreflightClass } from "./update-readiness.js";
 
@@ -27,7 +27,7 @@ export function targetUpdateTx(run: (command: string, args: string[]) => { statu
 }
 
 export interface PhaseInputs {
-  /** `AGEND_UPDATE_TX`: the switch, "1" to consider Phase 2 (off until S-261). */
+  /** The switch: on unless `AGEND_UPDATE_TX` is "0" (S-261). */
   switchedOn: boolean;
   preflightClass: PreflightClass;
   runningTx: number;
@@ -47,6 +47,20 @@ export interface PhaseInputs {
 /** Phase 1 or 2 — or refused: an attempt is open or unresolved, and neither updater may run under it (Fable #4551 F1). */
 export type PhaseChoice = { phase: 1 | 2; why: string } | { refuse: true; why: string };
 
+/**
+ * An open, closing or unresolved attempt refuses every updater path (Fable #4551 F1): Phase 2, today's updater, and the
+ * same-version repair that restarts the fleet onto the installed package (Prism #5177). Null: no attempt stands in the way.
+ */
+export function unresolvedAttemptRefusal(i: Pick<PhaseInputs, "journal" | "attempt">): string | null {
+  const at = i.attempt ? `${i.attempt.id}, ${i.attempt.stage}` : "";
+  if (i.journal === "open") return `an update is already in progress${at ? ` (${at})` : ""}`;
+  if (i.journal === "closing") return "the previous update is still finishing; try again shortly";
+  if (i.journal === "manual" || i.journal === "unknown") {
+    return `${i.journal === "manual" ? `update attempt ${at || "?"} needs manual recovery` : "the update journal can't be read"}. Run \`agend update --resolve\`.`;
+  }
+  return null;
+}
+
 /** The lowest V_tx this updater drives (§1). */
 export const MIN_UPDATE_TX = 1;
 
@@ -56,12 +70,8 @@ export const MIN_UPDATE_TX = 1;
  * under that attempt's fence and recovery route — refused, even with the switch off again (Fable #4551 F1).
  */
 export function selectUpdatePhase(i: PhaseInputs): PhaseChoice {
-  const at = i.attempt ? `${i.attempt.id}, ${i.attempt.stage}` : "";
-  if (i.journal === "open") return { refuse: true, why: `an update is already in progress${at ? ` (${at})` : ""}` };
-  if (i.journal === "closing") return { refuse: true, why: "the previous update is still finishing; try again shortly" };
-  if (i.journal === "manual" || i.journal === "unknown") {
-    return { refuse: true, why: `${i.journal === "manual" ? `update attempt ${at || "?"} needs manual recovery` : "the update journal can't be read"}. Run \`agend update --resolve\`.` };
-  }
+  const unresolved = unresolvedAttemptRefusal(i);
+  if (unresolved) return { refuse: true, why: unresolved };
   const one = (why: string): PhaseChoice => ({ phase: 1, why });
   if (!i.switchedOn) return one("the update transaction isn't switched on yet");
   if (i.preflightClass !== "self") return one(`the readiness check says ${i.preflightClass}, not self`);
