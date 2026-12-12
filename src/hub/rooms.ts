@@ -693,7 +693,7 @@ export class HubRoomsService {
   }
 
   /**
-   * M-4399: the asker withdraws their own open question (queued, delivered or already handed to the agent). Unlike delete,
+   * M-4399: the asker withdraws their own open question (including when delivery is uncertain). Unlike delete,
    * the question stays; it ends cancelled with `author-withdrawn` even while the agent works on it, so a late answer is
    * refused (messageFacts: terminal) and a late member receipt cannot revive it. Anything else (answered, failed,
    * cancelled, deleted): `{ ok: false }`, which the route sends as 409 not-open. Only the asker; apps are refused.
@@ -705,7 +705,7 @@ export class HubRoomsService {
     const done = this.core.atomic((db, tx) => {
       const msg = readMessage(db, messageId);
       if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
-      if (msg.deleted_at != null || msg.answer_id || !["queued", "delivered", "consumed"].includes(msg.stage)) return { ok: false, fleetId: null };
+      if (msg.deleted_at != null || msg.answer_id || !["queued", "delivered", "consumed", "uncertain"].includes(msg.stage)) return { ok: false, fleetId: null };
       const now = this.core.now();
       db.prepare("UPDATE hub_messages SET stage='cancelled',reason_code='author-withdrawn',stage_at=? WHERE id=?").run(now, messageId);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
@@ -856,7 +856,7 @@ export class HubRoomsService {
       const expired = questionRemoved === "retention" || answerRemoved === "retention";
       // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
       const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
-      return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
+      return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered","uncertain"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
         ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
           ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
         // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.

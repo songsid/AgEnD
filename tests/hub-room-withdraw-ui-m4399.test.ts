@@ -305,3 +305,17 @@ it("PR3 (leader copy PASS): someone else's withdrawn question keeps \"the person
   const theirs = zh.thread.toThreadMessages([{ ...q, text: "Bob 的" }, a], { meId: "me", ids: new Map() });
   expect(theirs.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "提問的人已撤回" });
 });
+
+it("M-4460 offers withdrawal on an uncertain direct question and keeps its text", async () => {
+  const { thread } = await load();
+  const rows = [{ id: "q", roomId: "r", at: 1, author: me, text: "Keep this", mentions: [], stage: "not-answered", receiptStage: "uncertain" }];
+  const c = roomClient(rows, "direct"), st = thread.createRoomStore("r", { client: c.client, meId: "me" });
+  try {
+    await until(() => st.loaded());
+    expect(st.myOpenQuestion()).toBe("q");
+    expect(st.messages().map((m: any) => m.text)).toEqual(["Keep this", "Outcome unknown: it may or may not have been answered."]);
+    const done = st.withdraw("q"); c.answer({ ok: true, withdrawn: 1 }); await done;
+    expect(st.myOpenQuestion()).toBeNull();
+    expect(st.messages().map((m: any) => m.text)).toEqual(["Keep this", "You withdrew this question"]);
+  } finally { st.stop(); }
+});

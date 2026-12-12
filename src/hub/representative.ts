@@ -721,7 +721,17 @@ export class HubRepresentativeExecution {
     if (this.closed) return false;
     const row = this.row("message_id", messageId);
     const waiting: State[] = ["policy-wait", "queued", "dispatching"];
-    if (!row || !waiting.includes(row.state) || this.options.directRooms?.room(messageId) !== roomId) return false;
+    if (!row || this.options.directRooms?.room(messageId) !== roomId) return false;
+    // A crash after input intent leaves no known live turn to stop. Retire only the matching unanswered hold.
+    if (row.state === "held" && row.reason === "uncertain" && !row.answer) {
+      if (!this.options.journal.finishWithoutAnswer(messageId)) return false;
+      if (!this.setState(row, "released", ["held"], { reason: "withdrawn" })) return false;
+      this.forgetRetry(row.id);
+      this.options.attentionChanged();
+      this.pushReceipts(); this.pump();
+      return true;
+    }
+    if (!waiting.includes(row.state)) return false;
     const was = row.state;
     // As a sharing-policy expiry: the journal floor first (it commits on its own), then the row.
     this.options.journal.failBeforeInput(messageId);

@@ -183,9 +183,9 @@ describe("createHubChatStore", () => {
     expect([c2.calls.length, t2.pending()]).toEqual([0, [S.POLL_MS]]);
     h.stop();
   });
-  it("a full page reads on from its last entry: an old settled-for-good (uncertain) or still-open entry never pins the read (#3246 review)", async () => {
+  it("M-4460 a full page reads on from its last entry: a settled or uncertain entry never pins the read (#3246 review)", async () => {
     const page = (from: number, n: number, stage = "answered") => Array.from({ length: n }, (_, i) => ({ messageId: `m${from + i}`, sequence: from + i, receipt: { stage: from + i === 1 ? stage : "answered", at: 1 }, question: "q", answer: "a" }));
-    for (const [first, expected] of [["uncertain", [0, 100, 150]], ["queued", [0, 100, 51]]] as const) {   // queued: the tail leaves one slot for an unseen row (150 - PAGE + 1)
+    for (const [first, expected] of [["cancelled", [0, 100, 150]], ["uncertain", [0, 100, 51]], ["queued", [0, 100, 51]]] as const) {   // queued: the tail leaves one slot for an unseen row (150 - PAGE + 1)
       const t = fakeTimers(), afters: number[] = [];
       const answers = [{ ok: true, entries: page(1, 100, first) }, { ok: true, entries: page(101, 50) }, { ok: true, entries: [] }];
       const c = { read: async (_id: string, after: number) => { afters.push(after); return answers.shift() ?? { ok: true, entries: [] }; } };
