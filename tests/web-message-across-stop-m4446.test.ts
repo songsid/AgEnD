@@ -177,6 +177,26 @@ describe("a person's web message held while the agent starts, across a stop and 
     expect(c.store.list()).toEqual([]);
   });
 
+  it("Fable #5184 P2: a Discord message whose redelivery is stopped again is not told cancelled, and is sent once later", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.spyOn(consumedWatches, "start").mockImplementation((_t: ConsumedWatchTarget) => true);
+    const root = scratch();
+    await sendWhileStartingThenStop(root, { user: "han", user_id: "1", chat_id: "chat", message_id: "m1", ts: new Date().toISOString() });
+    const b = daemonOf(root, { ready: false });
+    await b.daemon.reconcileQueuedHandoffs();
+    await settle(3);
+    b.daemon.fenceDeliveryWritesForStop();
+    b.releaseStart(false);
+    await settle(3);
+    expect(b.events).toEqual([]);                          // no "⏹ Cancelled … send them again": it is still coming
+    expect(b.store.list()).toEqual([expect.objectContaining({ unwritten: true, redeliveries: 1 })]);
+    const c = daemonOf(root, { ready: true, transcript: null });
+    await c.daemon.reconcileQueuedHandoffs();
+    await settle(10);
+    expect(c.pastes).toHaveLength(1);
+    expect(c.events.filter(([e]) => e !== "message_confirmed")).toEqual([]);
+  });
+
   it("a record that cannot be written at the stop: its person is told at once (web-only too), never as a cancel", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const a = daemonOf(scratch(), { ready: false });

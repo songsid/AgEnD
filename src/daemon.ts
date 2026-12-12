@@ -9934,7 +9934,7 @@ export class Daemon extends EventEmitter {
    * CLI sends once (reconcileQueuedHandoffs). Synchronous, in the fence's tick: no paste can start in between.
    */
   private keepUnwrittenHumansForNextCli(): void {
-    for (const u of this.unwrittenHumans) {
+    for (const u of this.unwrittenHumans ?? []) {         // ?? : partial daemons in tests reach the fence without fields
       if (u.kept || u.verdict?.pasteAttempted) continue;
       u.kept = true;                                    // kept, or (when it could not be) its person told: never ❌'d as a cancel
       if (this.keepUnwrittenHuman(u.content, u.meta) && u.verdict) u.verdict.keptAcrossStop = true;
@@ -10006,6 +10006,8 @@ export class Daemon extends EventEmitter {
    */
   private noteCancelledHuman(meta: Record<string, string>): void {
     if (meta.from_instance || meta.delivery_id || !meta.chat_id || !meta.message_id) return;
+    // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel: its record stays, and the next CLI sends it.
+    if (meta.handoff_redelivery && this.deliveryWritesStopping) return;
     this.cancelledHumans.push({ chatId: meta.chat_id, messageId: meta.message_id, ...(meta.thread_id ? { threadId: meta.thread_id } : {}) });
     if (this.cancelledHumansTimer) clearTimeout(this.cancelledHumansTimer);
     this.cancelledHumansTimer = setTimeout(() => {
@@ -10358,7 +10360,7 @@ export class Daemon extends EventEmitter {
     const messageId = meta.message_id;
     const unwritten = this.keepsAcrossStop(content, meta, requestContextInputId, hubReplyInputId, hubContactInput)
       ? { content, meta, kept: false } as { content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean } : null;
-    if (unwritten) this.unwrittenHumans.add(unwritten);
+    if (unwritten) this.unwrittenHumans?.add(unwritten);
     const wasQueued = this.pasteQueueDepth > 0;
     this.pasteQueueDepth++;
     if (this.pasteQueueDepth > 3) {
@@ -10481,7 +10483,7 @@ export class Daemon extends EventEmitter {
       } finally {
         if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);
         this.finishHumanReceipt(meta, verdict);
-        if (unwritten) this.unwrittenHumans.delete(unwritten);
+        if (unwritten) this.unwrittenHumans?.delete(unwritten);
         if (!delivered && !verdict.paneWriteStarted && !unwritten?.kept && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--;
       }
