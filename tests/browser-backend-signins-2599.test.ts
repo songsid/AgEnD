@@ -255,3 +255,21 @@ it("isolates the subscription login from both setup-token sources without editin
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
   } finally { await h.transport.close(); }
 });
+
+it("clears the agent-only flag immediately when the Claude subscription sign-in succeeds", async () => {
+  const h = rig();
+  const c = new BrowserBackendSignIns({
+    dataDir: h.dir, selected: ["claude-code"], current: owner => owner === h.owner,
+    installed: h.installed, checkAuth: h.checkAuth, checkClaudeAgentAuth: async () => "valid",
+    transport: () => h.transport,
+  });
+  coordinators.push(c);
+  expect((await c.refresh(h.owner)).claudeAgentOnly).toBe(true);
+  h.state.pane = "Login successful";
+  h.transport.start.mockImplementationOnce(async () => { h.state.auth = "valid"; });
+  await c.begin(h.owner, "claude-code");
+  expect(h.transport.start).toHaveBeenCalledOnce();
+  const view = c.snapshot(h.owner);
+  expect(view.login?.phase).toBe("done");
+  expect(view.claudeAgentOnly).toBeUndefined();
+});

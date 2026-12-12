@@ -222,3 +222,22 @@ it.each(["oauth_token", "api_key"])("a working %s satisfies the checklist but ca
     expect((await c.refresh(owner, true)).pending).toEqual(["claude-code"]);
   } finally { setAuthCheckRunnerForTests(null); await c.close(); }
 });
+
+it.each([null, "other"])("a completed Claude login recovers only subscription agents on profile %s", async profile => {
+  const dir = profile ? credentialProfileStoreHome(root, "claude-code", profile) : home;
+  mkdirSync(dir, { recursive: true });
+  fm.browserSignInOwnerCurrent = () => true;
+  fm.modelsAfterSignIn = fm.keepAliveAfterSignIn = fm.usageAfterSignIn = () => {};
+  Object.defineProperty(fm, "backendAvailability", { value: { refresh: async () => {} } });
+  const recover = fm.recoverBackendInstances = vi.fn(async () => {});
+  const service = profile ? fm.profileSignIns : fm.browserBackendSignIns;
+  const done = () => service.deps.changed({ backend: "claude-code", profile, phase: "done" }, {}, true);
+  const settings = join(dir, "settings.json");
+  writeFileSync(settings, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }));
+  done();
+  expect(recover).not.toHaveBeenCalled();
+  rmSync(settings);
+  done();
+  expect(recover).toHaveBeenCalledExactlyOnceWith("claude-code", undefined, profile);
+  await service.close();
+});
