@@ -115,7 +115,7 @@ import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
 import { commitTeamCreate, commitTeamUpdate } from "./outbound-handlers.js";
 import { parseMentionQuery, type MentionNames, type MentionQuery } from "./web-mentions.js";
-import { AgentProcessRunningError, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError } from "./instance-removal.js";
+import { AgentProcessRunningError, authorizeDashboardRemoval, UncommittedWorktreeError, WorktreeInUseError } from "./instance-removal.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { ExplicitInstanceRemoval } from "./instance-removal.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
@@ -4879,12 +4879,12 @@ export function handleWebRequest(
     const name = decodeURIComponent(changesMatch[1]);
     const config = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, name) ? ctx.fleetConfig.instances[name] : undefined;
     if (!config) { json(res, 404, { error: `Instance not found: ${name}` }); return true; }
-    const finish = (result: { worktree: boolean; changes: number | null }) => {
+    const finish = (result: { worktree: boolean; changes: number | null; preview?: string }) => {
       if (adminAdmissionOf(req, url, ctx) !== admission) { json(res, 403, { error: "admin_required" }); return; }
       json(res, 200, result);
     };
-    void worktreeChanges(config, ctx.getInstanceDir(name)).then(
-      (w) => finish(w ? { worktree: true, changes: w.changes } : { worktree: false, changes: 0 }),
+    void worktreeChanges(config, ctx.getInstanceDir(name), undefined, true).then(
+      (w) => finish(w ? { worktree: true, changes: w.changes, preview: w.preview } : { worktree: false, changes: 0 }),
       () => finish({ worktree: true, changes: null }));
     return true;
   }
@@ -4910,7 +4910,7 @@ export function handleWebRequest(
           return;
         }
         // M-4350: the dialog showed the worktree's uncommitted changes and the person chose to delete anyway.
-        const authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: body.discard_changes === true });
+        const authorization = authorizeDashboardRemoval(body.discard_changes === true, body.worktree_preview);
         // The same removal as delete_instance: the agent, then its own topic (the user's default), said truthfully.
         let topic: TopicDeleteOutcome | null = null;
         if (ctx.removeInstanceAndTopic) {

@@ -1283,6 +1283,17 @@ describe("#1465 review: confirmations that outlive their view", () => {
   const confirmMod = () => import("/assets/ui-confirm.js");
   const headId = async () => { const C = await confirmMod(); return C.confirmStore.get().queue[0]?.id; };
   const yes = async () => { const C = await confirmMod(); const id = await headId(); C.answerConfirm(id, true); };
+  it("M-4459 Settings keeps the preview through Save", async () => {
+    const preview = "d".repeat(64);
+    routes.push(r => r.url.endsWith("/worktree-changes") ? { body: { worktree: true, changes: 1, preview } } : undefined);
+    await mount("agents", "settings:agents|1|en"); await settle(6);
+    p.root.querySelector(".s-row .menu > button").click(); await settle(2);
+    p.root.querySelectorAll(".menu-item").find((b: any) => b.textContent.includes("Delete agent")).click(); await settle(4);
+    await yes(); await settle(4);
+    btn(p.root.querySelector(".s-pending"), "Save").click(); await settle(8);
+    expect(writes().find(r => r.method === "DELETE")?.url).toContain("?discard_changes=1&worktree_preview=" + preview);
+  });
+
   beforeEach(() => { (globalThis as any).confirm = undefined; });
 
   it("Restart AgEnD answered after the panel went sends no restart", async () => {

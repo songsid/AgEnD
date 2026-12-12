@@ -23203,7 +23203,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
       }
     };
-    const checkWorktree = !authorization.discardChanges && !!this.fleetConfig?.instances[name]?.worktree_source;
+    const checkWorktree = (!authorization.discardChanges || authorization.expectedWorktree !== undefined) && !!this.fleetConfig?.instances[name]?.worktree_source;
     const inCommit = authorization.stillGranted || checkWorktree ? cleanUp : undefined;
     if (!inCommit) { if (execution) execution.mutate(cleanUp); else cleanUp(); }
     // Capture instance dir BEFORE lifecycle.remove, which deletes the instance

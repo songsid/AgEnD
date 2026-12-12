@@ -2744,11 +2744,13 @@ export class InstanceLifecycle {
    * (or that can't be read), unless the caller chose to discard it. Nothing is changed either way.
    */
   async refuseUncommittedWork(name: string, authorization: ExplicitInstanceRemoval): Promise<void> {
-    if (authorization.discardChanges) return;
+    if (authorization.discardChanges && authorization.expectedWorktree === undefined) return;
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config || config.general_topic) return;
-    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name));
-    if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
+    const expected = authorization.expectedWorktree;
+    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name), undefined, expected !== undefined);
+    if (expected !== undefined ? state?.preview !== expected : state && state.changes !== 0)
+      throw new UncommittedWorktreeError(name, state?.path ?? config.working_directory ?? "", state?.changes ?? null);
   }
 
   /**
@@ -2801,9 +2803,13 @@ export class InstanceLifecycle {
     // looked at: whatever they wrote is in the check. Normal stop owns signalling; a group still alive refuses.
     if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
-    const first = await worktreeChanges(config, instanceDir); check();
+    const expected = authorization?.expectedWorktree;
+    const reviewed = (state: { changes: number | null; preview?: string }) =>
+      expected === undefined ? state.changes === 0 : state.preview === expected;
+    const first = await worktreeChanges(config, instanceDir, undefined, expected !== undefined); check();
+    if (!first && expected !== undefined) throw refused(null);
     if (!first) return;                                                     // already gone
-    if (first.changes !== 0) throw refused(first.changes);
+    if (!reviewed(first)) throw refused(first.changes);
     // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.
     const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(await readFile(join(path, ".git"), "utf8").catch(() => "")); check();
     if (!pointer?.[1]?.trim() || existsSync(aside) || existsSync(marker)) throw refused(null);
@@ -2839,8 +2845,8 @@ export class InstanceLifecycle {
       // check had it open now. Where this host can't tell (null), the delete goes ahead: the limit the design note states.
       const open = await worktreeInUse(realpathSync(aside)); check();
       if (open === true) throw new WorktreeInUseError(name, path);
-      const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir); check();
-      if (!frozen || frozen.changes !== 0) throw refused(frozen ? frozen.changes : null);
+      const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir, undefined, expected !== undefined); check();
+      if (!frozen || !reviewed(frozen)) throw refused(frozen ? frozen.changes : null);
     } catch (err) {
       await restore();
       throw why(err);
@@ -2941,7 +2947,7 @@ export class InstanceLifecycle {
     await this.refuseUncommittedWork(name, authorization); check();
 
     const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
-    const keepWork = !!(config.worktree_source && config.working_directory && !authorization.discardChanges);
+    const keepWork = !!(config.worktree_source && config.working_directory && (!authorization.discardChanges || authorization.expectedWorktree !== undefined));
     // Kiro can unlink a tagged file even after a user edited it. Keep its workspace unchanged until the worktree check.
     const preserveWorkspace = keepWork && effectiveBackend === "kiro-cli";
     const group = await this.agentProcessGroup(name); check();

@@ -31,7 +31,7 @@ async function rig(revokeAfterDispatch = false) {
   const ctx: any = {
     webToken: token, webSessions: sessions,
     getInstanceDir: () => "/unused",
-    removeInstance: async (name: string) => { calls.push(["remove", name]); },
+    removeInstance: async (name: string, auth: any) => { calls.push(["remove", name, ...(auth.discardChanges ? [auth.expectedWorktree] : [])]); },
     fleetConfig: { instances: { dev: { working_directory: "/w" },
       "dev-sub1": { working_directory: "/w2", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "archived", folder: "folder" } },
       "dev-sub2": { working_directory: "/w3", parent: "dev", sub_topic: { title: "T", started_by: "a", started_at: "x", state: "closing", folder: "folder" } } } },
@@ -126,4 +126,13 @@ it.each(["worktree-changes", "delete"])("M-4458 checks the same admin after disp
   const live = await rig();
   expect((await live.call(path, body)).status).toBe(200);
   expect(live.calls).toEqual(action === "delete" ? [["remove", "dev"]] : []);
+});
+
+it("M-4459 chat deletion binds the preview and cannot opt out by omitting it", async () => {
+  const r = await rig(), preview = "b".repeat(64);
+  for (const value of [preview, undefined]) {
+    const res = await r.call("/ui/instances/dev/delete", { confirm: "delete dev", discard_changes: true, worktree_preview: value });
+    expect(res.status).toBe(200);
+  }
+  expect(r.calls).toEqual([["remove", "dev", preview], ["remove", "dev", ""]]);
 });

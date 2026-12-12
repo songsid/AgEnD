@@ -65,7 +65,7 @@ import { redactInlineSecrets, restoreRedactedSecrets } from "./settings-redactio
  */
 import { serveAppShell, uncommittedBody, type AppShellContext } from "./web-api.js";
 import { handleRequestContextControlApi, type RequestContextControlHost } from "./request-context-control-api.js";
-import { AgentProcessRunningError, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { AgentProcessRunningError, authorizeDashboardRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { isSettingsPage } from "./web-shell-routes.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync, statSync } from "node:fs";
@@ -2785,7 +2785,7 @@ export function handleSettingsRequest(
         // left behind (schedules, team places), and its fleet.yaml entry goes.
         // M-4350: `?discard_changes=1` — the page showed the worktree's uncommitted changes and the person went ahead.
         const discardChanges = url.searchParams.get("discard_changes") === "1";
-        const execution = settingsRequestExecution(req), authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges });
+        const execution = settingsRequestExecution(req), authorization = authorizeDashboardRemoval(discardChanges, url.searchParams.get("worktree_preview"));
         // …and its own topic (the user's default), as delete_instance does; the answer says whether the platform took it.
         const removal: Promise<TopicDeleteOutcome | null> = ctx.removeInstanceAndTopic
           ? ctx.removeInstanceAndTopic(name, authorization, { deleteTopic: true, ...(execution ? { execution } : {}) })
