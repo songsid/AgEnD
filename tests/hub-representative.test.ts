@@ -1184,3 +1184,42 @@ it("names the agent's turn of a 1:1 question for exactly its room while it is be
   await f.rep.close();
   expect(f.rep.withdrawnTurn(id, room)).toBeNull();
 });
+
+describe("M-4399 PR3: a withdrawn 1:1 question still waiting on this Fleet", () => {
+  it("only that question ends: released as withdrawn (no Needs you), its journal ended before input; other questions go on", async () => {
+    const ends: string[] = [];
+    const f = fixture({ sharingPolicyMissing: () => true, endPolicyWait: id => ends.push(id) });
+    f.publish();
+    const a = f.question(), b = f.question();
+    await f.admission.admit(a); await f.admission.admit(b);
+    const id = a.identity.messageId, room = (f.rep as any).options.directRooms.room(id);
+    expect(f.rep.policyWaiting(id)).toBe(true);
+    expect(f.rep.withdrawQueued(id, "another-room")).toBe(false);          // the room is checked
+    expect(f.rep.policyWaiting(id)).toBe(true);
+    expect(f.rep.withdrawQueued(id, room)).toBe(true);
+    expect(f.state(id)).toEqual({ state: "released", reason: "withdrawn" });
+    expect(f.stage(id)).toBe("failed");
+    expect(ends).toEqual([id]);
+    expect(f.rep.attentionItems()).toEqual([]);
+    expect(f.rep.policyWaiting(b.identity.messageId)).toBe(true);           // the other question is unchanged
+    expect(f.rep.withdrawQueued(id, room)).toBe(false);                     // once
+    f.rep.pump(); await tick();
+    expect(f.handed).toEqual([]);
+  });
+  it("a question past its input intent is not a queued one (the stop's or the dropped path's)", async () => {
+    const f = fixture();
+    f.publish();
+    const q = f.question(), id = q.identity.messageId;
+    await f.admission.admit(q);
+    await until(() => f.handed.length === 1, "handed to the agent");
+    const room = (f.rep as any).options.directRooms.room(id), cid = (f.db.prepare("SELECT cid FROM hub_representative_questions WHERE message_id=?").get(id) as { cid: string }).cid;
+    expect(f.rep.withdrawQueued(id, room)).toBe(false);
+    expect(f.rep.withdrawnTurn(id, room)).toEqual({ agent: "rep", correlationId: cid });
+    f.rep.withdrawDropped(id, "another-room", cid);
+    expect(f.state(id)?.state).toBe("delivered");
+    f.rep.withdrawDropped(id, room, cid);
+    expect(f.state(id)).toEqual({ state: "released", reason: "withdrawn" });
+    expect(f.rep.withdrawnTurn(id, room)).toBeNull();
+    expect(f.rep.attentionItems()).toEqual([]);
+  });
+});

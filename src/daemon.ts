@@ -6185,7 +6185,7 @@ export class Daemon extends EventEmitter {
    * cleared besides the key and that turn's reply guard: queued deliveries stay queued. "stopped" only when the key was
    * confirmed sent.
    */
-  async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "no-key"> {
+  async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "dropped" | "not-current" | "no-key"> {
     // Prism #5158 rounds 2–3: the pane as it is when the withdraw arrives. The Hub link that asked, this exact turn and this
     // launch (its tmux, window, spawn, boot and launch fence; no stop fence or frozen monitors, which end ownership
     // without changing the rest) must all still hold once the lock is ours, and again right before the key — after the
@@ -6195,7 +6195,15 @@ export class Daemon extends EventEmitter {
       && this.tmux === tmux && tmux?.getWindowId() === windowId && this.spawnGeneration === spawn && this.bootId === boot
       && this.launchFenceEpoch === fence && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen;
     return await this.paneWriteLock.run(async () => {
-      if (!still()) return "not-current" as const;
+      if (!still()) {
+        // M-4399 PR3: not its turn yet, but waiting in this daemon's paste queue (handed over, not written): that delivery
+        // alone is dropped before its turn begins. Checked under the pane write lock, where a write sets its turn first.
+        if (current() && this.hubAnswerTurn?.correlationId !== correlationId && (this.pendingHubInputs.get(correlationId) ?? 0) > 0) {
+          this.withdrawnHubInputs.add(correlationId);
+          return "dropped" as const;
+        }
+        return "not-current" as const;
+      }
       if (!(await this.sendCancelKey(still).catch(() => false))) return still() ? "no-key" as const : "not-current" as const;
       // Rule-3 runs 3–4: the withdrawn turn ended on purpose, as after the person's Stop. Its reply guard stands down, so
       // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Prism
@@ -6210,6 +6218,13 @@ export class Daemon extends EventEmitter {
 
   /** The Hub question whose turn a withdraw stopped, until another delivery's turn arms; its guard never arms again. */
   private withdrawnHubQuestion: string | null = null;
+  /** M-4399 PR3: Hub questions in this daemon's paste queue (by correlation id), and those of them their asker withdrew. */
+  private readonly pendingHubInputs = new Map<string, number>();
+  private readonly withdrawnHubInputs = new Set<string>();
+  /** A queued Hub question its asker withdrew, before its turn began (a begun turn is the stop's). */
+  private hubInputWithdrawn(correlationId: string | undefined): boolean {
+    return !!correlationId && this.withdrawnHubInputs.has(correlationId) && this.hubAnswerTurn?.correlationId !== correlationId;
+  }
   /** The armed reply guard is the withdrawn question's: it stands down as after a Stop. Another turn's guard: unchanged. */
   private standDownWithdrawnHubGuard(): void {
     const guarded = this.turnReplyGuard.snapshot();
@@ -10317,6 +10332,8 @@ export class Daemon extends EventEmitter {
       const queuedStatus = channelStatus(meta);
       if (queuedStatus) this.emit("message_queued", queuedStatus);
     }
+    const hubInput = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
+    if (hubInput) this.pendingHubInputs.set(hubInput, (this.pendingHubInputs.get(hubInput) ?? 0) + 1);
     this.pasteLock = this.pasteLock.then(async () => {
       let durable: { deliveryId: string; attemptNo: number } | null = null;
       let verdict: DeliveryVerdict = { reached: false };
@@ -10431,6 +10448,14 @@ export class Daemon extends EventEmitter {
         this.finishHumanReceipt(meta, verdict);
         if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--; this.noteInputsSettled();
+        if (hubInput) {
+          const left = (this.pendingHubInputs.get(hubInput) ?? 1) - 1;
+          if (left > 0) this.pendingHubInputs.set(hubInput, left);
+          else {
+            this.pendingHubInputs.delete(hubInput);
+            if (this.withdrawnHubInputs.delete(hubInput) && !delivered) this.logger.info({ correlationId: hubInput }, "Queued Hub question dropped: its asker withdrew it");
+          }
+        }
       }
     }).catch(err => {
       this.logger.warn({ err: (err as Error).message }, "pasteLock delivery error — chain continues");
@@ -10500,7 +10525,8 @@ export class Daemon extends EventEmitter {
     if (opts?.durableAttempt) verdict.durableAttempt = true;
     const cancelled = () => (opts?.deliveryEpoch !== undefined && !this.isDeliveryEpochCurrent(opts.deliveryEpoch))
       || (!!opts?.roomContextGeneration && opts.roomContextGeneration !== this.roomConversationGeneration())
-      || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery());
+      || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery())
+      || this.hubInputWithdrawn(opts?.hubQuestion);
     if (cancelled() || this.stormWindow?.isStopped()) return false;
     const admittedReceiptId=opts?.humanMeta?.verification_id??opts?.humanVerificationId;
     const admittedInputId=opts?.requestContextInputId??(admittedReceiptId?`human:${admittedReceiptId}`:opts?.durableAttempt?`delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}`:null);

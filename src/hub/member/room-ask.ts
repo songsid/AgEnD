@@ -212,6 +212,31 @@ export class HubRoomAskAdapter {
     if (!row || (row.state !== "input" && row.state !== "delivered")) return null;
     try { const saved = this.read(row); return saved.ask.roomId === roomId ? { agent: saved.local.agent, correlationId: row.cid } : null; } catch { return null; }
   }
+  /**
+   * M-4399 PR3: its asker withdrew a question still waiting on this Fleet (queued or dispatching: not handed to the agent).
+   * Only that row ends (held, no answer, nothing for the owner); a dispatch in flight then fails its own state check.
+   */
+  withdrawQueued(messageId: string, roomId: string): boolean {
+    if (this.closed) return false;
+    const row = this.row(messageId);
+    if (!row || (row.state !== "queued" && row.state !== "dispatching")) return false;
+    let saved: Saved;
+    try { saved = this.read(row); } catch { return false; }
+    if (saved.ask.roomId !== roomId) return false;
+    this.options.db.transaction(() => {
+      this.save(messageId, "held", saved);
+      this.options.endPolicyWait?.(messageId);
+    }).immediate();
+    this.admitted.delete(messageId); this.policyHeld.delete(messageId);
+    return true;
+  }
+  /** PR3: handed over, but the agent's daemon dropped it from its queue before its turn: that row ends held. */
+  withdrawDropped(messageId: string, roomId: string, correlationId: string): void {
+    if (this.closed) return;
+    const row = this.row(messageId);
+    if (!row || row.cid !== correlationId || (row.state !== "input" && row.state !== "delivered")) return;
+    try { const saved = this.read(row); if (saved.ask.roomId === roomId) this.save(messageId, "held", saved); } catch { /* unreadable: unchanged */ }
+  }
   hasOpenQuestion(agent:string):boolean {
     return !this.closed&&this.rows().some(row=>["input","delivered"].includes(row.state)&&this.read(row).local.agent===agent&&!this.reactionSettled(this.read(row)));
   }

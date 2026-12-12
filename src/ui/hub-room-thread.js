@@ -57,8 +57,10 @@ register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Wai
 // M-4399: a question its asker withdrew (the line where its answer would be, its progress part, the reason) and the toasts.
 register("hubWithdraw", {
   en: { line: "Withdrawn by the person who asked", prog: "Withdrawn {0}", reason: "The person who asked withdrew this question",
+    lineMine: "You withdrew this question", reasonMine: "You withdrew this question",
     refused: "This question can't be withdrawn anymore.", failed: "Couldn't withdraw the question. Try again." },
   "zh-TW": { line: "提問的人已撤回", prog: "已撤回 {0}", reason: "提問的人撤回了這個問題",
+    lineMine: "你已撤回這個問題", reasonMine: "你撤回了這個問題",
     refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。" },
 });
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });
@@ -155,7 +157,8 @@ export function systemText(m) {
  */
 const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 const REASON = { "share-needs-reshare":"noAnswerReshare", "finished-without-answer":"reasonUnanswered",expired: "reasonExpired", unavailable: "reasonUnavailable", interrupted: "reasonInterrupted", retired: "reasonRetired", unknown: "reasonUnknown" };
-export function askReason(code) { return code === "withdrawn" ? t("hubWithdraw.reason") : REASON[code] ? hroom(REASON[code]) : ""; }
+// M-4399 PR3 (leader copy PASS): the asker's own view says "You withdrew"; everyone else keeps "the person who asked".
+export function askReason(code, mine = false) { return code === "withdrawn" ? t(mine ? "hubWithdraw.reasonMine" : "hubWithdraw.reason") : REASON[code] ? hroom(REASON[code]) : ""; }
 export function askState(ask) {
   if (!ask || !Number.isSafeInteger(ask.total) || ask.total < 1) return null;
   const answered = count(ask.answered), working = count(ask.working), later = count(ask.later);
@@ -327,19 +330,19 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", ...quoteWords(quoted) } } : {}),
-      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t("hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
+      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
       out.push({ boot: BOOT, id: num(`access-ended:${m.id}`), role: "status", sender: "", text: regrantText("ended"), bare: true, wrap: true });
     // M-4399: my 1:1 question, withdrawn: the line where its answer would be (a group room's answer rows say it themselves).
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
-      out.push({ boot: BOOT, id: num(`withdrawn:${m.id}`), role: "status", sender: "", text: t("hubWithdraw.line"), bare: true, wrap: true });
+      out.push({ boot: BOOT, id: num(`withdrawn:${m.id}`), role: "status", sender: "", text: t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line"), bare: true, wrap: true });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "share-needs-reshare")
       out.push({ boot: BOOT, id: num(`unavailable:${m.id}`), role: "status", sender: "", text: hroom("noAnswerReshare"), bare: true, wrap: true });
     if (foldAfter) out.push({ boot: BOOT, id: num(`expand:${foldAfter.arg}`), role: "status", sender: "", text: "", bare: true, fold: true, action: foldAfter });
     // Spec §10: once an @所有 Agent has answers, under the last one shown, 「請房間助理整理」 (it sends 「@房間助理 整理上面的回答」).
     if (summarise && lastShown && byId.get(m.answerTo)?.mentions?.includes("all"))
       out.push({ boot: BOOT, id: num(`summarise:${m.answerTo}`), role: "status", sender: "", text: "", bare: true, action: { label: hroom("askSummarise"), arg: `summarise:${m.answerTo}` } });
-    const line = policyLine || deliveredLine || state?.line, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason) : "";
+    const line = policyLine || deliveredLine || state?.line, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason, true) : "";
     // Its status, not an event: under it, without a time of its own.
     if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });

@@ -216,7 +216,8 @@ export function retryable(r) {
  * M-4170: a read still out after SLOW_READ_MS (not one that failed: `readFailed`) says so in the held box ("Loading…").
  * M-4399: `withdraw` ({ onClick, busy }) — one of my questions is open (the caller gives none while files are waiting or
  * uploading: the box is then about to send them): with nothing in the box, Send is Withdraw (as the
- * Fleet chat's Send is Stop while its agent works), and Esc withdraws, unless a dialog or menu that Esc closes is open.
+ * Fleet chat's Send is Stop while its agent works), and Esc withdraws, only then (M-4431: never over a draft) and
+ * unless a dialog or menu that Esc closes is open.
  */
 const SLOW_READ_MS = 1000;
 /**
@@ -372,6 +373,8 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
   const palette = at && options.length ? options : null, chosen = palette ? palette[Math.min(pick, palette.length - 1)] : null;
   const room = detail?.room || {}, group = room.kind === "group";
   const short = useShortPlaceholder();
+  // M-4399: the button is Withdraw only with nothing in the box to send; Esc follows the button (M-4431).
+  const showsWithdraw = !!withdraw && !value.trim() && !canSendEmpty && !waiting;
   const [slow, setSlow] = useState(false);
   useEffect(() => { setSlow(false); if (!waiting) return undefined; const timer = setTimeout(() => setSlow(true), SLOW_READ_MS); return () => clearTimeout(timer); }, [waiting]);
   // M-3117: the Fleet chat's box takes the focus when its conversation opens (panel-chat.js Composer): a room's too.
@@ -459,7 +462,8 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     if (palette && (e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); complete(chosen); return; }
     if (palette && e.key === "Escape") { e.preventDefault(); setCaret(-1); return; }
     // M-4399: Esc withdraws my open question (the Fleet chat's Esc stops its reply) — not while something Esc closes is open.
-    if (e.key === "Escape" && withdraw && !withdraw.busy && !closed && !waiting && !e.defaultPrevented
+    // M-4431 (PR3): only while the button shows Withdraw — an empty box (nothing typed, nothing to send) — never over a draft.
+    if (e.key === "Escape" && showsWithdraw && !withdraw.busy && !closed && !e.defaultPrevented
       && !document.querySelector("dialog[open], .menu-list, .pop")) { e.preventDefault(); withdraw.onClick(); return; }
     // Enter sends, Shift+Enter is a new line — the Fleet chat's own rule (and a phone's).
     if (globalThis.AgendChatRender?.composerKey(e, { touch: touchScreen() }) === "send") { e.preventDefault(); void send(); }
@@ -492,7 +496,7 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     <${ComposerInput} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
-      send=${withdraw && !value.trim() && !canSendEmpty && !waiting
+      send=${showsWithdraw
         ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t("hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
         : { hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
