@@ -339,8 +339,8 @@ describe("the fleet: a status row in the agent's web chat", () => {
     const history = new WebChatHistory({ boot: "b1" });
     const { note, emitted } = fm(history, true), T = Date.now() - 60_000;
     history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(T) });
+    history.reserve("x", T + 15_000);                                                   // another chat's (an earlier place): never this line's
     const place = history.reserve("w", T + 20_000);                                     // the reply, said at T20; files copying
-    history.reserve("x", T + 1_000);                                                    // another chat's: never this line's
     const meanwhile = history.record({ instance: "w", sender: "Alex", role: "user", text: "and?", ts: iso(T + 25_000) });
     note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 400_000, post: 40_000 });     // told while it waits
     expect(emitted.at(-1)[1]).toMatchObject({ before: place });
@@ -355,6 +355,20 @@ describe("the fleet: a status row in the agent's web chat", () => {
     const live = history.list("w").filter((m: any) => m.text !== "reply");               // the page before the reply came
     expect(R.mergeMessages(live, [history.list("w").find((m: any) => m.text === "reply")], 500).map(label)).toEqual(want);
     expect(history.older("w", `b1-${meanwhile.id}`, 10)!.messages.map(label)).toEqual(want.slice(0, 3));   // a page before "and?"
+  });
+  it("Prism r5, the smallest case: the waiting reply is the newest row there will be — the line still stands before it", () => {
+    const history = new WebChatHistory({ boot: "b1" });
+    const { note } = fm(history, true), T = Date.now() - 60_000;
+    history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(T) });
+    const place = history.reserve("w", T + 20_000);
+    note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 400_000, post: 40_000 });
+    history.record({ instance: "w", sender: "w", role: "agent", text: "reply", ts: iso(T + 20_000), reserved: place });
+    const label = (m: any) => m.compaction ? "line" : m.text;
+    expect(history.list("w").map(label)).toEqual(["go on", "line", "reply"]);
+    expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map(label)).toEqual(["go on", "line", "reply"]);
+  });
+  it("the fleet reserves a reply's place for its chat, at the time it was said", () => {
+    expect(readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8")).toContain("const reserved = this.webChatHistory.reserve(instanceName, Date.parse(ts));");
   });
   it("a line naming a row the window does not hold (another chat's, or one gone) is kept at the end, with no `before`", () => {
     const history = new WebChatHistory({ boot: "b1" }), ts = iso(Date.now());
