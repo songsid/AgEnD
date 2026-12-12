@@ -54,9 +54,16 @@ const main346 = readFileSync(new URL("./fixtures/claude-2.1.346-bypass-dangerous
 const TAIL = "Do not retry it or rewrite it to get past the guard. Delete with literal paths in a separate command, move the files to the trash or recycle bin, or ask the person to run it themselves.";
 
 describe("M-4433: the notice is code-owned words with recognised metadata only (Prism #5165 P2, Fable)", () => {
-  const notice = (who: string, flagged: string | null) => ["[system:dangerous-command-blocked]",
+  const notice = (who: string, flagged: string | null) => "[system:dangerous-command-blocked]\n" + [
     `AgEnD's safety guard refused a dangerous command from ${who}. The person did not decline it, and it did not run.`,
-    ...(flagged ? [flagged] : []), TAIL].join("\n");
+    ...(flagged ? [flagged] : []), TAIL].join(" ");
+  // #5165: a real Claude composer (2.1.345, 2.1.346) collapses a pasted 4-line notice to "[Pasted text #1 +3 lines]" and
+  // the delivery's Enter is then withheld; 2 lines stay expanded. Every variant is exactly two lines.
+  it("every variant is exactly two lines (a real composer collapses longer pastes)", () => {
+    const variants = [live, main346, "no prompt here", live.replace("Dangerous rmdir operation", "Dangerous zzz operation"),
+      live.replace(/ · from the general-purpose agent/, "")];
+    for (const p of variants) expect(claudeDangerousBlockedNotice(p).split("\n")).toHaveLength(2);
+  });
   it("a subagent's prompt (the live screen)", () => {
     expect(claudeDangerousBlockedNotice(live)).toBe(notice("your general-purpose subagent", "Claude Code flagged it as a dangerous `rmdir` operation."));
   });

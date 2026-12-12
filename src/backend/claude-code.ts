@@ -1887,10 +1887,12 @@ export function claudeDangerousBlockedNotice(pane: string): string {
   const warning = claudeDangerWarning(pane);
   const flagged = !warning ? null : warning.op && DANGER_NOTICE_OPS.has(warning.op)
     ? `Claude Code flagged it as a dangerous \`${warning.op}\` operation.` : "Claude Code flagged it as a removal it couldn't read safely.";
-  return ["[system:dangerous-command-blocked]",
+  // Two lines, never more: a real Claude composer collapses a pasted notice of 4 lines to "[Pasted text #1 +3 lines]"
+  // (2.1.345/2.1.346 captures, #5165), and the delivery's Enter is then rightly withheld: the notice would never be sent.
+  return "[system:dangerous-command-blocked]\n" + [
     `AgEnD's safety guard refused a dangerous command from ${who}. The person did not decline it, and it did not run.`,
     ...(flagged ? [flagged] : []),
-    "Do not retry it or rewrite it to get past the guard. Delete with literal paths in a separate command, move the files to the trash or recycle bin, or ask the person to run it themselves."].join("\n");
+    "Do not retry it or rewrite it to get past the guard. Delete with literal paths in a separate command, move the files to the trash or recycle bin, or ask the person to run it themselves."].join(" ");
 }
 
 /** M-4433: the Esc fallback is for a dangerous-command prompt only — Claude's own danger warning, in its place (above). */
