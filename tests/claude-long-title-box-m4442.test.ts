@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeAccountCopiedNow, readClaudeInputBox } from "../src/backend/claude-code.js";
+import { ClaudePaneDetectors, claudeAccountCopiedNow, readClaudeInputBox } from "../src/backend/claude-code.js";
 
 const live = readFileSync(join(__dirname, "fixtures", "claude-2.1.341-titled-box.pane.txt"), "utf8");
 const rows = live.split("\n");
@@ -50,5 +50,18 @@ describe("still no false box", () => {
   });
   it("a cut title with no rule after it is not a title", () => {
     expect(readClaudeInputBox(withTop(LONG.slice(0, -2)))).toBeNull();
+  });
+});
+
+// S-380 (Fable, #5182): CLAUDE_LIVE_TAIL carries the top rule as pattern source (CLAUDE_BOX_TOP_RULE_SRC); it must take the
+// cut title too, or a live retry row above that box reads as history and the retry is missed.
+describe("a live retry row above a box whose title was cut to fit is still seen", () => {
+  const retry = readFileSync(join(__dirname, "fixtures", "claude-2.1.306-error-429-retrying-statusline.pane.txt"), "utf8");
+  const cut = retry.split("\n").map((r, i, all) => (i === all.findIndex(x => /^─{10,}\s*$/.test(x)) ? LONG : r)).join("\n");
+  const types = (pane: string) => new ClaudePaneDetectors().getErrorPatterns().filter(e => { e.pattern.lastIndex = 0; return e.pattern.test(pane); }).map(e => e.type);
+  it("the capture with the 6-dash cut-title row as its upper rule reads as the 429 retry", () => {
+    expect(cut).not.toBe(retry);
+    expect(cut.includes(LONG)).toBe(true);
+    expect(types(cut)).toEqual(["rate_limit"]);
   });
 });
