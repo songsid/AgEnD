@@ -335,6 +335,27 @@ describe("the fleet: a status row in the agent's web chat", () => {
     expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text))
       .toEqual(["go on", "line 400000", "line 300000", "done"]);
   });
+  it("Prism r5 on #5179: a reply waiting at its reserved place (its files being copied) — a compaction before its time stands before it, live and paged", () => {
+    const history = new WebChatHistory({ boot: "b1" });
+    const { note, emitted } = fm(history, true), T = Date.now() - 60_000;
+    history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(T) });
+    const place = history.reserve("w", T + 20_000);                                     // the reply, said at T20; files copying
+    history.reserve("x", T + 1_000);                                                    // another chat's: never this line's
+    const meanwhile = history.record({ instance: "w", sender: "Alex", role: "user", text: "and?", ts: iso(T + 25_000) });
+    note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 400_000, post: 40_000 });     // told while it waits
+    expect(emitted.at(-1)[1]).toMatchObject({ before: place });
+    note("w", { type: "compaction", at: T + 30_000, trigger: "auto", pre: 300_000, post: 30_000 });     // after both: at the end
+    expect(emitted.at(-1)[1].before).toBeUndefined();
+    history.record({ instance: "w", sender: "w", role: "agent", text: "reply", ts: iso(T + 20_000), reserved: place });   // the copy done
+    const label = (m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text;
+    const want = ["go on", "line 400000", "reply", "and?", "line 300000"];
+    expect(history.list("w").map(label)).toEqual(want);                                 // kept: window, archive, pages
+    const R = (globalThis as any).AgendChatRender;
+    expect(R.mergeMessages([], history.list("w"), 500).map(label)).toEqual(want);        // a load
+    const live = history.list("w").filter((m: any) => m.text !== "reply");               // the page before the reply came
+    expect(R.mergeMessages(live, [history.list("w").find((m: any) => m.text === "reply")], 500).map(label)).toEqual(want);
+    expect(history.older("w", `b1-${meanwhile.id}`, 10)!.messages.map(label)).toEqual(want.slice(0, 3));   // a page before "and?"
+  });
   it("a line naming a row the window does not hold (another chat's, or one gone) is kept at the end, with no `before`", () => {
     const history = new WebChatHistory({ boot: "b1" }), ts = iso(Date.now());
     const other = history.record({ instance: "x", sender: "x", role: "agent", text: "elsewhere", ts });

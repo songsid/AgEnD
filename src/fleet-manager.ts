@@ -20782,7 +20782,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const removal = this.webChatRemovalPending(instanceName, identity);
     if (!replyFiles.length && !before && !removal) { show([]); return Promise.resolve(); }
     // #1774: its place in the chat is now — a person's message sent while the files are copied comes after it.
-    const reserved = this.webChatHistory.reserve();
+    const reserved = this.webChatHistory.reserve(instanceName, Date.parse(ts));   // M-4428 PR3: and when it was said
     const done: Promise<void> = (before ?? Promise.resolve())
       .then(() => this.webReplyAttachments(instanceName, replyFiles, current))
       .then(async (attachments) => { await this.webChatRemovalPending(instanceName, identity); return attachments; })

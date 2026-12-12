@@ -638,6 +638,8 @@ export class WebChatHistory {
       if (m.boot !== this.boot || !(Date.parse(m.ts) > at)) break;
       id = m.id;
     }
+    // A reply still waiting at its reserved place (its files being copied) is one of them, at its own time.
+    for (const [place, p] of this.pendingPlaces) if (p.instance === instance && p.at > at && (id === null || place < id)) id = place;
     return id;
   }
 
@@ -653,7 +655,17 @@ export class WebChatHistory {
    * #1774: a message's place, taken now, for one recorded later (an agent's reply whose files are still being copied):
    * `record({ …, reserved })` puts it there — after what came before the reply, before what came while it waited.
    */
-  reserve(): number { return this.nextId++; }
+  reserve(instance?: string, at = Date.now()): number {
+    const id = this.nextId++;
+    // M-4428 PR3 (Prism on #5179): a place held for `instance`'s message of time `at` — a compaction line about an earlier
+    // time, told while it waits, stands before it (firstRecordedAfter). A few kept; one never filled is let go.
+    if (instance) {
+      this.pendingPlaces.set(id, { instance, at });
+      for (const old of this.pendingPlaces.keys()) { if (this.pendingPlaces.size <= PENDING_PLACES_MAX) break; this.pendingPlaces.delete(old); }
+    }
+    return id;
+  }
+  private readonly pendingPlaces = new Map<number, { instance: string; at: number }>();
 
   private recordEntry(msg: Parameters<WebChatHistory["record"]>[0]): WebChatMessage {
     // #1774: a reserved place (this boot's, not yet used) — else the next. A late one is recorded where it was reserved,
@@ -717,14 +729,19 @@ export class WebChatHistory {
     // Always seen now, even with nothing recorded meanwhile: a poll's cursor may already have counted the reserved id.
     if (reserved !== null) {
       entry.seenSeq = this.nextId++;
+      this.pendingPlaces.delete(reserved);
       let at = slot.messages.length;
-      while (at > 0 && slot.messages[at - 1]!.boot === this.boot && slot.messages[at - 1]!.id > reserved) at--;
+      // …after a compaction line already waiting for it (`before` its place): that line happened first.
+      while (at > 0 && slot.messages[at - 1]!.boot === this.boot && slot.messages[at - 1]!.id > reserved && slot.messages[at - 1]!.before !== reserved) at--;
       slot.messages.splice(at, 0, entry);
     } else if (entry.before !== undefined) {
       // M-4428 PR3 (Prism on #5179): a compaction line told late goes where it happened — right before the row it names —
       // so this window, its archive and every page read from them keep one order, the page's own (chat-render `before`).
-      const at = slot.messages.findIndex(m => m.boot === this.boot && m.id === entry.before);
+      // A row still at its reserved place: where that row will go (before the first later id not waiting for it too).
+      const before = entry.before, waiting = this.pendingPlaces.get(before)?.instance === entry.instance;
+      const at = slot.messages.findIndex(m => m.boot === this.boot && (m.id === before || (waiting && m.id > before && m.before !== before)));
       if (at >= 0) slot.messages.splice(at, 0, entry);
+      else if (waiting) slot.messages.push(entry);
       else { delete entry.before; slot.messages.push(entry); }
     } else slot.messages.push(entry);
     slot.chars += entry.text.length;
@@ -1262,6 +1279,8 @@ const ANCHOR_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 /** A Test Room character id, as a scene manifest declares one (scene-actions.ts). */
 const CHARACTER_ID = /^[a-z0-9_-]{1,40}$/;
 
+/** M-4428 PR3: places held for messages being prepared (reserve) that a compaction line may stand before. */
+const PENDING_PLACES_MAX = 64;
 /** M-4428 PR3: a compaction line's `before` — an earlier id of its own boot (validated wherever a row is read back). */
 const lineBefore = (v: unknown, id: number): boolean => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < id;
 
