@@ -107,6 +107,12 @@ describe("M-4433: Claude's danger warning is identified in its place (Prism #516
     // A card that is only a `│` warning, with no title or command box above it.
     const bare = ["─".repeat(60), " │ Dangerous rm operation on '/x'", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel"].join("\n");
     expect(claudeDangerWarning(bare)).toBeNull();
+    // Prism #5165 P2: no shell title, the box and the warning intact — not proven: no warning, no Esc, no Cancel card.
+    const untitled = live.replace(/^ Bash command · from the general-purpose agent.*$/m, "");
+    expect(claudeDangerWarning(untitled)).toBeNull();
+    const untitledNoCursor = untitled.replace(" ❯ 1. Yes", "   1. Yes");
+    expect(acting(untitledNoCursor).every(d => (d.keys ?? []).length === 0)).toBe(true);
+    expect(claudeDangerousCancelCard(untitledNoCursor)).toBeNull();
   });
 });
 

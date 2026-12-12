@@ -76,8 +76,10 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
   ])("anything else as the first row stays unproven: cancelled with Esc, never Yes (M-4433), then held for a person: %s", title => {
     const pane = titled(title);
     expect(claudeShellCommandCardProven(pane)).toBe(false);
-    // M-4433: Claude's own danger warning is on this card, so its choices unread mean Esc — except a tool's card ("Tool use").
-    expect(hit(pane)).toMatchObject({ keys: title.trim() === "Tool use" ? [] : ["Escape"], interactionKind: "dangerous_command" });
+    // M-4433 / Prism #5165 P2: Esc needs Claude's warning in place AND a shell card title (Claude's own, a new suffix allowed);
+    // any other first row (a tool's card, a description, another word) stays held, no key.
+    const shellTitle = /^[ \t]*(?:Bash command|PowerShell command|Run command|Run PowerShell command)\b/.test(title);
+    expect(hit(pane)).toMatchObject({ keys: shellTitle ? ["Escape"] : [], interactionKind: "dangerous_command" });
     expect(hold(pane)).toMatchObject({ keys: [], holdOnly: true, interactionKind: "dangerous_command" });
   });
 

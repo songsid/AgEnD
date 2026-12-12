@@ -409,6 +409,39 @@ describe("runtime dangerous-command self-heal", () => {
     daemon.freezeRuntimeMonitors();
   });
 
+  // Prism #5165 P2: the budget belongs to the request. A different dangerous command painted straight over an exhausted one
+  // (no clear frame between) gets its own Enter.
+  it("a different request on the same menu shape gets a fresh attempt after the first one's budget is spent", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux, state } = makeDaemon();
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter"]);
+    state.pane = DANGER_NO.replace("command preview: rm -rf -- \"$TARGET\"/*", "command preview: rm -rf -- \"$OTHER\"/*");
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter", "Enter"]);
+    // …and its own budget: up to 3 sends of its own, not what is left of the first one's.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Enter", "Enter", "Enter", "Enter", "Enter", "Enter"]);
+    daemon.freezeRuntimeMonitors();
+  });
+
+  // Prism #5165 P2: a key Claude swallowed is not a denial. The prompt is then resolved by a person: no "it did not run".
+  it("an ignored No followed by a person's own resolution sends no denial notice", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux, state, logger } = makeDaemon();
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { keys.push(key); return true; });   // never takes
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    state.pane = READY;                                       // the person answered it themselves (no key of ours did it)
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "denial-unconfirmed" }), "Safety dialog notice dropped");
+    daemon.freezeRuntimeMonitors();
+  });
+
   it("re-sends the declining Enter on the same menu at most 3 times in all, never anything else", async () => {
     vi.useFakeTimers();
     const { daemon, keys, tmux } = makeDaemon();

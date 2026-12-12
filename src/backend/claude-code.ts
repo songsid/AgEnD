@@ -1818,7 +1818,7 @@ const dangerPromptUnknown = (pane: string): boolean => {
 
 /**
  * M-4433 (Prism #5165 P2): Claude's own danger warning, positively identified in its place on the current card — the card
- * from its top rule to the question: title, the command box between two dashed rules, then the `│` warning rows right
+ * from its top rule to the question: a shell card title, the command box between two dashed rules, then the `│` warning rows right
  * after the box. Only Claude's known wordings count: "Dangerous <op> operation …" (op: one lowercase word) and "… can't
  * rule out a dangerous removal". null: no such warning there (another card, a clipped one, any other text).
  */
@@ -1834,6 +1834,10 @@ export function claudeDangerWarning(pane: string): ClaudeDangerWarning | null {
   const dashed = (row: string) => /^[ \t]*╌{10,}[ \t]*$/.test(row);
   const open = card.findIndex(dashed), close = open >= 0 ? card.findIndex((row, i) => i > open && dashed(row)) : -1;
   if (open < 1 || close < 0) return null;
+  // Prism #5165 P2: positive shell-title evidence — the card's first row is one of Claude's shell card titles (a new
+  // suffix on it, as the report hint was, still counts; another title, or none, does not).
+  const titleAt = card.findIndex(row => row.trim() !== "");
+  if (titleAt < 0 || titleAt >= open || !/^[ \t]*(?:Bash command|PowerShell command|Run command|Run PowerShell command)\b/.test(card[titleAt]!)) return null;
   // Right after the box: blank rows, then the `│` block, then only blank rows or the auto-block countdown up to the question.
   const after = card.slice(close + 1);
   let i = 0;
