@@ -452,6 +452,19 @@ describe("startup after a stop in the middle", () => {
 });
 
 describe("M-4459 dashboard discard", () => {
+  it("refuses a stale preview before stopping the agent", async () => {
+    const s = await setup(), file = join(s.wt, "note");
+    writeFileSync(file, "old");
+    const state = await worktreeChanges(s.saved()[s.name], s.fm.getInstanceDir(s.name), undefined, true);
+    expect(state?.preview).toMatch(/^[a-f0-9]{64}$/);
+    const auth = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: true, expectedWorktree: state!.preview });
+    const stop = vi.spyOn(s.fm.lifecycle, "stop").mockResolvedValue(undefined);
+    writeFileSync(file, "new");
+    await expect(s.fm.removeInstance(s.name, auth)).rejects.toBeInstanceOf(UncommittedWorktreeError);
+    expect(stop).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe("new");
+    untouched(s);
+  });
   it("an oversized entry cannot be previewed or discarded", async () => {
     const s = await setup();
     writeFileSync(join(s.wt, "large"), Buffer.alloc(4 * 1024 * 1024 + 1));
