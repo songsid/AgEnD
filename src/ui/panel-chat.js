@@ -978,7 +978,7 @@ function follow(name, thread) {
   const sync = () => {
     if (activityShown() && !feed) {
       feed = observeActivity(name, {
-        changed: () => thread.render(rowsOf(name)),
+        changed: (liveSteps) => thread.render(rowsOf(name), { liveSteps }),
         streamOn: appStore.get().streamOn,
         polling: () => globalThis.document?.body?.dataset?.webTransport === "poll" || appStore.get().connection === "polling",
         wantThinking: () => activityPrefs.get().thinking,
@@ -994,7 +994,11 @@ function follow(name, thread) {
   // the agent starting or stopping work redraws the live line (a turn with nothing to show yet is only a "Working…"
   // line, and the reply row that ends it may come first); a status poll that changes nothing here draws nothing.
   let wasBusy = agentBusy(name);
-  offs.push(store.subscribe((instance, kind) => {
+  // Only live receipts and this tab's send event trigger motion. History and redraws never do.
+  offs.push(store.onAgentReply((reply) => {
+    if (reply.instance === name) thread.enter?.(reply);
+  }));
+  offs.push(store.subscribe((instance, kind, sent) => {
     // A fleet-wide status poll says `null`; an activity event, the instance.
     if ((instance === null || instance === name) && wasBusy !== agentBusy(name)) {
       wasBusy = !wasBusy;
@@ -1006,7 +1010,10 @@ function follow(name, thread) {
     else if (kind === "page") { thread.render(rowsOf(name), { keep: true }); wantEmojis(store.state.msgs[name]); }
     else if (kind === "progress") thread.progress();                       // an upload moved: its bar, in place
     // Sent while scrolled back past an unloaded newest end: the live chat again, then its end (M-3272).
-    else if (kind === "sent") { if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest()); else thread.jumpLatest(); }
+    else if (kind === "sent") {
+      if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest());
+      else { thread.jumpLatest(); thread.enter?.(sent); }
+    }
   }));
   offs.push(P() ? P().onChange(() => thread.refreshCards()) : () => {});
   offs.push(panelStore.subscribe(() => thread.refreshCards()));   // a card shows whether the panel has its block
