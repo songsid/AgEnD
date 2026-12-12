@@ -831,18 +831,33 @@ register("chatFocus", {
   en: { onlyForYou: "Only messages for you", switchLabel: "Focus", lead: "Show only messages for you", hidden: "{0} hidden", showAll: "Show all" },
   "zh-TW": { onlyForYou: "只看給你的訊息", switchLabel: "專注", lead: "只顯示給你的訊息", hidden: "已隱藏 {0} 則", showAll: "顯示全部" },
 });
-const FOCUS_KEY = (name) => `agend_chat_focus:${name}`;
-export const focusStore = createStore({});
-/** Whether this chat is in focus mode in this tab (sessionStorage: a reload keeps it, another tab or a closed one doesn't). */
-export function focusOf(name) {
-  const s = focusStore.get(); if (Object.hasOwn(s, name)) return s[name] === true;
-  try { return sessionStorage.getItem(FOCUS_KEY(name)) === "1"; } catch { return false; }
+const FOCUS_KEY = "agend_chat_focus";
+export const focusStore = createStore({ on: null });
+/** M-4440: one focus state for every chat, kept in this browser (localStorage: another chat, a reload and a new tab keep it). */
+const readFocus = () => { try { return localStorage.getItem(FOCUS_KEY) === "1"; } catch { return false; } };
+export function focusOf() {
+  const { on } = focusStore.get(); return on !== null ? on : readFocus();
 }
-export function setFocus(name, on) {
-  try { if (on) sessionStorage.setItem(FOCUS_KEY(name), "1"); else sessionStorage.removeItem(FOCUS_KEY(name)); } catch { /* storage blocked: this page only */ }
-  focusStore.set((s) => ({ ...s, [name]: !!on }));
-  // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter).
-  const kept = keptThreads.get(name); if (kept) kept.thread.render(rowsOf(name), { refilter: true });
+function applyFocus(on) {
+  focusStore.set({ on });
+  // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter). Every chat
+  // on screen (split view shows two); a kept one off screen is drawn through the filter when it is shown again.
+  for (const name of mountedThreads.keys()) keptThreads.get(name)?.thread.render(rowsOf(name), { refilter: true });
+}
+export function setFocus(on) {
+  try { if (on) localStorage.setItem(FOCUS_KEY, "1"); else localStorage.removeItem(FOCUS_KEY); } catch { /* storage blocked: this page only */ }
+  applyFocus(!!on);
+}
+/** Another tab's (or window's) switch: this page follows, through the same update, without writing it back. */
+const focusSynced = new WeakSet();
+function followFocus(win) {
+  if (!win || focusSynced.has(win) || typeof win.addEventListener !== "function") return;
+  focusSynced.add(win);
+  win.addEventListener("storage", (e) => {
+    if (e && e.key !== FOCUS_KEY && e.key !== null) return;
+    // Against what this page holds (never toggled here: nothing held yet, so the change is applied).
+    const held = focusStore.get().on, on = readFocus(); if (held === null || on !== held) applyFocus(on);
+  });
 }
 /**
  * For the person: their own messages (sent, sending or failed), the agent's replies to them, and AgEnD's own lines to
@@ -858,16 +873,16 @@ export const forMe = (x) => {
 /** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
 function FocusStrip({ name, hidden }) {
   useStore(focusStore);
-  if (!focusOf(name)) return null;
+  if (!focusOf()) return null;
   return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
-    <button type="button" class="btn btn-sm" onClick=${() => setFocus(name, false)}>${t("chatFocus.showAll")}</button></div>`;
+    <button type="button" class="btn btn-sm" onClick=${() => setFocus(false)}>${t("chatFocus.showAll")}</button></div>`;
 }
 /** The switch under the box (a phone's status line): the same state as the button and the strip. */
 function FocusSwitch({ name }) {
   useStore(focusStore);
-  const on = focusOf(name);
+  const on = focusOf();
   return html`<button type="button" role="switch" class=${`focus-switch${on ? " on" : ""}`} aria-checked=${on ? "true" : "false"} title=${t("chatFocus.lead")}
-    onClick=${() => setFocus(name, !on)}><span>${t("chatFocus.switchLabel")}</span><span class="focus-track" aria-hidden="true"><span class="focus-knob"></span></span></button>`;
+    onClick=${() => setFocus(!on)}><span>${t("chatFocus.switchLabel")}</span><span class="focus-track" aria-hidden="true"><span class="focus-knob"></span></span></button>`;
 }
 /** Tests only: let every kept thread go. */
 export function forgetKeptThreads() { for (const e of keptThreads.values()) letGo(e, true); keptThreads.clear(); }
@@ -889,7 +904,7 @@ function threadEntry(name, doc) {
     offerFrame = (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(() => {
       offerFrame = 0;
       const th = e.thread; if (!th || !e.sink?.setOffer) return;
-      e.sink.setOffer(!focusOf(name) && th.hiddenCount > 0 && !th.inView((x) => forMe(x)));
+      e.sink.setOffer(!focusOf() && th.hiddenCount > 0 && !th.inView((x) => forMe(x)));
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
@@ -927,7 +942,7 @@ function threadEntry(name, doc) {
     taskRefs: taskRefIndex ? taskChipInfo : undefined,                          // A person's and an agent's task numbers as chips
     activity: { mount: (node, group) => mountActivity(node, group, activityCtx(name)) },   // AGEND-181: the timeline's blocks
     // M-4432: focus mode — its rule, whether it is on, and a jump to a row it hides (focus goes off, the row is shown).
-    focus: { rule: forMe, on: () => focusOf(name), onUnhide: () => setFocus(name, false) },
+    focus: { rule: forMe, on: () => focusOf(), onUnhide: () => setFocus(false) },
   });
   e.thread = thread;
   return e;
@@ -1006,7 +1021,7 @@ function Thread({ name, label = name, th, bindings }) {
   const [jump, setJump] = useState({ show: false, unseen: 0 });
   const [offer, setOffer] = useState(false);                                   // M-4432: nothing on screen is for the person
   const [hidden, setHidden] = useState(0);                                     // M-4432: rows the focus rule hides (the thread counts)
-  const focusOn = useStore(focusStore)[name] ?? focusOf(name);
+  const focusOn = useStore(focusStore).on ?? focusOf();
   const [empty, setEmpty] = useState(false);
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
@@ -1017,6 +1032,7 @@ function Thread({ name, label = name, th, bindings }) {
     // Kept only while it can be shown as it is: the same language, and this page's own document.
     if (e && (e.lang !== lang() || e.list.ownerDocument !== doc)) { letGo(e, true); keptThreads.delete(name); e = undefined; }
     const owner = {}; mountedThreads.set(name, owner);
+    followFocus(doc.defaultView ?? globalThis.window);                        // M-4440: focus is one state in this browser
     const kept = !!e;
     if (e) keptThreads.delete(name);
     else e = threadEntry(name, doc);
@@ -1122,7 +1138,7 @@ function Thread({ name, label = name, th, bindings }) {
       <${Icon} name="down" size=${16} /><span class="jump-text">${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</span>${
         /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}${
       /* M-4432: nothing on screen is for the person (and focus is off): the way into focus mode, above 最新. */
-      offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(name, true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
+      offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
   </${Fragment}>`;
 }
 

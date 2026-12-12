@@ -1,7 +1,7 @@
 /**
  * M-4432 (#5162, the user 12-12, both toggles): a focus mode in the web chat shows only the messages meant for the
  * person — their own, the agent's replies to them, AgEnD's own lines to them — and hides tool/activity steps and one
- * agent's messages to another. One state per chat and per tab (sessionStorage), nothing deleted: the switch under the box
+ * agent's messages to another. One state for every chat, kept in this browser (M-4440: localStorage), nothing deleted: the switch under the box
  * (a phone's status line), the button shown while nothing on screen is for the person, the strip with Show all.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -28,14 +28,16 @@ describe("M-4432 the rule: what is for the person", () => {
     expect(f(row(8, { role: "status", text: "AgEnD: see → the log", links: [] }))).toBe(true);   // an arrow alone is not a cross row
     expect(f({ role: "activity", boot: "act", id: "act:t1:0", group: {} })).toBe(false);
   });
-  it("one state per chat and per tab: kept in sessionStorage, another chat untouched, nothing in localStorage", () => {
-    expect([chat.focusOf("w"), chat.focusOf("x")]).toEqual([false, false]);
-    chat.setFocus("w", true);
-    expect([chat.focusOf("w"), chat.focusOf("x"), sessionStorage.getItem("agend_chat_focus:w"), localStorage.getItem("agend_chat_focus:w")]).toEqual([true, false, "1", null]);
-    chat.focusStore.set({});                                         // a reload of this tab: read back from sessionStorage
-    expect(chat.focusOf("w")).toBe(true);
-    chat.setFocus("w", false);
-    expect([chat.focusOf("w"), sessionStorage.getItem("agend_chat_focus:w")]).toEqual([false, null]);
+  it("M-4440: one state for every chat, kept in this browser: another chat and a reload keep it, Show all clears it", () => {
+    expect([chat.focusOf(), localStorage.getItem("agend_chat_focus")]).toEqual([false, null]);
+    chat.setFocus(true);
+    expect([chat.focusOf(), localStorage.getItem("agend_chat_focus"), sessionStorage.getItem("agend_chat_focus"), sessionStorage.getItem("agend_chat_focus:w")]).toEqual([true, "1", null, null]);
+    chat.focusStore.set({ on: null });                               // a reload, or a new tab: read back from localStorage
+    expect(chat.focusOf()).toBe(true);
+    chat.setFocus(false);
+    expect([chat.focusOf(), localStorage.getItem("agend_chat_focus")]).toEqual([false, null]);
+    chat.focusStore.set({ on: null });
+    expect(chat.focusOf()).toBe(false);
   });
   it("the approved words, EN and zh-TW", async () => {
     const i18n = await import("/assets/app-i18n.js") as any;
