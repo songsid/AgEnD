@@ -28,6 +28,8 @@ import { RuntimeTranscriptSource } from "../src/runtime-transcript-source.js";
 import type { RuntimeTranscriptPort } from "../src/runtime-transcript-delta-reader.js";
 import { PANE_TRANSCRIPT_EMPTY_ANCHOR, type PaneTranscriptCursor, type RuntimeTranscriptReference } from "../src/runtime-pane-transcript-protocol.js";
 import { page } from "./helpers/app-harness.js";
+// @ts-expect-error — a JS module of the app, with no types (it sets globalThis.AgendChatRender)
+await import("../src/ui/chat-render.js");
 
 const iso = (ms: number) => new Date(ms).toISOString();
 /** Claude 2.1.346's record (preCompactDiscoveredTools and the preserved segment trimmed). */
@@ -66,8 +68,8 @@ describe("Claude: its compact_boundary says it all", () => {
 
 describe("Codex: context_compacted, sized by the requests either side", () => {
   const AT = Date.parse("2026-07-28T09:26:33.302Z");
-  /** The compactions told (their task left out; the place-taking `compaction_seen` checked on its own). */
-  const told = (events: unknown[]) => (events as any[]).filter((e) => e[0] === "compaction").map(([, c]) => { const { turn: _turn, ...rest } = c; return rest; });
+  /** The compactions told (their task checked on its own). */
+  const told = (events: unknown[]) => (events as any[]).map((c) => { const { turn: _turn, ...rest } = c; return rest; });
   const run = (lines: unknown[], c = new CodexCompactions()) => told(lines.flatMap((l) => c.observe(l)));
 
   it("the real order: told when the next request is counted — 229,658 before, 30,327 after, no trigger", () => {
@@ -76,12 +78,20 @@ describe("Codex: context_compacted, sized by the requests either side", () => {
     expect(told(c.observe(autoCompaction(AT)[4]))).toEqual([{ at: AT, trigger: null, pre: 229_658, post: 30_327 }]);
     expect(c.observe(cx.count(41_000, iso(AT + 9_000)))).toEqual([]);                                        // told once
   });
-  it("Prism on #5179: its place is taken when it is seen (compaction_seen at its context_compacted), then it is told with its task", () => {
+  it("each is told with its task as read by then: when it started, a person's message in it, and whether it ended right after", () => {
     const c = new CodexCompactions(), started = 1785229200;
-    const events = [cx.meta(), cx.started("t1", started), ...autoCompaction(AT)].flatMap((l) => c.observe(l));
-    expect(events).toEqual([["compaction_seen", AT], ["compaction", { at: AT, trigger: null, pre: 229_658, post: 30_327, turn: { startedAt: started * 1000, user: false } }]]);
-    const withPerson = [cx.started("t2", started + 60), { timestamp: iso(AT + 60_000), type: "event_msg", payload: { type: "user_message", message: "go on" } }, ...autoCompaction(AT + 70_000)].flatMap((l) => c.observe(l));
-    expect(withPerson.at(-1)).toEqual(["compaction", expect.objectContaining({ turn: { startedAt: (started + 60) * 1000, user: true } })]);
+    expect([cx.meta(), cx.started("t1", started), ...autoCompaction(AT)].flatMap((l) => c.observe(l)))
+      .toEqual([{ at: AT, trigger: null, pre: 229_658, post: 30_327, turn: { startedAt: started * 1000, user: false, ended: false } }]);
+    // A /compact's own task, as far as anything can tell: no prompt, no request after it, then its end.
+    expect([cx.started("t2", started + 60), cx.count(31_000, iso(AT + 60_500)), cx.done(iso(AT + 62_000)), cx.complete("t2", iso(AT + 62_050))].flatMap((l) => c.observe(l)))
+      .toEqual([{ at: AT + 62_000, trigger: null, pre: 31_000, post: null, turn: { startedAt: (started + 60) * 1000, user: false, ended: true } }]);
+  });
+  it("Prism r2 on #5179: Codex compacts right after task_started, before the turn's own prompt — the prompt that follows still counts", () => {
+    const c = new CodexCompactions(), started = 1785229200;
+    const events = [cx.started("t", started), cx.done(iso(AT)), { timestamp: iso(AT + 5), type: "event_msg", payload: { type: "user_message", message: "go on" } },
+      cx.count(30_327, iso(AT + 3_000))].flatMap((l) => c.observe(l));
+    expect(events).toEqual([expect.objectContaining({ turn: { startedAt: started * 1000, user: true, ended: false } })]);
+    expect(compactionTrigger(events[0]!, { writtenAt: started * 1000 - 1_000, launch: "L" }, "L")).toBeNull();
   });
   it("a turn that ends first (a /compact's own task): told then, with no size after", () => {
     expect(run([cx.count(180_000, iso(AT - 9_000)), cx.done(iso(AT)), cx.complete("t", iso(AT + 50))])).toEqual([{ at: AT, trigger: null, pre: 180_000, post: null }]);
@@ -111,7 +121,7 @@ describe("Codex: context_compacted, sized by the requests either side", () => {
 
 describe("the trigger it is told with", () => {
   const W = 10_000_000, intent = { writtenAt: W, launch: "L1" };
-  const c = (at: number, trigger: "auto" | "manual" | null = null, turn: { startedAt: number; user: boolean } | undefined = { startedAt: W + 300, user: false }) =>
+  const c = (at: number, trigger: "auto" | "manual" | null = null, turn: { startedAt: number; user: boolean; ended: boolean } | undefined = { startedAt: W + 300, user: false, ended: true }) =>
     ({ at, trigger, pre: null, post: null, ...(turn ? { turn } : {}) });
   it("the CLI's own trigger always wins", () => {
     expect(compactionTrigger(c(W, "auto"), intent, "L1")).toBe("auto");
@@ -121,12 +131,13 @@ describe("the trigger it is told with", () => {
     expect(compactionTrigger(c(W + 40_000), intent, "L1")).toBe("manual");
     expect(compactionTrigger(c(W + MANUAL_COMPACT_WINDOW_MS), intent, "L1")).toBe("manual");
     expect(compactionTrigger(c(W + MANUAL_COMPACT_WINDOW_MS + 1), intent, "L1")).toBeNull();
-    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W - 4_000, user: false }), intent, "L1")).toBe("manual");   // 5 s of clock slack
+    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W - 4_000, user: false, ended: true }), intent, "L1")).toBe("manual");   // 5 s of clock slack
   });
   it("Prism on #5179: never across a launch, in a task from before the write, in a person's turn, or with no task or intent", () => {
     expect(compactionTrigger(c(W + 40_000), intent, "L2")).toBeNull();                                          // respawned since
-    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W - 6_000, user: false }), intent, "L1")).toBeNull();
-    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W + 300, user: true }), intent, "L1")).toBeNull(); // a person's turn
+    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W - 6_000, user: false, ended: true }), intent, "L1")).toBeNull();
+    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W + 300, user: true, ended: true }), intent, "L1")).toBeNull(); // a person's turn
+    expect(compactionTrigger(c(W + 40_000, null, { startedAt: W + 300, user: false, ended: false }), intent, "L1")).toBeNull(); // a request followed
     expect(compactionTrigger({ at: W + 40_000, trigger: null, pre: null, post: null }, intent, "L1")).toBeNull();        // no task read
     expect(compactionTrigger(c(W + 40_000), null, "L1")).toBeNull();
   });
@@ -193,15 +204,15 @@ describe("Codex: from a real rollout source through the daemon to the fleet", ()
       working_directory: "/tmp", backend: "codex", restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
       context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 }, log_level: "silent",
     } as any, dir, false, new CodexBackend(dir) as any, undefined, { child: () => logger } as any) as any;
-    const sent: any[] = [], seen: any[] = [];
-    d.broadcastFleetMessage = (m: Record<string, unknown>) => { if (m.type === "compaction") sent.push(m); else if (m.type === "compaction_seen") seen.push(m); };
-    return { d, sent, seen };
+    const sent: any[] = [];
+    d.broadcastFleetMessage = (m: Record<string, unknown>) => { if (m.type === "compaction") sent.push(m); };
+    return { d, sent };
   }
 
   it("an automatic one with its sizes; then a /compact AgEnD sent, told as one; a monitor no longer the agent's tells nothing", async () => {
     resetSharedRolloutIndexesForTests(0);
     const work = tmp("m4428c-work-"), sessions = tmp("m4428c-sess-");
-    const { d, sent, seen } = daemon();
+    const { d, sent } = daemon();
     const monitor = d.buildTranscriptMonitor(new CodexRolloutSource(work, sessions, Date.now() - 1000));
     d.transcriptMonitor = monitor;
     await monitor.initialize(); await monitor.pollIncrement();
@@ -211,7 +222,6 @@ describe("Codex: from a real rollout source through the daemon to the fleet", ()
     writeFileSync(file, "");
     add([{ ...cx.meta({ cwd: work }) }, cx.started("t1", Math.floor(at / 1000)), ...autoCompaction(at), cx.complete("t1", iso(at + 9_000))]);
     await monitor.pollIncrement();
-    expect(seen).toEqual([{ type: "compaction_seen", at }]);
     expect(sent).toEqual([{ type: "compaction", at, trigger: null, pre: 229_658, post: 30_327 }]);
     // A /compact AgEnD sent under this launch (its delivery proven), then its own task's compaction.
     const written = Date.now(); d.compactIntent = { writtenAt: written, launch: launchIdentity(d.interactionOwner()) };
@@ -246,6 +256,17 @@ describe("Codex: from a real rollout source through the daemon to the fleet", ()
     expect(sent).toEqual([{ type: "compaction", at: written + 2_000, trigger: null, pre: 31_000, post: null }]);
   });
 
+  it("Prism r2 on #5179: a person's turn after a /compact (it was refused, or is over) leaves no /compact to tie a later compaction to", () => {
+    const { d } = daemon();
+    const monitor = d.buildTranscriptMonitor(new CodexRolloutSource(tmp("m4428c-w-"), tmp("m4428c-s-")));
+    d.transcriptMonitor = monitor;
+    d.compactIntent = { writtenAt: Date.now(), launch: launchIdentity(d.interactionOwner()) };
+    monitor.emit("turns", [{ kind: "start", turnId: "t" }]);
+    expect(d.compactIntent).not.toBeNull();                                         // a task alone says nothing
+    monitor.emit("turns", [{ kind: "user", turnId: "t", text: "go on", at: Date.now() }]);
+    expect(d.compactIntent).toBeNull();
+  });
+
   it("Prism on #5179: a /compact counts as sent only once its delivery is proven — a write that was never submitted leaves none", async () => {
     for (const delivered of [false, true]) {
       const { d } = daemon();
@@ -276,8 +297,8 @@ describe("Codex: from a real rollout source through the daemon to the fleet", ()
     appendFileSync(file, [cx.started("t", Math.floor(at / 1000)), ...autoCompaction(at)].map((l) => JSON.stringify(l) + "\n").join(""));
     expect(await src.checkpoint()).not.toBeNull();
     const records = (await src.poll()).records ?? [];
-    expect(records.filter((r) => r[0] === "compaction_seen" || r[0] === "compaction").map((r) => r[0] === "compaction" ? ["compaction", { ...(r[1] as object), turn: undefined }] : r))
-      .toEqual([["compaction_seen", at], ["compaction", { at, trigger: null, pre: 229_658, post: 30_327, turn: undefined }]]);
+    expect(records.filter((r) => r[0] === "compaction").map((r) => ({ ...(r[1] as object), turn: undefined })))
+      .toEqual([{ at, trigger: null, pre: 229_658, post: 30_327, turn: undefined }]);
   });
 });
 
@@ -300,7 +321,7 @@ describe("a Windows agent's pane transcript (the native runner's): the baseline 
     await src.initialize();
     expect(await told()).toEqual([]);
     add([cx.started("new", Math.floor(at / 1000)), ...autoCompaction(at)]);
-    expect(await told()).toEqual([{ at, trigger: null, pre: 229_658, post: 30_327, turn: { startedAt: Math.floor(at / 1000) * 1000, user: false } }]);
+    expect(await told()).toEqual([{ at, trigger: null, pre: 229_658, post: 30_327, turn: { startedAt: Math.floor(at / 1000) * 1000, user: false, ended: false } }]);
   });
   it("Prism on #5179: a baseline that ends between a compaction and its size after never tells it on the next live batch", async () => {
     const { src, add, told } = source("codex"), at = Date.now();
@@ -325,11 +346,10 @@ describe("a Windows agent's pane transcript (the native runner's): the baseline 
 describe("the fleet: a status row in the agent's web chat", () => {
   const fm = (history = new WebChatHistory({ boot: "b1" }), record = false) => {
     const emitted: any[] = [];
-    const self = { compactionsTold: new Map<string, number>(), compactionPlaces: new Map(), webChatHistory: history,
+    const self = { compactionsTold: new Map<string, number>(), webChatHistory: history,
       emitSseEvent: (e: string, data: any) => { emitted.push([e, data]); if (record) history.record(data); } };
     const note = (name: string, msg: Record<string, unknown>) => (FleetManager.prototype as any).noteCompaction.call(self, name, msg);
-    const place = (name: string, msg: Record<string, unknown>) => (FleetManager.prototype as any).placeCompaction.call(self, name, msg);
-    return { emitted, note, place, self };
+    return { emitted, note };
   };
   let locale: ReturnType<typeof getLocale>;
   beforeEach(() => { locale = getLocale(); setLocale("en"); });
@@ -346,43 +366,51 @@ describe("the fleet: a status row in the agent's web chat", () => {
     note("other", { type: "compaction", at, trigger: null, pre: 230_000, post: null });
     expect(emitted[1][1]).toMatchObject({ instance: "other", text: "🗜 Conversation compacted", compaction: {} });
   });
-  it("Prism on #5179: Codex's line, told after a reply that came while it waited for its size, stands before that reply — live and after a reload", () => {
-    let saved: any[] = [];
-    const store = { schedule: (_i: string, rows: () => unknown[]) => { saved = rows() as any[]; } } as never;
-    const history = new WebChatHistory({ boot: "b1", store });
-    const { place, note } = fm(history, true), at = Date.now() - 9_000;
-    history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(at - 60_000) });
-    place("w", { type: "compaction_seen", at });                                      // context_compacted read
-    const reply = history.record({ instance: "w", sender: "w", role: "agent", text: "working on it", ts: iso(at + 2_000) });   // on screen already
-    note("w", { type: "compaction", at, trigger: null, pre: 229_658, post: 30_327 }); // its size after, a few seconds later
-    const rows = history.list("w");
-    expect(rows.map((m: any) => m.text.slice(0, 22))).toEqual(["go on", "🗜 Conversation compac", "working on it"]);
-    const line = rows[1] as any;
-    expect(line.id).toBeLessThan(reply.id);                                            // the page orders a boot's rows by id
-    expect(line.seenSeq).toBeGreaterThan(reply.id);                                    // a cursor handed out meanwhile still gets it
-    const again = new WebChatHistory({ boot: "b2" });                                  // the next fleet start
-    again.restore("w", saved);
-    expect(again.list("w").map((m: any) => m.text.slice(0, 22))).toEqual(["go on", "🗜 Conversation compac", "working on it"]);
+  it("Prism r2 on #5179: a boundary written, a later reply recorded, then the poll — the line stands before the reply, live and after a reload", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "m4428c-order-"));
+    try {
+      let saved: any[] = [];
+      const store = { schedule: (_i: string, rows: () => unknown[]) => { saved = rows() as any[]; } } as never;
+      const history = new WebChatHistory({ boot: "b1", store });
+      const { note, emitted } = fm(history, true);
+      const monitor = new TranscriptMonitor(dir, createLogger("silent")), path = join(dir, "s.jsonl");
+      writeFileSync(path, ""); monitor.setTranscriptPath(path); await monitor.pollIncrement();
+      monitor.on("compaction", (c) => note("w", { type: "compaction", at: c.at, trigger: c.trigger, pre: c.pre, post: c.post }));
+      history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(Date.now() - 60_000) });
+      const at = Date.now() - 3_000;
+      appendFileSync(path, JSON.stringify(boundary({ timestamp: iso(at) })) + "\n");                       // the boundary, not yet read
+      const reply = history.record({ instance: "w", sender: "w", role: "agent", text: "working on it", ts: iso(at + 2_000) });   // on screen first
+      const late = history.record({ instance: "w", sender: "Alex", role: "user", text: "thanks", ts: iso(at + 2_500) });
+      await monitor.pollIncrement();                                                                       // now it is read
+      expect(emitted.at(-1)[1]).toMatchObject({ before: reply.id });
+      const line = history.list("w").at(-1) as any;
+      expect(line).toMatchObject({ before: reply.id, compaction: { trigger: "auto" } });
+      expect(line.id).toBeGreaterThan(late.id);                                         // its own id is the newest: cursors unchanged
+      const order = (rows: any[]) => (globalThis as any).AgendChatRender.mergeMessages([], rows, 500).map((m: any) => m.text.slice(0, 22));
+      const want = ["go on", "🗜 Conversation compac", "working on it", "thanks"];
+      expect(order(history.list("w"))).toEqual(want);                                    // the page's order (history load)
+      const shown = history.list("w").slice(0, 3);                                      // go on, the reply, thanks: on screen
+      expect((globalThis as any).AgendChatRender.mergeMessages(shown, [line], 500).map((m: any) => m.text.slice(0, 22))).toEqual(want);   // live
+      const again = new WebChatHistory({ boot: "b2" });                                  // the next fleet start
+      again.restore("w", saved);
+      expect(order(again.list("w"))).toEqual(want);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
-  it("a place is taken once per compaction; one never told is let go when a later one is told; a future or old one takes none", () => {
-    const { place, note, emitted, self } = fm(), at = Date.now() - 60_000;
-    place("w", { at }); place("w", { at });
-    expect(self.compactionPlaces.get("w")).toHaveLength(1);
-    place("w", { at: at + 1_000 });
-    const id = (self.compactionPlaces.get("w") as Array<{ at: number; id: number }>).find((p) => p.at === at + 1_000)!.id;
-    note("w", { at: at + 1_000, trigger: null, pre: 1_000, post: 2_000 });
-    expect(emitted[0][1].reserved).toBe(id);
-    expect(self.compactionPlaces.has("w")).toBe(false);                               // the earlier, never told, is let go
-    place("w", { at: at + 500 });                                                       // older than the newest told
-    place("w", { at: Date.now() + 120_000 });
-    place("w", { at: "soon" });
-    expect(self.compactionPlaces.has("w")).toBe(false);
-    note("x", { at, trigger: "auto", pre: 5_000, post: 1_000 });                       // Claude: told at once, no place
-    expect(emitted[1][1].reserved).toBeUndefined();
+  it("the first of this boot's newest rows recorded after it; none when the newest is not later; never past an earlier boot's", () => {
+    const at = Date.parse("2026-12-12T06:00:00Z");
+    const old = new WebChatHistory({ boot: "b1" });
+    old.record({ instance: "w", sender: "w", role: "agent", text: "from before the restart", ts: iso(at + 9_000) });
+    const h = new WebChatHistory({ boot: "b2" }); h.restore("w", (old as any).byInstance.get("w").messages.map((m: any) => (old as any).stored(m)));
+    expect(h.firstRecordedAfter("w", at)).toBeNull();                                 // only an earlier boot's row is later
+    const a = h.record({ instance: "w", sender: "w", role: "agent", text: "a", ts: iso(at + 1_000) });
+    h.record({ instance: "w", sender: "w", role: "agent", text: "b", ts: iso(at + 2_000) });
+    expect(h.firstRecordedAfter("w", at)).toBe(a.id);
+    expect(h.firstRecordedAfter("w", at + 2_000)).toBeNull();
+    expect(h.firstRecordedAfter("nobody", at)).toBeNull();
   });
   it("only the instance's current daemon is heard", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
-    expect(src).toContain('if (this.instanceIpcClients.get(name) === ipc) { if (msg.type === "compaction_seen") this.placeCompaction(name, msg); else this.noteCompaction(name, msg); }');
+    expect(src).toMatch(/msg\.type === "compaction"\) \{\n.*\n\s+if \(this\.instanceIpcClients\.get\(name\) === ipc\) this\.noteCompaction\(name, msg\);/);
   });
 });
 
@@ -405,6 +433,27 @@ describe("the chat history keeps it: recorded, saved, read back after a restart 
     expect(fromArchive({ role: "status", compaction: { trigger: "manual", pre: 120_000, post: 18_000 } }).compaction).toEqual({ trigger: "manual", pre: 120_000, post: 18_000 });
     expect(fromArchive({ role: "status", compaction: "auto" }).compaction).toBeUndefined();
     expect(fromArchive({ role: "agent", compaction: { trigger: "auto" } }).compaction).toBeUndefined();
+  });
+});
+
+describe("a compaction line's `before`: kept with the row, validated wherever it is read back", () => {
+  it("only on a compaction line, only an earlier id; saved, restored and read from the archive", () => {
+    let saved: any[] = [];
+    const store = { schedule: (_i: string, rows: () => unknown[]) => { saved = rows() as any[]; } } as never;
+    const h = new WebChatHistory({ boot: "b1", store }), ts = iso(Date.now());
+    const reply = h.record({ instance: "w", sender: "w", role: "agent", text: "r", ts });
+    const line = h.record({ instance: "w", sender: "AgEnD", role: "status", text: "c", ts, compaction: { trigger: "auto" }, before: reply.id });
+    const plain = h.record({ instance: "w", sender: "AgEnD", role: "status", text: "s", ts, before: reply.id });
+    const self = h.record({ instance: "w", sender: "AgEnD", role: "status", text: "c2", ts, compaction: {}, before: 99 });
+    expect([line.before, plain.before, self.before]).toEqual([reply.id, undefined, undefined]);
+    expect(saved.map((r) => r.before)).toEqual([undefined, reply.id, undefined, undefined]);
+    saved[3].before = saved[3].id;                                                      // changed on disk: not an earlier id
+    const again = new WebChatHistory({ boot: "b2" }); again.restore("w", saved);
+    expect(again.list("w").map((m: any) => m.before)).toEqual([undefined, reply.id, undefined, undefined]);
+    const fromArchive = (l: Record<string, unknown>) => (again as any).fromArchive({ key: "b1-9", sender: "AgEnD", text: "x", ts, role: "status", ...l }, "w");
+    expect(fromArchive({ compaction: { trigger: "auto" }, before: 4 }).before).toBe(4);
+    expect(fromArchive({ compaction: { trigger: "auto" }, before: 9 }).before).toBeUndefined();
+    expect(fromArchive({ before: 4 }).before).toBeUndefined();
   });
 });
 

@@ -40,21 +40,23 @@ export function claudeCompactionOf(entry: unknown): Compaction | null {
   return { at, trigger, pre: tokens(m.preTokens), post: tokens(m.postTokens) };
 }
 
-/** The Codex task a compaction ran in: when it started (ms) and whether a person's message is in it before the compaction. */
-export interface CompactionTurn { startedAt: number; user: boolean }
-/** What a Codex rollout's records tell: a compaction seen (its place in the chat is taken then) and, later, the whole of it. */
-export type CompactionEvent = ["compaction_seen", number] | ["compaction", Compaction];
+/**
+ * The Codex task a compaction ran in, as far as it was read when the compaction was told: when it started (ms), whether a
+ * person's message is in it (before or after the compaction: Codex can compact right after `task_started`, before the
+ * turn's own prompt is written), and whether it ended right after the compaction with no request in between.
+ */
+export interface CompactionTurn { startedAt: number; user: boolean; ended: boolean }
 
 /**
- * Codex: follows one rollout's records in order. A compaction is told twice: `compaction_seen` at its `context_compacted`
- * (the chat keeps its place there: Prism on #5179), then `compaction` once its size after is known (the next request's
- * `token_count`) or its task ended without one. `reset()` when another file (or a gap) starts; `dropPending()` at a
- * baseline's end — what it read is history, a compaction still waiting there included.
+ * Codex: follows one rollout's records in order and returns each compaction once its size after is known (the next
+ * request's `token_count`), or its task ended without one. `reset()` when another file (or a gap) starts;
+ * `dropPending()` at a baseline's end — what it read is history, a compaction still waiting there included.
  */
 export class CodexCompactions {
   private lastUsed: number | null = null;
-  private pending: { at: number; pre: number | null; turn: CompactionTurn | null } | null = null;
-  private turn: CompactionTurn | null = null;
+  /** `turn` is the task's own record, read on until the compaction is told (a person's message after it still counts). */
+  private pending: { at: number; pre: number | null; turn: { startedAt: number; user: boolean } | null } | null = null;
+  private turn: { startedAt: number; user: boolean } | null = null;
   /** A forked rollout: its copied history is skipped until a turn that started at the fork or later. */
   private forkAt: number | null = null;
   private first = true;
@@ -62,13 +64,13 @@ export class CodexCompactions {
   reset(): void { this.lastUsed = null; this.pending = null; this.turn = null; this.forkAt = null; this.first = true; }
   dropPending(): void { this.pending = null; }
 
-  private told(post: number | null): CompactionEvent {
+  private told(post: number | null, ended = false): Compaction {
     const p = this.pending!; this.pending = null;
-    return ["compaction", { at: p.at, trigger: null, pre: p.pre, post, ...(p.turn ? { turn: p.turn } : {}) }];
+    return { at: p.at, trigger: null, pre: p.pre, post, ...(p.turn ? { turn: { ...p.turn, ended } } : {}) };
   }
 
-  observe(entry: unknown): CompactionEvent[] {
-    const out: CompactionEvent[] = [];
+  observe(entry: unknown): Compaction[] {
+    const out: Compaction[] = [];
     const r = entry as { type?: unknown; timestamp?: unknown; payload?: Record<string, unknown> } | null;
     const first = this.first; this.first = false;
     if (!r || typeof r !== "object") return out;
@@ -96,13 +98,12 @@ export class CodexCompactions {
       const at = timeOf(r.timestamp);
       if (at === null) return out;
       if (this.pending) out.push(this.told(null));
-      this.pending = { at, pre: this.lastUsed, turn: this.turn ? { ...this.turn } : null };
+      this.pending = { at, pre: this.lastUsed, turn: this.turn };
       this.lastUsed = null;
-      out.push(["compaction_seen", at]);
       return out;
     }
     if (p.type === "task_complete" || p.type === "turn_aborted") {
-      if (this.pending) out.push(this.told(null));
+      if (this.pending) out.push(this.told(null, true));
       this.turn = null;
     }
     return out;
@@ -116,13 +117,15 @@ export class CodexCompactions {
 export interface CompactIntent { writtenAt: number; launch: string }
 
 /**
- * The trigger a compaction is told with: the CLI's own; else "manual" only when it can be tied to a /compact AgEnD sent —
- * the same launch, in a task that started after the write and holds no person's message (a /compact's own task), within
- * MANUAL_COMPACT_WINDOW_MS; else none (never guessed either way).
+ * The trigger a compaction is told with: the CLI's own; else "manual" only when it can be tied to a /compact AgEnD sent
+ * (Prism on #5179: positive evidence, else none) — the same launch, and the compaction a task of its own: one that
+ * started after the write, held no person's message, and ended right after the compaction with no request in between
+ * (a person's turn always has its prompt and a request; Codex may compact before the prompt is written, but the prompt
+ * follows in the same task). Within MANUAL_COMPACT_WINDOW_MS. Never guessed either way.
  */
 export function compactionTrigger(c: Compaction, intent: CompactIntent | null, launch: string): CompactionTrigger | null {
   if (c.trigger) return c.trigger;
-  if (!intent || intent.launch !== launch || !c.turn || c.turn.user) return null;
+  if (!intent || intent.launch !== launch || !c.turn || c.turn.user || !c.turn.ended) return null;
   return c.turn.startedAt >= intent.writtenAt - CLOCK_SLACK_MS && c.at - intent.writtenAt <= MANUAL_COMPACT_WINDOW_MS ? "manual" : null;
 }
 

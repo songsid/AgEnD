@@ -18803,9 +18803,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "raw_paste_written") {
           // Board 003648ac: a web /compact's paste reached the pane (or never will): its watch starts, or ends as lost.
           if (typeof msg.id === "string") this.compactWatchService?.pasted(name, msg.id, msg.outcome === "written", { owner: msg.owner, checkpoint: msg.checkpoint, pane: msg.pane });
-        } else if (msg.type === "compaction" || msg.type === "compaction_seen") {
+        } else if (msg.type === "compaction") {
           // M-4428 PR3: the agent's conversation was compacted — a line in its web chat (only its current daemon says so).
-          if (this.instanceIpcClients.get(name) === ipc) { if (msg.type === "compaction_seen") this.placeCompaction(name, msg); else this.noteCompaction(name, msg); }
+          if (this.instanceIpcClients.get(name) === ipc) this.noteCompaction(name, msg);
         } else if (msg.type === "compact_pane_result") {
           // Board 907c7899: kiro's pane said how that /compact ended.
           if (typeof msg.id === "string") this.compactWatchService?.paneResult(name, msg.id, msg.owner, msg.outcome);
@@ -22750,7 +22750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     clean("search",()=>this.searchIndex?.removeInstance(name));
     clean("files",()=>this.webFiles.forget(name));
     clean("compact",()=>this.compactWatchService?.forget(name));
-    clean("compactions",()=>{this.compactionsTold.delete(name);this.compactionPlaces.delete(name);});
+    clean("compactions",()=>this.compactionsTold.delete(name));
     clean("preferences",()=>this.webPrefs.forgetInstance(name));
     clean("pins",()=>{if(this.pinStore.forget(name))this.emitSseEvent("pins",{instance:name,rev:this.pinStore.rev()});});
     clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name);this.officePackToolsInstance?.forget(name);});
@@ -30616,29 +30616,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Push an SSE event to all connected Web UI clients. */
   /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
   private compactionsTold = new Map<string, number>();
-  /**
-   * Prism on #5179: places taken in the web chat for compactions seen and not yet told (Codex waits for its size after) —
-   * so the line stands where it happened, before what was said meanwhile. A few per instance; one never told is a gap.
-   */
-  private compactionPlaces = new Map<string, Array<{ at: number; id: number }>>();
-  private placeCompaction(name: string, msg: Record<string, unknown>): void {
-    const at = typeof msg.at === "number" && Number.isFinite(msg.at) && msg.at > 0 ? msg.at : null;
-    if (at === null || at > Date.now() + 60_000 || at <= (this.compactionsTold.get(name) ?? 0)) return;
-    const places = (this.compactionPlaces.get(name) ?? []).filter(p => p.at !== at);
-    places.push({ at, id: this.webChatHistory.reserve() });
-    this.compactionPlaces.set(name, places.slice(-4));
-  }
   private noteCompaction(name: string, msg: Record<string, unknown>): void {
     const c = compactionFromMessage(msg);
     if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
     this.compactionsTold.set(name, c.at);
-    const places = this.compactionPlaces.get(name) ?? [];
-    const place = places.find(p => p.at === c.at);
-    const rest = places.filter(p => p.at > c.at);                  // a place for one at or before this one is never used
-    if (rest.length) this.compactionPlaces.set(name, rest); else this.compactionPlaces.delete(name);
     const compaction = webCompactionOf(c)!;
+    // Prism on #5179: told after rows that came after it (a reply recorded before the transcript was read, or while Codex's
+    // size after was awaited) — it stands before the first of them (`before`; the page orders by it). Its own id is new.
+    const before = this.webChatHistory.firstRecordedAfter(name, c.at);
     this.emitSseEvent("message", { instance: name, sender: "AgEnD", role: "status", text: compactionText(compaction, t), ts: new Date(c.at).toISOString(), compaction,
-      ...(place ? { reserved: place.id } : {}) });
+      ...(before !== null ? { before } : {}) });
   }
 
   emitSseEvent(event: string, data: unknown): void {
@@ -30656,7 +30643,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown; before?: unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30681,6 +30668,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         requestProvenance:m.requestProvenance,
         wrap:m.wrap,
         compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
+        before: m.before,                                // … and the row it stands before
       });
       // A sending page's own id for its pending bubble rides on the live copy only: never recorded, never replayed.
       const clientId = typeof (data as { clientId?: unknown }).clientId === "string" ? (data as { clientId: string }).clientId : "";

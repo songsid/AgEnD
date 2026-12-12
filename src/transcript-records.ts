@@ -16,7 +16,7 @@ export type TranscriptRecordEvent =
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean]
   | ["background_task", "started" | "ended", string]
-  | ["compaction", Compaction] | ["compaction_seen", number];
+  | ["compaction", Compaction];
 export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
 const CODE_MODE_HOST_SPAWN_FAILED = /^failed to spawn code-mode host (\/[^\n]*)\/bin\/codex-code-mode-host: No such file or directory \(os error 2\)$/;
 

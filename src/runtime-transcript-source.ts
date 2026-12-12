@@ -124,7 +124,7 @@ export class RuntimeTranscriptSource implements TranscriptSource {
           events.contextResets = (events.contextResets ?? 0) + 1;
         }
         // M-4428 PR3: a compaction for the chat's line (a baseline's events are dropped below: history is never told).
-        if (before.provider === "codex") events.records!.push(...this.compactions.observe(entry));
+        if (before.provider === "codex") for (const c of this.compactions.observe(entry)) events.records!.push(["compaction", c]);
         else { const c = claudeCompactionOf(entry); if (c) events.records!.push(["compaction", c]); }
         if (before.provider === "codex") {
           // After a gap an orphan end proves no closed turn. Only a subsequent start re-establishes the ledger.

@@ -303,7 +303,7 @@ export class CodexRolloutSource implements TranscriptSource {
           let entry: Record<string, unknown>;
           try { entry = JSON.parse(line); } catch { continue; }
           // M-4428 PR3 (Prism on #5179): a compaction in the skipped range is still the chat's — told on the next poll.
-          this.pendingModelStatus.push(...this.compactions.observe(entry));
+          for (const c of this.compactions.observe(entry)) this.pendingModelStatus.push(["compaction", c]);
           this.turnRecord(entry, this.pendingTurns, this.pendingModelStatus);
         }
       }
@@ -529,7 +529,7 @@ export class CodexRolloutSource implements TranscriptSource {
       let entry: Record<string, unknown>;
       try { entry = JSON.parse(line); } catch { continue; }
       if (entry.type === "compacted") events.contextResets = (events.contextResets ?? 0) + 1;
-      for (const event of this.compactions.observe(entry)) (events.records ??= []).push(event);
+      for (const c of this.compactions.observe(entry)) (events.records ??= []).push(["compaction", c]);
       const p = entry.payload as Record<string, unknown> | undefined;
       if (!p) continue;
       for (const observation of codexFollowRecords(entry)) (events.records ??= []).push(["workspace_follow", observation]);

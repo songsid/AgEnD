@@ -199,6 +199,11 @@ export interface WebChatMessage {
   crossInstance?: true;
   /** M-4428 PR3: a status line that says the conversation was compacted (compaction-divider.ts) — the chat draws it as one. */
   compaction?: WebCompaction;
+  /**
+   * M-4428 PR3 (Prism on #5179): a compaction line told after rows that came after it — the id (its own boot's) of the
+   * first of them. The page shows it right before that row; its own id stays the newest (cursors and replay unchanged).
+   */
+  before?: number;
   /** #1920: the account that wrote it (`<connection id>:<user id>`), for a person's message — a guest sees its own. */
   from?: string;
   /**
@@ -379,8 +384,9 @@ export interface StoredWebChatMessage {
   channel?: true;
   /** M-4432: one agent's message to another (see WebChatMessage). */
   crossInstance?: true;
-  /** M-4428 PR3: see WebChatMessage.compaction. */
+  /** M-4428 PR3: see WebChatMessage.compaction and .before. */
   compaction?: WebCompaction;
+  before?: number;
   from?: string;
   /** #1920: when, in its boot's id sequence, it became the channel's (see WebChatMessage). */
   seenSeq?: number;
@@ -506,7 +512,7 @@ export class WebChatHistory {
   /** #1565: what was said, with no interactive state or web delivery ids; native turn identity is durable. */
   private stored(m: WebChatMessage): StoredWebChatMessage {
     const row: StoredWebChatMessage = { boot: m.boot, id: m.id, instance: m.instance, role: m.role, sender: m.sender, text: m.text, ts: m.ts, ...(m.anchor ? { anchor: m.anchor } : {}), ...(m.character ? { character: m.character } : {}), ...(m.click ? { click: { label: m.click.label } } : {}), ...(m.links ? { links: m.links } : {}),
-      ...(m.channel ? { channel: true as const } : {}), ...(m.crossInstance ? { crossInstance: true as const } : {}), ...(m.compaction ? { compaction: { ...m.compaction } } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
+      ...(m.channel ? { channel: true as const } : {}), ...(m.crossInstance ? { crossInstance: true as const } : {}), ...(m.compaction ? { compaction: { ...m.compaction } } : {}), ...(m.before ? { before: m.before } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
       ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
@@ -617,11 +623,26 @@ export class WebChatHistory {
     return null;
   }
 
+  /**
+   * M-4428 PR3 (Prism on #5179): the id of the first of this boot's newest rows recorded after `at` (ms) — where a line
+   * about something at `at`, told late, belongs. Null when the newest row is not later (it goes at the end).
+   */
+  firstRecordedAfter(instance: string, at: number): number | null {
+    const messages = this.byInstance.get(instance)?.messages ?? [];
+    let id: number | null = null;
+    for (let i = messages.length - 1, n = 0; i >= 0 && n < 200; i--, n++) {
+      const m = messages[i]!;
+      if (m.boot !== this.boot || !(Date.parse(m.ts) > at)) break;
+      id = m.id;
+    }
+    return id;
+  }
+
   /** The id the next message will get minus one: the newest id handed out so far (0 when none). */
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; before?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -680,6 +701,7 @@ export class WebChatHistory {
     if (entry.role === "status" && msg.crossInstance === true) entry.crossInstance = true;
     const compaction = entry.role === "status" ? webCompactionOf(msg.compaction) : null;
     if (compaction) entry.compaction = compaction;
+    if (compaction && lineBefore(msg.before, entry.id)) entry.before = msg.before as number;
     if (entry.role === "user" && typeof msg.from === "string" && FROM.test(msg.from)) entry.from = msg.from;
     // #2272: a person's message replies to another; M-3491: so does an agent's reply (its `reply_to`, resolved by the server).
     const replyTo = entry.role === "user" || entry.role === "agent" ? webChatReplyRefOf(msg.replyTo) : undefined;
@@ -1085,10 +1107,11 @@ export class WebChatHistory {
     const k = /^([0-9a-f]{1,32})-(\d{1,15})$/.exec(line.key);
     const role = line.role, text = line.text, sender = line.sender, ts = line.ts;
     if (!k || typeof role !== "string" || !ROLES.has(role) || typeof text !== "string" || typeof sender !== "string" || typeof ts !== "string") return null;
-    const { key: _key, attachments: files, compaction: rawCompaction, ...rest } = line;
+    const { key: _key, attachments: files, compaction: rawCompaction, before: rawBefore, ...rest } = line;
     const attachments = Array.isArray(files) ? files.slice(0, 20).flatMap(f => this.archivedFile(f, instance)) : [];
     const compaction = role === "status" ? webCompactionOf(rawCompaction) : null;   // M-4428 PR3: as a kept row's
-    return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
+    const before = compaction && lineBefore(rawBefore, Number(k[2])) ? { before: rawBefore as number } : {};
+    return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), ...before, boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
   }
   /**
    * M-3281: an archived message's file as the page reads it — the archive's kept copy served under its id (the file ledger's
@@ -1230,6 +1253,9 @@ const ANCHOR_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 /** A Test Room character id, as a scene manifest declares one (scene-actions.ts). */
 const CHARACTER_ID = /^[a-z0-9_-]{1,40}$/;
 
+/** M-4428 PR3: a compaction line's `before` — an earlier id of its own boot (validated wherever a row is read back). */
+const lineBefore = (v: unknown, id: number): boolean => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < id;
+
 function restoredRow(raw: unknown, instance: string, thisBoot: string): { message: WebChatMessage; files: RestoredFile[]; posts: WebChatPost[]; retiredNativeIds: string[] } | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -1267,6 +1293,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (role === "status" && r.crossInstance === true) message.crossInstance = true;   // M-4432
   const compaction = role === "status" ? webCompactionOf(r.compaction) : null;         // M-4428 PR3
   if (compaction) message.compaction = compaction;
+  if (compaction && lineBefore(r.before, r.id)) message.before = r.before as number;
   // #2085 (made the channel's late) and #1774 (recorded late): either way, where it stands in its boot's sequence.
   if (typeof r.seenSeq === "number" && Number.isSafeInteger(r.seenSeq) && r.seenSeq > r.id) message.seenSeq = r.seenSeq;
   if (typeof r.anchor === "string" && ANCHOR_ID.test(r.anchor)) message.anchor = r.anchor;

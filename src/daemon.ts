@@ -8670,15 +8670,15 @@ export class Daemon extends EventEmitter {
       this.autocompactRecorder.note(point, monitor.autocompactWindow(point));
     });
     // M-4428 PR3: the web chat's compaction line. Codex names no trigger: a /compact AgEnD wrote shortly before is its cause.
-    // Prism on #5179: Codex's line waits for its size after — its place in the chat is taken when it is first seen.
-    monitor.on("compaction_seen", (at: number) => {
-      if (this.transcriptMonitor === monitor && ownsLaunch()) this.broadcastFleetMessage({ type: "compaction_seen", at });
-    });
     monitor.on("compaction", (c: Compaction) => {
       if (this.transcriptMonitor !== monitor || !ownsLaunch()) return;
       const trigger = compactionTrigger(c, this.compactIntent, launchIdentity(this.interactionOwner()));
       if (trigger === "manual" && !c.trigger) this.compactIntent = null;     // that /compact is told once
       this.broadcastFleetMessage({ type: "compaction", at: c.at, trigger, pre: c.pre, post: c.post });
+    });
+    // A person's turn began: whatever came of the /compact sent before it, no later compaction is that /compact.
+    monitor.on("turns", (turns: TranscriptTurnEvent[]) => {
+      if (this.transcriptMonitor === monitor && turns.some(t => t.kind === "user")) this.compactIntent = null;
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});
