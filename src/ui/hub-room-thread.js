@@ -305,6 +305,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
     const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
+    const uncertain = direct && kind === "person" && m.receiptStage === "uncertain" && m.stage === "not-answered";
     const deliveredLine=direct&&mine&&state?.delivery==="processing"&&child?.author?.name?hroom("directDelivered",child.author.name):null;
     if(m.stage==="not-answered"&&m.reasonCode==="finished-without-answer"){
       out.push({boot:BOOT,id,role:"status",sender:"",text:hroom("noAnswerUnanswered",author.name||""),bare:true,progressOf:m.answerTo});continue;
@@ -334,7 +335,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", ...quoteWords(quoted) } } : {}),
-      ...(m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
+      ...(!uncertain && m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
+    if (uncertain)
+      out.push({ boot: BOOT, id: num(`uncertain:${m.id}`), role: "status", sender: "", text: hc("uncertain"), bare: true, wrap: true });
     if (kind === "person" && m.stage === "not-answered" && m.reasonCode === "access-ended")
       out.push({ boot: BOOT, id: num(`access-ended:${m.id}`), role: "status", sender: "", text: regrantText("ended"), bare: true, wrap: true });
     // M-4399: my 1:1 question, withdrawn: the line where its answer would be (a group room's answer rows say it themselves).
@@ -759,6 +762,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         const q = st.messages[i];
         if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || q.author?.kind !== "person" || q.author.via || q.author.id !== me) continue;
         if (pending.has(q.id)) return q.id;
+        if (direct && q.receiptStage === "uncertain" && q.stage === "not-answered"
+          && !st.messages.some((x) => x.id === `${q.id}:answer` && !x.removed)) return q.id;
         if (direct && q.stage === "working" && !st.messages.some((x) => x.id === `${q.id}:answer`)) return q.id;
       }
       return null;

@@ -1219,7 +1219,7 @@ export async function withdrawHubTurn(payload: { roomId: string; messageId: stri
       if (outcome === "dropped") source.withdrawDropped?.(payload.messageId, payload.roomId, turn.correlationId);
       return outcome;
     }
-    // PR3: still waiting on this Fleet (never handed to the agent): only that entry ends; nothing else changes.
+    // No known live turn. End only the matching queued entry or uncertain hold.
     if (!current()) return "stale-link";
     for (const source of sources) if (source.withdrawQueued?.(payload.messageId, payload.roomId)) return "withdrawn-queued";
     return "not-found";

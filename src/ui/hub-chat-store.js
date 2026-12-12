@@ -15,8 +15,8 @@ export const POLL_MS = 10_000;
 export const PAGE = 100;
 /** How often (every n-th read) an open entry older than the tail page is read from its own place (each in turn). */
 export const FAR_EVERY = 6;
-/** Settled for paging: nothing about them changes on a later read ("uncertain" stays so: it is held, never resolved here). */
-const SETTLED = new Set(["answered", "rejected", "cancelled", "failed", "uncertain"]);
+/** Settled for paging: an uncertain question can still be withdrawn, so keep refreshing it. */
+const SETTLED = new Set(["answered", "rejected", "cancelled", "failed"]);
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined);
 
 /** A question's stage as the thread's delivery mark: waiting (◷), at the fleet (✓), answered (✓✓), refused (!). */

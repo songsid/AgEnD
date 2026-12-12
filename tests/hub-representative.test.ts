@@ -588,13 +588,16 @@ describe("Hub representative adapter (#3145)", () => {
     expect(f.stage(q.identity.messageId)).toBe("consumed");
   });
 
-  it("#3147 P2: a crash between the input intent and the representative's own transition is held uncertain, never re-queued", async () => {
+  it("M-4460 #3147 P2: a crash between the input intent and the representative's own transition is held uncertain, never re-queued", async () => {
     const f = fixture();
     f.publish();
     f.offline();
     const q = f.question();
     await f.admission.admit(q);
     // The intent committed in the journal; the process died before 'input' was written.
+    // Dispatch saves the signed room before the input intent. Reproduce that step as well.
+    const { token } = f.db.prepare("SELECT token FROM hub_representative_questions WHERE message_id=?").get(q.identity.messageId) as { token: string };
+    new HubDirectRooms(f.db).remember(q.identity.messageId, q.identity.roomId, q.identity.exposureId, token);
     const request = { messageId: q.identity.messageId, operationId: randomUUID(), exposureRevision: 1, phase: "begin" as const };
     f.journal.markInputIntent(q.identity.messageId, request, await f.authorize(request), { current: () => true, linkEpoch: 1, revocationVersion: 1 });
     f.db.prepare("UPDATE hub_representative_questions SET state='dispatching', cid='hub-crash' WHERE message_id=?").run(q.identity.messageId);
@@ -606,6 +609,14 @@ describe("Hub representative adapter (#3145)", () => {
     f.online();
     again.pump();
     await tick(); await tick();
+    expect(f.deliveries).toHaveLength(0);
+    const { messageId, roomId } = q.identity;
+    expect(again.withdrawQueued(messageId, randomUUID())).toBe(false);
+    expect(again.withdrawQueued(messageId, roomId)).toBe(true);
+    expect(f.state(messageId)).toEqual({ state: "released", reason: "withdrawn" });
+    expect(f.stage(messageId)).toBe("failed");
+    expect(again.attentionItems()).toEqual([]);
+    expect(again.withdrawQueued(messageId, roomId)).toBe(false);
     expect(f.deliveries).toHaveLength(0);
   });
 
