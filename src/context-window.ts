@@ -27,7 +27,7 @@ export interface ContextFacts {
   context_used?: number;
   /** The tokens in use when Claude last compacted on its own (its record's preTokens), within the current window. */
   autocompact_seen?: number;
-  /** The CLI shows a share but no window anywhere AgEnD looks (not Claude's statusline, no "12K / 500K" in its pane). */
+  /** The CLI reports a share but no window at all (neither Claude's statusline nor a title bar like Grok's "12K / 500K"). */
   context_window_none?: true;
 }
 
@@ -58,13 +58,18 @@ export function statuslineWindow(statusline: unknown): { window: number | null; 
 }
 
 /**
+ * Grok shows its window in its title bar ("12K / 500K", the pane parser's ratio) — seen, but not read as a window here,
+ * since a capture cannot tell it apart from a ratio in the conversation's text, and a capture can miss it.
+ */
+const windowInTitleBar = (backend: string): boolean => backend === "grok";
+
+/**
  * The status row's facts (for a row with a share). Claude: its statusline, and its last automatic compaction while the
  * same conversation reports the same window (after /clear, a resume into another conversation or a model switch, the old
- * point says nothing about this one). Other CLIs: no figures (Grok's pane ratio is not told apart from a ratio in the
- * conversation's text); `context_window_none` when the pane shows no window at all (`paneRatio`: one was parsed).
+ * point says nothing about this one). A CLI with its window in its title bar: no figures. Any other CLI reports none.
  */
-export function contextFacts(backend: string, opts: { statusline?: unknown; autocompact?: SavedAutocompact | null; paneRatio?: boolean }): ContextFacts {
-  if (backend !== "claude-code") return opts.paneRatio ? {} : { context_window_none: true };
+export function contextFacts(backend: string, opts: { statusline?: unknown; autocompact?: SavedAutocompact | null }): ContextFacts {
+  if (backend !== "claude-code") return windowInTitleBar(backend) ? {} : { context_window_none: true };
   const { window, used, sessionId } = statuslineWindow(opts.statusline);
   if (!window) return {};
   const ac = opts.autocompact;

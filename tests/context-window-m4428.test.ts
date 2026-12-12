@@ -11,7 +11,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AUTOCOMPACT_FILE, AutocompactRecorder, StatuslineWindows, WINDOW_GAP_MS, autocompactPointOf, contextFacts, readAutocompactCached, statuslineWindow } from "../src/context-window.js";
-import { parseTokenContextRatio } from "../src/context-percent.js";
+import { parseContextPercent, parseTokenContextRatio } from "../src/context-percent.js";
 import { TranscriptMonitor } from "../src/transcript-monitor.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { createLogger } from "../src/logger.js";
@@ -51,17 +51,21 @@ describe("the facts, from what Claude writes", () => {
     expect(contextFacts("claude-code", { statusline: STATUSLINE, autocompact: { ...seen, window: null } })).toEqual(ok);
     expect(contextFacts("claude-code", { statusline: { session_id: "s-1", context_window: { context_window_size: 200_000 } }, autocompact: { ...seen, window: 200_000 } })).toEqual({ context_window: 200_000 });
     expect(contextFacts("claude-code", { statusline: {}, autocompact: seen })).toEqual({});
-    // Other CLIs: no figures; "none" only when the fleet found no window in the pane either.
+    // Other CLIs: no figures, and "none" for those that report no window at all.
     expect(contextFacts("codex", { statusline: STATUSLINE })).toEqual({ context_window_none: true });
-    expect(contextFacts("kiro-cli", { paneRatio: false })).toEqual({ context_window_none: true });
+    expect(contextFacts("kiro-cli", {})).toEqual({ context_window_none: true });
   });
   it("Prism on #5173: Grok gets no window or use — its pane parser takes a plausible ratio from the conversation's own text", () => {
     const pane = ["branch ~/repo 12K / 500K │ 4/4 ✓", "agent: compared 30K / 100K records"].join("\n");
     expect(parseTokenContextRatio(pane)).toMatchObject({ usedLabel: "30K", totalLabel: "100K" });   // why it is not read as a window
-    // Its pane shows a window (a ratio was parsed): no figures, and not "this CLI doesn't report one" either.
-    expect(contextFacts("grok", { statusline: STATUSLINE, paneRatio: true })).toEqual({});
-    // The callers pass only whether a ratio was parsed, never the ratio's numbers.
-    for (const f of ["src/fleet-manager.ts", "src/web-api.ts"]) expect(readFileSync(f, "utf8")).toMatch(/contextFacts\(backend, \{ statusline, paneRatio: !!tokenRatio,/);
+    // Grok shows a window in its title bar: no figures, and never "this CLI doesn't report one" — whatever a capture held.
+    expect(contextFacts("grok", { statusline: STATUSLINE })).toEqual({});
+    // Prism on #5173 (r4): a capture with Grok's % but without its title bar — the row still says nothing about a window.
+    expect(parseContextPercent("Grok · thinking… [37%]")).toBe(37);
+    expect(parseTokenContextRatio("Grok · thinking… [37%]")).toBeNull();
+    expect(contextFacts("grok", {})).toEqual({});
+    // The callers pass no pane figures at all.
+    for (const f of ["src/fleet-manager.ts", "src/web-api.ts"]) expect(readFileSync(f, "utf8")).toMatch(/contextFacts\(backend, \{ statusline,\s*autocompact:/);
   });
 });
 
