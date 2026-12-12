@@ -213,6 +213,7 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
   | HubFrame<"pairing.notice-reviewed", { id: string }>
   | HubFrame<"hub.restarting", { version: string; expectedBy: number }>
+  | HubFrame<"question.withdraw", import("./question-withdraw-model.js").HubQuestionWithdraw>
   | HubFrame<"relocate", HubRelocation>
   | HubFrame<"owner.result", import("./owner-manage-model.js").HubOwnerResult>;
 export interface HubServerTransport {

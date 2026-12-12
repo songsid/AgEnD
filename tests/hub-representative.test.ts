@@ -1169,3 +1169,18 @@ it.each([true,false])("M3977 real report_result preserves buttons or explicitly 
   if(supported){expect(error).toBeUndefined();expect(result.message).toBe("Delivered to the Hub asker.");expect(f.frames.find(frame=>frame.type==="answer").payload.buttons.labels).toEqual(["Keep","Revise","Stop"]);}
   else{expect(result).toBeNull();expect(error).toContain("can't send buttons yet");expect(f.frames.filter(frame=>frame.type==="answer")).toEqual([]);}
 });
+
+// M-4399 PR2: a withdrawn 1:1 question names its agent's turn — only for its own room, only while being answered.
+it("names the agent's turn of a 1:1 question for exactly its room while it is being answered (M-4399)", async () => {
+  const f = fixture();
+  f.publish();
+  const q = f.question();
+  await f.admission.admit(q);
+  await until(() => f.handed.length === 1, "handoff");
+  const cid = f.deliveries[0]!.correlationId!, id = q.identity.messageId, room = q.identity.roomId;
+  expect(f.rep.withdrawnTurn(id, room)).toEqual({ agent: "rep", correlationId: cid });
+  expect(f.rep.withdrawnTurn(id, randomUUID())).toBeNull();
+  expect(f.rep.withdrawnTurn(randomUUID(), room)).toBeNull();
+  await f.rep.close();
+  expect(f.rep.withdrawnTurn(id, room)).toBeNull();
+});

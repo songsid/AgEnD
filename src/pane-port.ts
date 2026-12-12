@@ -3,7 +3,10 @@ export interface PaneSize { columns: number; rows: number }
 export type PaneKey = "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c" | "C-q";
 /** Internal only, never a runtime wire field: delivery means the daemon checked its backend's runtime dialogs;
  * composer callers and explicit identity-bound human card answers retain their separate policies. */
-export interface PaneInputProof { kind: "composer" | "delivery" | "dialog"; screen: string; retryCount?: number; cancelTurn?: true }
+export interface PaneInputProof { kind: "composer" | "delivery" | "dialog"; screen: string; retryCount?: number; cancelTurn?: true;
+  /** M-4399 PR2 (Prism #5158): the caller's own authority (a Hub link, its turn, its launch), checked again at the port's own
+   *  send boundary — once its queue is ours — so a wait there cannot outlive it. */
+  current?: () => boolean }
 /** Metadata only: never includes pasted text, screen contents or credentials. */
 export interface PaneInputDiagnostic { expectedSeq: number; observedSeq: number | null; operationId: string; commandSequence: number; action: "input" | "key" | "edit"; retryCount: number }
 export interface PaneStatus { alive: boolean; exitCode?: number; pid?: number }

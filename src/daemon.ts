@@ -6155,23 +6155,67 @@ export class Daemon extends EventEmitter {
    * The cost is accepted: an Escape landing between a paste and its Enter discards
    * that message, which is what the user asked for anyway.
    */
-  async sendEscape(): Promise<void> {
+  async sendEscape(): Promise<void> { await this.sendCancelKey(); }
+
+  /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
+   *  write: false). `still` (Prism #5158): checked again right before the key, after every await (a guarded caller's
+   *  link, turn and pane ownership); false sends nothing. */
+  private async sendCancelKey(still?: () => boolean): Promise<boolean> {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
-    if (!tmux) return;
+    if (!tmux || still?.() === false) return false;
     // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
     // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
-    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } };
+    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } return sent; };
     if (this.nativePaneLifecycle) {
       // A native pane's composer proof cannot see a permission dialog, so an unproved key is withheld there. The cancel
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
-      if (screen === null) return;
-      noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }));
-      return;
+      if (screen === null || still?.() === false) return false;
+      return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true, ...(still ? { current: still } : {}) }) === true);
     }
-    noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c"));
+    return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c") === true);
+  }
+
+  /**
+   * M-4399 PR2 (Prism #5158): the Hub asker withdrew the question on `correlationId`. Interrupt only while this pane's own
+   * Hub answer turn is exactly that question — checked and keyed inside paneWriteLock, so no write of another delivery
+   * can start between the check and the key (that write sets its own turn first). Unlike the person's Stop, nothing is
+   * cleared besides the key and that turn's reply guard: queued deliveries stay queued. "stopped" only when the key was
+   * confirmed sent.
+   */
+  async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "no-key"> {
+    // Prism #5158 rounds 2–3: the pane as it is when the withdraw arrives. The Hub link that asked, this exact turn and this
+    // launch (its tmux, window, spawn, boot and launch fence; no stop fence or frozen monitors, which end ownership
+    // without changing the rest) must all still hold once the lock is ours, and again right before the key — after the
+    // native path's screen read, and at the native port's own send boundary.
+    const tmux = this.tmux, windowId = tmux?.getWindowId(), spawn = this.spawnGeneration, boot = this.bootId, fence = this.launchFenceEpoch;
+    const still = () => current() && this.hubAnswerTurn?.correlationId === correlationId
+      && this.tmux === tmux && tmux?.getWindowId() === windowId && this.spawnGeneration === spawn && this.bootId === boot
+      && this.launchFenceEpoch === fence && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen;
+    return await this.paneWriteLock.run(async () => {
+      if (!still()) return "not-current" as const;
+      if (!(await this.sendCancelKey(still).catch(() => false))) return still() ? "no-key" as const : "not-current" as const;
+      // Rule-3 runs 3–4: the withdrawn turn ended on purpose, as after the person's Stop. Its reply guard stands down, so
+      // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Prism
+      // (a247eea1): the stop is kept against that question, so a submission confirmed only after the key cannot arm it
+      // again (markTurnStarted). Only that question's guard changes: queued deliveries stay queued, and the next
+      // delivery arms a turn of its own.
+      this.withdrawnHubQuestion = correlationId;
+      this.standDownWithdrawnHubGuard();
+      return "stopped" as const;
+    });
+  }
+
+  /** The Hub question whose turn a withdraw stopped, until another delivery's turn arms; its guard never arms again. */
+  private withdrawnHubQuestion: string | null = null;
+  /** The armed reply guard is the withdrawn question's: it stands down as after a Stop. Another turn's guard: unchanged. */
+  private standDownWithdrawnHubGuard(): void {
+    const guarded = this.turnReplyGuard.snapshot();
+    if (!guarded || (guarded.target.hubRoute?.correlationId ?? guarded.target.correlationId) !== this.withdrawnHubQuestion) return;
+    this.turnReplyGuard.cancelByUser();
+    this.clearReplyGuardConfirm();
   }
 
   /**
@@ -7937,6 +7981,13 @@ export class Daemon extends EventEmitter {
     if(hubReply&&this.hubReplyInputs.attempted(hubReply)){
       const attempt=this.turnReplyGuard.beginToolAttempt(true,true);
       if(this.hubReplyInputs.answered(hubReply)||this.hubReplyInputs.failed(hubReply))this.turnReplyGuard.settleToolAttempt(attempt,this.hubReplyInputs.answered(hubReply));
+    }
+    // Prism (a247eea1): a withdraw that stopped this question before its submission was confirmed: its guard stands
+    // down at once (no reminder for it). Another delivery's turn ends the withdraw's hold.
+    if (this.withdrawnHubQuestion) {
+      const t = this.turnReplyGuard.snapshot()?.target;
+      if ((t?.hubRoute?.correlationId ?? t?.correlationId) === this.withdrawnHubQuestion) this.standDownWithdrawnHubGuard();
+      else this.withdrawnHubQuestion = null;
     }
     const armed = this.turnReplyGuard.snapshot()!;
     this.sceneTurns?.noteArmed(armed.generation);

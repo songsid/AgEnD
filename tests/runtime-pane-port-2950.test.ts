@@ -267,3 +267,16 @@ it('a lost ACK records the new operation with an unknown observed sequence, neve
  expect(f.port.getLastInputDiagnostic()).toMatchObject({observedSeq:null,commandSequence:first.commandSequence+1});
  expect(f.port.getLastInputDiagnostic()?.operationId).not.toBe(first.operationId);
 });
+it('M-4399: a key whose caller stops being current while it waits for the pane queue is never sent',async()=>{
+ const f=await fixture(),call=f.endpoint.call;let release!:(value:unknown)=>void;
+ f.output('Some screen\r\n');const screen=await f.port.capturePane();
+ f.endpoint.call=async request=>{const result=await call(request);if(request.action==='key'&&!release)return new Promise(done=>{release=()=>done(result);});return result;};
+ const first=f.port.sendSpecialKey('Enter',undefined,{kind:'dialog',screen});await vi.waitFor(()=>expect(release).toBeDefined());
+ let live=true;const queued=f.port.sendSpecialKey('Escape',undefined,{kind:'dialog',screen,cancelTurn:true,current:()=>live});
+ live=false;release(undefined);await first;
+ expect(await queued).toBe(false);expect(f.write.mock.calls.map(x=>x[0])).toEqual(['\r']);
+});
+it('M-4399: a still-current caller key is sent as before',async()=>{
+ const f=await fixture();f.output('Some screen\r\n');const screen=await f.port.capturePane();
+ expect(await f.port.sendSpecialKey('Escape',undefined,{kind:'dialog',screen,cancelTurn:true,current:()=>true})).toBe(true);expect(f.write).toHaveBeenCalledExactlyOnceWith('\x1b');
+});

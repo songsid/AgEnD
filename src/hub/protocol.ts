@@ -1,3 +1,4 @@
+import { questionWithdrawSchema } from "./question-withdraw-model.js";
 import {roomHistorySchema,roomHistoryResultSchema} from "./room-history-model.js";
 import { roomFileCountSchema } from "./room-file-count-model.js";
 import { validPeopleQuery } from "./people-query.js";
@@ -242,6 +243,7 @@ export const memberFrameSchema = z.union([
 ]);
 export const serverFrameSchema = z.union([
   frame("question.close-result", questionCloseResultSchema),
+  frame("question.withdraw", questionWithdrawSchema),
   frame("agent.intro-result",agentIntroResultSchema),
   frame("agent.pictures-result", agentPicturesResultSchema), frame("agent.picture-result", agentPictureResultSchema),
   frame("agent.catalog-refresh", agentCatalogRefreshSchema), frame("exposure.request", exposureRequestSchema), frame("exposure.request-ack", exposureRequestAckSchema), frame("exposure.undo-result", exposureUndoResultSchema),

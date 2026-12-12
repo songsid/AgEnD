@@ -1363,6 +1363,9 @@ export class HubGroupRooms {
         .all(post.id) as Array<{ reply_id: string }>;
       if (!open.length && !calls.length) throw new HubRoomRefusal(409, "not-open");
       const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
+      // M-4399 PR2: the Fleets already sent the question (their agent may be answering it now), told after commit.
+      const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN} AND state='sent' AND fleet_id IS NOT NULL`).all(post.id) as { id: string; fleet_id: string }[])
+        .map(d => ({ id: d.id, fleetId: d.fleet_id, roomId }));
       for (const reply of replies) db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(reply);
       db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE ${OPEN}`).run(post.id);
       // Fable #5154: a reply that already finished without an answer keeps that outcome (its reason, its "not answered"
@@ -1372,8 +1375,9 @@ export class HubGroupRooms {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
         action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
-      return { count: replies.length, rows };
+      return { count: replies.length, rows, sent };
     }, this.fence(ctx));
+    void this.agents.withdrawn(done.sent);   // Prism #5158: after commit, never awaited
     for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
     this.emit({ type: "room.changed", roomId, data: { roomId } });
     return { ok: true, withdrawn: done.count };
