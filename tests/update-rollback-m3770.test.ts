@@ -378,3 +378,57 @@ describe("S-261 (the #5177 proof run): a rollback hands the held work back befor
     expect(again.attempt.stage).toBe("rolled-back");
   });
 });
+
+describe("Prism #5177 (S-261): a rollback generation that dies before the hand-back is replaced on recovery — the restores not redone", () => {
+  afterEach(() => { handedBackAnswer = () => true; });
+  /** A rollback stopped at its hand-back wait: the rollback generation took over (alive, holding fleet.lock), work still held. */
+  const stoppedAtHandback = () => {
+    const w = world();
+    handedBackAnswer = () => false;
+    const first = rollBack(w.home, current(w.home), w.deps());
+    expect(first).toMatchObject({ ok: false, manual: false });
+    const a = current(w.home);
+    const g = (a.fleets as { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ consumed: true });
+    expect(w.lockPid()).toBe(g[0]!.pid);
+    return { w, first: g[0]! };
+  };
+  const finish = (w: ReturnType<typeof world>, first: { nonce: string; pid?: number }) => {
+    handedBackAnswer = () => true;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.attempt.stage).toBe("rolled-back");
+    const gens = (r.attempt.fleets as { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(gens.find(g => g.nonce === first.nonce)).toMatchObject({ dead: true });                // the dead one journaled dead
+    const fresh = gens.find(g => g.nonce !== first.nonce)!;
+    expect(fresh).toMatchObject({ consumed: true });
+    expect(fresh.dead).toBeFalsy();
+    expect(w.lockPid(), "the fresh rollback generation holds fleet.lock").toBe(fresh.pid);
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    for (const done of ["home-restored", "unit-reloaded", "restart-old", "hand-back"]) expect(steps.filter(x => x === done), `${done} once`).toHaveLength(done === "unit-reloaded" && !steps.includes("unit-reloaded") ? 0 : 1);
+  };
+
+  it("(1)+(2) it exits after start-acknowledged with work held, leaving a stale fleet.lock: recovery journals it dead, re-takes the lock, starts a fresh one, and the hand-back completes", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);                                                                     // died; its record stays
+    expect(w.lockPid()).toBe(first.pid);
+    finish(w, first);
+  });
+
+  it("(3) a clean exit that removed fleet.lock: recovery makes the fence afresh and starts a fresh rollback generation — not manual recovery", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);
+    rmSync(join(w.home, "fleet.lock"));                                                             // a clean exit unlinks it
+    finish(w, first);
+  });
+
+  it("a live rollback generation is never replaced: the retry just waits for its hand-back", () => {
+    const { w, first } = stoppedAtHandback();
+    handedBackAnswer = () => true;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const gens = (r.attempt.fleets as { gen: string; nonce: string; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(gens.map(g => [g.nonce === first.nonce, !!g.dead])).toEqual([[true, false]]);
+  });
+});

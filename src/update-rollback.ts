@@ -186,10 +186,25 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
     a = advance(home, a, "rolling-back", { note: "the update didn't prove itself" }, io);
   }
 
-  // 2. the fence — unless the rollback generation already holds fleet.lock (a retry after its takeover): then the
-  //    restores are behind us, and step 4 acknowledges it.
+  // 1b. S-261 (Prism #5177): a rollback generation that took over and then died before the hand-back (a crash, a reboot,
+  //     a clean exit) is journaled dead, so a fresh one is started from the fence below — the restores, already recorded,
+  //     aren't redone. Its stale fleet.lock is re-taken by ensureFence; a clean exit that removed the lock leaves none, so
+  //     the fence is made afresh here (createUpdateFence: this runs in recover.cjs too).
+  if (!didSubstep(a, "hand-back")) {
+    const last = [...generationsOf(a)].reverse().find(g => g.gen === "rollback" && g.consumed && !g.dead);
+    if (last?.pid !== undefined && !d.isProcessAlive(last.pid)) {
+      a = ackGeneration(home, a, last.nonce, last.pid, { dead: true }, io);
+      if (readFleetLockRecord(home) === null) {
+        const created = createUpdateFence(home, { pid: d.self.pid, attemptId: a.id });
+        if (!created.ok && !/appeared meanwhile/.test(created.reason)) return fail(`fleet.lock can't be taken as this attempt's fence (${created.reason})`, false);
+      }
+    }
+  }
+
+  // 2. the fence — unless a rollback generation not journaled dead (1b proved the dead ones) already holds fleet.lock (a
+  //    retry after its takeover): then the restores are behind us, and step 4 acknowledges it.
   const holder = readFleetLockRecord(home);
-  const rollbackHolds = holder?.role === "fleet" && generationsOf(a).some(g => g.gen === "rollback" && g.nonce === holder.nonce);
+  const rollbackHolds = holder?.role === "fleet" && generationsOf(a).some(g => g.gen === "rollback" && g.nonce === holder.nonce && !g.dead);
   let fenceHandle: FleetLockHandle | null = null;
   if (!rollbackHolds) {
     const fence = ensureFence(home, a, d);
