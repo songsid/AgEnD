@@ -70,6 +70,7 @@ import type { RequestContextLaunchIdle, RequestContextLaunchRetirement } from ".
 import { requestContextDigest } from "./request-context-store.js";
 import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
+import { updateRequestContextMode } from "./update-request-context.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
 import type { RequestContextStartPreparation, RequestContextDaemonWork } from "./request-context-start.js";
@@ -2351,10 +2352,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On). Request-context isn't on this
-   * line yet (#4519), so nothing can be On; #4519's wiring replaces this with its installation state (S-261's gate).
+   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On; S-261). On when this fleet's own
+   * publication serves (active or draining) or the persisted installation says so; an unreadable state counts as On.
+   * Asked only on `barrier.arm` and the idle question, never on the tick.
    */
-  private updateRequestContextOn(): boolean { return false; }
+  private updateRequestContextOn(): boolean {
+    const live = requestContextInstalledMode(this.requestContextPolicy);
+    if (live === "active" || live === "draining") return true;
+    return updateRequestContextMode(this.dataDir) !== "off";
+  }
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;

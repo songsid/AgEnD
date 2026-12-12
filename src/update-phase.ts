@@ -7,8 +7,8 @@
  * version>` (never a dist-tag), and is read again from the INSTALLED package.json before the trial (§10.1). Absent or
  * malformed is 0.
  *
- * Until the flip (S-261, after 2.4.0 and the leader's call) the transaction is also switched off here: no release
- * declares `updateTx` yet, and `AGEND_UPDATE_TX` must be "1" for selection to consider Phase 2 at all.
+ * S-261 (the flip, leader 12-12): releases declare `updateTx` 1 and the switch is on unless `AGEND_UPDATE_TX` is "0", the
+ * way back to today's updater alone.
  */
 import type { PreflightClass } from "./update-readiness.js";
 
@@ -27,7 +27,7 @@ export function targetUpdateTx(run: (command: string, args: string[]) => { statu
 }
 
 export interface PhaseInputs {
-  /** `AGEND_UPDATE_TX`: the switch, "1" to consider Phase 2 (off until S-261). */
+  /** The switch: on unless `AGEND_UPDATE_TX` is "0" (S-261). */
   switchedOn: boolean;
   preflightClass: PreflightClass;
   runningTx: number;

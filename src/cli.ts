@@ -1619,10 +1619,10 @@ program
   .option("--stable", "Install from the stable channel, even from a beta install (may go back a version)")
   .option("--force", "Force reinstall and restart even when already up to date")
   .option("-y, --yes", "Confirm when run from a fleet agent session (this affects every instance)")
-  // Hidden until the transaction is switched on (S-261): with AGEND_UPDATE_TX off no attempt is ever opened for them to act on.
-  .addOption(new Option("--resolve", "Show an interrupted or stuck update and what to do next").hideHelp())
+  // S-261: shown now the transaction is on. --clear stays out of the list: --resolve names it, with the exact argument, when it applies.
+  .option("--resolve", "Show an interrupted or stuck update and what to do next")
   .addOption(new Option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right").hideHelp())
-  .addOption(new Option("--recover", "Recover an interrupted update whose updater is gone").hideHelp())
+  .option("--recover", "Recover an interrupted update whose updater is gone")
   .addOption(new Option("--go-back <attempt>", "Go back to the version before a committed update (Settings → Version offers it)").hideHelp())
   .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
     // S-327: Go back acts on a committed attempt's retained artifacts only (no npm); it stops and restarts the fleet.
@@ -1999,14 +1999,15 @@ program
     }
 
     // ── M-3770 2.5: the update transaction (Phase 2), only where selection says so; Phase 1 below otherwise, unchanged ──
-    // The journal comes first (Fable #4551 F1): an open or unresolved attempt refuses either updater. Until the flip
-    // (S-261) the switch is off and nothing more is asked — no registry read, no readiness run.
+    // The journal comes first (Fable #4551 F1): an open or unresolved attempt refuses either updater. S-261: the switch is
+    // on unless AGEND_UPDATE_TX=0 (the way back to today's updater alone); off, nothing more is asked — no registry read,
+    // no readiness run.
     {
       const phase = await import("./update-phase.js");
       const { readCurrent } = await import("./update-journal.js");
       const journal = readCurrent(DATA_DIR);
       const service = await transactionServiceOf();
-      const switchedOn = process.env.AGEND_UPDATE_TX === "1";
+      const switchedOn = process.env.AGEND_UPDATE_TX !== "0";
       const runQuiet = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf-8", timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] }); return { status: r.status, stdout: r.stdout ?? "" }; };
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.
@@ -2036,8 +2037,8 @@ program
         targetTx: switchedOn && targetVersion ? phase.targetUpdateTx(runQuiet, "npm", "@songsid/agend", targetVersion) : 0,
         service: service.kind,
         systemUnit: service.system, root: (process.getuid?.() ?? 0) === 0,
-        // S-230's request-context isn't on this line until #4519; its state replaces this then (gate (b)).
-        requestContext: "off",
+        // S-261 gate (b): S-230's persisted mode; On or unreadable keeps today's updater.
+        requestContext: switchedOn ? (await import("./update-request-context.js")).updateRequestContextMode(DATA_DIR) : "off",
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
       });
