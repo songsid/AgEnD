@@ -542,6 +542,26 @@ export function activityText(it, replyMins, agentMins) {
 }
 /** How strong the highlight is: 1 just after a reply, down to 0 at REPLY_FRESH_MIN minutes. */
 export function replyFade(mins) { return mins == null || mins >= REPLY_FRESH_MIN ? 0 : 1 - mins / REPLY_FRESH_MIN; }
+/**
+ * M-4452 (the user 12-12): the time + % column as wide as the widest row's own time and %, not the 8.6em kept for the
+ * longest possible ("yesterday 100%"): the column sits right before the ★ (the name takes the rest), and every row's time
+ * still starts at the same x. Measured from what each row shows (its children, left-aligned, so the column's own width
+ * never feeds back), set on the list as --inst-meta-w; until measured, or with nothing to measure, the CSS keeps 8.6em.
+ */
+export function sizeMetaColumn(listEl) {
+  if (!listEl || !listEl.querySelectorAll || !listEl.style || typeof listEl.style.setProperty !== "function") return;
+  let widest = 0;
+  for (const meta of listEl.querySelectorAll(".inst-meta")) {
+    const shown = [...meta.children].filter(k => typeof k.getClientRects === "function" && k.getClientRects().length > 0);
+    if (!shown.length) continue;
+    const first = shown[0].getBoundingClientRect(), last = shown[shown.length - 1].getBoundingClientRect();
+    widest = Math.max(widest, last.right - first.left);
+  }
+  const value = widest > 0 ? `${Math.ceil(widest)}px` : "";
+  const now = typeof listEl.style.getPropertyValue === "function" ? listEl.style.getPropertyValue("--inst-meta-w") : null;
+  if (now === value) return;
+  if (value) listEl.style.setProperty("--inst-meta-w", value); else listEl.style.removeProperty("--inst-meta-w");
+}
 /** The highlight's strength on the row, through the CSSOM (style-src has no 'unsafe-inline'). */
 function paintReply(el, fade) {
   if (!el) return;
@@ -758,6 +778,16 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const pinned = shown.active && active && byName.has(active) ? active : null;
   const listed = pinned ? shown.groups.map((x) => ({ ...x, names: x.names.filter((n) => n !== pinned) })).filter((x) => x.names.length) : shown.groups;
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
+  // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
+  // list's width changes (a narrow row shows the short time).
+  useLayoutEffect(() => { sizeMetaColumn(list.current); });
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || typeof ResizeObserver !== "function") return undefined;
+    const ro = new ResizeObserver(() => sizeMetaColumn(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const backends = [...new Set(items.map((it) => it.backend).filter((b) => typeof b === "string" && b))].sort((a, b) => backendLabel(a).localeCompare(backendLabel(b)));
   const toggle = (g) => { const c = new Set(navStore.get().collapsed); if (c.has(g)) c.delete(g); else c.add(g); setCollapsed(c); };
   // From the store, not this render's copy: two clicks before the next render must both count.
@@ -839,9 +869,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    // M-4428: the share follows the time where the user asked for it — compact rows and the phone's detailed list; the
-    // desk's detailed rows keep their % column on the first line (and their second line as it was).
-    const metaRow = compact || drawerLayout(), share = metaRow ? ctxText(it) : "";
+    // M-4428: a compact row's share follows its time. M-4456 (the user 12-13): the phone's detailed rows are the desk's —
+    // the % on the name's line, the other name and the time on the second.
+    const share = compact ? ctxText(it) : "";
     const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」).
@@ -877,9 +907,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
       <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${label}>${label}</span>
-          ${!compact ? html`<span class="v-meta">${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
+          ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
-          ${metaRow && (act || share) ? html`<span class="inst-meta">
+          ${compact && (act || share) ? html`<span class="inst-meta">
             ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
             ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
             ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
