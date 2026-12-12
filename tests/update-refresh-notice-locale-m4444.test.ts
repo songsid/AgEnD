@@ -43,7 +43,7 @@ const CASES: Array<{ name: string; run: () => ReturnType<typeof refreshServiceDe
   { name: "no version", run: () => refresh(host({ version: "" })),
     en: `${BIN} reports no version (expected v2.5.1), so the service definition wasn't refreshed`, zh: `${BIN} 沒有回報版本（應為 v2.5.1），所以服務設定沒有重新整理` },
   { name: "install exit", run: () => refresh(host({ installStatus: 3 })),
-    en: "the service definition couldn't be refreshed (exit 3)", zh: "服務設定無法重新整理（結束代碼 3）" },
+    en: "the service definition couldn't be refreshed (exit 3)", zh: "服務設定無法重新整理（結束碼 3）" },
   { name: "install didn't finish (no exit status: a signal or a spawn error)", run: () => refresh(host({ installStatus: null })),
     en: "the service definition couldn't be refreshed (the install didn't finish)", zh: "服務設定無法重新整理（安裝沒有完成）" },
   { name: "reload failed, unchanged", run: () => refresh(host({ changes: false, reloadFails: true })),

@@ -3518,7 +3518,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "update.refresh.launchd": "這個更新程式不會重新整理 launchd 工作",
     "update.refresh.wrong_version": "{0} 回報的版本是 {1}，不是 v{2}，所以服務設定沒有重新整理",
     "update.refresh.no_version": "{0} 沒有回報版本（應為 v{1}），所以服務設定沒有重新整理",
-    "update.refresh.install_failed": "服務設定無法重新整理（結束代碼 {0}）",
+    "update.refresh.install_failed": "服務設定無法重新整理（結束碼 {0}）",
     "update.refresh.install_unfinished": "服務設定無法重新整理（安裝沒有完成）",
     "update.refresh.reload_failed": "systemd 需要重新載入 AgEnD 的服務，但重新載入失敗",
     "update.refresh.reload_failed_changed": "AgEnD 的服務已更新，但 systemd 無法重新載入",
