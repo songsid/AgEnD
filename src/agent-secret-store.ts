@@ -57,6 +57,11 @@ function nameOf(name: unknown): string {
   if (!validSecretName(name)) throw new AgentSecretError("invalid_name");
   return name;
 }
+function programLabel(executable: string): string {
+  const label = basename(executable);
+  return /^[A-Za-z0-9._-]{1,80}$/.test(label) ? label : "[redacted]";
+}
+
 function view(name: string, record: RecordData): AgentSecretView {
   const { level, state, fields, test, savedBy, savedAt, source } = record;
   return { v: 1, name, level, state, test, savedBy, savedAt: new Date(savedAt).toISOString(), source,
@@ -259,9 +264,8 @@ export class AgentSecretStore {
   recordUses(selected: AgentSecretUse[], executable: string): void {
     if (!selected.some(item => item.level === "top_secret")) return;
     this.withWrite(false, () => {
-      const command = basename(executable);
-      const safe = /^[A-Za-z0-9._-]{1,80}$/.test(command) &&
-        selected.every(item => Object.values(item.fields).every(value => !command.includes(value))) ? command : "[redacted]";
+      const command = programLabel(executable);
+      const safe = selected.every(item => Object.values(item.fields).every(value => !command.includes(value))) ? command : "[redacted]";
       for (const item of selected) {
         const name = nameOf(item.name);
         const record = this.require(name);
@@ -364,16 +368,17 @@ export class AgentSecretStore {
     });
   }
 
-  finishTest(nameInput: unknown, revision: string, command: string, exit: number, at: number = Date.now()): AgentSecretView | null {
+  finishTest(nameInput: unknown, revision: string, argv: readonly string[], exit: number, at: number = Date.now()): AgentSecretView | null {
     const name = nameOf(nameInput);
     return this.withWrite(false, () => {
       const record = this.read(name);
       if (!record || record.revision !== revision) return null;
-      // Command strings are metadata. Refuse to persist any field's value even if it is shorter than the pipe mask limit.
-      for (const value of Object.values(record.fields).sort((a, b) => b.length - a.length)) {
-        if (command.includes(value)) { command = "[redacted]"; break; }
-      }
-      record.test = { state: exit === 0 ? "passed" : "failed", command: command.slice(0, 200), exit, at };
+      // Arguments may contain values from unrelated records. Only the program label
+      // can reach the sidecar and notice. Keep the existing same-record redaction.
+      const line = argv.join(" ");
+      const command = Object.values(record.fields).some(value => line.includes(value))
+        ? "[redacted]" : programLabel(argv[0] ?? "");
+      record.test = { state: exit === 0 ? "passed" : "failed", command, exit, at };
       if (exit === 0 && record.state === "split" && Object.hasOwn(record.fields, "raw")) {
         delete record.fields.raw;
         record.revision = randomUUID();
