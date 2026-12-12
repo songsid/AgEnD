@@ -115,6 +115,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
 
   it("notes kept on disk are carried after a restart even with no child left (the controller is made on first use)", () => {
     const h = fleet();
+    h.fm.saveFleetConfig.mockRestore(); // persist the parent nonce along with the held note
     (h.fm.subTopics() as any).hold("dev", { kind: "closed", title: "Fix", child: "dev-sub1", text: "B." });
     const restarted = new FleetManager(h.dataDir) as any;
     restarted.loadConfig(join(h.dataDir, "fleet.yaml"));
@@ -440,5 +441,57 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(wire.filter((m) => m.type === "fleet_inbound" && m.content === "conclude")).toHaveLength(1);
     expect(fence.stillCurrent()).toBe(true);
     expect(typeof payload.meta.sub_topic_op).toBe("string");
+  });
+});
+
+describe("sub-topic removal and guest scope", () => {
+  it("refuses tool discard even with a creator grant or a self-delete", async () => {
+    const { fm } = fleet();
+    fm.fleetConfig.instances.kid = { working_directory: "/fixture", parent: "dev", sub_topic: { ...record, folder: "worktree" } };
+    const remove = vi.spyOn(fm, "removeInstanceAndTopic").mockResolvedValue({ deleted: true });
+    for (const grant of [() => true, undefined]) {
+      const reply = vi.fn();
+      await fm.lifecycle.handleDelete({ name: "kid", discard_changes: true }, reply, grant);
+      expect(reply).toHaveBeenCalledWith(null, expect.stringMatching(/person/i));
+    }
+    fm.fleetConfig.instances.kid.sub_topic = record;
+    await fm.lifecycle.handleDelete({ name: "kid" }, vi.fn());
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("excludes children from legacy and explicit guest grants and hides worktree paths", async () => {
+    const { guestChatRefusal, guestMessage } = await import("../src/web-guest-access.js");
+    const { fm } = fleet();
+    fm.fleetConfig.instances.kid = { working_directory: "/fixture", parent: "dev", sub_topic: record };
+    fm.fleetConfig.web = { guests: { enabled: true } };
+    const owner = { adapterId: "a", userId: "1" };
+    fm.worlds.set("a", { accessManager: { isAllowed: () => true, getMode: () => "locked" } });
+    fm.getInstanceAdapterId = () => "a";
+    const guest = { owner, scope: () => fm.guestScope(owner), chat: () => true } as any;
+    for (const grants of [undefined, { "a:1": { instances: ["dev", "kid"] } }]) {
+      fm.fleetConfig.web.guests.grants = grants;
+      expect([...guest.scope()]).toEqual(["dev"]);
+      expect(guestChatRefusal(guest, "kid")?.status).toBe(404);
+    }
+    expect(guestMessage({ instance: "dev", subTopic: { kind: "closed", title: "A", path: "/private" } } as any, guest)).not.toHaveProperty("subTopic.path");
+  });
+
+  it("removes only a dedicated folder on committed deletion", async () => {
+    const { authorizeExplicitInstanceRemoval } = await import("../src/instance-removal.js");
+    const { existsSync, symlinkSync } = await import("node:fs");
+    const { fm, dataDir, parentDir } = fleet();
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    vi.spyOn(fm.lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    const root = join(dataDir, "sub-topics");
+    mkdirSync(root);
+    for (const name of ["owned", "linked", "other"]) {
+      const folder = join(root, name);
+      if (name === "linked") symlinkSync(parentDir, folder, "dir");
+      else mkdirSync(folder);
+      fm.fleetConfig.instances[name] = { working_directory: name === "other" ? parentDir : folder, parent: "dev", sub_topic: record };
+      await fm.lifecycle.remove(name, authorizeExplicitInstanceRemoval("sub-topic-retention"));
+      expect(existsSync(folder)).toBe(name !== "owned");
+      expect(existsSync(parentDir)).toBe(true);
+    }
   });
 });

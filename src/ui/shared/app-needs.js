@@ -75,8 +75,10 @@ export const configDetail = (item) => {
 // M-4350 PR 2 (leader copy PASS, F): a sub-topic due for deletion with uncommitted work — its title names it and where.
 register("subTopicNeeds", {
   en: { title: "Sub-topic {0} has uncommitted changes in {1}", body: "It is due to be deleted. Its branch {0} stays either way.",
+    files: "Files to commit ({0})", privateFiles: "Some files weren't committed automatically because they may be private. Review them in the worktree and commit them there yourself.",
     keep: "Keep", commit: "Commit to the branch", discard: "Discard", kept: "Kept. The folder stays at {0}." },
   "zh-TW": { title: "子主題 {0} 在 {1} 有尚未提交的變更", body: "它即將被刪除。不論選哪一項，分支 {0} 都會保留。",
+    files: "將提交的檔案（{0}）", privateFiles: "有些檔案可能含機密，沒有自動提交。請在工作資料夾裡檢查後自行提交。",
     keep: "保留", commit: "提交到分支", discard: "捨棄", kept: "已保留，資料夾仍在 {0}。" },
 });
 export const reasonText = (item) => item.subTopicPending ? t("subTopicNeeds.title", item.subTopicPending.title, item.subTopicPending.path)
