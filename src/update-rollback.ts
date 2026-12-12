@@ -49,6 +49,12 @@ export interface RollbackDeps {
   };
   /** Wait for fleet.lock to hold a `fleet` record with this nonce; its pid, or null on timeout — or sooner, once `exited`. */
   waitTakeover(nonce: string, exited?: () => boolean): number | null;
+  /**
+   * S-261 (the #5177 proof run): `hand-back` — the restarted previous version has taken the attempt's held inbox and
+   * deferred jobs back and acknowledged them (design §10: a rollback hands back "through the existing hand-back"), as
+   * abandon's `handBack`. Bounded by the caller; false: not yet (the attempt stays open and resumes).
+   */
+  handBack(attempt: AttemptRecord): boolean;
   newNonce?(): string;
   io?: JournalIo;
 }
@@ -223,6 +229,16 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
   const started = startGeneration(home, a, "rollback", fenceHandle, d);
   a = started.attempt;
   if (!started.ok) return fail(started.reason, started.manual);
+
+  // 4b. S-261 (the #5177 proof run): the rollback generation takes the held work back before the attempt closes — the
+  // inbox (the old fleet's items and the trial's) and the deferred jobs, each claimed and acknowledged by the fleet's
+  // hand-back walk (handbackDue: `rolling-back`, `restart-old` journaled, this generation). Until then the attempt stays
+  // open and a later run resumes the wait; a held message is never left behind in a closed attempt.
+  if (!steps.done("hand-back")) {
+    if (!steps.done("restart-old")) steps.record("restart-old");
+    if (!d.handBack(a)) return fail("the previous version didn't take the held messages and jobs back yet; it resumes on the next start", false);
+    steps.record("hand-back");
+  }
 
   // 5. the route off, the manager reloaded, rolled-back
   if (id.ownership.service && !steps.done("route-removed")) {

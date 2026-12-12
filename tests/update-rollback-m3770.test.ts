@@ -103,6 +103,8 @@ function world(): World {
         },
       },
       waitTakeover: nonce => { const r = readFleetLockRecord(home); return r?.role === "fleet" && r.nonce === nonce ? r.pid : null; },
+      // S-261: the previous version takes the held work back (nothing held in these cases unless a test says so).
+      handBack: () => handedBackAnswer(),
       io: { ...defaultJournalIo, step: () => { if (crashAt !== undefined && ++n === crashAt) throw new Error(`crash at journal step ${crashAt}`); } },
     };
   };
@@ -115,6 +117,8 @@ const endState = (w: World) => ({
   version: JSON.parse(readFileSync(join(w.o.packagePath, "package.json"), "utf8")).version, unit: readFileSync(w.fragment, "utf8"),
   dropIn: existsSync(dropInPath(w.o.service!)), journal: readCurrent(w.home).state, lockRole: readFleetLockRecord(w.home)?.role,
 });
+
+let handedBackAnswer: () => boolean = () => true;
 
 describe("M-3770 2.5: the recovery runner resumes a rollback (recover.cjs --run, its hands injected)", () => {
   it("the updater gone mid-trial: the runner takes the three locks, settles, rolls back through the driver, releases", () => {
@@ -340,5 +344,37 @@ describe("M-3770 2.5: the rollback, end to end on a scratch world", () => {
     // The never-acknowledged start did take over: the retry recognises it and acknowledges it.
     expect(rollBack(w.home, current(w.home), d)).toMatchObject({ ok: true });
     expect(endState(w)).toMatchObject({ version: "2.4.0", journal: "none", lockRole: "fleet" });
+  });
+});
+
+describe("S-261 (the #5177 proof run): a rollback hands the held work back before it closes", () => {
+  afterEach(() => { handedBackAnswer = () => true; });
+  it("restart-old, then hand-back, are journaled after the previous version is acknowledged and before the route comes off and rolled-back", () => {
+    const w = world();
+    const asked: string[] = [];
+    handedBackAnswer = () => { asked.push("hand-back asked"); return true; };
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    expect(asked).toEqual(["hand-back asked"]);
+    expect(steps.indexOf("restart-old")).toBeGreaterThan(steps.indexOf("start-acknowledged"));
+    expect(steps.indexOf("hand-back")).toBeGreaterThan(steps.indexOf("restart-old"));
+    if (steps.includes("route-removed")) expect(steps.indexOf("route-removed")).toBeGreaterThan(steps.indexOf("hand-back"));
+    expect(r.attempt.stage).toBe("rolled-back");
+  });
+
+  it("not handed back yet: the attempt stays open in rolling-back (a later run resumes the wait), never rolled-back with a held message behind", () => {
+    const w = world();
+    handedBackAnswer = () => false;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r).toMatchObject({ ok: false, manual: false, reason: expect.stringMatching(/didn't take the held messages and jobs back yet/) });
+    expect(readCurrent(w.home)).toMatchObject({ state: "open", attempt: { stage: "rolling-back" } });
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    expect(steps).toContain("restart-old");
+    expect(steps).not.toContain("hand-back");
+    handedBackAnswer = () => true;                                            // resumed: the wait is all that's left
+    const again = rollBack(w.home, current(w.home), w.deps());
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(again.attempt.stage).toBe("rolled-back");
   });
 });

@@ -209,15 +209,20 @@ export function updateTrialRefusal(): Error & { code: string; retryAfterMs: numb
 /**
  * §2.3 / §2.6 (rev 15, Fable #4536): when the fleet walks the hand-back — keyed on durable facts, never on the latest
  * substep (a re-restart of the old fleet journals `start-planned`/`start-acknowledged` while the wait goes on): the
- * attempt is `abandoning`, its history has `restart-old` and lacks `hand-back`, and this fleet (`own`: its handoff nonce
- * and pid) is the attempt's consumed, not-dead `old` generation. A stale or replaced old fleet never walks.
+ * attempt's history in its way-back stage has `restart-old` and lacks `hand-back`, and this fleet (`own`: its handoff
+ * nonce and pid) is that stage's consumed, not-dead generation. A stale or replaced old fleet never walks.
+ * - `abandoning`: the `old` generation (the fleet that never stopped, or abandon's restart of it);
+ * - `rolling-back` (S-261, the #5177 proof run; design §10 "on a rollback… through the existing hand-back"): the
+ *   `rollback` generation — the previous version restarted after a trial that didn't prove itself takes the attempt's
+ *   held inbox (the old fleet's items and the trial's) and deferred jobs back, the same way.
  */
 export function handbackDue(attempt: AttemptRecord, own: { nonce: string; pid: number }): boolean {
-  if (attempt.stage !== "abandoning") return false;
-  const steps = attempt.history.filter(h => h.stage === "abandoning").map(h => h.substep);
+  const gen = attempt.stage === "abandoning" ? "old" : attempt.stage === "rolling-back" ? "rollback" : null;
+  if (!gen) return false;
+  const steps = attempt.history.filter(h => h.stage === attempt.stage).map(h => h.substep);
   if (!steps.includes("restart-old") || steps.includes("hand-back")) return false;
   const fleets = (Array.isArray(attempt.fleets) ? attempt.fleets : []) as { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean }[];
-  return fleets.some(g => g.gen === "old" && g.nonce === own.nonce && g.consumed === true && !g.dead && g.pid === own.pid);
+  return fleets.some(g => g.gen === gen && g.nonce === own.nonce && g.consumed === true && !g.dead && g.pid === own.pid);
 }
 
 export interface HandbackPorts {

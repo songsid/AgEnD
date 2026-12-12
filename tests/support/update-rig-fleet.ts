@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { acquireFleetLock, releaseFleetLock } from "../../src/fleet-lock.js";
 import { serviceLockSenderLive } from "../../src/service-lock.js";
 import { serveControl } from "../../src/update-control.js";
-import { claimHandoff, fleetStartGate, readCurrent } from "../../src/update-journal.js";
+import { claimHandoff, fleetStartGate, readCurrent, writeInboxItem } from "../../src/update-journal.js";
 import { QuiescenceBarrier, handbackDue } from "../../src/update-quiescence.js";
 
 const [home, label] = [process.argv[2]!, process.argv[3] ?? "fleet"];
@@ -36,6 +36,7 @@ try {
 } catch (err) { say(`no lock: ${(err as Error).message}`); process.exit(4); }
 writeFileSync(join(home, "fleet.pid"), `${process.pid}\n`);
 const self = { nonce: lock.record.nonce, pid: process.pid };
+let heldWritten = false;
 say(`up nonce=${self.nonce}`);
 
 const done = { status: "ok" as const, value: "done" };
@@ -47,6 +48,11 @@ const timer = setInterval(() => {
         "status": () => ({ status: "ok", value: self }),
         "barrier.arm": () => { const v = process.env.RIG_BUSY === "1" ? "busy" : "held"; say(`barrier ${v}`); return { status: "ok", value: v }; },
         "trial.prove": () => {
+          // S-261: RIG_HELD — a person's message held while the trial runs (the attempt's ONE inbox), for the way back to hand on.
+          if (process.env.RIG_HELD === "1" && !heldWritten) {
+            const open = readCurrent(home);
+            if (open.state === "open") { writeInboxItem(home, open.attempt.id, 1, "web", { kind: "copy", body: { type: "fleet_inbound", content: "RIG-HELD", targetSession: "desk", meta: {} }, target: "desk" }); heldWritten = true; say("held RIG-HELD"); }
+          }
           const healthy = process.env.RIG_UNHEALTHY !== "1";
           say(`prove ${healthy ? "healthy" : "unhealthy"}`);
           return { status: "ok", value: { nonce: self.nonce, pid: self.pid, healthy, problems: healthy ? [] : ["the rig says unhealthy"], adapters: { total: 0, connected: 0 } } };
@@ -60,7 +66,9 @@ const timer = setInterval(() => {
     const read = readCurrent(home);
     if (read.state === "open" && handbackDue(read.attempt, self)) {
       const r = new QuiescenceBarrier(home).runHandback(read.attempt, {
-        log: () => {}, lookup: () => null, claim: () => "missing", admitCopy: () => null, runDeferred: () => {}, recordInterrupted: () => {},
+        log: () => {}, lookup: () => null, claim: () => "claimed",
+        admitCopy: (key, body, target) => { say(`hand-back admitted ${target} ${(body as { content?: string }).content ?? "?"}`); return { deliveryId: `rig:${key}` }; },
+        runDeferred: () => {}, recordInterrupted: () => {},
       }, self);
       if (r.walked) say(`hand-back walked acked=${r.acked}`);
     }

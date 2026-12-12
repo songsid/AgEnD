@@ -1836,8 +1836,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async startUpdateHandback(nonce = process.env.AGEND_UPDATE_HANDOFF ?? "", waitMs = 15_000, sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))): Promise<void> {
     if (!/^[0-9a-f]{32}$/.test(nonce)) return;
     const own = { nonce, pid: process.pid };
-    const mine = (a: UpdateAttemptRecord) => a.stage === "abandoning"
-      && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === "old" && g.nonce === nonce) === true;
+    // The way back's restarted generation: abandon's `old`, or (S-261, the #5177 proof run) a rollback's `rollback` — the
+    // previous version restarted after a trial that didn't prove itself takes the held work back the same way.
+    const wayBack = (a: UpdateAttemptRecord) => a.stage === "abandoning" ? "old" : a.stage === "rolling-back" ? "rollback" : null;
+    const mine = (a: UpdateAttemptRecord) => { const gen = wayBack(a);
+      return gen !== null && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === gen && g.nonce === nonce) === true; };
     const until = performance.now() + waitMs;
     for (;;) {
       const read = readUpdateJournal(this.dataDir);
