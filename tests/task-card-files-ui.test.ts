@@ -362,6 +362,181 @@ describe("files on the card", () => {
   });
 });
 
+describe("M-4408: a text file's Show has Copy, which copies the whole raw file (as the chat's text card, M-4385)", () => {
+  /** A clipboard to watch: write() (with or without ClipboardItem) and writeText(). */
+  function clipboard(opts: { item: boolean }) {
+    const got: string[] & { via?: string[] } = [];
+    got.via = [];
+    const clip = {
+      async writeText(t: string) { got.via!.push("writeText"); got.push(t); },
+      async write(items: any[]) { got.via!.push("write"); for (const it of items) { const blob = await it.data["text/plain"]; got.push(await blob.text()); } },
+    };
+    Object.defineProperty(globalThis.navigator, "clipboard", { value: clip, configurable: true });
+    (globalThis as any).isSecureContext = true;
+    if (opts.item) (globalThis as any).ClipboardItem = class { data: any; constructor(d: any) { this.data = d; } };
+    else delete (globalThis as any).ClipboardItem;
+    return got;
+  }
+  afterEach(() => {
+    delete (globalThis as any).ClipboardItem;
+    Object.defineProperty(globalThis.navigator, "clipboard", { value: undefined, configurable: true });
+    (globalThis as any).isSecureContext = false;
+  });
+  const LONG = Array.from({ length: 451 }, (_, i) => `- line ${i + 1}`).join("\n");
+  const ID_JSON = "6".repeat(32), ID_GONE = "7".repeat(32);
+  const setFiles = (list: any[]) => { DETAIL = { attachments: list }; CARDS = [card({ attachmentCount: list.length })]; };
+  const row = (name: string) => qa(".tp-files .tf-row").find((r) => text(r.querySelector(".tf-name")) === name)!;
+  const reads = (id: string) => calls.filter((c) => c.path === `/ui/tasks/files/${id}`).length;
+  const copyBtn = (r: any) => r.querySelector(".tf-text .tf-copy");
+  const showBtn = (r: any) => r.querySelector(".tf-text button");
+
+  it.each([[true], [false]])("before Show, ClipboardItem %s: all 451 lines are copied, the button says Copied, one read; Show reuses it and still folds at 200", async (item) => {
+    setFiles([file(ID.md, "survivor-design.md", "document", LONG.length)]);
+    FILE_BODIES.set(ID.md, LONG);
+    await mount(); await open();
+    const got = clipboard({ item });
+    expect(text(copyBtn(row("survivor-design.md")))).toBe("Copy");
+    fire(copyBtn(row("survivor-design.md")), "click"); await settle(12);
+    expect([...got]).toEqual([LONG]);
+    expect(got.via).toEqual([item ? "write" : "writeText"]);   // with ClipboardItem, the click's own write carries the read
+    expect(text(copyBtn(row("survivor-design.md")))).toBe("Copied");
+    expect(reads(ID.md)).toBe(1);
+    fire(showBtn(row("survivor-design.md")), "click"); await settle(12);
+    expect(reads(ID.md), "Show reuses Copy's read").toBe(1);
+    expect(row("survivor-design.md").querySelectorAll(".tf-body li").length).toBe(200);
+    expect(text(row("survivor-design.md").querySelector(".tf-more"))).toBe("Show all 451 lines");
+  });
+
+  it("after Show, a JSON file is copied as written (Show draws it re-indented), with no second read", async () => {
+    const raw = '{"a":1,"b":[2,3]}';
+    setFiles([file(ID_JSON, "data.json", "document", raw.length)]);
+    FILE_BODIES.set(ID_JSON, raw);
+    await mount(); await open();
+    const got = clipboard({ item: true });
+    fire(showBtn(row("data.json")), "click"); await settle(12);
+    expect(text(row("data.json").querySelector(".tf-body"))).toContain('"a": 1');
+    fire(copyBtn(row("data.json")), "click"); await settle(12);
+    expect([...got]).toEqual([raw]);
+    expect(got.via, "already read: the usual copy").toEqual(["writeText"]);
+    expect(reads(ID_JSON)).toBe(1);
+  });
+
+  it.each([[true], [false]])("over the 1 MiB cap, or gone, ClipboardItem %s: nothing is copied, the note says why, the button says Copy failed", async (item) => {
+    setFiles([file(ID.big, "huge.txt", "document", 2 * 1024 * 1024), file(ID_GONE, "missing.txt", "document", 10)]);
+    await mount(); await open();
+    const got = clipboard({ item });
+    fire(copyBtn(row("huge.txt")), "click"); await settle(12);
+    expect([[...got], text(row("huge.txt").querySelector(".tf-note")), text(copyBtn(row("huge.txt")))]).toEqual([[], "This file is too large to show here. Download it.", "Copy failed"]);
+    expect(reads(ID.big), "over the cap: never fetched").toBe(0);
+    fire(copyBtn(row("missing.txt")), "click"); await settle(12);
+    expect([got.length, text(row("missing.txt").querySelector(".tf-note")), text(copyBtn(row("missing.txt")))]).toEqual([0, "This file is no longer available.", "Copy failed"]);
+  });
+
+  it("the button goes back to Copy after a moment", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 5)]);
+    FILE_BODIES.set(ID.md, "# Hi");
+    await mount(); await open();
+    clipboard({ item: false });
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    expect(text(copyBtn(row("notes.md")))).toBe("Copied");
+    await new Promise((r) => setTimeout(r, 1300)); await settle(4);
+    expect(text(copyBtn(row("notes.md")))).toBe("Copy");
+  });
+
+  it("Show pressed while Copy's read is on its way joins it (one fetch), and opens when it lands", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 20)]);
+    await mount(); await open();
+    const got = clipboard({ item: false });
+    let release!: (body: string) => void;
+    const prev = (globalThis as any).fetch;
+    (globalThis as any).fetch = (path: string, o: any = {}) => {
+      if (!path.startsWith("/ui/tasks/files/")) return prev(path, o);
+      calls.push({ method: "GET", path, body: null });
+      return new Promise((r) => { release = (body) => { const b = new TextEncoder().encode(body); r({ ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); }; });
+    };
+    try {
+      fire(copyBtn(row("notes.md")), "click"); await settle(4);
+      fire(showBtn(row("notes.md")), "click"); await settle(4);
+      release("# Joined\nbody"); await settle(12);
+      expect([...got]).toEqual(["# Joined\nbody"]);
+      expect(text(showBtn(row("notes.md")))).toBe("Hide");
+      expect(row("notes.md").querySelector(".tf-body h1, .tf-body h2, .tf-body h3")).toBeTruthy();
+      expect(reads(ID.md)).toBe(1);
+    } finally { (globalThis as any).fetch = prev; }
+  });
+
+  it("a write refused at once, then a read that fails, leaves no unhandled rejection; Copy failed", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 20)]);
+    await mount(); await open();
+    clipboard({ item: true });
+    (globalThis.navigator as any).clipboard.write = async () => { throw new Error("NotAllowedError"); };   // refuses before reading the blob
+    let fail!: () => void;
+    const prev = (globalThis as any).fetch;
+    (globalThis as any).fetch = (path: string, o: any = {}) => path.startsWith("/ui/tasks/files/")
+      ? new Promise((r) => { fail = () => r({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }); })
+      : prev(path, o);
+    const unhandled: unknown[] = [], on = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", on);
+    try {
+      fire(copyBtn(row("notes.md")), "click"); await settle(4);
+      fail(); await settle(12);
+      await new Promise((r) => setTimeout(r, 20));
+      expect([unhandled, text(copyBtn(row("notes.md")))]).toEqual([[], "Copy failed"]);
+    } finally { process.off("unhandledRejection", on); (globalThis as any).fetch = prev; }
+  });
+
+  it.each([[true], [false]])("Prism #5175: a Copy whose card is left while its file is read writes nothing; ClipboardItem %s: B's copy stays on the clipboard", async (item) => {
+    const ID_A = "8".repeat(32), ID_B = "9".repeat(32);
+    setFiles([file(ID_A, "a.md", "document", 10), file(ID_B, "b.md", "document", 10)]);
+    FILE_BODIES.set(ID_B, "# B body");
+    await mount(); await open();
+    const got = clipboard({ item });
+    let releaseA!: () => void;
+    const prev = (globalThis as any).fetch;
+    (globalThis as any).fetch = (path: string, o: any = {}) => {
+      if (path !== `/ui/tasks/files/${ID_A}`) return prev(path, o);
+      calls.push({ method: "GET", path, body: null });
+      return new Promise((r) => { releaseA = () => { const b = new TextEncoder().encode("# A body"); r({ ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); }; });
+    };
+    try {
+      fire(copyBtn(row("a.md")), "click"); await settle(4);
+      await mount(); await open();                                   // A's card left the page (and came back as a new one)
+      fire(copyBtn(row("b.md")), "click"); await settle(12);
+      expect([...got]).toEqual(["# B body"]);
+      releaseA(); await settle(12); await new Promise((r) => setTimeout(r, 20));
+      expect([...got], "A, read after its card left, never reaches the clipboard").toEqual(["# B body"]);
+    } finally { (globalThis as any).fetch = prev; }
+  });
+
+  it("Prism #5175: only the newest Copy says how it went — an older one finishing later doesn't overwrite it", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 10)]);
+    FILE_BODIES.set(ID.md, "# Notes");
+    await mount(); await open();
+    clipboard({ item: true });
+    let releaseWrite!: () => void;
+    const gate = new Promise<void>((r) => { releaseWrite = r; });
+    const clip = (globalThis.navigator as any).clipboard;
+    clip.write = async (items: any[]) => { await items[0].data["text/plain"]; await gate; };   // the first Copy's write is slow
+    clip.writeText = async () => { throw new Error("NotAllowedError"); };                     // the second Copy fails at once
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    expect(text(copyBtn(row("notes.md")))).toBe("Copy failed");
+    releaseWrite(); await settle(12);
+    expect(text(copyBtn(row("notes.md"))), "the older Copy finished last: it says nothing").toBe("Copy failed");
+  });
+
+  it("Traditional Chinese: 複製, then 已複製", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 5)]);
+    FILE_BODIES.set(ID.md, "# Hi");
+    i18n.setLang("zh-TW", { store: false });
+    await mount(); await open();
+    clipboard({ item: false });
+    expect(text(copyBtn(row("notes.md")))).toBe("複製");
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    expect(text(copyBtn(row("notes.md")))).toBe("已複製");
+  });
+});
+
 describe("the sheet: nothing covers text, every control is a 44px box on a phone, a running preview has a box of its own", () => {
   const css = readFileSync(fileURLToPath(new URL("../src/ui/shared/task-board.css", import.meta.url)), "utf8");
   const PHONE = "@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {";
