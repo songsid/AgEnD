@@ -58,7 +58,7 @@ export function routeToolCall(
   respond: (result: unknown, error?: string) => void,
   /** #1266: a reply's buttons, prepared by the fleet (never read from the agent's arguments). */
   extra: { replyButtons?: Array<{ id: string; label: string }>; replyPoll?: PollRender;
-    /** M-4302 P3: a Telegram secret ask's link button (the fleet's, like replyButtons). */
+    /** M-4302 P3: a secret ask's dashboard link button (the fleet's, like replyButtons). */
     urlButtons?: Array<{ label: string; url: string }>;
     prepareFiles?(paths: readonly string[]): Promise<import("../contact-auth-files.js").ContactFileLease | undefined>;
     replyFinished?(): Promise<void>;

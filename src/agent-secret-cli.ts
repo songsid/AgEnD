@@ -151,7 +151,7 @@ export async function runAgentSecretCommand(args: string[], deps: {
   if (!parsed) return warn(words.usage, 2);
   let lease: Lease | null = null;
   try {
-    if (parsed.op === "list" || parsed.op === "split" || parsed.op === "test") {
+    if (parsed.op === "exec" || parsed.op === "list" || parsed.op === "split" || parsed.op === "test") {
       lease = deps.takeWriteLease?.() ?? null;
       if (deps.takeWriteLease && !lease && parsed.op !== "list") return warn(t("secret.updating"), 4);
     }
@@ -178,19 +178,26 @@ export async function runAgentSecretCommand(args: string[], deps: {
     if (parsed.op === "split") {
       const result = store.split(parsed.name, parsed.map);
       const fields = Object.keys(result.fields).filter(field => field !== "raw");
-      queueAgentSecretNotice(store, { kind: "split", name: parsed.name, fields });
+      queueAgentSecretNotice(store, { kind: "split", name: parsed.name, level: result.level, fields });
       deps.output.write(fields.join(", ") + "\n");
       return 0;
     }
     const test = parsed.op === "test" ? store.admitTest(parsed.name) : null;
-    const values = chosenValues(test ? [{ all: test.name }] : parsed.op === "exec" ? parsed.select : [], name => test ?? store.use(name));
+    const selected: AgentSecretUse[] = [];
+    const values = chosenValues(test ? [{ all: test.name }] : parsed.op === "exec" ? parsed.select : [], name => {
+      const item = test ?? store.use(name);
+      selected.push(item);
+      return item;
+    });
+    store.recordUses(selected, parsed.command[0]!);
+    if (!test) { lease?.release(); lease = null; }
     let status: number, startFailed = false;
     try { status = await runChild(parsed.command, values, deps.output, deps.errors); }
     catch { status = 5; startFailed = true; }
     if (test) {
       const result = store.finishTest(test.name, test.revision, parsed.command.join(" "), status);
       if (result?.test.state === "passed" || result?.test.state === "failed") {
-        queueAgentSecretNotice(store, { kind: "test", name: test.name, ...result.test });
+        queueAgentSecretNotice(store, { kind: "test", name: test.name, level: test.level, ...result.test });
       }
     }
     return startFailed ? warn(words.child, status) : status;
