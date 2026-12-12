@@ -1508,6 +1508,15 @@ export function claudeBackgroundWorkExitActive(pane: string): boolean {
 export const CLAUDE_AUTO_DENY_COUNTDOWN = /^[ \t]*⚠[ \t]+Claude Code will automatically (?:deny|block) this request in (?:\d+:\d\d|about \d+ (?:minute|second)s?)(?:, to avoid (?:blocking progress on|holding up) an unattended session)?[ \t]*$/;
 
 /** Private request text: excludes history, cursor motion, and native auto-deny countdown. */
+/**
+ * Prism #5165 P2: a dangerous-command request read only from a complete card — Claude's own warning positively identified
+ * in place: the card's top rule, a shell card title as its first row, the command box, the warning (claudeDangerWarning).
+ * A repaint that clipped the title or the top of the card gives null, never a shorter "different" request.
+ */
+function claudeDangerCompleteRequest(pane: string): string | null {
+  return claudeDangerWarning(pane) === null ? null : claudeCommandRequestIdentity(pane) || null;
+}
+
 function claudeCommandRequestIdentity(pane: string): string {
   const rows = pane.replace(/\r/g, "").split("\n");
   let question = -1;
@@ -2420,7 +2429,7 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice, completeRequest: claudeDangerCompleteRequest },
         autoResolutionKey: "claude-dangerous-command-no",
         // Prism #5165 P1: Enter now comes alone, on its own poll; Claude can drop an Enter that lands as it repaints (2.1.306,
         // 2.1.314). Every meaning of Enter on this exact screen (the cursor on No) declines, so it may be sent again.
@@ -2446,7 +2455,7 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true, build: claudeDangerousBlockedNotice, completeRequest: claudeDangerCompleteRequest },
         autoResolutionKey: "claude-dangerous-command-unread",
         retrySafe: { max: 3, afterMs: 4_000 },                 // Esc on this prompt only ever cancels it
         answeredByAgend: true,

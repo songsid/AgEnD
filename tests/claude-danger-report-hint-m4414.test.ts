@@ -262,6 +262,30 @@ describe("M-4433: the daemon pastes the notice built from the screen it answered
     expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
     daemon.freezeRuntimeMonitors();
   });
+  // Prism #5165 P2 (round 5): an ignored No, then a repaint of the SAME card with its title and top border clipped (the
+  // question, choices and footer still there): a shorter fingerprint, not a different request. Then the person resolves
+  // it: no denial.
+  it("an ignored No, then a partial repaint of the same card, then the person resolves it: no notice", async () => {
+    vi.useFakeTimers();
+    const full = onNo(live), rows = full.split("\n");
+    const clipped = rows.slice(rows.findIndex(r => /^╌{10,}/.test(r))).join("\n");   // from the command box down
+    expect(clipped).toContain("Do you want to proceed?");
+    expect(clipped).not.toContain("Bash command");
+    const { daemon, state, keys } = rig(full);
+    daemon.tmux.sendSpecialKey = vi.fn(async (k: string) => {
+      keys.push(k);
+      if (k === "Enter" && state.pane === full) state.pane = clipped;                         // ignored; Claude repaints
+      return true;
+    });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    expect(state.pane).toBe(clipped);
+    state.pane = READY;                                       // the person resolved it themselves
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
   // …and a next screen whose request cannot be read (a cold-resume prompt has no command card) is ambiguous: A stays
   // unconfirmed, and when that dialog is dismissed nothing is reported for A.
   it("A's key, then at once a blocking dialog with no readable request: ambiguous, no notice", async () => {

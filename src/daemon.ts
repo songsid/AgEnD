@@ -5676,7 +5676,7 @@ export class Daemon extends EventEmitter {
                   // both refusals) instead of replacing it.
                   const owed = this.pendingDialogNotice;
                   noticeAttempt = ++this.dialogNoticeAttempt;
-                  noticeRequest = Daemon.requestOf(dialog, keyScreen) || undefined;
+                  try { noticeRequest = notice.completeRequest?.(keyScreen) || undefined; } catch { noticeRequest = undefined; }
                   this.pendingDialogNotice = owed && owed.label === notice.label
                     ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
                     : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
@@ -5707,10 +5707,11 @@ export class Daemon extends EventEmitter {
                 ? dialogs.some(candidate => candidate.inputBlocked && Daemon.dialogMatches(candidate, afterKeysPane))
                 : Daemon.dialogMatches(dialog, afterKeysPane);
               if (dialogStillActive) {
-                // Prism #5165 P2: a positively different request on screen right after our key proves ours went away
-                // (its denial is confirmed) though the new one still blocks the paste. The same request, or a screen
-                // whose request cannot be read, proves nothing: that attempt stays unconfirmed.
-                const after = noticeAttempt !== undefined ? Daemon.requestOf(dialog, afterKeysPane) || undefined : undefined;
+                // Prism #5165 P2: a complete, positively different request on screen right after our key proves ours went
+                // away (its denial is confirmed) though the new one still blocks the paste. The same request, a partial
+                // repaint (clipped title or card top), or a screen whose request cannot be read proves nothing.
+                let after: string | undefined;
+                try { after = noticeAttempt !== undefined ? dialog.postDismissNotice?.completeRequest?.(afterKeysPane) || undefined : undefined; } catch { after = undefined; }
                 if (noticeAttempt !== undefined && noticeRequest !== undefined && after !== undefined && after !== noticeRequest) {
                   this.confirmPendingDialogNotice(noticeAttempt);
                 }
