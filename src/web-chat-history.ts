@@ -201,7 +201,8 @@ export interface WebChatMessage {
   compaction?: WebCompaction;
   /**
    * M-4428 PR3 (Prism on #5179): a compaction line told after rows that came after it — the id (its own boot's) of the
-   * first of them. The page shows it right before that row; its own id stays the newest (cursors and replay unchanged).
+   * first of them. It is kept right before that row (in this window, its archive and every page), and the page sorts it
+   * there too; its own id stays the newest (the stream's replay is by id: unchanged).
    */
   before?: number;
   /** #1920: the account that wrote it (`<connection id>:<user id>`), for a person's message — a guest sees its own. */
@@ -721,6 +722,12 @@ export class WebChatHistory {
       let at = slot.messages.length;
       while (at > 0 && slot.messages[at - 1]!.boot === this.boot && slot.messages[at - 1]!.id > reserved) at--;
       slot.messages.splice(at, 0, entry);
+    } else if (entry.before !== undefined) {
+      // M-4428 PR3 (Prism on #5179): a compaction line told late goes where it happened — right before the row it names —
+      // so this window, its archive and every page read from them keep one order, the page's own (chat-render `before`).
+      const at = slot.messages.findIndex(m => m.boot === this.boot && m.id === entry.before);
+      if (at >= 0) slot.messages.splice(at, 0, entry);
+      else { delete entry.before; slot.messages.push(entry); }
     } else slot.messages.push(entry);
     slot.chars += entry.text.length;
     const evicted: WebChatMessage[] = [];

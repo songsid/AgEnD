@@ -297,13 +297,14 @@ describe("the fleet: a status row in the agent's web chat", () => {
       const late = history.record({ instance: "w", sender: "Alex", role: "user", text: "thanks", ts: iso(at + 2_500) });
       await monitor.pollIncrement();                                                                       // now it is read
       expect(emitted.at(-1)[1]).toMatchObject({ before: reply.id });
-      const line = history.list("w").at(-1) as any;
+      const line = history.list("w").find((m: any) => m.compaction) as any;
+      expect(history.list("w").map((m: any) => m.text.slice(0, 22))).toEqual(["go on", "🗜 Conversation compac", "working on it", "thanks"]);   // kept there
       expect(line).toMatchObject({ before: reply.id, compaction: { trigger: "auto" } });
       expect(line.id).toBeGreaterThan(late.id);                                         // its own id is the newest: cursors unchanged
       const order = (rows: any[]) => (globalThis as any).AgendChatRender.mergeMessages([], rows, 500).map((m: any) => m.text.slice(0, 22));
       const want = ["go on", "🗜 Conversation compac", "working on it", "thanks"];
       expect(order(history.list("w"))).toEqual(want);                                    // the page's order (history load)
-      const shown = history.list("w").slice(0, 3);                                      // go on, the reply, thanks: on screen
+      const shown = history.list("w").filter((m: any) => !m.compaction);                                      // go on, the reply, thanks: on screen
       expect((globalThis as any).AgendChatRender.mergeMessages(shown, [line], 500).map((m: any) => m.text.slice(0, 22))).toEqual(want);   // live
       const again = new WebChatHistory({ boot: "b2" });                                  // the next fleet start
       again.restore("w", saved);
@@ -329,7 +330,8 @@ describe("the fleet: a status row in the agent's web chat", () => {
     const reply = history.record({ instance: "w", sender: "w", role: "agent", text: "done", ts: iso(T + 20_000) });
     note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 400_000, post: 40_000 });
     note("w", { type: "compaction", at: T + 15_000, trigger: "auto", pre: 300_000, post: 30_000 });
-    expect(history.list("w").slice(-2).map((m: any) => m.before)).toEqual([reply.id, reply.id]);
+    expect(history.list("w").filter((m: any) => m.compaction).map((m: any) => m.before)).toEqual([reply.id, reply.id]);
+    expect(history.list("w").map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text)).toEqual(["go on", "line 400000", "line 300000", "done"]);   // kept in that order
     expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text))
       .toEqual(["go on", "line 400000", "line 300000", "done"]);
   });
@@ -388,7 +390,36 @@ describe("Prism r3 on #5179: scrolling back past a late line at the page's edge"
     for (let i = 0; i < 4 && st.pagingState("w").olderMore !== false; i++) await st.loadOlder("w");
     expect(shown().slice(0, 3)).toEqual(["m1", "m2", "m3"]);
     expect(shown().indexOf("line")).toBe(shown().indexOf("m102") - 1);
-    expect(reads.filter((r) => r.includes("/older")).map((r) => /before=([^&]+)/.exec(r)![1])).toEqual(["b0-102", "b0-2"]);
+    expect(reads.filter((r) => r.includes("/older")).map((r) => /before=([^&]+)/.exec(r)![1])).toEqual(["b0-301", "b0-2"]);   // the line's place: kept before 102
+  });
+  it("Prism r4 on #5179: open, page older until the newest end is unloaded, then newer back to the live end — nothing skipped", async () => {
+    mounted.push(page({ url: "http://127.0.0.1:19280/ui/chat/w", storage: { agend_lang: "en" } }));
+    const T0 = Date.UTC(2026, 11, 12, 6, 0, 0);
+    const history = new WebChatHistory({ boot: "b0", perInstance: 5000, perInstanceChars: 10_000_000 });
+    for (let n = 1; n <= 1100; n++) history.record({ instance: "w", sender: "w", role: "agent", text: `m${n}`, ts: new Date(T0 + n * 1000).toISOString() });
+    const at = T0 + 901_500, before = history.firstRecordedAfter("w", at)!;
+    history.record({ instance: "w", sender: "AgEnD", role: "status", text: "line", ts: new Date(at).toISOString(), compaction: { trigger: "auto" }, before });
+    const fetch = async (path: string) => {
+      const u = new URL(path, "http://x"), q = u.searchParams, limit = Number(q.get("limit"));
+      const body = u.pathname === "/ui/history" ? { messages: history.list("w", limit) }
+        : u.pathname === "/ui/history/older" ? history.older("w", q.get("before")!, limit)
+        : u.pathname === "/ui/history/newer" ? history.newer("w", q.get("after")!, limit) : null;
+      return { ok: true, status: 200, json: async () => body ?? { error: "not_found" } };
+    };
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const st = createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: async () => true });
+    await st.openHistory("w"); await settle(2);
+    const shown = () => (st.state.msgs.w || []).map((m: any) => m.text);
+    for (let i = 0; i < 20 && !st.pagingState("w").detached; i++) await st.loadOlder("w");
+    expect(st.pagingState("w").detached).toBe(true);                                  // the newest end unloaded
+    expect(shown().includes("line")).toBe(true);
+    expect(shown().at(-1)).not.toBe("m1100");
+    for (let i = 0; i < 20 && st.pagingState("w").detached; i++) await st.loadNewer("w");
+    expect(st.pagingState("w").detached).toBe(false);                                 // back at the live end
+    const rows = shown(), first = Number(rows.find((x: string) => x !== "line")!.slice(1));
+    const want = Array.from({ length: 1100 - first + 1 }, (_, k) => `m${first + k}`);
+    want.splice(want.indexOf("m902"), 0, "line");
+    expect(rows).toEqual(want);                                                        // every row from the first held to m1100, the line before m902
   });
 });
 
@@ -402,10 +433,11 @@ describe("a compaction line's `before`: kept with the row, validated wherever it
     const plain = h.record({ instance: "w", sender: "AgEnD", role: "status", text: "s", ts, before: reply.id });
     const self = h.record({ instance: "w", sender: "AgEnD", role: "status", text: "c2", ts, compaction: {}, before: 99 });
     expect([line.before, plain.before, self.before]).toEqual([reply.id, undefined, undefined]);
-    expect(saved.map((r) => r.before)).toEqual([undefined, reply.id, undefined, undefined]);
+    expect(saved.map((r) => r.text)).toEqual(["c", "r", "s", "c2"]);                  // the line kept before the reply
+    expect(saved.map((r) => r.before)).toEqual([reply.id, undefined, undefined, undefined]);
     saved[3].before = saved[3].id;                                                      // changed on disk: not an earlier id
     const again = new WebChatHistory({ boot: "b2" }); again.restore("w", saved);
-    expect(again.list("w").map((m: any) => m.before)).toEqual([undefined, reply.id, undefined, undefined]);
+    expect(again.list("w").map((m: any) => m.before)).toEqual([reply.id, undefined, undefined, undefined]);
     const fromArchive = (l: Record<string, unknown>) => (again as any).fromArchive({ key: "b1-9", sender: "AgEnD", text: "x", ts, role: "status", ...l }, "w");
     expect(fromArchive({ compaction: { trigger: "auto" }, before: 4 }).before).toBe(4);
     expect(fromArchive({ compaction: { trigger: "auto" }, before: 9 }).before).toBeUndefined();
