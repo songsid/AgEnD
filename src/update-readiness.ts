@@ -471,7 +471,7 @@ const CHECK_NAMES: Record<PreflightId, string> = {
  * checks kept the transaction from running.
  */
 export function preflightNotOkLines(p: UpdatePreflight, tr: (key: string, ...args: string[]) => string): string[] {
-  const failing = p.checks.filter(c => !c.ok).map(c => `${c.id} isn't ok: ${c.code ? preflightWords(c, tr) : "no reason was given."}`);
+  const failing = p.checks.filter(c => !c.ok).map(c => `${c.id} failed: ${c.code ? preflightWords(c, tr) : "no reason was given."}`);
   const missing = SELF_NEEDS.filter(id => !p.checks.some(c => c.id === id)).map(id => `${id} wasn't checked: ${CHECK_NAMES[id]}.`);
   return [...failing, ...missing];
 }

@@ -16,7 +16,7 @@ describe("M-4443 preflightNotOkLines", () => {
   it("names one failing check in its plain words", () => {
     const p = summarize(swap(base, { id: "P9", ok: false, code: "container" }), 1);
     expect(p.class).toBe("stop");
-    expect(preflightNotOkLines(p, en)).toEqual(["P9 isn't ok: AgEnD runs in a container; update the image."]);
+    expect(preflightNotOkLines(p, en)).toEqual(["P9 failed: AgEnD runs in a container; update the image."]);
   });
 
   it("names several failing checks, in check order, with the values their sentences name", () => {
@@ -24,8 +24,8 @@ describe("M-4443 preflightNotOkLines", () => {
       { id: "P3", ok: false, code: "unit-reload-pending" },
       { id: "P8", ok: false, code: "update-running", detail: { path: "pid 4242" } }), 1);
     expect(preflightNotOkLines(p, en)).toEqual([
-      "P3 isn't ok: the service's unit file changed and isn't reloaded yet; run `systemctl --user daemon-reload` first.",
-      "P8 isn't ok: another AgEnD update is running here (pid 4242); wait for it to finish.",
+      "P3 failed: the service's unit file changed and isn't reloaded yet; run `systemctl --user daemon-reload` first.",
+      "P8 failed: another AgEnD update is running here (pid 4242); wait for it to finish.",
     ]);
   });
 
@@ -38,7 +38,7 @@ describe("M-4443 preflightNotOkLines", () => {
   it("says so when a failing check carries no reason, and never prints an internal code alone", () => {
     const p = summarize(swap(base, { id: "P1", ok: false }), 1);
     const lines = preflightNotOkLines(p, en);
-    expect(lines).toEqual(["P1 isn't ok: no reason was given."]);
+    expect(lines).toEqual(["P1 failed: no reason was given."]);
     for (const line of preflightNotOkLines(summarize(swap(base, { id: "P9", ok: false, code: "container" }), 1), en)) {
       expect(line).not.toMatch(/update\.preflight\.code/);
     }
