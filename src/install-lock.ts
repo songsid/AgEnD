@@ -198,6 +198,33 @@ export function acquireInstallLock(prefix: string, target: { spec: string; agend
 }
 
 /** Remove the lock only while it is still exactly the one this process wrote; never another owner's. */
+/**
+ * Prism #5177 (round 5, the lock model): a holder changes the install prefix its lock names WITHOUT letting go — the
+ * record is still its own (live, this pid, the same token), and is replaced atomically by the same record with the new
+ * `installPrefix` (none: removed). Ownership never lapses, so no other holder can come between and gates read before
+ * stay valid. Not its own any more (another holder, stale, unreadable): refused, nothing changed. The returned lock's
+ * release matches the new record.
+ */
+export function retargetInstallLock(lock: { path: string; token: string }, installPrefix: string | undefined, deps: InstallLockDeps): InstallLock {
+  const text = readOrNull(lock.path);
+  const record = text === null ? null : parseInstallLock(text);
+  if (!record || record.token !== lock.token || record.pid !== deps.pid || holderState(record, deps) !== "live") {
+    return { ok: false, path: lock.path, reason: `the lock ${lock.path} isn't this update's own any more` };
+  }
+  const next: InstallLockRecord = { ...record };
+  if (installPrefix === undefined) delete next.installPrefix; else next.installPrefix = installPrefix;
+  const serialized = JSON.stringify(next) + "\n";
+  const temp = `${lock.path}.retarget-${deps.pid}`;
+  try {
+    writeFileSync(temp, serialized, { mode: 0o600 });
+    renameSync(temp, lock.path);
+  } catch (err) {
+    try { unlinkSync(temp); } catch { /* not made */ }
+    return { ok: false, path: lock.path, reason: `the lock ${lock.path} could not be rewritten (${(err as Error).message})` };
+  }
+  return { ok: true, path: lock.path, token: record.token, release: () => releaseIfOurs(lock.path, serialized, deps) };
+}
+
 function releaseIfOurs(path: string, serialized: string, deps: Pick<InstallLockDeps, "pid" | "log">): void {
   if (readOrNull(path) !== serialized) return;
   const aside = `${path}.release-${deps.pid}`;

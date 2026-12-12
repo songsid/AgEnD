@@ -2,7 +2,7 @@
 // is on unless AGEND_UPDATE_TX=0, --resolve and --recover are shown, and gate (b) reads S-230's real installation state on
 // both sides: selection keeps today's updater and the fleet refuses its barrier while request-context is On (active or
 // draining) or unreadable.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -122,12 +122,13 @@ describe("Prism #5177: an unresolved attempt refuses every updater path, the sam
     expect(selectUpdatePhase(base)).toEqual({ refuse: true, why: unresolvedAttemptRefusal(base) });
   });
 
-  it("cli.ts: the home lock is taken (and the journal read under it) after --resolve / --recover and before launchd's hand-off, the same-version branch and every probe", () => {
+  it("cli.ts: the home lock is taken (and the journal read under it) after --resolve / --recover and launchd's hand-off, before the same-version branch and every probe", () => {
     const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
     const action = cli.slice(cli.indexOf('.command("update")'));
     const at = action.indexOf('const why = takeHome("agend update", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));\n      if (why) { refuseUpdate(why); return; }');
     expect(at).toBeGreaterThan(action.indexOf("await resolveOrRecover(opts);"));
-    for (const later of ["handOffLaunchdActivation(\"update\")", "if (shouldSkipUpdate(pkgVersion, targetVersion, opts.force)) {", "── M-3770 2.5: the update transaction (Phase 2)"]) {
+    expect(at, "round 5: after the hand-off — the detached updater takes the lock itself").toBeGreaterThan(action.indexOf("handOffLaunchdActivation(\"update\")"));
+    for (const later of ["if (shouldSkipUpdate(pkgVersion, targetVersion, opts.force)) {", "── M-3770 2.5: the update transaction (Phase 2)"]) {
       expect(action.indexOf(later), later).toBeGreaterThan(at);
     }
   });
@@ -202,7 +203,7 @@ describe("Prism #5177 round 3 / leader: no shared write without the home lock, n
     // Read only inside takeHome — under the lock, on both its paths (Fable #5177: a held lock still reads it again).
     const take = cli.slice(cli.indexOf("function takeHome("), cli.indexOf("function sharedWrite<T>"));
     expect(cli.match(/unresolvedAttemptSync\(\)(?!:)/g)?.length, "one direct call: takeHome's held path").toBe(1);
-    expect(take).toMatch(/holdsHomeUpdateLock\(DATA_DIR, process\.pid, homeLockDeps\(\)\)\) return unresolvedAttemptSync\(\);/);
+    expect(take).toMatch(/if \(!holdsHomeUpdateLock\(DATA_DIR, process\.pid, homeLockDeps\(\)\)\) return "this update no longer holds the home update lock";[\s\S]*?return unresolvedAttemptSync\(\);/);
     expect(take).toMatch(/unresolved: unresolvedAttemptSync,/);
     expect(action.indexOf("const held = takeHome(`restart onto @songsid/agend@${pkgVersion}`")).toBeLessThan(action.indexOf("markOwnUpdate();\n        await activateVerified(verified, false);"));
     const installer = action.indexOf("const held = takeHome(pkg, installerPrefix);");
@@ -217,7 +218,7 @@ describe("Prism #5177 round 3 / leader: no shared write without the home lock, n
     const stop = action.indexOf("if (!r.ran && r.terminal) { refuseUpdate(r.reason); return; }");
     expect(stop).toBeGreaterThan(0);
     expect(action.indexOf("The update transaction can't run here")).toBeGreaterThan(stop);
-    expect(cli.match(/\.\.\.\(heldHome \? \{ heldHome: \{ installPrefix: heldHome\.installPrefix, release: releaseHome \} \} : \{\}\),/g)).toHaveLength(2);
+    expect(cli.match(/\.\.\.\(heldHome \? \{ heldHome: \{ installPrefix: heldHome\.installPrefix, retarget: \(prefix: string\) => retargetHome\(prefix\) \} \} : \{\}\),/g)).toHaveLength(2);
     expect(action).toMatch(/updateRecordOutcome\(words\.exitCode \? "failed" : "complete"/);
     expect(action).toMatch(/the fleet isn't idle — nothing was changed\.`;\s*console\.error\(line\);\s*failUpdateRecord\(line\.trim\(\)\);/);
     expect(cli).toMatch(/function updateRecordOutcome\([^)]*\): boolean \{\s*if \(ownRecordStartedAt !== null\) return setRecordOutcome\(DATA_DIR, ownRecordStartedAt, \[process\.pid\], stage, details\);/);
@@ -246,5 +247,118 @@ describe("Prism #5177 round 3: an outcome lands on exactly one record — its st
     expect(setRecordOutcome(home, at + 1, [LAUNCHER], "complete", { version: "2.5.0" })).toBe(true);
     expect(setRecordOutcome(home, at + 1, [LAUNCHER], "failed", { error: "late" }), "completed: never failed afterwards").toBe(false);
     expect(setRecordOutcome(home, at + 2, [LAUNCHER], "failed", { error: "x" }), "another receipt").toBe(false);
+  });
+});
+
+describe("Prism #5177 round 5: the lock-ownership model (PR comments 7648840089, 7648861333), one test per row", () => {
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const action = cli.slice(cli.indexOf('.command("update")'));
+  const TOKEN = "c".repeat(32), OTHER = "e".repeat(32);
+  /** checkQuiet's host, with the lock files as the test says (the real function judges them). */
+  const host = (home: string, locks: Record<string, ReturnType<import("../src/update-readiness-host.js").HostDeps["lockHolder"]>>, journal: "none" | "open" = "none") => ({
+    env: {}, pid: 4_200_031 /* the fleet */, exists: async () => false, lockHolder: (path: string) => locks[path] ?? { state: "free" as const },
+    journalState: () => journal, updateInProgress: () => false,
+  }) as unknown as import("../src/update-readiness-host.js").HostDeps;
+
+  it("row: the fleet preflight — the asker's own live home lock (its token) passes P8; no, a wrong or a stale-holder token, another holder of the prefix lock, or an open journal still block", async () => {
+    const { checkQuiet } = await import("../src/update-readiness-host.js");
+    const home = "/h", lock = join(home, ".update.lock"), prefixLock = join("/p", ".agend-install.lock");
+    const live = { state: "live" as const, record: { pid: 4_200_033 /* the asking CLI */, token: TOKEN } };
+    const p8 = async (locks: Record<string, any>, token?: string, journal: "none" | "open" = "none") => (await checkQuiet(host(home, locks, journal), home, { prefix: "/p" }, false, undefined, token)).ok;
+    expect(await p8({ [lock]: live }, TOKEN), "its own lock, its token").toBe(true);
+    expect(await p8({ [lock]: live }), "no token").toBe(false);
+    expect(await p8({ [lock]: live }, OTHER), "a wrong token").toBe(false);
+    expect(await p8({ [lock]: { state: "unknown", record: { pid: 4_200_033, token: TOKEN } } }, TOKEN), "a holder that can't be told live: never exempt").toBe(false);
+    expect(await p8({ [lock]: { state: "live", record: { pid: 4_200_033 } } }, TOKEN), "a record with no token: never exempt").toBe(false);
+    expect(await p8({ [lock]: { state: "stale", record: { pid: 4_200_033, token: TOKEN } } }, TOKEN), "stale: the ordinary rule, token or not").toBe(await p8({ [lock]: { state: "stale", record: { pid: 4_200_033 } } }));
+    expect(await p8({ [lock]: live, [prefixLock]: { state: "live", record: { pid: 4_200_035, token: TOKEN } } }, TOKEN), "the prefix lock stays independent").toBe(false);
+    expect(await p8({ [lock]: live }, TOKEN, "open"), "the journal stays independent").toBe(false);
+  });
+
+  it("row: the fleet preflight, through the real lock file — a live lock this process holds, judged by the fleet's own reader", async () => {
+    const { checkQuiet } = await import("../src/update-readiness-host.js");
+    const { defaultReadinessDeps } = await import("../src/update-readiness.js");
+    const { acquireHomeUpdateLock } = await import("../src/home-update-lock.js");
+    const home = scratch();
+    const real = defaultReadinessDeps();
+    const { createRequire } = await import("node:module");
+    const adm = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
+    const lock = acquireHomeUpdateLock(home, { spec: "agend update" }, { pid: process.pid, processStart: adm.processStart, startTicks: adm.startTicks, bootId: adm.bootId, exists: adm.exists, newToken: () => TOKEN, now: () => new Date(), log: () => {} });
+    expect(lock.ok).toBe(true);
+    try {
+      const d = { ...real, env: {}, pid: 4_200_031, exists: async () => false, journalState: () => "none" as const, updateInProgress: () => false };
+      expect((await checkQuiet(d, home, null, false, undefined, TOKEN)).ok, "the requesting updater (its token): P8 passes, so selection may choose Phase 2").toBe(true);
+      expect(await checkQuiet(d, home, null, false), "no token: another update").toMatchObject({ ok: false, code: "update-running" });
+    } finally { if (lock.ok) lock.release(); }
+  });
+
+  it("row: the fleet preflight — the CLI sends the token to the loopback endpoint only, with redirects refused; the fleet takes it from that header alone", async () => {
+    const { askFleetPreflight } = await import("../src/update-selection-preflight.js");
+    const seen: Array<{ url: string; init: any }> = [];
+    const fetchStub = (async (url: string, init: any) => { seen.push({ url, init }); return { status: 503 } as Response; }) as unknown as typeof fetch;
+    await askFleetPreflight(19391, "w".repeat(32), "2.5.1", fetchStub, 1000, undefined, TOKEN);
+    expect(seen[0]!.url).toBe("http://127.0.0.1:19391/update/preflight?target=2.5.1");
+    expect(seen[0]!.init).toMatchObject({ redirect: "error", headers: { "X-Agend-Update-Home-Lock": TOKEN } });
+    expect(cli).toMatch(/askFleet: target => sel\.askFleetPreflight\(port, token, target, fetch, 120_000, UPDATE_LAUNCH\.key, heldHome\?\.token\),/);
+    const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
+    const route = fm.slice(fm.indexOf('requestPath === "/update/preflight"'), fm.indexOf('requestPath === "/update/preflight"') + 1600);
+    expect(route).toMatch(/const homeLock = req\.headers\["x-agend-update-home-lock"\];/);
+    expect(route).toMatch(/typeof homeLock === "string" && \/\^\[0-9a-f\]\{32,\}\$\/\.test\(homeLock\) \? \{ ownHomeLock: homeLock \} : \{\}/);
+    expect(route, "never logged").not.toMatch(/log[^\n]*homeLock|homeLock[^\n]*log/i);
+  });
+
+  it("row: a change of install prefix keeps the same holder and token — the record is retargeted in place; a lock that isn't its own any more is refused, unchanged", async () => {
+    const { acquireInstallLock, retargetInstallLock, parseInstallLock } = await import("../src/install-lock.js");
+    const START = "Sat Dec 12 09:00:00 2026";
+    const deps = (pid: number) => ({ pid, processStart: (p: number) => (p === process.pid || p === 4_200_037 ? START : null), exists: (p: number) => p === process.pid || p === 4_200_037,
+      newToken: () => TOKEN, now: () => new Date(), log: () => {} });
+    const home = scratch();
+    const lock = acquireInstallLock(home, { spec: "agend update", agendHome: home, installPrefix: "/old" }, deps(process.pid), { file: ".update.lock", name: "home update lock" });
+    if (!lock.ok) throw new Error(lock.reason);
+    const moved = retargetInstallLock(lock, "/new", deps(process.pid));
+    expect(moved.ok).toBe(true);
+    const rec = parseInstallLock(readFileSync(join(home, ".update.lock"), "utf8"))!;
+    expect([rec.pid, rec.token, rec.installPrefix]).toEqual([process.pid, TOKEN, "/new"]);
+    expect(readFileSync(join(home, ".update.lock"), "utf8").length, "never released in between").toBeGreaterThan(0);
+    lock.release();
+    expect(existsSync(join(home, ".update.lock")), "the old release no longer matches the record").toBe(true);
+    if (moved.ok) moved.release();
+    expect(existsSync(join(home, ".update.lock")), "the retargeted lock's own release removes it").toBe(false);
+    const theirs = acquireInstallLock(home, { spec: "agend update", agendHome: home, installPrefix: "/x" }, deps(4_200_037), { file: ".update.lock", name: "home update lock" });
+    if (!theirs.ok) throw new Error(theirs.reason);
+    const before = readFileSync(join(home, ".update.lock"), "utf8");
+    expect(retargetInstallLock({ path: theirs.path, token: theirs.token }, "/mine", deps(process.pid))).toMatchObject({ ok: false, reason: expect.stringMatching(/isn't this update's own any more/) });
+    expect(readFileSync(join(home, ".update.lock"), "utf8")).toBe(before);
+    expect(cli).toMatch(/if \(heldHome\.installPrefix !== installPrefix\) \{\s*const why = retargetHome\(installPrefix\);/);
+    expect(cli.slice(cli.indexOf("function takeHome("), cli.indexOf("function retargetHome(")), "a held lock is never released to change prefix").not.toMatch(/releaseHome\(\)/);
+  });
+
+  it("row: the detached macOS updater — the parent hands off before the lock; a launch with a receipt never hands off", () => {
+    const hand = action.indexOf('handOffLaunchdActivation("update")'), take = action.indexOf('const why = takeHome("agend update"');
+    expect(hand).toBeGreaterThan(0);
+    expect(take).toBeGreaterThan(hand);
+    expect(action).toMatch(/if \(UPDATE_LAUNCH\.receipt === undefined && detectPlatform\(\) === "macos" && !getSystemServicePath\(\) && getServicePath\(\) && await handOffLaunchdActivation\("update"\)\) return;/);
+  });
+
+  it("row: a second update while one runs — refused at the lock (another live holder), and its refusal only on its own launch's receipt", async () => {
+    const { acquireHomeUpdateLock } = await import("../src/home-update-lock.js");
+    const START = "Sat Dec 12 09:00:00 2026";
+    const deps = (pid: number) => ({ pid, processStart: (p: number) => (p === process.pid || p === 4_200_039 ? START : null), exists: (p: number) => p === process.pid || p === 4_200_039,
+      newToken: () => TOKEN, now: () => new Date(), log: () => {} });
+    const home = scratch();
+    const first = acquireHomeUpdateLock(home, { spec: "agend update", installPrefix: "/p" }, deps(4_200_039));
+    expect(first.ok).toBe(true);
+    expect(acquireHomeUpdateLock(home, { spec: "agend update", installPrefix: "/p" }, deps(process.pid))).toMatchObject({ ok: false, reason: expect.stringMatching(/another AgEnD install is running/) });
+    expect(cli).toMatch(/const why = takeHome\("agend update"[^\n]*\n\s*if \(why\) \{ refuseUpdate\(why\); return; \}/);
+    expect(cli).toMatch(/function refuseUpdate\(why: string\): void \{[\s\S]{0,200}?failUpdateRecord\(`Not updated: \$\{why\}`\);/);
+  });
+
+  it("row: recovery — --resolve / --recover run before any updater lock is taken; the report reads, mutations take the lock themselves", () => {
+    expect(action.indexOf("await resolveOrRecover(opts);")).toBeLessThan(action.indexOf('const why = takeHome("agend update"'));
+    const resolve = readFileSync(new URL("../src/update-resolve.ts", import.meta.url), "utf8");
+    expect(resolve).toMatch(/const lock = homeLock\(home, "resolve --clear", d\);/);
+    expect(resolve).toMatch(/const lock = homeLock\(home, "recover", d\);/);
+    const runner = readFileSync(new URL("../src/update-recovery/runner.ts", import.meta.url), "utf8");
+    expect(runner).toMatch(/\[home, `recover:\$\{attemptId\}`, \{ file: HOME_UPDATE_LOCK_FILE, name: "home update lock" \}\]/);
   });
 });

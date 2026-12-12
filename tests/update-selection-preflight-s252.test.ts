@@ -204,7 +204,8 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     expect(cli).not.toContain("AGEND_UPDATE_LAUNCH_KEY");                                       // read nowhere else
     expect(cli).not.toContain("AGEND_UPDATE_CHAT_LAUNCH");
-    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key)");
+    // Prism #5177 round 5: the home-lock token travels beside the key (its own row in the lock model).
+    expect(cli).toContain("sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key, heldHome?.token)");
   });
 });
 

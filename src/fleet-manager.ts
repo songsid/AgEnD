@@ -36859,7 +36859,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
-  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
+  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; ownHomeLock?: string; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
     const { defaultReadinessDeps, runUpdatePreflight } = await import("./update-readiness.js");
     return runUpdatePreflight(opts, { ...defaultReadinessDeps(), home: this.dataDir });
   }
@@ -37808,7 +37808,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         // A launch of this fleet's own, still owned, shows its key: its marker is not another update (Prism #4854).
         const own = ownLaunchMarker(req.headers["x-agend-update-launch"], this.updateLaunch, this.webUpdateOwned);
-        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}) }).then(preflight => {
+        // Prism #5177: the asking updater holds the home update lock from its start; it shows that lock's token, so its own
+        // lock isn't another update (P8 compares it with the lock file's record; any other holder still blocks).
+        const homeLock = req.headers["x-agend-update-home-lock"];
+        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}), ...(typeof homeLock === "string" && /^[0-9a-f]{32,}$/.test(homeLock) ? { ownHomeLock: homeLock } : {}) }).then(preflight => {
           res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
           res.end(JSON.stringify({ preflight }));
         }, err => {

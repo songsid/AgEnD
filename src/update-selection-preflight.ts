@@ -50,11 +50,13 @@ export function selectionClass(r: SelectionPreflight): UpdatePreflight["class"] 
  * a body that isn't a preflight — is no answer. The bound covers the fleet's own run (its npm ping is bounded at 90 s).
  */
 export async function askFleetPreflight(port: number, token: string, target: string,
-  fetchImpl: typeof fetch = fetch, timeoutMs = 120_000, launchKey?: string): Promise<UpdatePreflight | null> {
+  fetchImpl: typeof fetch = fetch, timeoutMs = 120_000, launchKey?: string, homeLockToken?: string): Promise<UpdatePreflight | null> {
   if (!EXACT_VERSION.test(target) || !token) return null;
   try {
     const resp = await fetchImpl(`http://127.0.0.1:${port}/update/preflight?target=${encodeURIComponent(target)}`, {
-      headers: { "X-Agend-Token": token, ...(launchKey ? { "X-Agend-Update-Launch": launchKey } : {}) }, signal: AbortSignal.timeout(timeoutMs),
+      headers: { "X-Agend-Token": token, ...(launchKey ? { "X-Agend-Update-Launch": launchKey } : {}), ...(homeLockToken ? { "X-Agend-Update-Home-Lock": homeLockToken } : {}) }, signal: AbortSignal.timeout(timeoutMs),
+      // Prism #5177: the home-lock token goes to this loopback endpoint only — a redirect is an error, never followed.
+      redirect: "error",
     });
     if (resp.status !== 200) return null;
     const body = await resp.json() as { preflight?: Partial<UpdatePreflight> };

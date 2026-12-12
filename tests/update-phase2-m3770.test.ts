@@ -79,23 +79,26 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
     expect(none).toBe(0);
   });
 
-  it("Prism #5177 round 3: the caller's held home lock is used when it names this prefix (never taken again, never released here); another prefix's is released and the lock taken afresh", () => {
+  it("Prism #5177 rounds 3–5: the caller's held home lock is this update's own (never taken again, never released here); another prefix's is retargeted in place, never released", () => {
     const s = scratch();
-    let released = 0, held = 0;
+    let held = 0, retargeted: string[] = [];
     // The caller's lock, as `agend update` holds it from its start: a real lock file owned by this process.
     writeFileSync(join(s.home, ".update.lock"), JSON.stringify({ pid: process.pid, processStart: START.processStart, prefix: s.home, targetSpec: "agend update", agendHome: s.home,
       installPrefix: s.prefix, token: "d".repeat(32), createdAt: new Date().toISOString() }) + "\n");
-    const r = runTransactionUpdate(input(s), { ...env(s), requestContextMode: () => "off", homeHeld: () => { held++; }, heldHome: { installPrefix: s.prefix, release: () => { released++; } } });
+    const r = runTransactionUpdate(input(s), { ...env(s), requestContextMode: () => "off", homeHeld: () => { held++; }, heldHome: { installPrefix: s.prefix, retarget: p => { retargeted.push(p); return null; } } });
     expect(r, "went on under the held lock (here: to the install proof)").toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
-    expect([held, released]).toEqual([1, 0]);
+    expect([held, retargeted]).toEqual([1, []]);
     expect(existsSync(join(s.home, ".update.lock")), "the caller's lock stays").toBe(true);
     const t = scratch();
-    let swapped = 0;
-    const r2 = runTransactionUpdate(input(t), { ...env(t), requestContextMode: () => "off", heldHome: { installPrefix: "/another/prefix", release: () => { swapped++; } } });
-    expect(swapped).toBe(1);
+    const r2 = runTransactionUpdate(input(t), { ...env(t), requestContextMode: () => "off", heldHome: { installPrefix: "/another/prefix", retarget: p => { retargeted.push(p); return null; } } });
+    expect(retargeted, "retargeted to this install's prefix").toEqual([t.prefix]);
     expect(r2).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
-    expect(lockFiles(t), "taken afresh, then released").toEqual([]);
+    expect(lockFiles(t), "no home lock taken afresh").toEqual([]);
+    const u = scratch();
+    const r3 = runTransactionUpdate(input(u), { ...env(u), requestContextMode: () => "off", heldHome: { installPrefix: "/another/prefix", retarget: () => "the lock isn't this update's own any more" } });
+    expect(r3, "a lock that isn't its own any more: terminal").toEqual({ ran: false, terminal: true, reason: "the lock isn't this update's own any more" });
   });
+
 
   it("…and Off at the locked entry goes on to the next check (here: an install that can't be proven)", () => {
     const s = scratch();

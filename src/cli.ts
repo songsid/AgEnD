@@ -79,6 +79,7 @@ import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
 import { FLEET_STOP_TIMEOUT_MS, stopDetachedOwner, systemdStopTimeoutMs, detachedProcessStart, detachedProcessExited, type DetachedOwnerState } from "./fleet-stop-budget.js";
 import { fleetServiceOwner } from "./fleet-service-owner.js";
+import { retargetInstallLock } from "./install-lock.js";
 import { acquireFleetLock, isFleetStartCommandLine, readFleetLockRecord, readProcessCommandLine, releaseProcessFleetLock, setProcessFleetLock } from "./fleet-lock.js";
 import { limitFleetCoreDumps } from "./coredump-filter.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
@@ -260,21 +261,30 @@ function failUpdateRecord(error: string): void {
  * whose fleet the update restarts (admitFleetStart admits only the holder's own prefix; none, a checkout: its fleet start
  * is admitted with a note). A step for another prefix swaps the lock (takeHome again), reading the journal again.
  */
-let heldHome: { installPrefix: string | null; release(): void } | null = null;
+let heldHome: { installPrefix: string | null; release(): void; token: string; path: string } | null = null;
 let homeExitHooked = false;
 function releaseHome(): void { const held = heldHome; heldHome = null; held?.release(); }
 function homeLockDeps() {
-  const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null };
-  return { pid: process.pid, processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId,
+  const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
+  return { pid: process.pid, processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists,
     newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) };
 }
-/** Take the home lock (or keep it, for the same prefix) and read the journal under it. Null: held. A string: refused. */
+/**
+ * Take the home lock and read the journal under it. Already held (round 5, the lock model): kept — for another install
+ * prefix its record is retargeted in place (the same token, never released, so ownership never lapses) — and the journal
+ * is read again. Held no longer (another holder, stale): refused. Null: held. A string: refused.
+ */
 function takeHome(spec: string, installPrefix: string | null): string | null {
-  // Held for this prefix already: the journal is read again anyway (Fable #5177: every acting step reads it under the lock).
-  if (heldHome && heldHome.installPrefix === installPrefix && holdsHomeUpdateLock(DATA_DIR, process.pid, homeLockDeps())) return unresolvedAttemptSync();
-  releaseHome();
+  if (heldHome) {
+    if (!holdsHomeUpdateLock(DATA_DIR, process.pid, homeLockDeps())) return "this update no longer holds the home update lock";
+    if (heldHome.installPrefix !== installPrefix) {
+      const why = retargetHome(installPrefix);
+      if (why) return why;
+    }
+    return unresolvedAttemptSync();
+  }
   try { ensureAgendHome(DATA_DIR); } catch (err) { return `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})`; }
-  let lock: { release(): void } | null = null;
+  let lock: { release(): void; token: string; path: string } | null = null;
   const why = holdHomeForStep({
     acquire: () => { const l = acquireHomeUpdateLock(DATA_DIR, { spec, ...(installPrefix ? { installPrefix } : {}) }, homeLockDeps()); if (l.ok) lock = l; return l; },
     unresolved: unresolvedAttemptSync,
@@ -282,8 +292,17 @@ function takeHome(spec: string, installPrefix: string | null): string | null {
   });
   if (why) return why;
   if (!lock) return "the home update lock could not be taken";
-  heldHome = { installPrefix, release: (lock as { release(): void }).release };
+  const taken = lock as { release(): void; token: string; path: string };
+  heldHome = { installPrefix, release: taken.release, token: taken.token, path: taken.path };
   if (!homeExitHooked) { homeExitHooked = true; process.once("exit", releaseHome); }
+  return null;
+}
+/** The held lock names another install prefix — rewritten in place, never released (retargetInstallLock). Null: done. */
+function retargetHome(installPrefix: string | null): string | null {
+  if (!heldHome) return "this update doesn't hold the home update lock";
+  const next = retargetInstallLock({ path: heldHome.path, token: heldHome.token }, installPrefix ?? undefined, homeLockDeps());
+  if (!next.ok) return next.reason;
+  heldHome = { installPrefix, release: next.release, token: next.token, path: next.path };
   return null;
 }
 /**
@@ -447,7 +466,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     log: line => console.log(line),
     guard: realGoBackGuard,
     claimProgress: () => { const claimed = sharedWrite("Go back's claim", () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch)); return claimed === false ? "this Go back doesn't hold the home update lock" : claimed; },
-    ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, release: releaseHome } } : {}),
+    ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, retarget: (prefix: string) => retargetHome(prefix) } } : {}),
   });
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
@@ -1748,17 +1767,20 @@ program
       process.exit(1);
     }
     if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
-    // Prism #5177 (round 3): the home update lock, taken now and held until this command exits, then the journal read under
-    // it — an open or unresolved attempt refuses here, before anything else runs, and none can open while this update runs.
-    // Every shared record write below happens under it (sharedWrite). --resolve / --recover (above) stay open.
-    {
-      const why = takeHome("agend update", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
-      if (why) { refuseUpdate(why); return; }
-    }
     // #1871: on launchd the activation boots out the fleet this agent session runs in; the update must outlive that.
     {
       const { getServicePath, getSystemServicePath, detectPlatform } = await import("./service-installer.js");
-      if (detectPlatform() === "macos" && !getSystemServicePath() && getServicePath() && await handOffLaunchdActivation("update")) return;
+      // Fable #5177: the hand-off copies process.env, which no longer carries a launch's receipt (taken at load), so a
+      // receipt-bearing launch never hands off — its outcomes would land nowhere. (Only a typed update from an agent pane hands off.)
+      if (UPDATE_LAUNCH.receipt === undefined && detectPlatform() === "macos" && !getSystemServicePath() && getServicePath() && await handOffLaunchdActivation("update")) return;
+    }
+    // Prism #5177 (rounds 3–4): the home update lock, taken now — after launchd's hand-off, so the detached updater that acts
+    // is the one that takes it — and held until this command exits; the journal is read under it. An open or unresolved
+    // attempt refuses here, before anything else runs, and none can open while this update runs. Every shared record write
+    // below happens under it (sharedWrite). --resolve / --recover (above) stay open.
+    {
+      const why = takeHome("agend update", installPrefixOf(fileURLToPath(new URL("..", import.meta.url))));
+      if (why) { refuseUpdate(why); return; }
     }
     const { spawnSync } = await import("node:child_process");
     // M-2858: every step below runs bare `npm`. With none on this PATH (a service or a runtime that ships Node alone —
@@ -2132,7 +2154,7 @@ program
         readiness = await sel.selectionPreflight(targetVersion, {
           readLock: () => readFleetLockRecord(DATA_DIR),
           alive: pid => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; } },
-          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key),
+          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, UPDATE_LAUNCH.key, heldHome?.token),
           // Fable #4854 R1: with no fleet, P3 judges the unit this update would start the new generation through.
           runLocal: opts => rd.runUpdatePreflight({ ...opts, noFleetUnit: service.kind === "systemd" && service.owned?.kind === "systemd"
             ? { manager: service.system ? "system" : "user", unit: service.owned.unit } : null }, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
@@ -2192,7 +2214,7 @@ program
           // barrier holds; S-252).
           homeHeld: () => markOwnUpdate({ writerBound: true }),
           // Prism #5177 (round 3): the home lock this command has held since it began (used when it names this prefix).
-          ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, release: releaseHome } } : {}),
+          ...(heldHome ? { heldHome: { installPrefix: heldHome.installPrefix, retarget: (prefix: string) => retargetHome(prefix) } } : {}),
           log: line => console.log(line),
         });
         // Prism #5177: an open or unresolved attempt found under the home lock stops here — never today's updater after it.
