@@ -44,8 +44,8 @@ const CASES: Array<{ name: string; run: () => ReturnType<typeof refreshServiceDe
     en: `${BIN} reports no version (expected v2.5.1), so the service definition wasn't refreshed`, zh: `${BIN} 沒有回報版本（應為 v2.5.1），所以服務設定沒有重新整理` },
   { name: "install exit", run: () => refresh(host({ installStatus: 3 })),
     en: "the service definition couldn't be refreshed (exit 3)", zh: "服務設定無法重新整理（結束代碼 3）" },
-  { name: "install stopped", run: () => refresh(host({ installStatus: null })),
-    en: "the service definition couldn't be refreshed (the install was stopped before it finished)", zh: "服務設定無法重新整理（安裝在完成前就被中止）" },
+  { name: "install didn't finish (no exit status: a signal or a spawn error)", run: () => refresh(host({ installStatus: null })),
+    en: "the service definition couldn't be refreshed (the install didn't finish)", zh: "服務設定無法重新整理（安裝沒有完成）" },
   { name: "reload failed, unchanged", run: () => refresh(host({ changes: false, reloadFails: true })),
     en: "systemd needs to reload AgEnD's service, and the reload failed", zh: "systemd 需要重新載入 AgEnD 的服務，但重新載入失敗" },
   { name: "reload failed, changed", run: () => refresh(host({ reloadFails: true })),
@@ -80,7 +80,7 @@ describe("M-4444 refresh warnings through the string table", () => {
   });
 
   it("every update.refresh key is in both tables; the zh text has no full-width semicolon", () => {
-    const keys = ["launchd", "wrong_version", "no_version", "install_failed", "install_failed_signal", "reload_failed", "reload_failed_changed", "notice"]
+    const keys = ["launchd", "wrong_version", "no_version", "install_failed", "install_unfinished", "reload_failed", "reload_failed_changed", "notice"]
       .map(k => `update.refresh.${k}`);
     for (const key of keys) {
       expect(tForLocale("en", key)).not.toBe(key);

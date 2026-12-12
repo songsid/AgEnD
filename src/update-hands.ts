@@ -153,7 +153,7 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
   }
   const before = x.readFile(i.service.fragmentPath);
   const wrote = x.run(i.bin, ["install", "--no-activate"]);
-  if (wrote.status !== 0) return { kind: "failed", warning: wrote.status === null ? t("update.refresh.install_failed_signal") : t("update.refresh.install_failed", wrote.status), command };
+  if (wrote.status !== 0) return { kind: "failed", warning: wrote.status === null ? t("update.refresh.install_unfinished") : t("update.refresh.install_failed", wrote.status), command };
   const changed = x.readFile(i.service.fragmentPath) !== before;
   // S-261 (the #5177 proof run): systemd is asked whether it needs a reload WHETHER OR NOT the bytes changed — an install
   // that rewrote identical bytes (an older target's installer does) still left NeedDaemonReload=yes, and the next update
