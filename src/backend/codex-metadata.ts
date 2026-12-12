@@ -71,22 +71,24 @@ export function readCodexEffortLevels(homes: {
 }): string[] {
   return measureSyncWork("codex.effortMetadata", () => readCodexEffortLevelsSync(homes));
 }
+const CODEX_DEFAULT_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"];
 function readCodexEffortLevelsSync(homes: {
   isolatedHome: string;
   sharedHome: string;
   model?: string | null;
 }): string[] {
-  return readCodexModelEffortLevelsSync(homes).levels ?? ["low", "medium", "high", "xhigh"];
+  return readCodexModelEffortLevelsSync(homes).levels ?? [...CODEX_DEFAULT_EFFORT_LEVELS];
 }
 
 /**
  * #1811: the levels the model's catalog entry lists, and which model that was — `levels: null` when there is no model,
- * no readable cache or no entry for it (no fallback: a launch passes only a level the catalog lists).
+ * no readable cache or no entry for it. A launch may opt into the menu defaults for an absent slug.
  */
 export function readCodexModelEffortLevels(homes: {
   isolatedHome: string;
   sharedHome: string;
   model?: string | null;
+  fallbackForMissingModel?: boolean;
 }): { model: string | null; levels: string[] | null } {
   return measureSyncWork("codex.effortMetadata", () => readCodexModelEffortLevelsSync(homes));
 }
@@ -94,6 +96,7 @@ function readCodexModelEffortLevelsSync(homes: {
   isolatedHome: string;
   sharedHome: string;
   model?: string | null;
+  fallbackForMissingModel?: boolean;
 }): { model: string | null; levels: string[] | null } {
   const canonical = new Set(["low", "medium", "high", "xhigh", "max"]);
   let model = homes.model ?? null;
@@ -128,6 +131,11 @@ function readCodexModelEffortLevelsSync(homes: {
       return out;
     });
     if (!bySlug) return { model, levels: null };
+    // M-4438: the first launch of a new model can precede Codex refreshing its cache.
+    // An existing entry, even one advertising no levels, always wins.
+    if (homes.fallbackForMissingModel && homes.model && !bySlug.has(model)) {
+      return { model, levels: [...CODEX_DEFAULT_EFFORT_LEVELS] };
+    }
     const levels = bySlug.get(model) ?? null;
     return { model, levels: levels ? [...levels] : null };
   } catch {
