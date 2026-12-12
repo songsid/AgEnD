@@ -197,6 +197,23 @@ describe("a person's web message held while the agent starts, across a stop and 
     expect(c.events.filter(([e]) => e !== "message_confirmed")).toEqual([]);
   });
 
+  it("Fable #5184 re-review: a redelivery whose paste failed (its record already gone) and then stopped is told ❌, never silent", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.spyOn(consumedWatches, "start").mockImplementation((_t: ConsumedWatchTarget) => true);
+    const root = scratch();
+    await sendWhileStartingThenStop(root, { user: "han", user_id: "1", chat_id: "chat", message_id: "m1", ts: new Date().toISOString() });
+    const b = daemonOf(root, { ready: true, transcript: null });
+    b.tmux.pasteBuffer.mockImplementation(async () => { setTimeout(() => b.daemon.fenceDeliveryWritesForStop(), 10); return false; });
+    await b.daemon.reconcileQueuedHandoffs();
+    await settle(10);
+    expect(b.store.list()).toEqual([]);                    // removed at the paste attempt: nothing left to send later
+    expect(b.events).toEqual([["human_messages_cancelled", { messages: [{ chatId: "chat", messageId: "m1" }] }]]);
+    const c = daemonOf(root, { ready: true, transcript: null });
+    await c.daemon.reconcileQueuedHandoffs();
+    await settle(5);
+    expect(c.pastes).toEqual([]);
+  });
+
   it("a record that cannot be written at the stop: its person is told at once (web-only too), never as a cancel", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const a = daemonOf(scratch(), { ready: false });

@@ -3718,6 +3718,11 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  /** M-4446: whether a redelivery's record is still on file (an unreadable store reads as not). */
+  private redeliveryOnFile(id: string): boolean {
+    try { return !!this.handoffStore().get(id); } catch { return false; }
+  }
+
   private redeliveryStillOurs(meta: Record<string, string>): boolean {
     const holder = this.handoffHolder();
     if (meta.handoff_holder !== holder) return false;
@@ -10006,8 +10011,9 @@ export class Daemon extends EventEmitter {
    */
   private noteCancelledHuman(meta: Record<string, string>): void {
     if (meta.from_instance || meta.delivery_id || !meta.chat_id || !meta.message_id) return;
-    // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel: its record stays, and the next CLI sends it.
-    if (meta.handoff_redelivery && this.deliveryWritesStopping) return;
+    // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel while its record is still on file: the next CLI
+    // sends it. Its record gone (a paste was attempted, or the store cannot be read), the person is told as before.
+    if (meta.handoff_redelivery && this.deliveryWritesStopping && this.redeliveryOnFile(meta.handoff_redelivery)) return;
     this.cancelledHumans.push({ chatId: meta.chat_id, messageId: meta.message_id, ...(meta.thread_id ? { threadId: meta.thread_id } : {}) });
     if (this.cancelledHumansTimer) clearTimeout(this.cancelledHumansTimer);
     this.cancelledHumansTimer = setTimeout(() => {
