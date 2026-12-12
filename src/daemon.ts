@@ -6196,10 +6196,11 @@ export class Daemon extends EventEmitter {
       && this.launchFenceEpoch === fence && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen;
     return await this.paneWriteLock.run(async () => {
       if (!still()) {
-        // M-4399 PR3: not its turn yet, but waiting in this daemon's paste queue (handed over, not written): that delivery
-        // alone is dropped before its turn begins. Checked under the pane write lock, where a write sets its turn first.
-        if (current() && this.hubAnswerTurn?.correlationId !== correlationId && (this.pendingHubInputs.get(correlationId) ?? 0) > 0) {
-          this.withdrawnHubInputs.add(correlationId);
+        // M-4399 PR3: not its turn. The withdrawal is kept against this question (Prism #5172): wherever it is now — on its
+        // way here, waiting for wake, in the paste queue, or in a pre-task wait — it never reaches the pane, and nothing
+        // else is touched. Decided under the pane write lock, where a write sets its turn first.
+        if (current() && this.hubAnswerTurn?.correlationId !== correlationId) {
+          this.noteWithdrawnHubInput(correlationId);
           return "dropped" as const;
         }
         return "not-current" as const;
@@ -6218,12 +6219,22 @@ export class Daemon extends EventEmitter {
 
   /** The Hub question whose turn a withdraw stopped, until another delivery's turn arms; its guard never arms again. */
   private withdrawnHubQuestion: string | null = null;
-  /** M-4399 PR3: Hub questions in this daemon's paste queue (by correlation id), and those of them their asker withdrew. */
-  private readonly pendingHubInputs = new Map<string, number>();
-  private readonly withdrawnHubInputs = new Set<string>();
-  /** A queued Hub question its asker withdrew, before its turn began (a begun turn is the stop's). */
+  /** M-4399 PR3: Hub questions their asker withdrew before their turn (correlation id → when), kept a bounded while. */
+  private readonly withdrawnHubInputs = new Map<string, number>();
+  static readonly WITHDRAWN_HUB_INPUT_MS = 6 * 60 * 60_000;
+  static readonly WITHDRAWN_HUB_INPUT_MAX = 512;
+  private noteWithdrawnHubInput(correlationId: string): void {
+    const now = performance.now();
+    for (const [cid, at] of this.withdrawnHubInputs) if (now - at > Daemon.WITHDRAWN_HUB_INPUT_MS) this.withdrawnHubInputs.delete(cid);
+    this.withdrawnHubInputs.delete(correlationId); this.withdrawnHubInputs.set(correlationId, now);
+    while (this.withdrawnHubInputs.size > Daemon.WITHDRAWN_HUB_INPUT_MAX) this.withdrawnHubInputs.delete(this.withdrawnHubInputs.keys().next().value!);
+  }
+  /** A Hub question its asker withdrew, before its turn began (a begun turn is the stop's). */
   private hubInputWithdrawn(correlationId: string | undefined): boolean {
     return !!correlationId && this.withdrawnHubInputs.has(correlationId) && this.hubAnswerTurn?.correlationId !== correlationId;
+  }
+  private dropWithdrawnHubInput(correlationId: string, where: string): void {
+    this.logger.info({ correlationId, where }, "Queued Hub question dropped: its asker withdrew it");
   }
   /** The armed reply guard is the withdrawn question's: it stands down as after a Stop. Another turn's guard: unchanged. */
   private standDownWithdrawnHubGuard(): void {
@@ -10262,6 +10273,8 @@ export class Daemon extends EventEmitter {
       this.reportCrossInstanceDeliveryFailure(meta, { reached: true, phase: "hub-contact", proof: "unowned-input" });
       return;
     }
+    // M-4399 PR3 (Prism #5172): withdrawn while on its way here (or waiting for wake): it never enters the queue.
+    if (isHubQuestionMeta(meta) && this.hubInputWithdrawn(meta.correlation_id)) { this.dropWithdrawnHubInput(meta.correlation_id, "arrival"); return; }
     const ownedHubReply=this.hubReplyInputs.capture(hubReplyInputId,content,meta);
     if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
@@ -10333,7 +10346,6 @@ export class Daemon extends EventEmitter {
       if (queuedStatus) this.emit("message_queued", queuedStatus);
     }
     const hubInput = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
-    if (hubInput) this.pendingHubInputs.set(hubInput, (this.pendingHubInputs.get(hubInput) ?? 0) + 1);
     this.pasteLock = this.pasteLock.then(async () => {
       let durable: { deliveryId: string; attemptNo: number } | null = null;
       let verdict: DeliveryVerdict = { reached: false };
@@ -10346,9 +10358,13 @@ export class Daemon extends EventEmitter {
           if (meta.handoff_redelivery && !this.deliveryWritesStopping) { try { this.handoffStore().remove(meta.handoff_redelivery); } catch { /* the next CLI judges it */ } }
           return;
         }
+        // M-4399 PR3 (Prism #5172): a question withdrawn while queued ends here, before its pre-task command, any check that
+        // reports a failure, or a write (logged once, below); and again after the pre-task wait, which it also cancels.
+        if (this.hubInputWithdrawn(hubInput)) return;
         if (this.config.pre_task_command) {
-          await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch });
+          await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch, ...(hubInput ? { withdrawnWith: hubInput } : {}) });
           if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
+          if (this.hubInputWithdrawn(hubInput)) return;
         }
         // #2800: with this real message, in the same paste — never a paste or turn of its own: after its delivery marker
         // (transcript proof anchors on it), before the message. A person's message with a verified receipt is pasted
@@ -10448,14 +10464,7 @@ export class Daemon extends EventEmitter {
         this.finishHumanReceipt(meta, verdict);
         if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--; this.noteInputsSettled();
-        if (hubInput) {
-          const left = (this.pendingHubInputs.get(hubInput) ?? 1) - 1;
-          if (left > 0) this.pendingHubInputs.set(hubInput, left);
-          else {
-            this.pendingHubInputs.delete(hubInput);
-            if (this.withdrawnHubInputs.delete(hubInput) && !delivered) this.logger.info({ correlationId: hubInput }, "Queued Hub question dropped: its asker withdrew it");
-          }
-        }
+        if (hubInput && !delivered && !verdict.paneWriteStarted && this.hubInputWithdrawn(hubInput)) this.dropWithdrawnHubInput(hubInput, "paste-wait");
       }
     }).catch(err => {
       this.logger.warn({ err: (err as Error).message }, "pasteLock delivery error — chain continues");
@@ -10504,6 +10513,8 @@ export class Daemon extends EventEmitter {
       /** M-3660: false when the share opted out of the contact limit (the fleet's meta hub_contact_limit=off). */
       hubContactLimit?: boolean;
       hubAnswerOnly?: boolean;
+      /** M-4399 PR3: a write on behalf of this Hub question (its pre-task command): cancelled once the question is withdrawn. */
+      withdrawnWith?: string;
       /** Server-owned registered recovery/input key only; never derived from the text or correlation. */
       requestContextInputId?: string;
       requestContextRecovery?: { inputId: string; parent: RequestContextTurnSnapshot; current: () => boolean };
@@ -10526,7 +10537,7 @@ export class Daemon extends EventEmitter {
     const cancelled = () => (opts?.deliveryEpoch !== undefined && !this.isDeliveryEpochCurrent(opts.deliveryEpoch))
       || (!!opts?.roomContextGeneration && opts.roomContextGeneration !== this.roomConversationGeneration())
       || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery())
-      || this.hubInputWithdrawn(opts?.hubQuestion);
+      || this.hubInputWithdrawn(opts?.hubQuestion ?? opts?.withdrawnWith);
     if (cancelled() || this.stormWindow?.isStopped()) return false;
     const admittedReceiptId=opts?.humanMeta?.verification_id??opts?.humanVerificationId;
     const admittedInputId=opts?.requestContextInputId??(admittedReceiptId?`human:${admittedReceiptId}`:opts?.durableAttempt?`delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}`:null);
