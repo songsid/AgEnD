@@ -250,7 +250,8 @@ export function mountActivity(node, group, ctx) {
         previous.className = "act-previous";
         render(html`<${Icon} name=${CAT_ICON[cat] || CAT_ICON.other} size=${14} />`, previous);
         slot.append(previous);
-        const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+        // Keep the old glyph invisible between the last frame and the finish callback.
+        const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, fill: "forwards" });
         fade.onfinish = fade.oncancel = () => previous.remove();
         check.animate([{ opacity: 0 }, { opacity: 1 }], timing);
       }

@@ -78,6 +78,7 @@ it.each([false, true])("only live running to done cross-fades (reduced=%s)", red
     handle.update(group("done"), true);
     handle.update(group("done"), true);
     expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 2);
+    if (!reduce) expect(animate.mock.calls[0][1]).toMatchObject({ duration: 150, fill: "forwards" });
     if (!reduce) expect(animate.mock.calls.map(c => c[0])).toEqual([[{ opacity: 1 }, { opacity: 0 }], [{ opacity: 0 }, { opacity: 1 }]]);
     handle.update(group("running"));
     handle.update(group("done"));
