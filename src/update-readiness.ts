@@ -471,9 +471,28 @@ const CHECK_NAMES: Record<PreflightId, string> = {
  * checks kept the transaction from running.
  */
 export function preflightNotOkLines(p: UpdatePreflight, tr: (key: string, ...args: string[]) => string): string[] {
-  const failing = p.checks.filter(c => !c.ok).map(c => `${c.id} failed: ${c.code ? preflightWords(c, tr) : "no reason was given."}`);
-  const missing = SELF_NEEDS.filter(id => !p.checks.some(c => c.id === id)).map(id => `${id} wasn't checked: ${CHECK_NAMES[id]}.`);
+  // Prism #5194: the result may be a running fleet's answer, read off the wire — only the class and an array were checked.
+  // A row that isn't a check (null, a string, an id that isn't P<n>) is skipped, never read: a diagnostic must not throw
+  // before the selected updater runs.
+  const rows = (Array.isArray(p?.checks) ? p.checks as unknown[] : []).filter((c): c is PreflightCheck =>
+    !!c && typeof c === "object" && typeof (c as PreflightCheck).id === "string" && /^P\d{1,2}$/.test((c as PreflightCheck).id));
+  const failing = rows.filter(c => c.ok !== true).map(c => `${c.id} failed: ${reasonWords(c, tr)}`);
+  const missing = SELF_NEEDS.filter(id => !rows.some(c => c.id === id)).map(id => `${id} wasn't checked: ${CHECK_NAMES[id]}.`);
   return [...failing, ...missing];
+}
+
+const NO_REASON = "no reason was given.";
+
+/** A failing row's reason in words, or NO_REASON: no code, or one this version has no sentence for (a newer fleet's). */
+function reasonWords(c: PreflightCheck, tr: (key: string, ...args: string[]) => string): string {
+  if (typeof c.code !== "string") return NO_REASON;
+  const key = `update.preflight.code.${c.code}`;
+  try {
+    const words = preflightWords(c, tr);
+    return words && words !== key ? words : NO_REASON;
+  } catch {
+    return NO_REASON;
+  }
 }
 
 /** The first check that stops even an admin's press here (a stop, or P4 that needs a shell with sudo), or null. */
