@@ -57,10 +57,10 @@ register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Wai
 // M-4399: a question its asker withdrew (the line where its answer would be, its progress part, the reason) and the toasts.
 register("hubWithdraw", {
   en: { line: "Withdrawn by the person who asked", prog: "Withdrawn {0}", reason: "The person who asked withdrew this question",
-    lineMine: "You withdrew this question", reasonMine: "You withdrew this question",
+    lineMine: "You withdrew this question", reasonMine: "Withdrawn",
     refused: "This question can't be withdrawn anymore.", failed: "Couldn't withdraw the question. Try again." },
   "zh-TW": { line: "提問的人已撤回", prog: "已撤回 {0}", reason: "提問的人撤回了這個問題",
-    lineMine: "你已撤回這個問題", reasonMine: "你撤回了這個問題",
+    lineMine: "你已撤回這個問題", reasonMine: "已撤回",
     refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。" },
 });
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });

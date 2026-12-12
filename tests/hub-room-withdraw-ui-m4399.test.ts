@@ -25,12 +25,14 @@ it("words a withdrawn answer in a group room, and the question's progress and re
   const a = { id: "a", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "not-answered", reasonCode: "asker-withdrawn" };
   const view = thread.toThreadMessages([q, a], { meId: "me", ids: new Map() });
   expect(view.find((m: any) => m.roomMessage === "q")).toMatchObject({ text: "Keep me", delivery: "cancelled" });
-  expect(view.some((m: any) => m.text === "You withdrew this question")).toBe(true);
+  // Leader copy PASS (#5172): my question's reason is a short status; the sentence shows once, on the answer line.
+  expect(view.find((m: any) => m.progressOf === "q" && m.text === "Withdrawn")).toBeTruthy();
+  expect(view.filter((m: any) => m.text === "You withdrew this question").length).toBe(1);
   expect(view.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "You withdrew this question" });
   expect(thread.askState({ total: 3, answered: 1, working: 1, later: 0, withdrawn: 1 }).line).toBe("Answered 1 · Working 1 · Withdrawn 1");
   expect(thread.askState({ total: 2, answered: 0, working: 0, later: 0, withdrawn: 2 })).toMatchObject({ line: "Withdrawn 2" });
   expect(thread.askReason("withdrawn")).toBe("The person who asked withdrew this question");
-  expect(thread.askReason("withdrawn", true)).toBe("You withdrew this question");
+  expect(thread.askReason("withdrawn", true)).toBe("Withdrawn");
 });
 
 it("keeps my withdrawn 1:1 question's words, with the withdrawn line where its answer would be (zh-TW)", async () => {
@@ -155,8 +157,8 @@ const directRows = () => [
   { id: "q:answer", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "working", startedAt: 2 },
 ];
 const withdrawnQuestion = { id: "q", roomId: "r", at: 1, author: me, text: "Running", mentions: [], stage: "not-answered", reasonCode: "asker-withdrawn", receiptStage: "cancelled" };
-// The withdrawn line where the answer would be (the question's own reason row, under it, has the same English words).
-const lines = (st: any) => st.messages().filter((m: any) => m.text === "You withdrew this question" && !m.progressOf).length;
+// The withdrawn line where the answer would be (the question's own reason row under it says only "Withdrawn").
+const lines = (st: any) => st.messages().filter((m: any) => m.text === "You withdrew this question").length;
 
 it("1:1: my other tab settles from the stream alone; the pressing tab settles even if its response never comes", async () => {
   const { thread } = await load();
@@ -299,7 +301,7 @@ it("PR3 (leader copy PASS): someone else's withdrawn question keeps \"the person
   expect(view.some((m: any) => m.text === "You withdrew this question")).toBe(false);
   const zh = await load("zh-TW");
   const mine = zh.thread.toThreadMessages([{ id: "q", roomId: "r", at: 1, author: me, text: "我的", mentions: ["notes"], ask: { total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn" } }, a], { meId: "me", ids: new Map() });
-  expect(mine.map((m: any) => m.text)).toEqual(expect.arrayContaining(["你撤回了這個問題", "你已撤回這個問題"]));
+  expect(mine.map((m: any) => m.text)).toEqual(expect.arrayContaining(["已撤回", "你已撤回這個問題"]));
   const theirs = zh.thread.toThreadMessages([{ ...q, text: "Bob 的" }, a], { meId: "me", ids: new Map() });
   expect(theirs.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "提問的人已撤回" });
 });
