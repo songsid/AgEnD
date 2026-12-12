@@ -7416,9 +7416,19 @@ export class Daemon extends EventEmitter {
       const hubInFlight = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
       this.trackHubInput(hubInFlight, 1);
       const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; this.trackHubInput(hubInFlight, -1); } };
+      // Prism #5172: an accepted Hub question that ends here (wake failed, or its IPC owner retired) never reaches
+      // pushChannelMessage: release its own registered contact admission and reply route (exact body and handle), once.
+      let abandoned = false;
+      const abandonHub = (): void => {
+        if (abandoned || !hubInFlight) return; abandoned = true;
+        if (this.hubContactAdmissions?.get(hubInFlight)?.body === msg.content) this.releaseHubContactAdmission(hubInFlight);
+        const replyId = typeof msg.hub_reply_input_id === "string" ? msg.hub_reply_input_id : undefined;
+        const route = replyId ? this.hubReplyInputs.capture(replyId, msg.content as string, meta) : null;
+        if (route) this.hubReplyInputs.release(route.binding);
+      };
       void this.wake().then(() => {
         released();
-        if (!current()) { this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
+        if (!current()) { abandonHub(); this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
         const inputId=this.requestContextLifecycle&&isHubQuestionMeta(meta)&&typeof msg.request_context_input_id==="string"?msg.request_context_input_id:undefined;
         const hubReplyId=typeof msg.hub_reply_input_id==="string"?msg.hub_reply_input_id:undefined;
         if(msg.hub_contact_input === true)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId,true);
@@ -7427,7 +7437,7 @@ export class Daemon extends EventEmitter {
         else this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch);
         this.noteInputsSettled();
       }).catch(err => {
-        released(); this.noteInputsSettled();
+        released(); abandonHub(); this.noteInputsSettled();
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
         this.logger.error({ err: (err as Error).message }, "Wake failed for inbound delivery");
       });

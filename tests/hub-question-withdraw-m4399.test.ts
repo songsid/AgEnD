@@ -428,6 +428,25 @@ describe("the daemon interrupts only its own live turn for that question, under 
       expect(other).toBeTruthy();
     } finally { x.done(); }
   });
+  for (const end of ["wake rejects", "the IPC owner retires"] as const) it(`PR3 (Prism #5172): withdrawn while wake is held and ${end}: both its handles are released, another question's kept`, async () => {
+    const x = daemon(); try {
+      x.turn("hub-a");
+      const reg = (cid: string, body: string) => { const id = randomUUID(); x.d.registerHubReplyInput(id, accepted(), cid, body, body); x.d.registerHubContactAdmission(cid, body, async () => () => true); return id; };
+      for (let i = 0; i < 29; i++) reg(`hub-${randomUUID()}`, `filler ${i}`);
+      const q = `hub-${randomUUID()}`, keep = `hub-${randomUUID()}`, id = reg(q, "withdrawn"), keepId = reg(keep, "kept");
+      let fail!: (e: Error) => void, woke!: () => void, live = true;
+      const gate = new Promise<void>((r, j) => { woke = r; fail = j; });
+      vi.spyOn(x.d, "wake").mockImplementation(() => gate);
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "withdrawn", meta: hubMeta(q, { message_id: `hubmsg-${q.slice(4)}` }), hub_reply_input_id: id, hub_contact_input: true }, () => {}, () => live);
+      expect(await x.d.stopWithdrawnHubTurn(q)).toBe("dropped");
+      if (end === "wake rejects") fail(new Error("no wake")); else { live = false; woke(); }
+      await gate.catch(() => {}); await new Promise(r => setImmediate(r));
+      expect([x.d.hubReplyInputs.holds(q), x.d.hubContactAdmissions.has(q)]).toEqual([false, false]);   // both released
+      expect([x.d.hubReplyInputs.holds(keep), x.d.hubContactAdmissions.has(keep)]).toEqual([true, true]);  // another question's kept
+      expect(keepId).toBeTruthy();
+      reg(`hub-${randomUUID()}`, "fits again");                          // the 32-entry tables have room again
+    } finally { x.done(); }
+  });
   it("PR3 (Prism #5172 P3): a withdrawal whose question is still in flight is never evicted by the cap, so it is never pasted", async () => {
     const x = daemon(); try {
       x.turn("hub-a"); const calls = pasted(x.d);
