@@ -14,6 +14,7 @@ import { html, useEffect, useMemo, useState } from "./app-html.js";
 import { createLease } from "./app-ctx.js";
 import { register, t } from "./app-i18n.js";
 import { appStore, guestPage, useStore } from "./app-store.js";
+import { usageText } from "./usage-meter.js";
 import { InfoTip } from "./info-tip.js";
 import { accountUsageQuery, accountWindows, tokens, windowWord } from "./usage-window.js";
 
@@ -100,16 +101,21 @@ function LocalAccountUsage({ p, lease }) {
   return html`<span class="u-local-usage">
     <strong class="u-agents-title">${windowWord("tokens")}</strong>
     <span class="u-local-note">${windowWord("scope")}</span>
+    ${windows.some(w => w.rolling) ? html`<span class="u-local-note">${windowWord("rolling")}</span>` : null}
+    ${windows.some(w => w.pool) ? html`<span class="u-local-note">${windowWord("excluded")}</span>` : null}
+    ${p.backend === "claude-code" && windows.some(w => w.label === "long") ? html`<span class="u-local-note">${windowWord("manualReset")}</span>` : null}
     ${windows.map(w => {
-      if (!w.hours || Date.now() >= w.reset) return html`<span class="u-local-window" key=${w.label}><strong>${windowWord(w.label)}</strong>
+      const key = JSON.stringify([w.pool?.label, w.label]);
+      const title = w.pool ? usageText(w.pool.label, w.pool.labelI18n) + " · " + windowWord(w.label) : windowWord(w.label);
+      if (!w.hours || Date.now() >= w.reset) return html`<span class="u-local-window" key=${key}><strong>${title}</strong>
         <span class="u-local-note">${windowWord("unavailable")}</span></span>`;
       const query = accountUsageQuery(w.hours);
       const report = answers?.[query], total = report?.totals?.total;
       const rows = report?.rows?.filter(row => row.total > 0).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key)).slice(0, 3);
       const about = w.hours.fromMs % 3_600_000 !== 0;
       const unread = report?.notMeasured?.length && !report.rows.length ? "notMeasured" : "unrecorded";
-      return html`<span class="u-local-window" key=${w.label}>
-        <span class="u-agents-row"><strong>${windowWord(w.label)}</strong><span aria-live="polite">
+      return html`<span class="u-local-window" key=${key}>
+        <span class="u-window-heading"><strong>${title}</strong><span aria-live="polite">
           ${Number.isFinite(total) && report.rows.length ? (about ? windowWord("about", tokens(total)) : tokens(total))
             : answers && Object.hasOwn(answers, query) ? windowWord(unread) : "…"}
         </span></span>

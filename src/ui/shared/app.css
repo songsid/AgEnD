@@ -2020,7 +2020,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
    after twelve. */
 .u-agents-tip .info-tip-body { min-width: 12em; }
 .u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
-.u-agents-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.u-agents-row, .u-window-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
 .u-agents-name { min-width: 0; overflow-wrap: anywhere; }
 .u-agents-state { flex: none; color: var(--text-2); }
 .u-agents-state.is-running::before, .u-agents-state.is-crashed::before { content: "●"; margin-right: 4px; color: var(--ok); }

@@ -1,3 +1,4 @@
+import { agyArgonPool, agyModelPool } from "./agy-pool.js";
 import { claudeSubscriptionSuppressed, readClaudeCredentialSelection } from "../claude-credential-launch.js";
 import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refreshUsageSignin, rememberSeat, usageSigninDue, type UsageSigninStatusRunner } from "./claude-usage-signin.js";
 /**
@@ -891,17 +892,9 @@ function agyPool(b: AgyBucket, id: string): string {
     if (provider === "ANTHROPIC" || provider === "OPENAI") return "Claude & others";
     if (provider !== "UNSPECIFIED") return provider.replace(/_/g, " ");
   }
-  if (/^gemini/i.test(id)) return "Gemini";
-  if (/^(claude|gpt|3p)\b/i.test(id)) return "Claude & others";
-  return id;
+  return agyModelPool(id) ?? id;
 }
 
-/** "Gemini 4 Argon", "GEMINI 4 ARGON", "gemini-4-argon-high" → "Gemini 4 Argon"; any other Argon → "Argon"; else null. */
-function agyArgonPool(text: string | undefined): string | null {
-  if (!text || !/argon/i.test(text)) return null;
-  const version = /gemini[\s_-]*(\d+(?:\.\d+)?)[\s_-]*argon/i.exec(text);
-  return version ? `Gemini ${version[1]} Argon` : "Argon";
-}
 
 /** The limit a bucket counts against ("Five Hour Limit", window "5h" …), or null for a per-model bucket. */
 function agyWindow(b: AgyBucket, id: string): AgyWindow | null {

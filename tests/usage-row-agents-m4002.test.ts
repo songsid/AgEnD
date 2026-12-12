@@ -102,7 +102,7 @@ describe("the bubble", () => {
     const spare = await open(rowOf(p, "spare"));
     expect(spare.textContent).toContain(lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent");
     expect(tipOf(rowOf(p, "spare")).className).toContain("is-empty");
-    expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Reset time unavailable" : "目前沒有重設時間");
+    expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Past 7 days" : "過去 7 天");
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
@@ -125,12 +125,15 @@ describe("the bubble", () => {
     const z = await mount("zh-TW", true, many);
     expect((await open(rowOf(z, "wii"))).querySelector(".u-agents-title").textContent).toBe("執行中 5 / 共 15");
   });
-  it("the bubble follows the status frame (an agent paused, or moved to another profile) with no new read", async () => {
+  it("the bubble follows the status frame (an agent paused, or moved to another profile) with only the local rolling-window read", async () => {
     const p = await mount("en", true);
-    let reads = 0; const was = (globalThis as any).fetch; (globalThis as any).fetch = async (...a: unknown[]) => { reads++; return was(...a); };
+    const reads: string[] = []; const was = (globalThis as any).fetch; (globalThis as any).fetch = async (...a: unknown[]) => { reads.push(String(a[0])); return was(...a); };
     store.applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, credential_profile: "spare" } : i) }); await settle();
     expect(rowsIn(await open(rowOf(p, "spare")))).toEqual([["Web dev", "Running"]]);
-    expect(reads).toBe(0);
+    expect(reads).toHaveLength(1);
+    const url = new URL(reads[0]!, "https://example.invalid");
+    expect(url.pathname).toBe("/ui/usage-report");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ range: "hours", backend: "claude-code", profile: "spare" });
   });
   it("a guest's frame (no account, no CLI): only what the row showed before — the server's no-agents mark, nothing else", async () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));

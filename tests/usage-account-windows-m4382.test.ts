@@ -27,3 +27,44 @@ describe("current account windows", () => {
     expect(accountWindows({ ...provider, profile: "unrecorded" }, now)).toEqual([]);
   });
 });
+
+describe("M-4423 provider windows", () => {
+  it("keeps simultaneous pools distinct and uses a rolling session only without a reset", () => {
+    const gemini = { ...metric, pool: { label: "Gemini" } };
+    const [session, week, third] = accountWindows({ ...provider, backend: "antigravity", metrics: [
+      gemini, { ...gemini, windowMs: 168 * HOUR },
+      { ...metric, resetsAt: null, pool: { label: "Claude & others" } },
+    ] }, now);
+    expect(session.hours.pool).toBe("Gemini");
+    expect(week.hours.fromMs).toBe(Date.parse(next) - 168 * HOUR);
+    expect(third.label).toBe("pastShort");
+    expect(third.hours.fromMs).toBe(now - 5 * HOUR);
+    expect(new URLSearchParams(accountUsageQuery(third.hours)).get("pool")).toBe("Claude & others");
+  });
+
+  it.each(["codex", "antigravity"])("starts the new %s week at a voucher or official reset", backend => {
+    const start = now - 123456;
+    const weekly = { ...metric, windowMs: 168 * HOUR, resetsAt: new Date(start + 168 * HOUR).toISOString(),
+      ...(backend === "antigravity" ? { pool: { label: "Gemini" } } : {}) };
+    expect(accountWindows({ ...provider, backend, metrics: [weekly] }, now)[0].hours.fromMs).toBe(start);
+  });
+
+  it("uses reported weekly limits, never infers a reset from a utilization drop", () => {
+    for (const backend of ["grok", "muse", "claude-code"]) {
+      const weekly = { ...metric, windowMs: 168 * HOUR, used: 0 };
+      const windows = accountWindows({ ...provider, backend, metrics: [weekly] }, now);
+      expect(windows).toHaveLength(1);
+      expect(windows[0].hours.fromMs).toBe(Date.parse(next) - 168 * HOUR);
+      expect(windows[0].label).toBe("long");
+    }
+  });
+
+  it("labels Muse without a frame honestly and keeps expired or ambiguous readings unavailable", () => {
+    const muse = { ...provider, backend: "muse" };
+    const [short, long] = accountWindows({ ...muse, metrics: [] }, now);
+    expect([short.label, short.hours.fromMs, long.label, long.hours.fromMs]).toEqual(["pastShort", now - 5 * HOUR, "pastLong", now - 168 * HOUR]);
+    for (const metrics of [[metric, metric], [{ ...metric, resetPassed: true }], [{ ...metric, resetsAt: "invalid" }]]) {
+      expect(accountWindows({ ...muse, metrics }, now)[0].hours).toBeNull();
+    }
+  });
+});
