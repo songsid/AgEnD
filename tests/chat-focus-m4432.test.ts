@@ -127,10 +127,11 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
     for (let i = 0; i < 5; i++) { (scroller as any).scrollTop = i; th.onScroll(); }
     expect(calls).toBe(0);                                             // only the draw applies the rule
   });
-  it("focus on and nothing left to scroll: the older page is asked for, so the report beyond the window can come", () => {
+  it("focus on and nothing left to scroll: the older page is asked for, so the report beyond the window can come", async () => {
     let older = 0;
     const { th } = mount({ rule: (x: any) => x.role !== "status", on: () => true }, { onTop: () => { older++; } });
     th.render([status(1), status(2), status(3)]);                      // every held row hidden: the thread doesn't overflow
+    await new Promise((r) => setTimeout(r, 5));                         // asked on a later tick (after the store's load)
     expect(older).toBeGreaterThan(0);
   });
   it("a jump to a row the focus mode hides turns focus off and shows it (not 'gone')", async () => {
@@ -151,5 +152,41 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
     const before = th.unseen;
     on = false; th.render([row(1, { role: "user" }), status(2), status(3), row(4, { role: "agent" })], { refilter: true });
     expect(th.unseen).toBe(before);
+  });
+  // ── Prism on #5171, round 2 ──
+  it("the real store and thread: focus on from a cold open, 40 hidden rows held, an older page all hidden — the report on the page after comes", async () => {
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const hid = (id: number) => ({ boot: "b", id, instance: "w", role: "status", sender: "Leader", text: `Leader → w: ${id}`, ts: ts(id), crossInstance: true });
+    const pages: Record<string, unknown> = {
+      // Older: all hidden, and short — drawn whole by the page's render, which alone can ask again (inside the store's load).
+      "b-100": { messages: [hid(70), hid(71), hid(72)], more: true },
+      "b-70": { messages: [{ boot: "b", id: 60, instance: "w", role: "agent", sender: "w", text: "the report", ts: ts(60) }, hid(61)], more: false },
+    };
+    const asked: string[] = [];
+    const fetch = async (url: string) => {
+      const before = /before=([^&]+)/.exec(url)?.[1] ?? "";
+      asked.push(decodeURIComponent(before));
+      return { ok: true, status: 200, json: async () => pages[decodeURIComponent(before)] ?? { messages: [], more: false } };
+    };
+    const st = createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: async () => true });
+    st.state.msgs.w = Array.from({ length: 40 }, (_, i) => hid(100 + i));   // the newest 40 held, every one hidden (> THREAD_TAIL)
+    let th: any;
+    const m = mount({ rule: (x: any) => x.role !== "status", on: () => true }, { onTop: () => { void st.loadOlder("w"); } });
+    th = m.th;
+    st.subscribe((name: string, kind: string) => { if (name === "w" && kind === "page") th.render(st.threadRows("w"), { keep: true }); });   // as the page does, at once
+    th.render(st.threadRows("w"));
+    const t0 = Date.now();
+    while (!(m.list.textContent || "").includes("the report") && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toEqual(["b-100", "b-70"]);                          // two pages asked for, one after the other
+    expect((m.list.textContent || "").includes("the report")).toBe(true);
+  });
+  it("a thread cleared to empty: no hidden count, no rows on screen, and the page is told", () => {
+    let reports = 0;
+    const { th } = mount({ rule: (x: any) => x.role !== "status", on: () => false }, { onJump: () => { reports++; } });
+    th.render([row(1, { role: "user" }), status(2), status(3)]);
+    expect(th.hiddenCount).toBe(2);
+    reports = 0;
+    th.render([]);
+    expect([th.hiddenCount, th.inView(() => true), reports > 0]).toEqual([0, false, true]);
   });
 });

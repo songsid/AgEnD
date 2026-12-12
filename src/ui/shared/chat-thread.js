@@ -962,6 +962,7 @@ export function createThread(list, scroller, opts) {
     if (pinned) toBottom();
     else { scroller.scrollTop = scroller.scrollHeight - fromBottom; mark(); }
     scheduleGrow();
+    askOlder();                           // M-4432: drawn down to the oldest held, still nothing to scroll (focus on)
   }
   /** After the next frame has painted (the click's own frame stays light), draw a chunk more. */
   function scheduleGrow() {
@@ -1001,10 +1002,12 @@ export function createThread(list, scroller, opts) {
     if (!msgs.length) {
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
       nodes.clear();
+      drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
       firstKey = null;
       armDay();
       list.textContent = "";
       opts.onEmpty(true);
+      reportJump();
       return;
     }
     opts.onEmpty(false);
@@ -1021,12 +1024,24 @@ export function createThread(list, scroller, opts) {
       if (anchor.node.isConnected !== false) { const d = (anchor.node.getBoundingClientRect?.().top ?? anchor.at) - anchor.at; if (d) scroller.scrollTop += d; }
       pinned = false; mark();
     } else if (!renderOpts.refilter) unseen += added;
-    // M-4432: focus on and nothing left to scroll — the older page is asked for here (no scroll can ask), until the
-    // thread overflows or there is no more.
-    if (focusOn() && startIndex() <= 0 && scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop?.();
+    askOlder();
     reportJump();
   }
   function focusOn() { return !!opts.focus?.on?.(); }
+  /**
+   * M-4432: focus on, every held row drawn, and nothing left to scroll — the older page is asked for here (no scroll can
+   * ask), until the thread overflows or there is no more. On a later tick: a page that just came is drawn from inside the
+   * store's own load (still busy then), and the next ask must come after it.
+   */
+  let olderAsk = null;
+  function askOlder() {
+    if (olderAsk !== null || !focusOn() || !opts.onTop) return;
+    olderAsk = setTimeout(() => {
+      olderAsk = null;
+      if (disposed || parked || !focusOn() || startIndex() > 0) return;
+      if (scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop();
+    }, 0);
+  }
   /** Put the messages from startIndex() on in the list (nodes reused when unchanged). Returns how many are new. */
   function draw(drawOpts) {
     // AGEND-181: activity rows (a turn's thinking and tool steps above its reply) are drawn only when the page gave a
@@ -1270,6 +1285,7 @@ export function createThread(list, scroller, opts) {
   function dispose(own = false) {
     closePicker();
     disposed = true;
+    if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }   // M-4432
     if (!parked) watchReader(scroller, false);
     if (ro) ro.disconnect();
     unwatchStale(); stale.clear();
