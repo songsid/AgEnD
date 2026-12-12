@@ -216,6 +216,10 @@ export function createThread(list, scroller, opts) {
     // is kept by: it is written into the node (timeLabels) — crossing midnight relabels in place and reloads no preview.
     const time = x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : `<span class="time"></span>`;
     if (x.outgoing) return outgoingHtml(x);
+    // M-4428 PR3: a compaction line, in the page's words (the Fleet chat's opts.compactionLine); a page without them draws
+    // the row's own text as any status line.
+    const compaction = x.role === "status" && typeof opts.compactionLine === "function" ? opts.compactionLine(x) : null;
+    if (compaction) return compactionHtml(compaction, x);
     if (x.role === "status") return statusHtml(x, time);
     const u = opts.isUser(x);
     // renderMarkdown escapes the whole text before it adds any tag of its own (chat-render.js).
@@ -352,6 +356,17 @@ export function createThread(list, scroller, opts) {
       : `<span class="click-text">${inner}</span>`}</div>`;
   }
 
+  /**
+   * M-4428 PR3: where the conversation was compacted — one centred line between dashed rules, the time in it (relabelled
+   * at midnight as every row's: .meta .time). Read-only: no tools, no menu (no data-key).
+   */
+  function compactionHtml(line, x) {
+    const time = x.ts ? `<span class="meta"><span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span></span>` : "";
+    // " · " between the parts; tight after a full-width bracket (「對話已壓縮（/compact）· 14:02」, as the copy was passed).
+    const head = `<span class="cl-head">${escAttr(line.head)}</span>${time || line.sizes ? (/[）」]$/.test(line.head) ? "· " : " · ") : ""}`;
+    const rest = [time, line.sizes ? `<span class="cl-sizes">${escAttr(line.sizes)}</span>` : ""].filter(Boolean).join(" · ");
+    return `<div class="msg compact-line"><span class="cl-text"><span class="cl-icon" aria-hidden="true">🗜</span> ${head}${rest}</span></div>`;
+  }
   /**
    * #1672: a status line (another instance's message, a daemon notice) is muted, read-only plain text — never Markdown,
    * a preview card, a button or a person's bubble. Checked before isUser, which reads the sender: a fleet name need not

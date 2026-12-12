@@ -524,6 +524,7 @@ import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-regist
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
+import { compactionFromMessage, compactionText, webCompactionOf } from "./compaction-divider.js";
 import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt } from "./remote-card-prompt.js";
 import { recentChatContext } from "./log-tail.js";
 import { describeSignalSource, recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
@@ -18802,6 +18803,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "raw_paste_written") {
           // Board 003648ac: a web /compact's paste reached the pane (or never will): its watch starts, or ends as lost.
           if (typeof msg.id === "string") this.compactWatchService?.pasted(name, msg.id, msg.outcome === "written", { owner: msg.owner, checkpoint: msg.checkpoint, pane: msg.pane });
+        } else if (msg.type === "compaction") {
+          // M-4428 PR3: the agent's conversation was compacted — a line in its web chat (only its current daemon says so).
+          if (this.instanceIpcClients.get(name) === ipc) this.noteCompaction(name, msg);
         } else if (msg.type === "compact_pane_result") {
           // Board 907c7899: kiro's pane said how that /compact ended.
           if (typeof msg.id === "string") this.compactWatchService?.paneResult(name, msg.id, msg.owner, msg.outcome);
@@ -22746,6 +22750,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     clean("search",()=>this.searchIndex?.removeInstance(name));
     clean("files",()=>this.webFiles.forget(name));
     clean("compact",()=>this.compactWatchService?.forget(name));
+    clean("compactions",()=>this.compactionsTold.delete(name));
     clean("preferences",()=>this.webPrefs.forgetInstance(name));
     clean("pins",()=>{if(this.pinStore.forget(name))this.emitSseEvent("pins",{instance:name,rev:this.pinStore.rev()});});
     clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name);this.officePackToolsInstance?.forget(name);});
@@ -30609,6 +30614,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Push an SSE event to all connected Web UI clients. */
+  /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
+  private compactionsTold = new Map<string, number>();
+  private noteCompaction(name: string, msg: Record<string, unknown>): void {
+    const c = compactionFromMessage(msg);
+    if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
+    this.compactionsTold.set(name, c.at);
+    const compaction = webCompactionOf(c)!;
+    this.emitSseEvent("message", { instance: name, sender: "AgEnD", role: "status", text: compactionText(compaction, t), ts: new Date(c.at).toISOString(), compaction });
+  }
+
   emitSseEvent(event: string, data: unknown): void {
     // S-351: a status event is a change notice: the frame itself is built once per burst (markStatusDirty).
     if (event === "status") { this.markStatusDirty(); return; }
@@ -30624,7 +30639,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30648,6 +30663,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         contactTicket: m.contactTicket,
         requestProvenance:m.requestProvenance,
         wrap:m.wrap,
+        compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
       });
       // A sending page's own id for its pending bubble rides on the live copy only: never recorded, never replayed.
       const clientId = typeof (data as { clientId?: unknown }).clientId === "string" ? (data as { clientId: string }).clientId : "";

@@ -35,6 +35,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { sharedRolloutIndex, type RolloutIndex } from "./rollout-index.js";
 import { codexTurnRecord, codexToolRecord, codexWholeLine, codexLongHead, codexCodeModeHostMissingRoot, type TranscriptRecordEvent } from "./transcript-records.js";
+import { CodexCompactions } from "./compaction-divider.js";
 import Database from "better-sqlite3";
 import { sharedKiroTranscriptLane, type KiroDbLane, type KiroDbLease } from "./kiro-transcript-lane.js";
 import type { KiroDbCursor } from "./kiro-db-reader.js";
@@ -234,6 +235,8 @@ export class CodexRolloutSource implements TranscriptSource {
   private openTurnId = "";
   private appliedModel?: string;
   private pendingModelStatus: TranscriptRecordEvent[] = [];
+  /** M-4428 PR3: the compactions this rollout records (compaction-divider.ts), from the offset adopted. */
+  private compactions = new CodexCompactions();
 
   constructor(
     private workingDirectory: string,
@@ -338,6 +341,7 @@ export class CodexRolloutSource implements TranscriptSource {
     this.skipping = false;
     this.pendingLong = null;
     this.openTurnId = this.openTurn ?? "";                 // a steer after the baseline belongs to the carried-in turn
+    this.compactions.reset();
   }
 
   /**
@@ -523,6 +527,7 @@ export class CodexRolloutSource implements TranscriptSource {
       let entry: Record<string, unknown>;
       try { entry = JSON.parse(line); } catch { continue; }
       if (entry.type === "compacted") events.contextResets = (events.contextResets ?? 0) + 1;
+      for (const c of this.compactions.observe(entry)) (events.records ??= []).push(["compaction", c]);
       const p = entry.payload as Record<string, unknown> | undefined;
       if (!p) continue;
       for (const observation of codexFollowRecords(entry)) (events.records ??= []).push(["workspace_follow", observation]);

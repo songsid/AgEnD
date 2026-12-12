@@ -3,6 +3,7 @@ import { parseClaudeModelRecord } from "./claude-model-observation.js";
 import type { TranscriptSource, TranscriptEvents } from "./transcript-sources.js";
 import type { TranscriptTurnEvent } from "./transcript-turns.js";
 import { codexTurnRecord, codexToolRecord, claudeTranscriptRecord, type CodexRecordState } from "./transcript-records.js";
+import { CodexCompactions, claudeCompactionOf } from "./compaction-divider.js";
 import { decodeRuntimeTranscriptBatch, type RuntimeTranscriptPort } from "./runtime-transcript-delta-reader.js";
 import { PANE_TRANSCRIPT_EMPTY_ANCHOR, validatePaneTranscriptBaseline, validateRuntimeTranscriptReference, type RuntimeTranscriptReference } from "./runtime-pane-transcript-protocol.js";
 const empty = (): TranscriptEvents => ({ toolUses: [], toolResults: [], assistantTexts: [], records: [], turns: [] });
@@ -20,6 +21,8 @@ export class RuntimeTranscriptSource implements TranscriptSource {
   private pending: TranscriptEvents = empty();
   private pendingBytes = 0;
   private modelInference: boolean;
+  /** M-4428 PR3: Codex's compactions (compaction-divider.ts), followed through the baseline (its usage, a fork). */
+  private compactions = new CodexCompactions();
   constructor(private readonly port: RuntimeTranscriptPort, reference: RuntimeTranscriptReference, private readonly allowDeferredFresh = false) {
     this.modelInference = allowDeferredFresh;
     this.reference = validateRuntimeTranscriptReference(reference);
@@ -43,6 +46,7 @@ export class RuntimeTranscriptSource implements TranscriptSource {
     this.reference = { ...this.reference, cursor: { sessionId: this.reference.cursor.sessionId, offset: 0, fileId: this.reference.cursor.fileId,
       anchor: PANE_TRANSCRIPT_EMPTY_ANCHOR } }; this.deferred = false;
     this.state = { openTurnId: "", openTurn: null, turnKnown: false }; this.pending = empty(); this.pendingBytes = 0; this.pendingTurns = [];
+    this.compactions.reset();
   }
   async poll(): Promise<TranscriptEvents> {
     return this.serialized(async () => {
@@ -109,7 +113,7 @@ export class RuntimeTranscriptSource implements TranscriptSource {
       const events = empty(), wasBaseline = this.baseline;
       if (wasBaseline) this.modelInference = false;
       if (batch.gap) {
-        this.modelInference = false;
+        this.modelInference = false; this.compactions.reset();
         if (!wasBaseline && this.state.openTurn) events.turns!.push({ kind: "retract", turnId: this.state.openTurn });
         this.state = { openTurnId: "", openTurn: null, turnKnown: false };
       } else if (before.cursor.offset === 0) this.state.turnKnown = true;
@@ -119,6 +123,8 @@ export class RuntimeTranscriptSource implements TranscriptSource {
           : entry.type === "system" && entry.subtype === "compact_boundary" && entry.isSidechain !== true)) {
           events.contextResets = (events.contextResets ?? 0) + 1;
         }
+        // M-4428 PR3: a compaction for the chat's line (a baseline's events are dropped below: history is never told).
+        for (const c of before.provider === "codex" ? this.compactions.observe(entry) : [claudeCompactionOf(entry)]) if (c) events.records!.push(["compaction", c]);
         if (before.provider === "codex") {
           // After a gap an orphan end proves no closed turn. Only a subsequent start re-establishes the ledger.
           const orphanEnd = !this.state.turnKnown && entry.type === "event_msg" && ["task_complete", "turn_aborted"].includes(entry.payload?.type);
