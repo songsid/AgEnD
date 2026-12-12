@@ -627,5 +627,8 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
   if (after.fleet) assertOneGeneral(before.fleet, after.fleet);
   if (after.fleet && !validateFleetConfig(after.fleet).valid && validateFleetConfig(before.fleet).valid) throw new SettingsConfirmationError(400, "invalid_settings_effect");
   if (!validateClassicBotConfig(after.classic).valid && validateClassicBotConfig(before.classic).valid) throw new SettingsConfirmationError(400, "invalid_classic_effect");
-  return { diff: scoped(settingsChangeDiff(before, after, { operation, force, ...(discarding ? { discarding } : {}) })) };
+  const diff = scoped(settingsChangeDiff(before, after, { operation, force, ...(discarding ? { discarding } : {}) }));
+  // A fresh Save has a fresh request key but can still coalesce with a pending effect. Only reuse the same preview.
+  if (diff && discarding) return { diff: { ...diff, fingerprint: settingsFingerprint([diff.fingerprint, record(body).worktree_preview]) } };
+  return { diff };
 }

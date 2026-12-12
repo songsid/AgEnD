@@ -166,3 +166,21 @@ describe("the patch is what the dialog always wrote", () => {
     expect(agentPatch(f, inst, {}, null, null)).toEqual({});
   });
 });
+
+it("M-4459 agent details stages only the preview the person saw", async () => {
+  const ctx = ctxFor({ backend: "claude-code", working_directory: "/w" });
+  const sess = { data: {}, ctx, staged: new Map(), stage: vi.fn(), unstage: vi.fn() };
+  const preview = "c".repeat(64), fetchBefore = globalThis.fetch, confirmBefore = globalThis.confirm;
+  try {
+    (globalThis as any).confirm = undefined;
+    globalThis.fetch = async () => new Response(JSON.stringify({ worktree: true, changes: 1, preview }));
+    await p.mount(h(G.AgentSettingsPanels, { name: "coder", cat: "adv", kind: "fleet", sess, onDirty: () => {} }));
+    await settle(4);
+    p.root.querySelector(".ap-danger .btn-danger").click(); await settle(4);
+    const C = await import("/assets/ui-confirm.js");
+    C.answerConfirm(C.confirmStore.get().queue[0].id, true); await settle(4);
+    expect(sess.stage).toHaveBeenCalledWith("agent:coder", expect.objectContaining({
+      request: { method: "DELETE", url: "/api/settings/fleet/instances/coder?discard_changes=1&worktree_preview=" + preview },
+    }), false);
+  } finally { globalThis.fetch = fetchBefore; globalThis.confirm = confirmBefore; }
+});

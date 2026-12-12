@@ -23,7 +23,7 @@ function server(changes: Array<number | null | "none">, deleteStatus = 200, dele
     const json = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => null } });
     if (url.endsWith("/worktree-changes")) {
       const c = changes[Math.min(asked++, changes.length - 1)];
-      return json(200, c === "none" ? { worktree: false, changes: 0 } : { worktree: true, changes: c });
+      return json(200, c === "none" ? { worktree: false, changes: 0 } : { worktree: true, changes: c, preview: c ? "a".repeat(64) : undefined });
     }
     if (url.endsWith("/delete") && init.method === "POST") { posts.push(JSON.parse(init.body || "{}")); return json(deleteStatus, deleteBody); }
     return json(404, {});
@@ -43,11 +43,11 @@ async function dialog() {
 }
 
 describe("the chat's Delete dialog and the agent's worktree", () => {
-  it("uncommitted changes: says how many and that the branch stays; Delete sends discard_changes", async () => {
+  it("M-4459 uncommitted changes: says how many and that the branch stays; Delete sends discard_changes", async () => {
     const s = server([2]); const d = await dialog();
     expect(d.warning()).toBe("Its worktree has 2 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
     await d.go();
-    expect(s.posts).toEqual([{ confirm: "delete dev", discard_changes: true }]);
+    expect(s.posts).toEqual([{ confirm: "delete dev", discard_changes: true, worktree_preview: "a".repeat(64) }]);
     expect(d.deleted).toHaveBeenCalledOnce();
   });
   it("does not close or notify an unmounted standalone dialog when its immediate delete finishes", async () => {
@@ -72,11 +72,11 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     await d.go();
     expect(s.posts).toEqual([{ confirm: "delete dev" }]);
   });
-  it("a state it couldn't read: says so, and deleting goes ahead only as the person's choice", async () => {
+  it("M-4459 cannot grant discard when a worktree could not be read", async () => {
     const s = server([null]); const d = await dialog();
-    expect(d.warning()).toContain("couldn't check its worktree");
+    expect(d.warning()).toContain("couldn't check all the changes");
     await d.go();
-    expect(s.posts[0].discard_changes).toBe(true);
+    expect(s.posts[0].discard_changes).toBeUndefined();
   });
   it("#5082 review: the refusal's own count shows at once and stays when the re-read fails; Delete is held until it answers", async () => {
     let release!: () => void; let asked = 0; const posts: any[] = [];

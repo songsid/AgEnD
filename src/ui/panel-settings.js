@@ -91,7 +91,7 @@ import { ShortcutsHelpRow } from "./settings-shortcuts.js";
 import { GeneralLocation } from "./general-location.js";
 import { SettingsConnector } from "./settings-connector.js";
 import { ca } from "./contact-auth-strings.js";
-import { discards, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
+import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 
 // M-4386: the editor's refusal of a value it cannot read as fleet.yaml's loader does (its own words: an open tab may hold older string files).
 register("settingsYamlEditor", {
@@ -850,7 +850,7 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       stage(`agent:${name}`, { label: tn("deleteAgentLabel", name), impact: native ? "now" : impactOf(schema, "instance.delete"),
         // #5149: a Windows agent through the same settings route (the public gateway routes no bare DELETE); the
         // discard-changes choice is for a worktree, which a Windows agent never had.
-        request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}${!native && discards(worktree) ? "?discard_changes=1" : ""}` } });
+        request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}${discardQuery(worktree)}` } });
     },
     stageChannels(key, nextChannels, meta) {
       edit((d) => { d.fleet.channels = nextChannels; delete d.fleet.channel; });

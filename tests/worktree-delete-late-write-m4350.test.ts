@@ -18,10 +18,10 @@ import yaml from "js-yaml";
 const looks = vi.hoisted(() => ({ n: 0, before: {} as Record<number, () => void>, override: {} as Record<number, { path: string; changes: number }>, after: {} as Record<number, () => void | Promise<void>> }));
 vi.mock("../src/worktree-changes.js", async (original) => {
   const real = await original<typeof import("../src/worktree-changes.js")>();
-  return { ...real, worktreeChanges: async (config: any, dir: string) => {
+  return { ...real, worktreeChanges: async (config: any, dir: string, paths?: string[], preview?: boolean) => {
     const n = looks.n++;
     looks.before[n]?.();
-    const state = looks.override[n] ?? await real.worktreeChanges(config, dir);
+    const state = looks.override[n] ?? await real.worktreeChanges(config, dir, paths, preview);
     await looks.after[n]?.();
     return state;
   } };
@@ -34,6 +34,8 @@ vi.mock("node:fs/promises", async original => {
     return real.writeFile(...args);
   } };
 });
+import { worktreeChanges } from "../src/worktree-changes.js";
+import { authorizeExplicitInstanceRemoval } from "../src/instance-removal.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { worktreeAside, worktreeAsideMarker } from "../src/instance-lifecycle.js";
@@ -446,5 +448,55 @@ describe("startup after a stop in the middle", () => {
     await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
     expect(readFileSync(join(worktreeAside(s.wt), "work.txt"), "utf8")).toBe("the person's\n");
     expect(readFileSync(join(s.wt, "new.txt"), "utf8")).toBe("n");
+  });
+});
+
+describe("M-4459 dashboard discard", () => {
+  it("refuses a stale preview before stopping the agent", async () => {
+    const s = await setup(), file = join(s.wt, "note");
+    writeFileSync(file, "old");
+    const state = await worktreeChanges(s.saved()[s.name], s.fm.getInstanceDir(s.name), undefined, true);
+    expect(state?.preview).toMatch(/^[a-f0-9]{64}$/);
+    const auth = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: true, expectedWorktree: state!.preview });
+    const stop = vi.spyOn(s.fm.lifecycle, "stop").mockResolvedValue(undefined);
+    writeFileSync(file, "new");
+    await expect(s.fm.removeInstance(s.name, auth)).rejects.toBeInstanceOf(UncommittedWorktreeError);
+    expect(stop).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe("new");
+    untouched(s);
+  });
+  it("an oversized entry cannot be previewed or discarded", async () => {
+    const s = await setup();
+    writeFileSync(join(s.wt, "large"), Buffer.alloc(4 * 1024 * 1024 + 1));
+    const state = await worktreeChanges(s.saved()[s.name], s.fm.getInstanceDir(s.name), undefined, true);
+    expect(state).toEqual({ path: s.wt, changes: null });
+    const auth = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: true, expectedWorktree: "0".repeat(64) });
+    await expect(s.fm.removeInstance(s.name, auth)).rejects.toBeInstanceOf(UncommittedWorktreeError);
+    untouched(s);
+  });
+  it.each(["edited", "replaced", "staged", "late", "unchanged", "missing"])("compares the reviewed work again (%s)", async (what) => {
+    const s = await setup(), file = join(s.wt, "note");
+    writeFileSync(file, "old");
+    if (what === "staged") { git(s.wt, "add", "note"); writeFileSync(file, "unstaged"); }
+    const state = await worktreeChanges(s.saved()[s.name], s.fm.getInstanceDir(s.name), undefined, true);
+    expect(state?.changes).toBe(1);
+    expect(state?.preview).toMatch(/^[a-f0-9]{64}$/);
+    const auth = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: true, expectedWorktree: what === "missing" ? "" : state!.preview });
+    if (what === "edited") writeFileSync(file, "new");
+    if (what === "replaced") renameSync(file, join(s.wt, "other"));
+    if (what === "staged") {
+      const oid = git(s.wt, "rev-parse", "HEAD:README.md").trim();
+      git(s.wt, "update-index", "--cacheinfo", "100644", oid, "note");
+    }
+    if (what === "late") looks.after[3] = () => writeFileSync(file, "new");
+    if (what === "unchanged") {
+      await s.fm.removeInstance(s.name, auth);
+      expect(existsSync(s.wt)).toBe(false);
+      expect(s.saved()[s.name]).toBeUndefined();
+      return;
+    }
+    await expect(s.fm.removeInstance(s.name, auth)).rejects.toBeInstanceOf(UncommittedWorktreeError);
+    untouched(s);
+    if (what === "late") expect(readFileSync(file, "utf8")).toBe("new");
   });
 });

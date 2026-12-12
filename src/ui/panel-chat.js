@@ -1844,7 +1844,7 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDelet
     try {
       // #5149: a Windows agent takes the same typed POST route (the public gateway routes no bare DELETE); 2.5's
       // discard-changes choice is for a worktree, which a Windows agent never had.
-      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed, ...(inst?.runtime !== "windows" && discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
+      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed, ...(inst?.runtime !== "windows" && discards(worktree) ? { discard_changes: true, worktree_preview: worktree.preview } : {}) }, label: t("chat.deleteTitle", name),
         displayOutcome: outcome,
         onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
       if (!res.ok) error = refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()

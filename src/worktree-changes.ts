@@ -46,6 +46,7 @@ export interface WorktreeState {
   path: string;
   /** Uncommitted entries (tracked changes and untracked files) that aren't AgEnD's own; null: the state couldn't be read. */
   changes: number | null;
+  preview?: string;
 }
 
 const run = promisify(execFile);
@@ -161,6 +162,34 @@ async function managedBytes(path: string): Promise<Buffer> {
   } finally { await handle.close(); }
 }
 
+/** The only value sent back to the page. Do not expose paths, file hashes or the index.
+ * The worktree root is renamed for the last comparison, so bind its identity rather than its name or ctime. */
+async function discardPreview(path: string, identity: string[], entries: string[]): Promise<string> {
+  const root = await lstat(path, { bigint: true });
+  if (!root.isDirectory()) throw new Error("Invalid worktree");
+  const git = async (...args: string[]) => (await run("git", ["-C", path, ...args],
+    { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "buffer" })).stdout;
+  const head = await git("rev-parse", "--verify", "HEAD");
+  const index = await git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z");
+  const parts = [JSON.stringify(identity), String(root.dev), String(root.ino), sha256(head), sha256(index)];
+  let remaining = 32 * 1024 * 1024;
+  for (const entry of entries) {
+    const file = entry.slice(3);
+    if (file.includes("\uFFFD")) throw new Error("Unreadable path");
+    const full = join(path, file);
+    parts.push(entry);
+    const stat = await lstat(full, { bigint: true }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT" && entry.slice(0, 2).includes("D")) return null;
+      throw err;
+    });
+    if (!stat) { parts.push("deleted"); continue; }
+    if (!stat.isFile() || (remaining -= Number(stat.size)) < 0) throw new Error("Unbounded worktree entry");
+    parts.push(String(stat.dev), String(stat.ino), String(stat.mode), String(stat.size),
+      String(stat.ctimeNs), String(stat.mtimeNs), sha256(await managedBytes(full)));
+  }
+  return sha256(JSON.stringify(parts));
+}
+
 const PRIVATE_PATH = /(?:^|\/)(?:\.env[^/]*|[^/]*\.(?:pem|key|p12|pfx)|id_[^/]*|credentials[^/]*|\.ssh|\.aws|\.npmrc|\.netrc)(?:\/|$)/i;
 
 /**
@@ -168,8 +197,8 @@ const PRIVATE_PATH = /(?:^|\/)(?:\.env[^/]*|[^/]*\.(?:pem|key|p12|pfx)|id_[^/]*|
  * `worktree_source`) or its folder is already gone (nothing left to lose). `instanceDir` is the agent's AgEnD folder,
  * which AgEnD's MCP entries name.
  */
-export async function worktreeChanges(config: { worktree_source?: string; working_directory?: string },
-  instanceDir: string, commitPaths?: string[]): Promise<WorktreeState | null> {
+export async function worktreeChanges(config: { worktree_source?: string; working_directory?: string; agent_nonce?: string },
+  instanceDir: string, commitPaths?: string[], preview = false): Promise<WorktreeState | null> {
   const path = config.working_directory;
   if (!config.worktree_source || !path || !existsSync(path)) return null;
   try {
@@ -221,6 +250,7 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       return false;
     };
     let changes = 0;
+    const entries: string[] = [];
     const counted = new Set<string>();
     for (const entry of String(stdout).split("\0")) {
       if (entry.length < 4) continue;
@@ -228,6 +258,7 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       try { ours = await agendOwned(entry.slice(0, 2), entry.slice(3)); } catch { /* unreadable: it counts */ }
       if (ours) continue;
       changes++;
+      if (preview) entries.push(entry);
       const file = entry.slice(3);
       counted.add(file);
       if (!commitPaths || PRIVATE_PATH.test(file) || file.includes("\uFFFD")) continue;
@@ -248,9 +279,12 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       const { stdout: subs } = await run("git", ["-C", path, "submodule", "status"], { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
       for (const line of String(subs).split("\n")) {
         const sub = /^[ +U][0-9a-f]+ (.+?)(?: \(.*\))?$/.exec(line);
+        if (preview && sub) throw new Error("Cannot preview a nested repository");
         if (sub && !counted.has(sub[1]!)) { changes++; counted.add(sub[1]!); }
       }
     }
+    if (preview && changes) return { path, changes,
+      preview: await discardPreview(path, [instanceDir, config.worktree_source, config.agent_nonce ?? ""], entries) };
     return { path, changes };
   } catch {
     return { path, changes: null };

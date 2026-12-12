@@ -25,7 +25,7 @@ import "./agent-page-strings.js";
 import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
 import { batchImpact, impactOf, shortName } from "./settings-model.js";
-import { discards, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
+import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 import { stagedChangeCount } from "./settings-change-count.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
 import { NATIVE_CATEGORIES, NativeFields, useNativeForm } from "./native-instance-settings.js";
@@ -339,7 +339,7 @@ export function AgentSettingsPanels({ name, kind, cat, sess, onDirty }) {
     stage(`agent:${name}`, { label: tn("deleteAgentLabel", name), impact: native ? "now" : impactOf(ctx.schema, "instance.delete"),
       // #5149: a Windows agent goes through the same settings route (the public gateway routes no bare DELETE); 2.5's
       // discard-changes choice is for a worktree, which a Windows agent never had.
-      request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}${!native && discards(worktree) ? "?discard_changes=1" : ""}` } }, false);
+      request: { method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(name)}${discardQuery(worktree)}` } }, false);
   };
   return html`${kind === "classic" ? html`<p class="s-info"><span aria-hidden="true">ⓘ</span><span>${pt("classicNote")}</span></p>` : null}
     ${kind === "fleet" ? html`<${SubTopicSettingsNote} name=${name} />` : null}
