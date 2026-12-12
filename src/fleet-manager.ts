@@ -204,6 +204,7 @@ import { migrateAgentSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
+import { AGENT_SECRET_EXPECTED_LABEL, AGENT_SECRET_FIELD_LIMIT } from "./agent-secret-segments.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
@@ -8241,7 +8242,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const [, personName, platform, userId] = who as unknown as [string, string, string, string];
     const where: SecretAskWhere = platform === "dc" ? "discord" : platform === "tg" ? "telegram" : "web";
     let adapterId = "web";
-    let botUsername: string | null = null;
+    const { purpose, expects, level, reason } = raw as Record<string, unknown>;
+    const shortText = (v: unknown): v is string => typeof v === "string" && !!v.trim() && v.length <= 300;
+    if ((purpose !== undefined && !shortText(purpose)) ||
+        (expects !== undefined && (!Array.isArray(expects) || expects.length > AGENT_SECRET_FIELD_LIMIT ||
+          !expects.every(field => typeof field === "string" && AGENT_SECRET_EXPECTED_LABEL.test(field)))) ||
+        (level === undefined ? reason !== undefined : level !== "secret" || !shortText(reason))) {
+      return { error: "secret_request: use a short purpose, expected field labels, and a reason if suggesting level secret" };
+    }
     if (where !== "web") {
       if (outAdapter.type !== where || typeof outAdapter.id !== "string") {
         return { error: where === "discord" ? "secret_request for a Discord person goes in a Discord chat" : "secret_request for a Telegram person goes in a Telegram chat" };
@@ -8252,18 +8260,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // S-372 (Fable #5038): the web answer needs a verified administrator; anyone else's ask would only wait 15 minutes.
       return { error: `secret_request: ${personName} can't send a secret from the web (only a verified administrator can), so they can't be asked` };
     }
-    // §4.4: on Telegram the value is sent privately — a group's button opens the person's private chat with this bot
-    // (`/start sr_<id>`, so its username is needed); in that private chat itself the button asks there directly.
-    const tgPrivate = where === "telegram" && String(args.chat_id ?? "") === userId;
-    if (where === "telegram" && !tgPrivate) {
-      const username = this.worlds.get(adapterId)?.botUsername;
-      if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return { error: "secret_request: this Telegram bot's username isn't known yet; try again in a minute" };
-      botUsername = username;
+    // Never create an exposure or send a sign-in link. Only use the configured, live named origin.
+    let dashboard: string | undefined;
+    if (where !== "web" && publicLinkNamedHostname(this.fleetConfig?.web)) {
+      const open = this.publicWebLink?.openSignin();
+      if (open) {
+        const url = new URL(open.url);
+        if (url.protocol === "https:" && url.hostname === this.fleetConfig?.web?.public_link?.hostname) dashboard = url.origin + "/ui/chat/" + encodeURIComponent(instance);
+      }
     }
-    let replaces: boolean;
-    try { replaces = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance).list(!this.agentSecretWritesHeld()).some(row => row.name === name); }
+    let existing;
+    try {
+      existing = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance)
+        .list(!this.agentSecretWritesHeld(), true).find(row => row.name === name);
+      if (existing?.state === "broken") return { error: "secret_request: unreadable secret" };
+    }
     catch { return { error: "secret_request: this agent can't keep secrets here" }; }
-    const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
+    const replaces = !!existing;
+    const made = this.secretRequests().create({ instance, name, replaces,
+      ...(existing ? { expectedRevision: existing.revision, level: existing.level } : {}),
+      ...(purpose ? { purpose } : {}), ...(expects ? { expects } : {}), ...(shortText(reason) ? { reason } : {}),
+      person: { adapterId, userId, name: personName },
       place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
     if ("refused" in made) return { error: made.refused === "pending"
       ? `secret_request: ${personName} hasn't answered your last ask yet; wait for it (it ends after 15 minutes)`
@@ -8273,30 +8290,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       + (where === "web" && outAdapter.type ? ` ${t("secret.ask_on_web")}` : "");
     this.secretAskTexts.set(made.id, { text: agentText, where });
     return { request: made, text: agentText ? `${agentText}\n\n${line}` : line, where,
-      button: where === "discord" || tgPrivate ? { id: `${SECRET_ASK_BUTTON_PREFIX}${made.id}`, label: t("secret.ask_button") } : null,
-      urlButton: botUsername ? { label: t("secret.ask_button"), url: `https://t.me/${botUsername}?start=sr_${made.id}` } : null };
+      button: where !== "web" && !dashboard ? { id: `${SECRET_ASK_BUTTON_PREFIX}${made.id}`, label: t("secret.ask_button") } : null,
+      urlButton: dashboard ? { label: t("secret.ask_button"), url: dashboard } : null };
   }
 
   /**
    * §4.1: an answer to ask `id` — from its person only, once; the value goes to the saver and nowhere else. The agent
    * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
    */
-  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
+  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string; ownerAdapter?: string; savedBy?: string },
+    value: unknown, level?: "secret" | "top_secret")
     : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }> {
     if (this.agentSecretWritesHeld()) return { refused: "updating" };
     const store = this.secretRequests();
-    const r = store.claim(id, actor);
+    const target = store.get(id)?.person.adapterId;
+    const adapterId = actor.adapterId === "web" && target !== "web" ? actor.ownerAdapter : actor.adapterId;
+    if (target && !adapterId) return { refused: "not_for_you" };
+    const r = store.claim(id, { adapterId: adapterId ?? "web", userId: actor.userId });
     if ("refused" in r) return { refused: r.refused };
     let saved: ReturnType<AgentSecretStore["put"]>;
     try {
       const store = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, r.instance);
-      saved = store.put(r.name, value, { replace: true, savedBy: `${actor.adapterId}:${actor.userId}` });
+      saved = store.put(r.name, value, { replace: r.replaces, expectedRevision: r.expectedRevision,
+        level, expects: r.expects, savedBy: actor.savedBy ?? `${actor.adapterId}:${actor.userId}` });
     } catch (err) {
       store.release(id);
       const code = err instanceof AgentSecretError ? err.code : "write";
       return { refused: code === "invalid_value" || code === "folder" ? code : "write" };
     }
     if (!store.settle(id)) return { refused: "gone" };
+    r.level = saved.level;
     this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
       agentSecretSavedLine(r.person.name, r.name, saved.level, true));
     await this.endSecretRequest(r).catch(() => {});
@@ -8311,66 +8334,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
         `🔒 ${r.person.name} didn't answer your ask for the secret "${r.name}" within 15 minutes.`);
     }
-    const personAdapter = r.person.adapterId === "web" ? null : this.worlds.get(r.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
-    try { personAdapter?.disarmSecretCapture?.(r.id); } catch { /* the capture also ends by its own deadline */ }
     this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : this.worlds.get(r.place.adapterId)?.adapter.type === "telegram" ? "telegram" : "discord") } });
     if (r.place.adapterId === "web" || !r.messageId) return;
     const adapter = this.worlds.get(r.place.adapterId)?.adapter ?? (r.place.adapterId === this.getPrimaryAdapterId() ? this.adapter : null);
-    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) : t("secret.ask_expired", r.name);
+    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) + " " + t(r.level === "secret" ? "secret.level_normal" : "secret.level_top") : t("secret.ask_expired", r.name);
     await adapter?.editMessageRemoveButtons?.(r.place.chatId, r.messageId, kept?.text ? `${kept.text}\n\n${line}` : line, r.place.threadId);
   }
 
-  /**
-   * §4.3: a Discord click on an ask's button (before anything acknowledged it: the form must be the click's first
-   * answer). The person it is for gets the form; anyone else is told privately whose it is.
-   */
-  private onSecretRequestClick(adapterId: string, e: { id: string; userId: string; showModal(title: string, label: string): void; notice(text: string): void }): void {
-    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
-    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
-    e.showModal(t("secret.ask_form_title", r.instance), r.name);
-  }
-  /** §4.3: the form's answer. Its value goes to answerSecretRequest and nowhere else (never a log, never an event). */
-  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string, ifNotDeleted?: string): void }): Promise<void> {
-    const asked = this.secretRequests().get(e.id)?.person.name ?? "";
-    const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
-    // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
-    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "updating" ? t("secret.updating") : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
-      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
-  }
-  /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
-  private onSecretRequestStart(adapterId: string, e: { id: string; userId: string; begin(prompt: string, cancelLabel: string): void; notice(text: string): void }): void {
-    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
-    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
-    e.begin(t("secret.tg_prompt", r.name), t("secret.tg_cancel"));
-  }
-  /** §4.4: a capture ended unanswered (Cancel, or a command): the person is told nothing was saved; the ask stays open. */
-  private onSecretCaptureEnd(e: { id: string; userId: string; notice(text: string): void }): void {
-    const r = this.secretRequests().get(e.id);
-    if (r) e.notice(t("secret.tg_stopped", r.name));
-  }
+  /** Old buttons and hosts without a configured HTTPS origin provide instructions only. */
   private bindSecretRequestEvents(adapter: { on(event: string, fn: (...a: never[]) => void): unknown }, adapterId: string, isCurrentAdapter: () => boolean): void {
-    adapter.on("secret_request_click", ((e: Parameters<FleetManager["onSecretRequestClick"]>[1]) => {
-      if (!isCurrentAdapter()) return;
-      try { this.onSecretRequestClick(adapterId, e); } catch { /* the click shows Discord's own failure */ }
-    }) as never);
-    adapter.on("secret_request_submit", ((e: Parameters<FleetManager["onSecretRequestSubmit"]>[1]) => {
-      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone"), t("secret.tg_delete_yourself")); return; }
-      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed"), t("secret.tg_delete_yourself")); } catch { /* gone */ } });
-    }) as never);
-    adapter.on("secret_request_start", ((e: Parameters<FleetManager["onSecretRequestStart"]>[1]) => {
+    adapter.on("secret_request_click", ((e: { id: string; userId: string; notice(text: string): void }) => {
       if (!isCurrentAdapter()) { e.notice(t("secret.ask_gone")); return; }
-      try { this.onSecretRequestStart(adapterId, e); } catch { try { e.notice(t("secret.ask_failed")); } catch { /* gone */ } }
-    }) as never);
-    adapter.on("secret_capture_end", ((e: Parameters<FleetManager["onSecretCaptureEnd"]>[0]) => {
-      try { this.onSecretCaptureEnd(e); } catch { /* nothing was saved either way */ }
+      const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+      if ("refused" in r) {
+        e.notice(r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone"));
+        return;
+      }
+      e.notice(t("secret.open_dashboard", r.instance));
     }) as never);
   }
 
-  /**
-   * M-4302 §4.1: who a secret ask may name on a platform — a fleet admin there or someone its connection lets speak,
-   * never a fleet bot. Unlike {@link mayAnswerReplyButtons} there is no ClassicBot-room shortcut: an ask goes to one
-   * known person, never to a bystander in the room.
-   */
   /**
    * S-372: whether a web person could ever answer a secret ask — the answer route takes only a web-verified session
    * (handleSecretRequestAnswer): never a guest; the host operator ("web-user") only on a web-only fleet; an account only
@@ -8383,8 +8366,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   private mayBeAskedForSecret(adapterId: string, userId: string): boolean {
     if ([...this.worlds.values()].some(w => w.botUserId && w.botUserId === userId)) return false;
-    const access = this.worlds.get(adapterId)?.accessManager ?? (adapterId === this.getPrimaryAdapterId() ? this.accessManager : null);
-    return this.isFleetAdmin(userId, adapterId) || !!access?.isAllowed(userId);
+    return this.isFleetAdmin(userId, adapterId);
   }
 
   /**

@@ -318,9 +318,7 @@ import { validateTelegramApiRoot } from "../../telegram-api-root.js";
 
 /** How long a button click may wait for the fleet's answer before the spinner is cleared anyway. */
 const CALLBACK_ANSWER_FALLBACK_MS = 5_000;
-/** M-4302 P3 (agent-secrets.md §4.4): how long a person's next private message is taken as a secret's value. */
-export const SECRET_CAPTURE_MS = 10 * 60_000;
-/** M-4302 P3: a DM's "Enter secret" button (`${SECRET_ASK_BUTTON_PREFIX}<id>`), its prompt's Cancel (`${SECRET_CANCEL_CALLBACK_PREFIX}<id>`), and `/start sr_<id>`. */
+// Keep handling pre-upgrade starts and cancellations without arming DM capture.
 export const TELEGRAM_SECRET_START = promptCallbackPattern(SECRET_ASK_BUTTON_PREFIX, /([0-9a-f]{32})$/);
 export const TELEGRAM_SECRET_CANCEL = promptCallbackPattern(SECRET_CANCEL_CALLBACK_PREFIX, /([0-9a-f]{32})$/);
 const TELEGRAM_SECRET_DEEP_LINK = /^\/start(?:@\w+)?\s+sr_([0-9a-f]{32})\s*$/;
@@ -504,46 +502,10 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     return true;
   }
 
-  // ── M-4302 P3 (agent-secrets.md §4.4): an agent's ask for a secret, answered in a private chat ──
-
-  /** Per person (Telegram user id): the ask whose value their next plain-text private message is, until `until`. */
-  private readonly secretCaptures = new Map<string, { id: string; until: number; promptId?: number }>();
-  /** The ask `id` ended (answered elsewhere, or expired): nothing more is taken for it. */
-  disarmSecretCapture(id: string): void {
-    for (const [userId, c] of this.secretCaptures) if (c.id === id) { this.secretCaptures.delete(userId); this.dropSecretPromptButton(userId, c.promptId); }
+  // Legacy deep links and current fallback buttons can only ask for dashboard instructions.
+  private emitSecretStart(id: string, userId: string, notice: (text: string) => void): void {
+    if (!this.emit("secret_request_click", { id, userId, notice })) notice(t("secret.ask_gone"));
   }
-  private dropSecretPromptButton(userId: string, promptId: number | undefined): void {
-    if (promptId === undefined) return;
-    this.bot.api.editMessageReplyMarkup(Number(userId), promptId, { reply_markup: { inline_keyboard: [] } }).catch(() => {});
-  }
-  private secretSay(userId: string, text: string): void {
-    this.bot.api.sendMessage(Number(userId), text).catch(err => console.warn(`[telegram:${this.id}] could not answer about a secret ask (${errorMessage(err)})`));
-  }
-  /** Someone asks to answer ask `id` (the deep link, or the DM button): the fleet decides, then `begin` waits for the value. */
-  private emitSecretStart(id: string, userId: string, ack: (notice?: string) => void): void {
-    let settled = false;
-    this.emit("secret_request_start", {
-      id, userId,
-      begin: (prompt: string, cancelLabel: string) => {
-        if (settled) return; settled = true; ack();
-        const old = this.secretCaptures.get(userId);
-        if (old) this.dropSecretPromptButton(userId, old.promptId);
-        const capture: { id: string; until: number; promptId?: number } = { id, until: performance.now() + SECRET_CAPTURE_MS };
-        this.secretCaptures.set(userId, capture);
-        this.bot.api.sendMessage(Number(userId), prompt, { reply_markup: { inline_keyboard: [[{ text: cancelLabel, callback_data: `${SECRET_CANCEL_CALLBACK_PREFIX}${id}` }]] } })
-          .then(m => { if (this.secretCaptures.get(userId) === capture) capture.promptId = m.message_id; else this.dropSecretPromptButton(userId, m.message_id); })
-          .catch(err => { if (this.secretCaptures.get(userId) === capture) this.secretCaptures.delete(userId);
-            console.warn(`[telegram:${this.id}] could not ask for a secret (${errorMessage(err)})`); });
-      },
-      notice: (text: string) => { if (settled) return; settled = true; ack(text); },
-    });
-    if (!settled && this.listenerCount("secret_request_start") === 0) { settled = true; ack(); }
-  }
-  /**
-   * The update, if it is part of a secret ask: `/start sr_<id>` in a private chat, or — while a capture is armed for its
-   * sender — their next private message. Plain text is the value (taken: true); a command ends the capture and goes on
-   * as usual; anything else (a photo, a sticker) goes on as usual and the capture stays.
-   */
   private takeSecretUpdate(m: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; text?: string }): boolean {
     const from = m.from?.id;
     if (from == null || m.chat?.type !== "private" || m.chat.id !== from) return false;
@@ -551,36 +513,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     const text = typeof m.text === "string" ? m.text : undefined;
     const start = text !== undefined ? TELEGRAM_SECRET_DEEP_LINK.exec(text) : null;
     if (start) {
-      this.emitSecretStart(start[1]!, userId, notice => { if (notice) this.secretSay(userId, notice); });
+      this.emitSecretStart(start[1]!, userId, notice => { void this.bot.api.sendMessage(from, notice).catch(() => {}); });
       return true;
     }
-    const armed = this.secretCaptures.get(userId);
-    if (!armed) return false;
-    if (armed.until <= performance.now()) { this.secretCaptures.delete(userId); this.dropSecretPromptButton(userId, armed.promptId); return false; }
-    if (text === undefined) return false;
-    this.secretCaptures.delete(userId);
-    this.dropSecretPromptButton(userId, armed.promptId);
-    if (text.startsWith("/")) {
-      this.emit("secret_capture_end", { id: armed.id, userId, notice: (t: string) => this.secretSay(userId, t) });
-      return false;
-    }
-    const messageId = m.message_id;
-    let done = false;
-    this.emit("secret_request_submit", {
-      id: armed.id, userId, value: text,
-      done: (reply: string, ifNotDeleted?: string) => {
-        if (done) return; done = true;
-        const gone = messageId === undefined ? Promise.resolve(false)
-          : this.bot.api.deleteMessage(from, messageId).then(() => true, () => false);
-        void gone.then(deleted => this.secretSay(userId, deleted || !ifNotDeleted ? reply : `${reply}\n${ifNotDeleted}`));
-      },
-    });
-    if (!done && this.listenerCount("secret_request_submit") === 0 && messageId !== undefined) {
-      done = true; this.bot.api.deleteMessage(from, messageId).catch(() => {});
-    }
-    return true;
+    return false;
   }
-  /** A secret ask's DM button or its prompt's Cancel; true when it was one (answered here, never a generic click). */
   private takeSecretCallback(ctx: Context): boolean {
     const q = ctx.callbackQuery;
     const data = q?.data ?? "";
@@ -590,12 +527,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     let answered = false;
     const ack = (notice?: string) => { if (answered) return; answered = true; ctx.answerCallbackQuery(notice ? { text: notice } : undefined).catch(() => {}); };
     if (start) { this.emitSecretStart(start[1]!, userId, ack); return true; }
-    const armed = this.secretCaptures.get(userId);
-    if (q.message?.message_id !== undefined) this.dropSecretPromptButton(userId, q.message.message_id);
-    if (armed?.id === cancel![1]) {
-      this.secretCaptures.delete(userId);
-      this.emit("secret_capture_end", { id: armed.id, userId, notice: (t: string) => this.secretSay(userId, t) });
-    }
     ack();
     return true;
   }
@@ -622,9 +553,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       const message = update.message;
       const sender = message?.from?.id;
       if (sender != null && sender === this.bot.botInfo?.id) return;
-      // M-4302 P3 (agent-secrets.md §4.4): `/start sr_<id>` and a secret's value are taken here, at the adapter's first
-      // sight of the update: before the downtime handling, every handler, and the fleet's inbound path (its logs,
-      // screening, search index and delivery) — the value goes to the saver and nowhere else.
       if (message && this.takeSecretUpdate(message)) return;
 
       // Age cap / stale callbacks apply to the downtime queue (pages until a short getUpdates).

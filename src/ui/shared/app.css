@@ -5396,7 +5396,15 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 /* M-4302: the send-a-secret dialog (the value field with its show/hide beside it) and the agent page's list of secrets. */
 .secret-dialog .field input { display: block; width: 100%; max-width: 100%; min-width: 0; }
 .secret-dialog .secret-value { display: flex; align-items: center; gap: var(--s-2); }
-.secret-dialog .secret-value input { flex: 1 1 auto; }
+.secret-dialog .secret-value textarea { flex: 1 1 auto; min-width: 0; resize: vertical; }
+.secret-dialog textarea.masked { -webkit-text-security: disc; }
+@supports not (-webkit-text-security: disc) {
+  .secret-dialog textarea.masked { color: transparent; forced-color-adjust: none; caret-color: CanvasText; }
+  .secret-dialog textarea.masked::selection { color: transparent; }
+}
+.secret-dialog { overflow-wrap: anywhere; }
+.secret-dialog fieldset { min-width: 0; }
+.secret-dialog fieldset label { display: block; margin-block: var(--s-2); }
 .agent-secrets .agent-secrets-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
 .agent-secrets .agent-secrets-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); min-width: 0; }
 .agent-secrets .agent-secrets-list .mono { overflow-wrap: anywhere; min-width: 0; }

@@ -58,8 +58,11 @@ export const ReplyArgs = z.object({
     .describe("Up to 3 sticker ids from list_stickers; never write them in the text"),
   buttons: ReplyButtonsArg,
   poll: ReplyPollArg,
-  secret_request: z.object({ name: z.string().describe("Secret name"), for: z.string().describe("Their header: name@dc#ID, name@tg#ID or name@web#ID") }).optional()
-    .describe("Ask for a secret in a private form. Use agend secret list and agend secret exec. Not with buttons or a poll."),
+  secret_request: z.object({ name: z.string(), for: z.string().describe("name@dc#ID, name@tg#ID or name@web#ID"),
+    purpose: z.string().min(1).max(300).optional(), expects: z.array(z.string().min(1).max(64)).max(12).optional(),
+    level: z.literal("secret").optional(),
+    reason: z.string().min(1).max(300).optional() }).optional()
+    .describe("Web form. level suggests read access and needs reason. No buttons or poll."),
 });
 
 // #1823: early close of one of the caller's polls.

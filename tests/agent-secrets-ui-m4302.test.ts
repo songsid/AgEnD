@@ -41,22 +41,22 @@ describe("the agent page's Secrets card", () => {
   it("Add: a masked value, not spell-checked; Save sends name and value once, replace off", async () => {
     const f = await fixture();
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
-    expect(value.getAttribute("type")).toBe("password");
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
+    expect(value.classList.contains("masked")).toBe(true);
     expect(value.getAttribute("spellcheck")).toBe("false");
     expect(value.getAttribute("autocomplete")).toBe("off");
     await f.type(name, "api-key"); await f.type(value, "s3cr3t");
     fire(f.button("Save"), "click"); await settle(8);
     const posts = f.calls.filter((c) => c.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ path: "/ui/secrets", body: { instance: "alpha", name: "api-key", value: "s3cr3t", replace: false } });
+    expect(posts[0]).toMatchObject({ path: "/ui/secrets", body: { instance: "alpha", name: "api-key", value: "s3cr3t", level: "top_secret", replace: false } });
     expect(typeof posts[0]!.body.clientId).toBe("string");
     expect(f.q(".secret-dialog")).toBeNull();                       // closed after the save
   });
   it("Replace from the list: the name is fixed and replace is on", async () => {
     const f = await fixture();
     fire(f.button("Replace"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     expect(name.value).toBe("gh-token");
     expect(name.disabled).toBe(true);
     await f.type(value, "new");
@@ -66,7 +66,7 @@ describe("the agent page's Secrets card", () => {
   it("a refusal is said in words, and the dialog stays open", async () => {
     const f = await fixture({ save: () => ({ status: 403, body: { error: "secret_not_verified" } }) });
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     await f.type(name, "k"); await f.type(value, "v");
     fire(f.button("Save"), "click"); await settle(8);
     expect(f.q(".secret-dialog .feedback").textContent).toBe("Only a verified administrator can send or manage secrets.");
@@ -74,7 +74,7 @@ describe("the agent page's Secrets card", () => {
   it("Save waits for a valid name and a value", async () => {
     const f = await fixture();
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     expect(f.button("Save").disabled).toBe(true);
     await f.type(name, ".hidden"); await f.type(value, "v");
     expect(f.button("Save").disabled).toBe(true);
@@ -85,6 +85,25 @@ describe("the agent page's Secrets card", () => {
     const f = await fixture({ list: { status: 403, body: { error: "secret_not_verified" } } });
     expect(f.q(".agent-secrets-list")).toBeNull();
     expect(f.text()).toContain("Only a verified administrator can send or manage secrets.");
+  });
+  it("suggests access without selecting it and sends only to the answer endpoint", async () => {
+    const f = await fixture();
+    const mod = await import("/ui/js/agent-secrets.js");
+    await f.pg.mount(h(mod.SecretDialog, { instance: "alpha", onClose() {}, request: {
+      id: "a".repeat(32), name: "api", purpose: "Upload", expects: ["Account ID"], reason: "fill the form",
+    } }));
+    await settle(5);
+    expect(f.text()).toContain("Upload");
+    expect(f.text()).toContain("Account ID");
+    expect(f.text()).toContain("alpha wants to read this value because fill the form");
+    const field = f.q("textarea");
+    await f.type(field, "one\ntwo");
+    fire(f.q(".secret-value button"), "click"); await settle();
+    expect(field.classList.contains("masked")).toBe(false);
+    fire(f.button("Save"), "click"); await settle(6);
+    expect(f.calls.filter(c => c.method === "POST")).toEqual([{
+      method: "POST", path: "/ui/secret-request", body: { id: "a".repeat(32), instance: "alpha", value: "one\ntwo", level: "top_secret" },
+    }]);
   });
   it("zh-TW", async () => {
     const f = await fixture({ language: "zh-TW" });

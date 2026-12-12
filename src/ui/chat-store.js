@@ -226,15 +226,8 @@ export function createChatStore(deps) {
     const i = list.findIndex((m) => m && m.secretRequest && m.secretRequest.id === u.request.id);
     if (i < 0 || list[i].secretRequest.state !== "open" || (u.request.state !== "saved" && u.request.state !== "expired")) return;
     const out = list.slice();
-    out[i] = { ...list[i], secretRequest: { ...list[i].secretRequest, state: u.request.state } };
+    out[i] = { ...list[i], secretRequest: { ...list[i].secretRequest, state: u.request.state, level: u.request.level } };
     s.msgs[u.instance] = out; changed(u.instance, "msgs");
-  }
-  /** M-4302 P2: this page's answer to an ask — `{ ok }` or `{ error }` (the server's code). The value is not kept. */
-  async function answerSecretRequest(instance, id, value) {
-    let r;
-    try { r = await api("POST", "/ui/secret-request", { instance, id, value }); }
-    catch { return { error: "failed" }; }
-    return r && r.saved === true ? { ok: true } : { error: r && typeof r.error === "string" ? r.error : "failed" };
   }
   /** #2305: the instance reacted to a message — its bubble shows it. */
   function applyReactions(u) {
@@ -1034,7 +1027,7 @@ export function createChatStore(deps) {
     unsentWork, keptDrafts, restoreDrafts, draftSource,
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
-    applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
+    applyReplyButtons, clickReplyButton, applySecretRequest,
     uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,

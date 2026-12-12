@@ -1,5 +1,19 @@
 # Give an agent a secret (M-4302)
 
+## Current dashboard flow
+
+Send a secret and a reply to a secret request use the same masked, multiline dashboard form. New values
+start at Top secret. A request can show a purpose, expected field labels and a reason for suggesting
+Secret. The person chooses. Replacing a value can preserve or increase its protection. Only its saver
+can explicitly confirm a lower level on the agent page, against the version they saw.
+
+Discord and Telegram direct the named administrator to the dashboard chat. A live, configured HTTPS
+hostname allows a direct button. Otherwise a private notice explains where to open the form.
+The dashboard checks the verified session and the requested account. The older modal and private
+message flows below are historical.
+
+## Original design
+
 The encrypted store that superseded this design keeps records outside the workspace. Other agents and programs running
 as the Fleet's operating-system account can access them. See [the current security model](../SECURITY.md).
 
