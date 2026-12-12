@@ -112,6 +112,17 @@ describe("the sidebar", () => {
     nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
     expect(rowOf(pg, "hours").getAttribute("aria-describedby")).toBeNull();
   });
+  it("M-4428 (Prism on #5167): rows whose group and name would run together still get their own description ids", async () => {
+    const { pg, nav } = await sidebar([I("c", 2, { tags: ["a-b"], context_pct: 10 }), I("b-c", 30, { tags: ["a"], context_pct: 90 })]);
+    nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
+    const one = rowOf(pg, "c"), two = rowOf(pg, "b-c");
+    const ids = [one.getAttribute("aria-describedby"), two.getAttribute("aria-describedby")];
+    expect(ids[0]).toBeTruthy(); expect(ids[1]).toBeTruthy();
+    expect(ids[0]).not.toBe(ids[1]);
+    const text = (id: string) => pg.root.querySelector(`[id="${id}"]`)?.textContent;
+    expect([text(ids[0]!), text(ids[1]!)]).toEqual(["2 min ago · Context: 10%", "30 min ago · Context: 90%"]);
+    expect(pg.root.querySelectorAll(`[id="${ids[0]}"]`).length).toBe(1);
+  });
   it("M-4428 (app.css): the column is left-aligned and wide enough for the longest; a narrow row shows the short time; the phone's detailed rows show the share after the time", async () => {
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }");

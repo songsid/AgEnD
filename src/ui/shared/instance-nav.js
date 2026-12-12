@@ -628,7 +628,13 @@ function SortMenu({ sort, phone = false }) {
  * `exec` / `awaiting`: live state by name (empty for the anonymous reader). `onPick`: a row was clicked (the drawer
  * closes).
  */
+/** M-4428 (Prism on #5167): an id part with no separator inside it — the text's UTF-8 bytes in hex (never "-"). */
+const idHex = (v) => [...new TextEncoder().encode(String(v ?? ""))].map((b) => b.toString(16).padStart(2, "0")).join("");
+let navListSeq = 0;
 export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting = {}, viewOnly = false, onPick, onNew = null }) {
+  // This list's own prefix for its rows' description ids (two lists on one page never share one).
+  const listId = useRef(0);
+  if (!listId.current) listId.current = ++navListSeq;
   const nav = useStore(navStore);
   const app = useStore(appStore), workspace = app.chatWorkspace;
   const [context, setContext] = useState(null);
@@ -837,7 +843,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」).
     const desc = compact ? [act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") : "";
-    const descId = desc ? `inst-desc-${String(g ?? "").replace(/[^A-Za-z0-9_-]/g, "_")}-${String(name).replace(/[^A-Za-z0-9_-]/g, "_")}` : undefined;
+    // Each part encoded so no two rows can meet (group "a-b" with agent "c" is never group "a" with agent "b-c").
+    const descId = desc ? `inst-desc-${listId.current}--${idHex(g)}--${idHex(name)}` : undefined;
     const menuItems = [
       canStar ? { key: "favorite", label: t(`agentRow.${starred ? "remove" : "add"}`), icon: "star", disabled: full,
         iconClass: starred ? "menu-starred" : undefined,
