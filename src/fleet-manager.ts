@@ -547,7 +547,7 @@ import type { InstanceState, InstanceStateSnapshot, InteractionOwner, Interactio
 import type { RemoteCardAction, RemoteCardOutcome } from "./remote-card-answer.js";
 import { redactSecrets } from "./tool-progress.js";
 import { idleGateTimeoutLog } from "./idle-gate-log.js";
-import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
+import { DEFAULT_STUCK_TIMEOUT_MS, INPUT_ROUTES, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
 import type { InstanceRunner } from "./adapters/types.js";
 import { cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
@@ -18784,6 +18784,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      this.ipcClientGen.set(name, (this.ipcClientGen.get(name) ?? 0) + 1);   // M-4418
       // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
       // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
       { const wrote = this.wroteToDaemon.get(name); if (wrote && wrote === this.daemons.get(name)) this.ipcStreamUncertain.set(name, wrote); }
@@ -19220,18 +19221,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private wroteToDaemon = new Map<string, unknown>();
   /** A daemon whose IPC client was replaced after a write to it: its stream can't be proven while it runs (M-4350). */
   private ipcStreamUncertain = new Map<string, unknown>();
-  /** M-4418: the last input number this Fleet stamped for each instance's daemon process. */
-  private inputsStamped = new Map<string, { daemon: unknown; n: number }>();
+  /** M-4418: the last input number this Fleet stamped for each daemon process (its object: one per incarnation). */
+  private inputsStamped = new WeakMap<object, number>();
+  /** M-4418: each instance's client installs, counted — a proof stands only for the client (and install) it was asked on. */
+  private ipcClientGen = new Map<string, number>();
   /** The highest input number stamped for this instance's current daemon (0: none yet). */
-  private inputsStampedNow(name: string): number { const c = this.inputsStamped.get(name); return c && c.daemon === this.daemons.get(name) ? c.n : 0; }
-  /** Stamps each fleet_inbound written through this client with its daemon process's next input number. */
+  private inputsStampedNow(name: string): number { const d = this.daemons.get(name); return d && typeof d === "object" ? this.inputsStamped.get(d) ?? 0 : 0; }
+  /**
+   * Each input this client writes (every turn-producing route, INPUT_ROUTES) carries the next number of the daemon process
+   * the client was installed for. A client whose process has been replaced writes no more input: its number would be one
+   * the new process never sees (Prism on #5166).
+   */
   private stampInputs(name: string, ipc: InstanceClient): void {
-    const raw = ipc.send.bind(ipc);
-    ipc.send = (m: Record<string, unknown>) => {
-      if (m?.type !== "fleet_inbound") return raw(m);
-      const daemon = this.daemons.get(name), n = (this.inputsStamped.get(name)?.daemon === daemon ? this.inputsStamped.get(name)!.n : 0) + 1;
-      const ok = raw({ ...m, inputSeq: n });
-      if (ok) this.inputsStamped.set(name, { daemon, n });
+    const daemon = this.daemons.get(name), raw = ipc.send.bind(ipc);
+    ipc.send = (m: unknown) => {
+      const msg = m as Record<string, unknown> | null;
+      if (!msg || typeof msg !== "object" || !INPUT_ROUTES.has(msg.type as string)) return raw(m);
+      if (!daemon || typeof daemon !== "object" || this.daemons.get(name) !== daemon) return false;
+      const n = (this.inputsStamped.get(daemon) ?? 0) + 1;
+      const ok = raw({ ...msg, inputSeq: n });
+      if (ok) this.inputsStamped.set(daemon, n);
       return ok;
     };
   }
@@ -19240,16 +19249,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
    * still buffered when the probe was sent. Null: no answer in `waitMs` (or no connection).
    */
-  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number; inputsThrough?: number; sentThrough: number } | null> {
+  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number; inputsThrough?: number; sentThrough: number; client: unknown; gen: number } | null> {
     const ipc = this.instanceIpcClients.get(name);
     if (!ipc?.connected) return Promise.resolve(null);
     const id = `sub-topic-quiet-${randomUUID()}`;
     // M-4418: the inputs stamped when the probe goes (synchronously, with the send): every one must have arrived for the
     // answer to prove the daemon's streams drained. One written after it is no part of the proof.
-    const sentThrough = this.inputsStampedNow(name);
+    const sentThrough = this.inputsStampedNow(name), gen = this.ipcClientGen.get(name) ?? 0;
     return new Promise(resolve => {
       const timer = setTimeout(() => { this.subTopicQuietWaiters.delete(id); resolve(null); }, waitMs);
-      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve({ ...answer, sentThrough }); });
+      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve({ ...answer, sentThrough, client: ipc, gen }); });
       if (!ipc.send({ type: "sub_topic_quiet_probe", id })) { clearTimeout(timer); this.subTopicQuietWaiters.delete(id); resolve(null); }
     });
   }
@@ -19331,12 +19340,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             if (this.ipcStreamUncertain.has(name) && this.ipcStreamUncertain.get(name) === this.daemons.get(name)) {
               // M-4418: proven again when the daemon says every input this Fleet stamped for it before the probe has
               // arrived (on any of its streams) — then nothing is buffered on the replaced one. A gap: no conclusion.
+              // Prism on #5166: the proof stands only for the client it was asked on, in that install (a reconnect since is
+              // another stream), and it must cover every input stamped up to now, not only up to the probe.
               const uncertain = this.ipcStreamUncertain.get(name), proof = await this.subTopicQuietProbe(name, 2000);
               if (opts.stillCurrent && !opts.stillCurrent()) return false;
-              if (!(proof && typeof proof.inputsThrough === "number" && proof.sentThrough > 0 && proof.inputsThrough >= proof.sentThrough
-                && this.daemons.get(name) === uncertain && this.ipcStreamUncertain.get(name) === uncertain)) {
-                this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
-                return false;
+              const proven = !!proof && typeof proof.inputsThrough === "number" && proof.sentThrough > 0
+                && proof.inputsThrough >= Math.max(proof.sentThrough, this.inputsStampedNow(name))
+                && this.instanceIpcClients.get(name) === proof.client && (this.ipcClientGen.get(name) ?? 0) === proof.gen
+                && this.daemons.get(name) === uncertain && this.ipcStreamUncertain.get(name) === uncertain;
+              if (!proven) {
+                // An older daemon (no numbers) proves nothing, now or later; a gap may still fill, until the close's time.
+                if (!proof || typeof proof.inputsThrough !== "number" || this.shuttingDown || performance.now() >= until
+                  || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
+                  this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
+                  return false;
+                }
+                await new Promise<void>(res => setTimeout(res, 500));
+                continue;
               }
               this.ipcStreamUncertain.delete(name);
               this.logger.info({ instance: name, through: proof.inputsThrough }, "The sub-topic child's reconnected stream drained: every earlier input arrived");

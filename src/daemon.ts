@@ -1514,6 +1514,8 @@ export function isHubQuestionMeta(meta: Record<string, string>): boolean {
   return meta.from_instance === HUB_REPORT_TARGET && meta.request_kind === "query" && /^hub-[A-Za-z0-9-]+$/.test(meta.correlation_id ?? "");
 }
 
+/** M-4418: the IPC routes that put input into the pane (each numbered by the Fleet for the conclusion fence's drain proof). */
+export const INPUT_ROUTES = new Set(["fleet_inbound", "raw_paste", "steer", "btw", "fleet_schedule_trigger"]);
 export class Daemon extends EventEmitter {
   /** #1314: fleet-directory fallbacks already reported to the topic (once per daemon, per field and path). */
   private readonly promptFileFallbackNoticed = new Set<string>();
@@ -7301,6 +7303,8 @@ export class Daemon extends EventEmitter {
   /** Shared Fleet inputs: socket and native transports retain the same wake, epoch and raw-paste semantics. */
   private handleFleetMessage(msg: Record<string, unknown>, send: (reply: Record<string, unknown>) => void, current = () => true): boolean {
     if (msg.type === "hub_room_tools_changed") { this.ipcServer?.broadcast({type:"hub_room_tools_changed"}); return true; }
+    // M-4418: every turn-producing input the Fleet numbered, at receipt — whatever its route.
+    if (INPUT_ROUTES.has(msg.type as string)) this.noteInputSeq(msg.inputSeq);
     if (msg.type === "query_sessions") {
       send({ type: "query_sessions_response", sessions: [] });
       send(this.hubAnswerTurnStateMessage());   // M-3660
@@ -7311,7 +7315,6 @@ export class Daemon extends EventEmitter {
       // M-4350: counted from receipt (before the wake), until the paste queue holds it (released once, with no extra
       // microtask before the hand-off).
       this.admittedInputs++;
-      this.noteInputSeq(msg.inputSeq);   // M-4418
       let admitted = true;
       const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; } };
       void this.wake().then(() => {

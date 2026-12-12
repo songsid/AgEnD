@@ -63,5 +63,9 @@ describe("M-4350: the daemon's input count for the conclusion fence", () => {
     d.handleFleetMessage({ type: "fleet_inbound", content: "unnumbered", meta: {} }, () => {});          // not the Fleet's numbers
     d.handleFleetMessage({ type: "fleet_inbound", content: "again", meta: {}, inputSeq: 2 }, () => {});
     expect(probe("q3")).toBe(3);
+    // Every turn-producing route counts (Prism on #5166): a silent schedule's raw paste, numbered 4, arrives.
+    vi.spyOn(d, "handleRawPasteIpcMessage").mockImplementation(() => {});
+    d.handleFleetMessage({ type: "raw_paste", content: "scheduled", inputSeq: 4 }, () => {});
+    expect(probe("q4")).toBe(4);
   });
 });

@@ -247,26 +247,32 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev").sub_topic).toBeUndefined();
   });
 
-  it("M-4418: each input written to a daemon process is numbered in that process's sequence, on whichever client; nothing else is", () => {
+  it("M-4418: each input route is numbered in the sequence of the process its client was installed for; a client of a replaced process writes no input", () => {
     const h = fleet();
     const proc1 = {}, proc2 = {}, sent: any[] = [];
     let ok = true;
-    const client: any = { connected: true, send: (m: any) => { if (ok) sent.push(m); return ok; } };
     h.fm.daemons.set("w", proc1);
-    (h.fm as any).stampInputs("w", client);
-    const second: any = { connected: true, send: (m: any) => { sent.push(m); return true; } };
-    (h.fm as any).stampInputs("w", second);
-    client.send({ type: "fleet_inbound", content: "a" });
-    second.send({ type: "fleet_inbound", content: "b" });                       // another client of the same process: next number
-    client.send({ type: "sub_topic_quiet_probe", id: "p" });                    // not an input: unnumbered
-    ok = false; expect(client.send({ type: "fleet_inbound", content: "lost" })).toBe(false);   // not written: no number used
-    ok = true; client.send({ type: "fleet_inbound", content: "c" });
-    expect(sent.map((m) => m.inputSeq ?? null)).toEqual([1, 2, null, 3]);
-    expect((h.fm as any).inputsStampedNow("w")).toBe(3);
-    h.fm.daemons.set("w", proc2);                                               // a new daemon process: its own sequence
+    const b: any = { connected: true, send: (m: any) => { if (ok) sent.push(m); return ok; } };
+    (h.fm as any).stampInputs("w", b);
+    b.send({ type: "fleet_inbound", content: "a" });
+    b.send({ type: "raw_paste", content: "scheduled, silent" });                // every turn-producing route is numbered
+    b.send({ type: "steer", content: "s" });
+    b.send({ type: "sub_topic_quiet_probe", id: "p" });                         // not input: unnumbered
+    ok = false; expect(b.send({ type: "fleet_inbound", content: "lost" })).toBe(false);   // not written: no number used
+    ok = true; b.send({ type: "btw", content: "c" });
+    expect(sent.map((m) => m.inputSeq ?? null)).toEqual([1, 2, 3, null, 4]);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(4);
+    // The process replaced: the old client writes no input (its number would be one the new process never sees) ...
+    h.fm.daemons.set("w", proc2);
+    expect(b.send({ type: "fleet_inbound", content: "stale" })).toBe(false);
+    expect(b.send({ type: "query_instance_state" })).toBe(true);                // non-input still goes
     expect((h.fm as any).inputsStampedNow("w")).toBe(0);
-    client.send({ type: "fleet_inbound", content: "d" });
+    // ... and a client installed for the new process starts its sequence.
+    const c: any = { connected: true, send: (m: any) => { sent.push(m); return true; } };
+    (h.fm as any).stampInputs("w", c);
+    c.send({ type: "fleet_inbound", content: "d" });
     expect(sent.at(-1).inputSeq).toBe(1);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(1);
   });
 
   it("M-4418: a reconnect after a delivery: the conclusion goes when the daemon proves every input stamped before the probe arrived; a gap keeps it out", async () => {
@@ -281,7 +287,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
       return true;
     } });
     h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
-    (h.fm as any).inputsStamped.set("dev-sub1", { daemon: proc, n: 2 });       // two inputs written to this process
+    (h.fm as any).inputsStamped.set(proc, 2);                                  // two inputs written to this process
     h.fm.wroteToDaemon.set("dev-sub1", proc); h.fm.ipcStreamUncertain.set("dev-sub1", proc);
     let stamped: number | null = null;
     const host = (h.fm as any).subTopicHost();
@@ -303,5 +309,42 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     } });
     expect(await tell()).toBe(false);
     expect(stamped).toBeNull();
+  });
+
+  it("M-4418 (Prism on #5166): a proof asked on client B is not applied after B is replaced by C, nor when an input went after the probe", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => (await o.beforeInput()) ? true : false) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    (h.fm as any).inputsStamped.set(proc, 2);
+    h.fm.wroteToDaemon.set("dev-sub1", proc); h.fm.ipcStreamUncertain.set("dev-sub1", proc);
+    let heldB: (() => void) | null = null, cThrough = 2;
+    const B = { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") heldB = () => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: 2 });
+      return true;
+    } };
+    const C = { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: cThrough }));
+      return true;
+    } };
+    h.fm.instanceIpcClients.set("dev-sub1", B);
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    const done = host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 1500, onInput: (ms: number) => { stamped = ms; } });
+    await vi.waitFor(() => expect(heldB).not.toBeNull());
+    // Behind the probe: input 3 goes onto B, then B is replaced by C (another reconnect after a delivery).
+    (h.fm as any).inputsStamped.set(proc, 3);
+    h.fm.instanceIpcClients.set("dev-sub1", C); (h.fm as any).ipcClientGen.set("dev-sub1", ((h.fm as any).ipcClientGen.get("dev-sub1") ?? 0) + 1);
+    heldB!();                                                                   // B's proof through 2 lands now
+    // Not applied (another client, another install, and input 3 is past it); C can't show 3 arrived: no conclusion.
+    expect(await done).toBe(false);
+    expect(stamped).toBeNull();
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(true);
+    // Input 3 arrives (C's answer covers it): proven on C, and the conclusion goes.
+    cThrough = 3;
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 1500, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(false);
   });
 });
