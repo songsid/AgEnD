@@ -78,11 +78,11 @@ describe("M-4452: the time + % column is as wide as the widest row's own", () =>
     expect(src).toMatch(/new ResizeObserver\(\(\) => sizeMetaColumn\(el\)\);\n\s+ro\.observe\(el\);\n\s+return \(\) => ro\.disconnect\(\);\n\s+\}, \[\]\);/);
   });
 
-  it("the CSS reads it everywhere the column is kept (compact, a narrow row, the phone's detailed rows), with today's sizes until measured", () => {
+  it("the CSS reads it everywhere the column is kept (compact, a narrow row), with today's sizes until measured", () => {
     const css = readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }");
     expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-meta { min-width: var(--inst-meta-w, 7em); }");
-    expect(css).toContain(".sidebar.fleet-side .inst-nav:not(.compact) .inst-meta { min-width: var(--inst-meta-w, 8.6em); }");
+    expect(css).not.toContain(".inst-nav:not(.compact) .inst-meta");   // M-4456: the phone's detailed rows are the desk's
     expect(css).not.toMatch(/\.inst-meta[^{]*\{[^}]*min-width: (?:8\.6|7)em;/);          // no fixed width left
     // Still left-aligned (every row's time at the same x) and last in the row, the name flexing before it.
     expect(css).toContain(".inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }");

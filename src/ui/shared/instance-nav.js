@@ -869,9 +869,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    // M-4428: the share follows the time where the user asked for it — compact rows and the phone's detailed list; the
-    // desk's detailed rows keep their % column on the first line (and their second line as it was).
-    const metaRow = compact || drawerLayout(), share = metaRow ? ctxText(it) : "";
+    // M-4428: a compact row's share follows its time. M-4456 (the user 12-13): the phone's detailed rows are the desk's —
+    // the % on the name's line, the other name and the time on the second.
+    const share = compact ? ctxText(it) : "";
     const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」).
@@ -907,9 +907,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
       <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${label}>${label}</span>
-          ${!compact ? html`<span class="v-meta">${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
+          ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
-          ${metaRow && (act || share) ? html`<span class="inst-meta">
+          ${compact && (act || share) ? html`<span class="inst-meta">
             ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
             ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
             ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
