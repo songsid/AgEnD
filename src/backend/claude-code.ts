@@ -1519,6 +1519,11 @@ function claudeCommandRequestIdentity(pane: string): string {
     // M-4130: any shell card title, a subagent's included; else every subagent's request read as the same one.
     if (SHELL_TITLE.test(rows[i])) { start = i; break; }
   }
+  // Prism #5165 P2: a card whose title SHELL_TITLE does not take (a new suffix the Esc fallback accepts) is still its own
+  // request: from the card's top rule, so its title and command tell two of them apart (never just the shared question).
+  if (start === question) {
+    for (let i = question - 1; i >= 0; i--) if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i]!)) { start = i + 1; break; }
+  }
   return rows.slice(Math.max(0, start), question + 1)
     // The countdown ticks every second: never part of the request. 2.1.314 says "block … to avoid holding up an
     // unattended session" (before: "deny … to avoid blocking progress"), as "M:SS" or "about N minutes/seconds".

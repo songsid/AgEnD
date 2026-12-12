@@ -1803,6 +1803,8 @@ export class Daemon extends EventEmitter {
      * this part is delivered only once a post-key capture proves the prompt went away; otherwise it is dropped.
      */
     unconfirmed?: string;
+    /** Prism #5165 P2: the key attempt that owes `unconfirmed`; only that attempt's own verified dismissal confirms it. */
+    unconfirmedAttempt?: number;
     label: string;
     dialog: string;
     /** Monotonic time of the No, for the age logged when the notice waits. */
@@ -5639,6 +5641,7 @@ export class Daemon extends EventEmitter {
             this.noteRetrySafeSend(dialog, currentPane);
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
+            let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5671,9 +5674,10 @@ export class Daemon extends EventEmitter {
                   // shows its prompt gone; a second denial while one is still owed joins the confirmed text (one message,
                   // both refusals) instead of replacing it.
                   const owed = this.pendingDialogNotice;
+                  noticeAttempt = ++this.dialogNoticeAttempt;
                   this.pendingDialogNotice = owed && owed.label === notice.label
-                    ? { ...owed, unconfirmed: text, current: () => !stale() }
-                    : { ...notice, text: "", unconfirmed: text, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
+                    ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
+                    : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
                 }
               }
               if (!sent) {
@@ -5704,8 +5708,8 @@ export class Daemon extends EventEmitter {
                 followUpFailure = "dialog-still-present";
                 return;
               }
-              // Prism #5165 P2: the prompt went away right after our key: that denial is confirmed.
-              this.confirmPendingDialogNotice();
+              // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
+              if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
                 this.unverifyInteraction(afterKeysMono, afterKeysOrder);
                 followUpFailure = "capture-watermark";
@@ -5774,11 +5778,11 @@ export class Daemon extends EventEmitter {
 
   /** Called under the pane write lock. A possibly delivered paste spends the notice even if submission is uncertain. */
   /** Prism #5165 P2: the newest denial's notice joins the confirmed text (the same text again adds nothing). */
-  private confirmPendingDialogNotice(): void {
+  private confirmPendingDialogNotice(attempt: number): void {
     const notice = this.pendingDialogNotice;
-    if (!notice?.unconfirmed) return;
+    if (!notice?.unconfirmed || notice.unconfirmedAttempt !== attempt) return;
     const part = notice.unconfirmed;
-    notice.unconfirmed = undefined;
+    notice.unconfirmed = undefined; notice.unconfirmedAttempt = undefined;
     if (!notice.text.split("\n\n").includes(part)) notice.text = notice.text ? `${notice.text}\n\n${part}` : part;
   }
 
@@ -11130,6 +11134,8 @@ export class Daemon extends EventEmitter {
     return now === undefined || recorded === undefined || now === recorded;
   }
   private autoResolvedDialogRequest: string | undefined;
+  /** Prism #5165 P2: numbers each notice-owing key attempt (see pendingDialogNotice.unconfirmedAttempt). */
+  private dialogNoticeAttempt = 0;
 
   private claimAutoDialog(dialog: RuntimeDialog, pane?: string): void {
     const key = dialog.autoResolutionKey;

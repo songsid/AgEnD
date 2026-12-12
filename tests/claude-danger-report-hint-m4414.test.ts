@@ -212,4 +212,42 @@ describe("M-4433: the daemon pastes the notice built from the screen it answered
     expect(sent).toContain(claudeDangerousBlockedNotice(onNo(main346)));
     daemon.freezeRuntimeMonitors();
   });
+  // Prism #5165 P2 (round 3): the Esc fallback takes title variants SHELL_TITLE does not, so its request identity must
+  // still tell two such cards apart: a different command painted straight over an exhausted one gets its own Esc budget.
+  it("Esc on a title variant: a different request gets a fresh attempt and its own budget", async () => {
+    vi.useFakeTimers();
+    const variant = live.replace(/^ Bash command · from the general-purpose agent.*$/m, " Bash command   (some new layout)");
+    const { daemon, state, keys } = rig(variant);
+    daemon.tmux.sendSpecialKey = vi.fn(async (k: string) => { keys.push(k); return true; });   // Claude swallows every key
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(["Escape", "Escape", "Escape"]);
+    state.pane = variant.replace('echo "removed empty dir"', 'echo "gone"');                  // another command, no clear frame
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(keys).toEqual(["Escape", "Escape", "Escape", "Escape"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(keys).toEqual(Array(6).fill("Escape"));
+    daemon.freezeRuntimeMonitors();
+  });
+  // Prism #5165 P2 (round 3): only the denial's own key can confirm it. An ignored No, then the person resolves that
+  // prompt and another auto-answered dialog (a cold-resume prompt) is dismissed: still no "it did not run".
+  it("an ignored No is not confirmed by another dialog's verified dismissal", async () => {
+    vi.useFakeTimers();
+    const coldResume = readFileSync(new URL("./fixtures/claude-2.1.322-cold-resume-live-summary-newfocus.pane.txt", import.meta.url), "utf8");
+    const { daemon, state, keys } = rig(onNo(live));
+    daemon.tmux.sendSpecialKey = vi.fn(async (k: string) => {
+      keys.push(k);
+      if (k === "Escape" && state.pane === coldResume) state.pane = READY;                    // only the cold-resume key takes
+      return true;
+    });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(keys).toEqual(["Enter"]);
+    state.pane = coldResume;                                  // the person answered the danger prompt; another dialog came up
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(keys).toEqual(["Enter", "Escape"]);
+    expect(state.pane).toBe(READY);
+    expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+    daemon.freezeRuntimeMonitors();
+  });
 });
