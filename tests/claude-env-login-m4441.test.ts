@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
-import { probeOfflineAuth } from "../src/backend-availability.js";
+import { writeEntries } from "../src/signin-keepalive.js";
+import { availabilitySignature, probeOfflineAuth } from "../src/backend-availability.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import { credentialProfileStoreHome } from "../src/backend/credential-profile.js";
 
@@ -31,12 +32,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
-async function account() {
+async function account(profile: string | null = null) {
   const auth = await probeOfflineAuth("claude-code");
   fm.backendAvailabilityRows = () => [{ backend: "claude-code", state: auth === "valid" ? "usable" : "not_signed_in", auth }];
   const view = await fm.accountsView(0);
   expect(JSON.stringify(view)).not.toContain(token);
-  return view.clis.find((c: any) => c.backend === "claude-code").rows[0];
+  return view.clis.find((c: any) => c.backend === "claude-code").rows.find((row: any) => row.profile === profile);
 }
 it.each(["settings", "environment"])("recognizes the default setup-token from %s despite a blank login", async source => {
   if (source === "environment") vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
@@ -79,6 +80,10 @@ it("does not override a named profile or a managed default credential", async ()
   mkdirSync(named, { recursive: true });
   writeFileSync(join(named, ".credentials.json"), JSON.stringify({ claudeAiOauth: { expiresAt: 0 } }));
   expect(fm.claudeSignInEnded("claude-code", "other")).toBe(true);
+  const other = await account("other");
+  expect(other.reconnect).toBe(true);
+  expect(other.envSetupToken).toBeUndefined();
+  expect(other.keepAlive).toBeDefined();
   const vault = new ClaudeCredentialVault(root);
   try {
     vault.write(null, 0, { kind: "api-key", value: "synthetic-" + "x".repeat(48) }, { adapterId: "test", userId: "admin" });
@@ -86,4 +91,49 @@ it("does not override a named profile or a managed default credential", async ()
   const row = await account();
   expect(row.credential.kind).toBe("api-key");
   expect(row.envSetupToken).toBeUndefined();
+});
+
+it("honors a vault-selected subscription even with a token in the host environment", async () => {
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+  const vault = new ClaudeCredentialVault(root);
+  try {
+    vault.write(null, 0, "subscription", { adapterId: "test", userId: "admin" });
+  } finally { vault.close(); }
+  const row = await account();
+  expect(row.credential.source).toBe("subscription");
+  expect(row.envSetupToken).toBeUndefined();
+  expect(row.reconnect).toBe(true);
+  expect(row.keepAlive).toBeDefined();
+});
+
+it("hides an earlier keep-alive reminder only while the external token is configured", () => {
+  writeEntries(root, [{ backend: "claude-code", profile: null, enabled: true,
+    record: { outcome: "needs_sign_in", attentionSince: 1, lastAt: 1 } }]);
+  const service = fm.keepAliveService();
+  expect(service.attention()).toMatchObject([{ profile: null, kind: "needs_sign_in" }]);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+  expect(service.attention()).toEqual([]);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", undefined);
+  expect(service.attention()).toHaveLength(1);
+});
+
+it("suppresses the old Team subscription's end warning on Accounts and Needs you", async () => {
+  const now = Date.now();
+  writeFileSync(join(home, ".credentials.json"), JSON.stringify({ claudeAiOauth: {
+    accessToken: "a".repeat(40), refreshToken: "r".repeat(40), subscriptionType: "team",
+    expiresAt: now + 3_600_000, refreshTokenExpiresAt: now + 86_400_000,
+  } }));
+  expect((await account()).loginEnds).toBeDefined();
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+  expect((await account()).loginEnds).toBeUndefined();
+  expect(fm.loginEndsAttention([])).toEqual([]);
+});
+
+it("refreshes the offline probe signature when user settings appear without including the token", async () => {
+  const signature = () => availabilitySignature("claude-code", join(root, "claude"));
+  const before = await signature();
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }));
+  const after = await signature();
+  expect(after).not.toBe(before);
+  expect(after).not.toContain(token);
 });
