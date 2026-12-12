@@ -451,6 +451,31 @@ export function preflightWords(check: PreflightCheck, tr: (key: string, ...args:
   return tr(`update.preflight.code.${check.code}`, ...args);
 }
 
+/** What each check proves, in plain words: for a check that has no result. */
+const CHECK_NAMES: Record<PreflightId, string> = {
+  P1: "which install is running",
+  P2: "that this fleet alone owns its home and install",
+  P3: "that the service brings AgEnD back after an update",
+  P4: "that AgEnD may write its install",
+  P5: "that the install isn't linked or inside another project",
+  P6: "free disk space",
+  P7: "that the update source answers",
+  P8: "that no other update or rehearsal is running",
+  P9: "that AgEnD updates itself on this platform",
+  P10: "that the new version runs here",
+};
+
+/**
+ * M-4443: why a result isn't self, one line per check: each check that wasn't ok, in its words, then each check self
+ * needs that has no result. `agend update` prints these under "Today's updater runs" so a person or a rig sees which
+ * checks kept the transaction from running.
+ */
+export function preflightNotOkLines(p: UpdatePreflight, tr: (key: string, ...args: string[]) => string): string[] {
+  const failing = p.checks.filter(c => !c.ok).map(c => `${c.id} isn't ok: ${c.code ? preflightWords(c, tr) : "no reason was given."}`);
+  const missing = SELF_NEEDS.filter(id => !p.checks.some(c => c.id === id)).map(id => `${id} wasn't checked: ${CHECK_NAMES[id]}.`);
+  return [...failing, ...missing];
+}
+
 /** The first check that stops even an admin's press here (a stop, or P4 that needs a shell with sudo), or null. */
 export function preflightBlocking(p: UpdatePreflight): PreflightCheck | null {
   return p.checks.find(c => !c.ok && (failsTo(c) === "stop" || c.id === "P4")) ?? null;
