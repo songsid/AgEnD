@@ -39,7 +39,10 @@ const hasShare = (it) => !!it && it.runtime !== "windows" && typeof it.context_p
 const usedOf = (it) => (typeof it.context_used === "number" && Number.isFinite(it.context_used) ? it.context_used
   : positive(it.context_window) ? Math.round(it.context_window * Math.min(100, Math.max(0, it.context_pct)) / 100) : null);
 
-/** The CLIs whose window AgEnD reads (Claude's statusline, Grok's pane): one of these with no window yet says nothing. */
+/**
+ * CLIs that do report a window, where it is not read here or not yet: Claude (its statusline, before its first turn) and
+ * Grok (its title bar, which a pane capture cannot tell apart from a ratio in the conversation). They say nothing more.
+ */
 const REPORTS_WINDOW = new Set(["claude-code", "grok"]);
 
 /**

@@ -175,6 +175,8 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
   else if (!d) content = html`<${Skeleton} lines=${6} />`;
   else {
     const sl = d.statusline || {}, cost = sl.cost?.total_cost_usd ?? 0, ctx = d.context_pct;
+    // M-4428: the bar is amber at 85 % of where Claude last compacted on its own; with no such point, past 80 % of the window.
+    const ctxWarn = ctx != null && (d.autocompact_seen > 0 ? nearAutocompact(d) : ctx > 80);
     const rl5 = sl.rate_limits?.five_hour?.used_percentage ?? 0, rl7 = sl.rate_limits?.seven_day?.used_percentage ?? 0;
     // Where it is bound, as the fleet resolves it: no channel_id is the first connection (said so); "web only" only
     // when the fleet has no connection at all (#1561 review).
@@ -199,7 +201,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
           ${observed.active ? html`<p class="note model-switch" role="status">${modelSwitchText(observed.active)}</p>` : null}` : null}
         ${d.effort ? row(t("chat.dEffort"), `${d.effort}${src(d.effort_source)}`) : null}
         ${row(t("chat.dCost"), `$${cost.toFixed(2)} ${t("chat.dCostNote")}`)}
-        ${row(t("chat.dContext"), html`<span class="pct">${ctx != null ? `${Math.round(ctx)}%` : "--"}</span>${ctx != null ? bar(ctx, ctx > 80 || nearAutocompact(d) ? "warn" : "") : null}`)}
+        ${row(t("chat.dContext"), html`<span class="pct">${ctx != null ? `${Math.round(ctx)}%` : "--"}</span>${ctx != null ? bar(ctx, ctxWarn ? "warn" : "") : null}`)}
         ${(() => { const lines = contextWindowLines(d, backendLabel(d.backend)); // M-4428: the window, and where it last compacted
           return lines.length ? html`<p class="note d-ctx-window" data-ctx-window>${lines.map((l, i) => html`${i ? html`<br />` : null}${l}`)}</p>` : null; })()}
         ${row(t("chat.dRate5"), html`<span class="pct">${Math.round(rl5)}%</span>${bar(rl5, rl5 > 90 ? "error" : rl5 > 70 ? "warn" : "")}`)}

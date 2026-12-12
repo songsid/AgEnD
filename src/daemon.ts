@@ -38,7 +38,7 @@ import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
-import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
+import { AutocompactRecorder, readStatuslineIn, statuslineWindow, type AutocompactPoint } from "./context-window.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -8656,7 +8656,10 @@ export class Daemon extends EventEmitter {
     monitor.on("autocompact", (point: AutocompactPoint) => {
       if (this.transcriptMonitor !== monitor || typeof this.instanceDir !== "string") return;
       this.autocompactRecorder ??= new AutocompactRecorder(this.instanceDir, (err) => this.logger.debug({ err }, "autocompact point not saved"));
-      this.autocompactRecorder.note(point);
+      // The window this conversation reports now (Claude compacts before its next statusline): the point is shown only
+      // while the same conversation reports the same window.
+      const sl = statuslineWindow(readStatuslineIn(this.instanceDir));
+      this.autocompactRecorder.note(point, sl.sessionId === point.sessionId ? sl.window : null);
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});

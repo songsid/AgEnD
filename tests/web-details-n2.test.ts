@@ -620,7 +620,7 @@ describe("#1629 r4 §1: the identity card", () => {
   });
 });
 
-it("M-4428 PR2: Details → Context says the window and the tokens in use, then where it last compacted on its own; the bar amber near that point", async () => {
+it("M-4428 PR2: Details → Context says the window and the tokens in use, then where it last compacted on its own; the bar amber at 85 % of that point, else past 80 % of the window", async () => {
   webDevDetail = { context_pct: 35, context_window: 1_000_000, context_used: 350_000, autocompact_seen: 400_000 };
   let pg = await app("/ui/fleet/agent/web-dev");
   const note = () => pg.root.querySelector(".p-details [data-ctx-window]");
@@ -630,6 +630,20 @@ it("M-4428 PR2: Details → Context says the window and the tokens in use, then 
   webDevDetail = { context_pct: 30, context_window: 1_000_000, context_used: 300_000 };
   pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(note()?.innerHTML).toBe("Context window 1M · about 300k used<br>Claude Code decides when to compact");
+  expect(fill()).toBe("progress-fill");
+  // Prism on #5173: with a point, the point decides — 82 % of the window but 84.8 % of a 967k point is not amber yet …
+  webDevDetail = { context_pct: 82, context_window: 1_000_000, context_used: 820_000, autocompact_seen: 967_000 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(fill()).toBe("progress-fill");
+  webDevDetail = { context_pct: 83, context_window: 1_000_000, context_used: 822_000, autocompact_seen: 967_000 };   // 85.0 %
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(fill()).toBe("progress-fill warn");
+  // … and with no point, past 80 % of the window (as before this PR), never below it.
+  webDevDetail = { context_pct: 90, context_window: 1_000_000, context_used: 900_000 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(fill()).toBe("progress-fill warn");
+  webDevDetail = { context_pct: 80, context_window: 1_000_000, context_used: 800_000 };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(fill()).toBe("progress-fill");
   webDevDetail = { backend: "codex", context_pct: 30 };
   pg = await reload(pg, "/ui/fleet/agent/web-dev");

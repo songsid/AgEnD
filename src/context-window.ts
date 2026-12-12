@@ -10,12 +10,16 @@
 import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { atomicWriteFile } from "./atomic-write-async.js";
-import { tokenCount, type TokenContextRatio } from "./context-percent.js";
 
 export const AUTOCOMPACT_FILE = "autocompact.json";
 
-/** One automatic compaction, from its transcript record. `at` is the record's own time (ms). */
-export interface AutocompactPoint { preTokens: number; at: number }
+/** One automatic compaction, from its transcript record. `at` is the record's own time (ms); `sessionId` its conversation. */
+export interface AutocompactPoint { preTokens: number; at: number; sessionId: string }
+/**
+ * What is kept: the point, and the window Claude reported for that conversation when it was seen (null when the
+ * statusline then was another conversation's). Shown only while the same conversation reports the same window.
+ */
+export interface SavedAutocompact extends AutocompactPoint { window: number | null }
 
 /** The facts the status row and Details carry beside `context_pct`; each is absent when the CLI does not report it. */
 export interface ContextFacts {
@@ -30,79 +34,87 @@ const count = (value: unknown): number | null =>
 
 /** An automatic `compact_boundary` record of the main conversation (a sidechain's is not the agent's context). */
 export function autocompactPointOf(entry: unknown): AutocompactPoint | null {
-  const r = entry as { type?: unknown; subtype?: unknown; isSidechain?: unknown; timestamp?: unknown;
+  const r = entry as { type?: unknown; subtype?: unknown; isSidechain?: unknown; timestamp?: unknown; sessionId?: unknown;
     compactMetadata?: { trigger?: unknown; preTokens?: unknown } } | null;
   if (!r || r.type !== "system" || r.subtype !== "compact_boundary" || r.isSidechain === true) return null;
   if (r.compactMetadata?.trigger !== "auto") return null;
   const preTokens = count(r.compactMetadata.preTokens);
   const at = typeof r.timestamp === "string" ? Date.parse(r.timestamp) : NaN;
-  return preTokens && Number.isFinite(at) ? { preTokens, at } : null;
+  const sessionId = typeof r.sessionId === "string" && r.sessionId ? r.sessionId : null;
+  return preTokens && Number.isFinite(at) && sessionId ? { preTokens, at, sessionId } : null;
 }
 
-/** Claude's statusline: its window and the tokens the current request used (input, cache writes and cache reads). */
-export function statuslineWindow(statusline: unknown): { window: number | null; used: number | null } {
-  const cw = (statusline as { context_window?: { context_window_size?: unknown; current_usage?: Record<string, unknown> | null } } | null | undefined)?.context_window;
+/** Claude's statusline: its window, the tokens the current request used (input, cache writes and cache reads), its conversation. */
+export function statuslineWindow(statusline: unknown): { window: number | null; used: number | null; sessionId: string | null } {
+  const sl = statusline as { session_id?: unknown; context_window?: { context_window_size?: unknown; current_usage?: Record<string, unknown> | null } } | null | undefined;
+  const cw = sl?.context_window;
   const window = count(cw?.context_window_size) || null;
   const u = cw?.current_usage;
   const parts = u && typeof u === "object" ? [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens].map(count) : [];
   const used = parts.length && parts.every((n) => n != null) ? (parts as number[]).reduce((a, b) => a + b, 0) : null;
-  return { window, used };
+  return { window, used, sessionId: typeof sl?.session_id === "string" && sl.session_id ? sl.session_id : null };
 }
 
 /**
- * The status row's facts. Claude: its statusline and its last automatic compaction (kept only while it fits the window
- * it reports now: a point from a larger window says nothing about this one). Grok: its pane's "12K / 500K". Others: none.
+ * The status row's facts — Claude's only: its statusline, and its last automatic compaction while the same conversation
+ * reports the same window (after /clear, a resume into another conversation or a model switch, the old point says
+ * nothing about this one). Other CLIs: none (Grok's pane ratio is not told apart from a ratio in the conversation's text).
  */
-export function contextFacts(backend: string, opts: { statusline?: unknown; tokenRatio?: TokenContextRatio | null; autocompact?: AutocompactPoint | null }): ContextFacts {
-  if (backend === "claude-code") {
-    const { window, used } = statuslineWindow(opts.statusline);
-    if (!window) return {};
-    const seen = opts.autocompact?.preTokens;
-    return { context_window: window, ...(used != null ? { context_used: used } : {}),
-      ...(seen && seen <= window ? { autocompact_seen: seen } : {}) };
-  }
-  if (opts.tokenRatio) {
-    const window = count(tokenCount(opts.tokenRatio.totalLabel)), used = count(tokenCount(opts.tokenRatio.usedLabel));
-    return window ? { context_window: window, ...(used != null ? { context_used: used } : {}) } : {};
-  }
-  return {};
+export function contextFacts(backend: string, opts: { statusline?: unknown; autocompact?: SavedAutocompact | null }): ContextFacts {
+  if (backend !== "claude-code") return {};
+  const { window, used, sessionId } = statuslineWindow(opts.statusline);
+  if (!window) return {};
+  const ac = opts.autocompact;
+  const seen = ac && sessionId && ac.sessionId === sessionId && ac.window === window && ac.preTokens <= window ? ac.preTokens : null;
+  return { context_window: window, ...(used != null ? { context_used: used } : {}), ...(seen ? { autocompact_seen: seen } : {}) };
 }
 
-const held = new Map<string, { id: string; value: AutocompactPoint | null }>();
+/** The statusline Claude last wrote in an instance folder (undefined when there is none or it is unreadable). */
+export function readStatuslineIn(instanceDir: string): unknown {
+  try { return JSON.parse(readFileSync(join(instanceDir, "statusline.json"), "utf-8")); } catch { return undefined; }
+}
+
+const held = new Map<string, { id: string; value: SavedAutocompact | null }>();
 
 /** The instance's last automatic compaction, parsed again only when its file changed (a status build is N stats). */
-export function readAutocompactCached(instanceDir: string): AutocompactPoint | null {
+export function readAutocompactCached(instanceDir: string): SavedAutocompact | null {
   const path = join(instanceDir, AUTOCOMPACT_FILE);
   let id: string;
   try { const st = statSync(path, { bigint: true }); id = `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`; }
   catch { held.delete(path); return null; }
   const h = held.get(path);
   if (h && h.id === id) return h.value;
-  let value: AutocompactPoint | null = null;
+  let value: SavedAutocompact | null = null;
   try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as { preTokens?: unknown; at?: unknown };
-    const preTokens = count(raw.preTokens), at = count(raw.at);
-    value = preTokens && at ? { preTokens, at } : null;
+    const raw = JSON.parse(readFileSync(path, "utf-8")) as { preTokens?: unknown; at?: unknown; sessionId?: unknown; window?: unknown };
+    const preTokens = count(raw.preTokens), at = count(raw.at), window = count(raw.window) || null;
+    const sessionId = typeof raw.sessionId === "string" && raw.sessionId ? raw.sessionId : null;
+    value = preTokens && at && sessionId ? { preTokens, at, sessionId, window } : null;
   } catch { value = null; }
   held.set(path, { id, value });
   return value;
 }
 
 /**
- * Keeps the newest automatic compaction an instance's transcript shows. A record older than the one kept (history read
- * again after a transcript switch) changes nothing; writes are atomic and run one after another.
+ * Keeps the newest automatic compaction an instance's transcript shows, with the window its conversation reported then
+ * (`window`: the statusline's, when the statusline is that conversation's; else null, and it is never shown). A record no
+ * newer than one saved or being saved (history read again) changes nothing; a failed write is forgotten, so the same
+ * record read again is saved then. Writes are atomic and run one after another.
  */
 export class AutocompactRecorder {
-  private newest: number | null = null;
+  private saved: number | null = null;
+  private pending = 0;
   private chain: Promise<void> = Promise.resolve();
   constructor(private instanceDir: string, private onError: (err: unknown) => void = () => {}) {}
 
-  note(point: AutocompactPoint): void {
-    if (this.newest === null) this.newest = readAutocompactCached(this.instanceDir)?.at ?? 0;
-    if (point.at <= this.newest) return;
-    this.newest = point.at;
-    const data = JSON.stringify({ preTokens: point.preTokens, at: point.at }) + "\n";
-    this.chain = this.chain.then(() => atomicWriteFile(join(this.instanceDir, AUTOCOMPACT_FILE), data)).catch(this.onError);
+  note(point: AutocompactPoint, window: number | null): void {
+    if (this.saved === null) this.saved = readAutocompactCached(this.instanceDir)?.at ?? 0;
+    if (point.at <= Math.max(this.saved, this.pending)) return;
+    this.pending = point.at;
+    const data = JSON.stringify({ preTokens: point.preTokens, at: point.at, sessionId: point.sessionId, window }) + "\n";
+    this.chain = this.chain.then(() => atomicWriteFile(join(this.instanceDir, AUTOCOMPACT_FILE), data)).then(
+      () => { this.saved = Math.max(this.saved ?? 0, point.at); },
+      (err) => { if (this.pending === point.at) this.pending = this.saved ?? 0; this.onError(err); });
   }
 
   /** Settles once every write noted so far has finished (tests). */

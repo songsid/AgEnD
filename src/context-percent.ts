@@ -6,7 +6,7 @@ export interface TokenContextRatio {
   percentage: number;
 }
 
-export function tokenCount(value: string): number {
+function tokenCount(value: string): number {
   const suffix = value.at(-1)?.toLowerCase();
   const multiplier = suffix === "k" ? 1_000 : suffix === "m" ? 1_000_000 : 1;
   return parseFloat(value) * multiplier;

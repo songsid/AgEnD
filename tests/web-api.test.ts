@@ -289,11 +289,11 @@ describe("/ui/instance/:name new fields (B2 wiring)", () => {
     try {
       const dir = (n: string) => join(dataDir, "instances", n);
       for (const n of ["atlas", "sol"]) mkdirSync(dir(n), { recursive: true });
-      writeFileSync(join(dir("atlas"), "statusline.json"), JSON.stringify({ context_window: { context_window_size: 1_000_000, used_percentage: 62,
+      writeFileSync(join(dir("atlas"), "statusline.json"), JSON.stringify({ session_id: "s-1", context_window: { context_window_size: 1_000_000, used_percentage: 62,
         current_usage: { input_tokens: 0, cache_creation_input_tokens: 20_000, cache_read_input_tokens: 600_000 } } }));
-      writeFileSync(join(dir("atlas"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5 }));
+      writeFileSync(join(dir("atlas"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5, sessionId: "s-1", window: 1_000_000 }));
       writeFileSync(join(dir("sol"), "statusline.json"), JSON.stringify({ context_window: { context_window_size: 1_000_000 } }));
-      writeFileSync(join(dir("sol"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5 }));
+      writeFileSync(join(dir("sol"), "autocompact.json"), JSON.stringify({ preTokens: 400_000, at: 5, sessionId: "s-1", window: 1_000_000 }));
       const ctx = makeCtx({ dataDir, getInstanceDir: dir,
         fleetConfig: { channel: { group_id: 1 }, defaults: { backend: "claude-code" }, instances: { atlas: { working_directory: "/w" }, sol: { working_directory: "/w" } }, teams: {} } } as never);
       const read = async (n: string) => { const d = JSON.parse((await callAndWait("GET", `/ui/instance/${n}`, undefined, ctx)).body);

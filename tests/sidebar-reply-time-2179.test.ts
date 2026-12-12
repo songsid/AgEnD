@@ -139,7 +139,7 @@ describe("the sidebar", () => {
       I("far", 2, { ...W, context_pct: 30, context_used: 300_000, autocompact_seen: 400_000 }),    // 75 %
       I("past", 2, { ...W, context_pct: 99, autocompact_seen: 400_000 }),                          // no use given: the share of the window
       I("nopoint", 2, { ...W, context_pct: 99, context_used: 990_000 }),                           // 99 %, but no point: never guessed
-      I("grok", 2, { backend: "grok", context_pct: 90, context_window: 500_000, context_used: 450_000 }),
+      I("grok", 2, { backend: "grok", context_pct: 90 }),
     ]);
     const ctx = (name: string) => rowOf(pg, name).querySelector(".inst-meta > .inst-ctx")?.className;
     nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
@@ -155,7 +155,7 @@ describe("the sidebar", () => {
     expect(tip({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 }))
       .toEqual(["Context: 62%", "Context window 1M · about 620k used", "Last compacted automatically at about 400k"]);
     expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["Context: 12%", "Context window 200k · about 24k used", "Claude Code decides when to compact"]);
-    expect(tip({ backend: "grok", context_pct: 2, context_window: 500_000, context_used: 12_000 })).toEqual(["Context: 2%", "Context window 500k · about 12k used", "Grok Build decides when to compact"]);
+    expect(tip({ backend: "grok", context_pct: 2 })).toEqual(["Context: 2%"]);   // Grok has a window, but AgEnD does not read it (Prism on #5173)
     expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["Context: 40%", "This CLI doesn't report its context window"]);
     expect(tip({ context_pct: null, context_window: 1_000_000 })).toEqual(["Context: Unavailable"]);   // just compacted: no share, nothing more
     expect(tip({ context_pct: 40 })).toEqual(["Context: 40%"]);   // Claude with no window in this frame (View's roster): nothing said about it
