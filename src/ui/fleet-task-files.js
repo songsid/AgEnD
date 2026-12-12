@@ -173,29 +173,35 @@ function TextPreview({ f, kind }) {
     if (/\.json$/i.test(f.name)) { try { body = JSON.stringify(JSON.parse(body), null, 2); } catch { /* shown as written */ } }
     setText(body); setOpen(true);
   }
-  const done = (ok) => {
-    if (!live.current) return;
+  // Prism #5175: only the newest Copy says how it went (an older one finishing later says nothing), and a Copy whose card left
+  // the page meanwhile writes nothing — the ClipboardItem's blob rejects and the fallback never copies.
+  const attempt = useRef(0);
+  const current = (mine) => live.current && mine === attempt.current;
+  const done = (ok, mine) => {
+    if (!current(mine)) return;
     clearTimeout(flash.current);
     setCopied(ok ? "ok" : "fail");
     flash.current = setTimeout(() => { if (live.current) setCopied(null); }, 1200);
   };
   async function copy() {
-    if (raw.current !== null) { done(await copyText(raw.current)); return; }
+    const mine = ++attempt.current;
+    if (raw.current !== null) { done(await copyText(raw.current), mine); return; }
     // Not read yet: the clipboard is handed the read itself (a ClipboardItem of a promise), so the write still belongs to this
     // click when the read takes a moment (Safari refuses a write made after an await). Elsewhere: read, then copy.
     const C = globalThis.ClipboardItem, clip = globalThis.navigator && globalThis.navigator.clipboard;
     const got = read();
     if (typeof C === "function" && clip && typeof clip.write === "function" && globalThis.isSecureContext) {
-      const blob = got.then((s) => { if (s === null) throw new Error("unread"); return new Blob([s], { type: "text/plain" }); });
+      const blob = got.then((s) => { if (s === null || !live.current) throw new Error("unread"); return new Blob([s], { type: "text/plain" }); });
       blob.catch(() => { /* observed: the clipboard gets the rejection; a write refused before reading it leaves it unhandled otherwise */ });
       let ok = false;
       try { await clip.write([new C({ "text/plain": blob })]); ok = true; }
-      catch { const s = await got; ok = s !== null && live.current && await copyText(s); }   // refused for another reason: the usual way, now the text is here
-      done(ok);
+      catch { const s = await got; ok = s !== null && current(mine) && await copyText(s); }   // refused for another reason: the usual way, now the text is here
+      done(ok, mine);
       return;
     }
     const s = await got;
-    done(s !== null && await copyText(s));
+    if (!current(mine)) return;
+    done(s !== null && await copyText(s), mine);
   }
   return html`<div class="tf-text">
     <div class="tf-actions"><button type="button" class="btn btn-sm" aria-expanded=${open ? "true" : "false"} onClick=${() => void toggle()}>${t(open ? "taskfiles.hide" : "taskfiles.show")}</button>

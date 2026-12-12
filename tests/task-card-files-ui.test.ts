@@ -485,6 +485,46 @@ describe("M-4408: a text file's Show has Copy, which copies the whole raw file (
     } finally { process.off("unhandledRejection", on); (globalThis as any).fetch = prev; }
   });
 
+  it.each([[true], [false]])("Prism #5175: a Copy whose card is left while its file is read writes nothing; ClipboardItem %s: B's copy stays on the clipboard", async (item) => {
+    const ID_A = "8".repeat(32), ID_B = "9".repeat(32);
+    setFiles([file(ID_A, "a.md", "document", 10), file(ID_B, "b.md", "document", 10)]);
+    FILE_BODIES.set(ID_B, "# B body");
+    await mount(); await open();
+    const got = clipboard({ item });
+    let releaseA!: () => void;
+    const prev = (globalThis as any).fetch;
+    (globalThis as any).fetch = (path: string, o: any = {}) => {
+      if (path !== `/ui/tasks/files/${ID_A}`) return prev(path, o);
+      calls.push({ method: "GET", path, body: null });
+      return new Promise((r) => { releaseA = () => { const b = new TextEncoder().encode("# A body"); r({ ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); }; });
+    };
+    try {
+      fire(copyBtn(row("a.md")), "click"); await settle(4);
+      await mount(); await open();                                   // A's card left the page (and came back as a new one)
+      fire(copyBtn(row("b.md")), "click"); await settle(12);
+      expect([...got]).toEqual(["# B body"]);
+      releaseA(); await settle(12); await new Promise((r) => setTimeout(r, 20));
+      expect([...got], "A, read after its card left, never reaches the clipboard").toEqual(["# B body"]);
+    } finally { (globalThis as any).fetch = prev; }
+  });
+
+  it("Prism #5175: only the newest Copy says how it went — an older one finishing later doesn't overwrite it", async () => {
+    setFiles([file(ID.md, "notes.md", "document", 10)]);
+    FILE_BODIES.set(ID.md, "# Notes");
+    await mount(); await open();
+    clipboard({ item: true });
+    let releaseWrite!: () => void;
+    const gate = new Promise<void>((r) => { releaseWrite = r; });
+    const clip = (globalThis.navigator as any).clipboard;
+    clip.write = async (items: any[]) => { await items[0].data["text/plain"]; await gate; };   // the first Copy's write is slow
+    clip.writeText = async () => { throw new Error("NotAllowedError"); };                     // the second Copy fails at once
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    fire(copyBtn(row("notes.md")), "click"); await settle(12);
+    expect(text(copyBtn(row("notes.md")))).toBe("Copy failed");
+    releaseWrite(); await settle(12);
+    expect(text(copyBtn(row("notes.md"))), "the older Copy finished last: it says nothing").toBe("Copy failed");
+  });
+
   it("Traditional Chinese: 複製, then 已複製", async () => {
     setFiles([file(ID.md, "notes.md", "document", 5)]);
     FILE_BODIES.set(ID.md, "# Hi");
