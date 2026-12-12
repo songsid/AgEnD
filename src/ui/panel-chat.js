@@ -840,7 +840,8 @@ export function focusOf(name) {
 export function setFocus(name, on) {
   try { if (on) sessionStorage.setItem(FOCUS_KEY(name), "1"); else sessionStorage.removeItem(FOCUS_KEY(name)); } catch { /* storage blocked: this page only */ }
   focusStore.set((s) => ({ ...s, [name]: !!on }));
-  const kept = keptThreads.get(name); if (kept) kept.thread.render(rowsOf(name));
+  // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter).
+  const kept = keptThreads.get(name); if (kept) kept.thread.render(rowsOf(name), { refilter: true });
 }
 /**
  * For the person: their own messages (sent, sending or failed), the agent's replies to them, and AgEnD's own lines to
@@ -853,12 +854,11 @@ export const forMe = (x) => {
   if (x.crossInstance === true) return false;
   return !(Array.isArray(x.links) && x.links.length && / → /.test(String(x.text || "").split("\n")[0]));
 };
-const hiddenCount = (name) => rowsOf(name).reduce((n, x) => n + (forMe(x) ? 0 : 1), 0);
-/** On: the strip above the thread says so, how many rows are hidden, and Show all. */
-function FocusStrip({ name }) {
+/** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
+function FocusStrip({ name, hidden }) {
   useStore(focusStore);
   if (!focusOf(name)) return null;
-  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hiddenCount(name))}</span>
+  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
     <button type="button" class="btn btn-sm" onClick=${() => setFocus(name, false)}>${t("chatFocus.showAll")}</button></div>`;
 }
 /** The switch under the box (a phone's status line): the same state as the button and the strip. */
@@ -888,11 +888,11 @@ function threadEntry(name, doc) {
     offerFrame = (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(() => {
       offerFrame = 0;
       const th = e.thread; if (!th || !e.sink?.setOffer) return;
-      e.sink.setOffer(!focusOf(name) && !th.inView((x) => forMe(x)) && hiddenCount(name) > 0);
+      e.sink.setOffer(!focusOf(name) && th.hiddenCount > 0 && !th.inView((x) => forMe(x)));
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); askOffer(); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -925,7 +925,8 @@ function threadEntry(name, doc) {
     mentions: (kind, id) => (mentionIndex ? mentionIndex.name(kind, id) : null),   // #1682: mention names
     taskRefs: taskRefIndex ? taskChipInfo : undefined,                          // A person's and an agent's task numbers as chips
     activity: { mount: (node, group) => mountActivity(node, group, activityCtx(name)) },   // AGEND-181: the timeline's blocks
-    keep: (x) => !focusOf(name) || forMe(x),                                    // M-4432: focus mode
+    // M-4432: focus mode — its rule, whether it is on, and a jump to a row it hides (focus goes off, the row is shown).
+    focus: { rule: forMe, on: () => focusOf(name), onUnhide: () => setFocus(name, false) },
   });
   e.thread = thread;
   return e;
@@ -1003,6 +1004,7 @@ function Thread({ name, label = name, th, bindings }) {
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
   const [offer, setOffer] = useState(false);                                   // M-4432: nothing on screen is for the person
+  const [hidden, setHidden] = useState(0);                                     // M-4432: rows the focus rule hides (the thread counts)
   const focusOn = useStore(focusStore)[name] ?? focusOf(name);
   const [empty, setEmpty] = useState(false);
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
@@ -1023,7 +1025,7 @@ function Thread({ name, label = name, th, bindings }) {
     const shownAt = now();
     const thread = e.thread, sc = scroller.current, ls = e.list;
     ls.setAttribute("aria-label",t("chat.conversationWith",label));
-    e.sink = { setJump, setEmpty, setOffer };
+    e.sink = { setJump, setEmpty, setOffer, setHidden };
     host.current.append(ls);
     thread.attach(sc);
     th.current = thread;
@@ -1109,7 +1111,7 @@ function Thread({ name, label = name, th, bindings }) {
     const linked = /^#m=([0-9a-f]{1,32}-\d{1,15})$/.exec(pane.hash || "");
     if (linked) void th.current?.jumpTo(linked[1]);
   }, [name, pane?.hash]);
-  return html`<${Fragment}><${FocusStrip} name=${name} /><div class="scroller" ref=${scroller}>
+  return html`<${Fragment}><${FocusStrip} name=${name} hidden=${hidden} /><div class="scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}

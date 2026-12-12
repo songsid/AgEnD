@@ -833,22 +833,23 @@ export function createThread(list, scroller, opts) {
   // newest bubble clipped behind it, and the next growth past 48 px put the pill over it.
   const atBottom = () => R().isNearBottom(scroller.scrollTop, scroller.clientHeight, scroller.scrollHeight, 1);
   // M-3272: scrolled back past an unloaded newest end, the pill stays (the live chat is not below what is drawn).
+  let drawnRows = [], wouldHide = 0;   // M-4432: the rows as last drawn (list order), and how many the focus rule hides
   function reportJump() { opts.onJump({ show: !nearBottom() || opts.detached?.() === true, unseen }); }
   /**
    * M-4432: whether a row on screen now satisfies `pred` — the rows are in order, so the first one reaching the view is
    * found by halving (a few measurements, whatever the chat holds), then only the rows on screen are read.
    */
   function inView(pred) {
-    // In the list's own order (older rows drawn later sit above, though the node map holds them last).
-    const rows = [...(list.children || [])], of = new Map();
-    for (const v of nodes.values()) of.set(v.node, v.x);
+    // The rows as drawn (in the list's order, kept with the draw): halved to the first one reaching the view.
+    const rows = drawnRows;
     if (!rows.length) return false;
     const box = scroller.getBoundingClientRect?.(); if (!box) return false;
+    const rect = (x) => nodes.get(msgKey(x))?.node?.getBoundingClientRect?.();
     let lo = 0, hi = rows.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; const r = rows[mid].getBoundingClientRect?.(); if (r && r.bottom > box.top) hi = mid; else lo = mid + 1; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; const r = rect(rows[mid]); if (r && r.bottom > box.top) hi = mid; else lo = mid + 1; }
     for (let i = lo; i < rows.length; i++) {
-      const r = rows[i].getBoundingClientRect?.(); if (!r || r.top >= box.bottom) break;
-      const x = of.get(rows[i]); if (x && pred(x)) return true;
+      const r = rect(rows[i]); if (!r || r.top >= box.bottom) break;
+      if (pred(rows[i])) return true;
     }
     return false;
   }
@@ -993,7 +994,9 @@ export function createThread(list, scroller, opts) {
     // M-3272: `keep` — a page of scroll-back: never pulled to the bottom (a page appended below the reader is read, not
     // skipped), the reader kept where they were.
     const stick = !renderOpts.keep && (pinned || nearBottom());
-    const anchor = renderOpts.keep ? screenAnchor() : null;
+    // M-4432: `refilter` — the same rows through another filter (focus on or off): the reader stays where they were, and
+    // what comes back is not new (never counted as unseen).
+    const anchor = renderOpts.keep || (renderOpts.refilter && !stick) ? screenAnchor() : null;
     msgs = next || [];
     if (!msgs.length) {
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
@@ -1017,17 +1020,25 @@ export function createThread(list, scroller, opts) {
     else if (anchor) {
       if (anchor.node.isConnected !== false) { const d = (anchor.node.getBoundingClientRect?.().top ?? anchor.at) - anchor.at; if (d) scroller.scrollTop += d; }
       pinned = false; mark();
-    } else unseen += added;
+    } else if (!renderOpts.refilter) unseen += added;
+    // M-4432: focus on and nothing left to scroll — the older page is asked for here (no scroll can ask), until the
+    // thread overflows or there is no more.
+    if (focusOn() && startIndex() <= 0 && scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop?.();
     reportJump();
   }
+  function focusOn() { return !!opts.focus?.on?.(); }
   /** Put the messages from startIndex() on in the list (nodes reused when unchanged). Returns how many are new. */
   function draw(drawOpts) {
     // AGEND-181: activity rows (a turn's thinking and tool steps above its reply) are drawn only when the page gave a
     // way to (opts.activity) — never part of a message: not copied, replied to, counted as unread or reached by ↑/↓.
-    // M-4432: a focus mode keeps only what the page says is for the person (opts.keep) — filtered here, once per pass, so
-    // the kept nodes (and their html) are reused as they are and a hidden row costs nothing to bring back.
-    const shown = msgs.slice(startIndex()).filter((x) => (x.role !== "activity" || opts.activity) && (!opts.keep || opts.keep(x)));
+    // M-4432: a focus mode (opts.focus: its rule, and whether it is on) keeps only what is for the person — filtered here,
+    // once per pass, so the kept nodes (and their html) are reused as they are and a hidden row costs nothing to bring
+    // back. How many it would hide is counted here too, for the page (never on a scroll).
+    const focusOn = !!opts.focus?.on?.(), forPerson = opts.focus?.rule;
+    if (forPerson) { let n = 0; for (const x of msgs) if ((x.role !== "activity" || opts.activity) && !forPerson(x)) n++; wouldHide = n; }
+    const shown = msgs.slice(startIndex()).filter((x) => (x.role !== "activity" || opts.activity) && (!focusOn || forPerson(x)));
     const keep = new Set(shown.map(msgKey));
+    drawnRows = shown;
     for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
     let prev = null, added = 0;
     for (const x of shown) {
@@ -1205,15 +1216,23 @@ export function createThread(list, scroller, opts) {
    */
   async function jumpTo(key, { onGone } = {}) {
     if (typeof key !== "string" || !key) return false;
-    if (reveal(key)) return true;
+    if (reveal(key) || unhide(key)) return true;
     // #5135 review: this jump's own token — the lookup holds what it read until the quote is shown or given up, here.
     const own = {};
     const found = opts.findQuoted ? await opts.findQuoted(key, own) : false;
-    if (found && reveal(key)) { opts.quoteSettled?.(own, true); return true; }
+    if (found && (reveal(key) || unhide(key))) { opts.quoteSettled?.(own, true); return true; }
     if (found) opts.quoteSettled?.(own, false);
     // M-3271: a pin's jump shows the copy it kept instead of the notice (onGone).
     if (typeof onGone === "function") onGone(); else opts.notice?.(tr("chat.replyGone"));
     return false;
+  }
+  /** M-4432: a held row the focus mode hides: the page turns focus off (onUnhide) and it is shown. */
+  function unhide(key) {
+    if (!focusOn() || !opts.focus?.rule || !opts.focus.onUnhide) return false;
+    const x = msgs.find((y) => msgKey(y) === key);
+    if (!x || opts.focus.rule(x)) return false;
+    opts.focus.onUnhide();
+    return reveal(key);
   }
   /** #2272: a drawn message's row (for the message menu and gestures), or undefined. */
   function messageOf(key) { return msgs.find(y => msgKey(y) === key); }
@@ -1267,5 +1286,5 @@ export function createThread(list, scroller, opts) {
     if (!button) return false;
     openPicker(button); return true;
   }
-  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; } };
+  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
 }

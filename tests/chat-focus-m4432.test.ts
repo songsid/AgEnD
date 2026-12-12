@@ -77,21 +77,21 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
   });
   let pg: AppPage | null = null;
   afterEach(() => { pg?.restore(); pg = null; });
-  function mount(keep: (x: any) => boolean) {
+  function mount(focus: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
     pg = page({ storage: { agend_tour_done: "1" } });
     const doc = pg.document as any;
     const scroller = doc.createElement("div"), list = doc.createElement("div");
     scroller.append(list); doc.body.append(scroller);
     const th = thread.createThread(list, scroller, {
       t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: (x: any) => x.role === "user", onJump() {}, onEmpty() {},
-      setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {}, keep,
+      setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {}, focus, ...extra,
     });
     return { list, th, scroller };
   }
   const rows = [row(1, { role: "user" }), row(2, { role: "status", crossInstance: true, text: "Leader → w: hi" }), row(3, { role: "agent", text: "report" })];
   it("rows the page hides are not drawn; the kept rows keep their nodes when the filter changes", () => {
     let focus = false;
-    const { list, th } = mount((x) => !focus || x.role !== "status");
+    const { list, th } = mount({ rule: (x: any) => x.role !== "status", on: () => focus });
     th.render(rows);
     const text = () => (list.textContent || "");
     expect([list.children.length, text().includes("Leader → w: hi")]).toEqual([3, true]);
@@ -103,7 +103,7 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
     expect([list.children.length, text().includes("Leader → w: hi")]).toEqual([3, true]);   // nothing deleted
   });
   it("inView answers from the rows on screen, in the list's order", () => {
-    const { list, th, scroller } = mount(() => true);
+    const { list, th, scroller } = mount({ rule: () => true, on: () => false });
     th.render(rows);
     const kids = [...list.children] as any[];
     // The test DOM has no layout: give each row a box (40 px tall, stacked) and the scroller a 40 px window on row 2.
@@ -115,5 +115,41 @@ describe("M-4432 the thread: hidden rows filtered once per pass, and what is on 
     expect(onScreen).toEqual([keyOf(rows[1])]);                         // only row 2 (40–80 px, shifted by -40) is on screen
     expect(th.inView((x: any) => x.role === "status")).toBe(true);
     expect(th.inView((x: any) => x.role === "agent")).toBe(false);
+  });
+  // ── Prism on #5171 ──
+  const status = (id: number) => row(id, { role: "status", crossInstance: true, text: `Leader → w: ${id}` });
+  it("the hidden count is kept with the draw, and a scroll never runs the rule over the history", () => {
+    let calls = 0;
+    const { th, scroller } = mount({ rule: (x: any) => { calls++; return x.role !== "status"; }, on: () => false });
+    th.render([row(1, { role: "user" }), status(2), status(3), row(4, { role: "agent" })]);
+    expect(th.hiddenCount).toBe(2);
+    calls = 0;
+    for (let i = 0; i < 5; i++) { (scroller as any).scrollTop = i; th.onScroll(); }
+    expect(calls).toBe(0);                                             // only the draw applies the rule
+  });
+  it("focus on and nothing left to scroll: the older page is asked for, so the report beyond the window can come", () => {
+    let older = 0;
+    const { th } = mount({ rule: (x: any) => x.role !== "status", on: () => true }, { onTop: () => { older++; } });
+    th.render([status(1), status(2), status(3)]);                      // every held row hidden: the thread doesn't overflow
+    expect(older).toBeGreaterThan(0);
+  });
+  it("a jump to a row the focus mode hides turns focus off and shows it (not 'gone')", async () => {
+    let on = true, notices = 0;
+    const { th, list } = mount({ rule: (x: any) => x.role !== "status", on: () => on, onUnhide: () => { on = false; th.render(rows, { refilter: true }); } },
+      { notice: () => { notices++; } });
+    th.render(rows);
+    expect((list.textContent || "").includes("Leader → w: hi")).toBe(false);
+    expect(await th.jumpTo("b-2")).toBe(true);
+    expect([on, notices, (list.textContent || "").includes("Leader → w: hi")]).toEqual([false, 0, true]);
+  });
+  it("turning focus off while reading up: the rows that come back are not counted as new", () => {
+    let on = true;
+    const { th, scroller } = mount({ rule: (x: any) => x.role !== "status", on: () => on });
+    th.render([row(1, { role: "user" }), status(2), status(3), row(4, { role: "agent" })]);
+    Object.assign(scroller as any, { scrollHeight: 2000, clientHeight: 200 });
+    (scroller as any).scrollTop = 1800; th.onScroll(); (scroller as any).scrollTop = 0; th.onScroll();   // the reader went up
+    const before = th.unseen;
+    on = false; th.render([row(1, { role: "user" }), status(2), status(3), row(4, { role: "agent" })], { refilter: true });
+    expect(th.unseen).toBe(before);
   });
 });
