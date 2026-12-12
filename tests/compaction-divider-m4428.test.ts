@@ -335,6 +335,14 @@ describe("the fleet: a status row in the agent's web chat", () => {
     expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text))
       .toEqual(["go on", "line 400000", "line 300000", "done"]);
   });
+  it("a line naming a row the window does not hold (another chat's, or one gone) is kept at the end, with no `before`", () => {
+    const history = new WebChatHistory({ boot: "b1" }), ts = iso(Date.now());
+    const other = history.record({ instance: "x", sender: "x", role: "agent", text: "elsewhere", ts });
+    history.record({ instance: "w", sender: "w", role: "agent", text: "here", ts });
+    const line = history.record({ instance: "w", sender: "AgEnD", role: "status", text: "c", ts, compaction: {}, before: other.id });
+    expect(line.before).toBeUndefined();
+    expect(history.list("w").map((m: any) => m.text)).toEqual(["here", "c"]);
+  });
   it("only the instance's current daemon is heard", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(src).toMatch(/msg\.type === "compaction"\) \{\n.*\n\s+if \(this\.instanceIpcClients\.get\(name\) === ipc\) this\.noteCompaction\(name, msg\);/);

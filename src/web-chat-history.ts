@@ -626,18 +626,16 @@ export class WebChatHistory {
 
   /**
    * M-4428 PR3 (Prism on #5179): the id of the first of this boot's newest rows recorded after `at` (ms) — where a line
-   * about something at `at`, told late, belongs. Null when the newest row is not later (it goes at the end). Another compaction
-   * line (told late, stamped with its own earlier time) says nothing of what follows it: looked past, never stood before.
-   * A reply recorded late at its reserved place sits where its time puts it, so it ends the search as any row does.
+   * about something at `at`, told late, belongs. Null when the newest row is not later (it goes at the end). An earlier line
+   * told late is kept before the row it names (recordEntry), and a reply recorded late at its reserved place where its
+   * time puts it, so every row here sits in time order and the first not later ends the search.
    */
   firstRecordedAfter(instance: string, at: number): number | null {
     const messages = this.byInstance.get(instance)?.messages ?? [];
     let id: number | null = null;
     for (let i = messages.length - 1, n = 0; i >= 0 && n < 200; i--, n++) {
       const m = messages[i]!;
-      if (m.boot !== this.boot) break;
-      if (m.compaction) continue;
-      if (!(Date.parse(m.ts) > at)) break;
+      if (m.boot !== this.boot || !(Date.parse(m.ts) > at)) break;
       id = m.id;
     }
     return id;
