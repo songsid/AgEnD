@@ -855,7 +855,8 @@ function followFocus(win) {
   focusSynced.add(win);
   win.addEventListener("storage", (e) => {
     if (e && e.key !== FOCUS_KEY && e.key !== null) return;
-    const on = readFocus(); if (on !== focusOf()) applyFocus(on);
+    // Against what this page holds (never toggled here: nothing held yet, so the change is applied).
+    const held = focusStore.get().on, on = readFocus(); if (held === null || on !== held) applyFocus(on);
   });
 }
 /**

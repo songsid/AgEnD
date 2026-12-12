@@ -48,7 +48,7 @@ describe("M-4440 one focus switch for every chat", () => {
     await show("w");
     expect([has("Leader → w: hi"), has("report w")]).toEqual([true, true]);
   });
-  it("another tab turns it on, then Show all there: this open page, its value already held, follows both, its switch and rows", async () => {
+  it("another tab turns it on, then Show all there: an open page follows both, its switch and rows — never toggled here, and with its value held", async () => {
     await show("w");
     const sw = () => current.document.querySelector(".focus-switch")?.getAttribute("aria-checked");
     const strip = () => current.document.querySelectorAll(".focus-strip").length;
@@ -57,6 +57,12 @@ describe("M-4440 one focus switch for every chat", () => {
       const e: any = new MiniEvent("storage", { cancelable: false }); e.key = key; e.eventPhase = 2; e.target = current.window;
       (current.window as any)._fire(e, false); await settle();
     };
+    panel.setFocus(false); panel.focusStore.set({ on: null }); await settle();   // a page just opened, never toggled here
+    expect([sw(), strip(), has("Leader → w: hi")]).toEqual(["false", 0, true]);
+    await otherTab("agend_chat_focus", "1");
+    expect([panel.focusOf(), sw(), strip(), has("Leader → w: hi")]).toEqual([true, "true", 1, false]);
+    await otherTab("agend_chat_focus", null);
+    expect([panel.focusOf(), sw(), strip(), has("Leader → w: hi")]).toEqual([false, "false", 0, true]);
     panel.setFocus(false); await settle();                           // held in this page: off
     expect([sw(), strip(), has("Leader → w: hi")]).toEqual(["false", 0, true]);
     await otherTab("agend_chat_focus", "1");
