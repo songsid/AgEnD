@@ -834,6 +834,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // desk's detailed rows keep their % column on the first line (and their second line as it was).
     const metaRow = compact || drawerLayout(), share = metaRow ? ctxText(it) : "";
     const two = !!secondary || !!act || !!share;
+    // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
+    // description — one time, and the share in the tooltip's own words (「上下文：99%」).
+    const desc = compact ? [act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") : "";
+    const descId = desc ? `inst-desc-${String(g ?? "").replace(/[^A-Za-z0-9_-]/g, "_")}-${String(name).replace(/[^A-Za-z0-9_-]/g, "_")}` : undefined;
     const menuItems = [
       canStar ? { key: "favorite", label: t(`agentRow.${starred ? "remove" : "add"}`), icon: "star", disabled: full,
         iconClass: starred ? "menu-starred" : undefined,
@@ -858,7 +862,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined}
+        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
@@ -867,13 +871,14 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
           ${metaRow && (act || share) ? html`<span class="inst-meta">
             ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
-            ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`}>${shortWhen(act.text)}</span>` : null}
+            ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
             ${share ? html`<span class="inst-ctx">${share}</span>` : null}</span>`
             : act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
         ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
+        ${descId ? html`<span class="sr-only" id=${descId}>${desc}</span>` : null}
         <span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span></span>
     </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}

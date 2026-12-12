@@ -97,9 +97,20 @@ describe("the sidebar", () => {
     expect(meta("hours")).toEqual([["inst-when", "11 h ago"], ["inst-when inst-when-short", "11 h"], ["inst-ctx", "99%"]]);
     expect(meta("never")).toEqual([["inst-ctx", "40%"]]);                      // no reply yet: the share still shows
     expect(meta("win")).toEqual([["inst-when", "3 min ago"], ["inst-when inst-when-short", "3 min"]]);   // no share for a Windows agent
+    // Prism on #5167: the link is named by its names (aria-label); its description is one time and the labelled share.
+    const described = (name: string) => { const a = rowOf(pg, name), id = a.getAttribute("aria-describedby"); return id ? pg.root.querySelector(`[id="${id}"]`)?.textContent : null; };
+    expect([described("two"), described("hours"), described("never"), described("win")]).toEqual(["2 min ago · Context: 40%", "11 h ago · Context: 99%", "Context: 40%", "3 min ago"]);
+    // The short time keeps the full one's hover text (which kind of activity, and when).
+    const times = rowOf(pg, "hours").querySelectorAll(".inst-meta > .inst-when");
+    expect(times[1].getAttribute("title")).toBe(times[0].getAttribute("title"));
+    expect(times[1].getAttribute("title")).toBeTruthy();
     // zh-TW: 「11 小時前 99%」, and 「11 小時」 for a narrow row.
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
     expect(meta("hours")).toEqual([["inst-when", "11 小時前"], ["inst-when inst-when-short", "11 小時"], ["inst-ctx", "99%"]]);
+    expect(described("hours")).toBe("11 小時前 · 上下文：99%");
+    // The desk's detailed rows keep their own text as the link's name: no description is added there.
+    nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
+    expect(rowOf(pg, "hours").getAttribute("aria-describedby")).toBeNull();
   });
   it("M-4428 (app.css): the column is left-aligned and wide enough for the longest; a narrow row shows the short time; the phone's detailed rows show the share after the time", async () => {
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
