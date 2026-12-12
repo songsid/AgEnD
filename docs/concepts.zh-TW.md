@@ -221,7 +221,7 @@ AgEnD 也會在 Claude Code 或 Codex 的 Agent 交給 shell 工具的指令執�
 
 ## 用量工具
 
-`get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化 metadata 的完整 JSON；平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 開頭保留一次 API-equivalent 基準，預設不附速度數字；`detail: true` 回到完整舊格式。金額一律是 API-equivalent，不是真的花掉的錢。兩種模式都保留呼叫者範圍與 estimated／not-priced 標記。網頁用量與 `/usage` 不變。
+`get_usage`（或 `agend-agent usage`）預設是精簡的帳號列：方案、用量百分比與相對重置時間、廠商回報的綁定區間、快取／過期提示，以及 Codex 的重置票券／點數。沒有綁定證據就不猜。用 `detail: true`（CLI `--detail`）拿包含容量與在地化 metadata 的完整 JSON；平常不要拿。共用容量的註腳只寫一次。`get_usage_report` 的每列和總計預設只含 `key`、`total`、`cacheRead`、`output`、`requests` 和 `amount`。金額是 API 等值。用 `detail: true` 查看實例、模型、帳號和後端清單、速度及標記。說明估算或計價範圍前請先確認標記。兩種模式的讀取權限相同。網頁用量與 `/usage` 不變。
 
 管理員的 `/status` 表列出 instance、backend、帳號設定檔、模型、上下文、effort 與執行狀態，沒有費用欄。用量報告保留它的金額。
 

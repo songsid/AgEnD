@@ -735,7 +735,7 @@ Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); 
 error shows the numbers from the last good read (up to a week old), greyed, with "expired · cached at 14:05" (or "not
 updated" / "couldn't read") and what to do under it; a window that has reset since says "reset since …" with no number.
 #4112: in the grouped view's one line per account the cached mark is a clock beside the name (the words in its tooltip).
-`get_usage` rows carry `stale: true`, `cachedAt`, `staleCause` (expired / transient / error) and `resetPassed` on such
+`get_usage` summarizes stale data in status and window text. With `detail: true`, rows carry `stale: true`, `cachedAt`, `staleCause` (expired / transient / error) and `resetPassed` on such
 metrics; read them as old. A provider never read successfully still shows its error. A good read clears the mark.
 
 **Profiles and plan badges.** Each Claude credential profile has its own row: the card says "Claude" with the
@@ -758,7 +758,9 @@ days). Money is list price (date shown); quota effects are estimates. `get_cache
 coordinators and full-profile instances, and each other instance only its own row.
 
 **The usage report** (the `get_usage_report` tool, and Fleet → **Usage**, `/ui/fleet/usage`, #2122; the ◔ dialog's
-**By agent →** opens it). Per instance (or backend,
+**By agent →** opens it). Tool rows and totals default to `key`, `total`, `cacheRead`, `output`, `requests` and `amount`.
+Use `detail: true` for the lists, breakdowns, speed and flags below. Check flags before describing pricing or estimates.
+Per instance (or backend,
 model, credential profile, team): input, output, reasoning, cache read and cache write tokens, requests, delivered messages,
 and an amount, over today / 7d / month / all / custom days in the fleet's timezone. **Speed** (「速度」, #3066):
 output tokens per second ("{N} tok/s"), and **Speed by model**; "no timing in its transcripts" where a backend has none. **Every amount is the
