@@ -667,6 +667,44 @@ describe("#1423: a change an admin must confirm", () => {
     app.appStore.set({ opLineHidden: 0 });
   }, 15_000);
 
+  it("M-4437 (Prism on #5169): closing a finished line hides that run only — Restart now on the same operation shows its progress (no ×) and its new result", async () => {
+    const RESTART_NEEDED = { id: "job1", status: "done", targets: [{ target: "fleet", kind: "restart", status: "restart-required" }] };
+    const RESTARTED = { id: "job1", status: "done", targets: [{ target: "fleet", kind: "restart", status: "done" }] };
+    let restarted = false;
+    const g = gate<{ body: unknown }>();
+    routes.push(r => {
+      if (r.method === "GET" && r.url === "/api/settings/apply/job1") return { body: restarted ? RESTARTED : RESTART_NEEDED };
+      if (r.method === "POST" && r.url === "/api/settings/restart-fleet") return g.p.then((v) => { restarted = true; return v; });
+      return undefined;
+    });
+    await mount(); await settle(6);
+    await stageDescription("alpha", "A2");
+    btn(p.root.querySelector(".s-pending"), "Save").click(); await settle(2);
+    await p.unmount();
+    await vi.waitFor(() => expect(op()?.phase).toBe("done"), { timeout: 8000 });
+    nav.navigate("/ui/fleet");
+    await p.mount(h(shell.Shell, { panels: new Map([["fleet", { load: async () => () => h("div", { class: "panel" }, "fleet") }]]) }));
+    await settle(6);
+    const line = () => p.root.querySelector(".op-line") as any;
+    expect(line()?.textContent).toContain("needs a restart");
+    const id = op().id;
+    fire(line().querySelector(".op-close"), "click"); await settle(4);
+    expect(line()).toBeNull();                                                 // that finished run: closed
+    // Restart now (Settings' own call) on the same operation; the person is not in Settings while it runs.
+    const restarting = apply.restartFleet();
+    await settle(4);
+    expect(op().id).toBe(id);                                                  // the same operation, a new run
+    expect(line()).not.toBeNull();                                             // its progress shows again ...
+    expect(line().querySelector(".op-close")).toBeNull();                      // ... busy: no ×
+    g.open({ body: { ok: true } });
+    await restarting;
+    await vi.waitFor(() => expect(op()?.restart).toBe("idle"), { timeout: 8000 });
+    await settle(4);
+    expect(line()?.textContent).toContain("Settings applied");                 // and its new result renders
+    await p.unmount();
+    app.appStore.set({ opLineHidden: 0 });
+  }, 20_000);
+
   it("M-4437 (Prism on #5169): the settings line outside Settings — a clean finish hides itself; one that needs a look stays with its ×; hiding never drops the operation", async () => {
     const base = { error: null, job: null, lostJob: false, restart: "idle", leftover: [] as unknown[] };
     const step = (status: string) => ({ label: "Switch account", impact: "agent", status, error: null });

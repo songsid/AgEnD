@@ -1227,21 +1227,42 @@ function PendingHow({ p }) {
  * Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel).
  * M-4437 (the user 12-12): a finished operation's line no longer stays for good. A clean "applied" leaves by itself after a
  * few seconds; one that needs a look (failed, partly applied, a restart, an outcome not known) stays until closed with
- * its ×. Prism on #5169: the line is only hidden (by operation id, the newest hidden kept) — the operation itself stays,
- * so Settings still has every edit it did not run; and a late timer for an older operation hides nothing newer.
+ * its ×. Prism on #5169: the line is only hidden (that run of the operation, below) — the operation itself stays, so
+ * Settings still has every edit it did not run; and a late timer for an earlier run hides nothing newer.
  */
 const OP_DONE_MS = 6000;
-const hideOpLine = (id) => appStore.set({ opLineHidden: Math.max(Number(appStore.get().opLineHidden) || 0, id) });
+/**
+ * Prism on #5169: what is hidden is a run of an operation, not the operation — its id with the state it finished in. A
+ * restart of the same operation (Settings' Restart now reuses it) is another run: its progress and its new result show.
+ */
+// Each time an operation goes busy again (a restart of it), a new run: counted per operation as the shell sees it.
+const opRuns = new Map(), opWasBusy = new Map();
+const opBusy = (op) => !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching" || op.restart === "busy");
+function noteOpRun(op) {
+  if (!op) return;
+  const busy = opBusy(op);
+  if (busy && !opWasBusy.get(op.id)) opRuns.set(op.id, (opRuns.get(op.id) || 0) + 1);
+  opWasBusy.set(op.id, busy);
+}
+const opRun = (op) => (op ? [opRuns.get(op.id) || 0, op.phase, op.restart, op.lostJob ? 1 : 0, op.job ? op.job.id : "", op.job ? op.job.status : "",
+  ...(op.job && op.job.targets ? op.job.targets.map((r) => r.status) : [])].join("|") : "");
+const hideOpLine = (id, run) => {
+  const cur = appStore.get().settingsOp;
+  if (!cur || cur.id !== id || opRun(cur) !== run) return;          // a late timer of an earlier run changes nothing
+  appStore.set({ opLineHidden: { ...(appStore.get().opLineHidden || {}), [id]: run } });
+};
 function OperationLine({ route }) {
   const { settingsOp: op, opLineHidden } = useStore(appStore);
-  const shown = !!op && !(route && route.panel === "settings") && !(Number(opLineHidden) >= op.id);
+  noteOpRun(op);
+  const run = opRun(op);
+  const shown = !!op && !(route && route.panel === "settings") && !(opLineHidden && opLineHidden[op.id] === run);
   const restart = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required"));
   // A failed job counts even when no row says so (a job-level failure).
   const failedRows = !!(op && op.job && ((op.job.targets && op.job.targets.some(r => r.status === "failed")) || op.job.status === "failed"));
   // A step's note (a token kept for the next start, a change waiting for a restart) is something to read, not to hide.
   const noted = !!(op && op.steps.some(s => s.note || (Array.isArray(s.notes) && s.notes.length)));
   // Still going: its writes, its job, or a restart it asked for (as operationActive() counts it).
-  const busy = !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching" || op.restart === "busy");
+  const busy = opBusy(op);
   // Done, but not known how: the job was lost, or the watch ended while it still said it was running.
   const unknown = !!op && !busy && op.phase === "done" && (op.lostJob === true || (!!op.job && op.job.status === "running"));
   const clean = !!op && !busy && !unknown && op.phase === "done" && !restart && !failedRows && !noted && !(op.leftover && op.leftover.length)
@@ -1249,20 +1270,20 @@ function OperationLine({ route }) {
   const lineRef = useRef(null);
   useEffect(() => {
     if (!shown || !clean) return undefined;
-    const id = op.id;
+    const id = op.id, thisRun = run;
     let off = null;
     const timer = setTimeout(() => {
       // Not from under a person's focus (its link or ×): it leaves once focus does.
       const el = lineRef.current, doc = el && el.ownerDocument;
       if (el && doc && el.contains(doc.activeElement)) {
-        const leave = (e) => { if (!el.contains(e.relatedTarget)) { el.removeEventListener("focusout", leave); hideOpLine(id); } };
+        const leave = (e) => { if (!el.contains(e.relatedTarget)) { el.removeEventListener("focusout", leave); hideOpLine(id, thisRun); } };
         el.addEventListener("focusout", leave); off = () => el.removeEventListener("focusout", leave);
         return;
       }
-      hideOpLine(id);
+      hideOpLine(id, thisRun);
     }, OP_DONE_MS);
     return () => { clearTimeout(timer); off?.(); };
-  }, [shown, clean, op && op.id]);
+  }, [shown, clean, op && op.id, run]);
   if (!shown) return null;
   const waiting = op.steps.some(s => s.status === "waiting");
   const done = op.steps.filter(s => s.status === "done").length;
@@ -1273,7 +1294,7 @@ function OperationLine({ route }) {
   return html`<div data-trust="status" ref=${lineRef} class=${`conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`} role="status">
     <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
     ${busy ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
-      onClick=${() => hideOpLine(op.id)}><${Icon} name="close" size=${14} /></button>`}</div>`;
+      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}</div>`;
 }
 
 /**
