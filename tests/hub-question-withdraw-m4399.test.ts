@@ -311,6 +311,25 @@ describe("the daemon interrupts only its own live turn for that question, under 
       } finally { x.done(); }
     }
   });
+  it("the submission is confirmed only after the stop (Prism a247eea1): that late arm stands down, no reminder; the next delivery arms its own", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a");                                                   // written, submission proof still pending: no guard yet
+      expect(x.d.turnReplyGuard.snapshot()).toBeNull();
+      expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("stopped");
+      x.d.markTurnStarted({ chat_id: "room", user: "asker", correlation_id: "hub-a" }, "HOLD-G1 the withdrawn question");
+      const late = x.d.turnReplyGuard.snapshot();
+      expect(late.target.correlationId).toBe("hub-a");
+      expect(late.cancelledByUser).toBe(true);
+      expect(x.d.turnReplyGuard.beginRecovery(late.generation)).toBe(false);   // no "You have not replied" for it
+      x.d.markTurnStarted({ chat_id: "web", user: "web-user", source: "web", correlation_id: "w1" }, "CALL#w1 the queued web message");
+      const next = x.d.turnReplyGuard.snapshot();
+      expect([next.target.correlationId, next.cancelledByUser, next.generation]).toEqual(["w1", false, late.generation + 1]);
+      expect(x.d.withdrawnHubQuestion).toBeNull();                       // the hold ended with another delivery's turn
+      x.d.markTurnStarted({ chat_id: "room", user: "asker", correlation_id: "hub-b" }, "a later question");
+      x.d.markTurnStarted({ chat_id: "web", user: "web-user", source: "web", correlation_id: "w2" }, "another web message");
+      expect(x.d.turnReplyGuard.snapshot().cancelledByUser).toBe(false);
+    } finally { x.done(); }
+  });
   it("the guard holds another turn, or no key went out: the guard is left as it is", async () => {
     const x = daemon(); try {
       x.turn("hub-a"); x.d.turnReplyGuard.arm({ chatId: "web", correlationId: "w0" });

@@ -6196,15 +6196,24 @@ export class Daemon extends EventEmitter {
       if (!still()) return "not-current" as const;
       if (!(await this.sendCancelKey(still).catch(() => false))) return still() ? "no-key" as const : "not-current" as const;
       // Rule-3 runs 3–4: the withdrawn turn ended on purpose, as after the person's Stop. Its reply guard stands down, so
-      // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Only that
-      // turn's guard changes: queued deliveries stay queued, and the next one arms a turn of its own.
-      const guarded = this.turnReplyGuard.snapshot();
-      if (guarded && (guarded.target.hubRoute?.correlationId ?? guarded.target.correlationId) === correlationId) {
-        this.turnReplyGuard.cancelByUser();
-        this.clearReplyGuardConfirm();
-      }
+      // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Prism
+      // (a247eea1): the stop is kept against that question, so a submission confirmed only after the key cannot arm it
+      // again (markTurnStarted). Only that question's guard changes: queued deliveries stay queued, and the next
+      // delivery arms a turn of its own.
+      this.withdrawnHubQuestion = correlationId;
+      this.standDownWithdrawnHubGuard();
       return "stopped" as const;
     });
+  }
+
+  /** The Hub question whose turn a withdraw stopped, until another delivery's turn arms; its guard never arms again. */
+  private withdrawnHubQuestion: string | null = null;
+  /** The armed reply guard is the withdrawn question's: it stands down as after a Stop. Another turn's guard: unchanged. */
+  private standDownWithdrawnHubGuard(): void {
+    const guarded = this.turnReplyGuard.snapshot();
+    if (!guarded || (guarded.target.hubRoute?.correlationId ?? guarded.target.correlationId) !== this.withdrawnHubQuestion) return;
+    this.turnReplyGuard.cancelByUser();
+    this.clearReplyGuardConfirm();
   }
 
   /**
@@ -7940,6 +7949,13 @@ export class Daemon extends EventEmitter {
     if(hubReply&&this.hubReplyInputs.attempted(hubReply)){
       const attempt=this.turnReplyGuard.beginToolAttempt(true,true);
       if(this.hubReplyInputs.answered(hubReply)||this.hubReplyInputs.failed(hubReply))this.turnReplyGuard.settleToolAttempt(attempt,this.hubReplyInputs.answered(hubReply));
+    }
+    // Prism (a247eea1): a withdraw that stopped this question before its submission was confirmed: its guard stands
+    // down at once (no reminder for it). Another delivery's turn ends the withdraw's hold.
+    if (this.withdrawnHubQuestion) {
+      const t = this.turnReplyGuard.snapshot()?.target;
+      if ((t?.hubRoute?.correlationId ?? t?.correlationId) === this.withdrawnHubQuestion) this.standDownWithdrawnHubGuard();
+      else this.withdrawnHubQuestion = null;
     }
     const armed = this.turnReplyGuard.snapshot()!;
     this.sceneTurns?.noteArmed(armed.generation);
