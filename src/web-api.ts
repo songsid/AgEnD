@@ -4841,10 +4841,10 @@ export function handleWebRequest(
     // Backend: instance → fleet default → claude-code
     const backend = config.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
     // Context: aligned with /ctx — resolveInstanceContext, not statusline
-    const { context } = resolveInstanceContext(ctx.dataDir, name, backend, { source: ctx.getPaneContextSource?.(name) });
+    const { context, tokenRatio } = resolveInstanceContext(ctx.dataDir, name, backend, { source: ctx.getPaneContextSource?.(name) });
     const context_pct = context; // null when unavailable, not 0
     // M-4428: the window, the tokens in use and Claude's last automatic compaction (the status row's rule).
-    const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+    const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline, paneRatio: !!tokenRatio,
       autocompact: backend === "claude-code" ? readAutocompactCached(ctx.getInstanceDir(name)) : null });
     // Model: Claude Code has live statusline, others use the effective resolver (aligned with /ctx).
     const statuslineModel = backend === "claude-code" ? readStatuslineModel(ctx.dataDir, name) : null;

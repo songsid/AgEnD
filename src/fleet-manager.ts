@@ -38062,11 +38062,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Align with /ctx: statusline for claude-code, pane scrape for kiro/grok/codex.
       const classic = classicOnly.includes(name);
       const backend = this.backendNameForInstance(name);
-      const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
+      const { context, tokenRatio } = isNativePaneInstance(nativeConfig) ? { context: null, tokenRatio: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
       // context_pct: null when unavailable, not 0
       const context_pct = context ?? null;
       // M-4428: the window, the tokens in use and Claude's last automatic compaction, where the CLI reports them.
-      const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+      const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline, paneRatio: !!tokenRatio,
         autocompact: backend === "claude-code" ? readAutocompactCached(this.getInstanceDir(name)) : null });
       // Model: Only Claude Code has live statusline; others use the effective resolver.
       // statuslineModel gives the /ctx-aligned display_name+id combo for Claude (readStatuslineModel's rule).

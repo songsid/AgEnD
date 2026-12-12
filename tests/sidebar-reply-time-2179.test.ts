@@ -156,7 +156,8 @@ describe("the sidebar", () => {
       .toEqual(["Context: 62%", "Context window 1M · about 620k used", "Last compacted automatically at about 400k"]);
     expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["Context: 12%", "Context window 200k · about 24k used", "Claude Code decides when to compact"]);
     expect(tip({ backend: "grok", context_pct: 2 })).toEqual(["Context: 2%"]);   // Grok has a window, but AgEnD does not read it (Prism on #5173)
-    expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["Context: 40%", "This CLI doesn't report its context window"]);
+    expect(tip({ backend: "codex", context_pct: 40, context_window_none: true })).toEqual(["Context: 40%", "This CLI doesn't report its context window"]);
+    expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["Context: 40%"]);   // a frame without the fleet's word on it (View's roster): nothing said
     expect(tip({ context_pct: null, context_window: 1_000_000 })).toEqual(["Context: Unavailable"]);   // just compacted: no share, nothing more
     expect(tip({ context_pct: 40 })).toEqual(["Context: 40%"]);   // Claude with no window in this frame (View's roster): nothing said about it
     expect(tip({ runtime: "windows", context_pct: 40, context_window: 1_000_000 })).toEqual(["Context: 40%"]);
@@ -164,7 +165,7 @@ describe("the sidebar", () => {
     expect(tip({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 }))
       .toEqual(["上下文：62%", "上下文視窗 1M · 已用約 620k", "上次在約 400k 時自動壓縮"]);
     expect(tip({ context_pct: 12, context_window: 200_000, context_used: 24_000 })).toEqual(["上下文：12%", "上下文視窗 200k · 已用約 24k", "自動壓縮點：由 Claude Code 決定"]);
-    expect(tip({ backend: "codex", context_pct: 40 })).toEqual(["上下文：40%", "上下文視窗：這個 CLI 沒有提供"]);
+    expect(tip({ backend: "codex", context_pct: 40, context_window_none: true })).toEqual(["上下文：40%", "上下文視窗：這個 CLI 沒有提供"]);
   });
   it("B5: the name and its % on the first line; the time at the end of the second; fresh ones highlighted and fading", async () => {
     const { pg } = await sidebar([I("fresh", 0.4), I("two", 2), I("old", 25), I("hours", 180), I("days", 4 * 1440), I("never", null)]);

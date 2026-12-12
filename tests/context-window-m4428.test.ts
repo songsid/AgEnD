@@ -51,13 +51,17 @@ describe("the facts, from what Claude writes", () => {
     expect(contextFacts("claude-code", { statusline: STATUSLINE, autocompact: { ...seen, window: null } })).toEqual(ok);
     expect(contextFacts("claude-code", { statusline: { session_id: "s-1", context_window: { context_window_size: 200_000 } }, autocompact: { ...seen, window: 200_000 } })).toEqual({ context_window: 200_000 });
     expect(contextFacts("claude-code", { statusline: {}, autocompact: seen })).toEqual({});
-    expect(contextFacts("codex", { statusline: STATUSLINE })).toEqual({});
+    // Other CLIs: no figures; "none" only when the fleet found no window in the pane either.
+    expect(contextFacts("codex", { statusline: STATUSLINE })).toEqual({ context_window_none: true });
+    expect(contextFacts("kiro-cli", { paneRatio: false })).toEqual({ context_window_none: true });
   });
   it("Prism on #5173: Grok gets no window or use — its pane parser takes a plausible ratio from the conversation's own text", () => {
     const pane = ["branch ~/repo 12K / 500K │ 4/4 ✓", "agent: compared 30K / 100K records"].join("\n");
     expect(parseTokenContextRatio(pane)).toMatchObject({ usedLabel: "30K", totalLabel: "100K" });   // why it is not read as a window
-    expect(contextFacts("grok", { statusline: STATUSLINE })).toEqual({});
-    for (const f of ["src/fleet-manager.ts", "src/web-api.ts"]) expect(readFileSync(f, "utf8")).not.toMatch(/contextFacts\([^)]*tokenRatio/);
+    // Its pane shows a window (a ratio was parsed): no figures, and not "this CLI doesn't report one" either.
+    expect(contextFacts("grok", { statusline: STATUSLINE, paneRatio: true })).toEqual({});
+    // The callers pass only whether a ratio was parsed, never the ratio's numbers.
+    for (const f of ["src/fleet-manager.ts", "src/web-api.ts"]) expect(readFileSync(f, "utf8")).toMatch(/contextFacts\(backend, \{ statusline, paneRatio: !!tokenRatio,/);
   });
 });
 

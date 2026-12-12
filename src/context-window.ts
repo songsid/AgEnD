@@ -27,6 +27,8 @@ export interface ContextFacts {
   context_used?: number;
   /** The tokens in use when Claude last compacted on its own (its record's preTokens), within the current window. */
   autocompact_seen?: number;
+  /** The CLI shows a share but no window anywhere AgEnD looks (not Claude's statusline, no "12K / 500K" in its pane). */
+  context_window_none?: true;
 }
 
 const count = (value: unknown): number | null =>
@@ -56,12 +58,13 @@ export function statuslineWindow(statusline: unknown): { window: number | null; 
 }
 
 /**
- * The status row's facts — Claude's only: its statusline, and its last automatic compaction while the same conversation
- * reports the same window (after /clear, a resume into another conversation or a model switch, the old point says
- * nothing about this one). Other CLIs: none (Grok's pane ratio is not told apart from a ratio in the conversation's text).
+ * The status row's facts (for a row with a share). Claude: its statusline, and its last automatic compaction while the
+ * same conversation reports the same window (after /clear, a resume into another conversation or a model switch, the old
+ * point says nothing about this one). Other CLIs: no figures (Grok's pane ratio is not told apart from a ratio in the
+ * conversation's text); `context_window_none` when the pane shows no window at all (`paneRatio`: one was parsed).
  */
-export function contextFacts(backend: string, opts: { statusline?: unknown; autocompact?: SavedAutocompact | null }): ContextFacts {
-  if (backend !== "claude-code") return {};
+export function contextFacts(backend: string, opts: { statusline?: unknown; autocompact?: SavedAutocompact | null; paneRatio?: boolean }): ContextFacts {
+  if (backend !== "claude-code") return opts.paneRatio ? {} : { context_window_none: true };
   const { window, used, sessionId } = statuslineWindow(opts.statusline);
   if (!window) return {};
   const ac = opts.autocompact;

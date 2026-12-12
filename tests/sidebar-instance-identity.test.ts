@@ -126,7 +126,7 @@ describe("sidebar instance identity", () => {
   it("the tooltip carries effort (with its source, instance included), context and cost", async () => {
     const pg = await sidebar([{ ...dashboardPayload, model: "sonnet", model_source: "instance", effort: "high", effort_source: "instance", context_pct: 42.6, cost: 1.5 }]);
     expect(rows(pg)[0]!.getAttribute("title")!.split("\n").slice(2)).toEqual(["Backend: Kiro CLI", "Model: sonnet (configured)", "Status: Running",
-      "Context: 43%", "This CLI doesn't report its context window", "Effort: high (configured)", "Cost: $1.50"]);   // M-4428: Kiro reports none
+      "Context: 43%", "Effort: high (configured)", "Cost: $1.50"]);
   });
 
   it("the row is a real link to the chat, reachable with Tab and Enter, and the active one is marked for assistive tech", async () => {

@@ -645,7 +645,7 @@ it("M-4428 PR2: Details → Context says the window and the tokens in use, then 
   webDevDetail = { context_pct: 80, context_window: 1_000_000, context_used: 800_000 };
   pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(fill()).toBe("progress-fill");
-  webDevDetail = { backend: "codex", context_pct: 30 };
+  webDevDetail = { backend: "codex", context_pct: 30, context_window_none: true };
   pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(note()?.textContent).toBe("This CLI doesn't report its context window");
   webDevDetail = { context_pct: null, context_window: 1_000_000 };

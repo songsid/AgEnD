@@ -40,18 +40,13 @@ const usedOf = (it) => (typeof it.context_used === "number" && Number.isFinite(i
   : positive(it.context_window) ? Math.round(it.context_window * Math.min(100, Math.max(0, it.context_pct)) / 100) : null);
 
 /**
- * CLIs that do report a window, where it is not read here or not yet: Claude (its statusline, before its first turn) and
- * Grok (its title bar, which a pane capture cannot tell apart from a ratio in the conversation). They say nothing more.
- */
-const REPORTS_WINDOW = new Set(["claude-code", "grok"]);
-
-/**
  * The lines under the share: the window and the tokens in use, then where it last compacted on its own, or that its CLI
- * decides. A CLI that reports no window says so in one line. No share: nothing.
+ * decides. A CLI the fleet found no window for anywhere (context_window_none) says so in one line; one whose window is
+ * not read (Grok's title bar) or not yet (Claude before its statusline) says nothing more. No share: nothing.
  */
 export function contextWindowLines(it, cli) {
   if (!hasShare(it)) return [];
-  if (!positive(it.context_window)) return REPORTS_WINDOW.has(it.backend) ? [] : [t("ctxWindow.none")];
+  if (!positive(it.context_window)) return it.context_window_none === true ? [t("ctxWindow.none")] : [];
   const used = usedOf(it);
   return [
     fill("window", { window: tokensText(it.context_window), used: tokensText(used ?? 0) }),
