@@ -19223,14 +19223,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private ipcStreamUncertain = new Map<string, unknown>();
   /** M-4418: the last input number this Fleet stamped for each daemon process (its object: one per incarnation). */
   private inputsStamped = new WeakMap<object, number>();
-  /** M-4418: the last numbered input written to each instance (its number and content) — the conclusion's own, at its hand-off. */
-  private lastStampedInput = new Map<string, { n: number; content: unknown }>();
+  /** M-4418: the last numbered input written to each instance: its number, and the operation token it carried (if any). */
+  private lastStampedInput = new Map<string, { n: number; op: string | null }>();
   /** M-4418: each instance's client installs, counted — a proof stands only for the client (and install) it was asked on. */
   private ipcClientGen = new Map<string, number>();
-  /** No input stamped for this instance since `mark`, but the conclusion's own write (`content`) as the one after it. */
-  private stampedSinceProof(name: string, mark: number, content: string): boolean {
-    const now = this.inputsStampedNow(name);
-    return now === mark || (now === mark + 1 && this.lastStampedInput.get(name)?.n === now && this.lastStampedInput.get(name)?.content === content);
+  /**
+   * No input stamped for this instance since `mark` — or, once the conclusion itself was handed off, its own write as the
+   * one after it (known by its operation token, set by that hand-off; never by its words: another input with the same
+   * text is another input, Prism on #5166). Before the send no write is excused.
+   */
+  private stampedSinceProof(name: string, mark: number, op: string): boolean {
+    const now = this.inputsStampedNow(name), last = this.lastStampedInput.get(name);
+    return now === mark || (now === mark + 1 && last?.n === now && last.op === op);
   }
   /** The highest input number stamped for this instance's current daemon (0: none yet). */
   private inputsStampedNow(name: string): number { const d = this.daemons.get(name); return d && typeof d === "object" ? this.inputsStamped.get(d) ?? 0 : 0; }
@@ -19249,7 +19253,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const ok = raw({ ...msg, inputSeq: n });
       // Prism on #5166: written to this process, whatever the path (a direct steer, btw or raw send too) — a reconnect
       // after it is then unproven until the drain proof covers this number.
-      if (ok) { this.inputsStamped.set(daemon, n); this.wroteToDaemon.set(name, daemon); this.lastStampedInput.set(name, { n, content: msg.content }); }
+      if (ok) {
+        this.inputsStamped.set(daemon, n); this.wroteToDaemon.set(name, daemon);
+        // Which operation wrote it (a sub-topic conclusion's own hand-off carries its token): never what it said.
+        const op = (msg.meta as Record<string, unknown> | undefined)?.sub_topic_op;
+        this.lastStampedInput.set(name, { n, op: typeof op === "string" ? op : null });
+      }
       return ok;
     };
   }
@@ -19317,9 +19326,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
       }),
       // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
-      tell: async (name, text, opts) => { let pinned: unknown = null, pinnedMark = -1, pinnedGen = -1; return (await this.deliverToInstance(name, {
+      tell: async (name, text, opts) => { let pinned: unknown = null, pinnedMark = -1, pinnedGen = -1; const op = randomUUID(); return (await this.deliverToInstance(name, {
         type: "fleet_inbound", content: text, targetSession: name,
-        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "", sub_topic_op: op },
       }, {
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
@@ -19328,7 +19337,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // Prism on #5166: and no input stamped since the proof (a raw paste on that same client, during the hand-off's
         // last awaits, would go before the conclusion and its reply be taken for it) — the conclusion's own write aside.
         ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || (this.instanceIpcClients.get(name) === pinned
-          && (this.ipcClientGen.get(name) ?? 0) === pinnedGen && this.stampedSinceProof(name, pinnedMark, text))) } : {}),
+          && (this.ipcClientGen.get(name) ?? 0) === pinnedGen && this.stampedSinceProof(name, pinnedMark, op))) } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier

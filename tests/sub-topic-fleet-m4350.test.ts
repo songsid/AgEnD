@@ -367,9 +367,9 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
   it("M-4418 (Prism on #5166): the quiet proof binds the input numbers — an input after the probe asks again; one after the proof, before the hand-off, fails the send; the conclusion's own write does not", async () => {
     const h = fleet();
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
-    let opts: any;
+    let opts: any, payload: any;
     let afterProof: (() => void) | null = null;
-    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => { opts = o; const ok = await o.beforeInput(); if (ok) afterProof?.(); return ok; }) as any);
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: unknown, o: any) => { opts = o; payload = p; const ok = await o.beforeInput(); if (ok) afterProof?.(); return ok; }) as any);
     const proc = { getInstanceState: () => "idle" };
     h.fm.daemons.set("dev-sub1", proc);
     h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
@@ -378,7 +378,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
       if (m.type === "sub_topic_quiet_probe") {
         probes++;
-        if (sneak) { sneak = false; (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, content: "a raw paste" }); }   // after the probe went
+        if (sneak) { sneak = false; (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, op: null }); }   // after the probe went
         const through = (h.fm as any).inputsStampedNow("dev-sub1");
         queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through }));
       }
@@ -389,14 +389,56 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
     expect(probes).toBeGreaterThanOrEqual(2);                                   // the first proof did not stand: asked again
     expect(typeof stamped).toBe("number");
-    // Proven at mark 2. The conclusion's own write (mark 3, its text) keeps the fence; any other input fails it.
+    // Proven at mark 2. The conclusion's own write (mark 3, written by this hand-off: its operation token) keeps the fence
+    // for the bookkeeping after the send; nothing else does.
     expect(opts.stillCurrent()).toBe(true);
-    (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, content: "conclude" });
+    expect(typeof payload.meta.sub_topic_op).toBe("string");
+    (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, op: payload.meta.sub_topic_op });
     expect(opts.stillCurrent()).toBe(true);
-    (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, content: "a raw paste" });
+    (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, op: null });
     // Again: an input lands between the proof and the hand-off.
-    afterProof = () => { (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, content: "another raw paste" }); };
+    afterProof = () => { (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, op: null }); };
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: () => {} })).toBe(true);
     expect(opts.stillCurrent()).toBe(false);                                     // the send's own check refuses the hand-off
+  });
+
+  it("M-4418 (Prism on #5166): a raw paste with the conclusion's very words, before the hand-off, is another input — the hand-off refuses; the conclusion's own write (its token) is excused", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    const wire: any[] = [];
+    const client: any = { connected: true, send: (m: any) => {
+      wire.push(m);
+      if (m.type === "sub_topic_quiet_probe") { const through = (h.fm as any).inputsStampedNow("dev-sub1"); queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through })); }
+      return true;
+    } };
+    (h.fm as any).stampInputs("dev-sub1", client);                             // the real numbering on this client
+    h.fm.instanceIpcClients.set("dev-sub1", client);
+    client.send({ type: "fleet_inbound", content: "earlier", meta: {} });      // input 1
+    let fence: any, payload: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: any, o: any) => {
+      payload = p; fence = o;
+      if (!(await o.beforeInput())) return false;
+      client.send({ type: "raw_paste", content: "conclude" });                  // byte-identical words, before the hand-off
+      if (!o.stillCurrent()) return false;                                     // the hand-off's own check, right before its write
+      client.send(p);
+      return true;
+    }) as any);
+    const host = (h.fm as any).subTopicHost();
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: () => {} })).toBe(false);
+    expect(wire.filter((m) => m.type === "fleet_inbound" && m.content === "conclude")).toHaveLength(0);   // the conclusion never went
+    // The conclusion's own write after a clean proof: excused by its token, for the bookkeeping after the send.
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: any, o: any) => {
+      payload = p; fence = o;
+      if (!(await o.beforeInput()) || !o.stillCurrent()) return false;
+      client.send(p);
+      return o.stillCurrent();
+    }) as any);
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: () => {} })).toBe(true);
+    expect(wire.filter((m) => m.type === "fleet_inbound" && m.content === "conclude")).toHaveLength(1);
+    expect(fence.stillCurrent()).toBe(true);
+    expect(typeof payload.meta.sub_topic_op).toBe("string");
   });
 });
