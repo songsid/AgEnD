@@ -9925,11 +9925,11 @@ export class Daemon extends EventEmitter {
   /**
    * M-4446: a message a stop may keep for the next CLI — a person's (not another agent's), with somewhere to tell them,
    * and no other owner: no outbox row (the outbox retries those), not /raw, not Hub or request-context input, and not a
-   * redelivery (its record is on file already).
+   * redelivery (its record is on file already). A Hub question is an agent's message (isHubQuestionMeta needs from_instance).
    */
   private keepsAcrossStop(content: string, meta: Record<string, string>, requestContextInputId?: string, hubReplyInputId?: string, hubContactInput = false): boolean {
     return !meta.from_instance && !meta.delivery_id && !meta.handoff_redelivery && !content.startsWith("/raw ")
-      && !requestContextInputId && !hubReplyInputId && !hubContactInput && !meta.hub_room_context_generation && !isHubQuestionMeta(meta)
+      && !requestContextInputId && !hubReplyInputId && !hubContactInput && !meta.hub_room_context_generation
       && !!channelStatus(meta);
   }
 

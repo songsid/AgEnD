@@ -25,6 +25,7 @@ import { QUEUED_HANDOFF_MAX_REDELIVERIES, QueuedHandoffStore, type QueuedHandoff
 import { InstanceLifecycle, type IncidentEventSource, type LifecycleContext } from "../src/instance-lifecycle.js";
 import { barrierIdle, type BarrierAgent, type BarrierSnapshot } from "../src/update-quiescence.js";
 import { t } from "../src/locale.js";
+import { FleetManager } from "../src/fleet-manager.js";
 
 const FIX = join(__dirname, "fixtures");
 const pane = (name: string) => readFileSync(join(FIX, `claude-2.1.293-${name}.pane.txt`), "utf8");
@@ -266,6 +267,69 @@ describe("a person's web message held while the agent starts, across a stop and 
   });
 });
 
+describe("Fable #5184 round 3: the redelivery's own guards", () => {
+  it("compare-and-set: two reconciliations holding the same stale record send it once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const root = scratch();
+    await sendWhileStartingThenStop(root, webMeta());
+    const b = daemonOf(root, { ready: true });
+    const push = vi.spyOn(b.daemon, "pushChannelMessage").mockImplementation(() => {});
+    const [stale] = b.store.list();
+    const holder = b.daemon.handoffHolder(), epoch = b.daemon.deliveryEpoch;
+    expect(b.daemon.redeliverUnwritten(stale, holder, epoch)).toBe("redelivered");
+    expect(b.daemon.redeliverUnwritten(stale, holder, epoch)).toBe("skipped");   // the record moved on (redeliveries 1)
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("a message sent with a verified receipt is redelivered without its receipt binding", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const root = scratch();
+    const bound = { human_receipt_id: "0b5f2a6e-1c2d-4e3f-8a9b-0c1d2e3f4a5b", human_owner_key: "k", human_daemon_owner: "o",
+      human_wire_sha256: "a".repeat(64), human_prepare_token: "p", verification_id: "hmsg-0b5f2a6e-1c2d-4e3f-8a9b-0c1d2e3f4a5b" };
+    await sendWhileStartingThenStop(root, webMeta(bound));
+    const b = daemonOf(root, { ready: true });
+    const push = vi.spyOn(b.daemon, "pushChannelMessage").mockImplementation(() => {});
+    await b.daemon.reconcileQueuedHandoffs();
+    expect(push).toHaveBeenCalledTimes(1);
+    const pushed = push.mock.calls[0]![1] as Record<string, string>;
+    for (const k of ["human_receipt_id", "human_owner_key", "human_daemon_owner", "human_wire_sha256", "human_prepare_token"]) expect(pushed).not.toHaveProperty(k);
+    expect(pushed).toMatchObject({ verification_id: bound.verification_id, message_id: "web-1a2b3c", handoff_redeliveries: "1" });
+  });
+
+  it("an unreadable store tells the person: a stopped redelivery whose record cannot be read is ❌, not kept quiet", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const root = scratch();
+    await sendWhileStartingThenStop(root, { user: "han", user_id: "1", chat_id: "chat", message_id: "m1", ts: new Date().toISOString() });
+    const b = daemonOf(root, { ready: false });
+    await b.daemon.reconcileQueuedHandoffs();
+    await settle(3);
+    b.daemon.fenceDeliveryWritesForStop();
+    vi.spyOn(QueuedHandoffStore.prototype, "get").mockImplementation(() => { throw new Error("unreadable"); });
+    b.releaseStart(false);
+    await settle(3);
+    expect(b.events).toEqual([["human_messages_cancelled", { messages: [{ chatId: "chat", messageId: "m1" }] }]]);
+  });
+});
+
+describe("the fleet's update snapshot", () => {
+  it("an agent whose daemon holds a queued paste is busy, at a prompt too", () => {
+    let queued = true;
+    const fm: any = Object.assign(Object.create(FleetManager.prototype), {
+      fleetConfig: { instances: { w: {} } }, queueWorkers: new Map(),
+      lifecycle: { daemons: new Map([["w", { hasQueuedPaste: () => queued, getProcessStatus: () => "running" }]]) },
+      restartsInFlight: new Set(), stopsInFlight: new Set(), handOffsInFlight: new Set(), ipcConnectInFlight: new Set(), ipcReconnectInFlight: new Set(),
+      webChannelEchoTails: new Map(), startupComplete: true, shuttingDown: false, deliveryPumpRunning: false, activeDurableTargets: new Set(),
+      deliveryOutbox: null, scheduler: null, reconcileInFlight: null, topicCleanupInFlight: null,
+      getInstanceStatus: () => "running", getInstanceExecutionState: () => "idle", getInstanceInteraction: () => ({ phase: "waiting" }),
+      hasPendingIdleGatedDelivery: () => false,
+    });
+    expect(fm.updateBarrierSnapshot().agents[0].pasteQueued).toBe(true);
+    expect(barrierIdle(fm.updateBarrierSnapshot())).toBe(false);
+    queued = false;
+    expect(barrierIdle(fm.updateBarrierSnapshot())).toBe(true);
+  });
+});
+
 describe("controls: what a stop does not keep", () => {
   it("a person's Cancel drops it as before (❌ cancelled), and nothing is kept for a later start", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -293,6 +357,17 @@ describe("controls: what a stop does not keep", () => {
     await settle(10);
     expect(a.pastes).toHaveLength(1);
     expect(a.store.list().filter(e => e.unwritten)).toEqual([]);
+  });
+
+  it.each([
+    ["a /raw paste", "/raw ls", { user: "han", user_id: "1", chat_id: "chat", message_id: "m1" }],
+    ["a message with nowhere to tell its person (an AI app's)", "hello", { user: "han", user_id: "1", chat_id: "chat", message_id: "m1", source: "app" }],
+    ["a message with no message id", "hello", { user: "han", user_id: "1", chat_id: "chat" }],
+  ] as Array<[string, string, Record<string, string>]>)("%s arriving at a stopping daemon is not kept", (_name, content, meta) => {
+    const a = daemonOf(scratch(), { ready: false });
+    a.daemon.fenceDeliveryWritesForStop();
+    a.daemon.pushChannelMessage(content, meta, undefined, a.daemon.deliveryEpoch - 1);
+    expect(a.store.list()).toEqual([]);
   });
 
   it("an agent's message and a durable row are not kept (the sender and the outbox own them)", async () => {
