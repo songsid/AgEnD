@@ -415,9 +415,10 @@ export function observeActivity(name, opts) {
       if (s.after !== null) params.after = String(s.after);
       if (s.key) params.key = s.key;
       if (s.skip) params.skip = "1";
+      const restoring = s.stale;   // read clears this on success, even for a retained cursor
       const j = await read(params, false);
       if (j && j.reset) { take(j, true); }
-      if (j) changed(!j.reset);
+      if (j) changed(!restoring && !j.reset);
       if (j && s.after === null && s.key === null && s.info.level !== "off") again = true;     // dropped for a level change: read the window now
     } catch { /* the next tick or poll tries again */ }
     finally { busy = false; if (again && running && !s.dead) { again = false; void pull(); } }

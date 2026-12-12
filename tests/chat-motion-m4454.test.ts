@@ -85,3 +85,20 @@ it.each([false, true])("only live running to done cross-fades (reduced=%s)", red
     expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 2);
   } finally { handle.unmount(); }
 });
+
+it("a cached store emitting sent without an identity still pumps the send", async () => {
+  const animate = harness(false);
+  const store = panel.store;
+  const subscribe = store.subscribe;
+  const old = vi.spyOn(store, "subscribe").mockImplementation((fn: any) =>
+    subscribe((instance: string, kind: string) => fn(instance, kind)));
+  try {
+    store.state.msgs.x = [];
+    await pg.mount(h(panel.ChatPanel, { route: { instance: "x" }, navKey: "legacy" }));
+    await settle();
+    store.setDraft("x", "from an older tab");
+    void store.send("x");
+    expect(store.state.outgoing.x[0].outgoing.state).toBe("sending");
+    expect(animate).not.toHaveBeenCalled();
+  } finally { old.mockRestore(); }
+});

@@ -1012,7 +1012,7 @@ function follow(name, thread) {
     // Sent while scrolled back past an unloaded newest end: the live chat again, then its end (M-3272).
     else if (kind === "sent") {
       if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest());
-      else { thread.jumpLatest(); thread.enter?.(sent); }
+      else { thread.jumpLatest(); if (sent) thread.enter?.(sent); }
     }
   }));
   offs.push(P() ? P().onChange(() => thread.refreshCards()) : () => {});

@@ -32,10 +32,11 @@ const ENDED = [{ id: "a", turn: "t", ts: 2, kind: "tool", tool: "Bash", status: 
 function feedFor(opts: { busy?: () => boolean } = {}) {
   const pending: Array<(v: unknown) => void> = [];
   const fetcher = vi.fn(() => new Promise((resolve) => { pending.push(resolve); }));
-  const feed = act.observeActivity("w", { fetcher, changed: () => {}, streamOn: () => () => {}, setTimer: () => ({}), clearTimer: () => {}, shown: () => true,
+  const changed = vi.fn();
+  const feed = act.observeActivity("w", { fetcher, changed, streamOn: () => () => {}, setTimer: () => ({}), clearTimer: () => {}, shown: () => true,
     working: opts.busy ?? (() => false) });
   const answerNext = async (body: Record<string, unknown>) => { await settle(); pending.shift()!({ ok: true, status: 200, json: async () => structuredClone(body) }); await settle(); };
-  return { feed, fetcher, answerNext };
+  return { feed, fetcher, answerNext, changed };
 }
 // A reply call still running (or just sent) whose message row is not in the ledger yet: the reply-wait live group.
 const REPLY_WAIT = [{ id: "u", turn: "t", ts: 1, kind: "user", body: "go" }, { id: "b", turn: "t", ts: 2, kind: "tool", tool: "Bash", status: "done" },
@@ -43,6 +44,25 @@ const REPLY_WAIT = [{ id: "u", turn: "t", ts: 1, kind: "user", body: "go" }, { i
 const liveOf = (rows: any[]) => rows.filter((r) => r.role === "activity" && r.group.level === "live").map((r) => r.group.items.map((x: any) => `${x.id}:${x.status ?? x.kind}`));
 
 describe("M-4321 a chat shown again draws its held steps as they were, not as a turn running now", () => {
+  it("restoring a running step from a cursor skips motion until the next live increment", async () => {
+    pg = page();
+    const first = feedFor();
+    first.feed.start();
+    await first.answerNext(answer({ steps: MID_TURN, after: 10 }));
+    first.feed.stop();
+    const again = feedFor({ busy: () => true });
+    again.feed.start();
+    try {
+      expect(liveOf(again.feed.compose([]))).toEqual([["a:running"]]);
+      expect(again.fetcher.mock.calls[0]).toContainEqual(expect.stringContaining("after=10"));
+      const second = { ...MID_TURN[1], id: "b", ts: 3 };
+      await again.answerNext(answer({ steps: [ENDED[0], second], after: 20 }));
+      expect(again.changed).toHaveBeenCalledExactlyOnceWith(false);
+      again.feed.nudge();
+      await again.answerNext(answer({ steps: [{ ...second, status: "done" }], after: 30 }));
+      expect(again.changed).toHaveBeenLastCalledWith(true);
+    } finally { again.feed.stop(); }
+  });
   it("left mid-turn, shown again while idle: no live group before the first read; the read's turn_end closes it", async () => {
     pg = page(); (pg.document as any).body.dataset.chatActivity = "1";
     const first = feedFor();
