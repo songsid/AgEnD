@@ -639,6 +639,45 @@ describe("#1423: a change an admin must confirm", () => {
     expect(app.appStore.get().pendingChanges.map((x: any) => x.id)).toEqual(["d".repeat(32)]);
   });
 
+  it("M-4437: a finished operation's line outside Settings closes by itself when clean; one that needs a look stays, with a × that closes it", async () => {
+    const dismissed: number[] = [];
+    const opOf = (phase: string, extra: Record<string, unknown> = {}) => ({ id: dismissed.length + 10, phase, error: null, job: null, lostJob: false, restart: "idle", leftover: [],
+      steps: [{ label: "Switch account", impact: "agent", status: phase === "failed" ? "failed" : "done", error: null }], ...extra });
+    app.appStore.set({ pendingChanges: [], settingsOp: opOf("done"), opDismiss: () => { dismissed.push(app.appStore.get().settingsOp?.id); app.appStore.set({ settingsOp: null }); } });
+    nav.navigate("/ui/fleet");
+    const panels = new Map([["fleet", { load: async () => () => h("div", { class: "panel" }, "fleet") }]]);
+    // The line's own close-after timer (6 s), held here and run by hand; every other timer is real.
+    const held: Array<() => void> = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) =>
+      (ms === 6000 ? (held.push(fn), 0) : realSetTimeout(fn, ms, ...rest))) as any);
+    try {
+      await p.mount(h(shell.Shell, { panels }));
+      await settle(6);
+      expect(p.root.querySelector(".op-line")?.textContent).toContain("Settings applied");
+      expect(p.root.querySelector(".op-line .op-close")?.getAttribute("aria-label")).toBe("Close");
+      expect(held.length).toBeGreaterThanOrEqual(1);                           // a clean "applied" is set to close after 6 s
+      held.at(-1)!(); await settle(4);
+      expect(dismissed).toEqual([10]);
+      expect(p.root.querySelector(".op-line")).toBeNull();
+      // A failed one stays (no timer) until its × is pressed.
+      const before = held.length;
+      app.appStore.set({ settingsOp: opOf("failed") }); await settle(4);
+      expect(held.length).toBe(before);
+      expect(p.root.querySelector(".op-line")?.textContent).toContain("Settings were not applied");
+      fire(p.root.querySelector(".op-line .op-close") as any, "click"); await settle(4);
+      expect(dismissed).toEqual([10, 11]);
+      expect(p.root.querySelector(".op-line")).toBeNull();
+      // Still running: no ×, nothing closes it.
+      app.appStore.set({ settingsOp: { ...opOf("writing"), steps: [{ label: "x", impact: "agent", status: "running", error: null }] } }); await settle(4);
+      expect(p.root.querySelector(".op-line .op-close")).toBeNull();
+    } finally {
+      spy.mockRestore();
+      await p.unmount();
+      app.appStore.set({ settingsOp: null, opDismiss: undefined });
+    }
+  });
+
   it("the shell shows the request in any panel, and the operation as one line outside Settings", async () => {
     app.appStore.set({ pendingChanges: [{ ...VIEW("pending"), label: "Update main access", deadline: performance.now() + 60_000, withdraw: () => {}, dismiss: null }],
       settingsOp: { id: 1, phase: "writing", error: null, job: null, lostJob: false, restart: "idle", leftover: [], steps: [{ label: "Update main access", impact: "fleet", status: "waiting", error: null, pendingId: "d" }] } });

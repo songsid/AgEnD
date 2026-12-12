@@ -134,7 +134,9 @@ if (hubPage) {
     panels.set("settings", { load: () => loadSettings().then((m) => m.SettingsPanel) });
     // #2347: the restart banner's Restart now, in any panel — the Settings runner (behind the session) does it.
     const loadApply = retryable((a) => import(retryUrl("/ui/js/settings-apply.js", a)));
-    appStore.set({ restartRunner: (jobId) => loadApply().then((m) => m.restartPendingChanges(jobId)) });
+    appStore.set({ restartRunner: (jobId) => loadApply().then((m) => m.restartPendingChanges(jobId)),
+      // M-4437: the shell's settings line closes a finished operation (as Settings' own close does).
+      opDismiss: () => loadApply().then((m) => m.dismissOperation()) });
     panels.set("needs", { load: () => loadNeeds().then((m) => m.NeedsPanel) });
     // #2910 D2: a web-only fleet's Notices (/ui/notices): read once the status says there is no chat connection (and
     // again after a reconnect: a poll page hears no `notice`), then each new one from the stream.

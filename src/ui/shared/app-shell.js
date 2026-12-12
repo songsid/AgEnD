@@ -1223,20 +1223,34 @@ function PendingHow({ p }) {
     ${advanced}`;
 }
 
-/** Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel). */
+/**
+ * Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel).
+ * M-4437 (the user 12-12): a finished operation's line no longer stays for good — a clean "applied" closes by itself
+ * after a few seconds; one that needs a look (failed, partly applied, a restart) stays until closed with its ×.
+ */
+const OP_DONE_MS = 6000;
 function OperationLine({ route }) {
-  const { settingsOp: op } = useStore(appStore);
-  if (!op || (route && route.panel === "settings")) return null;
+  const { settingsOp: op, opDismiss } = useStore(appStore);
+  const shown = !!op && !(route && route.panel === "settings");
+  const restart = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required"));
+  const failedRows = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "failed"));
+  const busy = !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching");
+  const clean = !!op && !busy && op.phase !== "failed" && !restart && !failedRows && !(op.leftover && op.leftover.length);
+  useEffect(() => {
+    if (!shown || !clean || typeof opDismiss !== "function") return undefined;
+    const timer = setTimeout(() => { opDismiss(); }, OP_DONE_MS);
+    return () => clearTimeout(timer);
+  }, [shown, clean, op && op.id, opDismiss]);
+  if (!shown) return null;
   const waiting = op.steps.some(s => s.status === "waiting");
   const done = op.steps.filter(s => s.status === "done").length;
-  const restart = op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required");
-  const failedRows = op.job && op.job.targets && op.job.targets.some(r => r.status === "failed");
   const text = op.phase === "writing" ? (waiting ? t("app.opWaiting") : t("app.opWriting", done, op.steps.length))
     : op.phase === "posting" || op.phase === "watching" ? t("app.opApplying")
     : op.phase === "failed" ? t("app.opFailed") : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
-  const busy = op.phase === "writing" || op.phase === "posting" || op.phase === "watching";
   return html`<div data-trust="status" class=${`conn op-line${busy ? "" : op.phase === "failed" || restart || failedRows ? " bad" : " ok"}`} role="status">
-    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a></div>`;
+    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
+    ${busy || typeof opDismiss !== "function" ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
+      onClick=${() => { opDismiss(); }}><${Icon} name="close" size=${14} /></button>`}</div>`;
 }
 
 /**
