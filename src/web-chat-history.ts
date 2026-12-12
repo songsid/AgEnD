@@ -727,22 +727,18 @@ export class WebChatHistory {
     let slot = this.byInstance.get(entry.instance);
     if (!slot) { slot = { messages: [], chars: 0 }; this.byInstance.set(entry.instance, slot); }
     // Always seen now, even with nothing recorded meanwhile: a poll's cursor may already have counted the reserved id.
-    if (reserved !== null) {
-      entry.seenSeq = this.nextId++;
-      this.pendingPlaces.delete(reserved);
+    if (reserved !== null) { entry.seenSeq = this.nextId++; this.pendingPlaces.delete(reserved); }
+    // M-4428 PR3 (Prism on #5179): a compaction line told late names the row it stands before — one held here, or a place
+    // reserved for this chat's reply still being prepared. Anything else is not where it happened: it goes at the end.
+    if (entry.before !== undefined && !slot.messages.some(m => m.boot === this.boot && m.id === entry.before)
+      && this.pendingPlaces.get(entry.before)?.instance !== entry.instance) delete entry.before;
+    if (reserved !== null || entry.before !== undefined) {
+      // A row recorded late (a reply at its reserved place, #1774) or told late (a compaction line) goes where the page
+      // sorts it — this boot's rows by (`before` − ½, else the id), then the id (chat-render mergeMessages) — so this
+      // window, its archive and every page read from them keep the page's own order.
       let at = slot.messages.length;
-      // …after a compaction line already waiting for it (`before` its place): that line happened first.
-      while (at > 0 && slot.messages[at - 1]!.boot === this.boot && slot.messages[at - 1]!.id > reserved && slot.messages[at - 1]!.before !== reserved) at--;
+      while (at > 0 && slot.messages[at - 1]!.boot === this.boot && sortsAfter(slot.messages[at - 1]!, entry)) at--;
       slot.messages.splice(at, 0, entry);
-    } else if (entry.before !== undefined) {
-      // M-4428 PR3 (Prism on #5179): a compaction line told late goes where it happened — right before the row it names —
-      // so this window, its archive and every page read from them keep one order, the page's own (chat-render `before`).
-      // A row still at its reserved place: where that row will go (before the first later id not waiting for it too).
-      const before = entry.before, waiting = this.pendingPlaces.get(before)?.instance === entry.instance;
-      const at = slot.messages.findIndex(m => m.boot === this.boot && (m.id === before || (waiting && m.id > before && m.before !== before)));
-      if (at >= 0) slot.messages.splice(at, 0, entry);
-      else if (waiting) slot.messages.push(entry);
-      else { delete entry.before; slot.messages.push(entry); }
     } else slot.messages.push(entry);
     slot.chars += entry.text.length;
     const evicted: WebChatMessage[] = [];
@@ -1279,6 +1275,10 @@ const ANCHOR_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 /** A Test Room character id, as a scene manifest declares one (scene-actions.ts). */
 const CHARACTER_ID = /^[a-z0-9_-]{1,40}$/;
 
+/** Within a boot, where the page shows a row: a compaction line told late right before the row it names, else by id. */
+const placeOf = (m: WebChatMessage): number => m.before !== undefined ? m.before - 0.5 : m.id;
+/** Whether `a` comes after `b` on the page (same boot): by place, then id (chat-render mergeMessages). */
+const sortsAfter = (a: WebChatMessage, b: WebChatMessage): boolean => placeOf(a) > placeOf(b) || (placeOf(a) === placeOf(b) && a.id > b.id);
 /** M-4428 PR3: places held for messages being prepared (reserve) that a compaction line may stand before. */
 const PENDING_PLACES_MAX = 64;
 /** M-4428 PR3: a compaction line's `before` — an earlier id of its own boot (validated wherever a row is read back). */

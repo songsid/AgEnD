@@ -356,6 +356,31 @@ describe("the fleet: a status row in the agent's web chat", () => {
     expect(R.mergeMessages(live, [history.list("w").find((m: any) => m.text === "reply")], 500).map(label)).toEqual(want);
     expect(history.older("w", `b1-${meanwhile.id}`, 10)!.messages.map(label)).toEqual(want.slice(0, 3));   // a page before "and?"
   });
+  it("Prism r6 on #5179: two replies waiting at once — the server's order is the page's, before, between and after they land", () => {
+    const history = new WebChatHistory({ boot: "b1" });
+    const { note } = fm(history, true), T = Date.now() - 120_000;
+    history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(T) });
+    const first = history.reserve("w", T + 20_000), second = history.reserve("w", T + 40_000);   // both copying files
+    note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 100_000, post: 10_000 });
+    note("w", { type: "compaction", at: T + 30_000, trigger: "auto", pre: 300_000, post: 30_000 });
+    const label = (m: any) => m.compaction ? `line ${m.compaction.pre / 1000}k` : m.text;
+    const R = (globalThis as any).AgendChatRender;
+    const agree = () => {
+      const server = history.list("w").map(label);
+      expect(R.mergeMessages([], history.list("w"), 500).map(label)).toEqual(server);    // a load sorts as the server keeps
+      return server;
+    };
+    expect(agree()).toEqual(["go on", "line 100k", "line 300k"]);
+    history.record({ instance: "w", sender: "w", role: "agent", text: "reply 20", ts: iso(T + 20_000), reserved: first });
+    expect(agree()).toEqual(["go on", "line 100k", "reply 20", "line 300k"]);
+    history.record({ instance: "w", sender: "w", role: "agent", text: "reply 40", ts: iso(T + 40_000), reserved: second });
+    const want = ["go on", "line 100k", "reply 20", "line 300k", "reply 40"];
+    expect(agree()).toEqual(want);
+    const rows = history.list("w");
+    for (let k = 1; k < rows.length; k++) {                                              // every page edge agrees too
+      expect([...history.older("w", `b1-${rows[k]!.id}`, 10)!.messages, rows[k], ...history.newer("w", `b1-${rows[k]!.id}`, 10)!.messages].map(label)).toEqual(want);
+    }
+  });
   it("Prism r5, the smallest case: the waiting reply is the newest row there will be — the line still stands before it", () => {
     const history = new WebChatHistory({ boot: "b1" });
     const { note } = fm(history, true), T = Date.now() - 60_000;
