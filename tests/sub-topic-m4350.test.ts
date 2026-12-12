@@ -3,7 +3,7 @@
  * lifecycle against a host (sub-topic-controller.ts), the parent's files copied in (sub-topic-files.ts) and counted as
  * AgEnD's by the clean-only check (worktree-changes.ts), the notes in both envelopes, and the chat row's card field.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -778,6 +778,39 @@ describe("sub-topic boundaries", () => {
     expect(result.trim()).toBe("1");
   }, 15_000);
 
+  it("counts a file replaced after lstat even when the replacement has identical bytes", async () => {
+    const { recordAgendWrite } = await import("../src/agend-written.js");
+    const { default: fs } = await import("node:fs/promises");
+    const { syncBuiltinESMExports } = await import("node:module");
+    const repo = tmp(), instance = tmp(), file = join(repo, "managed");
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(file, "same");
+    recordAgendWrite(instance, repo, file, "same");
+    const lstat = fs.lstat;
+    const spy = vi.spyOn(fs, "lstat").mockImplementationOnce(async path => {
+      const before = await lstat(path);
+      await fs.rename(file, join(instance, "old"));
+      writeFileSync(file, "same");
+      return before;
+    });
+    syncBuiltinESMExports();
+    try {
+      expect((await worktreeChanges({ working_directory: repo, worktree_source: repo }, instance))?.changes).toBe(1);
+      expect(spy).toHaveBeenCalledWith(file);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it("does not hand a closing child's conclusion to a replacement parent", async () => {
+    const h = harness();
+    h.instances.dev!.agent_nonce = "a".repeat(32);
+    h.instances["dev-sub1"] = { ...child("dev", { state: "closing" }), creator_nonce: h.instances.dev!.agent_nonce };
+    h.instances.dev = { ...h.instances.dev!, agent_nonce: "b".repeat(32) };
+    await (h.ctl as any).finishClose("dev-sub1", "Earlier conclusion");
+    expect(h.calls.lines).toEqual([]);
+    expect(h.ctl.heldNotes("dev").block).toBe("");
+    expect(h.instances["dev-sub1"]?.sub_topic?.state).toBe("archived");
+  });
+
   it("binds held notes and proposals across restart to the original parent", async () => {
     const h = harness();
     await h.ctl.start({ parent: "dev", title: "Private", startedBy: "Ann" });
@@ -792,6 +825,42 @@ describe("sub-topic boundaries", () => {
       expect(ctl.proposal(id)).toBeNull();
       expect(await ctl.answer(id, "dev", "start", "Ann")).toHaveProperty("error");
     }
+  });
+
+  it("counts mixed instructions and MCP settings but leaves them out of automatic commits", async () => {
+    const repo = tmp(), files: string[] = [];
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(join(repo, "CLAUDE.md"), "Personal notes\n<!-- AGEND:a:BEGIN -->\nmanaged\n<!-- AGEND:a:END -->\n");
+    writeFileSync(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: "local" } } }));
+    expect((await worktreeChanges({ working_directory: repo, worktree_source: repo }, tmp(), files))?.changes).toBe(2);
+    expect(files).toEqual([]);
+  });
+
+  it("leaves a partially staged file for manual review", async () => {
+    const repo = tmp(), files: string[] = [];
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(join(repo, "partial.txt"), "staged");
+    execFileSync("git", ["-C", repo, "add", "partial.txt"]);
+    writeFileSync(join(repo, "partial.txt"), "later edit");
+    expect((await worktreeChanges({ working_directory: repo, worktree_source: repo }, tmp(), files))?.changes).toBe(1);
+    expect(files).toEqual([]);
+  });
+
+  it("rechecks a listed file replaced by a symlink before the commit click", async () => {
+    const repo = tmp(), h = harness({ git: true });
+    execFileSync("git", ["init", "-q", repo]);
+    const file = join(repo, "work.txt");
+    writeFileSync(file, "safe");
+    h.instances["dev-sub1"] = { ...child("dev", { state: "archived", archived_at: new Date(T0 - 40 * DAY).toISOString(), branch: "test" }), working_directory: repo, worktree_source: repo };
+    h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: repo, changes: 1 });
+    await h.ctl.sweep();
+    expect(h.ctl.pendingDeletions()[0]?.files).toEqual(["work.txt"]);
+    rmSync(file);
+    symlinkSync(join(h.home, "outside"), file);
+    const id = cardId(h.ctl);
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "commit", id)).toEqual({ error: "private_worktree_files" });
+    expect(h.calls.git.map(args => args[1])).toEqual(["diff"]);
+    expect(cardId(h.ctl)).toBe(id);
   });
 
   it("commits only safe work, leaving staged credentials and managed files outside history", async () => {
