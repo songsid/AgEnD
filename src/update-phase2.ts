@@ -12,6 +12,7 @@
  */
 import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
 import { unresolvedAttemptRefusal } from "./update-phase.js";
+import { t } from "./locale.js";
 import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
@@ -202,7 +203,7 @@ export function phase2Words(r: Phase2Result, version: string): { lines: string[]
   const f = r.refresh;
   let notice: string | null = null;
   if (f?.kind === "refreshed" || f?.kind === "unchanged") lines.push(`  ${f.note}`);
-  else if (f) { notice = `${f.warning}. Run \`${f.command}\` to refresh it.`; lines.push(`  ⚠ ${notice}`); return { lines, exitCode: 0, notice, command: f.command }; }
+  else if (f) { notice = t("update.refresh.notice", f.warning, f.command); lines.push(`  ⚠ ${notice}`); return { lines, exitCode: 0, notice, command: f.command }; }
   return { lines, exitCode: 0, notice };
 }
 
