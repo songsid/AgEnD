@@ -333,6 +333,39 @@ describe("Prism #5177 round 5: the lock-ownership model (PR comments 7648840089,
     expect(cli.slice(cli.indexOf("function takeHome("), cli.indexOf("function retargetHome(")), "a held lock is never released to change prefix").not.toMatch(/releaseHome\(\)/);
   });
 
+  it("Prism #5177 (round 6): the retarget stages in a file it creates exclusively — an occupied staging path (a file, or a symlink to another file) is refused, nothing written through it, the lock unchanged, the occupier left alone", async () => {
+    const { acquireInstallLock, retargetInstallLock } = await import("../src/install-lock.js");
+    const { lstatSync, symlinkSync, writeFileSync: write } = await import("node:fs");
+    const START = "Sat Dec 12 09:30:00 2026";
+    const deps = { pid: process.pid, processStart: (p: number) => (p === process.pid ? START : null), exists: (p: number) => p === process.pid,
+      newToken: () => TOKEN, now: () => new Date(), log: () => {} };
+    for (const occupier of ["file", "symlink"] as const) {
+      const home = scratch();
+      const lock = acquireInstallLock(home, { spec: "agend update", agendHome: home, installPrefix: "/old" }, deps, { file: ".update.lock", name: "home update lock" });
+      if (!lock.ok) throw new Error(lock.reason);
+      const before = readFileSync(join(home, ".update.lock"), "utf8");
+      const staging = `${lock.path}.retarget-${process.pid}-${TOKEN.slice(0, 16)}`, sentinel = join(home, "sentinel");
+      write(sentinel, "keep me\n");
+      if (occupier === "file") write(staging, "someone else's\n"); else symlinkSync(sentinel, staging);
+      expect(retargetInstallLock(lock, "/new", deps), occupier).toMatchObject({ ok: false, reason: expect.stringMatching(/could not be rewritten/) });
+      expect(readFileSync(sentinel, "utf8"), `${occupier}: nothing written through it`).toBe("keep me\n");
+      expect(readFileSync(join(home, ".update.lock"), "utf8"), `${occupier}: the lock unchanged`).toBe(before);
+      expect(lstatSync(join(home, ".update.lock")).isSymbolicLink(), `${occupier}: the lock is still a regular file`).toBe(false);
+      expect(lstatSync(staging).isSymbolicLink(), `${occupier}: the occupier is left as it was`).toBe(occupier === "symlink");
+      if (occupier === "file") expect(readFileSync(staging, "utf8")).toBe("someone else's\n");
+      lock.release();
+      expect(existsSync(join(home, ".update.lock")), "the lock's own release still works").toBe(false);
+    }
+    const home = scratch();                                                  // the normal case: the staging file is gone after
+    const lock = acquireInstallLock(home, { spec: "agend update", agendHome: home }, deps, { file: ".update.lock", name: "home update lock" });
+    if (!lock.ok) throw new Error(lock.reason);
+    const moved = retargetInstallLock(lock, "/new", deps);
+    expect(moved.ok).toBe(true);
+    expect(existsSync(`${lock.path}.retarget-${process.pid}-${TOKEN.slice(0, 16)}`)).toBe(false);
+    expect((lstatSync(join(home, ".update.lock")).mode & 0o777).toString(8)).toBe("600");
+    if (moved.ok) moved.release();
+  });
+
   it("row: the detached macOS updater — the parent hands off before the lock; a launch with a receipt never hands off", () => {
     const hand = action.indexOf('handOffLaunchdActivation("update")'), take = action.indexOf('const why = takeHome("agend update"');
     expect(hand).toBeGreaterThan(0);

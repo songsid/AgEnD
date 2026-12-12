@@ -214,12 +214,17 @@ export function retargetInstallLock(lock: { path: string; token: string }, insta
   const next: InstallLockRecord = { ...record };
   if (installPrefix === undefined) delete next.installPrefix; else next.installPrefix = installPrefix;
   const serialized = JSON.stringify(next) + "\n";
-  const temp = `${lock.path}.retarget-${deps.pid}`;
+  // Prism #5177: staged in a file this call creates exclusively (O_CREAT|O_EXCL: an existing path or a symlink there is an
+  // error, never written through), 0600 from its creation, then renamed over the lock. Only a staging file this call
+  // created is ever removed.
+  const temp = `${lock.path}.retarget-${deps.pid}-${deps.newToken().slice(0, 16)}`;
+  let created = false;
   try {
-    writeFileSync(temp, serialized, { mode: 0o600 });
+    writeFileSync(temp, serialized, { flag: "wx", mode: 0o600 });
+    created = true;
     renameSync(temp, lock.path);
   } catch (err) {
-    try { unlinkSync(temp); } catch { /* not made */ }
+    if (created) { try { unlinkSync(temp); } catch { /* renamed or gone */ } }
     return { ok: false, path: lock.path, reason: `the lock ${lock.path} could not be rewritten (${(err as Error).message})` };
   }
   return { ok: true, path: lock.path, token: record.token, release: () => releaseIfOurs(lock.path, serialized, deps) };
