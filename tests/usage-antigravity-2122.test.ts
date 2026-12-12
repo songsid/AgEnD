@@ -140,6 +140,28 @@ describe("the version gate (design §10.4: the field map is reverse-engineered)"
 });
 
 describe("in the usage report", () => {
+  it("M-4423 scopes cursors to configured accounts, including a switch back and a missing folder", async () => {
+    const home = conversations(), work = conversations();
+    home.make("same", home.cwd, T(8), [[0, gen({ id: "home", model: "gemini-3-flash", out: 10, at: T(9) })]]);
+    work.make("same", home.cwd, T(8), [[0, gen({ id: "work", model: "gemini-3-flash", out: 20, at: T(9) })]]);
+    const inst = { name: "agy", backend: "antigravity", workingDirectory: home.cwd, ledgerPath: join(home.root, "agy", "cache-ledger.json"), profile: "default" };
+    const scans: AntigravityScanInput[] = [];
+    const svc = service({ instances: () => [{ ...inst }], claudeProjectsDir: () => home.root, claudeKey: d => d, codexSessionsDir: () => home.root,
+      listRollouts: () => [], metaPath: join(home.root, "m.json"), now: () => NOW, zone: () => "UTC",
+      antigravityDir: profile => profile === "default" ? home.dir : profile === "work" ? work.dir : join(home.root, "missing"),
+      antigravityVersion: () => "1.4.7", antigravityScan: async i => { scans.push(i); return scanAntigravityUsage(i); } });
+    for (const profile of ["default", "work", "work", "missing", "default"]) {
+      inst.profile = profile;
+      await svc.pass();
+    }
+    expect(scans.map(i => i.dir)).toEqual([home.dir, work.dir, work.dir, home.dir]);
+    expect(Object.keys(scans[2]!.index)).toEqual([join(work.dir, "same.db")]);
+    for (const i of scans.slice(2)) expect(Object.keys(i.instances[0]!.cursors)).toEqual(["agy:" + join(i.dir, "same.db")]);
+    const data = await svc.usageData();
+    const report = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "profile", messages: [], scanning: data.scanning,
+      instances: data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days })) });
+    expect(Object.fromEntries(report.rows.map(r => [r.key, [r.requests, r.output]]))).toEqual({ default: [1, 10], work: [1, 20] });
+  });
   it("measured per instance with reasoning; Claude at list price, Gemini not priced; out of the cache analysis", async () => {
     const c = conversations();
     c.make("a", c.cwd, T(8), [[0, gen({ id: "r1", model: "claude-sonnet-4-6", out: 300, at: T(9) })], [1, gen({ id: "r2", model: "gemini-3-flash-a", out: 100, at: T(10) })]]);
