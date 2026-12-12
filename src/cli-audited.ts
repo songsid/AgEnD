@@ -29,7 +29,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.339: isolated audit (M-4263, #4983): the swapped "Tab to amend · Esc to cancel" footer is read on Bash and MCP tool approvals; a prompt held behind unsent composer text is not a dialog (tests/claude-2.1.339-screens.test.ts, tests/claude-2.1.339-prompt-footer-m4263.test.ts).
   // 2.1.340: isolated audit (M-4285, #5018): the mv prompt under accept-edits is held for a person (tests/claude-2.1.340-screens.test.ts).
   // 2.1.341: isolated audit (M-4359, #5086): the dialogs' lower-case key hint rows are read (tests/claude-2.1.341-screens.test.ts, tests/claude-hint-key-case-m4359.test.ts).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341"]),
+  // 2.1.346: isolated audit (M-4447, #5186): no detector change; the precheck's screens captured live. Windows x64 installs pin it (M-4449).
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -41,7 +42,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // human approvals reviewer on its on-request launches (a resumed thread kept "Approve for me"), and the installer
   // picker matcher reads the `Update available · a → b` layout Codex has drawn since at least 0.174.
   // 0.177.1: December 11 watch; audited, a precheck false positive (M-4415).
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1"]),
+  // 0.177.3: December 12 watch; audited (M-4448): the new rate-limit timeout diagnostic appears only in the CLI's log, no detector change.
+  // Windows x64 installs pin it (M-4449).
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).
@@ -70,7 +73,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // Windows x64 installs pinned its download.
   // 1.5.28: December 10 watch; audited, unaffected, no code change (M-4360). Windows x64 installs pin this one's download (M-4361).
   // 1.5.29: December 11 watch; audited, a precheck false positive (M-4415). Windows x64 installs pin this one's download (M-4412).
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29"]),
+  // 1.5.30: December 12 watch; marked audited 12-12. Windows x64 installs pin this one's download (M-4449).
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
