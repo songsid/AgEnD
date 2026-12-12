@@ -248,8 +248,8 @@ export const startHostInstall = (backend) => startHostCli("/ui/host-install", ba
 /** AGEND-154 (Prism P2-1 on #3552): the update to the vendor's latest (`latest`, the one named exception) says so in the request — `acceptLatestUnaudited: true` — which is what lets the server run it; a page without this line sends `{ backend }`, and the server refuses. */
 export const startHostUpdate = (backend, latest = false) => startHostCli("/ui/host-update", backend, latest ? "cardLabelUpdateLatest" : "cardLabelUpdate", latest ? { acceptLatestUnaudited: true } : {});
 /** M-3307: switch the host's npm-global Claude Code to Claude's native install; then, a separate step, remove the npm copy. */
-export const startHostNativeSwitch = (backend = "claude-code") => startHostCli("/ui/host-native-switch", backend, backend === "codex" ? "codexSwitch" : "cardLabelNative");
-export const startHostNpmRemove = (backend = "claude-code") => startHostCli("/ui/host-npm-remove", backend, backend === "codex" ? "npmRemove" : "cardLabelNpmRemove");
+export const startHostNativeSwitch = () => startHostCli("/ui/host-native-switch", "claude-code", "cardLabelNative");
+export const startHostNpmRemove = () => startHostCli("/ui/host-npm-remove", "claude-code", "cardLabelNpmRemove");
 
 export async function cancelHostInstall() {
   const r = await post("/ui/host-install/cancel", {});
@@ -310,8 +310,8 @@ export function VersionLine({ row, label, blocked = false }) {
     ${text ? html`<p class="note s-account-why">${text}</p>` : null}
     ${u.button && !row.codexInstall?.switch ? html`<span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-update" aria-label=${`${label} — ${buttonLabel}`} disabled=${blocked || installRunning(state)} onClick=${() => { void startHostUpdate(row.backend, !!u.latest); }}>${updating ? th("updating") : buttonLabel}</button></span>` : null}
     ${row.codexInstall?.activePath ? html`<p class="note s-account-why">${th("codexMultiple", row.codexInstall.activePath)}</p>` : null}
-    ${row.codexInstall?.switch ? html`<span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-native-switch" disabled=${blocked || installRunning(state)} onClick=${() => { void startHostNativeSwitch("codex"); }}>${th("codexSwitch")}</button></span>` : null}
-    ${row.codexInstall?.removeNpm ? html`<span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-npm-remove" disabled=${blocked || installRunning(state)} onClick=${() => { void startHostNpmRemove("codex"); }}>${th("npmRemove")}</button></span>` : null}
+    ${row.codexInstall?.switch ? html`<span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-native-switch" disabled=${blocked || installRunning(state)} onClick=${() => { void startHostCli("/ui/host-native-switch", "codex", "codexSwitch"); }}>${th("codexSwitch")}</button></span>` : null}
+    ${row.codexInstall?.removeNpm ? html`<span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-npm-remove" disabled=${blocked || installRunning(state)} onClick=${() => { void startHostCli("/ui/host-npm-remove", "codex", "npmRemove"); }}>${th("npmRemove")}</button></span>` : null}
     ${row.npmLeftover && row.backend === "claude-code" && !(runFor(state, row.backend) && runFor(state, row.backend).claude && runFor(state, row.backend).claude.npmLeftover) ? html`<div class="s-account-native" data-npm-left="1">
       <p class="note s-account-why">${th("npmLeft", row.npmLeftover.dir)}</p>
       <span class="s-actions"><button type="button" class="btn btn-sm btn-primary s-account-npm-remove" disabled=${blocked || installRunning(state)} onClick=${() => { void startHostNpmRemove(); }}>${th("npmRemove")}</button></span>

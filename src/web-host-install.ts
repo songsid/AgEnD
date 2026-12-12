@@ -230,7 +230,7 @@ export class WebHostInstalls {
     execution?.assert();
     if (!this.deps.isLocalAdmin(who.handle)) return { error: "not_allowed" };
     const allowed = mode === "update" ? this.deps.updatable?.(backend) === true : mode === "install" ? this.deps.installable(backend)
-      : (backend === "claude-code" || backend === "codex") && this.deps.updatable?.(backend) === true;
+      : !!hostFacts(backend, "update")?.nativeMigration && this.deps.updatable?.(backend) === true;
     if (!allowed) return { error: "unsupported" };
     const run: Run = {
       id: randomBytes(16).toString("hex"), backend, mode, fromVersion: null, targetVersion: null, latest: mode === "update" && hostFacts(backend, "update")?.release === "latest-unaudited", label: who.label, startedAt: this.now(), phase: "running", endedAt: null,

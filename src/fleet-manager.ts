@@ -30020,7 +30020,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Reserve the fleet-wide window before the first await (shared with web
     // login). Owned by this method until the session is published.
     const claim = this.loginWindow.tryClaim("install", backend);
-    if (claim && await this.isCliInstalledOffLoop(backend)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
+    if (claim && await this.hostInstallBinaryPresent(backend, info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
     if (!claim) return this.loginWindow.busyMessage(backend);
 
     // M-2281: the installer's output, live, in the chat that asked — no page shows this window.
@@ -30207,14 +30207,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()] ?? backendArg.toLowerCase();
     const base = BACKEND_INSTALLATION_INFO[backend];
     if (!base || isRemovedBackend(backend)) return { refused: "unsupported" };
-    if (backend === "codex" && (mode === "native" || mode === "remove-npm")) return this.migrateHostCodex(mode, reporter, execution);
+    if (mode === "native" || mode === "remove-npm") {
+      const migration = hostFacts(backend, "update")?.nativeMigration;
+      if (!migration) return { refused: "unsupported" };
+      if (migration === "select") return this.migrateHostCodex(mode, reporter, execution);
+    }
     const updateCodex = process.platform !== "win32" && backend === "codex" && mode === "update";
     let updatedCodexPath: string | undefined;
     // AGEND-136: an update runs the registry's `host.update` command with the audited release in it (hostUpdatePlan); the window, its judgement and its release are the install's.
     const plan = mode === "update" || mode === "native" ? hostUpdatePlan(backend) : null;
     if ((mode === "update" || mode === "native") && !plan) return { refused: "unsupported" };
-    // Claude uses its native installer in this path. Codex selects an existing standalone copy above.
-    if ((mode === "native" || mode === "remove-npm") && backend !== "claude-code") return { refused: "unsupported" };
     // remove-npm: the npm copy the switch found (its package directory), removed with npm of that same prefix (<prefix>/lib/node_modules/@anthropic-ai/claude-code).
     // Fable note 1 on #4163: found afresh, so a restart after the switch does not lose it.
     if (mode === "remove-npm") this.claudeNpmCopyCache = null;
@@ -30235,7 +30237,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3542 / AGEND-144 (Prism on #3539): the claim is a lock, not the asker's authority. The confirmed change's own execution (its session, role, confirmation and the settings it was held
     // against) is asked again after each wait (the binary check, the version refresh), and its admission ends at the tmux command that starts the installer (openInstallWindow → `launch`).
     const asker = (): boolean => { try { return !execution || execution.current(); } catch { return false; } };
-    const present = !updateCodex && await this.isCliInstalledOffLoop(backend);
+    const present = !updateCodex && await this.hostInstallBinaryPresent(backend, base.binary);
     if (mode === "install" && present) { this.loginWindow.release(claim); return { refused: "already" }; }
     // An update needs the CLI where the Accounts page found it: on the fleet's PATH, else (a fresh login shell, then) the installer's own directories (~/.grok/bin, ~/.opencode/bin …).
     if (!updateCodex && (mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
@@ -30421,8 +30423,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-2281: isCliInstalled without holding the fleet loop (a chat click's path: `which` on a slow PATH can take seconds). */
   async isCliInstalledOffLoop(backend: string): Promise<boolean> {
     const info = BACKEND_INSTALLATION_INFO[backend];
+    return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
+  }
+
+  private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
-    return !!info && await checkBinaryInstalledAsync(info.binary);
+    return checkBinaryInstalledAsync(binary);
   }
 
   /** Abort the active install (`/login cancel`) and remove its window. */

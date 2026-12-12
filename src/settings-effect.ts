@@ -42,7 +42,7 @@ import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type S
 import { isConnectorMutation } from "./connector-settings.js";
 import { hostUpdateAckError, hostUpdatePlan } from "./web-host-install.js";
 import { LATEST_ACK_FIELD } from "./cli-audited.js";
-import { runtimeFacts } from "./cli-registry.js";
+import { hostFacts, runtimeFacts } from "./cli-registry.js";
 import { INSTALLABLE_CLIS, isInstallableCli } from "./runtime-cli-install.js";
 import { pilotTrustChoice } from "./hub/join/certificate-trust.js";
 import { ENROLMENT_CODE, parseCompanyAddress } from "./hub/join/descriptor.js";
@@ -241,11 +241,12 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
   if (path === "/ui/host-native-switch" || path === "/ui/host-npm-remove") {
     if (method !== "POST") throw new SettingsConfirmationError(404, "unavailable");
     const b = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
-    if (!b || (b.backend !== "claude-code" && b.backend !== "codex") || Object.keys(b).length !== 1) throw new SettingsConfirmationError(400, "install_args");
+    const migration = hostFacts(b?.backend, "update")?.nativeMigration;
+    if (!b || typeof b.backend !== "string" || !migration || Object.keys(b).length !== 1) throw new SettingsConfirmationError(400, "install_args");
     const plan = hostUpdatePlan(b.backend);
     if (path === "/ui/host-native-switch" && (!plan || plan.target === null)) throw new SettingsConfirmationError(400, "unsupported");
     const input = { backend: b.backend, ...(path === "/ui/host-native-switch" ? { target: plan!.target } : {}) }, diff = settingsChangeDiff({}, {}, { operation, force: true })!;
-    const summary = b.backend === "codex"
+    const summary = migration === "select"
       ? path === "/ui/host-native-switch" ? translatedSummary("host_cli.codex_switch", plan!.target!) : translatedSummary("host_cli.codex_npm_remove")
       : path === "/ui/host-native-switch" ? translatedSummary("host_cli.native_switch", plan!.target!) : translatedSummary("host_cli.npm_remove");
     return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, input]),

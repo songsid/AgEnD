@@ -37,7 +37,7 @@ const supportsShape: Check = v => isRecord(v) && ["execution", "resume", "model"
 const FACTS: Readonly<Record<CapabilityPath, Readonly<Record<string, Check>>>> = {
   "host.install": { binary: text, command: text, "unattended?": text },
   // `command` is checked below with `release` in view: exactly one {version}, or (the named exception) none.
-  "host.update": { binary: text, command: text, "release?": oneOf("latest-unaudited") },
+  "host.update": { binary: text, command: text, "release?": oneOf("latest-unaudited"), "nativeMigration?": oneOf("install", "select") },
   "host.chatLogin": { aliases: words(0), mode: oneOf("device-code", "paste-code", "menu", "declined", "install-only") },
   "host.dashboardSignIn": { named: bool },
   "host.structuredSignIn": { argv: words(1), rank: int, ends: oneOf("success-line", "exit-code"), screen: oneOf("login-flow", "own"), answer: oneOf("code", "code-or-address"), "minVersion?": version, "marker?": text, named: bool },
