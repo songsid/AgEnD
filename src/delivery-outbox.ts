@@ -1686,12 +1686,15 @@ export class DeliveryOutbox extends EventEmitter {
       // authenticated sender can explicitly disclose a grant it already owns.
       const acl = deliveryVisibility(this.db, "d", input.sourceInstance);
       const pendingForward = "Forwarded message verification is pending delivery confirmation; check delivery_status and retry this forward after it is delivered. Do not resend the original message.";
+      const uncertainForward = "Forwarded message verification is unavailable: that receipt was never confirmed as delivered (state uncertain), so it cannot be forwarded. Check it with delivery_status, and forward a receipt that shows delivered.";
       const references = forwards.map(messageId => {
         if (messageId.startsWith("hmsg-")) {
           const page = queryHumanReceipt(this.db, input.sourceInstance, { messageId });
           // Classify only after row-scoped visibility: hidden and missing receipts
           // must remain indistinguishable, and pending never grants an edge.
           if (page?.items.length === 1 && page.items[0].state === "queued") throw new Error(pendingForward);
+          // M-4442: one the sender can already read as uncertain (delivery_status) says so and what to do, never a bare refusal.
+          if (page?.items.length === 1 && page.items[0].state === "uncertain") throw new Error(uncertainForward);
           if (!page || page.items.length !== 1 || page.items[0].state !== "delivered") {
             throw new Error("Forwarded message verification is unavailable");
           }
