@@ -960,6 +960,10 @@ type DeliveryVerdict = {
   phase?: string;
   proof?: string;
   paneWriteStarted?: boolean;
+  /** M-4446: set in the same tick as the paste call, after the last stop check: from here the message may be in the pane. */
+  pasteAttempted?: boolean;
+  /** M-4446: a stop kept this person's message for the next CLI before its paste: this attempt writes nothing. */
+  keptAcrossStop?: boolean;
   durableAttempt?: boolean;
   durableBeginCommitted?: boolean;
   durableBeginRejected?: boolean;
@@ -2153,6 +2157,8 @@ export class Daemon extends EventEmitter {
   /** #3030: since when (monotonic) the CLI has been idle without a break; null while it is not. */
   private instanceIdleSinceMono: number | null = null;
   private queuedHandoffStore: QueuedHandoffStore | null = null;
+  /** M-4446: people's messages in the paste queue not yet written; a stop keeps the unwritten ones for the next CLI. */
+  private readonly unwrittenHumans = new Set<{ content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean }>();
   private cancelledHumans: Array<{ chatId: string; messageId: string; threadId?: string }> = [];
   private cancelledHumansTimer: ReturnType<typeof setTimeout> | null = null;
   private firstDeliveryDelay = new FirstDeliveryDelay();
@@ -3087,6 +3093,8 @@ export class Daemon extends EventEmitter {
     this.spawnGeneration = previous.spawnGeneration + 1;
     this.launchFenceEpoch = previous.launchFenceEpoch + 1;
   }
+  /** M-4446: a message is in the paste queue, not yet written (the update idle check counts it busy). */
+  hasQueuedPaste(): boolean { return this.pasteQueueDepth > 0; }
   /** Read-only first-On inventory. Idle alone is never a legacy-work drain proof. */
   requestContextLaunchObservation() {
     return Object.freeze({ daemonBootId: this.bootId, spawnGeneration: this.spawnGeneration,
@@ -3472,6 +3480,7 @@ export class Daemon extends EventEmitter {
     this.deliveryWritesStopping = true;
     this.requestContextAdmission?.changed();
     this.deliveryEpoch++;
+    this.keepUnwrittenHumansForNextCli();
     this.hubContactAdmissions?.clear();
     this.replyDraft.reset();
     this.requestContextLifecycle?.turns.fence();
@@ -3727,6 +3736,7 @@ export class Daemon extends EventEmitter {
    * idle CLI that never did (reported). A stop ends the watch; the record stays for the next CLI to settle.
    */
   private watchQueuedHandoff(entry: QueuedHandoff): void {
+    if (entry.unwritten) return;                        // M-4446: never a watched hand-off (recordQueuedHandoff writes none)
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
     // M-2403: a native or remote pane's record is read through its runner (the runtime reader), a local one from its file.
     let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> };
@@ -3806,6 +3816,13 @@ export class Daemon extends EventEmitter {
       && !this.deliveryWritesStopping;
     let redelivered = 0, taken = 0, unverifiable = 0, watching = 0;
     for (const entry of entries) {
+      // M-4446: never written by the CLI that is gone: nothing to judge, sent once.
+      if (entry.unwritten) {
+        if (!fresh()) return;
+        const outcome = this.redeliverUnwritten(entry, holder, epoch);
+        if (outcome === "redelivered") redelivered++; else if (outcome === "unsent") unverifiable++;
+        continue;
+      }
       if (entry.runtime) {
         const outcome = await this.reconcileRuntimeHandoff(entry, holder, fresh);
         if (outcome === "stale") return;
@@ -9901,6 +9918,87 @@ export class Daemon extends EventEmitter {
   }
 
   /**
+   * M-4446: a message a stop may keep for the next CLI — a person's (not another agent's), with somewhere to tell them,
+   * and no other owner: no outbox row (the outbox retries those), not /raw, not Hub or request-context input, and not a
+   * redelivery (its record is on file already).
+   */
+  private keepsAcrossStop(content: string, meta: Record<string, string>, requestContextInputId?: string, hubReplyInputId?: string, hubContactInput = false): boolean {
+    return !meta.from_instance && !meta.delivery_id && !meta.handoff_redelivery && !content.startsWith("/raw ")
+      && !requestContextInputId && !hubReplyInputId && !hubContactInput && !meta.hub_room_context_generation && !isHubQuestionMeta(meta)
+      && !!channelStatus(meta);
+  }
+
+  /**
+   * M-4446: the stop fence. A person's message still in the paste queue (waiting for the CLI to start, or for its
+   * prompt) lives only in this process: each one not yet at its paste is kept as an unwritten record, which the next
+   * CLI sends once (reconcileQueuedHandoffs). Synchronous, in the fence's tick: no paste can start in between.
+   */
+  private keepUnwrittenHumansForNextCli(): void {
+    for (const u of this.unwrittenHumans) {
+      if (u.kept || u.verdict?.pasteAttempted) continue;
+      u.kept = true;                                    // kept, or (when it could not be) its person told: never ❌'d as a cancel
+      if (this.keepUnwrittenHuman(u.content, u.meta) && u.verdict) u.verdict.keptAcrossStop = true;
+    }
+  }
+
+  /** M-4446: one unwritten record; false (logged, its person told) when it could not be kept. */
+  private keepUnwrittenHuman(content: string, meta: Record<string, string>): boolean {
+    const entry: QueuedHandoff = { id: randomUUID(), unwritten: true, marker: "", backend: this.config.backend ?? this.backend?.binaryName ?? "",
+      content, meta, holder: this.handoffHolder(), createdAt: Date.now(), redeliveries: 0 };
+    try {
+      for (const old of this.handoffStore().put(entry)) this.logger.warn({ handoff: old.id, createdAt: old.createdAt }, "Queued hand-off record dropped: too many on record");
+    } catch (err) {
+      this.logger.warn({ err }, "Could not keep a waiting message across the stop");
+      this.tellUnsentHumans([meta]);
+      return false;
+    }
+    this.logger.info({ handoff: entry.id }, "Message still waiting for the CLI kept across the stop; the next CLI sends it");
+    return true;
+  }
+
+  /**
+   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt (the first
+   * process settled it). Past the redelivery limit it is not sent again: its person is told.
+   */
+  private redeliverUnwritten(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "unsent" | "skipped" {
+    let current: QueuedHandoff | undefined;
+    try { current = this.handoffStore().get(entry.id); } catch { current = undefined; }
+    if (!current || current.holder !== entry.holder || current.redeliveries !== entry.redeliveries) return "skipped";
+    if (entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) {
+      try { this.handoffStore().remove(entry.id); } catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not remove a kept message record"); }
+      this.logger.warn({ handoff: entry.id, redeliveries: entry.redeliveries }, "Kept message stopped again before each send; not sent again");
+      this.tellUnsentHumans([entry.meta]);
+      return "unsent";
+    }
+    const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
+    try { this.handoffStore().put(next); }
+    catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a kept message record; not sent now"); return "skipped"; }
+    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+    this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
+      handoff_redeliveries: String(next.redeliveries), handoff_holder: holder }, undefined, epoch);
+    return "redelivered";
+  }
+
+  /**
+   * M-4446: a redelivered unwritten record is about to be pasted: it goes now, in the paste's tick, so a crash after
+   * this paste can never send it a second time. (A record recordQueuedHandoff moved onto the transcript is no longer
+   * unwritten: that one is judged by its transcript as before.)
+   */
+  private settleUnwrittenRedelivery(verdict: DeliveryVerdict): void {
+    const id = verdict.trackHandoff?.id;
+    if (!id) return;
+    try { if (this.handoffStore().get(id)?.unwritten) this.handoffStore().remove(id); }
+    catch (err) { this.logger.warn({ err, handoff: id }, "Could not remove a kept message record before its paste"); }
+  }
+
+  /** M-4446: people's messages a stop could not carry to the next CLI: marked ❌, and their person told at once. */
+  private tellUnsentHumans(metas: Array<Record<string, string>>): void {
+    const messages = metas.map(m => channelStatus(m)).filter((s): s is DeliveryStatus => !!s)
+      .map(s => ({ chatId: s.chatId, messageId: s.messageId, ...(s.threadId ? { threadId: s.threadId } : {}) }));
+    if (messages.length) this.emit("human_messages_unsent", { messages });
+  }
+
+  /**
    * #2770: a person's message a cancel dropped before it reached the CLI is told, not left as a silent "uncertain":
    * the messages dropped together go out as one `human_messages_cancelled` (the fleet marks each ❌ and says so once).
    * Agents' messages are not a person's, and a durable row (delivery_id) is retried by the outbox: neither is ❌'d. A
@@ -10197,6 +10295,11 @@ export class Daemon extends EventEmitter {
     if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+      // M-4446: arriving while a stop fences writes is no cancel: it is kept for the next CLI.
+      if (this.deliveryWritesStopping && this.keepsAcrossStop(content, meta, requestContextInputId, hubReplyInputId, hubContactInput)) {
+        this.keepUnwrittenHuman(content, meta);
+        return;
+      }
       this.logger.info("Pending channel delivery dropped by user cancel");
       this.deferDurableDelivery(meta, "delivery epoch changed before queue admission");
       this.noteCancelledHuman(meta);
@@ -10253,6 +10356,9 @@ export class Daemon extends EventEmitter {
     // dropped for age — only an explicit user Cancel invalidates queued work.
     const chatId = meta.chat_id;
     const messageId = meta.message_id;
+    const unwritten = this.keepsAcrossStop(content, meta, requestContextInputId, hubReplyInputId, hubContactInput)
+      ? { content, meta, kept: false } as { content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean } : null;
+    if (unwritten) this.unwrittenHumans.add(unwritten);
     const wasQueued = this.pasteQueueDepth > 0;
     this.pasteQueueDepth++;
     if (this.pasteQueueDepth > 3) {
@@ -10292,6 +10398,7 @@ export class Daemon extends EventEmitter {
         // the previous turn's tool list.
         this.resetToolProgress();
         verdict = { reached: false, humanReceipt: this.humanReceiptAttempt(meta, formatted) };
+        if (unwritten) { unwritten.verdict = verdict; if (unwritten.kept) verdict.keptAcrossStop = true; }
         // #3030: a hand-off into the CLI's own queue stays on record until a turn takes it (redeliveries included).
         if (!content.startsWith("/raw ") || meta.from_instance) {
           const { handoff_redelivery: redeliveryOf, handoff_redeliveries: redeliveries, handoff_holder: _holder, ...kept } = meta;
@@ -10374,7 +10481,8 @@ export class Daemon extends EventEmitter {
       } finally {
         if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);
         this.finishHumanReceipt(meta, verdict);
-        if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
+        if (unwritten) this.unwrittenHumans.delete(unwritten);
+        if (!delivered && !verdict.paneWriteStarted && !unwritten?.kept && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--;
       }
     }).catch(err => {
@@ -13058,6 +13166,16 @@ export class Daemon extends EventEmitter {
         if (mode === "stale") { verdict.fenced = false; return false; }
         if (mode === "held") return this.failDelivery(verdict, status, "paste", "pane-in-tmux-mode");
       }
+      // M-4446: the last look before the paste, in the same tick as it: a stop that fenced writes kept this message for
+      // the next CLI (keepUnwrittenHumansForNextCli), so it is not written now. Past this line it may be in the pane,
+      // and a stop no longer keeps it.
+      if (verdict.keptAcrossStop) {
+        if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
+        verdict.fenced = !verdict.durableBeginCommitted;
+        return false;
+      }
+      verdict.pasteAttempted = true;
+      this.settleUnwrittenRedelivery(verdict);
       const pasteGeneration = this.spawnGeneration;
       beforePaste?.(formatted);
       const pasted = await this.sendDeliveryPaste(formatted, nativeOwner);

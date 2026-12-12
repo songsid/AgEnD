@@ -46,10 +46,16 @@ interface QueuedHandoffBase {
   signInHeldAt?: number;
 }
 /** A local CLI's record: the transcript file and its offset before the paste. */
-export interface LocalQueuedHandoff extends QueuedHandoffBase { path: string; offset: number; runtime?: never }
+export interface LocalQueuedHandoff extends QueuedHandoffBase { path: string; offset: number; runtime?: never; unwritten?: never }
 /** M-2403: a native or remote pane's record: its runtime transcript reference (the cursor before the paste). */
-export interface RuntimeQueuedHandoff extends QueuedHandoffBase { runtime: RuntimeTranscriptReference; path?: never; offset?: never }
-export type QueuedHandoff = LocalQueuedHandoff | RuntimeQueuedHandoff;
+export interface RuntimeQueuedHandoff extends QueuedHandoffBase { runtime: RuntimeTranscriptReference; path?: never; offset?: never; unwritten?: never }
+/**
+ * M-4446: a person's message the daemon held (waiting for the CLI to start or for its prompt) when a stop fenced its
+ * writes: never written to any pane, so there is no transcript to judge and nothing the next CLI could already have.
+ * The next CLI sends it once; the redelivery's own record (or its removal) takes over right before its paste.
+ */
+export interface UnwrittenQueuedHandoff extends QueuedHandoffBase { unwritten: true; path?: never; offset?: never; runtime?: never }
+export type QueuedHandoff = LocalQueuedHandoff | RuntimeQueuedHandoff | UnwrittenQueuedHandoff;
 
 function validRuntime(v: unknown): boolean {
   try { validateRuntimeTranscriptReference(v); return true; } catch { return false; }
@@ -58,10 +64,11 @@ function validRuntime(v: unknown): boolean {
 function isEntry(v: unknown): v is QueuedHandoff {
   if (!v || typeof v !== "object") return false;
   const e = v as Record<string, unknown>;
-  const local = typeof e.path === "string" && Number.isSafeInteger(e.offset) && (e.offset as number) >= 0 && e.runtime === undefined;
-  const runtime = e.path === undefined && e.offset === undefined && validRuntime(e.runtime);
+  const local = typeof e.path === "string" && Number.isSafeInteger(e.offset) && (e.offset as number) >= 0 && e.runtime === undefined && e.unwritten === undefined;
+  const runtime = e.path === undefined && e.offset === undefined && e.unwritten === undefined && validRuntime(e.runtime);
+  const unwritten = e.unwritten === true && e.path === undefined && e.offset === undefined && e.runtime === undefined;
   return typeof e.id === "string" && typeof e.marker === "string" && typeof e.backend === "string"
-    && (local || runtime)
+    && (local || runtime || unwritten)
     && typeof e.content === "string" && (e.wire === undefined || typeof e.wire === "string") && !!e.meta && typeof e.meta === "object" && !Array.isArray(e.meta)
     && Object.values(e.meta as object).every(x => typeof x === "string")
     && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries)

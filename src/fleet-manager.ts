@@ -2431,6 +2431,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         handOffInFlight: this.handOffsInFlight.has(name),
         ipcConnectInFlight: this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name),
         pendingIdleGated: this.hasPendingIdleGatedDelivery(name), webEchoTail: this.webChannelEchoTails.has(name),
+        pasteQueued: this.daemons.get(name)?.hasQueuedPaste?.() === true,
       };
     });
     return {
