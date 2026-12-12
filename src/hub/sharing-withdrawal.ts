@@ -1,3 +1,4 @@
+import { settleDelivery } from "./rooms/delivery-state.js";
 /** Withdrawal closes pending outcomes in the same transaction, without releasing any later answer or history. */
 import type Database from "better-sqlite3";
 import type { HubCore } from "./http/core.js";
@@ -20,8 +21,7 @@ export function settleSharingWithdrawal(db: Database.Database, core: HubCore, tx
       result.direct.push(row.id);
     }
     for (const row of db.prepare("SELECT id,reply_id,room_id FROM hub_room_deliveries WHERE exposure_id=? AND owner=? AND (state IN ('queued','sent') OR state='retired' AND reason_code='publication-changed') AND exposure_revision<=?").all(id, exposure.owner, throughRevision) as { id: string; reply_id: string; room_id: string }[]) {
-      db.prepare("UPDATE hub_room_deliveries SET state='retired',reason_code='owner-stopped-sharing' WHERE id=?").run(row.id);
-      db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(row.reply_id);
+      if (!settleDelivery(db, row.id, { kind: "stop-sharing" })) continue;
       core.audit(tx, { requestId: row.id, actor: { kind: "local-host" }, action: "room.question.not-answered", result: "completed", reasonCode: "owner-stopped-sharing",
         messageId: row.reply_id, roomId: row.room_id, exposureId: id, ownerAtEvent: personFromString(exposure.owner), ...(exposure.fleet_id ? { fleetId: exposure.fleet_id } : {}) });
       result.group.push(row.id);

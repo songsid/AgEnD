@@ -346,10 +346,19 @@ export class HubCatalogService {
     // A grant may precede its recipient's first sign-in. Resolve display labels by the grant's immutable key,
     // without manufacturing a Hub person row. Existing signed-in people's labels retain the normal path.
     const recipientNames = new Map<string, { login: string; displayName?: string } | null>();
+    const missing = new Map<string, PersonKey>();
     for (const exposure of initial.mine) for (const grant of exposure.grants) {
       if (grant.subject.kind !== "person") continue;
       const id = personKeyString(grant.subject.person);
-      if (!grant.subjectLogin && !recipientNames.has(id)) recipientNames.set(id, await this.core.current(grant.subject.person));
+      if (!grant.subjectLogin) missing.set(id, grant.subject.person);
+    }
+    // Keep directory admission and eligibility checks per recipient. Bound each wave so
+    // one owner's list cannot consume the entire Hub pool or start more work after failure.
+    const entries = [...missing];
+    for (let i = 0; i < entries.length; i += 4) {
+      await Promise.all(entries.slice(i, i + 4).map(async ([id, key]) => {
+        recipientNames.set(id, await this.core.current(key));
+      }));
     }
     if (recipientNames.size) await ctx.current();
     const mine = initial.mine.map(exposure => ({ ...exposure, grants: exposure.grants.map(grant => {

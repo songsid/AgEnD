@@ -1,3 +1,4 @@
+import { settleAssistant, interruptAssistantCalls } from "./delivery-state.js";
 /** Local room assistant jobs use the host's injected worker port, not a fabricated Fleet exposure. */
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -67,8 +68,7 @@ export class HubRoomAssistant {
   }
   start(): void {
     // A prior external call has an uncertain result after a crash; never run that input again automatically.
-    this.core.atomic(db => { db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id IN (SELECT reply_id FROM hub_room_assistant_calls WHERE state='working')").run();
-      db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='interrupted' WHERE state='working'").run(); });
+    this.core.atomic(interruptAssistantCalls);
     this.wake();
   }
   wake(): void {
@@ -86,8 +86,7 @@ export class HubRoomAssistant {
   }
   private fail(call: Call, phase = "unavailable", code?: string): void {
     if (!this.live()) return;
-    const changed = this.core.atomic(db => { const result = db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='unavailable' WHERE id=? AND state IN ('queued','working')").run(call.id);
-      db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(call.reply_id); return result.changes; });
+    const changed = this.core.atomic(db => settleAssistant(db, call.id, "failed"));
     if (changed) { this.warn(call, phase, code); this.changed(call); }
   }
   private async run(call: Call): Promise<void> {
@@ -105,8 +104,7 @@ export class HubRoomAssistant {
         phase = "payload-read";
         const bytes = this.core.deps.content.get(call.payload_ref)?.question;
         if (!bytes || hash(bytes) !== call.payload_digest) throw new HubProtocolError("uncertain");
-        db.prepare("UPDATE hub_room_assistant_calls SET state='working' WHERE id=? AND state='queued'").run(call.id);
-        db.prepare("UPDATE hub_room_posts SET stage='working' WHERE id=?").run(call.reply_id);
+        settleAssistant(db, call.id, "working");
         this.core.audit(tx, { requestId: call.id, actor: { kind: "person", person: personFromString(call.asker) }, action: "room.assistant-started", result: "completed", roomId: call.room_id, messageId: call.parent_id });
         return JSON.parse(bytes) as Input;
       }, permission);
@@ -122,10 +120,8 @@ export class HubRoomAssistant {
       phase = "answer-commit";
       this.core.atomic((db, tx) => {
         if (this.core.deps.roomAssistant !== port || !this.valid(db, call)) throw new HubProtocolError("revoked");
-        const seq = (db.prepare("SELECT COALESCE(MAX(sequence),0)+1 n FROM hub_room_posts WHERE room_id=?").get(call.room_id) as { n: number }).n;
         const answerRef = this.core.deps.content.put(tx, { question: answer.text });
-        db.prepare("UPDATE hub_room_posts SET stage='answered',sequence=?,created_at=?,content_ref=? WHERE id=?").run(seq, this.core.now(), answerRef, call.reply_id);
-        db.prepare("UPDATE hub_room_assistant_calls SET state='answered',reason=NULL WHERE id=?").run(call.id);
+        settleAssistant(db, call.id, { ref: answerRef, at: this.core.now() });
         this.core.audit(tx, { requestId: call.id, actor: { kind: "person", person: personFromString(call.asker) }, action: "room.assistant-answer", result: "completed", roomId: call.room_id, messageId: call.reply_id, contentRef: answerRef });
       }, final);
       this.changed(call);

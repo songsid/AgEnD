@@ -106,7 +106,8 @@ it.each(scenarios)("M3935 $name", async scenario => {
     if(scenario.cancel){
       if(scenario.cancel==="close")await client.close();
       else if(scenario.cancel==="replace")r.server.fenceFleet(profile.fleetId,"replaced");
-      else await r.server.send(profile.fleetId,{v:1,type:"revoke",requestId:randomUUID(),linkEpoch:link.linkEpoch,payload:{revocationVersion:link.revocationVersion+1,reasonCode:"revoked",scope:{kind:"grant",grantId:randomUUID()}}});
+      else r.server.fenceFleet(profile.fleetId,"revoked");
+      if(scenario.cancel==="revoke")await vi.waitFor(()=>expect(link.current()).toBe(false));
       await new Promise(resolve=>setTimeout(resolve,1150));
       expect(requests.filter(x=>x.messageId===target)).toHaveLength(1);
       expect(((client as any).questionWork?.size??0)).toBe(0);return;

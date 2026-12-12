@@ -44,5 +44,5 @@ it("the current member ignores an older Hub's page-sharing offer and still publi
   close.push(() => service.close());
   await service.start();
   await vi.waitFor(() => expect(net.received.filter(f => f.type === "exposure.snapshot")).toHaveLength(1));
-  expect(net.received.filter(f => f.type === "agent.catalog" || f.type === "exposure.request-result")).toEqual([]);
+  expect(net.received.filter(f => ["agent.catalog", "exposure.request-result"].includes(f.type))).toEqual([]);
 });
