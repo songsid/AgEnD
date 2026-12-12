@@ -363,4 +363,40 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.wroteToDaemon.get("w")).toBe(proc);
     expect((h.fm as any).inputsStampedNow("w")).toBe(1);
   });
+
+  it("M-4418 (Prism on #5166): the quiet proof binds the input numbers — an input after the probe asks again; one after the proof, before the hand-off, fails the send; the conclusion's own write does not", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    let opts: any;
+    let afterProof: (() => void) | null = null;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => { opts = o; const ok = await o.beforeInput(); if (ok) afterProof?.(); return ok; }) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    (h.fm as any).inputsStamped.set(proc, 1);
+    let probes = 0, sneak = true;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") {
+        probes++;
+        if (sneak) { sneak = false; (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, content: "a raw paste" }); }   // after the probe went
+        const through = (h.fm as any).inputsStampedNow("dev-sub1");
+        queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through }));
+      }
+      return true;
+    } });
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(probes).toBeGreaterThanOrEqual(2);                                   // the first proof did not stand: asked again
+    expect(typeof stamped).toBe("number");
+    // Proven at mark 2. The conclusion's own write (mark 3, its text) keeps the fence; any other input fails it.
+    expect(opts.stillCurrent()).toBe(true);
+    (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, content: "conclude" });
+    expect(opts.stillCurrent()).toBe(true);
+    (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, content: "a raw paste" });
+    // Again: an input lands between the proof and the hand-off.
+    afterProof = () => { (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, content: "another raw paste" }); };
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: () => {} })).toBe(true);
+    expect(opts.stillCurrent()).toBe(false);                                     // the send's own check refuses the hand-off
+  });
 });
