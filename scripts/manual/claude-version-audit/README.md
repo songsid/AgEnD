@@ -598,3 +598,40 @@ The binaries were 2.1.340 (sha256 `cbb5466c580f0d0dbff671571eba215867736d43af8e7
 - **Classification:** with the fix, the production predicates read all 112 captures alike on both versions except `132-danger-fast` (the instant-key race, as in 2.1.340's audit). On the base code, 35 of 2.1.341's captures read differently.
 - **Fixtures:** `tests/fixtures/claude-2.1.341-*.pane.txt` (the 2.1.340 set, each from its 2.1.341 capture; the live cold-resume frames; `bash-permission-3opt` from `bash-3opt.sh`; `error-429-retrying-no-wait` is the real attempt-5 frame with its wait replaced; new: `trust-new-folder`, `trust-worktree`, `trust-worktree-down`, `trust-repo-settings`), held by `tests/claude-2.1.341-screens.test.ts`, whose M-4359 blocks compare every changed screen with its 2.1.340 twin and with its own hint row capitalised. The setup-token stream and the login-time-limit screen are not re-captured (no test reads them at 2.1.341).
 - **Shipped ledger:** not in this PR; 2.1.341 is marked audited after the merge.
+
+## 2.1.341 → 2.1.346: no detector change (2026-12-12, M-4447; continues M-4414)
+
+The binaries were 2.1.341 (sha256 `7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa`) and 2.1.346 (sha256 `b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06`), both byte-identical to the host's `~/.local/share/claude/versions/`. The host had already self-updated to 2.1.346 (2.1.345, sha256 `ae700e8e…`, was never the fleet's: agents went from the 2.1.345 binary on their next restart). The precheck said MAJOR (hard=7).
+- **Precheck:**
+  - Missing: one literal, "a remote cloud agent". It was one source suffix of the shell-command title (`SHELL_TITLE`), removed with no replacement. The other forms still match.
+  - Appeared: "esc to cancel" (a standalone hint; the /teleport loading screen ends in one, and no detector reads it), "nter to continue" and "nter to confirm".
+  - Prompt-like strings that were new only because text near them changed: the trust, `--add-dir`, "Yes, allow reading from", "Continue this session in the cloud?" and the usage-limit strings. Each count is the same in 2.1.341.
+  - "Allow Claude to run this command?" is auto mode's block question; AgEnD never launches auto mode.
+- **Passes:** `OLD=341 NEW=346 PORT=18346`.
+  - pass1, extra–extra7, `trust-repo.sh`, `trust-worktree.sh`, `trust-hooks.sh`, `bash-3opt.sh`, `danger-probe.sh`, `mv-accept-edits.sh`, `unsent-prompt.sh`, `mcp-tool-prompt.sh` (each version as `NEW`), `signin-screens.sh` and `errors-final.sh`.
+  - Then `m4447-screens.sh` (new).
+  - Then `cold-resume/rig.sh up 346` and `live.mts` 341-lookup, 341-summary-lookup, 346-lookup, 346-nolookup, 346-summary-lookup, 346-summary-noidle: **6/6 PASS**.
+  - Three rig slots: 13:11–13:19Z, 13:21–13:23Z and 13:30–13:47Z.
+- **Classification:** the production predicates read all 113 captures and every 429/500/401/529 error frame alike on both versions.
+  - Exceptions: `132-danger-fast` (the instant-key race, as in every audit since 2.1.304: 2.1.346 still shows the menu with the cursor on No, 2.1.341 had already declined), and E400LONG frame 1 (typing timing).
+  - `danger-probe.sh` declined 16/16 on each version.
+  - The final error rows (429, 529, 500, 401, 400-min) are word for word the same.
+  - #5165's dangerous-command detectors (state, shell-card proof, Cancel card, selection card, "select No") read 2.1.341's and 2.1.346's `99-dangerous-rm` alike, and M-4414's 2.1.345/2.1.346 captures too. M-4414's 345 → 346 DIFF there was the auto-block countdown only (1:53 / 1:54).
+- **Changed on screen, read by nothing in AgEnD** (noted in case a future detector reads them):
+  - The context-limit error: "Context limit reached · /compact or /clear to continue" is now "Prompt is too long · compacted, but the request is still about 213.5k tokens, over the 200k context limit · send another message or /compact to compact more (this may take several tries) · /clear to start fresh".
+  - The permission-mode footer gains " · ← for agents".
+  - An "◐ medium · /effort" marker appears right-aligned above the input box. The box's footer rows are unchanged, and `readClaudeInputBox` reads it as before.
+- **The precheck's screens, live on both versions** (`m4447-screens.sh`, in a loopback-only namespace: `unshare -rn`). Each 2.1.341 and 2.1.346 capture is identical:
+  - **A folder in a repository that holds the home folder:** "This repository holds your home folder. Saying yes trusts every folder in it …". Held for a person, as the whole-repository trust dialog. The "Trust repo and home folder:" title is not shown at 160 columns.
+  - **`--add-dir` with an untrusted folder:** "Adding a new directory: … Your answer holds for this session …", with "No, start without it" / "Yes, add it" and "enter to confirm · esc to exit". Nothing in AgEnD answers it. **Known and harmless:** AgEnD never passes `--add-dir`, and Enter (the default, "No, start without it") starts cleanly.
+  - **A Read outside the workspace in a manual permission mode:** the "Read file" prompt, "1. Yes / 2. Yes, allow reading from <folder> during this session / 3. No". **Nothing reads it:** no card, nothing on Needs you; the agent waits at the terminal. That is the same in 2.1.341 and tracked as M-4450. Nothing answers it either; it is never answered Yes.
+  - **The usage-limit pause** (a claude.ai-shaped home with fake tokens; the mock's `QUOTA` keyword answers 429 with the subscription's unified rate-limit headers):
+    - the transcript records "You've hit your 5-hour limit · resets …" (an `isApiErrorMessage` 429) and the informational note "Usage limit reached · set to continue automatically at …";
+    - `CLAUDE_USAGE_LIMIT_PAUSE` reads the note on both versions;
+    - " · esc to cancel" appears only on the pane's footer row ("Continuing automatically at … · esc to cancel"), which AgEnD does not read.
+  - **/teleport** (AgEnD never sends it): with an API key, "/teleport needs a Claude subscription"; on a claude.ai-shaped home, "Teleport · Loading cloud sessions… · esc to cancel" (no network in the namespace). "Continue this session in the cloud?" needs the cloud API, which the rig does not reach; its strings are unchanged from 2.1.341.
+- **Fixtures:** `tests/fixtures/claude-2.1.346-*.pane.txt`, held by `tests/claude-2.1.346-screens.test.ts`:
+  - the 2.1.341 set, each from its 2.1.346 capture (`titled-box` stays 2.1.341's live fleet capture);
+  - `danger-enter-swallowed` from `132-danger-fast`;
+  - new: `trust-home-repo`, `add-dir-dialog`, `read-outside-prompt`, `usage-limit-pause` (+ `usage-limit-transcript.jsonl`), `teleport-api-key`, `teleport-loading`, `context-limit`, `prod-first-footer`.
+- **Shipped ledger:** not in this PR; 2.1.346 is marked audited after the merge.

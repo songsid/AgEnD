@@ -96,6 +96,11 @@ const CASES: Record<string, { v: string; width: number; flags: Record<string, un
   "341-nolookup": { v: "341", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
   "341-summary-lookup": { v: "341", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
   "341-summary-noidle": { v: "341", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
+  // M-4447 (2.1.346 audit): the precheck counted "Esc to cancel" (the resume footer) 2 → 1 and the body's "and is" 416 → 422.
+  "346-lookup": { v: "346", width: 160, flags: { tengu_amber_tally: TIER } },
+  "346-nolookup": { v: "346", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
+  "346-summary-lookup": { v: "346", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
+  "346-summary-noidle": { v: "346", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 
