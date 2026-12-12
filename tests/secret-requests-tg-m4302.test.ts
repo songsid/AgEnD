@@ -150,6 +150,18 @@ describe("§4.4 the fleet: a Telegram ask", () => {
     expect(sent.text).toBe("I need a token.\n\n🔒 w asks Ann for the secret \"gh\". AgEnD saves it encrypted for w.");
     expect(h.fm.webChatHistory.list("w").at(-1)!.secretRequest).toMatchObject({ for: "Ann", where: "telegram", state: "open" });
   });
+  it("uses private instructions for an open HTTP link even when the configured hostname matches", async () => {
+    const h = fleet();
+    h.any.fleetConfig.web = { public_link: { hostname: "desk.example.org" } };
+    h.any.publicWebLink = { openSignin: () => ({ url: "http://desk.example.org/" }) };
+    await h.reply({ text: "x", secret_request: { name: "gh", for: "Ann@tg#7" } });
+    const { urlButtons, replyButtons } = h.rec.sends[0]!.opts;
+    expect(urlButtons).toBeUndefined();
+    expect(replyButtons).toEqual([{ id: expect.stringMatching(/^sr:[0-9a-f]{32}$/), label: "Open web form" }]);
+    const notice = vi.fn();
+    h.bus.emit("secret_request_click", { id: replyButtons[0].id.slice(3), userId: "7", notice });
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("dashboard"));
+  });
   it("in the person's private chat: a callback button for private instructions", async () => {
     const h = fleet();
     await h.reply({ chat_id: "7", text: "x", secret_request: { name: "gh", for: "Ann@tg#7" } });

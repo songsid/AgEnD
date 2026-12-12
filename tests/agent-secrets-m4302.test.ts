@@ -347,6 +347,7 @@ it("the level route requires verified explicit confirmation, stays revision-boun
   const list = await web(h, "GET", "/ui/secrets?instance=general", who);
   const row = list.body.secrets[0];
   expect(row).toMatchObject({ canLower: true, level: "top_secret" });
+  expect(row).not.toHaveProperty("savedBy");
   const body = { name: "gh", instance: "general", revision: row.revision, level: "secret", confirm: true };
   const change = (actor: Who, over = {}) => web(h, "POST", "/ui/secrets/level", actor, { ...body, ...over });
   expect((await change(session(h, { authorized: false }))).status).toBe(403);

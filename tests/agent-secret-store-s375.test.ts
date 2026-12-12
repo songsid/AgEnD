@@ -112,6 +112,18 @@ it("only the original saver can explicitly lower the exact current revision", ()
   expect(() => store.get("token", "raw")).toThrow("refused");
 });
 
+it("a Hub replacement can raise protection but even its confirmed saver cannot lower it locally", () => {
+  const { store } = world();
+  const hub = { ...owner, source: "hub" as const };
+  store.put("token", sample, { ...hub, level: "secret" });
+  const raised = store.put("token", sample, { ...hub, replace: true, level: "top_secret" });
+  expect(raised).toMatchObject({ source: "hub", level: "top_secret", savedBy: owner.savedBy });
+  const revision = store.use("token").revision;
+  expect(() => store.changeLevel("token", revision, owner.savedBy, "secret", true)).toThrow("refused");
+  expect(store.use("token")).toMatchObject({ revision, level: "top_secret" });
+  expect(() => store.get("token", "raw")).toThrow("refused");
+});
+
 it("reports only a use count and safe executable name for the current value", () => {
   const { store } = world();
   store.put("token", sample, owner);
