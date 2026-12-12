@@ -347,4 +347,20 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 1500, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
     expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(false);
   });
+
+  it("M-4418 (Prism on #5166): a direct numbered write (a steer through the client, not deliverToInstance) marks its process as written to", () => {
+    const h = fleet();
+    const proc = {};
+    h.fm.daemons.set("w", proc);
+    const b: any = { connected: true, send: () => true };
+    (h.fm as any).stampInputs("w", b);
+    expect(h.fm.wroteToDaemon.has("w")).toBe(false);
+    b.send({ type: "query_instance_state" });                                   // not input: no mark
+    expect(h.fm.wroteToDaemon.has("w")).toBe(false);
+    b.send({ type: "steer", content: "first, direct" });
+    // The reconnect rule (a client replaced after a write to this same process) now sees it, so the next close asks
+    // the drain proof for this number.
+    expect(h.fm.wroteToDaemon.get("w")).toBe(proc);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(1);
+  });
 });

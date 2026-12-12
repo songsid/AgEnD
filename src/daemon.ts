@@ -7073,14 +7073,25 @@ export class Daemon extends EventEmitter {
     this.inputSeqThrough = seq;
     while (this.inputSeqAhead.delete(this.inputSeqThrough + 1)) this.inputSeqThrough++;
   }
-  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0) this.inputsSettledAt = Date.now(); }
+  /**
+   * M-4418 (Prism on #5166): inputs on the other turn-producing routes (raw_paste, steer, btw, a schedule's trigger),
+   * from receipt until the chain each joined (the paste lock, the steer lock, the wake) settles — waiting there, they
+   * are on their way too.
+   */
+  private routedInputsPending = 0;
+  private holdRoutedInput(settled: Promise<unknown>): void {
+    this.routedInputsPending++;
+    void Promise.resolve(settled).catch(() => {}).finally(() => { this.routedInputsPending--; this.noteInputsSettled(); });
+  }
+  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0) this.inputsSettledAt = Date.now(); }
   /**
    * M-4350: whether any received input is still on its way into the pane (admitted, queued, or being written), and
    * when the last one finished. A sub-topic's conclusion prompt goes in only on an idle observed after that moment:
    * every earlier input was then pasted and its turn ended before the prompt's stamp.
    */
   deliveryQueueState(): { empty: boolean; settledAt: number } {
-    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && !this.paneWriteLock.isBusy, settledAt: this.inputsSettledAt };
+    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0 && !this.paneWriteLock.isBusy,
+      settledAt: this.inputsSettledAt };
   }
 
   getWorkingRecoveryState(): RecoveryLive {
@@ -7334,21 +7345,25 @@ export class Daemon extends EventEmitter {
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
+      this.holdRoutedInput(this.pasteLock);   // M-4418: until the paste lock it joined (its wake and write) settles
     } else if (msg.type === "config_update") {
       this.applyConfigUpdate(msg.config);
     } else if (msg.type === "steer") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.steerMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "btw") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.btwMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "fleet_schedule_trigger") {
       const payload = msg.payload as Record<string, unknown>;
       const meta = msg.meta as Record<string, string>;
       const deliveryEpoch = this.captureDeliveryEpoch(msg.delivery_epoch);
-      void this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
+      // M-4418: on its way from receipt until it is in the paste queue (which counts it from there) or the wake failed.
+      this.holdRoutedInput(this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
         this.logger.error({ err: (err as Error).message }, "Wake failed for scheduled delivery");
-      });
+      }));
     } else if (msg.type === "query_instance_state") {
       void this.respondToInstanceStateQuery(msg, undefined, send);
     } else if (msg.type === "sub_topic_quiet_probe") {

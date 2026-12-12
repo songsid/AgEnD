@@ -19240,7 +19240,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!daemon || typeof daemon !== "object" || this.daemons.get(name) !== daemon) return false;
       const n = (this.inputsStamped.get(daemon) ?? 0) + 1;
       const ok = raw({ ...msg, inputSeq: n });
-      if (ok) this.inputsStamped.set(daemon, n);
+      // Prism on #5166: written to this process, whatever the path (a direct steer, btw or raw send too) — a reconnect
+      // after it is then unproven until the drain proof covers this number.
+      if (ok) { this.inputsStamped.set(daemon, n); this.wroteToDaemon.set(name, daemon); }
       return ok;
     };
   }
