@@ -2175,6 +2175,14 @@ program
       // With the switch on, say why today's updater runs (a readiness check that had no answer says that too).
       if (switchedOn && "phase" in choice && choice.phase === 1) {
         console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update that couldn't claim the machine keeps it" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
+        // M-4443: the readiness check is why (the first condition after the switch): name the checks that weren't ok.
+        if (readiness && readiness.source !== "none" && readiness.preflight.class !== "self") {
+          // Prism #5194: a diagnostic only — whatever it meets, it never stops the hand-off to the selected updater.
+          try {
+            const [{ preflightNotOkLines }, { tForLocale }] = await Promise.all([import("./update-readiness.js"), import("./locale.js")]);
+            for (const line of preflightNotOkLines(readiness.preflight, (key, ...args) => tForLocale("en", key, ...args))) console.log(`    · ${line}`);
+          } catch { /* the checks go unnamed; the update goes on */ }
+        }
       }
       if ("refuse" in choice) { refuseUpdate(choice.why); return; }
       if (choice.phase === 2 && targetVersion && npmPrefixFound && !needsSudo) {
