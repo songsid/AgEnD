@@ -102,7 +102,7 @@ export function createChatStore(deps) {
   /** Tell subscribers what changed: `kind` "msgs" (the thread redraws) or "state" (everything else). `rev` counts the
    *  changes, so a view that subscribes after it was drawn can tell whether it missed one (#4936 review). */
   let rev = 0;
-  function changed(instance, kind = "state") { rev++; for (const fn of [...subs]) fn(instance, kind); }
+  function changed(instance, kind = "state", ...detail) { rev++; for (const fn of [...subs]) fn(instance, kind, ...detail); }
   async function api(method, path, body, signal) {
     const o = { method, headers: { "Content-Type": "application/json" } };
     if (body) o.body = JSON.stringify(body);
@@ -467,7 +467,7 @@ export function createChatStore(deps) {
     if (quote) delete s.replies[target];
     changed(target, "msgs");
     changed(target);
-    changed(target, "sent");          // your own message: the thread goes to the bottom
+    changed(target, "sent", { boot: e.boot, id: e.id });          // your own message: the thread goes to the bottom
     return pump(target);
   }
   /** Take this chat's waiting sends, one after another. */

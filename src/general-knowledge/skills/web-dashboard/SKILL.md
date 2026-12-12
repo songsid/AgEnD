@@ -260,9 +260,10 @@ full-width punctuation (it ends at the first one, #3716). There is no @-autocomp
 them: "N running", "N finished", "Main Agent task: …" (up to 16 recent). A fleet admin sees it over the public link too
 (M-3278); guests never.
 
-**Activity steps (#3709, #3738, alpha).** For a fleet admin, an agent's work shows in the chat: while it works, one live
-line above where its reply will come (the current step · N tools · elapsed; grok says **Reasoning…**, **Running a
-tool…** and so on); opened, the steps, newest in bold; once it replied, one line **Tool history · used N tools** above
+Sent bubbles slide up, replies fade in at the start and tool icons fade to done once. Reduced motion skips all three.
+
+**Activity steps (#3709, #3738, alpha).** Fleet admins see a live line (current step · N tools · elapsed, e.g. grok's
+**Reasoning…**, **Running a tool…**). Expand for steps, newest in bold. Afterward, **Tool history · used N tools** sits above
 the reply. **⋯ → Show activity** turns it on or off for you; **Show thinking** is off by default. It follows the agent's
 **Tool progress** (Off shows no block). An agent whose steps aren't readable here (muse, opencode, kiro) gets only the line
 "This agent's steps are not shown in the chat; this line only says it is working." Codex has the block: its steps come from its

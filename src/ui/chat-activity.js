@@ -167,6 +167,7 @@ export function ActivityBlock({ group, ctx, now: clock }) {
   // place of the plain "Working…", and of the newest step while no call is running (that step is over; the phase is now). A phase
   // not known (the server sends none) is the line it was. A running call keeps its own, more exact line.
   const phased = live && group.phase && PHASES.has(group.phase) && !(last && last.kind === "tool" && last.status === "running") ? ta(`ph_${group.phase}`) : "";
+  const finished = last?.kind === "tool" && last.status === "done" && !last.background && !last.exitCode;
   const summary = live
     ? { icon: null, title: phased || (last ? stepLine(last, ctx.paths) : ta("working")), meta: [tools ? ta(tools === 1 ? "tool" : "tools", tools) : "", dur, quiet >= QUIET_MS ? ta("quiet", elapsed(quiet)) : ""].filter(Boolean).join(" · ") }
     : { icon: "tasks", title: tools ? `${ta("history")} · ${tools === 1 ? ta("usedTool") : ta("usedTools", tools)}` : `${ta("activity")} · ${rows.length === 1 ? ta("stepN") : ta("stepsN", countOf(rows))}`, meta: dur };
@@ -182,7 +183,7 @@ export function ActivityBlock({ group, ctx, now: clock }) {
     <summary class="act-sum" onClick=${(e) => { e.preventDefault(); setUser(!open); }} aria-expanded=${open ? "true" : "false"}>
       <span class="act-chev" aria-hidden="true"><${Icon} name="chevron" size=${14} /></span>
       ${live ? html`<span class="spinner act-spin" aria-hidden="true"></span>` : html`<span class="act-ic" aria-hidden="true"><${Icon} name=${summary.icon} size=${14} /></span>`}
-      ${live && icon ? html`<span class="act-ic" aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>` : null}
+      ${live && icon ? html`<span class="act-ic" aria-hidden="true" data-tool-done=${!open && finished ? last.id : null}><${Icon} name=${finished ? "check" : icon} size=${14} /></span>` : null}
       <span class=${`act-title${live ? " act-now" : ""}`}>${summary.title}</span>
       ${summary.meta ? html`<span class="act-meta">${summary.meta}</span>` : null}</summary>
     ${open ? html`<${KeptChoices.Provider} value=${kept.current}><div class="act-body">
@@ -229,9 +230,31 @@ export function mountActivity(node, group, ctx) {
   };
   draw();
   return {
-    update(g) {
+    update(g, liveSteps) {
       if (sameGroup(cur, g) && sameCtx(drawn, ctx())) { cur = g; return; }
+      // Only an incremental feed read can finish a visible step. Restoring a
+      // cached chat, opening details and re-reading the window are snapshots.
+      const before = cur;
       cur = g; draw();
+      if (!liveSteps || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      const running = new Map([...before.items, ...before.trailing]
+        .filter(x => x.kind === "tool" && x.status === "running")
+        .map(x => [String(x.id), x.cat || "other"]));
+      if (!running.size) return;
+      for (const slot of node.querySelectorAll("[data-tool-done]")) {
+        const cat = running.get(slot.dataset.toolDone);
+        const check = slot.firstElementChild;
+        if (!cat || !check?.animate) continue;
+        const timing = { duration: 150, easing: "ease-out" };
+        const previous = node.ownerDocument.createElement("span");
+        previous.className = "act-previous";
+        render(html`<${Icon} name=${CAT_ICON[cat] || CAT_ICON.other} size=${14} />`, previous);
+        slot.append(previous);
+        // Keep the old glyph invisible between the last frame and the finish callback.
+        const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, fill: "forwards" });
+        fade.onfinish = fade.oncancel = () => previous.remove();
+        check.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+      }
     },
     unmount() { render(null, node); },
   };
@@ -392,9 +415,10 @@ export function observeActivity(name, opts) {
       if (s.after !== null) params.after = String(s.after);
       if (s.key) params.key = s.key;
       if (s.skip) params.skip = "1";
+      const restoring = s.stale;   // read clears this on success, even for a retained cursor
       const j = await read(params, false);
       if (j && j.reset) { take(j, true); }
-      if (j) changed();
+      if (j) changed(!restoring && !j.reset);
       if (j && s.after === null && s.key === null && s.info.level !== "off") again = true;     // dropped for a level change: read the window now
     } catch { /* the next tick or poll tries again */ }
     finally { busy = false; if (again && running && !s.dead) { again = false; void pull(); } }

@@ -148,6 +148,30 @@ export function clearRenderedMarkdown() { mdCache.clear(); }
  */
 export function createThread(list, scroller, opts) {
   const nodes = new Map();          // key → { html, node }
+  // The store emits one sent event per local id and one live receipt per boot/id.
+  // Keep only in-flight animations. A fast ack can replace the pending bubble
+  // before its first paint: move the effect, never restart its clock.
+  const entering = new Map();
+  function entryTarget(node, sent) {
+    if (sent) return node.querySelector(".body");
+    const md = node.querySelector(".body .md");
+    return md?.firstElementChild || md;
+  }
+  function enter(message) {
+    const row = nodes.get(msgKey(message));
+    if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const sent = !!row.x.outgoing;
+    const target = entryTarget(row.node, sent);
+    if (!target?.animate) return;
+    const key = sent ? "out:" + row.x.clientId : msgKey(message);
+    const frames = sent
+      ? [{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
+      : [{ opacity: 0 }, { opacity: 1 }];
+    const anim = target.animate(frames, { duration: 150, easing: "ease-out" });
+    entering.set(key, anim);
+    anim.onfinish = anim.oncancel = () => entering.delete(key);
+  }
+
   // A server emoji's picture that does not load reads `:name:` (its alt) instead of an empty box (error does not bubble:
   // caught on the way down).
   list.addEventListener("error", (e) => {
@@ -1013,7 +1037,7 @@ export function createThread(list, scroller, opts) {
     opts.onEmpty(false);
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
-    const added = draw({});
+    const added = draw({ liveSteps: renderOpts.liveSteps });
     if (firstKey === null || startIndex() > 0) { firstKey = msgKey(msgs[startIndex()]); scheduleGrow(); }
     if ("restore" in renderOpts) {
       unseen = 0;
@@ -1067,7 +1091,7 @@ export function createThread(list, scroller, opts) {
           node.className = "activity-row";
           have = { html: "activity", node, x, handle: opts.activity.mount(node, x.group) };
           nodes.set(key, have);
-        } else if (have.x !== x) { have.x = x; have.handle.update(x.group); }
+        } else if (have.x !== x) { have.x = x; have.handle.update(x.group, drawOpts.liveSteps); }
         const want = prev ? prev.nextSibling : list.firstChild;
         if (have.node !== want) list.insertBefore(have.node, want);
         prev = have.node;
@@ -1079,6 +1103,11 @@ export function createThread(list, scroller, opts) {
       if (!have || have.html !== html) {
         const stopped = have ? stopIn(have.node) : [];
         const node = msgNode(html, x, stopped);
+        if (entering.size) {
+          const sent = x.role === "user" && x.clientId;
+          const anim = entering.get(sent ? "out:" + x.clientId : key);
+          if (anim?.effect) anim.effect.target = entryTarget(node, sent);
+        }
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
@@ -1260,6 +1289,8 @@ export function createThread(list, scroller, opts) {
    */
   function park() {
     parked = true;
+    for (const anim of entering.values()) anim.cancel();
+    entering.clear();
     watchReader(scroller, false);
     if (P()) P().stopAll("leave");
     for (const node of list.querySelectorAll(".html-card[data-att], .text-card[data-att]")) { const f = cardDrop.get(node); if (f) f(); }
@@ -1302,5 +1333,5 @@ export function createThread(list, scroller, opts) {
     if (!button) return false;
     openPicker(button); return true;
   }
-  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
+  return { render, enter, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
 }
