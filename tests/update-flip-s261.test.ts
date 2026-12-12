@@ -395,3 +395,27 @@ describe("Prism #5177 round 5: the lock-ownership model (PR comments 7648840089,
     expect(runner).toMatch(/\[home, `recover:\$\{attemptId\}`, \{ file: HOME_UPDATE_LOCK_FILE, name: "home update lock" \}\]/);
   });
 });
+
+describe("S-261 (the #5177 proof run): a service definition with identical bytes is never rewritten — no new mtime, no spurious reload need", () => {
+  it("writeIfChanged: identical bytes → not written (the mtime stays); different or absent → written", async () => {
+    const { writeIfChanged } = await import("../src/service-installer.js");
+    const { statSync, utimesSync, writeFileSync: write } = await import("node:fs");
+    const home = scratch(), unit = join(home, "com.agend.fleet.service"), text = "[Service]\nExecStart=/p/bin/agend fleet start\n";
+    write(unit, text);
+    const old = new Date("2026-12-01T00:00:00Z");
+    utimesSync(unit, old, old);
+    expect(writeIfChanged(unit, text), "identical").toBe(false);
+    expect(statSync(unit).mtimeMs, "the mtime is the old one: systemd sees no change").toBe(old.getTime());
+    expect(writeIfChanged(unit, text + "OOMPolicy=continue\n"), "different").toBe(true);
+    expect(readFileSync(unit, "utf8")).toBe(text + "OOMPolicy=continue\n");
+    expect(writeIfChanged(join(home, "absent.service"), text), "absent").toBe(true);
+  });
+
+  it("installService writes the systemd unit and the launchd plist only through writeIfChanged", () => {
+    const src = readFileSync(new URL("../src/service-installer.ts", import.meta.url), "utf8");
+    const fn = src.slice(src.indexOf("export function installService("), src.indexOf("export function writeIfChanged("));
+    expect(fn).toMatch(/writeIfChanged\(plistPath, renderLaunchdPlist\(vars\)\);/);
+    expect(fn).toMatch(/writeIfChanged\(unitPath, renderSystemdUnit\(vars\)\);/);
+    expect(fn, "no unconditional write left").not.toMatch(/writeFileSync\(/);
+  });
+});

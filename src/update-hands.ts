@@ -131,7 +131,7 @@ export interface RefreshEnv {
 
 export type RefreshOutcome =
   | { kind: "refreshed"; reloaded: boolean; note: string }
-  | { kind: "unchanged"; note: string }
+  | { kind: "unchanged"; note: string; reloaded?: true }
   | { kind: "skipped" | "failed"; warning: string; command: string };
 
 /**
@@ -153,15 +153,19 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
   const before = x.readFile(i.service.fragmentPath);
   const wrote = x.run(i.bin, ["install", "--no-activate"]);
   if (wrote.status !== 0) return { kind: "failed", warning: `the service definition couldn't be refreshed (exit ${wrote.status ?? "unknown"})`, command };
-  if (x.readFile(i.service.fragmentPath) === before) return { kind: "unchanged", note: "the service definition is already current" };
+  const changed = x.readFile(i.service.fragmentPath) !== before;
+  // S-261 (the #5177 proof run): systemd is asked whether it needs a reload WHETHER OR NOT the bytes changed — an install
+  // that rewrote identical bytes (an older target's installer does) still left NeedDaemonReload=yes, and the next update
+  // read "unit reload pending" (admin-only). A reload only when systemd says it needs one.
   const user = x.uid() !== 0 ? ["--user"] : [];
   const shown = x.run("systemctl", [...user, "show", "-p", "NeedDaemonReload", "--value", i.service.unit]);
   let reloaded = false;
   if (shown.status === 0 && shown.stdout.trim() === "yes") {
     if (x.run("systemctl", [...user, "daemon-reload"]).status !== 0) {
-      return { kind: "failed", warning: "the service definition was refreshed, but systemd couldn't reload it", command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
+      return { kind: "failed", warning: changed ? "the service definition was refreshed, but systemd couldn't reload it" : "systemd needs a reload of the service definition, and it couldn't be done", command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
     }
     reloaded = true;
   }
+  if (!changed) return { kind: "unchanged", note: "the service definition is already current", ...(reloaded ? { reloaded: true as const } : {}) };
   return { kind: "refreshed", reloaded, note: "the service definition was refreshed; it applies at the next restart" };
 }
