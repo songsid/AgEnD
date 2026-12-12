@@ -362,10 +362,10 @@ export function setAuthCheckRunnerForTests(run: AuthCheckRunner | null): void {
   authCheckRunnerOverride = run;
 }
 
-async function runAuthCheckProcess(argv: string[], timeoutMs: number, env?: Record<string, string>): Promise<{ code: number | null; output: string }> {
+async function runAuthCheckProcess(argv: string[], timeoutMs: number, env?: Record<string, string>, replaceEnv = false): Promise<{ code: number | null; output: string }> {
   const { execFile } = await import("./child-process.js");
   return new Promise(resolve => {
-    execFile(argv[0], argv.slice(1), { timeout: timeoutMs, encoding: "utf8", ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
+    execFile(argv[0], argv.slice(1), { timeout: timeoutMs, encoding: "utf8", ...(env ? { env: replaceEnv ? env : { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
       const anyErr = err as (Error & { code?: number | string; killed?: boolean }) | null;
       // A timeout kill or a spawn failure (CLI missing) has no meaningful exit
       // code — that is "unknown", not "logged out".
@@ -440,8 +440,8 @@ export async function checkAuthSignedOut(check: AuthCheck, env?: Record<string, 
     return check.signedOutPattern && check.signedOutPattern.test(output) ? "invalid" : "unknown";
   } catch { return "unknown"; }
 }
-export async function checkAuthStatus(check: AuthCheck, env?: Record<string, string>, args?: readonly string[]): Promise<AuthCheckResult> {
-  const run = authCheckRunnerOverride ?? runAuthCheckProcess;
+export async function checkAuthStatus(check: AuthCheck, env?: Record<string, string>, args?: readonly string[], replaceEnv = false): Promise<AuthCheckResult> {
+  const run: AuthCheckRunner = authCheckRunnerOverride ?? ((argv, ms, vars) => runAuthCheckProcess(argv, ms, vars, replaceEnv));
   const argv = withProfileArgs(check.argv, args);
   try {
     const { code, output } = await (env ? run(argv, AUTH_CHECK_TIMEOUT_MS, env) : run(argv, AUTH_CHECK_TIMEOUT_MS));

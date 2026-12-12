@@ -409,7 +409,7 @@ export interface KeepAliveDeps {
   now?: () => number;
   log(level: "info" | "warn", msg: string, fields: Record<string, unknown>): void;
   /** The folder holding the sign-in: CLAUDE_CONFIG_DIR, or the folder with Codex's `auth.json`. Null: unknown backend. */
-  defaultClaudeEnvToken?(): boolean;
+  claudeEnvToken?(profile: string | null): boolean;
   homeOf(backend: KeepAliveBackend, profile: string | null): string | null;
   /**
    * A run's admission, decided at once: "in_use" when an agent or ClassicBot room is starting or running on this sign-in
@@ -487,9 +487,9 @@ export class SignInKeepAlive {
     return this.running ? this.running.then(() => undefined, () => undefined) : Promise.resolve();
   }
 
-  // An ambient setup-token has no renewable subscription. Preserve the preference for when it is removed.
+  // A keep-alive command would run with the agent token instead of the usage subscription. Preserve the preference for when it is removed.
   private external(backend: string, profile: string | null): boolean {
-    return backend === "claude-code" && profile === null && this.deps.defaultClaudeEnvToken?.() === true;
+    return backend === "claude-code" && this.deps.claudeEnvToken?.(profile) === true;
   }
 
   list(): readonly KeepAliveEntry[] { return this.entries.filter(e => !this.external(e.backend, e.profile)); }

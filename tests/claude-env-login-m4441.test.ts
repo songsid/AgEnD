@@ -48,7 +48,9 @@ it.each(["settings", "environment"])("recognizes the default setup-token from %s
   expect(row.keepAlive).toBeUndefined();
   rmSync(join(home, ".credentials.json"));
   expect(await probeOfflineAuth("claude-code")).toBe("valid");
-  expect(fm.keepAliveService().view("claude-code", "other")).toBeDefined();
+  expect(row.usageSubscription).toBe("ended");
+  expect(fm.keepAliveService().view("claude-code", null)).toBeUndefined();
+  expect((await account()).usageSubscription).toBe("missing");
 });
 
 it("ignores missing, malformed and empty settings and preserves an ended subscription", async () => {
@@ -74,8 +76,8 @@ it("suspends a previously enabled keep-alive without taking a run or losing its 
   expect(service.view("claude-code", null).enabled).toBe(true);
 });
 
-it("does not override a named profile or a managed default credential", async () => {
-  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+it("keeps a default settings token out of named profiles and never overrides a vault binding", async () => {
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }));
   const named = credentialProfileStoreHome(root, "claude-code", "other");
   mkdirSync(named, { recursive: true });
   writeFileSync(join(named, ".credentials.json"), JSON.stringify({ claudeAiOauth: { expiresAt: 0 } }));
@@ -136,4 +138,59 @@ it("refreshes the offline probe signature when user settings appear without incl
   const after = await signature();
   expect(after).not.toBe(before);
   expect(after).not.toContain(token);
+});
+
+it.each(["process", "settings"])("shows the named agent token from %s separately from the usage subscription", async source => {
+  const named = credentialProfileStoreHome(root, "claude-code", "other");
+  mkdirSync(named, { recursive: true });
+  if (source === "process") vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+  else writeFileSync(join(named, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }));
+  const file = join(named, ".credentials.json");
+  writeFileSync(file, JSON.stringify({ claudeAiOauth: { expiresAt: 0, accessToken: "", refreshToken: "" } }));
+  const row = await account("other");
+  expect(row).toMatchObject({ state: "usable", envSetupToken: true, usageSubscription: "ended" });
+  expect(row.reconnect).toBeUndefined();
+  expect(row.keepAlive).toBeUndefined();
+  expect(fm.keepAliveService().view("claude-code", "other")).toBeUndefined();
+  writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: "stored-test", refreshToken: "renew-test", expiresAt: Date.now() + 60_000 } }));
+  expect(await account("other")).toMatchObject({ state: "usable", envSetupToken: true, usageSubscription: "connected" });
+  if (source === "settings") expect((await account()).reconnect).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("the actual subscription check child sees the profile directory but no process token", async () => {
+  const { registerExecutableFixture } = await import("./support/process-guard.js");
+  const cli = join(root, "claude");
+  writeFileSync(cli, `#!/bin/sh
+if [ "\${CLAUDE_CODE_OAUTH_TOKEN+x}" = x ]; then
+  echo '{"loggedIn":true,"authMethod":"oauth_token"}'
+else
+  echo '{"loggedIn":false}'
+fi
+printf '%s' "$CLAUDE_CONFIG_DIR" > "$HOME/observed"
+`, { mode: 0o755 });
+  registerExecutableFixture(cli);
+  vi.stubEnv("PATH", root);
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", token);
+  const { readFileSync } = await import("node:fs");
+  expect(await fm.browserBackendSignIns.deps.checkAuth("claude-code")).toBe("invalid");
+  expect(readFileSync(join(root, "observed"), "utf8")).toBe(home);
+  expect(await fm.profileSignIns.deps.checkAuth("claude-code", "other")).toBe("invalid");
+  expect(readFileSync(join(root, "observed"), "utf8")).toBe(credentialProfileStoreHome(root, "claude-code", "other"));
+  expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(token);
+});
+
+it("masks settings only in the selected profile's subscription status check", async () => {
+  const { setAuthCheckRunnerForTests } = await import("../src/login-flows.js");
+  const named = credentialProfileStoreHome(root, "claude-code", "other");
+  mkdirSync(named, { recursive: true });
+  writeFileSync(join(named, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }));
+  const run = vi.fn(async () => ({ code: 1, output: "" }));
+  setAuthCheckRunnerForTests(run);
+  try {
+    await fm.browserBackendSignIns.deps.checkAuth("claude-code");
+    await fm.profileSignIns.deps.checkAuth("claude-code", "other");
+    expect(run).toHaveBeenNthCalledWith(1, ["claude", "auth", "status"], expect.any(Number), expect.any(Object));
+    expect(run).toHaveBeenNthCalledWith(2, ["claude", "--settings", '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":""}}', "auth", "status"],
+      expect.any(Number), expect.objectContaining({ CLAUDE_CONFIG_DIR: named }));
+  } finally { setAuthCheckRunnerForTests(null); }
 });

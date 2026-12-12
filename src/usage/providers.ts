@@ -563,7 +563,7 @@ export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageSco
   const profileHome = storeHome !== undefined ? resolve(storeHome) : null;
   const file = profileHome !== null
     ? await readClaudeProfileLogin(profileHome)
-    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || join(homedir(), ".claude"));
+    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"));
 
   // Read before anything else: it costs one stat per instance, needs no token,
   // and it is what keeps the panel useful when the API path cannot run at all.

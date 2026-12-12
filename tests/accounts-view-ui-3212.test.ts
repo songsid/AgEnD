@@ -54,11 +54,12 @@ const text = (el: any) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 describe("Settings → Agents → Accounts (#3212)", () => {
   it.each(["en", "zh-TW"])("labels an external setup-token without hiding the account meter (%s)", async language => {
     i18n.setLang(language, { store: false });
-    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0], envSetupToken: true }] }] };
+    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0], envSetupToken: true, usageSubscription: "ended" }] }] };
     await mount();
     const row = rowOf("claude-code", "default");
     expect(text(row.querySelector(".s-auth-state"))).toBe(language === "en" ? "connected" : "已連接");
-    expect(text(row.querySelector(".s-account-meta-bar .tag"))).toBe("setup-token");
+    expect(text(row.querySelector(".s-account-meta-bar .tag"))).toBe(language === "en" ? "Agents: setup-token" : "Agent：setup-token");
+    expect(text(row.querySelector("[data-usage-subscription]"))).toBe(language === "en" ? "Usage needs a sign-in" : "查看用量需要登入");
     expect(text(row.querySelector(".s-account-usage"))).toBe(language === "en" ? "7d37%" : "本週37%");
     expect(row.querySelector(".s-account-signout")).toBeNull();
   });

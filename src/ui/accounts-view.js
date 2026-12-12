@@ -43,7 +43,8 @@ register("accounts", {
   en: {
     title: "Accounts", hint: "Each CLI's connections on this AgEnD host and on paired computers: the default one and named accounts (credential profiles), who uses them and their weekly usage.",
     loading: "Reading accounts…", failed: "Could not read the accounts.", empty: "No CLI is installed or used by an agent on this host.",
-    setupTokenBadge: "setup-token",
+    setupTokenBadge: "Agents: setup-token", usageConnected: "Usage: signed in", usageMissing: "Usage: not signed in",
+    usageEnded: "Usage needs a sign-in", signInForUsage: "Sign in for usage",
     def: "Default connection", profile: "Account “{0}”", state_usable: "connected", state_not_signed_in: "not connected", state_reconnect: "needs reconnecting", state_unknown: "not checked",
     state_not_installed: "not installed", state_too_old: "too old",
     usedBy: "used by {0}", usedByNone: "used by no agent", agents: "{0} agents", agent: "1 agent", channels: "{0} ClassicBot rooms", channel: "1 ClassicBot room",
@@ -78,7 +79,8 @@ register("accounts", {
   "zh-TW": {
     title: "帳號", hint: "這台 AgEnD 主機與已配對電腦上各 CLI 的連接：預設連接與具名帳號、誰在使用，以及每週用量。",
     loading: "正在讀取帳號…", failed: "無法讀取帳號。", empty: "這台主機上沒有安裝或被 Agent 使用的 CLI。",
-    setupTokenBadge: "setup-token",
+    setupTokenBadge: "Agent：setup-token", usageConnected: "用量：已登入", usageMissing: "用量：尚未登入",
+    usageEnded: "查看用量需要登入", signInForUsage: "登入以查看用量",
     def: "預設連接", profile: "帳號「{0}」", state_usable: "已連接", state_not_signed_in: "尚未連接", state_reconnect: "需要重新連接", state_unknown: "未確認",
     state_not_installed: "未安裝", state_too_old: "版本太舊",
     usedBy: "使用者：{0}", usedByNone: "沒有 Agent 使用", agents: "{0} 個 Agent", agent: "1 個 Agent", channels: "{0} 個 ClassicBot 房間", channel: "1 個 ClassicBot 房間",
@@ -441,7 +443,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
         ${row.usedBy.fleetDefault && cli.profiles ? html`<span class="tag s-account-default-tag">${machine ? tx("machineDefaultTag") : tx("fleetDefaultTag")}</span>` : null}</div>
       ${readOnly ? null : html`<span class="s-actions">
         ${canInstall ? html`<${InstallButton} backend=${row.backend} blocked=${running} />` : null}
-        ${row.signIn && typeof onSignIn === "function" ? html`<button type="button" class=${row.state === "not_signed_in" ? "btn btn-sm btn-primary" : "btn btn-sm"} disabled=${running} onClick=${() => onSignIn({ backend: row.backend, ...(row.profile ? { profile: row.profile } : {}), ...(machine ? { machine } : {}),...(managed?{method:row.credential?.kind==="setup-token"?"oauth":"api"}:{}) })}>${row.credential?.kind?credentialText("replace"):row.state === "usable" ? tx("signInAgain") : tx("signIn")}</button>` : null}
+        ${row.signIn && typeof onSignIn === "function" ? html`<button type="button" class=${row.state === "not_signed_in" ? "btn btn-sm btn-primary" : "btn btn-sm"} disabled=${running} onClick=${() => onSignIn({ backend: row.backend, ...(row.profile ? { profile: row.profile } : {}), ...(machine ? { machine } : {}),...(managed?{method:row.credential?.kind==="setup-token"?"oauth":"api"}:{}) })}>${row.credential?.kind?credentialText("replace"):row.envSetupToken ? tx("signInForUsage") : row.state === "usable" ? tx("signInAgain") : tx("signIn")}</button>` : null}
         ${!machine && cli.profiles && row.state !== "not_signed_in" && row.state !== "not_installed" && typeof onMove === "function" ? html`<button type="button" class="btn btn-sm" onClick=${() => onMove(row)}>${tx("moveHere")}</button>` : null}
         ${canSignOut && !machine && !row.profile && row.signIn ? html`<button type="button" class="btn btn-sm s-account-switch" disabled=${running} onClick=${() => onSignOut(row, "switch")}>${manageWords.switchAccount()}</button>` : null}
         ${managed&&row.credential?.kind?html`<button type="button" class="btn btn-sm danger" disabled=${running} onClick=${()=>removeClaudeCredential(row.profile)}>${credentialText("remove")}</button>`:null}
@@ -450,7 +452,8 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
       </span>`}
     </div>
     <div class="s-account-meta-bar">
-      ${row.envSetupToken ? html`<span class="tag">${tx("setupTokenBadge")}</span>` : null}
+      ${row.envSetupToken ? html`<span class="tag">${tx("setupTokenBadge")}</span>
+        <span class="tag" data-usage-subscription>${tx(row.usageSubscription === "connected" ? "usageConnected" : row.usageSubscription === "ended" ? "usageEnded" : "usageMissing")}</span>` : null}
       ${managed?html`<span class="tag">${row.credential?.kind?credentialText(row.credential.kind==="setup-token"?"tokenTag":"apiTag"):tx("state_not_signed_in")}</span>`:null}
       ${managed&&credentialVerificationTime(row.credential)?html`<small data-credential-verified-at>${credentialVerificationTime(row.credential)}</small>`:null}
       ${who ? html`<span class="tag s-account-identity">${who}</span>` : null}

@@ -518,7 +518,7 @@ import { cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
-import { createStructuredSignInTransport } from "./structured-signin-transport.js";
+import { createStructuredSignInTransport, structuredSignInEnvironment } from "./structured-signin-transport.js";
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
@@ -687,8 +687,8 @@ type ReconcileObserver = (
   error?: string,
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
-import { hasClaudeEnvToken } from "./claude-env-login.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -28299,6 +28299,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !this.shuttingDown && typeof record.handle === "string" && this.webSessions?.findByHandle(record.handle) === owner
       && this.isLocalAdminSession(record.handle);
   }
+  /** Authenticate the subscription in the same clean environment as the sign-in child. */
+  private checkClaudeSubscription(profileEnv?: Record<string, string>): Promise<AuthCheckResult> {
+    const env = { ...structuredSignInEnvironment(process.env), ...profileEnv };
+    return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!, env, claudeSubscriptionArgs(env), true);
+  }
+
   /** #2599: default-account controls share the exact writer reservation with chat/profile/install. */
   get browserBackendSignIns(): BrowserBackendSignIns {
     return this.browserBackendSignInsInstance ??= new BrowserBackendSignIns({
@@ -28310,7 +28316,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
-      checkAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
+      checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
@@ -28332,7 +28338,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         if (event.phase === "done") {
           void this.backendAvailability.refresh([event.backend], { force: true }).catch(() => {});
-          if (launched) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
+          if (launched && !(event.backend === "claude-code" && this.claudeEnvToken(null))) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
         }
       },
     });
@@ -28357,6 +28363,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       checkAuth: (backend, profile) => {
         const launch = credentialProfileLaunch(this.dataDir, backend, profile);
+        if (launch && backend === "claude-code") return this.checkClaudeSubscription(launch.env);
         return launch ? checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args) : Promise.resolve("unknown" as const);
       },
       // AGEND-119: a CLI told its account by an argument (Antigravity) first proves the pin keeps a folder's sign-in in that folder (account-isolation.ts): asked about an empty scratch folder, never the account's own
@@ -28384,7 +28391,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)));
         }
         // A live CLI holds the old token in memory: the agents on THIS account (and no other) wake or restart, as after the other sign-in flows.
-        if (event.phase === "done" && launched) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
+        if (event.phase === "done" && launched && !(event.backend === "claude-code" && this.claudeEnvToken(event.profile))) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
       },
     });
   }
@@ -28559,8 +28566,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
-      if (row.profile === null && !row.credential && !row.credentialUnavailable && hasClaudeEnvToken()) {
+      if (!row.credential && !row.credentialUnavailable && this.claudeEnvToken(row.profile)) {
+        const home = this.claudeLoginHome(row.profile);
         row.envSetupToken = true;
+        row.usageSubscription = claudeStoreEnded(home) ? "ended" : claudeStoreHasLogin(home) ? "connected" : "missing";
+        if (row.state !== "not_installed" && row.state !== "too_old") row.state = "usable";
+        delete row.reconnect;
         delete row.keepAlive;
       }
       // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
@@ -28657,7 +28668,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.signInKeepAlive ??= new SignInKeepAlive({
       dataDir: this.dataDir,
       log: (level, msg, fields) => this.logger[level](fields, msg),
-      defaultClaudeEnvToken: () => this.defaultClaudeEnvToken(),
+      claudeEnvToken: profile => this.claudeEnvToken(profile),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
       inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
@@ -29309,16 +29320,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result;
   }
 
-  /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
   // A vault binding (including an explicit subscription) controls the launch environment.
-  private defaultClaudeEnvToken(): boolean {
-    try { return hasClaudeEnvToken() && !readClaudeCredentialSelection(this.dataDir, null); }
+  private claudeLoginHome(profile: string | null): string {
+    return profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")!.sharedRoot();
+  }
+
+  claudeEnvToken(profile: string | null): boolean {
+    try {
+      const env = profile ? { CLAUDE_CONFIG_DIR: this.claudeLoginHome(profile), CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : process.env;
+      return hasClaudeEnvToken(env) && !readClaudeCredentialSelection(this.dataDir, profile);
+    }
     catch { return false; }
   }
 
+  /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
   private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
     try {
-      if (profile === null && this.defaultClaudeEnvToken()) return null;
+      if (this.claudeEnvToken(profile)) return null;
       if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
       const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
       return home ? claudeLoginEnds(home, now) : null;
@@ -29360,7 +29378,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend !== "claude-code") return false;
     try {
       const home = profile ? credentialProfileStoreHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot();
-      return !!home && claudeStoreEnded(home) && !(profile === null && this.defaultClaudeEnvToken());
+      return !!home && claudeStoreEnded(home) && !this.claudeEnvToken(profile);
     } catch { return false; }
   }
 
