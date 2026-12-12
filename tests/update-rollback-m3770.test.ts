@@ -367,7 +367,7 @@ describe("S-261 (the #5177 proof run): a rollback hands the held work back befor
     const w = world();
     handedBackAnswer = () => false;
     const r = rollBack(w.home, current(w.home), w.deps());
-    expect(r).toMatchObject({ ok: false, manual: false, reason: expect.stringMatching(/didn't take the held messages and jobs back yet/) });
+    expect(r).toMatchObject({ ok: false, manual: false, reason: "the previous version hasn't taken back the messages and jobs held during the update yet; it will when it next starts" });
     expect(readCurrent(w.home)).toMatchObject({ state: "open", attempt: { stage: "rolling-back" } });
     const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
     expect(steps).toContain("restart-old");

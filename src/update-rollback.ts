@@ -236,7 +236,7 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
   // open and a later run resumes the wait; a held message is never left behind in a closed attempt.
   if (!steps.done("hand-back")) {
     if (!steps.done("restart-old")) steps.record("restart-old");
-    if (!d.handBack(a)) return fail("the previous version didn't take the held messages and jobs back yet; it resumes on the next start", false);
+    if (!d.handBack(a)) return fail("the previous version hasn't taken back the messages and jobs held during the update yet; it will when it next starts", false);
     steps.record("hand-back");
   }
 
