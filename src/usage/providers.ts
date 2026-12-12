@@ -729,7 +729,7 @@ async function claudeApiUsage(token: string, plan: string | null, statusline: St
 // the app), so embedding it is the accepted norm, not a leaked key. It is
 // required for the refresh-token grant.
 
-const AGY_TOKEN_FILE = ["antigravity-cli", "antigravity-oauth-token"];
+const AGY_TOKEN_FILE = "antigravity-oauth-token";
 /**
  * The daily base first, the production base as the fallback. Checked live 2026-10-20 (#2240, a user's Google AI Pro
  * account, read-only) against agy's own /quota: only the daily base, asked as agy's CLI asks (agyUserAgent), answers with
@@ -1011,8 +1011,7 @@ function agyExpiryMs(t: AgyStoredToken): number {
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
 async function agyAccessToken(storeHome?: string): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
-  const home = process.env.GEMINI_HOME || join(homedir(), ".gemini");
-  const file = storeHome ? join(storeHome, AGY_TOKEN_FILE[1]) : join(home, ...AGY_TOKEN_FILE);
+  const file = join(storeHome ?? credentialHomeSpec("antigravity")!.sharedRoot(), AGY_TOKEN_FILE);
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(file, "utf8"));

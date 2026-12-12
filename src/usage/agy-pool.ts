@@ -1,9 +1,9 @@
 /** Model ids are all the token ledger has. Never count an unknown model in a catch-all pool. */
 export function agyModelPool(id: string): string | null {
-  const argon = agyArgonPool(id);
+  const argon = /^(?:gemini[\s_-]*\d+(?:\.\d+)?[\s_-]*)?argon(?:$|[\s_-])/i.test(id) ? agyArgonPool(id) : null;
   if (argon) return argon;
-  if (/^gemini/i.test(id)) return "Gemini";
-  if (/^(claude|gpt|3p)\b/i.test(id)) return "Claude & others";
+  if (/^gemini(?:$|[\s_-])/i.test(id)) return "Gemini";
+  if (/^(claude|gpt|3p)(?:$|[\s_-])/i.test(id)) return "Claude & others";
   return null;
 }
 

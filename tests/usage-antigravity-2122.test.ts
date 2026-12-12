@@ -4,7 +4,7 @@
  * same tables and field numbers agy 1.4.6 wrote on the host.
  */
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,7 +17,7 @@ import { buildUsageReport } from "../src/usage-report.js";
 const NOW = Date.UTC(2026, 9, 18, 12), T = (h: number) => Date.UTC(2026, 9, 17, h);
 const dirs: string[] = [];
 const services: CacheService[] = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), "agend-agy-usage-")); dirs.push(d); return d; };
+const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), "agend-agy-usage-"))); dirs.push(d); return d; };
 const service = (options: ConstructorParameters<typeof CacheService>[0]) => {
   const svc = new CacheService(options); services.push(svc); return svc;
 };
@@ -112,6 +112,8 @@ describe("the scan", () => {
     writeFileSync(join(c.dir, "broken.db"), "not sqlite");
     expect(scanAntigravityUsage(input(c)).instances[0]!.failed).toBe(true);
     expect(scanAntigravityUsage({ ...input(c), dir: join(c.root, "none") }).instances[0]!.failed).toBe(false);
+    const previous = input(c, { ["agy:" + join(c.dir, "old.db")]: { sig: "old", after: 1 } });
+    expect(scanAntigravityUsage({ ...previous, dir: join(c.root, "none") }).instances[0]!.failed).toBe(true);
     rmSync(join(c.dir, "broken.db"));
     c.make("a", c.cwd, T(8), [[0, gen({ id: "r1", model: "m", at: T(9) })]]);
     expect((await runAntigravityUsageScan(input(c), 60_000)).instances).toEqual(scanAntigravityUsage(input(c)).instances);
@@ -140,6 +142,51 @@ describe("the version gate (design §10.4: the field map is reverse-engineered)"
 });
 
 describe("in the usage report", () => {
+  it.each(["swap", "restore", "backend switch"])("M-4423 preserves consumed generations on %s across restarts", async scenario => {
+    const home = conversations(), work = conversations();
+    const generation = (id: string, out: number) => gen({ id, model: "gemini-3-flash", out, at: T(9) });
+    const path = home.make("same", home.cwd, T(8), [[0, generation("home", 10)]]);
+    work.make("same", home.cwd, T(8), [[0, generation("work", 20)]]);
+    const agents = ["a", "b"].map((name, i) => ({ name, backend: "antigravity", workingDirectory: home.cwd,
+      ledgerPath: join(home.root, name, "cache-ledger.json"), profile: i ? "work" : "default" }));
+    const start = () => service({ instances: () => agents, claudeProjectsDir: () => home.root, claudeKey: d => d,
+      codexSessionsDir: () => home.root, listRollouts: () => [], metaPath: join(home.root, "m.json"),
+      now: () => NOW, zone: () => "UTC", antigravityDir: p => p === "default" ? home.dir : work.dir,
+      antigravityVersion: () => "1.4.7", antigravityScan: async i => scanAntigravityUsage(i) });
+    const totals = async (svc: CacheService) => {
+      await svc.pass();
+      const data = await svc.usageData();
+      await svc.stop();
+      const report = buildUsageReport({ now: NOW, zone: "UTC", range: { kind: "7d" }, group: "instance", messages: [], scanning: data.scanning,
+        instances: data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null, status: d.status, ledger: d.ledger, days: d.days })) });
+      return Object.fromEntries(report.rows.map(r => [r.key, r.output]));
+    };
+    expect(await totals(start())).toEqual({ a: 10, b: 20 });
+    if (scenario === "swap") {
+      agents[0]!.profile = "work";
+      agents[1]!.profile = "default";
+    } else if (scenario === "backend switch") {
+      agents[0]!.backend = "grok";
+      const switched = start();
+      await switched.pass();
+      await switched.stop();
+      agents[0]!.backend = "antigravity";
+    } else {
+      renameSync(home.dir, home.dir + "-away");
+      const missing = start();
+      await missing.pass();
+      await missing.stop();
+      renameSync(home.dir + "-away", home.dir);
+    }
+    expect(await totals(start())).toEqual({ a: 10, b: 20 });
+    const db = new Database(path);
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(1, generation("new", 7));
+    db.close();
+    const expected = scenario === "swap" ? { a: 10, b: 27 } : { a: 17, b: 20 };
+    expect(await totals(start())).toEqual(expected);
+    expect(await totals(start())).toEqual(expected);
+  });
+
   it("M-4423 scopes cursors to configured accounts, including a switch back and a missing folder", async () => {
     const home = conversations(), work = conversations();
     home.make("same", home.cwd, T(8), [[0, gen({ id: "home", model: "gemini-3-flash", out: 10, at: T(9) })]]);
