@@ -1421,6 +1421,9 @@ img.amb-p { object-fit: contain; }
   padding: 6px var(--s-4); font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer; min-height: 32px;
 }
 .jump-dock:not(:has(.jump-latest)) .focus-offer { bottom: var(--s-3); }
+/* While the offer shows, the thread keeps room under its last row so the button never covers it (the list's resize keeps
+   a view at the bottom there). */
+.scroller:has(+ .jump-dock .focus-offer) .thread, .scroller:has(.focus-offer) .thread { padding-bottom: 48px; }
 .focus-strip {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); flex: 0 0 auto;
   margin: var(--s-2) auto; padding: 4px var(--s-3); max-width: calc(100% - 2 * var(--s-3));
