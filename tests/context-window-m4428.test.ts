@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AUTOCOMPACT_FILE, AUTOCOMPACT_FRESH_MS, AutocompactRecorder, autocompactPointOf, autocompactWindow, contextFacts, readAutocompactCached, readStatuslineIn, statuslineWindow } from "../src/context-window.js";
+import { AUTOCOMPACT_FILE, AutocompactRecorder, StatuslineWindows, WINDOW_GAP_MS, autocompactPointOf, contextFacts, readAutocompactCached, statuslineWindow } from "../src/context-window.js";
 import { parseTokenContextRatio } from "../src/context-percent.js";
 import { TranscriptMonitor } from "../src/transcript-monitor.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -107,7 +107,7 @@ describe("the transcript monitor tells an automatic compaction", () => {
     const path = join(dir, "s.jsonl");
     writeFileSync(path, JSON.stringify(boundary({ timestamp: "2000-01-01T00:00:00.000Z" })) + "\n");
     monitor.setTranscriptPath(path);
-    const seen: unknown[] = [], live: boolean[] = []; monitor.on("autocompact", (p, l) => { seen.push(p); live.push(l); });
+    const seen: unknown[] = []; monitor.on("autocompact", (p) => seen.push(p));
     await monitor.pollIncrement();
     const past = { preTokens: 400_123, at: Date.parse("2000-01-01T00:00:00.000Z"), sessionId: "s-1" };
     expect(seen).toEqual([past]);
@@ -117,26 +117,40 @@ describe("the transcript monitor tells an automatic compaction", () => {
     appendFileSync(path, JSON.stringify(boundary({ timestamp: "2099-01-01T00:00:01.000Z" }, { trigger: "auto", preTokens: 967_097 })) + "\n");
     await monitor.pollIncrement(); await monitor.pollIncrement();
     expect(seen).toEqual([past, { preTokens: 967_097, at: Date.parse("2099-01-01T00:00:01.000Z"), sessionId: "s-1" }]);
-    expect(live).toEqual([false, true]);                    // the one already there is told as replayed
   });
 
-  it("the daemon keeps what its own monitor tells in the instance folder, with the window autocompactWindow allows", () => {
+  it("the daemon keeps what its own monitor tells in the instance folder, with the window the monitor's reads show", () => {
     const src = readFileSync("src/daemon.ts", "utf8");
-    expect(src).toMatch(/monitor\.on\("autocompact", \(point: AutocompactPoint, live: boolean\) => \{\s*if \(this\.transcriptMonitor !== monitor \|\| typeof this\.instanceDir !== "string"\) return;\s*this\.autocompactRecorder \?\?= new AutocompactRecorder\(this\.instanceDir/);
-    expect(src).toMatch(/this\.autocompactRecorder\.note\(point, autocompactWindow\(point, live, readStatuslineIn\(this\.instanceDir\)\)\);/);
+    expect(src).toMatch(/monitor\.on\("autocompact", \(point: AutocompactPoint\) => \{\s*if \(this\.transcriptMonitor !== monitor \|\| typeof this\.instanceDir !== "string"\) return;\s*this\.autocompactRecorder \?\?= new AutocompactRecorder\(this\.instanceDir/);
+    expect(src).toMatch(/this\.autocompactRecorder\.note\(point, monitor\.autocompactWindow\(point\)\);/);
   });
-  it("a window is bound only to a boundary read as it happened, in the conversation the statusline is", () => {
-    const now = Date.parse("2026-12-12T05:00:00.000Z"), point = { preTokens: 700_000, at: now - 5_000, sessionId: "s-1" };
-    expect(autocompactWindow(point, true, STATUSLINE, now)).toBe(1_000_000);
-    expect(autocompactWindow(point, false, STATUSLINE, now)).toBeNull();                                   // replayed
-    expect(autocompactWindow({ ...point, at: now - AUTOCOMPACT_FRESH_MS - 1 }, true, STATUSLINE, now)).toBeNull();   // not fresh
-    expect(autocompactWindow(point, true, { ...STATUSLINE, session_id: "s-2" }, now)).toBeNull();          // another conversation
-    expect(autocompactWindow(point, true, undefined, now)).toBeNull();
+  it("the window in force at a boundary: only when the statusline reads show it", () => {
+    const sl = (window: number, session = "s-1") => ({ session_id: session, context_window: { context_window_size: window } });
+    const T = 1_000_000;
+    // Written before T and still the current one at a read after T: in force at T.
+    let w = new StatuslineWindows(); w.observe(sl(200_000), T - 5_000, T - 4_000); w.observe(sl(200_000), T - 5_000, T + 1_000);
+    expect(w.at("s-1", T)).toBe(200_000);
+    expect(w.at("s-2", T)).toBeNull();                                                    // another conversation's
+    // Last read before T at 200k, then a 1M one written after T (a model switch around it): not known.
+    w = new StatuslineWindows(); w.observe(sl(200_000), T - 5_000, T - 1_000); w.observe(sl(1_000_000), T + 500, T + 1_000);
+    expect(w.at("s-1", T)).toBeNull();
+    // The same window either side, read close together (Claude's statusline after it compacts): that window.
+    w = new StatuslineWindows(); w.observe(sl(1_000_000), T - 5_000, T - 1_000); w.observe(sl(1_000_000), T + 500, T + 1_000);
+    expect(w.at("s-1", T)).toBe(1_000_000);
+    // … but not across a gap where a switch and a switch back could hide.
+    w = new StatuslineWindows(); w.observe(sl(1_000_000), T - 5_000, T - 1_000); w.observe(sl(1_000_000), T + 500, T - 1_000 + WINDOW_GAP_MS + 1);
+    expect(w.at("s-1", T)).toBeNull();
+    // A read before T and none since: not known (it may have changed after that read).
+    w = new StatuslineWindows(); w.observe(sl(1_000_000), T - 5_000, T - 1_000);
+    expect(w.at("s-1", T)).toBeNull();
+    // Nothing read before T: not known.
+    w = new StatuslineWindows(); w.observe(sl(1_000_000), T + 500, T + 1_000);
+    expect(w.at("s-1", T)).toBeNull();
   });
 
   // Prism on #5173 (r2): a 150k compaction from a 200k window, then a same-conversation switch to 1M, then this build's
   // first start. The startup tail replays the boundary; today's statusline is the same conversation at 1M.
-  it("Prism r2: a boundary the startup tail replays is kept with no window, so it never shows or turns the % amber", async () => {
+  it("Prism r2: a boundary the startup tail replays, from before any statusline read, is kept with no window — never shown, never amber", async () => {
     const path = join(dir, "s-1.jsonl"), startedAt = Date.now() - 1000;
     writeFileSync(path, JSON.stringify(boundary({ timestamp: new Date(Date.now() - 60_000).toISOString() }, { trigger: "auto", preTokens: 150_000 })) + "\n");
     await new Promise((r) => setTimeout(r, 20));                                      // the file predates the monitor
@@ -144,16 +158,15 @@ describe("the transcript monitor tells an automatic compaction", () => {
       current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 128_000 } } };
     writeFileSync(join(dir, "statusline.json"), JSON.stringify(statusline));
     const monitor = new TranscriptMonitor(dir, createLogger("silent"), null, () => ({ id: "launch-A", startedAt }) as never);
-    const recorder = new AutocompactRecorder(dir), told: Array<[unknown, boolean]> = [];
-    monitor.on("autocompact", (p, live) => { told.push([p, live]); recorder.note(p, autocompactWindow(p, live, readStatuslineIn(dir))); });
+    const recorder = new AutocompactRecorder(dir), told: unknown[] = [];
+    monitor.on("autocompact", (p) => { told.push(p); recorder.note(p, monitor.autocompactWindow(p)); });
     await monitor.pollIncrement(); await recorder.idle();
-    expect(told).toEqual([[expect.objectContaining({ preTokens: 150_000, sessionId: "s-1" }), false]]);
-    expect(readAutocompactCached(dir)).toMatchObject({ preTokens: 150_000, sessionId: "s-1", window: null });
+    expect(told).toEqual([expect.objectContaining({ preTokens: 150_000, sessionId: "s-1" })]);   // told (replayed by the startup tail) …
+    expect(readAutocompactCached(dir)).toMatchObject({ preTokens: 150_000, sessionId: "s-1", window: null });   // … with no read before it: no window
     expect(contextFacts("claude-code", { statusline, autocompact: readAutocompactCached(dir) })).toEqual({ context_window: 1_000_000, context_used: 128_000 });
     // The next one it sees happen is bound, and shown.
     appendFileSync(path, JSON.stringify(boundary({ timestamp: new Date().toISOString() }, { trigger: "auto", preTokens: 900_000 })) + "\n");
     await monitor.pollIncrement(); await recorder.idle();
-    expect(told.at(-1)![1]).toBe(true);
     expect(contextFacts("claude-code", { statusline, autocompact: readAutocompactCached(dir) })).toEqual({ context_window: 1_000_000, context_used: 128_000, autocompact_seen: 900_000 });
   });
 });
@@ -177,5 +190,34 @@ describe("the status row carries them", () => {
     expect(pick(row(fm, "atlas"))).toEqual({ context_pct: 62, context_window: 1_000_000, context_used: 620_000, autocompact_seen: 400_000 });
     expect(pick(row(fm, "sol"))).toEqual({ context_pct: null });
     expect(pick(row(fm, "nova"))).toEqual({ context_pct: 38, context_window: 1_000_000, context_used: 620_000 });
+  });
+});
+
+describe("Prism r3 on #5173: a live boundary and a statusline that changes before the monitor reads it", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "m4428-r3-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const tick = () => new Promise((r) => setTimeout(r, 25));
+  async function run(after: number) {
+    const path = join(dir, "s-1.jsonl"); writeFileSync(path, "");
+    const status = (window: number, used: number) => writeFileSync(join(dir, "statusline.json"), JSON.stringify({ session_id: "s-1", transcript_path: path,
+      context_window: { context_window_size: window, used_percentage: Math.round(used / window * 100), current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: used } } }));
+    status(200_000, 150_000); await tick();
+    const monitor = new TranscriptMonitor(dir, createLogger("silent"));
+    const recorder = new AutocompactRecorder(dir), told: unknown[] = [];
+    monitor.on("autocompact", (p) => { told.push(p); recorder.note(p, monitor.autocompactWindow(p)); });
+    await monitor.pollIncrement(); await tick();                                   // the 200k statusline is read
+    appendFileSync(path, JSON.stringify(boundary({ timestamp: new Date().toISOString() }, { trigger: "auto", preTokens: 150_000 })) + "\n");
+    await tick(); status(after, 128_000);                                           // a new statusline before the next poll
+    await monitor.pollIncrement(); await recorder.idle();
+    expect(told).toHaveLength(1);
+    return contextFacts("claude-code", { statusline: JSON.parse(readFileSync(join(dir, "statusline.json"), "utf8")), autocompact: readAutocompactCached(dir) });
+  }
+  it("switched to 1M before the read: the 150k point is kept with no window — nothing shown, no amber at 128k", async () => {
+    expect(await run(1_000_000)).toEqual({ context_window: 1_000_000, context_used: 128_000 });
+    expect(readAutocompactCached(dir)).toMatchObject({ preTokens: 150_000, window: null });
+  });
+  it("the same 200k window either side (Claude's statusline after it compacts): bound and shown", async () => {
+    expect(await run(200_000)).toEqual({ context_window: 200_000, context_used: 128_000, autocompact_seen: 150_000 });
   });
 });

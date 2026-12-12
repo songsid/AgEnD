@@ -16,8 +16,8 @@ export const AUTOCOMPACT_FILE = "autocompact.json";
 /** One automatic compaction, from its transcript record. `at` is the record's own time (ms); `sessionId` its conversation. */
 export interface AutocompactPoint { preTokens: number; at: number; sessionId: string }
 /**
- * What is kept: the point, and the window Claude reported for that conversation when it was seen (null when the
- * statusline then was another conversation's). Shown only while the same conversation reports the same window.
+ * What is kept: the point, and the window in force when it was written (StatuslineWindows; null when that is not known).
+ * Shown only while the same conversation reports the same window.
  */
 export interface SavedAutocompact extends AutocompactPoint { window: number | null }
 
@@ -69,24 +69,36 @@ export function contextFacts(backend: string, opts: { statusline?: unknown; auto
   return { context_window: window, ...(used != null ? { context_used: used } : {}), ...(seen ? { autocompact_seen: seen } : {}) };
 }
 
-/** How near a boundary's own time must be to when it is read for the statusline then to be its conversation's window. */
-export const AUTOCOMPACT_FRESH_MS = 10 * 60_000;
+/** The most time between two observations of a conversation's statusline across a boundary that may still say its window. */
+export const WINDOW_GAP_MS = 10_000;
+interface WindowObservation { sessionId: string; window: number; writtenAt: number; firstSeen: number; seenUntil: number }
 
 /**
- * The window to keep with a point: the statusline's, only when the boundary was read as it happened (`live`: not a
- * replayed record — the startup tail, a transcript read again from its top — and its own time within
- * AUTOCOMPACT_FRESH_MS) and the statusline is the same conversation's. Else null, and the point is never shown: a replayed
- * boundary may come from before a model switch in the same conversation, so today's window says nothing about it.
+ * The windows a conversation's statusline reported, each with when the file was written (its mtime) and the span it was
+ * seen unchanged — the transcript monitor reads the statusline every poll. `at` says which window was in force when a
+ * boundary was written, only when that is known:
+ * - a statusline written at or before the boundary and still the current one at a read at or after it; or
+ * - the last one seen before the boundary and the first written after it agree, seen at most WINDOW_GAP_MS apart.
+ * Otherwise (a model switch around it, a gap, no read before it): null, and the point is never shown.
  */
-export function autocompactWindow(point: AutocompactPoint, live: boolean, statusline: unknown, now = Date.now()): number | null {
-  if (!live || Math.abs(now - point.at) > AUTOCOMPACT_FRESH_MS) return null;
-  const sl = statuslineWindow(statusline);
-  return sl.sessionId === point.sessionId ? sl.window : null;
-}
-
-/** The statusline Claude last wrote in an instance folder (undefined when there is none or it is unreadable). */
-export function readStatuslineIn(instanceDir: string): unknown {
-  try { return JSON.parse(readFileSync(join(instanceDir, "statusline.json"), "utf-8")); } catch { return undefined; }
+export class StatuslineWindows {
+  private obs: WindowObservation[] = [];
+  observe(statusline: unknown, writtenAt: number, now: number): void {
+    const { window, sessionId } = statuslineWindow(statusline);
+    if (!window || !sessionId || !Number.isFinite(writtenAt)) return;
+    const last = this.obs.at(-1);
+    if (last && last.writtenAt === writtenAt && last.sessionId === sessionId && last.window === window) { last.seenUntil = Math.max(last.seenUntil, now); return; }
+    this.obs.push({ sessionId, window, writtenAt, firstSeen: now, seenUntil: now });
+    while (this.obs.length > 16 || (this.obs.length > 1 && now - this.obs[0]!.seenUntil > 30 * 60_000)) this.obs.shift();
+  }
+  at(sessionId: string, t: number): number | null {
+    const mine = this.obs.filter((o) => o.sessionId === sessionId);
+    const held = mine.find((o) => o.writtenAt <= t && t <= o.seenUntil);
+    if (held) return held.window;
+    const before = [...mine].reverse().find((o) => o.writtenAt <= t && o.seenUntil < t);
+    const after = mine.find((o) => o.writtenAt > t);
+    return before && after && before.window === after.window && after.firstSeen - before.seenUntil <= WINDOW_GAP_MS ? before.window : null;
+  }
 }
 
 const held = new Map<string, { id: string; value: SavedAutocompact | null }>();
@@ -111,8 +123,8 @@ export function readAutocompactCached(instanceDir: string): SavedAutocompact | n
 }
 
 /**
- * Keeps the newest automatic compaction an instance's transcript shows, with the window its conversation reported then
- * (`window`: the statusline's, when the statusline is that conversation's; else null, and it is never shown). A record no
+ * Keeps the newest automatic compaction an instance's transcript shows, with the window in force when it was written
+ * (null when that is not known, and it is never shown). A record no
  * newer than one saved or being saved (history read again) changes nothing; a failed write is forgotten, so the same
  * record read again is saved then. Writes are atomic and run one after another.
  */

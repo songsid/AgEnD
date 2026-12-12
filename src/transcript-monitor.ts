@@ -10,7 +10,7 @@ import type { Logger } from "./logger.js";
 import type { TranscriptCheckpoint, TranscriptSource } from "./transcript-sources.js";
 import { validateRuntimeTranscriptReference, type RuntimeTranscriptReference } from "./runtime-pane-transcript-protocol.js";
 import { LOOKS_PER_POLL, isClaudeAssistantHead, lastLineBoundary, readNewLines, readWholeLine, resolveLongLines } from "./transcript-jsonl.js";
-import { autocompactPointOf } from "./context-window.js";
+import { StatuslineWindows, autocompactPointOf, type AutocompactPoint } from "./context-window.js";
 
 /**
  * How far before this monitor's attach boundary a record read from a file's start may still be this run's own: the CLI
@@ -122,11 +122,24 @@ export class TranscriptMonitor extends EventEmitter {
     this.emit("workspace_reset");
   }
 
+  /** M-4428: the statusline windows this monitor has read, to say which window an automatic compaction happened in. */
+  private statuslineWindows = new StatuslineWindows();
+  /**
+   * The window in force when a point was written, only when this monitor's statusline reads bracket it (a replayed point
+   * from before them, or one with a model switch around it, has none).
+   */
+  autocompactWindow(point: AutocompactPoint): number | null {
+    return this.statuslineWindows.at(point.sessionId, point.at);
+  }
+
   async resolveTranscriptPath(): Promise<string | null> {
     const statusFile = join(this.instanceDir, "statusline.json");
     if (existsSync(statusFile)) {
       try {
+        const writtenAt = statSync(statusFile).mtimeMs;
         const data = JSON.parse(readFileSync(statusFile, "utf-8"));
+        // M-4428: the window it reports and when it was written, when the read is not torn by a write in between.
+        if (statSync(statusFile).mtimeMs === writtenAt) this.statuslineWindows.observe(data, writtenAt, Date.now());
         const launch = this.modelLaunch?.();
         if (launch && data._agendLaunchId === launch.id && typeof data.session_id === "string"
           && typeof data.transcript_path === "string" && basename(data.transcript_path) === `${data.session_id}.jsonl`
@@ -290,7 +303,7 @@ export class TranscriptMonitor extends EventEmitter {
               if (line === null && typeof item.record !== "string") line = await readWholeLine(current, item.at, item.record.bytes);
               if (generation !== this.generation || this.transcriptPath !== current) return;
               if (line !== null) { try { const entry = JSON.parse(line); this.processModelEntry(entry); this.processClaudeTurnEntry(entry);
-                const autocompact = autocompactPointOf(entry); if (autocompact) this.emit("autocompact", autocompact, false); } catch { /* Malformed record. */ } }
+                const autocompact = autocompactPointOf(entry); if (autocompact) this.emit("autocompact", autocompact); } catch { /* Malformed record. */ } }
             }
           }
 
@@ -369,10 +382,10 @@ export class TranscriptMonitor extends EventEmitter {
     if (!history && entry.type === "system" && entry.subtype === "compact_boundary" && entry.isSidechain !== true) {
       this.emit("context_reset");
     }
-    // M-4428: where Claude last compacted on its own — history too (a real past compaction; the keeper keeps the newest),
-    // told as replayed (live false) so no window of today is bound to it.
+    // M-4428: where Claude last compacted on its own — history too (a real past compaction; the keeper keeps the newest).
+    // Its window is only what this monitor's statusline reads show (autocompactWindow), never today's by default.
     const autocompact = autocompactPointOf(entry);
-    if (autocompact) this.emit("autocompact", autocompact, !history);
+    if (autocompact) this.emit("autocompact", autocompact);
     // M-3791: private same-turn draft evidence; history is never a new answer.
     if (!history && Number.isFinite(at)) this.emit("reply_draft_record", entry);
     this.processModelEntry(entry);
