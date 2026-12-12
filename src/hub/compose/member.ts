@@ -201,7 +201,7 @@ export interface HubRepresentativeHost {
    * turn only if it is answering exactly that question now; change nothing else. Absent: this Fleet never offers
    * question-withdraw-v1, so the Hub never sends it (a late answer is discarded there).
    */
-  stopHubTurn?(agent: string, correlationId: string, current?: () => boolean): Promise<"stopped" | "not-current" | "unavailable">;
+  stopHubTurn?(agent: string, correlationId: string, current?: () => boolean): Promise<"stopped" | "dropped" | "not-current" | "unavailable">;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
 }
@@ -1199,17 +1199,30 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
  * the agent's turn now. Nothing else is touched; the outcome is for the log. Fable #5158: only from the current link (a frame
  * that arrives on a link already replaced is ignored, as room.answer-ack is).
  */
-export type HubWithdrawOutcome = "stopped" | "not-current" | "unavailable" | "not-found" | "failed" | "stale-link";
+export type HubWithdrawOutcome = "stopped" | "dropped" | "withdrawn-queued" | "not-current" | "unavailable" | "not-found" | "failed" | "stale-link";
+/** M-4399 PR3: a source also ends that one question when it never reached the agent (dropped, or still queued here). */
+export interface HubWithdrawSource {
+  withdrawnTurn(messageId: string, roomId: string): { agent: string; correlationId: string } | null;
+  withdrawDropped?(messageId: string, roomId: string, correlationId: string): void;
+  withdrawQueued?(messageId: string, roomId: string): boolean;
+}
 export async function withdrawHubTurn(payload: { roomId: string; messageId: string },
-  sources: readonly { withdrawnTurn(messageId: string, roomId: string): { agent: string; correlationId: string } | null }[],
+  sources: readonly HubWithdrawSource[],
   stop: HubRepresentativeHost["stopHubTurn"], current: () => boolean = () => true): Promise<HubWithdrawOutcome> {
   try {
     if (!current()) return "stale-link";
     for (const source of sources) {
       const turn = source.withdrawnTurn(payload.messageId, payload.roomId);
+      if (!turn) continue;
       // The link stays a condition up to the key itself (Prism #5158): the stop may wait for the agent's pane.
-      if (turn) return stop ? await stop(turn.agent, turn.correlationId, current) : "unavailable";
+      const outcome = stop ? await stop(turn.agent, turn.correlationId, current) : "unavailable";
+      // PR3: handed to the agent's daemon but dropped from its queue before its turn: the row ends here too.
+      if (outcome === "dropped") source.withdrawDropped?.(payload.messageId, payload.roomId, turn.correlationId);
+      return outcome;
     }
+    // PR3: still waiting on this Fleet (never handed to the agent): only that entry ends; nothing else changes.
+    if (!current()) return "stale-link";
+    for (const source of sources) if (source.withdrawQueued?.(payload.messageId, payload.roomId)) return "withdrawn-queued";
     return "not-found";
   } catch { return "failed"; }
 }

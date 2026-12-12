@@ -5297,12 +5297,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * question settled; the turn's end arrives from the daemon as usual). One plain line in the owner's chat for this
    * agent, only once the stop is confirmed. Any other case: unchanged, logged.
    */
-  private async stopWithdrawnHubTurn(agent: string, correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "not-current" | "unavailable"> {
+  private async stopWithdrawnHubTurn(agent: string, correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "dropped" | "not-current" | "unavailable"> {
     const daemon = this.daemons.get(agent);
     if (!daemon?.stopWithdrawnHubTurn || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
-    let outcome: "stopped" | "not-current" | "no-key";
+    let outcome: "stopped" | "dropped" | "not-current" | "no-key";
     try { outcome = await daemon.stopWithdrawnHubTurn(correlationId, current); }
     catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the interrupt failed"); return "unavailable"; }
+    // M-4399 PR3: still waiting in the agent's queue, so it never reaches the agent: logged by the daemon, no owner line.
+    if (outcome === "dropped") return "dropped";
     if (outcome !== "stopped") return outcome === "no-key" ? "unavailable" : "not-current";
     // Prism #5158 round 2: the line goes to this daemon's own chat only — not to a replacement that took the name meanwhile.
     if (this.daemons.get(agent) !== daemon) {

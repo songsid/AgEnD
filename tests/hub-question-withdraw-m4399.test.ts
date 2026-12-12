@@ -18,6 +18,7 @@ import { HubRoomAskAdapter, migrateRoomAsks, type RoomAskLink } from "../src/hub
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 import { memberLinkCapabilities, withdrawHubTurn } from "../src/hub/compose/member.js";
+import { freezeHubRequestSnapshot } from "../src/request-hub-context.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../src/hub/question-withdraw-model.js";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -210,8 +211,34 @@ describe("the member finds the turn and asks its host to stop it", () => {
   });
 });
 
+describe("M-4399 PR3: a withdrawn question that never reached the agent ends where it waits", () => {
+  const turn = { agent: "worker", correlationId: "hub-1" };
+  it("dropped from the agent's queue: that source ends its row; stopped or not-current: no row change", async () => {
+    const dropped = vi.fn(), queued = vi.fn(() => true);
+    const src = { withdrawnTurn: (m: string, r: string) => m === "m-1" && r === "room-1" ? turn : null, withdrawDropped: dropped, withdrawQueued: queued };
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [src], async () => "dropped")).toBe("dropped");
+    expect(dropped.mock.calls).toEqual([["m-1", "room-1", "hub-1"]]);
+    for (const outcome of ["stopped", "not-current", "unavailable"] as const) expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [src], async () => outcome)).toBe(outcome);
+    expect(dropped).toHaveBeenCalledOnce(); expect(queued).not.toHaveBeenCalled();
+  });
+  it("still queued on this Fleet (no turn anywhere): the source that holds it ends it, with no stop; none: not found", async () => {
+    const stop = vi.fn(async () => "stopped" as const);
+    const none = { withdrawnTurn: () => null, withdrawQueued: vi.fn(() => false) }, holds = { withdrawnTurn: () => null, withdrawQueued: vi.fn(() => true) };
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [none, holds], stop)).toBe("withdrawn-queued");
+    expect(holds.withdrawQueued.mock.calls).toEqual([["m-1", "room-1"]]);
+    expect(stop).not.toHaveBeenCalled();
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [none], stop)).toBe("not-found");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: () => null }], stop)).toBe("not-found");
+    // The link is checked again before the queue: a link replaced meanwhile ends nothing.
+    let checks = 0; const flipping = () => ++checks < 2;
+    const kept = { withdrawnTurn: () => null, withdrawQueued: vi.fn(() => true) };
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [kept], stop, flipping)).toBe("stale-link");
+    expect(kept.withdrawQueued).not.toHaveBeenCalled();
+  });
+});
+
 describe("FleetManager asks the agent's daemon, and tells the owner only once the stop is confirmed", () => {
-  type Answer = "stopped" | "not-current" | "no-key";
+  type Answer = "stopped" | "dropped" | "not-current" | "no-key";
   const withFm = (run: (fm: FleetManager, asked: [string, string][], lines: [string, string][], answer: (a: Answer | Error) => void) => Promise<void>) => async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-withdraw-m4399-"));
     const fm = new FleetManager(dir), asked: [string, string][] = [], lines: [string, string][] = [];
@@ -265,6 +292,7 @@ describe("FleetManager asks the agent's daemon, and tells the owner only once th
   }));
   it("not its turn, no key sent, or a failed interrupt: no line", withFm(async (fm, _asked, lines, answer) => {
     answer("not-current"); expect(await stop(fm, "worker", "hub-q1")).toBe("not-current");
+    answer("dropped"); expect(await stop(fm, "worker", "hub-q1")).toBe("dropped");   // PR3: it never reached the agent: no line
     answer("no-key"); expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
     answer(new Error("pane gone")); expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
     expect(lines).toEqual([]);
@@ -342,11 +370,135 @@ describe("the daemon interrupts only its own live turn for that question, under 
       expect(y.d.turnReplyGuard.snapshot().cancelledByUser).toBe(false);
     } finally { y.done(); }
   });
-  it("another question's turn, or none: no key", async () => {
+  // M-4399 PR3 (Prism #5172): the withdrawal is kept against the question, through every interval before its turn.
+  const hubMeta = (cid: string, extra: Record<string, string> = {}) => ({ from_instance: "agend-hub", request_kind: "query", correlation_id: cid, message_id: `m-${cid}`, chat_id: "", user: "Hub", ...extra });
+  const pasted = (d: any) => { const calls: (string | undefined)[] = []; vi.spyOn(d, "deliverMessage").mockImplementation(async (...a: any[]) => { calls.push(a[2]?.hubQuestion ?? `other:${String(a[0]).slice(0, 12)}`); return !a[2]?.withdrawnWith || !d.hubInputWithdrawn(a[2].withdrawnWith); }); return calls; };
+  it("PR3: not its turn: dropped (no key), for that question only; once its turn began it is the stop's", async () => {
     const x = daemon(); try {
-      x.turn("hub-b"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("not-current");
-      x.turn(null); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("not-current");
+      x.turn("hub-a");
+      expect(await x.d.stopWithdrawnHubTurn("hub-q", () => false)).toBe("not-current");   // the link that asked is gone
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");
       expect(x.keys).toEqual([]);
+      expect([x.d.hubInputWithdrawn("hub-q"), x.d.hubInputWithdrawn("hub-r"), x.d.hubInputWithdrawn(undefined)]).toEqual([true, false, false]);
+      expect(await x.d.deliverMessage("the withdrawn question", undefined, { hubQuestion: "hub-q" })).toBe(false);
+      x.turn("hub-q");                                                   // its write began (the turn is set first): the stop's from here
+      expect(x.d.hubInputWithdrawn("hub-q")).toBe(false);
+    } finally { x.done(); }
+  });
+  it("PR3: a hand-off held before it reaches the daemon (withdrawn first): never queued, never pasted; another question still is", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls = pasted(x.d), info = vi.spyOn(x.d.logger, "info");
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");    // the member had written input; the IPC is late
+      x.d.pushChannelMessage("withdrawn", hubMeta("hub-q")); x.d.pushChannelMessage("kept", hubMeta("hub-r"));
+      await x.d.pasteLock;
+      expect(calls).toEqual(["hub-r"]);
+      expect(info.mock.calls.filter(c => c[1] === "Queued Hub question dropped: its asker withdrew it").map(c => c[0])).toEqual([{ correlationId: "hub-q", where: "arrival" }]);
+    } finally { x.done(); }
+  });
+  it("PR3: a real fleet_inbound held on wake, withdrawn during the wait: never pasted; another question still is", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls = pasted(x.d);
+      let woke!: () => void; const gate = new Promise<void>(r => { woke = r; });
+      vi.spyOn(x.d, "wake").mockImplementation(() => gate);
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "withdrawn", meta: hubMeta("hub-q") }, () => {});
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "kept", meta: hubMeta("hub-r") }, () => {});
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");
+      woke(); await gate; await new Promise(r => setImmediate(r)); await x.d.pasteLock;
+      expect(calls).toEqual(["hub-r"]);
+    } finally { x.done(); }
+  });
+  const accepted = () => freezeHubRequestSnapshot({ version: 1, kind: "direct", messageId: randomUUID(), roomId: randomUUID(), exposureId: "12345678-1234-4234-8234-123456789012",
+    actor: { kind: "person", platform: "hub", hubId: randomUUID(), id: "directory/person" }, destination: { agent: "rep", exposureId: "12345678-1234-4234-8234-123456789012", incarnation: "a".repeat(64) }, questionSha256: "b".repeat(64) });
+  it("PR3 (Prism #5172): a registered reply route withdrawn while wake is held is released; with the table near its cap, the next registers and pastes", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls = pasted(x.d);
+      const reg = (cid: string, body: string) => { const id = randomUUID(); x.d.registerHubReplyInput(id, accepted(), cid, body, body); return id; };
+      for (let i = 0; i < 30; i++) reg(`hub-${randomUUID()}`, `filler ${i}`);   // 30 others hold the table (cap 32)
+      const q = `hub-${randomUUID()}`, nextCid = `hub-${randomUUID()}`, id = reg(q, "withdrawn");
+      let woke!: () => void; const gate = new Promise<void>(r => { woke = r; });
+      vi.spyOn(x.d, "wake").mockImplementation(() => gate);
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "withdrawn", meta: hubMeta(q, { message_id: `hubmsg-${q.slice(4)}` }), hub_reply_input_id: id }, () => {});
+      expect(await x.d.stopWithdrawnHubTurn(q)).toBe("dropped");
+      woke(); await gate; await new Promise(r => setImmediate(r)); await x.d.pasteLock;
+      expect(x.d.hubReplyInputs.holds(q)).toBe(false);            // released, not leaked
+      const next = reg(nextCid, "next one"), other = reg(`hub-${randomUUID()}`, "the 32nd");   // both fit again
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "next one", meta: hubMeta(nextCid, { message_id: `hubmsg-${nextCid.slice(4)}` }), hub_reply_input_id: next }, () => {});
+      await new Promise(r => setImmediate(r)); await x.d.pasteLock;
+      expect(calls).toEqual([nextCid]);
+      expect(other).toBeTruthy();
+    } finally { x.done(); }
+  });
+  for (const end of ["wake rejects", "the IPC owner retires"] as const) it(`PR3 (Prism #5172): withdrawn while wake is held and ${end}: both its handles are released, another question's kept`, async () => {
+    const x = daemon(); try {
+      x.turn("hub-a");
+      const reg = (cid: string, body: string) => { const id = randomUUID(); x.d.registerHubReplyInput(id, accepted(), cid, body, body); x.d.registerHubContactAdmission(cid, body, async () => () => true); return id; };
+      for (let i = 0; i < 29; i++) reg(`hub-${randomUUID()}`, `filler ${i}`);
+      const q = `hub-${randomUUID()}`, keep = `hub-${randomUUID()}`, id = reg(q, "withdrawn"), keepId = reg(keep, "kept");
+      let fail!: (e: Error) => void, woke!: () => void, live = true;
+      const gate = new Promise<void>((r, j) => { woke = r; fail = j; });
+      vi.spyOn(x.d, "wake").mockImplementation(() => gate);
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "withdrawn", meta: hubMeta(q, { message_id: `hubmsg-${q.slice(4)}` }), hub_reply_input_id: id, hub_contact_input: true }, () => {}, () => live);
+      expect(await x.d.stopWithdrawnHubTurn(q)).toBe("dropped");
+      if (end === "wake rejects") fail(new Error("no wake")); else { live = false; woke(); }
+      await gate.catch(() => {}); await new Promise(r => setImmediate(r));
+      expect([x.d.hubReplyInputs.holds(q), x.d.hubContactAdmissions.has(q)]).toEqual([false, false]);   // both released
+      expect([x.d.hubReplyInputs.holds(keep), x.d.hubContactAdmissions.has(keep)]).toEqual([true, true]);  // another question's kept
+      expect(keepId).toBeTruthy();
+      reg(`hub-${randomUUID()}`, "fits again");                          // the 32-entry tables have room again
+    } finally { x.done(); }
+  });
+  it("PR3 (Prism #5172 P3): a withdrawal whose question is still in flight is never evicted by the cap, so it is never pasted", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls = pasted(x.d);
+      let woke!: () => void; const gate = new Promise<void>(r => { woke = r; });
+      vi.spyOn(x.d, "wake").mockImplementation(() => gate);
+      x.d.handleFleetMessage({ type: "fleet_inbound", targetSession: "rep", content: "withdrawn", meta: hubMeta("hub-q") }, () => {});
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");
+      for (let i = 0; i < 600; i++) await x.d.stopWithdrawnHubTurn(`hub-flood-${i}`);   // far past the 512 cap
+      expect(x.d.withdrawnHubInputs.size).toBeLessThanOrEqual(513);
+      expect(x.d.hubInputWithdrawn("hub-q")).toBe(true);                 // still in flight: kept
+      woke(); await gate; await new Promise(r => setImmediate(r)); await x.d.pasteLock;
+      expect(calls).toEqual([]);
+      for (let i = 0; i < 600; i++) await x.d.stopWithdrawnHubTurn(`hub-more-${i}`);    // settled now: it may go
+      expect(x.d.hubInputWithdrawn("hub-q")).toBe(false);
+    } finally { x.done(); }
+  });
+  it("PR3: withdrawn while queued: no pre-task command, and no failure report for a stale room generation", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls = pasted(x.d), sent: any[] = [];
+      vi.spyOn(x.d, "broadcastFleetMessage").mockImplementation((m: any) => { sent.push(m); });
+      x.d.config.pre_task_command = "/pre-task";
+      let release!: () => void; x.d.pasteLock = new Promise<void>(r => { release = r; });   // the queue is busy
+      x.d.pushChannelMessage("withdrawn", hubMeta("hub-q", { hub_room_context_generation: "stale-generation" }));
+      x.d.pushChannelMessage("kept", hubMeta("hub-r"));
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");
+      release(); await x.d.pasteLock;
+      expect(calls).toEqual(["other:/pre-task", "hub-r"]);               // the pre-task command ran only for the kept one
+      expect(sent.filter(m => m.type === "cross_instance_delivery_failed")).toEqual([]);
+    } finally { x.done(); }
+  });
+  it("PR3: withdrawn during its pre-task wait: that wait is cancelled and the question is never pasted", async () => {
+    const x = daemon(); try {
+      x.turn("hub-a"); const calls: string[] = [];
+      x.d.config.pre_task_command = "/pre-task";
+      let entered!: () => void; const inPreTask = new Promise<void>(r => { entered = r; });
+      vi.spyOn(x.d, "deliverMessage").mockImplementation(async (...a: any[]) => {
+        if (a[2]?.withdrawnWith) { entered(); while (!x.d.hubInputWithdrawn(a[2].withdrawnWith)) await new Promise(r => setTimeout(r, 1)); calls.push(`pre-task cancelled for ${a[2].withdrawnWith}`); return false; }
+        calls.push(a[2]?.hubQuestion); return true;
+      });
+      x.d.pushChannelMessage("withdrawn", hubMeta("hub-q"));
+      await inPreTask;
+      expect(await x.d.stopWithdrawnHubTurn("hub-q")).toBe("dropped");
+      await x.d.pasteLock;
+      expect(calls).toEqual(["pre-task cancelled for hub-q"]);
+    } finally { x.done(); }
+  });
+  it("another question's turn, or none: no key (PR3: the withdrawal is kept against that question, reported dropped)", async () => {
+    const x = daemon(); try {
+      x.turn("hub-b"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("dropped");
+      x.turn(null); expect(await x.d.stopWithdrawnHubTurn("hub-c")).toBe("dropped");
+      expect(x.keys).toEqual([]);
+      expect([x.d.hubInputWithdrawn("hub-a"), x.d.hubInputWithdrawn("hub-b")]).toEqual([true, false]);   // the running turn is untouched
     } finally { x.done(); }
   });
   it("a key refused or failed, or no pane: no-key (never reported stopped)", async () => {
@@ -406,7 +558,8 @@ describe("the daemon interrupts only its own live turn for that question, under 
       await new Promise(r => setTimeout(r, 10));
       expect(x.keys).toEqual([]);                                        // waits for the write, never keys into it
       release(); await write;
-      expect(await stopping).toBe("not-current");
+      expect(await stopping).toBe("dropped");                            // PR3: no key; kept against the old question only
+      expect([x.d.hubInputWithdrawn("hub-old"), x.d.hubInputWithdrawn("hub-new")]).toEqual([true, false]);
       expect(x.keys).toEqual([]);
     } finally { x.done(); }
   });

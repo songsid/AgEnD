@@ -713,6 +713,36 @@ export class HubRepresentativeExecution {
     if (!row?.cid || !(["input", "delivered", "answering"] as State[]).includes(row.state)) return null;
     return this.options.directRooms?.room(messageId) === roomId ? { agent: row.agent, correlationId: row.cid } : null;
   }
+  /**
+   * M-4399 PR3: its asker withdrew a 1:1 question still waiting on this Fleet (policy-wait, queued or dispatching: no
+   * input intent). Only that row ends: released as withdrawn (not a Needs you item), its receipt sent; nothing else.
+   */
+  withdrawQueued(messageId: string, roomId: string): boolean {
+    if (this.closed) return false;
+    const row = this.row("message_id", messageId);
+    const waiting: State[] = ["policy-wait", "queued", "dispatching"];
+    if (!row || !waiting.includes(row.state) || this.options.directRooms?.room(messageId) !== roomId) return false;
+    const was = row.state;
+    // As a sharing-policy expiry: the journal floor first (it commits on its own), then the row.
+    this.options.journal.failBeforeInput(messageId);
+    let ended = false;
+    this.options.db.transaction(() => {
+      ended = this.setState(row, "released", waiting, { reason: "withdrawn" });
+      if (ended && was === "policy-wait") this.options.endPolicyWait?.(messageId);
+    }).immediate();
+    if (!ended) return false;
+    this.forgetRetry(row.id);
+    this.pushReceipts(); this.pump();
+    return true;
+  }
+  /** PR3: handed over, but the agent's daemon dropped it from its queue before its turn: that row ends as withdrawn. */
+  withdrawDropped(messageId: string, roomId: string, correlationId: string): void {
+    if (this.closed) return;
+    const row = this.row("message_id", messageId);
+    if (!row || row.cid !== correlationId || !(["input", "delivered"] as State[]).includes(row.state) || this.options.directRooms?.room(messageId) !== roomId) return;
+    this.options.journal.finishWithoutAnswer(messageId);
+    if (this.setState(row, "released", ["input", "delivered"], { reason: "withdrawn" })) this.pushReceipts();
+  }
   hasOpenQuestion(agent:string):boolean {
     return !this.closed && !!this.options.db.prepare("SELECT 1 FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','answering') LIMIT 1").get(agent);
   }
