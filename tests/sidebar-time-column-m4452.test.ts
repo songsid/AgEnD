@@ -45,6 +45,10 @@ describe("M-4452: the time + % column is as wide as the widest row's own", () =>
     ]);
     sizeMetaColumn(list.el);
     expect(list.vars.get("--inst-meta-w")).toBe("92px");
+    // A row with no % whose (full) time is the widest: its hidden short time comes last and is not where it ends.
+    const timeOnly = fakeList([[{ left: 138, right: 190 }, null, { left: 194, right: 214 }], [{ left: 138, right: 238 }, null]]);
+    sizeMetaColumn(timeOnly.el);
+    expect(timeOnly.vars.get("--inst-meta-w")).toBe("100px");
   });
 
   it("nothing shown to measure (no rows, or none drawn yet): the variable is removed, so the CSS keeps 8.6em", async () => {
