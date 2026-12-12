@@ -126,9 +126,9 @@ describe("the sidebar", () => {
   it("M-4428 (app.css): the column is left-aligned and wide enough for the longest; a narrow row shows the short time; the phone's detailed rows show the share after the time", async () => {
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }");
-    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }");   // M-4452
     expect(css).toMatch(/@container nav-row \(max-width: 170px\) \{\s*\.inst-nav\.compact \.inst-meta > \.inst-when:not\(\.inst-when-short\) \{ display: none; \}\s*\.inst-nav\.compact \.inst-meta > \.inst-when-short \{ display: inline; \}/);
-    expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-meta { min-width: 7em; }");
+    expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-meta { min-width: var(--inst-meta-w, 7em); }");
     expect(css).toContain(".sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline;");
     expect(css).not.toContain("data-m4428-narrow");                            // the prototype's variant B is gone
   });

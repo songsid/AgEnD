@@ -1886,14 +1886,16 @@ img.amb-p { object-fit: contain; }
 @container nav-row (max-width: 170px) {
   .inst-nav.compact .inst-meta > .inst-when:not(.inst-when-short) { display: none; }
   .inst-nav.compact .inst-meta > .inst-when-short { display: inline; }
-  /* A narrow row keeps a narrower column, still left-aligned: room for 「11 小時 100%」. */
-  .inst-nav.compact .inst-line2 > .inst-meta { min-width: 7em; }
+  /* A narrow row keeps a narrower column, still left-aligned: room for 「11 小時 100%」 (M-4452: or the rows' own, measured). */
+  .inst-nav.compact .inst-line2 > .inst-meta { min-width: var(--inst-meta-w, 7em); }
 }
 .inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }
 /* M-4428 (the user 12-12): the time and % LEFT-aligned in the row's meta area — a column wide enough for the longest
    ("yesterday 100%", 「11 小時前 100%」), so every row's time starts at the same place. */
 .inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }
-.inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }
+/* M-4452 (the user 12-12): the column is as wide as the widest row's own time and % (--inst-meta-w, measured by the list:
+   instance-nav.js sizeMetaColumn), so it sits right before the ★ and the name takes the rest; 8.6em until measured. */
+.inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }
 .inst-nav.compact .inst-meta > * { font-size: inherit; }
 /* The time and % never give way: the name takes what is left and ellipsizes. */
 .inst-nav.compact .inst-line { min-width: 0; }
@@ -5729,7 +5731,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .av-cli, .sidebar.fleet-side .v-group-kind, .sidebar.fleet-side .v-meta { display: none !important; }
   /* M-4428: the phone's detailed rows have no % column; the share follows the time on the second line. */
-  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta { min-width: 8.6em; }
+  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta { min-width: var(--inst-meta-w, 8.6em); }   /* M-4452: the rows' own */
   .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline; flex: none; margin-inline-start: 0; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx.near { color: var(--warn); }
   .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }

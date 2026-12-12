@@ -542,6 +542,26 @@ export function activityText(it, replyMins, agentMins) {
 }
 /** How strong the highlight is: 1 just after a reply, down to 0 at REPLY_FRESH_MIN minutes. */
 export function replyFade(mins) { return mins == null || mins >= REPLY_FRESH_MIN ? 0 : 1 - mins / REPLY_FRESH_MIN; }
+/**
+ * M-4452 (the user 12-12): the time + % column as wide as the widest row's own time and %, not the 8.6em kept for the
+ * longest possible ("yesterday 100%"): the column sits right before the ★ (the name takes the rest), and every row's time
+ * still starts at the same x. Measured from what each row shows (its children, left-aligned, so the column's own width
+ * never feeds back), set on the list as --inst-meta-w; until measured, or with nothing to measure, the CSS keeps 8.6em.
+ */
+export function sizeMetaColumn(listEl) {
+  if (!listEl || !listEl.querySelectorAll || !listEl.style || typeof listEl.style.setProperty !== "function") return;
+  let widest = 0;
+  for (const meta of listEl.querySelectorAll(".inst-meta")) {
+    const shown = [...meta.children].filter(k => typeof k.getClientRects === "function" && k.getClientRects().length > 0);
+    if (!shown.length) continue;
+    const first = shown[0].getBoundingClientRect(), last = shown[shown.length - 1].getBoundingClientRect();
+    widest = Math.max(widest, last.right - first.left);
+  }
+  const value = widest > 0 ? `${Math.ceil(widest)}px` : "";
+  const now = typeof listEl.style.getPropertyValue === "function" ? listEl.style.getPropertyValue("--inst-meta-w") : null;
+  if (now === value) return;
+  if (value) listEl.style.setProperty("--inst-meta-w", value); else listEl.style.removeProperty("--inst-meta-w");
+}
 /** The highlight's strength on the row, through the CSSOM (style-src has no 'unsafe-inline'). */
 function paintReply(el, fade) {
   if (!el) return;
@@ -758,6 +778,16 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const pinned = shown.active && active && byName.has(active) ? active : null;
   const listed = pinned ? shown.groups.map((x) => ({ ...x, names: x.names.filter((n) => n !== pinned) })).filter((x) => x.names.length) : shown.groups;
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
+  // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
+  // list's width changes (a narrow row shows the short time).
+  useLayoutEffect(() => { sizeMetaColumn(list.current); });
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || typeof ResizeObserver !== "function") return undefined;
+    const ro = new ResizeObserver(() => sizeMetaColumn(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const backends = [...new Set(items.map((it) => it.backend).filter((b) => typeof b === "string" && b))].sort((a, b) => backendLabel(a).localeCompare(backendLabel(b)));
   const toggle = (g) => { const c = new Set(navStore.get().collapsed); if (c.has(g)) c.delete(g); else c.add(g); setCollapsed(c); };
   // From the store, not this render's copy: two clicks before the next render must both count.
