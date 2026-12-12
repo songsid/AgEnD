@@ -52,6 +52,15 @@ const rowOf = (backend: string, acct: string) => card(backend).querySelector(`.s
 const text = (el: any) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
 describe("Settings → Agents → Accounts (#3212)", () => {
+  it("labels an external setup-token without hiding the account meter", async () => {
+    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0], envSetupToken: true }] }] };
+    await mount();
+    const row = rowOf("claude-code", "default");
+    expect(text(row.querySelector(".s-auth-state"))).toBe("connected");
+    expect(text(row)).toContain("setup-token");
+    expect(text(row.querySelector(".s-account-usage"))).toBe("7d37%");
+    expect(row.querySelector(".s-account-signout")).toBeNull();
+  });
   it("M-2825: an ended sign-in's badge says to reconnect — 「需要重新連接」 / needs reconnecting — not just 'not connected'", async () => {
     view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[1], profile: "helenwu", reconnect: true }, VIEW.clis[0]!.rows[1]] }] };
     await mount();

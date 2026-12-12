@@ -81,6 +81,7 @@ export interface AccountUsage { groups: AccountUsageGroup[]; stale?: true; stale
 export interface AccountRow {
   credential?: ClaudeCredentialMetadata;
   credentialUnavailable?: boolean;
+  envSetupToken?: true;
   /** M-4298: a setup-token profile's usage-only sign-in (claude-usage-signin.ts): its state, never a token. */
   usageSignin?: import("./usage/claude-usage-signin.js").UsageSigninView;
   scope: AccountScope;

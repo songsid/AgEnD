@@ -687,6 +687,7 @@ type ReconcileObserver = (
   error?: string,
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
+import { hasClaudeEnvToken } from "./claude-env-login.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
@@ -28558,6 +28559,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      if (row.profile === null && !row.credential && !row.credentialUnavailable && hasClaudeEnvToken()) {
+        row.envSetupToken = true;
+        delete row.keepAlive;
+      }
       // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
       if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
         const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
@@ -28652,6 +28657,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.signInKeepAlive ??= new SignInKeepAlive({
       dataDir: this.dataDir,
       log: (level, msg, fields) => this.logger[level](fields, msg),
+      defaultClaudeEnvToken: () => this.defaultClaudeEnvToken(),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
       inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
@@ -29304,8 +29310,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
+  // A vault binding (including an explicit subscription) controls the launch environment.
+  private defaultClaudeEnvToken(): boolean {
+    try { return hasClaudeEnvToken() && !readClaudeCredentialSelection(this.dataDir, null); }
+    catch { return false; }
+  }
+
   private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
     try {
+      if (profile === null && this.defaultClaudeEnvToken()) return null;
       if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
       const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
       return home ? claudeLoginEnds(home, now) : null;
@@ -29347,7 +29360,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend !== "claude-code") return false;
     try {
       const home = profile ? credentialProfileStoreHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot();
-      return !!home && claudeStoreEnded(home);
+      return !!home && claudeStoreEnded(home) && !(profile === null && this.defaultClaudeEnvToken());
     } catch { return false; }
   }
 

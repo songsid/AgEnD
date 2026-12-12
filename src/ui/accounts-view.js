@@ -421,7 +421,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
   // AGEND-124: the computer's OWN login of a CLI whose Runtime signs it out (Antigravity: `signOutOwn`) is signed out from here too; Claude Code's never is.
   const manageable = !machine || (row.signIn && (!!row.profile || row.signOutOwn === true));
   const managed=!!row.credentialUnavailable||row.credential?.source==="managed";
-  const canSignOut = !managed && manageable && typeof onSignOut === "function" && row.state === "usable" && SIGN_OUT_CLIS.has(row.backend);
+  const canSignOut = !row.envSetupToken && !managed && manageable && typeof onSignOut === "function" && row.state === "usable" && SIGN_OUT_CLIS.has(row.backend);
   const who = managed ? "" : identityText(row.identity);
   // AGEND-133 (#3521): a CLI that is not installed on the host gets Install on its default row (the server looks up the command; the page sends the CLI's id).
   const canInstall = !machine && !row.profile && row.state === "not_installed" && !!row.install;
@@ -448,6 +448,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
       </span>`}
     </div>
     <div class="s-account-meta-bar">
+      ${row.envSetupToken ? html`<span class="tag">setup-token</span>` : null}
       ${managed?html`<span class="tag">${row.credential?.kind?credentialText(row.credential.kind==="setup-token"?"tokenTag":"apiTag"):tx("state_not_signed_in")}</span>`:null}
       ${managed&&credentialVerificationTime(row.credential)?html`<small data-credential-verified-at>${credentialVerificationTime(row.credential)}</small>`:null}
       ${who ? html`<span class="tag s-account-identity">${who}</span>` : null}

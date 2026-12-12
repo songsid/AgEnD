@@ -409,6 +409,7 @@ export interface KeepAliveDeps {
   now?: () => number;
   log(level: "info" | "warn", msg: string, fields: Record<string, unknown>): void;
   /** The folder holding the sign-in: CLAUDE_CONFIG_DIR, or the folder with Codex's `auth.json`. Null: unknown backend. */
+  defaultClaudeEnvToken?(): boolean;
   homeOf(backend: KeepAliveBackend, profile: string | null): string | null;
   /**
    * A run's admission, decided at once: "in_use" when an agent or ClassicBot room is starting or running on this sign-in
@@ -486,7 +487,12 @@ export class SignInKeepAlive {
     return this.running ? this.running.then(() => undefined, () => undefined) : Promise.resolve();
   }
 
-  list(): readonly KeepAliveEntry[] { return this.entries; }
+  // An ambient setup-token has no renewable subscription. Preserve the preference for when it is removed.
+  private external(backend: string, profile: string | null): boolean {
+    return backend === "claude-code" && profile === null && this.deps.defaultClaudeEnvToken?.() === true;
+  }
+
+  list(): readonly KeepAliveEntry[] { return this.entries.filter(e => !this.external(e.backend, e.profile)); }
 
   /** Switch a sign-in on or off (and, for Claude Code, its fallback). On: it is looked at within seconds. Any change withdraws its run in flight. */
   set(backend: unknown, profile: unknown, enabled: unknown, fallback?: unknown): SetResult {
@@ -494,6 +500,7 @@ export class SignInKeepAlive {
     if (!(profile === null || (typeof profile === "string" && isCredentialProfileName(profile)))) return { ok: false, error: "profile" };
     if (typeof enabled !== "boolean") return { ok: false, error: "profile" };
     if (fallback !== undefined && (typeof fallback !== "boolean" || (fallback && backend !== "claude-code"))) return { ok: false, error: "fallback" };
+    if (enabled && this.external(backend, profile)) return { ok: false, error: "profile" };
     const next = this.entries.filter(e => !(e.backend === backend && e.profile === profile));
     const prev = this.entries.find(e => e.backend === backend && e.profile === profile);
     const fb = fallback === undefined ? prev?.fallback === true : fallback;
@@ -531,7 +538,7 @@ export class SignInKeepAlive {
 
   /** The Accounts row's part: the setting, the last run, and the dates read now from the sign-in's own file. */
   view(backend: string, profile: string | null): KeepAliveView | undefined {
-    if (!isKeepAliveBackend(backend)) return undefined;
+    if (!isKeepAliveBackend(backend) || this.external(backend, profile)) return undefined;
     const e = this.entries.find(x => x.backend === backend && x.profile === profile);
     const r = e?.enabled ? e.record : undefined;
     const home = this.deps.homeOf(backend, profile);
@@ -563,7 +570,7 @@ export class SignInKeepAlive {
 
   private keptAttention(): KeepAliveAttention[] {
     // A failure recorded before the person signed in again is not asked about any more.
-    const entries = this.entries.map(e => {
+    const entries = this.list().map(e => {
       const home = this.deps.homeOf(e.backend, e.profile);
       if (!home || !e.enabled || !this.signedInSince(e.backend, home, e.record)) return e;
       const { outcome: _o, attentionSince: _a, ...rest } = e.record!;
@@ -587,7 +594,7 @@ export class SignInKeepAlive {
     for (const key of this.entries.map(x => entryKey(x.backend, x.profile))) {
       if (this.stopped) break;
       const e = this.find(key);
-      if (!e?.enabled) continue;
+      if (!e?.enabled || this.external(e.backend, e.profile)) continue;
       if (opts.only && !(opts.only.backend === e.backend && opts.only.profile === e.profile)) continue;
       if (opts.backend && e.backend !== opts.backend) continue;
       const now = this.now(), last = e.record?.lastAt;

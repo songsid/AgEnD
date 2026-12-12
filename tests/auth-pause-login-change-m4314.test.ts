@@ -202,6 +202,15 @@ describe("the Connect dialog names its account and says when it is already conne
   const mount = async (profile?: string) => { await p.mount(h(C.ClaudeCredentialsDialog, { ...(profile ? { profile } : {}), initial: "subscription", onClose: () => {} })); await settle(12); };
   const text = () => p.root.textContent.replace(/\s+/g, " ");
 
+  it.each(["en", "zh-TW"])("explains the external setup-token before subscription sign-in (%s)", async language => {
+    i18n.setLang(language, { store: false });
+    row = { scope: { kind: "host" }, profile: null, state: "usable", envSetupToken: true };
+    await mount();
+    expect(text()).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect(text()).toContain(language === "en" ? "restart AgEnD" : "重新啟動 AgEnD");
+    expect(p.root.querySelector(".btn-primary").disabled).toBe(true);
+  });
+
   it.each([
     ["en", "Account: Default connection (this computer’s shared Claude login)", "Account: “teamlogin”", "This account is already connected as t***@example.com. Connect it again only to replace its sign-in.", "This account is already connected. Connect it again only to replace its sign-in."],
     ["zh-TW", "帳號: 預設連接（這台電腦共用的 Claude 登入）", "帳號: 「teamlogin」", "這個帳號已經以 t***@example.com 連接。只有要更換它的登入時，才需要重新連接。", "這個帳號已經連接。只有要更換它的登入時，才需要重新連接。"],
