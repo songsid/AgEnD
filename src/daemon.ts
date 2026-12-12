@@ -6221,13 +6221,28 @@ export class Daemon extends EventEmitter {
   private withdrawnHubQuestion: string | null = null;
   /** M-4399 PR3: Hub questions their asker withdrew before their turn (correlation id → when), kept a bounded while. */
   private readonly withdrawnHubInputs = new Map<string, number>();
+  /** Hub questions this daemon holds on their way to the pane: from IPC receipt (the wake wait) until their delivery settles. */
+  private readonly inFlightHubInputs = new Map<string, number>();
   static readonly WITHDRAWN_HUB_INPUT_MS = 6 * 60 * 60_000;
   static readonly WITHDRAWN_HUB_INPUT_MAX = 512;
+  /** Prism #5172 P3: a record is never dropped while its question may still reach the pane through this daemon. */
+  private hubInputInFlight(cid: string): boolean {
+    return this.inFlightHubInputs.has(cid) || !!this.hubContactAdmissions?.has(cid) || this.hubReplyInputs.holds(cid);
+  }
+  private trackHubInput(cid: string | undefined, delta: 1 | -1): void {
+    if (!cid) return;
+    const left = (this.inFlightHubInputs.get(cid) ?? 0) + delta;
+    if (left > 0) this.inFlightHubInputs.set(cid, left); else this.inFlightHubInputs.delete(cid);
+  }
   private noteWithdrawnHubInput(correlationId: string): void {
     const now = performance.now();
-    for (const [cid, at] of this.withdrawnHubInputs) if (now - at > Daemon.WITHDRAWN_HUB_INPUT_MS) this.withdrawnHubInputs.delete(cid);
+    for (const [cid, at] of this.withdrawnHubInputs) if (now - at > Daemon.WITHDRAWN_HUB_INPUT_MS && !this.hubInputInFlight(cid)) this.withdrawnHubInputs.delete(cid);
     this.withdrawnHubInputs.delete(correlationId); this.withdrawnHubInputs.set(correlationId, now);
-    while (this.withdrawnHubInputs.size > Daemon.WITHDRAWN_HUB_INPUT_MAX) this.withdrawnHubInputs.delete(this.withdrawnHubInputs.keys().next().value!);
+    // Over the cap, the oldest records whose question is no longer in flight go first; one still in flight is kept.
+    for (const cid of [...this.withdrawnHubInputs.keys()]) {
+      if (this.withdrawnHubInputs.size <= Daemon.WITHDRAWN_HUB_INPUT_MAX) break;
+      if (cid !== correlationId && !this.hubInputInFlight(cid)) this.withdrawnHubInputs.delete(cid);
+    }
   }
   /** A Hub question its asker withdrew, before its turn began (a begun turn is the stop's). */
   private hubInputWithdrawn(correlationId: string | undefined): boolean {
@@ -7397,7 +7412,10 @@ export class Daemon extends EventEmitter {
       // microtask before the hand-off).
       this.admittedInputs++;
       let admitted = true;
-      const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; } };
+      // PR3: a Hub question is in flight from receipt; pushChannelMessage takes over (queued) or it ends here.
+      const hubInFlight = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
+      this.trackHubInput(hubInFlight, 1);
+      const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; this.trackHubInput(hubInFlight, -1); } };
       void this.wake().then(() => {
         released();
         if (!current()) { this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
@@ -10273,10 +10291,15 @@ export class Daemon extends EventEmitter {
       this.reportCrossInstanceDeliveryFailure(meta, { reached: true, phase: "hub-contact", proof: "unowned-input" });
       return;
     }
-    // M-4399 PR3 (Prism #5172): withdrawn while on its way here (or waiting for wake): it never enters the queue.
-    if (isHubQuestionMeta(meta) && this.hubInputWithdrawn(meta.correlation_id)) { this.dropWithdrawnHubInput(meta.correlation_id, "arrival"); return; }
     const ownedHubReply=this.hubReplyInputs.capture(hubReplyInputId,content,meta);
     if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
+    // M-4399 PR3 (Prism #5172): withdrawn while on its way here (or waiting for wake): it never enters the queue, and the
+    // reply route registered for it (captured above, with its ownership checks) is released, as after any unsent input.
+    if (isHubQuestionMeta(meta) && this.hubInputWithdrawn(meta.correlation_id)) {
+      if (ownedHubReply) this.hubReplyInputs.release(ownedHubReply.binding);
+      this.dropWithdrawnHubInput(meta.correlation_id, "arrival");
+      return;
+    }
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
       this.logger.info("Pending channel delivery dropped by user cancel");
@@ -10346,6 +10369,7 @@ export class Daemon extends EventEmitter {
       if (queuedStatus) this.emit("message_queued", queuedStatus);
     }
     const hubInput = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
+    this.trackHubInput(hubInput, 1);
     this.pasteLock = this.pasteLock.then(async () => {
       let durable: { deliveryId: string; attemptNo: number } | null = null;
       let verdict: DeliveryVerdict = { reached: false };
@@ -10465,6 +10489,7 @@ export class Daemon extends EventEmitter {
         if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--; this.noteInputsSettled();
         if (hubInput && !delivered && !verdict.paneWriteStarted && this.hubInputWithdrawn(hubInput)) this.dropWithdrawnHubInput(hubInput, "paste-wait");
+        this.trackHubInput(hubInput, -1);
       }
     }).catch(err => {
       this.logger.warn({ err: (err as Error).message }, "pasteLock delivery error — chain continues");

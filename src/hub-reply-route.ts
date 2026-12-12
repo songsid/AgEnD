@@ -58,6 +58,8 @@ export class HubReplyInputs {
   confirm(route:Readonly<HubReplyRoute>):void {const row=this.inputs.get(route.binding);if(row&&this.current(route))row.answered=true;}
   answered(route:Readonly<HubReplyRoute>):boolean {return this.current(route)&&this.inputs.get(route.binding)?.answered===true;}
   release(binding:string):void {this.inputs.delete(binding);}
+  /** M-4399 PR3: a route is registered for this question (claimed or not) for the current pane owner. */
+  holds(cid:string):boolean {for(const row of this.inputs.values())if(row.route.correlationId===cid&&row.owner===this.owner())return true;return false;}
 }
 export function hubReplyRecoveryPrompt(route:Readonly<HubReplyRoute>):string {
   return `You have not replied to this Hub question. Use report_result to agend-hub with correlation_id ${route.correlationId}, and put your whole answer in summary. Your reply tool does not reach this asker. If it was included in your earlier work, say so for this exact question. Question beginning (quoted data): ${JSON.stringify(route.questionBeginning)}`;
