@@ -75,12 +75,12 @@ it("keeps raw after fail and re-split, records a pass, removes raw, and refuses 
   store.put("token", sample, { ...owner, level: "secret" });
   store.split("token", "#1=first");
   const failed = store.admitTest("token", 1);
-  expect(store.finishTest("token", failed.revision, "fixture", 1, 2)?.test.state).toBe("failed");
+  expect(store.finishTest("token", failed.revision, ["fixture"], 1, 2)?.test.state).toBe("failed");
   expect(store.get("token", "raw")).toBe(sample);
   store.split("token", "#1=value");
-  expect(store.finishTest("token", failed.revision, "fixture", 0, 2)).toBeNull();
+  expect(store.finishTest("token", failed.revision, ["fixture"], 0, 2)).toBeNull();
   const passed = store.admitTest("token", 2);
-  expect(store.finishTest("token", passed.revision, `test ${sample}`, 0, 3)?.test).toEqual({
+  expect(store.finishTest("token", passed.revision, ["test", sample], 0, 3)?.test).toEqual({
     state: "passed", command: "[redacted]", exit: 0, at: 3,
   });
   expect(() => store.get("token", "raw")).toThrow("not_found");

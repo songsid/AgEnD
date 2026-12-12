@@ -195,7 +195,7 @@ export async function runAgentSecretCommand(args: string[], deps: {
     try { status = await runChild(parsed.command, values, deps.output, deps.errors); }
     catch { status = 5; startFailed = true; }
     if (test) {
-      const result = store.finishTest(test.name, test.revision, parsed.command.join(" "), status);
+      const result = store.finishTest(test.name, test.revision, parsed.command, status);
       if (result?.test.state === "passed" || result?.test.state === "failed") {
         queueAgentSecretNotice(store, { kind: "test", name: test.name, level: test.level, ...result.test });
       }

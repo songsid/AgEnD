@@ -17,6 +17,8 @@ A process running as the **same OS user as the fleet** is treated as the owner (
 
 AgEnD stores each agent's secrets separately and encrypts them outside the workspace. The Fleet's OS account can read the encryption key, so other agents running as that account can still access those secrets. Deleting an agent discards AgEnD's copy of its secrets. Replacing an agent with `replace_instance` keeps them for its fresh session.
 
+The output mask matches exact field values of at least eight characters. Shorter values and transformed output can still appear. Secret test notices on this computer are written under the Fleet's user account, and any other program running as that account could write one too. Treat them as reports from this computer, not as proof.
+
 Inside that model, AgEnD still keeps sensitive steps on the human path, as defence in depth, without adding clicks:
 - **The host's sign-in code:** `/auth/issue-code`, which is what `agend web` uses, answers only a direct request from this computer: a loopback peer and a loopback Host, with no forwarding header. The web token used from elsewhere, or through a proxy, cannot mint a dashboard session. You can still type the printed code into a browser anywhere.
 - **Pairing a computer:** creating a pairing code and approving a computer take an administrator session on the directly reached dashboard, with its cookie and CSRF value. These are the page's own **Connect a computer** and **Approve computer** buttons. The bare `X-Agend-Token` header is refused.
