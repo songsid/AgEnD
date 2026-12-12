@@ -741,13 +741,24 @@ export function createChatStore(deps) {
     if (!held.size) quoteHolds.delete(name);
   }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
+  /**
+   * M-4428 PR3 (Prism on #5179): the held rows' edges in the order they were recorded — the paging cursors. A compaction
+   * line told late is shown before an earlier row (`before`), so the first or last row on screen can be one whose id is
+   * not the edge: its boot's lowest (older) or highest (newer) id is.
+   */
+  const edgeKey = (rows, newest) => {
+    const boot = rows[newest ? rows.length - 1 : 0].boot;
+    let id = newest ? -Infinity : Infinity;
+    for (const m of rows) if (m.boot === boot && (newest ? m.id > id : m.id < id)) id = m.id;
+    return `${boot}-${id}`;
+  };
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
   async function loadOlder(name) {
     const p = pagingOf(name), rows = s.msgs[name] || [], gen = genOf(name);
     if (p.busy || p.olderMore === false || !rows.length) return false;
     p.busy = true;
     try {
-      const r = await api("GET", `/ui/history/older?instance=${encodeURIComponent(name)}&before=${keyOfRow(rows[0])}&limit=${PAGE_SIZE}`);
+      const r = await api("GET", `/ui/history/older?instance=${encodeURIComponent(name)}&before=${edgeKey(rows, false)}&limit=${PAGE_SIZE}`);
       if (stale(name, gen, p)) return false;                            // what it was for was replaced meanwhile
       if (!r || !Array.isArray(r.messages)) { p.olderMore = false; return false; }
       p.olderMore = r.more === true;
@@ -765,7 +776,7 @@ export function createChatStore(deps) {
     if (p.busy || !p.detached || !rows.length) return false;
     p.busy = true;
     try {
-      const r = await api("GET", `/ui/history/newer?instance=${encodeURIComponent(name)}&after=${keyOfRow(rows[rows.length - 1])}&limit=${PAGE_SIZE}`);
+      const r = await api("GET", `/ui/history/newer?instance=${encodeURIComponent(name)}&after=${edgeKey(rows, true)}&limit=${PAGE_SIZE}`);
       if (stale(name, gen, p)) return false;
       if (!r || !Array.isArray(r.messages)) return false;
       let next = R().mergeMessages(s.msgs[name] || [], r.messages, Infinity);

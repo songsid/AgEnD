@@ -26,7 +26,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { RuntimeTranscriptSource } from "../src/runtime-transcript-source.js";
 import type { RuntimeTranscriptPort } from "../src/runtime-transcript-delta-reader.js";
 import { PANE_TRANSCRIPT_EMPTY_ANCHOR, type PaneTranscriptCursor, type RuntimeTranscriptReference } from "../src/runtime-pane-transcript-protocol.js";
-import { page } from "./helpers/app-harness.js";
+import { page, settle } from "./helpers/app-harness.js";
 // @ts-expect-error — a JS module of the app, with no types (it sets globalThis.AgendChatRender)
 await import("../src/ui/chat-render.js");
 
@@ -322,6 +322,24 @@ describe("the fleet: a status row in the agent's web chat", () => {
     expect(h.firstRecordedAfter("w", at + 2_000)).toBeNull();
     expect(h.firstRecordedAfter("nobody", at)).toBeNull();
   });
+  it("Prism r3 on #5179: two lines told late, after one reply that followed both — both stand before the reply, in their own order", () => {
+    const history = new WebChatHistory({ boot: "b1" });
+    const { note } = fm(history, true), T = Date.now() - 60_000;
+    history.record({ instance: "w", sender: "Alex", role: "user", text: "go on", ts: iso(T) });
+    const reply = history.record({ instance: "w", sender: "w", role: "agent", text: "done", ts: iso(T + 20_000) });
+    note("w", { type: "compaction", at: T + 10_000, trigger: "auto", pre: 400_000, post: 40_000 });
+    note("w", { type: "compaction", at: T + 15_000, trigger: "auto", pre: 300_000, post: 30_000 });
+    expect(history.list("w").slice(-2).map((m: any) => m.before)).toEqual([reply.id, reply.id]);
+    expect((globalThis as any).AgendChatRender.mergeMessages([], history.list("w"), 500).map((m: any) => m.compaction ? `line ${m.compaction.pre}` : m.text))
+      .toEqual(["go on", "line 400000", "line 300000", "done"]);
+  });
+  it("a reply recorded late at its reserved place, with an earlier time, does not end the search either", () => {
+    const history = new WebChatHistory({ boot: "b1" }), T = Date.now() - 60_000;
+    const place = history.reserve();
+    const later = history.record({ instance: "w", sender: "Alex", role: "user", text: "next", ts: iso(T + 20_000) });
+    history.record({ instance: "w", sender: "w", role: "agent", text: "files", ts: iso(T + 5_000), reserved: place });   // recorded last, placed first
+    expect(history.firstRecordedAfter("w", T + 10_000)).toBe(later.id);
+  });
   it("only the instance's current daemon is heard", () => {
     const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(src).toMatch(/msg\.type === "compaction"\) \{\n.*\n\s+if \(this\.instanceIpcClients\.get\(name\) === ipc\) this\.noteCompaction\(name, msg\);/);
@@ -347,6 +365,37 @@ describe("the chat history keeps it: recorded, saved, read back after a restart 
     expect(fromArchive({ role: "status", compaction: { trigger: "manual", pre: 120_000, post: 18_000 } }).compaction).toEqual({ trigger: "manual", pre: 120_000, post: 18_000 });
     expect(fromArchive({ role: "status", compaction: "auto" }).compaction).toBeUndefined();
     expect(fromArchive({ role: "agent", compaction: { trigger: "auto" } }).compaction).toBeUndefined();
+  });
+});
+
+describe("Prism r3 on #5179: scrolling back past a late line at the page's edge", () => {
+  const mounted: ReturnType<typeof page>[] = [];
+  afterEach(() => { for (const p of mounted.splice(0)) p.restore(); });
+  it("the store's cursors are the boot's lowest and highest ids, not the first or last row shown: every older row is reached", async () => {
+    mounted.push(page({ url: "http://127.0.0.1:19280/ui/chat/w", storage: { agend_lang: "en" } }));
+    const T0 = Date.UTC(2026, 11, 12, 6, 0, 0);
+    const history = new WebChatHistory({ boot: "b0" });
+    for (let n = 1; n <= 300; n++) history.record({ instance: "w", sender: "w", role: "agent", text: `m${n}`, ts: new Date(T0 + n * 1000).toISOString() });
+    const at = T0 + 101_500, before = history.firstRecordedAfter("w", at)!;
+    history.record({ instance: "w", sender: "AgEnD", role: "status", text: "line", ts: new Date(at).toISOString(), compaction: { trigger: "auto" }, before });
+    const reads: string[] = [];
+    const fetch = async (path: string) => {
+      reads.push(path);
+      const u = new URL(path, "http://x"), q = u.searchParams, limit = Number(q.get("limit"));
+      const body = u.pathname === "/ui/history" ? { messages: history.list("w", limit) }
+        : u.pathname === "/ui/history/older" ? history.older("w", q.get("before")!, limit)
+        : u.pathname === "/ui/history/newer" ? history.newer("w", q.get("after")!, limit) : null;
+      return { ok: true, status: 200, json: async () => body ?? { error: "not_found" } };
+    };
+    const { createChatStore } = await import("/ui/js/chat-store.js") as any;
+    const st = createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: async () => true });
+    await st.openHistory("w"); await settle(2);
+    const shown = () => (st.state.msgs.w || []).map((m: any) => m.text);
+    expect(shown()[0]).toBe("line");                                                   // the late line is the page's first row
+    for (let i = 0; i < 4 && st.pagingState("w").olderMore !== false; i++) await st.loadOlder("w");
+    expect(shown().slice(0, 3)).toEqual(["m1", "m2", "m3"]);
+    expect(shown().indexOf("line")).toBe(shown().indexOf("m102") - 1);
+    expect(reads.filter((r) => r.includes("/older")).map((r) => /before=([^&]+)/.exec(r)![1])).toEqual(["b0-102", "b0-2"]);
   });
 });
 
