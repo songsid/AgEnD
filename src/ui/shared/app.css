@@ -1861,23 +1861,17 @@ img.amb-p { object-fit: contain; }
 .v-meta { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .v-meta { flex: none; }
 .v-meta.near { color: var(--warn); }   /* M-4456: the detailed rows' % turns amber as the compact rows' does (#5173) */
-/* M-4479: detailed desktop rows and the full phone drawer keep the full ID in the title and ellipsize the visible line.
-   At minimum sidebar widths even the metadata can wrap without covering the menu. */
-.inst-nav.activity-first .inst-line { flex-wrap: wrap; row-gap: 0; column-gap: var(--s-1); }
-.inst-nav.activity-first .inst-name { min-width: min(3em, 100%); color: var(--text); }
-.inst-nav.activity-first .v-inst { gap: var(--s-2); padding-inline: var(--s-2) var(--s-1); }
-.inst-nav.activity-first .inst-text { container: detailed-row / inline-size; }
-@container detailed-row (max-width: 136px) {
-  .inst-nav.activity-first .inst-line:has(.inst-when) .inst-name { flex-basis: 100%; }
+/* Fade through the scrollport padding too. A mask never intercepts a tap or changes scrollHeight. */
+#instanceList[data-more-below]:not(:has([role="menu"])) {
+  -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-5)), transparent);
+  mask-image: linear-gradient(currentColor calc(100% - var(--s-5)), transparent);
 }
-.inst-nav.activity-first .av { border-radius: var(--r-md); }
-.inst-nav.activity-first .v-inst .inst-alt { font-family: var(--font-mono); }
-.inst-nav.activity-first .v-inst :is(.inst-alt, .inst-when:not(.fresh), .v-meta:not(.near)) { color: var(--text-2); }
-.inst-nav.activity-first .v-inst .v-meta:empty { display: none; }
-.inst-nav.activity-first .v-inst .v-meta { min-width: 3em; text-align: right; border-left: 1px solid var(--border); padding-left: var(--s-2); }
-.inst-nav.activity-first .v-inst .av:not(.av-emoji):has(.av-text) {
-  background: color-mix(in srgb, var(--id, var(--accent)) 14%, var(--bg-sidebar)); color: var(--id-name, var(--accent));
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
 }
+.inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
+.inst-id-start { overflow: hidden; text-overflow: ellipsis; }
+.inst-id-end { flex: none; }
 .inst-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
 .inst-line > .inst-name, .inst-line2 > .inst-alt { flex: 1; min-width: 0; }
 .inst-when { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -5773,7 +5767,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.activity-first .inst-name { min-width: min(4em, 100%); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst.active::before {
     content: ""; position: absolute; inset: var(--s-4) auto var(--s-4) 0; width: var(--s-1); background: var(--accent); border-radius: var(--r-full);
   }

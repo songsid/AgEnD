@@ -1,5 +1,5 @@
 // M-3211 (the user, 11-16): on a phone the ☰ agent drawer is the whole screen's width, and its rows are sized like a
-// messenger's chat list (Telegram's as the reference): the name ~17 px semibold, the single ID line 14 px, the avatar 44 px
+// messenger's chat list (Telegram's as the reference): the name ~17 px semibold, the second line 14 px, the avatar 44 px
 // (Detailed, M-4479), a 76 px row; Compact keeps the dot alone, with the same bigger text. It closes by a tap on a row, by ←
 // (its first control, top left), or by a swipe to the left.
 // A real browser on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents with faces:
@@ -48,13 +48,13 @@ try {
             back: shown(back), w: Math.round(close.getBoundingClientRect().width), h: Math.round(close.getBoundingClientRect().height) } : null,
           rows: [...sb.querySelectorAll(".v-inst")].filter(shown).map((row) => {
             const name = row.querySelector(".inst-name"), two = [...row.querySelectorAll(".inst-line2 .inst-alt, .inst-line2 .inst-when")].find(shown) ?? null;
-            const id = row.querySelector<HTMLElement>(".inst-id, .inst-alt");
+            const id = row.querySelector<HTMLElement>(".inst-alt");
             const av = row.querySelector(".av"), dot = row.querySelector(".av-dot, .inst-status");
             return { h: Math.round(row.getBoundingClientRect().height), machine: shown(row.querySelector(".inst-machine")),
               badId: !!id && (id.clientHeight > Math.ceil(px(id, "lineHeight")) || getComputedStyle(id).whiteSpace !== "nowrap"
                 || getComputedStyle(id).textOverflow !== "ellipsis" || getComputedStyle(id).overflowX !== "hidden"),
               missingTitle: !row.getAttribute("title")?.includes(row.closest("[data-agent-row]")?.getAttribute("data-agent-row") ?? ""),
-              timeOnSecond: !!row.querySelector(".inst-line2 .inst-when"),
+              timeOnFirst: !!row.querySelector(".inst-line:not(.inst-line2) > .inst-when"),
               name: px(name, "fontSize"), weight: name ? Number(getComputedStyle(name).fontWeight) : 0, two: two && shown(two) ? px(two, "fontSize") : null,
               av: av && shown(av) ? Math.round(av.getBoundingClientRect().width) : null, dot: shown(dot) };
           }) };
@@ -63,10 +63,10 @@ try {
       need(r.close && r.close.first && r.close.back && r.close.w >= 44 && r.close.h >= 44, `✕ closes it (M-3245; was ←): the head's first control, a full tap target (${JSON.stringify(r.close)})`);
       need(r.rows.length >= 8, `the agents are listed (${r.rows.length})`);
       const text = r.rows.filter((x) => x.name !== 17 || x.weight < 600 || (x.two != null && x.two !== (d === "detailed" ? 14 : 15)));
-      need(!text.length, `names 17 px semibold, the detailed ID line 14 px and compact time 15 px (${JSON.stringify(text.slice(0, 2))})`);
+      need(!text.length, `names 17 px semibold, the detailed second line 14 px and compact time 15 px (${JSON.stringify(text.slice(0, 2))})`);
       if (d === "detailed") {
-        const bad = r.rows.filter((x) => x.av !== 44 || !x.dot || x.badId || x.missingTitle || x.timeOnSecond || x.h < 76 || (!x.machine && x.h > 76));
-        need(!bad.length, `detailed: 44 px avatars with their dot, activity beside the name, one-line IDs with full titles and 76 px rows unless showing a machine (${JSON.stringify(bad.slice(0, 2))})`);
+        const bad = r.rows.filter((x) => x.av !== 44 || !x.dot || x.badId || x.missingTitle || x.timeOnFirst || x.h < 76 || (!x.machine && x.h > 76));
+        need(!bad.length, `detailed: 44 px avatars with their dot, activity below the name, one-line secondary labels with full row titles and 76 px rows unless showing a machine (${JSON.stringify(bad.slice(0, 2))})`);
       } else {
         const bad = r.rows.filter((x) => x.av != null || !x.dot || x.h < 48);
         need(!bad.length, `compact: the dot alone, rows ≥ 48 px (${JSON.stringify(bad.slice(0, 2))})`);
