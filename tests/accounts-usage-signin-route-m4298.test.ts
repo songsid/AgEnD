@@ -21,7 +21,7 @@ describe("POST /ui/accounts/claude-usage", () => {
     const disconnect = vi.fn(async (_p: string, _by: string) => true);
     const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
-    const refresh = vi.fn(async () => ({ providers: [], result: null }));
+    const refresh = vi.fn(async (_id: string, _generation: number, _current: () => boolean, _renewIfDue: boolean) => ({ providers: [], result: null }));
     const ctx = { refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
@@ -56,6 +56,20 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
     expect(f.renew).not.toHaveBeenCalled();
   });
+  it("withdraws fallback permission and refuses the response when a refresh session is revoked", async () => {
+    const f = await fixture(), headers = f.session();
+    const fallback = vi.fn();
+    f.refresh.mockImplementationOnce(async (_id, _generation, current, renewIfDue) => {
+      expect(current()).toBe(true);
+      f.sessions.revokeAll();
+      if (renewIfDue && current()) fallback();
+      return { providers: [], result: null };
+    });
+    expect(await f.call("POST", headers, { id: "claude:work", renewIfDue: true }, "/ui/accounts/usage-refresh"))
+      .toEqual({ status: 409, body: { error: "accounts_session_changed" } });
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it("the admin session sets the switch and disconnects — never + Add account", async () => {
     const f = await fixture();
     expect(await f.call("POST", f.session(), { profile: "work", keepAlive: false })).toEqual({ status: 200, body: { ok: true } });

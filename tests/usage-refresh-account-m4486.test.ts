@@ -73,3 +73,52 @@ it("serves cached snapshots during renewal and floors the vendor from the actual
   await press("one:b");
   expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([1, 0, 1]);
 });
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
+it("waits for a full round started during renewal before rechecking the snapshot", async () => {
+  const { rows } = await fixture();
+  const renewal = gate(), round = gate(), fetching = gate();
+  const refresh = refreshUsageAccount("one:a", () => ["one:a"], () => true, async () => {
+    await renewal.wait;
+    return true;
+  });
+  vi.setSystemTime(Date.now() + 31_000);
+  rows[1]!.fetch.mockImplementationOnce(async () => {
+    fetching.release();
+    await round.wait;
+    return { status: "ok", plan: "full", metrics: [] };
+  });
+  const full = getUsageSnapshot(true);
+  await fetching.wait;
+  renewal.release();
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(rows[0]!.fetch).toHaveBeenCalledOnce();
+  } finally {
+    round.release();
+    await full;
+  }
+  expect(await refresh).toBeNull(); // The full round replaced the original snapshot.
+});
+
+it("serializes a forced snapshot behind an account read and respects its vendor floor", async () => {
+  const { rows, press } = await fixture();
+  const reading = gate(), provider = gate();
+  rows[0]!.fetch.mockImplementationOnce(async () => {
+    reading.release();
+    await provider.wait;
+    return { status: "ok", plan: "updated", metrics: [] };
+  });
+  const refresh = press("one:a");
+  await reading.wait;
+  const full = getUsageSnapshot(true);
+  provider.release();
+  await refresh;
+  expect((await full).providers[0]?.plan).toBe("updated");
+  expect(rows.map(row => row.fetch.mock.calls.length)).toEqual([1, 0, 0]);
+});

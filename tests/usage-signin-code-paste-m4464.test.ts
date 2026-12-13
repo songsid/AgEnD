@@ -256,6 +256,33 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
     };
 
+    it("stops before the fallback and provider read if the usage panel is disabled during status", async () => {
+      const h = await panel();
+      h.status.mockImplementationOnce(async () => {
+        h.fm.fleetConfig.web = { usage_panel: false };
+        return { code: 0, loggedIn: true };
+      });
+      expect(await h.press()).toBeNull();
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it("passes the completed status check through the named Claude host row", async () => {
+      const h = renewable();
+      vi.stubEnv("AGEND_HOME", h.fm.dataDir);
+      const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [] }));
+      setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch }]);
+      setUsageFetcherForTests(null);
+      await getUsageSnapshot();
+      fetch.mockClear();
+      h.fm.getActiveUsageProviderIds = () => new Set(["claude:Han2"]);
+      expect(await h.fm.refreshAccountUsage("claude:Han2", 1, () => true, true)).toMatchObject({ result: "pending" });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ profile: "Han2", statusChecked: true }));
+    });
+
     it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
       const h = await panel();
       const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));
