@@ -13,6 +13,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } fro
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+// Fable: FleetManager's transport factory is recorded (and still real), so a test can rebuild what it made on a stub terminal and read the launch.
+vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/structured-signin-transport.js")>();
+  return { ...real, createStructuredSignInTransport: vi.fn(real.createStructuredSignInTransport) };
+});
 import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
@@ -171,6 +176,16 @@ describe("Disconnect after a finished usage sign-in (Prism P2)", () => {
     expect(h.c.snapshot(h.owner, USAGE).states["claude-code"]).toBe("unknown");
     expect((await h.c.refresh(h.owner, USAGE)).states["claude-code"], "the next read probes again").toBe("invalid");
   });
+  it("forget(usage) leaves the account's own finished run (and its done) as it is", async () => {
+    const h = rig();
+    await h.c.begin(h.owner, OWN); await vi.advanceTimersByTimeAsync(1500);
+    const v = h.c.snapshot(h.owner, OWN).login!;
+    await h.c.input(h.owner, OWN, v.id, v.revision, { kind: "code", value: "AbCd-1234" });
+    h.state.auth = "valid"; h.state.alive = false; h.state.pane = "Login successful.";
+    await vi.advanceTimersByTimeAsync(600);
+    h.c.forget(USAGE);
+    expect(h.c.snapshot(h.owner, OWN)).toMatchObject({ login: { phase: "done" }, ready: true });
+  });
   it("a sign-in still running is kept (it holds the window; its own end says what happened)", async () => {
     const h = rig();
     await h.c.begin(h.owner, USAGE); await vi.advanceTimersByTimeAsync(1500);
@@ -216,6 +231,38 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(true);
     expect(logout).toHaveBeenCalledTimes(1);
     expect(forget.mock.calls).toEqual([[USAGE]]);
+  });
+  it("Disconnect is refused while a sign-in of that account runs (its folder would go from under the login)", async () => {
+    const h = fleet(true);
+    mkdirSync(claudeUsageSigninDir(h.dir, "Han2")!, { recursive: true, mode: 0o700 });
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+    vi.spyOn(h.service, "signingIn").mockImplementation((b: string, p: string) => b === "claude-code" && p === "Han2");
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(false);
+    expect(logout).not.toHaveBeenCalled();
+    expect(existsSync(claudeUsageSigninDir(h.dir, "Han2")!)).toBe(true);
+  });
+  it("the fleet's transport for a usage target launches in the usage folder; for the account's own target, in the account's folder (Fable)", async () => {
+    const h = fleet(true);
+    const factory = vi.mocked(createStructuredSignInTransport);
+    const real = (await vi.importActual<typeof import("../src/structured-signin-transport.js")>("../src/structured-signin-transport.js")).createStructuredSignInTransport;
+    const launch = async (target: { backend: string; profile: string; usage?: true }) => {
+      factory.mockClear();
+      h.deps.transport(target as never);
+      expect(factory).toHaveBeenCalledTimes(1);
+      const native: TerminalBackend = { start: vi.fn(async () => {}), sendInput: vi.fn(async () => {}), resize: vi.fn(async () => {}), capture: vi.fn(async () => "pane"),
+        paneStatus: vi.fn(async () => ({ alive: true })), kill: vi.fn(async () => {}) };
+      const t = real({ ...factory.mock.calls[0]![0], native, env: { HOME: temp(), PATH: "/stub/bin" } });
+      await t.start({ argv: ["claude", "auth", "login"], profile: "Han2", logoutArgv: ["claude", "auth", "logout"] }, new AbortController().signal);
+      const command = vi.mocked(native.start).mock.calls[0]![0].command; await t.close();
+      return command;
+    };
+    const usage = await launch(USAGE);
+    expect(usage).toContain(`'CLAUDE_CONFIG_DIR=${claudeUsageSigninDir(h.dir, "Han2")}'`);
+    expect(usage).not.toContain(`CLAUDE_CONFIG_DIR=${profileHome(h.dir, "Han2")}'`);
+    expect(usage).toMatch(/logout.*&&.*login/);   // Sign in again's logout too: one environment for the whole command
+    const own = await launch(OWN);
+    expect(own).toContain(`'CLAUDE_CONFIG_DIR=${profileHome(h.dir, "Han2")}'`);
+    expect(own).not.toContain("claude-code-usage");
   });
   it("done: Usage reads again; no agent is restarted, and the account's models and keep-alive are not touched; starting gives the usage-named notice", () => {
     const h = fleet(true);
