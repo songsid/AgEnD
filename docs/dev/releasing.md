@@ -199,7 +199,7 @@ So a beta never moves `latest`.
 
 ## Known gaps
 
-The local archive includes 2.2.0-alpha.1, 2.2.0 and 2.4.0 in both languages.
+The local archive includes 2.2.0-alpha.1, 2.2.0, 2.4.0 and 2.4.4 in both languages.
 For 2.3.x and 2.4.1 through 2.4.3, check [GitHub Releases](https://github.com/songsid/AgEnD/releases).
 
 ## Suggested follow-up
