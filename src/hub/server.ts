@@ -306,7 +306,10 @@ export class HubServer {
         return;
       }
       if (connection.secretLink) throw new HubProtocolError("stale");
+      // Anchor issued times to this Fleet's clock. The ready frame's transit
+      // time consumes part of the TTL rather than extending the replay window.
       const sender: SecretLink = {
+        clockOffsetMs: frame.payload.now - Date.now(),
         generation: frame.payload.generation, fleet: context.fleetId, current: () => link.current(),
         send: (requestId, payload) => link.send({ v: 1, type: "secret.request", linkEpoch: context.linkEpoch, requestId, payload }),
       };

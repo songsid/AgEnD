@@ -554,7 +554,8 @@ export class HubGroupRooms {
       if(!room)return {ok:false,code:"not-found"};
       const binding=historyBinding(source.id,source.owner,room.id,room.member,room.floor);
       // Exactly the member floor and inherited audience boundary, including the original question of an answer.
-      const visible=`room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
+      // Exclude human-only notices before pagination, including cursor validation.
+      const visible=`room_id=? AND NOT (author_kind='system' AND author_id='secret-sent') AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
         AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.room_id=hub_room_posts.room_id AND original.sequence>=?))`;
       let until=Number.MAX_SAFE_INTEGER;
       if(body.cursor){
@@ -703,9 +704,10 @@ export class HubGroupRooms {
       const me = personKeyString({ realm: t.realm, objectId: t.person });
       const e = readExposure(db, t.exposure);
       if (!e || e.fleet_id !== t.fleet || e.source_kind === "personal" || exposureOf(e).state !== "published" ||
-          this.room(db, room).archived || !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?")
+          !db.prepare("SELECT 1 FROM hub_group_rooms WHERE id=? AND archived=0").get(room) ||
+          !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room, me) ||
+          !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?")
             .get(room, t.exposure, e.owner)) return;
-      this.member(db, room, me);
       const name = secretEventName(this.name(db, me)), agent = secretEventName(e.display_name);
       if (!name || !agent) return;
       const row = this.insert(db, tx, room, { kind: "system", id: "secret-sent", subject: "system", name },
@@ -1171,9 +1173,11 @@ export class HubGroupRooms {
     const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons();
     return this.core.atomic(db => {
       const member = this.member(db, id, me); let until = Number.MAX_SAFE_INTEGER;
-      if (before) { const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(validated(uuid, before), id, member.joined_sequence) as { sequence: number } | undefined;
+      // An app must not learn the notice through an anchor or a page boundary.
+      const filter = ctx.application ? " AND NOT (author_kind='system' AND author_id='secret-sent')" : "";
+      if (before) { const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?" + filter).get(validated(uuid, before), id, member.joined_sequence) as { sequence: number } | undefined;
         if (!row) throw new HubRoomRefusal(404, "not-found"); until = row.sequence; }
-      const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence<? AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT ?").all(id, member.joined_sequence, member.joined_sequence, until, member.joined_sequence, limit + 1) as PostRow[];
+      const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=?" + filter + " AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence<? AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT ?").all(id, member.joined_sequence, member.joined_sequence, until, member.joined_sequence, limit + 1) as PostRow[];
       return { messages: rows.slice(0, limit).reverse().map(row => this.projectForMember(db, row, member)), more: rows.length > limit };
     }, this.fence(ctx));
   }
@@ -1219,7 +1223,7 @@ export class HubGroupRooms {
       if (body.mentions.includes("all") && !room.all_mention && member.role !== "manager") throw new HubRoomRefusal(403, "all-mention-off");
       const old = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_subject=? AND idempotency_key=?").get(id, me, body.idempotencyKey) as PostRow | undefined;
       if (old) { if (old.digest !== digest || old.sequence < member.joined_sequence) throw new HubRoomRefusal(409, "conflict"); return old; }
-      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
+      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND NOT (author_kind='system' AND author_id='secret-sent')").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
       hooks?.before?.(db, tx, me);
       const refs = files.length ? this.store().pending(db, id, me, files) : [];
       // M-3298: an "@Name" a person types reminds that person (the room list's @, their page's ping). The Hub alone says who:

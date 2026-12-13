@@ -997,3 +997,11 @@ it("M-4052: an empty 1:1 chat whose share is paused says it is paused instead of
   fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>title()===invite);
  }finally{restore();}
 });
+
+it.each([
+  ["en", "Alice sent a secret to Guide"],
+  ["zh-TW", "Alice 傳送了一筆機密給 Guide"],
+])("uses the viewer's language for a secret notice (%s)", (lang, expected) => {
+  i18n.setLang(lang, { store: false });
+  expect(thread.systemText({ text: "fallback", system: { kind: "secret-sent", name: "Alice", agent: "Guide" } })).toBe(expected);
+});

@@ -316,7 +316,7 @@ export class HubMemberClient implements HubMemberTransport {
         this.ready = true; this.attempt = 0; this.dialIndex = 0; this.firstResolve?.(); this.firstReject = this.firstResolve = null;
         if (features.has(HUB_SECRET_CAPABILITY) && this.options.secrets) {
           this.secrets = this.options.secrets(view);
-          await view.send({ v: 1, type: "secret.ready", requestId: randomUUID(), linkEpoch: epoch, payload: { generation: this.secrets.generation } });
+          await view.send({ v: 1, type: "secret.ready", requestId: randomUUID(), linkEpoch: epoch, payload: { generation: this.secrets.generation, now: Date.now() } });
         }
         const queued = this.deferred.splice(0); this.deferredBytes = 0;
         for (const waiting of queued) { if (!view.current()) return; await this.dispatch(waiting, view); }
