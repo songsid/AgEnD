@@ -153,4 +153,18 @@ it("offers only deletion for a Hub sender, separately from local management", as
   expect(f.q("section strong").textContent).toBe("Alice");
   expect(f.q("section").querySelectorAll("button")).toHaveLength(1);
   expect(f.q("section button").textContent).toBe("Delete");
+  const dialog = await import("/assets/ui-confirm.js");
+  (globalThis as any).confirm = undefined;
+  for (const confirmed of [false, true]) {
+    fire(f.q("section button"), "click");
+    await settle(4);
+    const question = dialog.confirmStore.get().queue[0];
+    expect(question.message).toContain(row.reference);
+    expect(f.calls).toHaveLength(1);
+    dialog.answerConfirm(question.id, confirmed);
+    await settle(6);
+  }
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-delete",
+    body: { instance: "alpha", name: row.name, segment: row.segment, revision: row.revision } });
+  expect(f.calls[2].method).toBe("GET");
 });

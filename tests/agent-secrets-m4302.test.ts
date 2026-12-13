@@ -364,6 +364,33 @@ describe("S-376 owner-only Hub reception", () => {
   const path = "/ui/secrets/hub-mode";
   const read = "/ui/secrets?instance=general";
 
+  it("checks current owner authorization again inside the write lock", async () => {
+    const h = rig(), owner = session(h);
+    const proofs = { directProof: true, roomProof: true };
+    h.s.hubSecretProofs = () => proofs;
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.s.hubSecretProofs = () => {
+      h.s.webSessions.revokeById(owner.sessionId);
+      return proofs;
+    };
+    const request = { instance: "general", policy: { ...policy, mode: "rooms" } };
+    expect((await web(h, "POST", path, owner, request)).status).toBe(403);
+    h.s.hubSecretProofs = () => proofs;
+    expect((await web(h, "GET", read, session(h))).body.hubReception.policy).toEqual(policy);
+  });
+
+  it("limits Hub mutations to POST and refuses them during an update trial", async () => {
+    const h = rig(), owner = session(h);
+    h.s.updateTrial = { attemptId: "trial" };
+    for (const route of [path, "/ui/secrets/hub-delete"]) {
+      expect(isPublicWebRoute("POST", route)).toBe(true);
+      expect(isPublicWebRoute("GET", route)).toBe(false);
+      expect(await web(h, "POST", route, owner, { instance: "general" }))
+        .toMatchObject({ status: 503, body: { error: "secret_updating" } });
+    }
+  });
+
   it("requires a verified Fleet owner, proof for each mode and the original version", async () => {
     const h = rig(), owner = session(h);
     h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
