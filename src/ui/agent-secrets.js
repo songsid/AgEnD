@@ -14,6 +14,10 @@ import { api, newKey } from "./settings-confirm.js";
 
 register("agentSecrets", {
   en: {
+    reception: "Accept secrets from the Hub", off: "Off", direct: "One-to-one only", rooms: "One-to-one and rooms",
+    roomRisk: "In a room, this agent can't tell which member is asking it to use a secret, so anyone in the room could get it to use yours.",
+    proofLost: "This agent can no longer verify who is asking to use a secret. Receiving secrets is off.",
+    modeFailed: "Couldn’t change who can send secrets. Try again.",
     used: "Used {0} times", level: "Level", top_secret: "Top secret", secret: "Secret",
     useOnly: "The agent can use the value but cannot read it directly.", read: "The agent can read and use the value.",
     reason: "{0} wants to read this value because {1}", expects: "Expected fields",
@@ -53,6 +57,10 @@ register("agentSecrets", {
     e_updating: "AgEnD is finishing an update. Try again in a moment.",
   },
   "zh-TW": {
+    reception: "接受來自 Hub 的機密", off: "關閉", direct: "僅限一對一", rooms: "一對一和房間",
+    roomRisk: "在房間裡，Agent 無法分辨是哪位成員要它使用機密，所以房間裡任何人都可能讓它用到你的機密。",
+    proofLost: "這個 Agent 已無法確認是誰要求使用機密，已停止接收機密。",
+    modeFailed: "無法變更機密接收設定，請再試一次。",
     used: "已使用 {0} 次", level: "等級", top_secret: "極機密", secret: "機密",
     useOnly: "Agent 可以使用這個值，但無法直接讀取。", read: "Agent 可以讀取和使用這個值。",
     reason: "{0} 希望能讀取這個值。原因：{1}", expects: "預期欄位",
@@ -179,6 +187,29 @@ export function SecretDialog({ instance, label = instance, request, current, fix
   </${Dialog}>`;
 }
 
+function HubReception({ name, view, reload }) {
+  const [saving, setSaving] = useState(false);
+  const { policy, directProof, roomProof } = view;
+  async function change(mode) {
+    if (saving || mode === policy.mode) return;
+    setSaving(true);
+    const result = await api("/ui/secrets/hub-mode", { method: "POST",
+      body: JSON.stringify({ instance: name, policy: { generation: policy.generation, version: policy.version, mode } }),
+    }).catch(() => null);
+    if (!result?.ok) toast(sx("modeFailed"), false);
+    await reload();
+    setSaving(false);
+  }
+  return html`<fieldset disabled=${saving}>
+    <legend>${sx("reception")}</legend>
+    ${["off", "direct", "rooms"].map(mode => html`<label>
+      <input type="radio" name=${"hub-reception-" + name} value=${mode} checked=${policy.mode === mode}
+        disabled=${mode !== "off" && (!directProof || (mode === "rooms" && !roomProof))}
+        onChange=${() => change(mode)} />${sx(mode)}</label>`)}
+    ${!directProof ? html`<p class="note">${sx("proofLost")}</p>` : !roomProof ? html`<p class="note">${sx("roomRisk")}</p>` : null}
+  </fieldset>`;
+}
+
 /** The agent page's list: names and when each was saved, Replace and Delete, and Add. */
 export function AgentSecrets({ name }) {
   const [data, setData] = useState(null);          // { secrets } | { error }
@@ -211,6 +242,7 @@ export function AgentSecrets({ name }) {
   if (!data) return null;
   if (data.error) return html`<p class="note">${data.error}</p>`;
   return html`<div class="agent-secrets">
+    ${data.hubReception?.policy ? html`<${HubReception} key=${name} name=${name} view=${data.hubReception} reload=${load} />` : null}
     ${data.secrets.length ? html`<ul class="agent-secrets-list">${data.secrets.map((s) => html`<li key=${s.name}>
         <span class="mono">${s.name}</span><span class="note">${s.state === "broken" ? sx("unreadable") : sx("savedAt", dateTimeText(s.savedAt))}</span>
         ${s.level && html`<strong>${s.level === "top_secret" ? "🔐" : "🔒"} ${sx(s.level)}</strong>

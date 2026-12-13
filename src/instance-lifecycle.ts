@@ -254,6 +254,7 @@ export function getUnsafeInstanceDaemonPidReason(pid: number, dataDir: string): 
 export interface CredentialHold { published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void }
 
 export interface LifecycleContext {
+  resetHubReception?(name: string, config: InstanceConfig): void;
   commitInstanceRemoval?(name: string, persist: () => void): void;
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /**
@@ -3496,6 +3497,7 @@ export class InstanceLifecycle {
         if (addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: instanceConfig.general_topic })) {
           throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true — set it to false in the defaults first");
         }
+        this.ctx.resetHubReception?.(newInstanceName!, instanceConfig);
         this.ctx.fleetConfig!.instances[newInstanceName!] = instanceConfig;
         // M-4372: the caller pinned at admission is the child's creator, written in this same save; a caller that is no
         // longer that agent credits nothing (the child then has no creator: only itself or General may delete it).
@@ -3707,6 +3709,7 @@ export class InstanceLifecycle {
     renewProvenance(instanceConfig);
     const ownsReplacement = () => this.ctx.fleetConfig?.instances[newName] === instanceConfig;
     try {
+      this.ctx.resetHubReception?.(newName, instanceConfig);
       // Commit the replacement under the old entry's grant. Its own config keeps the topic, name and secret partition.
       if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;

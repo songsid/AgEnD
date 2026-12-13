@@ -111,3 +111,35 @@ describe("the agent page's Secrets card", () => {
     expect(f.button("新增機密")).toBeTruthy();
   });
 });
+
+it("offers only proven Hub reception modes and submits the displayed generation and version", async () => {
+  const policy = { mode: "off", generation: "displayed", version: 5 };
+  const f = await fixture({ list: { body: { secrets: [], hubReception: { policy, directProof: true, roomProof: false } } } });
+  expect(f.text()).toContain("Accept secrets from the Hub");
+  expect(f.text()).toContain("anyone in the room");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options).toHaveLength(3);
+  expect(options[0].checked).toBe(true);
+  expect(options[2].disabled).toBe(true);
+  fire(options[1], "change");
+  await settle(6);
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-mode",
+    body: { instance: "alpha", policy: { ...policy, mode: "direct" } } });
+});
+
+it("hides unsupported controls", async () => {
+  const off = await fixture({ list: { body: { secrets: [] } } });
+  expect(off.text()).not.toContain("Accept secrets from the Hub");
+});
+
+it("lets the owner turn off a previously enabled setting", async () => {
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [], hubReception: {
+    policy: { mode: "rooms", generation: "old", version: 9 }, directProof: false, roomProof: false,
+  } } } });
+  expect(f.text()).toContain("接受來自 Hub 的機密");
+  expect(f.text()).toContain("已停止接收機密");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options[0].disabled).toBeFalsy();
+  expect(options[1].disabled).toBe(true);
+  expect(options[2].disabled).toBe(true);
+});

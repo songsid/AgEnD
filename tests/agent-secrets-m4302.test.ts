@@ -356,3 +356,43 @@ it("the level route requires verified explicit confirmation, stays revision-boun
   expect((await change(who, { level: "top_secret" })).status).toBe(403);
   expect(JSON.stringify([list.body, h.sse, h.activity])).not.toContain(CANARY);
 });
+
+describe("S-376 owner-only Hub reception", () => {
+  const path = "/ui/secrets/hub-mode";
+  const read = "/ui/secrets?instance=general";
+
+  it("requires a verified Fleet owner, proof for each mode and the original version", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    expect(policy).toMatchObject({ mode: "off", version: 1 });
+    const request = { instance: "general", policy: { ...policy, mode: "direct" } };
+    for (const who of [session(h, { authorized: false }), session(h, { tier: "guest" }), { token: TOKEN }, { ...owner, csrf: false as const }]) {
+      expect((await web(h, "POST", path, who, request)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect((await web(h, "POST", path, owner, { ...request, policy: { ...policy, mode: "rooms" } })).status).toBe(403);
+    expect((await web(h, "POST", path, owner, request)).body.policy).toMatchObject({ mode: "direct", version: 2 });
+    expect((await web(h, "POST", path, owner, request)).status).toBe(403);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+    const enabled = await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, version: 2, mode: "rooms" } });
+    expect(enabled.body.policy).toMatchObject({ mode: "rooms", version: 3 });
+    h.s.hubSecretProofs = () => ({ directProof: false, roomProof: false });
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, version: 3, mode: "off" } })).body.policy)
+      .toMatchObject({ mode: "off", version: 4 });
+    expect(h.got).toEqual([]);
+  });
+
+  it("mints a new generation independently of copied configuration on replacement", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+    const cfg = { ...h.fm.fleetConfig!.instances.general!, hubReception: "rooms", agent_nonce: "copied" };
+    h.fm.resetHubReception("general", cfg);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.fm.resetHubReception("general", cfg);
+    const next = (await web(h, "GET", read, owner)).body.hubReception.policy;
+    expect(next.mode).toBe("off");
+    expect(next.generation).not.toBe(policy.generation);
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, mode: "direct" } })).status).toBe(403);
+  });
+});
