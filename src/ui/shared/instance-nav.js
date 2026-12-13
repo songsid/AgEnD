@@ -794,11 +794,15 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
   // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
   // list's width changes (a narrow row shows the short time).
-  useLayoutEffect(() => { sizeMetaColumn(list.current); });
+  const updateEdge = el => {
+    if (el) el.toggleAttribute("data-more-below", el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 1);
+  };
+  const measure = el => { sizeMetaColumn(el); updateEdge(el); };
+  useLayoutEffect(() => { measure(list.current); });
   useLayoutEffect(() => {
     const el = list.current;
     if (!el || typeof ResizeObserver !== "function") return undefined;
-    const ro = new ResizeObserver(() => sizeMetaColumn(el));
+    const ro = new ResizeObserver(() => measure(el));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -869,6 +873,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // #1722: both names, the preferred one first; one line when there is no other.
     const preferred = namesOf(it, compact && compactName ? compactName : names.primary);
     const label = compact && compactName ? preferred.primary : it.runtime === "windows" ? it.display_name || preferred.primary : preferred.primary;
+    // Only squeeze the prefix. Keep the actual ID intact for copying, titles and assistive text.
+    const splitId = compact && density.layout === "desk" && label === name && /^[A-Za-z0-9._-]{8,}$/.test(name);
     const secondary = it.runtime === "windows"
       ? [activityFirst && label !== name ? name : "", backendLabel(it.backend)].filter(Boolean).join(" · ")
       : preferred.secondary;
@@ -922,7 +928,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} initialsFor=${activityFirst ? label : ""} />`}
-      <span class="inst-text"><span class="inst-line"><span class=${activityFirst && label === name ? "inst-name inst-id" : "inst-name"} title=${label}>${label}</span>
+      <span class="inst-text"><span class="inst-line"><span class=${activityFirst && label === name ? "inst-name inst-id" : "inst-name"} title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
           ${activityFirst ? when : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
@@ -948,7 +954,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const stacked = (!viewOnly && facetOpen.status) || (facetOpen.cli && backends.length > 1);
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : activityFirst ? " activity-first" : ""}${editing && canStar ? " fav-editing" : ""}`}>
-    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list}>
+    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
     <div class="inst-head"><h2 class="side-label">${tn("instancesLabel")}</h2>
       ${canStar && items.length ? html`<${SortMenu} sort=${nav.sort} />`
         : recent ? html`<span class="chip-btn nav-sort-btn on nav-sort-static"><${Icon} name="sort" size=${12} /><span>${tn("sortRecent")}</span></span>` : null}

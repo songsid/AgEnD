@@ -1861,10 +1861,21 @@ img.amb-p { object-fit: contain; }
 .v-meta { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .v-meta { flex: none; }
 .v-meta.near { color: var(--warn); }   /* M-4456: the detailed rows' % turns amber as the compact rows' does (#5173) */
+/* Fade through the scrollport padding too. A mask never intercepts a tap or changes scrollHeight. */
+#instanceList[data-more-below]:not(:has([role="menu"])) {
+  -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-5)), transparent);
+  mask-image: linear-gradient(currentColor calc(100% - var(--s-5)), transparent);
+}
+@media (min-width: 900px) {
+  .inst-nav.activity-first .v-li { gap: var(--s-2); }
+}
+.inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
+.inst-id-start { overflow: hidden; text-overflow: ellipsis; }
+.inst-id-end { flex: none; }
 /* M-4479: detailed desktop rows and the full phone drawer keep the full ID in the title and ellipsize the visible line.
    At minimum sidebar widths even the metadata can wrap without covering the menu. */
 .inst-nav.activity-first .inst-line { flex-wrap: wrap; row-gap: 0; column-gap: var(--s-1); }
-.inst-nav.activity-first .inst-name { min-width: min(3em, 100%); color: var(--text); }
+.inst-nav.activity-first .inst-name { min-width: min(3em, 100%); }
 .inst-nav.activity-first .v-inst { gap: var(--s-2); padding-inline: var(--s-2) var(--s-1); }
 .inst-nav.activity-first .inst-text { container: detailed-row / inline-size; }
 @container detailed-row (max-width: 136px) {

@@ -152,6 +152,32 @@ describe("the sidebar", () => {
     expect(css).toContain(".inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }");
     expect(css).toContain(".v-meta.near { color: var(--warn); }");
   });
+  it("keeps the end of a desktop compact ID, and fades only when more rows are below", async () => {
+    const id = "example-team-leader-t123456";
+    const { pg, nav } = await sidebar([I(id, 1), I("worker", 2, { display_name: "Long nickname" })]);
+    nav.sidebarDensityStore.set({ value: "compact", layout: "desk" }); await settle(3);
+    const name = rowOf(pg, id).querySelector(".inst-name");
+    expect(name.title || name.getAttribute("title")).toBe(id);
+    expect(name.querySelector(".inst-id-end").textContent).toBe("3456");
+    expect(rowOf(pg, "Long nickname").querySelector(".inst-id-end")).toBeNull();
+    const list = pg.root.querySelector("#instanceList") as any;
+    const more = (top: number) => {
+      list.scrollTop = top;
+      list.dispatchEvent(new Event("scroll"));
+      return list.hasAttribute("data-more-below");
+    };
+    Object.defineProperties(list, { clientHeight: { value: 310 }, scrollHeight: { value: 500 } });
+    expect(more(0)).toBe(true);
+    expect(more(189.5)).toBe(false);
+    expect(more(192)).toBe(false);
+    expect(more(100)).toBe(true);
+    nav.sidebarDensityStore.set({ value: "compact", layout: "phone" }); await settle(3);
+    expect(rowOf(pg, id).querySelector(".inst-id-end")).toBeNull();
+    const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
+    expect(css).not.toMatch(/\.activity-first \.inst-name *\{[^}]*color:/);
+    expect(css).toContain(".inst-nav.activity-first .v-li { gap: var(--s-2); }");
+    expect(css).toMatch(/#instanceList\[data-more-below\][^{]*\{[^}]*mask-image: linear-gradient/);
+  });
   it("M-4479: desktop and the full detailed drawer put activity beside the name and gives the ID the whole next line", async () => {
     const id = "agend-data-lab-t1000000000000000001";
     const { pg, nav } = await sidebar([
