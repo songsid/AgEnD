@@ -152,6 +152,28 @@ describe("the sidebar", () => {
     expect(css).toContain(".inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }");
     expect(css).toContain(".v-meta.near { color: var(--warn); }");
   });
+  it("honors Settings → Look → Turn off colours in both sidebar densities on desktop and phone", async () => {
+    const { pg, nav } = await sidebar([I("alpha", 3, { color: { person: "preset:teal" } })]);
+    const colors = await import("/assets/identity-color.js");
+    for (const layout of ["desk", "phone"] as const) {
+      for (const value of ["compact", "detailed"] as const) {
+        nav.sidebarDensityStore.set({ value, layout });
+        for (const off of [false, true, false]) {
+          colors.setColorsOff(off);
+          await settle(4);
+          const row = rowOf(pg, "alpha");
+          expect(row.classList.contains("id-name"), layout + " " + value).toBe(!off);
+          for (const mode of ["light", "dark"]) {
+            expect(Boolean(row.style["--id-name-" + mode])).toBe(!off);
+          }
+        }
+      }
+    }
+    // Drain the preference debounce before the next mounted page.
+    await new Promise(resolve => setTimeout(resolve, 450));
+    expect(posts.at(-1).set["color.off"]).toBeNull();
+  });
+
   it("keeps the end of a desktop compact ID, and fades only when more rows are below", async () => {
     const id = "example-team-leader-t123456";
     const { pg, nav } = await sidebar([I(id, 1), I("worker", 2, { display_name: "Long nickname" })]);
