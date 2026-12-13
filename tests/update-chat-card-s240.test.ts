@@ -510,6 +510,7 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
       expect(await nowPress(f, g, "go").run).toBe(true);
       expect(g.retired.at(-1)).toMatch(/expired/i);
       expect(f.fm.webUpdate.updateState().offer).toBeNull();
+      vi.spyOn(f.fm, "refreshUpdateOffer").mockResolvedValue(undefined); // Keep the cached target for the launch check.
       expect(await f.fm.startWebUpdate("admin", () => true)).toMatchObject({ ok: false, status: 409 });
       const control = { current: () => true, claim: vi.fn(() => true) };
       expect(await f.fm.launchHubUpdate({ id: "old", version: "2.3.5-beta.2" }, control)).toBe(false);
