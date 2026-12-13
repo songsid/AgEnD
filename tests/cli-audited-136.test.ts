@@ -21,7 +21,7 @@ import { join } from "node:path";
  * listed here with why. An entry here that is no longer needed fails too, so the list cannot go stale.
  */
 const SHIPPED_LAG: Readonly<Record<string, string>> = {
-  // (none: M-3176 moved codex 0.169.0 with its Windows Runtime pin and pane gate. A CLI pinned for the Windows Runtime moves its runtime-cli-install.ts pin with it.)
+  "grok 1.0.112": "The memory panel fix must merge before the audited version ships. Remove this entry with the Grok ledger update in #5232.",
 };
 function auditEvidence(): Array<{ cli: string; version: string; file: string }> {
   const found: Array<{ cli: string; version: string; file: string }> = [];
