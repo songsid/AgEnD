@@ -1,3 +1,4 @@
+import { HubSecretPartition } from "./hub-secret-partition.js";
 import Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, realpathSync, renameSync, rmSync, unlinkSync } from "node:fs";
@@ -23,7 +24,7 @@ const sealedRecord = z.strictObject({
   fields: z.record(z.string().regex(AGENT_SECRET_FIELD), z.string().refine(validSecretValue)),
   savedBy: z.string().min(1).max(256), savedAt: z.number().int().nonnegative(), source: z.enum(["owner", "migrated", "hub"]),
   test: testState, testRuns: z.array(z.number().int().nonnegative()).max(10),
-  expects: expectsSchema.optional(),
+  expects: expectsSchema.optional(), operation: z.uuid().optional(),
 });
 type RecordData = z.infer<typeof sealedRecord>;
 type SecretTest = z.infer<typeof testState>;
@@ -84,11 +85,12 @@ export class AgentSecretStore {
   private readonly keyDirectory: string;
   private readonly keyPath: string;
 
-  constructor(home: string, readonly instance: string, workspaceRoots: readonly string[] = []) {
+  constructor(home: string, readonly instance: string, workspaceRoots: readonly string[] = [], private readonly hub?: HubSecretPartition) {
+    if (hub !== undefined && !(hub instanceof HubSecretPartition)) throw new AgentSecretError("refused");
     this.instance = nameOf(instance);
     const homePath = protect(() => realpathSync(home));
     this.root = join(homePath, "agent-secrets");
-    this.directory = join(this.root, this.instance);
+    this.directory = hub ? join(this.root, this.instance, "hub", hub.segment) : join(this.root, this.instance);
     this.keyDirectory = join(homePath, "secret-keys");
     this.keyPath = join(this.keyDirectory, "agent-secrets.key");
     if (workspaceRoots.some(root => [this.root, this.keyDirectory].some(path => sameOrWithin(path, root) || sameOrWithin(root, path)))) {
@@ -113,7 +115,13 @@ export class AgentSecretStore {
 
   private recordPath(name: string): string { return join(this.directory, `${name}.enc`); }
   private metaPath(name: string): string { return join(this.directory, `${name}.meta.json`); }
-  private aad(name: string): Buffer { return Buffer.from(`agend.agent-secret.v1\0${this.instance}\0${name}`); }
+  private openDirectory(create: boolean): boolean {
+    return this.hub ? this.hub.open(join(this.root, this.instance), create) : secretDirectory(this.directory, create);
+  }
+
+  private aad(name: string, membership = 0): Buffer {
+    return this.hub ? this.hub.aad(this.instance, name, membership) : Buffer.from(`agend.agent-secret.v1\0${this.instance}\0${name}`);
+  }
 
   private withRootWrite<T>(work: () => T): T {
     const path = join(this.root, ".write-lock.sqlite");
@@ -135,7 +143,7 @@ export class AgentSecretStore {
       this.key(!rootExists && create).fill(0);
       if (!rootExists) secretDirectory(this.root, true);
       return this.withRootWrite(() => {
-        if (!secretDirectory(this.directory, create)) throw new AgentSecretError("not_found");
+        if (!this.openDirectory(create)) throw new AgentSecretError("not_found");
         return work();
       });
     });
@@ -143,6 +151,7 @@ export class AgentSecretStore {
 
   /** Detach the partition before publishing the removal, and restore it if that save fails. */
   removePartition(persist: () => void, assertWritable: () => void): boolean {
+    if (this.hub) throw new AgentSecretError("refused");
     if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) {
       persist();
       return true;
@@ -171,21 +180,29 @@ export class AgentSecretStore {
     });
   }
 
-  private read(name: string): RecordData | null {
-    if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) return null;
-    const encoded = readSecretBytes(this.recordPath(name), RECORD_LIMIT);
-    if (!encoded) return null;
+  private read(name: string, manage = false): RecordData | null {
+    if (!secretDirectory(this.root, false) || !this.openDirectory(false)) return null;
+    const bytes = readSecretBytes(this.recordPath(name), RECORD_LIMIT);
+    if (!bytes) return null;
+    // The clear membership number selects the AAD for blind replacement after a rejoin.
+    // A changed header cannot authenticate, and stale generations never reach the use path.
+    const membership = this.hub ? Number(bytes.readBigUInt64BE()) : 0;
+    if (this.hub && (!Number.isSafeInteger(membership) || membership <= 0 || membership > this.hub.identity.membership ||
+        (!manage && membership !== this.hub.identity.membership))) throw new AgentSecretError("refused");
+    const encoded = this.hub ? bytes.subarray(8) : bytes;
     if (encoded.length <= 28) throw new AgentSecretError("write");
     const key = this.key(false);
     try {
       const decipher = createDecipheriv("aes-256-gcm", key, encoded.subarray(0, 12));
-      decipher.setAAD(this.aad(name));
+      decipher.setAAD(this.aad(name, membership));
       decipher.setAuthTag(encoded.subarray(12, 28));
       const head = decipher.update(encoded.subarray(28));
       try {
         const data = Buffer.concat([head, decipher.final()]);
         try {
           const record = sealedRecord.parse(JSON.parse(data.toString("utf8")));
+          if (this.hub && (record.source !== "hub" || record.level !== "top_secret" || !record.operation ||
+              record.savedBy !== this.hub.segment)) throw new AgentSecretError("refused");
           checkFields(record);
           return record;
         } finally { data.fill(0); }
@@ -207,25 +224,31 @@ export class AgentSecretStore {
 
   private write(name: string, record: RecordData, replace = true): void {
     checkFields(record);
+    this.hub?.assertCurrent();
     const key = this.key(false);
     const raw = Buffer.from(JSON.stringify(record));
     try {
       const nonce = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, nonce);
-      cipher.setAAD(this.aad(name));
+      const membership = this.hub?.identity.membership ?? 0;
+      const header = Buffer.alloc(this.hub ? 8 : 0);
+      if (this.hub) header.writeBigUInt64BE(BigInt(membership));
+      cipher.setAAD(this.aad(name, membership));
       const body = Buffer.concat([cipher.update(raw), cipher.final()]);
-      writeSecretBytes(this.recordPath(name), Buffer.concat([nonce, cipher.getAuthTag(), body]), replace);
+      writeSecretBytes(this.recordPath(name), Buffer.concat([header, nonce, cipher.getAuthTag(), body]), replace);
     } finally { key.fill(0); raw.fill(0); }
     this.writeMeta(name, record);
   }
 
-  put(nameInput: unknown, value: unknown, opts: { replace?: boolean; expectedRevision?: string; level?: AgentSecretLevel; savedBy: string; source?: "owner" | "migrated" | "hub"; expects?: string[] }): AgentSecretView {
+  put(nameInput: unknown, value: unknown, opts: { replace?: boolean; expectedRevision?: string; operation?: string; level?: AgentSecretLevel; savedBy: string; source?: "owner" | "migrated" | "hub"; expects?: string[] }): AgentSecretView {
     const name = nameOf(nameInput);
+    if (this.hub && (opts.source !== "hub" || opts.level !== "top_secret" || opts.savedBy !== this.hub.segment ||
+        !z.uuid().safeParse(opts.operation).success || (!!opts.replace !== !!opts.expectedRevision))) throw new AgentSecretError("refused");
     if (!validSecretValue(value) || Buffer.byteLength(value) > DATA_LIMIT || !opts.savedBy || opts.savedBy.length > 256 ||
         (opts.level !== undefined && !levelSchema.safeParse(opts.level).success) ||
         (opts.expects !== undefined && !expectsSchema.safeParse(opts.expects).success)) throw new AgentSecretError("invalid_value");
     return this.withWrite(true, () => {
-      const prior = this.read(name);
+      const prior = this.read(name, !!this.hub);
       if (opts.expectedRevision !== undefined && prior?.revision !== opts.expectedRevision) throw new AgentSecretError("refused");
       if (prior && !opts.replace) throw new AgentSecretError("exists");
       const migrated = opts.source === "migrated";
@@ -234,7 +257,7 @@ export class AgentSecretStore {
       if (prior?.level === "top_secret" && level !== "top_secret") throw new AgentSecretError("refused");
       const record: RecordData = { v: 1, revision: randomUUID(), level, fields: migrated ? { value } : { raw: value },
         state: migrated ? "split" : "unsplit", savedBy: opts.savedBy, savedAt: Date.now(), source: opts.source ?? "owner",
-        test: { state: "none" }, testRuns: prior?.testRuns ?? [], ...(opts.expects ? { expects: [...opts.expects] } : {}) };
+        test: { state: "none" }, ...(this.hub ? { operation: opts.operation! } : {}), testRuns: prior?.testRuns ?? [], ...(opts.expects ? { expects: [...opts.expects] } : {}) };
       if (checkedSecretPath(this.usagePath(name), "file")) unlinkSync(this.usagePath(name));
       this.write(name, record, !!prior);
       return view(name, record);
@@ -294,14 +317,14 @@ export class AgentSecretStore {
 
   list(repairProjection = true, includeRevision = false): Array<(AgentSecretView & { revision?: string; usage?: z.infer<typeof usageSchema> }) | { name: string; state: "broken" }> {
     return protect(() => {
-      if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) return [];
+      if (!secretDirectory(this.root, false) || !this.openDirectory(false)) return [];
       const names = [...new Set(readdirSync(this.directory).flatMap(file => {
         const name = /^(.*?)(?:\.enc|\.meta\.json)$/.exec(file)?.[1];
         return validSecretName(name) ? [name] : [];
       }))].sort();
       return names.map(name => {
         let record: RecordData;
-        try { record = this.require(name); } catch { return { name, state: "broken" }; }
+        try { record = this.require(name); } catch { return { name, state: "broken" as const }; }
         const result = { ...view(name, record), ...(includeRevision ? { revision: record.revision, usage: this.usage(name, record) } : {}) };
         if (!repairProjection) return result;
         try {
@@ -312,7 +335,7 @@ export class AgentSecretStore {
           }
         } catch { /* Authenticated data still governs inspection and use. */ }
         return result;
-      });
+      }).filter(row => !this.hub || row.state !== "broken");
     });
   }
 
@@ -388,9 +411,20 @@ export class AgentSecretStore {
     });
   }
 
-  delete(nameInput: unknown): void {
+  /** Management only. No field metadata or plaintext crosses a membership generation. */
+  hubReceipt(nameInput: unknown, operation?: string) {
+    if (!this.hub) throw new AgentSecretError("refused");
+    return protect(() => {
+      const record = this.read(nameOf(nameInput), true);
+      if (!record || (operation !== undefined && operation !== record.operation)) return null;
+      return { revision: record.revision, level: record.level, savedAt: record.savedAt };
+    });
+  }
+
+  delete(nameInput: unknown, expectedRevision?: string): void {
     const name = nameOf(nameInput);
     this.withWrite(false, () => {
+      if (this.hub && (!expectedRevision || this.read(name, true)?.revision !== expectedRevision)) throw new AgentSecretError("refused");
       const path = this.recordPath(name), meta = this.metaPath(name);
       const record = checkedSecretPath(path, "file"), projection = checkedSecretPath(meta, "file");
       if (!record && !projection) throw new AgentSecretError("not_found");
