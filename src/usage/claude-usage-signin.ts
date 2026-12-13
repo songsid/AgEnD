@@ -8,9 +8,9 @@
  * - **Where:** `<AGEND_HOME>/credential-profiles/claude-code-usage/<profile>/` (0700). Never the runner's dir, never the
  *   credential vault. No agent's launch ever names it.
  * - **What runs in it:** `claude auth login` (the dashboard's sign-in window), `claude auth status --json` (the refresh)
- *   and `claude auth logout` (Disconnect) — and the usage reader's GET of `api/oauth/usage`. Nothing else, ever: no model
- *   request, no tiny-call fallback (tests pin every use of this module's dir).
- * - **Refresh never beside a runner:** only `auth status` in this dir; it rotates this grant's own tokens. A setup-token
+ *   and `claude auth logout` (Disconnect), plus the usage GET. Only an explicit Renew now can also run one fixed
+ *   Haiku request if status did not renew it. The keeper and usage reader never supply that callback.
+ * - **Refresh never beside a runner:** only in this dir; it rotates this grant's own tokens. A setup-token
  *   has no refresh, so the two never meet.
  * - **Same seat:** a setup-token carries no account ids, so the seat is judged by fingerprint: the weekly reset instants
  *   equal and the weekly percentages within 2 points, judged only when both readings are fresh and one is above 0.
@@ -30,7 +30,7 @@ export const USAGE_SIGNIN_ENDS_SOON_MS = 3 * DAY;
 export const USAGE_SIGNIN_STATUSLINE_FRESH_MS = 60 * MIN;
 const SETTINGS_FILE = "claude-usage-signin.json";
 
-/** The only argument lists this module's dir is ever run with, besides the sign-in window's `claude auth login`. */
+/** The status and logout commands. Manual renewal reuses the fixed keep-alive fallback. */
 export const USAGE_SIGNIN_ARGS = Object.freeze({
   status: Object.freeze(["auth", "status", "--json"]),
   logout: Object.freeze(["auth", "logout"]),
@@ -162,8 +162,33 @@ export function lastSeat(profile: string): SeatVerdict { return seats.get(profil
 export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null }>;
 const running = new Map<string, Promise<UsageSigninOutcome>>();
 
+/** No linked directories or credentials may redirect renewal to a runner's login. */
+function usageFileIdentity(dir: string): string | null {
+  try {
+    const parents = [dirname(dirname(dir)), dirname(dir), dir].map(path => lstatSync(path));
+    const file = lstatSync(join(dir, ".credentials.json"));
+    if (parents.some(s => !s.isDirectory()) || !file.isFile() || file.nlink !== 1) return null;
+    return [...parents, file].map(s => [s.dev, s.ino].join(":")).join("/");
+  } catch { return null; }
+}
+
+type ManualRenewal = { current: () => boolean; fallback: UsageSigninStatusRunner };
+
+/** A person's press joins any status check already running before deciding whether to retry. */
+export async function renewUsageSigninNow(dataDir: string, profile: string, run: UsageSigninStatusRunner, manual: ManualRenewal): Promise<UsageSigninOutcome> {
+  const dir = claudeUsageSigninDir(dataDir, profile);
+  if (!dir || !usageFileIdentity(dir)) return "needs_sign_in";
+  const pending = running.get(dir);
+  if (pending) await pending;
+  if (!manual.current()) return "transient";
+  const login = readUsageSigninLogin(dir);
+  if (login.state !== "ok") return "needs_sign_in";
+  if (!usageSigninDue(login, Date.now())) return "not_needed";
+  return refreshUsageSignin(dataDir, profile, run, Date.now, manual);
+}
+
 /** Renew the usage sign-in once (joined when one already runs for the profile), and record the outcome. */
-export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now): Promise<UsageSigninOutcome> {
+export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now, manual?: ManualRenewal): Promise<UsageSigninOutcome> {
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
@@ -171,19 +196,29 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
   // A successful status command can leave a due token untouched. Share a short
   // backoff across reads and the keeper without moving lastAt on skipped attempts.
   const previous = readSettings(dataDir).get(profile);
-  if (previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
+  if (!manual && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
     const elapsed = now() - previous.lastAt;
     if (elapsed >= 0 && elapsed < USAGE_SIGNIN_CHECK_MS) return Promise.resolve("transient");
   }
   const p = (async (): Promise<UsageSigninOutcome> => {
+    const identity = usageFileIdentity(dir);
+    if (!identity) return "needs_sign_in";
     const before = readUsageSigninLogin(dir);
     if (before.state !== "ok") return "needs_sign_in";
     let code: number | null = null;
     try { code = (await run(dir)).code; } catch { code = null; }
-    const after = readUsageSigninLogin(dir);
+    if (!usageFileIdentity(dir)) return "needs_sign_in";
+    let after = readUsageSigninLogin(dir);
+    // Never retry a blanked grant, another file, a timed-out process or a revoked press.
+    if (manual && code === 0 && after.expiresAt === before.expiresAt && usageSigninDue(after, now())
+        && usageFileIdentity(dir) === identity && manual.current()) {
+      try { await manual.fallback(dir); } catch { /* only the file proves renewal */ }
+      if (!usageFileIdentity(dir)) return "needs_sign_in";
+      after = readUsageSigninLogin(dir);
+    }
     // Judged from the file, as keep-alive does: the CLI answers loggedIn even after it blanked a refused login.
     if (after.state === "ended") return "needs_sign_in";
-    if (after.state === "ok" && (after.expiresAt ?? 0) > (before.expiresAt ?? 0)) return "refreshed";
+    if (after.state === "ok" && (after.expiresAt ?? 0) > Math.max(before.expiresAt ?? 0, now())) return "refreshed";
     if (code === null) return "transient";
     return after.state === "ok" && (after.expiresAt ?? 0) > now() + USAGE_SIGNIN_REFRESH_WINDOW_MS ? "not_needed" : "transient";
   })().then(outcome => {
@@ -241,6 +276,7 @@ export interface UsageSigninView {
   ended?: true;
   /** The access token is expired but the CLI still holds a refresh grant. */
   renewalPending?: true;
+  canRenew?: true;
   plan?: string;
   /** The stored end of the sign-in, ISO. */
   endsAt?: string;
@@ -264,6 +300,7 @@ export function usageSigninView(dataDir: string, profile: string, now: number = 
   const renewalPending = !ended && login.expiresAt !== undefined && login.expiresAt <= now;
   return {
     connected: !ended && !renewalPending, ...(ended ? { ended: true as const } : {}), keepAlive,
+    ...(usageSigninDue(login, now) ? { canRenew: true as const } : {}),
     ...(renewalPending ? { renewalPending: true as const } : {}),
     ...(login.plan ? { plan: login.plan } : {}),
     ...(login.endsAt !== undefined ? { endsAt: new Date(login.endsAt).toISOString() } : {}),

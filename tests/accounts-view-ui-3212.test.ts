@@ -56,14 +56,38 @@ describe("Settings → Agents → Accounts (#3212)", () => {
     i18n.setLang(language, { store: false });
     view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[2],
       credential: { source: "managed", kind: "setup-token", state: "verified" },
-      usageSignin: { connected: false, renewalPending: true, keepAlive: true, lastOutcome: "transient" },
+      usageSignin: { connected: false, renewalPending: true, canRenew: true, keepAlive: true, lastOutcome: "transient" },
     }] }] };
     await mount();
     const line = rowOf("claude-code", "work").querySelector("[data-usage-signin=pending]");
     expect(text(line?.querySelector(".s-auth-state"))).toBe(language === "en" ? "Renewal pending" : "等待更新");
     expect(text(line.querySelector(".s-actions"))).toContain(language === "en" ? "Sign in again" : "重新登入");
     expect(text(line.querySelector("[data-usage-signin-pending]"))).toContain("Claude");
+    expect(text(line.querySelector("[data-usage-renew]"))).toBe(language === "en" ? "Renew now" : "立即更新");
+    expect(text(line.querySelector("[data-usage-renew-hint]"))).toContain("OK");
     expect(line.querySelector("[data-usage-signin-ended]")).toBeNull();
+  });
+  it("only a Renew now press posts the manual request and pending exposes Sign in again", async () => {
+    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[2],
+      credential: { source: "managed", kind: "setup-token", state: "verified" },
+      usageSignin: { connected: true, canRenew: true, keepAlive: true },
+    }] }] };
+    const sent: unknown[] = [];
+    (globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+      if (url !== "/ui/accounts/claude-usage") return fetchFake(url);
+      sent.push(JSON.parse(String(init?.body)));
+      return { ok: true, json: async () => ({ result: "pending" }) };
+    };
+    try {
+      await mount();
+      const line = () => rowOf("claude-code", "work").querySelector("[data-usage-signin]");
+      expect(sent).toEqual([]);
+      expect(text(line())).not.toContain("Sign in again");
+      fire(line().querySelector("[data-usage-renew]"), "click");
+      await settle(8);
+      expect(sent).toEqual([{ profile: "work", renew: true }]);
+      expect(text(line())).toContain("Sign in again");
+    } finally { (globalThis as any).fetch = fetchFake; }
   });
   it.each(["en", "zh-TW"])("labels an external setup-token without hiding the account meter (%s)", async language => {
     i18n.setLang(language, { store: false });

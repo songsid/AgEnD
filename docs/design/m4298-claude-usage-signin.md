@@ -32,10 +32,8 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
 - **Agents never see it:**
   - The managed launch sets `CLAUDE_CONFIG_DIR` to the runner dir only.
   - Its competing-env check already refuses `CLAUDE_CODE_OAUTH_TOKEN` and the like.
-  - Only three commands ever run with the usage dir: `claude auth login`, `claude auth status` and `claude auth logout`.
-    A test pins this: every `CLAUDE_CONFIG_DIR` built from the usage-dir helper goes to one of those three.
-- **The token is used for one request only:** `GET api/oauth/usage`. Its scopes include `user:inference`, so the rule
-  "never a model call" is ours to keep. It is pinned the same way, and Fable reviews it.
+  - The usage folder supports Claude login, status and logout. Only a manual renewal can also run the fixed request in §4.
+- The usage reader calls `GET api/oauth/usage`. Automatic checks never send a model request.
 
 ### 2. Accounts card
 
@@ -66,15 +64,18 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
 ### 4. Refresh: never beside a runner
 
 - AgEnD still never calls a token endpoint.
-- The usage sign-in is refreshed only by `claude auth status --json` run with `CLAUDE_CONFIG_DIR` set to the **usage
-  dir**:
-  - by Keep sign-in alive (#3292), when the person turns it on for this line;
-  - by the usage reader, when the access token is within 5 minutes of its end, at most once per usage poll.
-- Keep-alive gets a separate target, `claude-code-usage:<profile>`.
-  - The runner refusal stays as it is: a setup-token profile is still refused, `in_use`.
-  - The new target is never refused for in-use agents, because no agent uses its dir.
-  - It never runs the "tiny model call" fallback. That fallback is off for this target and pinned.
-- Refreshing rotates only the usage grant's own tokens. The setup-token has no refresh and can't collide with it.
+- Claude Code owns the refresh grant. Every check uses `claude auth status --json` with `CLAUDE_CONFIG_DIR` set to the
+  usage folder. An exit code of zero or a signed-in status alone does not prove renewal. AgEnD reads the expiry back.
+- With Keep connection alive on, AgEnD checks every two minutes and renews within five minutes of expiry.
+  A usage read can join or start that check and waits up to four seconds. An unchanged expiry gets a two-minute
+  retry delay. Neither path can send a prompt.
+- **Renew now** is available to an administrator when the usage access token is due or expired. The hint explains
+  the possible quota use before the person presses it. The press runs the status check first. If that succeeds
+  with the same due expiry and the grant is still present, AgEnD rechecks the session and account, then runs
+  one bounded Claude Haiku request asking for OK in the usage folder. Tools, MCP servers and session persistence
+  are disabled. AgEnD checks the file again and discards the model output.
+- The setup-token and the agents' folders are never used for renewal. Disconnect, code-paste sign-in and manual
+  renewal exclude each other for the same profile.
 
 ### 5. Expiry and failure
 
@@ -83,6 +84,7 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
 | Signed in | plan, ends on <date> | API numbers incl. Fable |
 | Access token expired, refresh worked | unchanged | unchanged |
 | Within 3 days of `loginExpiresAt` | "Usage sign-in ends on <date>: sign in again" + Connect | API numbers |
+| Expired access token, renewal pending | Renew now or Sign in again | statusline fallback |
 | Over / refused (401/403, refresh failed) | "Usage sign-in is over: sign in again" + Connect | statusline fallback, as today |
 | Different seat (fingerprint) | notice, Disconnect | statusline fallback |
 

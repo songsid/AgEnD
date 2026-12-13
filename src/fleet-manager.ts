@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, renewUsageSigninNow, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -28364,7 +28364,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
       // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
-      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageSigninBusy.has(profile.toLowerCase()),
       allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
@@ -29006,17 +29006,33 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
-  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
-  private readonly usageDisconnecting = new Set<string>();
+  /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
+  private readonly usageSigninBusy = new Set<string>();
+  async renewUsageSignin(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null> {
+    const key = profile.toLowerCase();
+    if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;
+    this.usageSigninBusy.add(key);
+    try {
+      const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
+        current: () => current() && this.usageSigninOffered(profile),
+        fallback: dir => keepAliveRunners.claudeFallback(dir, dir, AbortSignal.timeout(30_000)),
+      });
+      if (outcome === "needs_sign_in") return "ended";
+      if (outcome === "transient") return "pending";
+      this.usageAfterSignIn();
+      return "renewed";
+    } finally { this.usageSigninBusy.delete(key); }
+  }
+
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
     // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
     // usage sign-in cannot start in the meantime and have its folder removed from under it.
     const key = profile.toLowerCase();
-    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
-    this.usageDisconnecting.add(key);
+    if (this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageSigninBusy.add(key);
     let done: boolean;
     try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
-    finally { this.usageDisconnecting.delete(key); }
+    finally { this.usageSigninBusy.delete(key); }
     if (done) {
       this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
       // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.

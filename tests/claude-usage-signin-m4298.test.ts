@@ -1,6 +1,6 @@
 /**
  * M-4298: a setup-token profile's usage-only Claude sign-in — its own config dir, read only for `api/oauth/usage`,
- * renewed only by `claude auth status` in that dir, never beside a runner. The same-seat rule (the leader, 12-10):
+ * automatically renewed by `claude auth status` in that dir, never beside a runner. The same-seat rule (the leader, 12-10):
  * reset instants equal and weekly % within 2 points, judged only when both readings are fresh and one is above 0; a
  * mismatch falls back to the agents' own numbers. Keep sign-in alive is on by default. Scratch AGEND_HOME; no CLI runs.
  */
@@ -88,6 +88,8 @@ describe("its folder, its login, its settings", () => {
     login(dir);
     const v = usageSigninView(home, "work", NOW);
     expect(v).toMatchObject({ connected: true, keepAlive: true, plan: "team" });
+    expect(v.canRenew).toBeUndefined();
+    expect(usageSigninView(home, "work", NOW + 6 * H - 5 * 60_000).canRenew).toBe(true);
     expect(v.endsSoon).toBeUndefined(); expect(v.seat).toBeUndefined();
     login(dir, { endsAt: NOW + 2 * D }); expect(usageSigninView(home, "work", NOW).endsSoon).toBe(true);
     rememberSeat("work", "different"); expect(usageSigninView(home, "work", NOW).seat).toBe("different");
@@ -378,7 +380,7 @@ describe("who is offered a usage sign-in (Fable on #5030)", () => {
   });
 });
 
-describe("pinned: the usage dir is used for auth login/status/logout and the usage GET, nothing else", () => {
+describe("pinned: automatic usage checks never prompt a model", () => {
   const src = (p: string) => readFileSync(join(__dirname, "..", "src", p), "utf8");
   const all = (dir = join(__dirname, "..", "src"), out: string[] = []): string[] => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -397,16 +399,17 @@ describe("pinned: the usage dir is used for auth login/status/logout and the usa
     expect(named).toEqual(["src/usage/claude-usage-signin.ts"]);
     expect(src("claude-credential-launch.ts")).not.toContain("claude-usage-signin");
   });
-  it("the commands: status and logout only; the login controller gives it the sign-in window's own command; no model request", () => {
+  it("only manual renewal can use the fixed fallback", () => {
     expect(USAGE_SIGNIN_ARGS).toEqual({ status: ["auth", "status", "--json"], logout: ["auth", "logout"] });
     const ka = src("signin-keepalive.ts");
     const logout = ka.slice(ka.indexOf("async claudeLogout("), ka.indexOf("async claudeFallback("));
     expect(logout).toContain("[...USAGE_SIGNIN_ARGS.logout]");
     expect(logout).not.toMatch(/"-p"|--model/);
     const fm = src("fleet-manager.ts");
-    // Every runner FleetManager hands a usage dir to: claudeStatus (renewal) and claudeLogout (Disconnect) — never claudeFallback.
+    // The one fallback call site must be inside the manual renewal method.
     const usageRunners = [...fm.matchAll(/keepAliveRunners\.(\w+)/g)].map(m => m[1]).sort();
-    expect(usageRunners).toEqual(["claudeLogout", "claudeStatus"]);
+    expect(usageRunners).toEqual(["claudeFallback", "claudeLogout", "claudeStatus"]);
+    expect(fm.slice(fm.indexOf("async renewUsageSignin("), fm.indexOf("async disconnectUsageSignin("))).toContain("keepAliveRunners.claudeFallback(dir, dir,");
     const providers = src("usage/providers.ts");
     const reader = providers.slice(providers.indexOf("async function usageSigninUsage("), providers.indexOf("export async function fetchClaudeUsage("));
     expect(reader).toContain("claudeApiUsage(");
