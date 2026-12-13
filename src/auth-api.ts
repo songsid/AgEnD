@@ -249,6 +249,8 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "machine-name.js",
     // M-4428: an agent's context window and last automatic compaction (the sidebar, Details and the ring; Chat imports it).
     "context-window.js",
+    // M-4428 PR3: the chat's compaction line (Chat imports it).
+    "compaction-divider.js",
     // M-4466: the effort an agent runs at, the level its CLI reports marked as the default (the sidebar, Details, Chat, Settings).
     "effort-shown.js",
     // Hub PR A (#3226): the chat's drawing, shared by the fleet's chat and the Hub's (static code; messages are read
