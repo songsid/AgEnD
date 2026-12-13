@@ -208,7 +208,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // alpha.2 (N1): the sidebar's one instance list, and View's roster read it shows to an anonymous reader.
     "instance-nav.js", "view-roster-store.js", "reporting-tree.js",
     // #1523 N2: the instance view switch (Chat | View | Details), in Chat's, View's and Details' headers.
-    "instance-switch.js", "chat-workspace-model.js", "chat-workspace-memory.js", "pane-geometry.js",
+    "instance-switch.js", "chat-workspace-model.js", "chat-workspace-memory.js", "chat-workspace-gestures.js", "pane-geometry.js",
     // #1523 N3: every page's header tools (text size, usage), the usage dialog they open, and the read stream it shares with View.
     "header-tools.js", "usage-dialog.js", "usage-meter.js", "read-stream.js",
     // M-3443: the one info icon (ⓘ), used by the usage dialog and Settings.
