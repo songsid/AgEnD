@@ -152,32 +152,42 @@ describe("the sidebar", () => {
     expect(css).toContain(".inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }");
     expect(css).toContain(".v-meta.near { color: var(--warn); }");
   });
-  it("M-4456 (the user 12-13): the phone's detailed rows are the desk's — the % on the name's line, the other name and the time on the second; compact stays", async () => {
-    const W = { context_window: 1_000_000 };
+  it("M-4479: the full detailed drawer puts activity beside the name and gives the ID the whole next line", async () => {
+    const id = "agend-data-lab-t1234567890123456789";
     const { pg, nav } = await sidebar([
-      I("two", 30, { display_name: "Two", context_pct: 40 }),
-      I("near", 360, { ...W, context_pct: 35, context_used: 350_000, autocompact_seen: 400_000 }),
-      I("win", 3, { runtime: "windows", context_pct: 12 }),
+      I(id, 30, { display_name: "Data Lab" }),
+      I("near", 360, { context_window: 1_000_000, context_pct: 35, context_used: 350_000, autocompact_seen: 400_000 }),
+      I("win", 3, { display_name: "Atlas", runtime: "windows", context_pct: 12 }),
+      I("agend-file-edit", null, { context_pct: null }),
+      I("docs", null, { display_name: "文件編輯", avatar: { kind: "emoji", text: "📚" } }),
     ], { narrow: true });
     const line = (name: string, sel: string) => [...(rowOf(pg, name).querySelector(sel)?.children ?? [])].map((c: any) => [c.className, c.textContent]);
     nav.sidebarDensityStore.set({ value: "detailed", layout: "phone" }); await settle(3);
-    expect(pg.root.querySelector(".inst-nav.compact")).toBeNull();
-    expect(line("Two", ".inst-line")).toEqual([["inst-name", "Two"], ["v-meta", "40%"]]);
-    expect(line("Two", ".inst-line2")).toEqual([["inst-alt", "two"], ["inst-when", "30 min ago"]]);
-    expect(line("near", ".inst-line")).toEqual([["inst-name", "near"], ["v-meta near", "35%"]]);
-    expect(line("near", ".inst-line2")).toEqual([["inst-alt", ""], ["inst-when", "6 h ago"]]);
-    expect(line("win", ".inst-line")).toEqual([["inst-name", "win"], ["v-meta", "Windows"]]);
-    expect(pg.root.querySelectorAll(".inst-meta, .inst-ctx").length).toBe(0);
-    expect(rowOf(pg, "Two").querySelector(".av .av-cli")).toBeTruthy();   // the CLI on the avatar, as the desk draws it
+    expect(line("Data Lab", ".inst-line")).toEqual([["inst-name", "Data Lab"], ["inst-when", "30 min ago"], ["v-meta", "40%"]]);
+    expect(line("Data Lab", ".inst-line2")).toEqual([["inst-alt", id]]);
+    expect(line("near", ".inst-line")).toEqual([["inst-name inst-id", "near"], ["inst-when", "6 h ago"], ["v-meta near", "35%"]]);
+    expect(rowOf(pg, "near").querySelector(".inst-line2")).toBeNull();
+    expect(line("Atlas", ".inst-line").at(-1)).toEqual(["v-meta", "Windows"]);
+    expect(line("Atlas", ".inst-line2")).toEqual([["inst-alt", "win · Claude Code"]]);
+    expect(rowOf(pg, "agend-file-edit").querySelector(".inst-when")).toBeNull();
+    const face = (n: string) => rowOf(pg, n).querySelector(".av-text").textContent;
+    expect(["Data Lab", "Atlas", "agend-file-edit", "文件編輯"].map(face)).toEqual(["DL", "AT", "FE", "📚"]);
+    expect(rowOf(pg, "Data Lab").querySelector(".av .av-cli")).toBeTruthy();
     (await import("/assets/app-i18n.js")).setLang("zh-TW"); await settle(3);
+    expect(line("near", ".inst-line")[1]).toEqual(["inst-when", "6 小時前"]);
+    nav.setPhoneDrawer("narrow"); await settle(3);
     expect(line("near", ".inst-line2")).toEqual([["inst-alt", ""], ["inst-when", "6 小時前"]]);
+    nav.setPhoneDrawer("full");
+    nav.sidebarDensityStore.set({ value: "detailed", layout: "desk" }); await settle(3);
+    expect(face("Data Lab")).toBe("D");
+    expect(line("Data Lab", ".inst-line2")).toEqual([["inst-alt", id], ["inst-when", "30 分鐘前"]]);
     // Compact on the phone keeps its time-and-% column.
     nav.sidebarDensityStore.set({ value: "compact", layout: "phone" }); await settle(3);
     expect(line("near", ".inst-meta").map(([c]) => c)).toEqual(["inst-when", "inst-when inst-when-short", "inst-ctx near"]);
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }");
-    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta { font-size: var(--fs-md);");
-    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: 1px; top: 1px; width: 18px; height: 18px;");
+    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst :is(.inst-alt, .inst-id) { white-space: normal; overflow-wrap: anywhere;");
+    expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px;");
   });
   it("M-4428 PR2: the row's tooltip says the window and the tokens in use, then where it last compacted on its own or that its CLI decides; EN and zh-TW", async () => {
     const { nav } = await sidebar([]);

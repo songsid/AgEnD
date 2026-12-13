@@ -5680,20 +5680,20 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .nav-count, .sidebar.fleet-side .v-group-head .count { display: none !important; }
   /* M-3211 (the user, 11-16): the drawer is the screen's width (no page beside it: it closes by ←, a swipe to the left —
      #1605 — or a tap on an agent), and its agents are a messenger's chat list (Telegram's as the reference): the name
-     17 px semibold, the second line 15 px; Detailed, a 54 px avatar and rows of 72 px; Compact, the dot alone, rows of 52 px. */
+     17 px semibold, the second line 14 px; Detailed, a 44 px avatar and rows of at least 76 px; Compact, the dot alone, rows of 52 px. */
   .sidebar.fleet-side:not(.drawer-narrow) { width: 100vw; max-width: 100vw; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); box-sizing: border-box; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-head { padding-left: var(--s-1); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse { order: -1; min-width: var(--tap); min-height: var(--tap); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-sidebar { display: none; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-close { display: inline-block; }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 72px; gap: var(--s-3); padding-block: var(--s-2); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: 54px; height: 54px; margin-top: 0; font-size: var(--fs-xl); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 76px; gap: var(--s-2); padding-block: var(--s-3); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: var(--tap); height: var(--tap); margin-top: 0; font-size: var(--fs-lg); border-radius: var(--r-md); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji { font-size: calc(var(--fs-xl) * 1.4); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji img { width: 40px; height: 40px; }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-dot { right: 1px; bottom: 1px; width: 14px; height: 14px; box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-dot { right: 0; bottom: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-dot { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-name { font-size: var(--fs-lg); line-height: calc(22px * var(--text-scale)); font-weight: var(--fw-semibold); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst :is(.inst-alt, .inst-when, .inst-machine) { font-size: var(--fs-md); line-height: calc(20px * var(--text-scale)); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when, .inst-machine, .v-meta) { font-size: calc(14px * var(--text-scale)); line-height: calc(20px * var(--text-scale)); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-line2 { margin-top: 2px; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-li, .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .v-inst { height: 52px; min-height: 52px; padding-block: 0; }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.compact .inst-status { width: 10px; height: 10px; }
@@ -5739,10 +5739,41 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }
-  /* M-4456 (the user 12-13): the phone's detailed rows are the desk's — the CLI on the avatar, the % at the end of the name's
-     line, the time at the end of the second — in the phone's sizes. */
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta { font-size: var(--fs-md); line-height: calc(20px * var(--text-scale)); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: 1px; top: 1px; width: 18px; height: 18px; line-height: 16px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
+  /* M-4479: keep the filter and footer outside the scrollport. Only the full Fleet drawer has room for two tiles. */
+  .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) {
+    order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); padding: 0 var(--s-4);
+  }
+  .sidebar.fleet-side:not(.drawer-narrow) .side-nav:has(.side-overview) > .side-row {
+    min-height: var(--tap); gap: var(--s-2); border-radius: var(--r-md); background: var(--surface);
+  }
+  .sidebar.fleet-side:not(.drawer-narrow) .side-nav > .side-row.active { background: var(--surface-2); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter { padding-left: var(--s-4); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box { min-height: var(--tap); }
+  .sidebar.fleet-side:not(.drawer-narrow) #instanceList { padding-inline: var(--s-3); padding-bottom: var(--s-5); }
+  .sidebar.fleet-side:not(.drawer-narrow) .side-foot { flex: none; padding: var(--s-2) var(--s-4) var(--s-3); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst { position: relative; border-radius: var(--r-md); }
+  .sidebar.fleet-side:not(.drawer-narrow) .side-foot .session > .side-row {
+    border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); min-height: var(--tap);
+  }
+  /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .inst-line { flex-wrap: wrap; row-gap: 0; }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .inst-name { min-width: min(4em, 100%); color: var(--text); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst.active::before {
+    content: ""; position: absolute; inset: var(--s-4) auto var(--s-4) 0; width: var(--s-1); background: var(--accent); border-radius: var(--r-full);
+  }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-li:not(:last-child) .v-inst:not(.active)::after {
+    content: ""; position: absolute; inset: auto var(--s-3) 0 calc(var(--tap) + var(--s-5)); height: 1px; background: var(--border);
+  }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst :is(.inst-alt, .inst-id) { white-space: normal; overflow-wrap: anywhere; }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-alt { font-family: var(--font-mono); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when:not(.fresh), .v-meta:not(.near)) { color: var(--text-2); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta:empty { display: none; }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta { min-width: 3em; text-align: right; border-left: 1px solid var(--border); padding-left: var(--s-2); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av:not(.av-emoji):has(.av-text) {
+    background: color-mix(in srgb, var(--id, var(--accent)) 14%, var(--bg-sidebar)); color: var(--id-name, var(--accent));
+  }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px; line-height: 16px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-cli { box-shadow: 0 0 0 2.5px var(--surface-2); }
   .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }
   /* M-3722: two rows — ☰ and this page's name (a host-memory warning, its subtitle, under it, #4008 review), then every tab
