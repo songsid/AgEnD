@@ -70,9 +70,15 @@ export function credentialRequestHint(metadata){const state=credentialRequestSta
 const e=key=>t("claudeCredentialErrors."+key);
 export const credentialError=code=>{const key=String(code||"").replace(/-/g,"_");return e(["credential_local_verified_required","credential_session_changed","unauthorized","forbidden"].includes(key)?"local":key==="credential_in_use"?"inUse":key==="credential_conflict"?"conflict":key==="credential_invalid"||key==="credential_body_bound"?"invalid":"failed");};
 export function credentialHelpUrl(method){return "https://songsid.github.io/AgEnD/"+(lang()==="zh-TW"?"zh-tw/":"")+"docs/claude-credentials/#"+method;}
+/** M-4465: the public link's gateway refuses this computer-only route itself (public-web-gateway.ts, reject: 404 with this
+ * body) before the handler can answer credential_local_verified_required. It is the same refusal, so it reads the same:
+ * the local-only note, and Subscription sign-in goes on through the public sign-in flow. */
+export const LINK_REFUSED="public web request refused";
 async function api(profile,method="GET",body){
  const path="/ui/claude-credentials"+(method==="GET"&&profile?"?profile="+encodeURIComponent(profile):"");
- try{const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});const result=await r.json();return {ok:r.ok,...result};}
+ try{const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});const result=await r.json();
+  if(r.status===404&&result?.error===LINK_REFUSED)return {ok:false,error:"credential_local_verified_required"};
+  return {ok:r.ok,...result};}
  catch{return {ok:false,error:"credential_unavailable"};}
 }
 /** M-4314: this host account's row on Accounts — whether it is already connected, and as whom (masked). Best-effort. */
