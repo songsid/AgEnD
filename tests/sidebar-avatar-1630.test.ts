@@ -1,7 +1,7 @@
 /**
  * #1630 part B (design: the comment on #1630): the sidebar calls each instance by its display name (its name on hover,
  * and on the row only when two rows share a display name), draws what the server decided stands for it (a same-origin
- * picture, an emoji, or the first character; a picture that fails to load → the first character), rings it in its
+ * picture, an emoji, or initials; a picture that fails to load → initials), rings it in its
  * bot's colour (CSSOM, no style attribute in markup), and puts its status on a dot with a label — not colour alone.
  * The real Shell, store and router in the mini DOM (tests/helpers/app-harness.ts); the chat header through the real
  * ChatPanel.
@@ -32,7 +32,7 @@ describe("names", () => {
     const pg = await sidebar([base("web-dev", { display_name: "Sentinel" }), base("api-server")]);
     expect([row(pg, "web-dev").querySelector(".inst-name").textContent, row(pg, "api-server").querySelector(".inst-name").textContent]).toEqual(["Sentinel", "api-server"]);
     expect(row(pg, "web-dev").getAttribute("title").split("\n").slice(0, 2)).toEqual(["Sentinel", "(web-dev)"]);
-    expect([row(pg, "web-dev").querySelector(".inst-id"), row(pg, "api-server").querySelector(".inst-id")]).toEqual([null, null]);
+    expect([row(pg, "web-dev").querySelector(".inst-id"), row(pg, "api-server").querySelector(".inst-id")?.textContent]).toEqual([null, "api-server"]);
   });
   it("#1722: every row with a nickname has its instance name under it (two rows sharing one included); one without, one line", async () => {
     const pg = await sidebar([base("rev-a", { display_name: "Reviewer" }), base("rev-b", { display_name: "Reviewer" }), base("solo", { display_name: "Solo" }), base("plain")]);
@@ -46,7 +46,7 @@ describe("names", () => {
 });
 
 describe("the avatar", () => {
-  it("draws what the server decided: a picture, an emoji (text or picture), the first character", async () => {
+  it("draws what the server decided: a picture, an emoji (text or picture), initials", async () => {
     const pg = await sidebar([
       base("pic", { avatar: { kind: "image", src: "/ui/img/bot/discord-2?v=abc" } }),
       base("fox", { avatar: { kind: "emoji", text: "🦊" } }),
@@ -61,11 +61,11 @@ describe("the avatar", () => {
     // Decorative: the picture has no text of its own (the row's name says who it is).
     expect(av("pic").querySelector("img").getAttribute("alt")).toBe("");
   });
-  it("no avatar in the frame (an older server, the anonymous roster): the first character of what the row is called", async () => {
+  it("no avatar in the frame (an older server, the anonymous roster): initials of what the row is called", async () => {
     const pg = await sidebar([base("web-dev", { display_name: "  zeta" }), base("👨‍👩‍👧-team")]);
-    expect([row(pg, "web-dev").querySelector(".av-text").textContent, row(pg, "👨‍👩‍👧-team").querySelector(".av-text").textContent]).toEqual(["Z", "👨‍👩‍👧"]);
+    expect([row(pg, "web-dev").querySelector(".av-text").textContent, row(pg, "👨‍👩‍👧-team").querySelector(".av-text").textContent]).toEqual(["ZE", "👨‍👩‍👧"]);
   });
-  it("a picture that is not a same-origin /ui/img path is never put in the page — the first character instead", async () => {
+  it("a picture that is not a same-origin /ui/img path is never put in the page — initials instead", async () => {
     const pg = await sidebar([
       base("cdn", { avatar: { kind: "image", src: "https://cdn.discordapp.com/avatars/1/a.png" } }),
       base("js", { avatar: { kind: "image", src: "javascript:alert(1)" } }),
@@ -77,14 +77,14 @@ describe("the avatar", () => {
       base("deep", { avatar: { kind: "emoji", src: "/ui/img/emoji/1/../../../auth/signout", alt: ":x:" } }),
       base("enc", { avatar: { kind: "image", src: "/ui/img/bot/%2e%2e?v=1" } }),
     ]);
-    for (const n of ["cdn", "js", "rel", "other", "dots", "back", "deep", "enc"]) expect([row(pg, n).querySelector("img")?.getAttribute("src") ?? null, row(pg, n).querySelector(".av-text")?.textContent ?? null], n).toEqual([null, n[0]!.toUpperCase()]);
+    for (const n of ["cdn", "js", "rel", "other", "dots", "back", "deep", "enc"]) expect([row(pg, n).querySelector("img")?.getAttribute("src") ?? null, row(pg, n).querySelector(".av-text")?.textContent ?? null], n).toEqual([null, n.slice(0, 2).toUpperCase()]);
     for (const img of pg.root.querySelectorAll("img")) expect(img.getAttribute("src")).toMatch(/^\/ui\/img\//);
   });
-  it("a picture that fails to load is replaced by the first character, never a broken image", async () => {
+  it("a picture that fails to load is replaced by initials, never a broken image", async () => {
     const pg = await sidebar([base("pic", { display_name: "Pixel", avatar: { kind: "image", src: "/ui/img/bot/discord-2?v=abc" } })]);
     fire(row(pg, "pic").querySelector("img"), "error");
     await settle();
-    expect([row(pg, "pic").querySelector("img")?.getAttribute("src") ?? null, row(pg, "pic").querySelector(".av-text")?.textContent ?? null]).toEqual([null, "P"]);
+    expect([row(pg, "pic").querySelector("img")?.getAttribute("src") ?? null, row(pg, "pic").querySelector(".av-text")?.textContent ?? null]).toEqual([null, "PI"]);
   });
 });
 

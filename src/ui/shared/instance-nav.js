@@ -468,9 +468,9 @@ const DOT = {
 };
 export function dotLabel(state) { return (DOT[state] || DOT.stopped)[1](); }
 
-// Two Latin initials distinguish similar names in the phone drawer. Keep a single
+// Two Latin initials distinguish similar names in detailed rows. Keep a single
 // glyph for other scripts and emoji, and skip the common instance prefix.
-function drawerInitials(label) {
+function rowInitials(label) {
   const base = label.replace(/^agend[-_]+/i, "") || label;
   const words = base.split(/[ ._-]+/);
   const pair = words.length > 1 ? words[0].slice(0, 1) + words[1].slice(0, 1) : base.slice(0, 2);
@@ -481,12 +481,12 @@ function drawerInitials(label) {
  * An instance's avatar with its status dot. #1958: its ring is the identity colour, painted by the row it sits in
  * (identity-color.js: `.idc.id-ring`), for every face.
  */
-export function InstanceAvatar({ it, state, cli = false, drawerName = "" }) {
+export function InstanceAvatar({ it, state, cli = false, initialsFor = "" }) {
   useStore(themesStore);                                    // #1629: redraw when the viewer turns agents' themes on or off
   const a = avatarOf(it);
   const [broken, setBroken] = useState("");
   const src = a.kind !== "initial" && a.src && broken !== a.src ? a.src : "";
-  const text = a.kind === "emoji" && a.text ? a.text : drawerName ? drawerInitials(drawerName) : a.kind === "initial" ? a.text : firstCharacter(namesOf(it).primary);
+  const text = a.kind === "emoji" && a.text ? a.text : initialsFor ? rowInitials(initialsFor) : a.kind === "initial" ? a.text : firstCharacter(namesOf(it).primary);
   const [cls] = DOT[state] || DOT.stopped;
   const label = dotLabel(state);
   return html`<span class=${`av${a.kind === "emoji" ? " av-emoji" : ""}`}>
@@ -713,7 +713,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const density = useStore(sidebarDensityStore);
   const compact = density.value === "compact";
   const drawer = useStore(phoneDrawerStore).value;
-  const detailedPhone = density.layout === "phone" && !compact && drawer === "full";
+  const activityFirst = !compact && (density.layout === "desk" || drawer === "full");
   const compactName = useStore(compactNameStore).value;
   useIdentityColors();                  // #1958: repaint when the host's colour settings or the themes switch change
   const filterRef = useRef(null);
@@ -870,7 +870,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const preferred = namesOf(it, compact && compactName ? compactName : names.primary);
     const label = compact && compactName ? preferred.primary : it.runtime === "windows" ? it.display_name || preferred.primary : preferred.primary;
     const secondary = it.runtime === "windows"
-      ? [detailedPhone && label !== name ? name : "", backendLabel(it.backend)].filter(Boolean).join(" · ")
+      ? [activityFirst && label !== name ? name : "", backendLabel(it.backend)].filter(Boolean).join(" · ")
       : preferred.secondary;
     const facet = facetOf(name);
     const waiting = own(awaiting, name) ? awaiting[name] : null;
@@ -885,10 +885,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    // M-4479: only the full detailed drawer moves the time up, leaving room for the full ID.
+    // M-4479: detailed rows put activity beside the name. The optional narrow drawer keeps its original layout.
     const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null;
     const share = compact ? ctxText(it) : "";
-    const two = !!secondary || (!detailedPhone && (!!act || !!share));
+    const two = !!secondary || (!activityFirst && (!!act || !!share));
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」).
     const desc = compact ? [act?.text, share ? tn("tooltipContext", { value: share }) : null].filter(Boolean).join(" · ") : "";
@@ -921,16 +921,16 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
-        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} drawerName=${detailedPhone ? label : ""} />`}
-      <span class="inst-text"><span class="inst-line"><span class=${detailedPhone && label === name ? "inst-name inst-id" : "inst-name"} title=${label}>${label}</span>
-          ${detailedPhone ? when : null}
+        : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} initialsFor=${activityFirst ? label : ""} />`}
+      <span class="inst-text"><span class="inst-line"><span class=${activityFirst && label === name ? "inst-name inst-id" : "inst-name"} title=${label}>${label}</span>
+          ${activityFirst ? when : null}
           ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
           ${compact && (act || share) ? html`<span class="inst-meta">
             ${when}
             ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
             ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
-            : detailedPhone ? null : when}</span>` : null}
+            : activityFirst ? null : when}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
@@ -947,7 +947,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const facetSet = f.status.length > 0 || f.cli.length > 0;
   const stacked = (!viewOnly && facetOpen.status) || (facetOpen.cli && backends.length > 1);
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
-  return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
+  return html`<div class=${`view-roster inst-nav${compact ? " compact" : activityFirst ? " activity-first" : ""}${editing && canStar ? " fav-editing" : ""}`}>
     <div data-trust="navigation" class="side-section" id="instanceList" ref=${list}>
     <div class="inst-head"><h2 class="side-label">${tn("instancesLabel")}</h2>
       ${canStar && items.length ? html`<${SortMenu} sort=${nav.sort} />`
