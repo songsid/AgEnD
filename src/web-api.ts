@@ -876,6 +876,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   effortStrategyFor?(name: string): "runtime" | "restart" | "unsupported";
   /** Settings → Runtime & model's effort choices: the levels `model` (null: the running one) takes, and the effort in force. */
   effortOptionsFor?(name: string, model?: string | null): { levels: string[]; effort: string | null; source: "instance" | "fleet-default" | "unset" };
+  observedEffortFor?(name: string): string | null;
   readonly scheduler: {
     db: {
       listTasks(opts?: { assignee?: string; status?: string }): unknown[];
@@ -3252,7 +3253,10 @@ export function handleWebRequest(
     const { levels, effort, source } = ctx.effortOptionsFor(instance, model || null);
     // `model`: the one saved for the agent (empty: it follows the default), so the page can tell a model it has not saved yet.
     const saved = (ctx.fleetConfig!.instances[instance] as { model?: unknown }).model;
-    json(res, 200, { instance, levels, effort, source, model: typeof saved === "string" ? saved : "" });
+    const savedModel = typeof saved === "string" ? saved : "";
+    // M-4466: with none set, the level the running CLI reports (for "Model default (high)"); not for a model not saved yet.
+    const observed = !effort && (!model || model.trim() === savedModel.trim()) ? ctx.observedEffortFor?.(instance) ?? null : null;
+    json(res, 200, { instance, levels, effort, source, model: savedModel, ...(observed ? { observed } : {}) });
     return true;
   }
 
@@ -4857,6 +4861,8 @@ export function handleWebRequest(
     const effortResolved = ctx.resolveInstanceEffort?.(name);
     const effort = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.effort ?? null);
     const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.source ?? "unset");
+    // M-4466: none set, the level the CLI reports in use (Details shows it as that level (default)).
+    const effort_observed = effort_source === "unset" && !room ? ctx.observedEffortFor?.(name) ?? null : null;
 
     // The instance's other fleet.yaml fields this read shows (the context's type names only the ones it always needed).
     const more = config as { tags?: unknown; channel_id?: unknown; general_topic?: unknown };
@@ -4890,6 +4896,7 @@ export function handleWebRequest(
       ...(backend === "claude-code" ? { model_observation: ctx.modelObservationForInstance?.(name) ?? null } : {}),
       effort,
       effort_source,
+      ...(effort_observed ? { effort_observed } : {}),
       statusline,
       recent_activity: instanceActivity.slice(0, 20),
       // M-3522: the files the agent's CLI loads every session and their sizes (stat only), for the Details card.

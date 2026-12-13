@@ -416,6 +416,20 @@ export function readStatuslineModel(dataDir: string, instanceName: string): stri
 function readStatuslineModelSync(dataDir: string, instanceName: string): string | null {
   return statuslineModel(readStatuslineJson(dataDir, instanceName));
 }
+/**
+ * M-4466: the reasoning effort a parsed Claude Code statusline reports in use (`effort.level`, e.g. "high"), or null.
+ * Claude Code writes it whether or not an effort was set, so with none set it is the level the CLI chose itself.
+ */
+export function statuslineEffort(data: unknown): string | null {
+  try {
+    const level = (data as { effort?: { level?: unknown } } | null | undefined)?.effort?.level;
+    if (typeof level !== "string") return null;
+    const word = level.trim().toLowerCase();
+    return /^[a-z][a-z0-9-]{0,15}$/.test(word) ? word : null;
+  } catch {
+    return null;
+  }
+}
 /** The model a parsed statusline reports (readStatuslineModel's rule). */
 export function statuslineModel(data: unknown): string | null {
   try {

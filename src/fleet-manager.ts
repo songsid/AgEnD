@@ -307,7 +307,7 @@ import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./schedul
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
-import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
+import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel, statuslineEffort } from "./topic-commands.js";
 import { contextFacts, readAutocompactCached } from "./context-window.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
@@ -33063,6 +33063,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
+   * M-4466: the effort a Claude Code agent with none set runs at — the level the CLI reports in its statusline
+   * (`effort.level`) — or null: an effort is set (that one is shown), another backend, a Windows agent, or nothing reported.
+   * Like the live model, it is the statusline's last word (a stopped agent keeps the one it last ran with).
+   */
+  observedEffortFor(instanceName: string, statusline?: unknown): string | null {
+    if (isWindowsInstance(this.fleetConfig?.instances[instanceName])) return null;
+    if (this.backendNameForInstance(instanceName) !== "claude-code" || this.effortStrategyFor(instanceName) === "unsupported") return null;
+    if (this.resolveInstanceEffort(instanceName).effort) return null;
+    return statuslineEffort(statusline !== undefined ? statusline : readStatuslineJsonCached(this.dataDir, instanceName));
+  }
+
+  /**
    * Clamp a canonical level to the nearest one this backend supports.
    *
    * Clamping DOWN the ladder, never up: asking for `max` on a CLI that stops at
@@ -37607,6 +37619,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               model_source: resolvedModel.source,
               effort: effortStrategy === "unsupported" ? null : (resolvedEffort.effort ?? "auto"),
               effort_supported: effortStrategy !== "unsupported",
+              // M-4466: with none set ("auto"), the level the CLI reports in use, shown as that level (default).
+              ...(() => { const observed = this.observedEffortFor(inst.name); return observed ? { effort_observed: observed } : {}; })(),
               tool_set: config?.tool_set ?? "full",
               general_topic: config?.general_topic ?? false,
               // User activity is persisted by the daemon, so both the board and
@@ -38118,6 +38132,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Only show effort if backend supports it and it's not antigravity
       const effort = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.effort;
       const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.source;
+      // M-4466: none set — the level the CLI reports in use (Claude Code's statusline), shown as that level (default).
+      const effort_observed = effort_source === "unset" && !isNativePaneInstance(nativeConfig) ? this.observedEffortFor(name, statusline ?? null) : null;
       const identity = resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[name], classic: classicRooms.get(name), profile: profiles.get(name) });
       const compact = this.compactWatchService?.view(name) ?? null;
       let image: { avatar: AvatarDescriptor; accent?: string; themeAvatar?: AvatarDescriptor; themeAccent?: string; roleColor?: string; agentColor?: string; agentShow?: string[] };
@@ -38184,6 +38200,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
+        ...(effort_observed ? { effort_observed } : {}),
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an
         // effort setting at all. Absent from an older daemon: a newer page then shows the chip only for a set effort.
         effort_supported: effortStrategy !== "unsupported" && effortOfferedUnasked(backend),
