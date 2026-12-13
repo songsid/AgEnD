@@ -120,13 +120,13 @@ describe("the effort field in Runtime & model", () => {
     expect(f.$(".s-lab .impact")?.textContent).toBeTruthy();                 // takes effect now: said beside its ⓘ
   });
 
-  it("M-4466: none set and the running CLI reports its level: Model default (high), EN and zh-TW", async () => {
+  it("M-4466: none set and the running CLI reports its level: Default (high), EN and zh-TW", async () => {
     observed = "high";
     const f = await mount({ backend: "claude-code", model: "opus-a", working_directory: "/w" });
-    expect(f.labels()).toEqual(["Model default (high)", "low", "medium", "high", "max"]);
+    expect(f.labels()).toEqual(["Default (high)", "low", "medium", "high", "max"]);
     expect(f.$("#ag-effort").value).toBe("");
     const i18n = await import("/assets/app-i18n.js"); i18n.setLang("zh-TW", { store: false });
-    try { await p.unmount(); const g = await mount({ backend: "claude-code", model: "opus-a", working_directory: "/w" }); expect(g.labels()[0]).toBe("模型預設（high）"); }
+    try { await p.unmount(); const g = await mount({ backend: "claude-code", model: "opus-a", working_directory: "/w" }); expect(g.labels()[0]).toBe("預設（high）"); }
     finally { i18n.setLang("en", { store: false }); }
   });
 

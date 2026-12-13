@@ -3254,7 +3254,7 @@ export function handleWebRequest(
     // `model`: the one saved for the agent (empty: it follows the default), so the page can tell a model it has not saved yet.
     const saved = (ctx.fleetConfig!.instances[instance] as { model?: unknown }).model;
     const savedModel = typeof saved === "string" ? saved : "";
-    // M-4466: with none set, the level the running CLI reports (for "Model default (high)"); not for a model not saved yet.
+    // M-4466: with none set, the level the running CLI reports (for "Default (high)"); not for a model not saved yet.
     const observed = !effort && (!model || model.trim() === savedModel.trim()) ? ctx.observedEffortFor?.(instance) ?? null : null;
     json(res, 200, { instance, levels, effort, source, model: savedModel, ...(observed ? { observed } : {}) });
     return true;

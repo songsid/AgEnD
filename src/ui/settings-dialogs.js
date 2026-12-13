@@ -157,7 +157,7 @@ export function EffortField({ m, id = "ag-effort" }) {
     setBusy(false); setRev((x) => x + 1);
     if (ctx.reloadLive) await ctx.reloadLive();
   };
-  // M-4466: none set, and the running CLI reports its level: "Model default (high)".
+  // M-4466: none set, and the running CLI reports its level: "Default (high)" (the account's saved setting, not the model's).
   const options = [{ value: "", label: !effort && !unsavedModel && typeof state.observed === "string" && state.observed ? ew("modelDefaultNow", state.observed) : ew("modelDefault"), disabled: !!effort }, ...levels.map((l) => ({ value: l, label: l })),
     ...(effort && !levels.includes(effort) ? [{ value: effort, label: ew("notOffered", effort), disabled: true }] : [])];
   return html`<div class="field"><${Label} text=${ew("label")} schema=${EFFORT_SCHEMA} field="instance.effort" htmlFor=${id} tip=${ew("tip")} />
