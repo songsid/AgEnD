@@ -554,7 +554,8 @@ export class HubGroupRooms {
       if(!room)return {ok:false,code:"not-found"};
       const binding=historyBinding(source.id,source.owner,room.id,room.member,room.floor);
       // Exactly the member floor and inherited audience boundary, including the original question of an answer.
-      const visible=`room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
+      // Exclude human-only notices before pagination, including cursor validation.
+      const visible=`room_id=? AND NOT (author_kind='system' AND author_id='secret-sent') AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
         AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.room_id=hub_room_posts.room_id AND original.sequence>=?))`;
       let until=Number.MAX_SAFE_INTEGER;
       if(body.cursor){
@@ -1219,7 +1220,7 @@ export class HubGroupRooms {
       if (body.mentions.includes("all") && !room.all_mention && member.role !== "manager") throw new HubRoomRefusal(403, "all-mention-off");
       const old = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_subject=? AND idempotency_key=?").get(id, me, body.idempotencyKey) as PostRow | undefined;
       if (old) { if (old.digest !== digest || old.sequence < member.joined_sequence) throw new HubRoomRefusal(409, "conflict"); return old; }
-      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
+      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND NOT (author_kind='system' AND author_id='secret-sent')").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
       hooks?.before?.(db, tx, me);
       const refs = files.length ? this.store().pending(db, id, me, files) : [];
       // M-3298: an "@Name" a person types reminds that person (the room list's @, their page's ping). The Hub alone says who:
