@@ -1861,8 +1861,24 @@ img.amb-p { object-fit: contain; }
 .v-meta { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .v-meta { flex: none; }
 .v-meta.near { color: var(--warn); }   /* M-4456: the detailed rows' % turns amber as the compact rows' does (#5173) */
-/* #2179 (B5, the user's pick): the name and its % on the first line; the other name and the last reply's time on the
-   second, the time at its end — one column of times down the list. The ★ beside a two-line row sits on the first line. */
+/* M-4479: detailed desktop rows and the full phone drawer share the same ID line.
+   At minimum sidebar widths even the metadata can wrap without covering the menu. */
+.inst-nav.full-ids .inst-line { flex-wrap: wrap; row-gap: 0; column-gap: var(--s-1); }
+.inst-nav.full-ids .inst-name { min-width: min(3em, 100%); color: var(--text); }
+.inst-nav.full-ids .v-inst { gap: var(--s-2); padding-inline: var(--s-2) var(--s-1); }
+.inst-nav.full-ids .inst-text { container: detailed-row / inline-size; }
+@container detailed-row (max-width: 136px) {
+  .inst-nav.full-ids .inst-line:has(.inst-when) .inst-name { flex-basis: 100%; }
+}
+.inst-nav.full-ids .av { border-radius: var(--r-md); }
+.inst-nav.full-ids .v-inst :is(.inst-alt, .inst-id) { white-space: normal; overflow-wrap: anywhere; }
+.inst-nav.full-ids .v-inst .inst-alt { font-family: var(--font-mono); }
+.inst-nav.full-ids .v-inst :is(.inst-alt, .inst-when:not(.fresh), .v-meta:not(.near)) { color: var(--text-2); }
+.inst-nav.full-ids .v-inst .v-meta:empty { display: none; }
+.inst-nav.full-ids .v-inst .v-meta { min-width: 3em; text-align: right; border-left: 1px solid var(--border); padding-left: var(--s-2); }
+.inst-nav.full-ids .v-inst .av:not(.av-emoji):has(.av-text) {
+  background: color-mix(in srgb, var(--id, var(--accent)) 14%, var(--bg-sidebar)); color: var(--id-name, var(--accent));
+}
 .inst-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
 .inst-line > .inst-name, .inst-line2 > .inst-alt { flex: 1; min-width: 0; }
 .inst-when { flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -5686,7 +5702,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse { order: -1; min-width: var(--tap); min-height: var(--tap); }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-sidebar { display: none; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-close { display: inline-block; }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 76px; gap: var(--s-2); padding-block: var(--s-3); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 76px; gap: var(--s-2); padding: var(--s-3); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: var(--tap); height: var(--tap); margin-top: 0; font-size: var(--fs-lg); border-radius: var(--r-md); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji { font-size: calc(var(--fs-xl) * 1.4); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji img { width: 40px; height: 40px; }
@@ -5758,21 +5774,12 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   }
   /* The avatar carries the identity tint. Reserve the inset bar for the current chat. */
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst:not(.active)::before { content: none; }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .inst-line { flex-wrap: wrap; row-gap: 0; }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .inst-name { min-width: min(4em, 100%); color: var(--text); }
+  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav.full-ids .inst-name { min-width: min(4em, 100%); }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst.active::before {
     content: ""; position: absolute; inset: var(--s-4) auto var(--s-4) 0; width: var(--s-1); background: var(--accent); border-radius: var(--r-full);
   }
   .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-li:not(:last-child) .v-inst:not(.active)::after {
     content: ""; position: absolute; inset: auto var(--s-3) 0 calc(var(--tap) + var(--s-5)); height: 1px; background: var(--border);
-  }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst :is(.inst-alt, .inst-id) { white-space: normal; overflow-wrap: anywhere; }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .inst-alt { font-family: var(--font-mono); }
-  .sidebar.fleet-side:not(.drawer-narrow) .inst-nav:not(.compact) .v-inst :is(.inst-alt, .inst-when:not(.fresh), .v-meta:not(.near)) { color: var(--text-2); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta:empty { display: none; }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .v-meta { min-width: 3em; text-align: right; border-left: 1px solid var(--border); padding-left: var(--s-2); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av:not(.av-emoji):has(.av-text) {
-    background: color-mix(in srgb, var(--id, var(--accent)) 14%, var(--bg-sidebar)); color: var(--id-name, var(--accent));
   }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px; line-height: 16px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst:is(.active, :hover) .av .av-cli { box-shadow: 0 0 0 2.5px var(--surface-2); }
