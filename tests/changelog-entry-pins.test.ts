@@ -33,7 +33,7 @@ it("rejects direct and table-driven pins including joined paths", () => {
 
 it("tests never depend on an unassembled changelog fragment", () => {
   const hits: string[] = [];
-  for (const file of readdirSync("tests", { recursive: true })) {
+  for (const file of readdirSync("tests", { recursive: true, encoding: "utf8" })) {
     if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
     const text = readFileSync(join("tests", file), "utf8");
     if (text.includes("changes")) for (const path of pins(text)) hits.push(`${file}: ${path}`);
