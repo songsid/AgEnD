@@ -18,7 +18,11 @@ import { isCredentialProfileName } from "./backend/credential-profile.js";
 import { STRUCTURED_PROFILE_BACKENDS } from "./structured-signin-transport.js";
 
 export type KnownAccount = "exists" | "configured" | "unknown";
-export interface ProfileSignInTarget { backend: string; profile: string }
+/**
+ * `usage` (M-4464): the profile's usage-only Claude sign-in (claude-usage-signin.ts) — its own folder, never the profile's own login, so a setup-token the agents use
+ * stays as it is. The same controls (open the page, paste the code back) as a named account's, instead of M-4298's web-terminal window.
+ */
+export interface ProfileSignInTarget { backend: string; profile: string; usage?: true }
 export interface ProfileSignInSnapshot {
   selected: [StructuredBackend];
   pending: StructuredBackend[];
@@ -33,7 +37,7 @@ export interface ProfileSignInSnapshot {
 }
 export interface ProfileSignInDeps {
   /** The signed-in local admin session is still the one that asked. */
-  allowed?(backend:string,profile:string):boolean;
+  allowed?(backend:string,profile:string,usage:boolean):boolean;
   current(owner: object): boolean;
   /** The host's own login window: the one every credential writer shares. */
   lock: LoginWindowLock;
@@ -42,11 +46,11 @@ export interface ProfileSignInDeps {
    * What this name is: an account that exists with exactly this spelling (its folder, made by Add); a name only the configuration refers to (an agent, a room or the fleet default
    * names it) whose folder is not there yet; or neither. Pure: it creates nothing.
    */
-  known(backend: StructuredBackend, profile: string): KnownAccount;
+  known(backend: StructuredBackend, profile: string, usage: boolean): KnownAccount;
   /** Make the folder of a name the configuration refers to, through Add's own path and all of Add's checks (`exists`, `case_clash`, `unsafe_root`). False: refused. */
   add(backend: StructuredBackend, profile: string): boolean;
   /** A token-free probe of THIS account's login (its folder's variable), never the default one's. */
-  checkAuth(backend: StructuredBackend, profile: string): Promise<AuthCheckResult>;
+  checkAuth(backend: StructuredBackend, profile: string, usage: boolean): Promise<AuthCheckResult>;
   /**
    * AGEND-119: for a CLI told its account by an argument (Antigravity), whether the account's sign-in is kept in its own folder — checked before a login command runs (StructuredSignInDeps.isolated).
    * Absent: a CLI that moves its home with a variable, which needs no check.
@@ -55,12 +59,16 @@ export interface ProfileSignInDeps {
   /** The dedicated PTY for one attempt, given the target (so it can be built for that profile's folder). */
   transport(target: ProfileSignInTarget): StructuredSignInTransport;
   /** Safe event only: a backend, a profile NAME, a phase and a fixed reason. Never a URL, code, output or e-mail. */
-  changed?(event: { backend: StructuredBackend; profile: string; phase: string; reason?: string }, owner: object, launched: boolean): void;
+  changed?(event: { backend: StructuredBackend; profile: string; usage?: true; phase: string; reason?: string }, owner: object, launched: boolean): void;
 }
 type Run = { owner: object; target: ProfileSignInTarget & { backend: StructuredBackend }; session: StructuredSignIn };
+type Target = ProfileSignInTarget & { backend: StructuredBackend };
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-const keyOf = (backend: string, profile: string): string => `${backend}\0${profile.toLowerCase()}`;
+const keyOf = (target: ProfileSignInTarget): string => `${target.backend}\0${target.profile.toLowerCase()}${target.usage === true ? "\0usage" : ""}`;
+/** The same sign-in: backend, profile (as Add compares it) and whether it is the usage sign-in. */
+const sameTarget = (a: ProfileSignInTarget, b: ProfileSignInTarget): boolean => a.backend === b.backend && same(a.profile, b.profile) && (a.usage === true) === (b.usage === true);
+const shape = (target: ProfileSignInTarget): ProfileSignInTarget => ({ backend: target.backend, profile: target.profile, ...(target.usage === true ? { usage: true as const } : {}) });
 
 export class ProfileSignIns {
   private run: Run | null = null;
@@ -81,22 +89,23 @@ export class ProfileSignIns {
   private cleanupFailed(run: Run | null): boolean { return !!run && run.session.view(run.owner).reason === "cleanup_failed"; }
   private valid(target: ProfileSignInTarget): asserts target is ProfileSignInTarget & { backend: StructuredBackend } {
     if (!target || typeof target.backend !== "string" || typeof target.profile !== "string" || !structuredSignInSupported(target.backend)
-      || !STRUCTURED_PROFILE_BACKENDS.has(target.backend) || !isCredentialProfileName(target.profile)) throw new Error("invalid_signin_target");
+      || !STRUCTURED_PROFILE_BACKENDS.has(target.backend) || !isCredentialProfileName(target.profile)
+      || (target.usage !== undefined && (target.usage !== true || target.backend !== "claude-code"))) throw new Error("invalid_signin_target");
   }
 
   /**
    * Refused before anything is read or reserved when this is not an account — neither one Add made nor a name the configuration refers to — or is one spelled differently
    * (a sign-in never makes a folder of its own accord). A configured name with no folder yet is let through: `begin` makes it through Add's path just before the sign-in starts.
    */
-  private account(target: ProfileSignInTarget & { backend: StructuredBackend }): "exists" | "configured" {
-    const kind = this.deps.known(target.backend, target.profile);
+  private account(target: Target): "exists" | "configured" {
+    const kind = this.deps.known(target.backend, target.profile, target.usage === true);
     if (kind === "unknown") throw new Error("signin_profile_unknown");
     return kind;
   }
 
   /** The probe, once at a time per account, cached until `force`. A probe that throws is "unknown", never a dead end. */
-  private async read(owner: object, target: ProfileSignInTarget & { backend: StructuredBackend }, force: boolean): Promise<void> {
-    const key = keyOf(target.backend, target.profile);
+  private async read(owner: object, target: Target, force: boolean): Promise<void> {
+    const key = keyOf(target);
     while (this.reading) await this.reading;   // one probe at a time on the host; a poll that waited then sees what the one before it found
     if (!force && this.states.has(key)) return;
     const mine = (async () => {
@@ -104,8 +113,8 @@ export class ProfileSignIns {
       try {
         if (!(await this.deps.installed(target.backend))) state = "not_installed";
         // While this account's own sign-in writes, its login is mid-change: say nothing rather than a half-written answer.
-        else if (this.run && !this.terminal(this.run) && same(this.run.target.profile, target.profile) && this.run.target.backend === target.backend) state = "unknown";
-        else state = await this.deps.checkAuth(target.backend, target.profile);
+        else if (this.run && !this.terminal(this.run) && sameTarget(this.run.target, target)) state = "unknown";
+        else state = await this.deps.checkAuth(target.backend, target.profile, target.usage === true);
       } catch { state = "unknown"; }
       if (this.current(owner)) this.states.set(key, state);
     })().finally(() => { if (this.reading === mine) this.reading = null; });
@@ -116,15 +125,15 @@ export class ProfileSignIns {
   snapshot(owner: object, target: ProfileSignInTarget): ProfileSignInSnapshot {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     this.valid(target);
-    const run = this.run && this.run.target.backend === target.backend && same(this.run.target.profile, target.profile) ? this.run : null;
+    const run = this.run && sameTarget(this.run.target, target) ? this.run : null;
     const login = run?.session.view(owner) ?? null;
     // After a finished sign-in the account is signed in, whatever an older probe said.
-    const known = this.states.get(keyOf(target.backend, target.profile)) ?? "unknown";
+    const known = this.states.get(keyOf(target)) ?? "unknown";
     const state = login?.phase === "done" ? "valid" : known;
     // `ready` is what the cards turn into "You can continue": here, only once the account is signed in and no attempt is in flight (as the default account's, whose
     // `ready` is "nothing is pending"), not merely because nothing is running.
     return { selected: [target.backend], pending: state === "valid" ? [] : [target.backend], skipped: [], states: { [target.backend]: state },
-      login, ready: this.terminal(run) && state === "valid", target: { backend: target.backend, profile: target.profile } };
+      login, ready: this.terminal(run) && state === "valid", target: shape(target) };
   }
   /** What the page polls (GET): the snapshot, reading the account's state first when it has not been read since the last change. */
   async refresh(owner: object, target: ProfileSignInTarget, force = false): Promise<ProfileSignInSnapshot> {
@@ -134,7 +143,7 @@ export class ProfileSignIns {
       // No folder yet, so no login to read: not signed in (or not installed). Reading never makes the folder; pressing Sign in does.
       let state: AuthCheckResult | "not_installed" = "invalid";
       try { if (!(await this.deps.installed(target.backend))) state = "not_installed"; } catch { state = "unknown"; }
-      if (this.current(owner)) this.states.set(keyOf(target.backend, target.profile), state);
+      if (this.current(owner)) this.states.set(keyOf(target), state);
       return this.snapshot(owner, target);
     }
     await this.read(owner, target, force);
@@ -144,39 +153,40 @@ export class ProfileSignIns {
   async begin(owner: object, target: ProfileSignInTarget, relogin = false): Promise<ProfileSignInSnapshot> {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     this.valid(target);
-    if(this.deps.allowed?.(target.backend,target.profile)===false)throw new Error("signin_managed_credentials");
+    const usage = target.usage === true;
+    if(this.deps.allowed?.(target.backend,target.profile,usage)===false)throw new Error(usage?"signin_profile_unknown":"signin_managed_credentials");
     const kind = this.account(target);
     const previous = this.run;
     if (this.cleanupFailed(previous)) throw new Error("signin_cleanup_failed");
     if (previous && !this.terminal(previous)) {
-      if (previous.owner === owner && previous.target.backend === target.backend && same(previous.target.profile, target.profile)) return this.snapshot(owner, target);   // a refresh or a double click joins
+      if (previous.owner === owner && sameTarget(previous.target, target)) return this.snapshot(owner, target);   // a refresh or a double click joins
       throw new Error("signin_busy");
     }
-    const key = keyOf(target.backend, target.profile);
+    const key = keyOf(target);
     const session: StructuredSignIn = new StructuredSignIn(target.backend, owner, {
-      lock: this.deps.lock, current: () => this.current(owner)&&this.deps.allowed?.(target.backend,target.profile)!==false, transport: this.deps.transport({ backend: target.backend, profile: target.profile }), profile: target.profile,
-      checkAuth: () => this.deps.checkAuth(target.backend, target.profile),
+      lock: this.deps.lock, current: () => this.current(owner)&&this.deps.allowed?.(target.backend,target.profile,usage)!==false, transport: this.deps.transport(shape(target)), profile: target.profile,
+      checkAuth: () => this.deps.checkAuth(target.backend, target.profile, usage),
       ...(this.deps.isolated ? { isolated: () => this.deps.isolated!(target.backend, target.profile) } : {}),
       changed: event => {
         if (event.phase === "done" || (event.phase === "failed" && event.reason)) {
           // Done: signed in. Failed or cancelled: what it was before is not known any more — the next read probes again.
           if (this.current(owner) && this.run?.session === session) { if (event.phase === "done") this.states.set(key, "valid"); else this.states.delete(key); }
         }
-        this.deps.changed?.({ backend: target.backend, profile: target.profile, phase: event.phase, ...(event.reason ? { reason: event.reason } : {}) }, owner, session.launched);
+        this.deps.changed?.({ backend: target.backend, profile: target.profile, ...(usage ? { usage: true as const } : {}), phase: event.phase, ...(event.reason ? { reason: event.reason } : {}) }, owner, session.launched);
       },
     });
-    const run: Run = { session, owner, target: { backend: target.backend, profile: target.profile } };
+    const run: Run = { session, owner, target: shape(target) as Target };
     this.run = run;   // reserved before the awaits
     this.states.delete(key);
     let installed: boolean;
     try { installed = await this.deps.installed(target.backend); } catch { installed = false; }
     if (!this.current(owner) || this.run !== run) { await session.cancel(); throw new Error("signin_session_expired"); }
     if (!installed) { await session.cancel(); this.states.set(key, "not_installed"); return this.snapshot(owner, target); }
-    if (kind === "configured") {
+    if (kind === "configured" && !usage) {
       // The configuration names this account but Add has not made it: made here, through Add's own checks, so the person's Sign in is still one step. Anything Add refuses stays refused.
       let added = false;
       try { added = this.deps.add(target.backend, target.profile); } catch { added = false; }
-      if (!added && this.deps.known(target.backend, target.profile) !== "exists") { await session.cancel(); throw new Error("signin_profile_unknown"); }
+      if (!added && this.deps.known(target.backend, target.profile, false) !== "exists") { await session.cancel(); throw new Error("signin_profile_unknown"); }
     }
     await session.start(relogin);
     return { ...this.snapshot(owner, target), started: session.view(owner).id };
@@ -184,7 +194,7 @@ export class ProfileSignIns {
   async input(owner: object, target: ProfileSignInTarget, id: string, revision: number, action: SignInAction): Promise<ProfileSignInSnapshot> {
     this.valid(target);
     const run = this.run;
-    if (!this.current(owner) || !run || run.owner !== owner || run.target.backend !== target.backend || !same(run.target.profile, target.profile)) throw new Error("signin_session_expired");
+    if (!this.current(owner) || !run || run.owner !== owner || !sameTarget(run.target, target)) throw new Error("signin_session_expired");
     const result = await run.session.action(owner, id, revision, action);
     if (result !== "accepted") throw new Error(`signin_action_${result}`);
     return this.snapshot(owner, target);
@@ -198,7 +208,7 @@ export class ProfileSignIns {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     this.valid(target);
     const run = this.run;
-    if (run && run.owner === owner && run.target.backend === target.backend && same(run.target.profile, target.profile) && (id === undefined || run.session.view(owner).id === id)) {
+    if (run && run.owner === owner && sameTarget(run.target, target) && (id === undefined || run.session.view(owner).id === id)) {
       await run.session.cancel();
       if (this.cleanupFailed(run)) throw new Error("signin_cleanup_failed");
     }

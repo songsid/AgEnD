@@ -1956,7 +1956,7 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
   // in full before anything else happens.
   const keys = [...url.searchParams.keys()];
   let target: { machine: string; profile?: string; backend?: RuntimeDefaultLoginCli } | null = null;   // backend + profile (AGEND-124): a named Antigravity account on a computer
-  let account: { backend: string; profile: string } | null = null;
+  let account: { backend: string; profile: string; usage?: true } | null = null;
   if (keys.length) {
     const machine = url.searchParams.get("machine"), backend = url.searchParams.get("backend"), profile = url.searchParams.get("profile");
     const shape = keys.length === 2 && new Set(keys).size === 2 && profile && validCredentialProfileName(profile);
@@ -1966,7 +1966,9 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
     else if (keys.length === 2 && new Set(keys).size === 2 && computer && isRuntimeDefaultLoginCli(backend) && !profile) target = { machine: machine!, backend };
     // AGEND-124: `?machine=<id>&backend=<cli>&profile=<name>` is a NAMED account of a CLI other than Claude Code on that computer (the registry's `runtime.namedAccounts`: Antigravity): exactly these three keys.
     else if (keys.length === 3 && new Set(keys).size === 3 && computer && profile && validCredentialProfileName(profile) && isRuntimeDefaultLoginCli(backend) && MACHINE_ACCOUNT_CLIS.has(backend)) target = { machine: machine!, backend, profile };
-    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
+    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };
+    // M-4464: `?backend=claude-code&profile=<name>&usage=1` is that account's usage-only sign-in (its own folder; the account's own login is not touched): exactly these three keys.
+    else if (keys.length === 3 && new Set(keys).size === 3 && backend === "claude-code" && profile && validCredentialProfileName(profile) && url.searchParams.get("usage") === "1" && !machine) account = { backend, profile, usage: true };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
     else { json(res, 404, { error: "not_found" }); return true; }
   }
   // Only the one that is asked for is looked up: the host's creates its checklist state, a computer's or a named account's does not need it.
