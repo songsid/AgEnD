@@ -49,7 +49,7 @@ function harness(over: Partial<UpdateCardDeps> = {}) {
   const deps: UpdateCardDeps = {
     dataDir: dir, now: () => now, settings: () => settings, busyNames: () => names,
     agentsIdle: () => agentsIdle, externalBusy: () => externalBusy,
-    launchNow, launchHubNow, cancelHub, launchIdle, currentVersion: () => null, ...over,
+    launchNow, launchHubNow, cancelHub, launchIdle, currentVersion: () => "2.3.0", ...over,
   };
   let card = new UpdateOfferCard(deps);
   cards.push(card);
@@ -82,6 +82,67 @@ const hubRow = (id: string, version: string, state: IdleUpdate["state"], at: num
   ({ id, version, createdAt: at, expiresAt: at + 86_400_000, updatedAt: at, state, reason: null });
 
 describe("S-234 one update offer", () => {
+  it.each(["offered", "not-now", "pick-time", "when-idle", "orphan"])("M-4476 drops a persisted %s before the first check", async state => {
+    let running = "2.4.4-beta.16";
+    const h = harness({ currentVersion: () => running });
+    h.setIdle(false);
+    h.offer("2.4.4-beta.17");
+    if (state !== "offered") {
+      const body: UpdateAnswerBody = state === "pick-time" ? { action: "pick-time", at: h.now() + 60000 }
+        : { action: state === "not-now" ? "not-now" : "when-idle" };
+      expect((await answer(h, "old", body)).ok).toBe(true);
+    }
+    const file = join(h.dir, "update-card.json");
+    expect(existsSync(file)).toBe(true);
+    if (state === "orphan") rmSync(file);
+    running = "2.4.4-beta.19";
+    h.reopen();
+    expect(existsSync(file)).toBe(false);
+    h.setNow(h.now() + 120000);
+    h.setIdle(true);
+    h.card.tick();
+    expect(h.card.view()).toBeNull();
+    expect(await answer(h, "stale", { action: "now", confirm: CONFIRM })).toMatchObject({ status: 409, body: { key: "card_changed" } });
+    expect(h.launchNow).not.toHaveBeenCalled();
+    expect(h.launchIdle).not.toHaveBeenCalled();
+    h.offer("2.4.4-beta.20");
+    expect(h.card.view()).toMatchObject({ state: "offered", version: "2.4.4-beta.20" });
+    expect((await answer(h, "fresh", { action: "when-idle" })).ok).toBe(true);
+    expect(h.launched).toEqual(["2.4.4-beta.20"]);
+  });
+
+  it("M-4476 checks the target on receipt and again on an answer without a read", async () => {
+    let running = "2.4.4-beta.9";
+    const h = harness({ currentVersion: () => running });
+    h.offer("2.4.4-beta.10");
+    h.offer("2.4.4-beta.9");
+    h.offer("2.4.4-beta.8");
+    expect(h.card.view()?.version).toBe("2.4.4-beta.10");
+    running = "2.4.4-beta.10";
+    expect((await answer(h, "old", { action: "now", confirm: CONFIRM })).status).toBe(409);
+    expect(h.launchNow).not.toHaveBeenCalled();
+    running = "2.4.4";
+    h.offer("2.4.4-beta.19");
+    expect(h.card.view()).toBeNull();
+  });
+
+  it("M-4476 refuses unknown versions and stale Hub waits, keeping an active run and its outcome", async () => {
+    let running: string | null = null;
+    const h = harness({ currentVersion: () => running });
+    h.offer();
+    expect(h.card.view()).toBeNull();
+    running = "2.4.0";
+    h.offer("garbage");
+    h.card.observeHub(hubRow("old", "2.4.0-beta.1", "waiting", h.now()));
+    expect(h.card.view()).toBeNull();
+    h.card.observeHub(hubRow("old", "2.4.0-beta.1", "updating", h.now()));
+    expect(h.card.view()?.state).toBe("updating");
+    h.card.observeHub(hubRow("old", "2.4.0-beta.1", "done", h.now()));
+    expect(h.card.view()?.state).toBe("done");
+    expect((await answer(h, "again", { action: "now", confirm: CONFIRM })).status).toBe(409);
+    expect(h.launchNow).not.toHaveBeenCalled();
+  });
+
   it("keeps the newest version, survives a reopen, and drops only a quiet offer", () => {
     const h = harness();
     h.offer("2.4.0-beta.1", { notes: "first" });
@@ -436,10 +497,12 @@ describe("S-234 one update offer", () => {
   });
 
   it("reopening onto the installed version is done, and a restart-stage marker is rolled back", async () => {
-    const done = harness({ currentVersion: () => "2.4.0-beta.1" });
+    let running = "2.4.0-beta.0";
+    const done = harness({ currentVersion: () => running });
     done.offer("2.4.0-beta.1");
     expect((await answer(done, "wait", { action: "when-idle" })).ok).toBe(true);
     await vi.waitFor(() => expect(done.launched).toEqual(["2.4.0-beta.1"]));
+    running = "2.4.0-beta.1";
     done.reopen();
     expect(done.card.view()?.state).toBe("done");
 
