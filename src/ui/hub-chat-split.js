@@ -43,6 +43,7 @@ function useRoomGestures(root, state) {
       stamp: () => live.current.stamp,
       focus: id => live.current.focus(id),
       geometry: change => live.current.geometry(change),
+      canDock: (...args) => live.current.canDock(...args),
       dock: (...args) => live.current.dock(...args),
     },
   }), []);
@@ -55,7 +56,7 @@ function useRoomGestures(root, state) {
     document.addEventListener("dragstart", start);
     return () => { document.removeEventListener("dragstart", start); gestures.close(); };
   }, []);
-  useLayoutEffect(() => { gestures.cancel(); }, [state.stamp]);
+  useLayoutEffect(() => { gestures.recheck(); });
   return gestures;
 }
 
@@ -91,31 +92,43 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const layout = w && fits(w.layout) ? w.layout : "right";
   const pickLayout = picker && fits(picker.layout) ? picker.layout : "right";
   const pick = () => setPicker({ room: primary.id, layout: "right" });
-  const focus = (id, move = false) => {
+  const focus = (id, move = false, expose = move) => {
     if (!w) return;
-    if (id !== w.focus) setWorkspace({ ...w, focus: id });
+    const raise = expose && w.layout === "float" && id !== w.floating;
+    if (raise || id !== w.focus) setWorkspace({ ...w, focus: id, ...(raise ? { floating: id } : {}) });
     if (move) {
       const pane = root.current?.querySelector(`[data-hub-pane="${id}"]`);
       (pane?.querySelector(".hub-room-composer textarea") || pane)?.focus();
     }
   };
-  const swap = () => setWorkspace(layout === "float" ? { ...w, floating: other(w.floating) } : { ...w, flipped: !w.flipped });
+  const swap = () => layout === "float" ? focus(other(w.floating), true) : setWorkspace({ ...w, flipped: !w.flipped });
   const arrange = (next, mode) => {
     if (!fits(mode)) return;
     setWorkspace({ ...next, layout: mode, ratio: savedRatio(mode) });
   };
   const sources = new Set(choices.map(r => r.id));
   if (w) sources.add(primary.id);
+  const effective = w && w.layout !== layout ? { ...w, layout } : w;
+  const canDock = (name, target, zone) => sources.has(name)
+    && (zone !== "center" || w?.[target].route.instance !== name)
+    && (!["top", "bottom"].includes(zone) || fits("stack"));
   const dock = (name, target, zone) => {
-    if (!sources.has(name)) return;
-    if (!w && zone === "center") { go(name); return; }
-    const next = w ? dockWorkspace(w, target, zone, name)
+    if (!canDock(name, target, zone)) return false;
+    if (!w && zone === "center") { go(name); return true; }
+    const next = w ? dockWorkspace(effective, target, zone, name)
       : openBeside(null, { panel: "chat", instance: primary.id }, name, ["top", "bottom"].includes(zone) ? "stack" : "right");
-    if (!next || next === w || !fits(next.layout)) return;
+    if (!next || next === effective || !fits(next.layout)) return false;
     if (!w) next.flipped = ["top", "left"].includes(zone);
     if (next.a.route.instance !== primary.id) go(next.a.route.instance);
     if (zone === "center") setWorkspace(next);
     else arrange(next, next.layout);
+    return true;
+  };
+  // Leave part of the other conversation visible, even after the viewport
+  // shrinks. Use the same bounded box to start the next keyboard operation.
+  const fitBox = rect => {
+    const box = floatBox(size.width, size.height, rect);
+    return { ...box, width: Math.min(box.width, Math.max(0, size.width - 160)) };
   };
   const geometry = change => {
     if (!w) return;
@@ -125,11 +138,12 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
     setWorkspace({ ...w, layout, ...change });
   };
   const stamp = [primary.id, second?.id, layout, w?.flipped, w?.floating, enabled].join("/");
-  const gestures = useRoomGestures(root, { w: w && { ...w, layout }, focus, stamp, sources, dock, geometry });
+  const gestures = useRoomGestures(root, { w: layout === "float" ? { ...w, rect: fitBox(w.rect) } : effective,
+    focus, stamp, sources, canDock, dock, geometry });
   const movement = useStore(gestures.store);
   const chosen = { ...w, ...movement.transient };
   const split = splitSize(size.width, size.height, layout, chosen.ratio);
-  const box = floatBox(size.width, size.height, chosen.rect);
+  const box = fitBox(chosen.rect);
   useLayoutEffect(() => {
     const el = root.current;
     el.style.setProperty("--ws-first", split.first + "px");
@@ -174,8 +188,8 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const pane = (id, room) => html`<section key=${room.id} id=${"hub-pane-" + id} data-pane=${id} data-hub-pane=${id} tabindex="-1"
     aria-label=${w?.focus === id ? word("current") + " · " + rowView(room).title : rowView(room).title}
     class=${"hub-chat-pane" + (w?.focus === id ? " focused" : "") + (floating(id) ? " ws-floating" : "")}
-    onPointerDownCapture=${() => focus(id)} onFocusIn=${() => focus(id)}>
-    ${renderRoom(room, { menu: menu(id), header: header(id, room), collapse, split: !!w, compact: !!w && (layout === "right" || floating(id)), secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
+    onPointerDownCapture=${() => focus(id)} onFocusIn=${e => focus(id, false, e.target.matches?.("textarea, input, [contenteditable]"))}>
+    ${renderRoom(room, { menu: menu(id), behindFloat: layout === "float" && !floating(id), header: header(id, room), collapse, split: !!w, compact: !!w && (layout === "right" || floating(id)), secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
     ${floating(id) ? html`<button type="button" class="ws-float-resize" aria-label=${geometryText("resize")} title=${geometryText("resize")}
       onPointerDown=${e => gestures.floatDown("resize", id, e)} onClick=${e => { if (!e.detail) gestures.keyboard("resize", id); }}></button>` : null}
   </section>`;

@@ -302,7 +302,7 @@ describe("on the Hub page", () => {
       const root = pg.root.querySelector(".hub-chat-pair") as any;
       const bounds = (left: number, width: number) => () => ({ left, top: 0, width, height: 800 });
       root.getBoundingClientRect = bounds(0, 1000);
-      Object.defineProperties(root, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
+      Object.defineProperties(root, { clientWidth: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 800 } });
       await resize(pg, 1400);
       const panes = () => {
         for (const [id, x] of [["a", 0], ["b", 504]] as const)
@@ -319,7 +319,12 @@ describe("on the Hub page", () => {
         fire(root, "dragover", { clientX, clientY });
         fire(root, "drop", { clientX, clientY }); await settle(15);
       };
-      return { pg, fx, root, panes, drag, drop };
+      const resizeRoot = async (width: number, height: number) => {
+        root.getBoundingClientRect = () => ({ left: 0, top: 0, width, height });
+        Object.defineProperties(root, { clientWidth: { value: width }, clientHeight: { value: height } });
+        await resize(pg, 1400);
+      };
+      return { pg, fx, root, panes, drag, drop, bounds: resizeRoot };
     }
     it.each([["left", 8, 400], ["right", 992, 400], ["top", 500, 8], ["bottom", 500, 792]] as const)(
       "M-4401 docks a sidebar conversation on the %s edge", async (edge, x, y) => {
@@ -366,6 +371,68 @@ describe("on the Hub page", () => {
       expect(divider()).toBe("595");
       await action(pg, "Top and bottom");
       expect(divider()).toBe("396");
+    });
+    it("M-4401 releases a removed source without dragend before the next drag", async () => {
+      const { pg, fx, root, drag, drop } = await desktop();
+      drag("room-helper");
+      fire(root, "dragover", { clientX: 992, clientY: 400 });
+      fx.emit("room.changed", { roomId: "room-helper", removed: true });
+      await until(() => !pg.root.querySelector('a[data-hub-dock="room-helper"]'));
+      expect(!!pg.document.querySelector(".ws-drop-overlay")).toBe(false);
+      expect(drag("room-report")).toHaveBeenCalledOnce();
+      await drop(992, 400);
+      expect(root.querySelector('[data-pane="b"] .hub-room-page')?.getAttribute("data-room")).toBe("room-report");
+    });
+    it("M-4401 leaves a new unrelated drag or external file drop to its own handler", async () => {
+      const { pg, root, drag, drop } = await desktop();
+      drag("room-helper");
+      fire(pg.document.body, "dragstart", { dataTransfer: { types: ["text/plain"] } });
+      await drop(8, 400);
+      expect(root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+      drag("room-helper");
+      const file = fire(root, "drop", { clientX: 8, clientY: 400, dataTransfer: { types: ["Files"], files: [new File(["a"], "a.txt")] } });
+      expect(file.defaultPrevented).toBe(false);
+      await settle(8);
+      expect(root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+    });
+    it("M-4401 suppresses unavailable edges and replaces the center using the displayed layout", async () => {
+      const { pg, root, drag, drop, panes, bounds } = await desktop();
+      await action(pg, "Split chat"); await choose(pg, true);
+      await bounds(1000, 400); panes();
+      expect(root.classList.contains("right")).toBe(true);
+      drag("room-report");
+      fire(root, "dragover", { clientX: 700, clientY: 5 });
+      expect(!!pg.document.querySelector(".ws-drop-target")).toBe(false);
+      await drop(700, 5);
+      expect(root.textContent).not.toContain("Pane arrangement updated");
+      drag("room-report"); await drop(700, 220);
+      expect(root.querySelector('[data-pane="b"] .hub-room-page')?.getAttribute("data-room")).toBe("room-report");
+      expect(root.classList.contains("right")).toBe(true);
+    });
+    it.each([true, false])("M-4401 keeps focused chat exposed at float limits and defers background reads (shrink %s)", async shrink => {
+      const { pg, fx, root, bounds } = await desktop();
+      if (!shrink) await bounds(760, 400);
+      await action(pg, "Split chat"); await choose(pg);
+      await action(pg, "Free floating pane", "b");
+      const keys = async (x: string, y: string) => {
+        for (let i = 0; i < 16; i++) for (const key of [x, y]) fire(pg.document as any, "keydown", { key, shiftKey: true });
+        fire(pg.document as any, "keydown", { key: "Enter" }); await settle(8);
+      };
+      await action(pg, "Move floating pane", "b"); await keys("ArrowLeft", "ArrowUp");
+      await action(pg, "Resize floating pane", "b"); await keys("ArrowRight", "ArrowDown");
+      if (shrink) await bounds(760, 400);
+      expect(parseInt(root.style["--ws-float-width"])).toBeLessThan(760);
+      const room = fx.rooms.find(r => r.id === ROOM)!;
+      const message = { ...room.messages[0]!, id: "behind", at: Date.now(), text: "behind the float" };
+      room.messages.push(message);
+      fx.emit("message.added", { roomId: ROOM, message });
+      await until(() => root.querySelector('[data-pane="a"] .thread').textContent.includes(message.text));
+      await settle(8);
+      expect(room.readUpTo).not.toBe(message.id);
+      await action(pg, "Focus the other pane", "b");
+      expect(root.querySelector(".ws-floating")?.getAttribute("data-pane")).toBe("a");
+      expect(pg.document.activeElement === root.querySelector(".ws-floating textarea")).toBe(true);
+      await until(() => room.readUpTo === message.id);
     });
     it("M-4401 persists the divider fraction, with pointer, keyboard and reset controls", async () => {
       const { pg, root } = await desktop();

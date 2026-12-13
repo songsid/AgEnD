@@ -1324,15 +1324,19 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // the room stayed unread (its list badge 1) while the answer was on screen. A hidden tab marks nothing: it stays unread.
   const last = store.raw().at(-1);
   const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
-  const shown = () => typeof document === "undefined" || !document.hidden;
+  // A floating conversation may cover the newest message behind it. Catch-up
+  // completions must consult the current placement too.
+  const behindFloat = useRef(false);
+  behindFloat.current = !!pane?.behindFloat;
+  const shown = () => !behindFloat.current && (typeof document === "undefined" || !document.hidden);
   // M-4116: once the Hub has it, the list's badge goes at once, not when the stream or the list's next read says so.
   // `onRead(roomId)` is called as the read is sent and answers what to call when the Hub confirms it (panel-hub.js beginRoomRead).
   const markRead = () => { const done = onRead(roomId); return store.markRead().then((r) => { if (r?.ok && typeof done === "function") done(); }, () => {}); };
-  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest]);
+  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest, pane?.behindFloat]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
-    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void markRead(); }); };
+    const onVisible = () => { if (store.loaded() && !document.hidden) void store.catchUp().then(() => { if (alive.current && shown()) void markRead(); }); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);

@@ -23,7 +23,7 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
     return alive && root?.isConnected && rect?.width >= 760 && win.innerWidth >= 1200 && !root.classList.contains("ws-compact")
       && !doc.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
   };
-  const valid = a => alive && active === a && controller.stamp() === a.stamp && getRoot() === a.root && usable() && sameBounds(a.bounds, a.root.getBoundingClientRect());
+  const valid = a => alive && active === a && a.source?.isConnected !== false && controller.stamp() === a.stamp && getRoot() === a.root && usable() && sameBounds(a.bounds, a.root.getBoundingClientRect());
   const hideOverlay = () => { overlay?.remove(); overlay = null; };
   const locate = (x, y) => {
     const w = controller.current(), root = getRoot();
@@ -40,7 +40,7 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
     const hit = floating ? { id: a.id === "a" ? "b" : "a", rect: a.bounds } : locate(x, y);
     if (!hit) { hideOverlay(); return; }
     const zone = dropZone(hit.rect, x, y);
-    if (!zone || (floating && zone === "center")) { hideOverlay(); return; }
+    if (!zone || (floating && zone === "center") || controller.canDock?.(a.name, hit.id, zone) === false) { hideOverlay(); return; }
     a.target = { id: hit.id, zone };
     // Keep the browser's native drop target alive between dragover and drop.
     if (!overlay) {
@@ -59,7 +59,9 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
     active = null; a.off?.(); hideOverlay(); a.root.classList.remove("ws-resizing");
     store.set({ transient: null, keyboard: null });
     if (!accepted) return;
-    if (a.target) { onDrop(a.name, a.target.id, a.target.zone); store.set({ announcement: geometryText("changed") }); }
+    if (a.target) {
+      if (onDrop(a.name, a.target.id, a.target.zone) !== false) store.set({ announcement: geometryText("changed") });
+    }
     else if (a.change) { controller.geometry(a.change); store.set({ announcement: geometryText("resized") }); }
   };
   const cancel = () => finish(false);
@@ -108,6 +110,8 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
   };
   const over = e => {
     const a = active; if (!a || a.kind !== "dock") return;
+    // OS file drags have no dragstart in this document.
+    if (Array.from(e.dataTransfer?.types || []).includes("Files")) { cancel(); return; }
     if (!valid(a)) { cancel(); return; }
     preview(a, e.clientX, e.clientY);
     if (a.target) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; }
@@ -135,16 +139,28 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
   };
   const outside = () => { if (active?.kind === "keyboard") cancel(); };
   const focus = e => { if (active?.kind === "keyboard" && !active.root.querySelector(`[data-pane="${active.id}"]`)?.contains(e.target)) cancel(); };
-  const off = controller.subscribe?.(() => { if (active && !valid(active)) cancel(); });
+  const recheck = () => { if (active && !valid(active)) cancel(); };
+  const off = controller.subscribe?.(recheck);
+  // A removed drag source may never dispatch dragend. Capture the next start
+  // before the sidebar/header decides whether it owns that new operation.
+  const freshDrag = () => { if (active?.kind === "dock") cancel(); };
+  doc.addEventListener("dragstart", freshDrag, true);
   doc.addEventListener("dragover", over, true); doc.addEventListener("drop", dropped, true); doc.addEventListener("dragend", cancel, true); doc.addEventListener("keydown", key, true); doc.addEventListener("pointerdown", outside, true); doc.addEventListener("focusin", focus, true);
   win.addEventListener("blur", cancel); win.addEventListener("resize", cancel);
   return {
-    store, cancel,
+    store, cancel, recheck,
     dragStart(name, e, id) {
+      freshDrag();
       if (!isSafeInstanceName(name) || !e.dataTransfer) return false;
       if (id) controller.focus(id);
       const a = make("dock", id); if (!a) return false;
       a.name = name;
+      a.source = e.target;
+      if (a.source?.isConnected && typeof MutationObserver === "function") {
+        const observer = new MutationObserver(() => { if (active === a && !a.source.isConnected) cancel(); });
+        observer.observe(doc.documentElement, { childList: true, subtree: true });
+        a.off = () => observer.disconnect();
+      }
       try { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("application/x-agend-pane", name); } catch { /* source ownership is local, not read from the transfer */ }
       return true;
     },
@@ -170,6 +186,7 @@ export function createWorkspaceGestures({ controller, getRoot, focusSelector = "
     },
     close() {
       if (!alive) return; cancel(); alive = false; off?.();
+      doc.removeEventListener("dragstart", freshDrag, true);
       doc.removeEventListener("dragover", over, true); doc.removeEventListener("drop", dropped, true); doc.removeEventListener("dragend", cancel, true); doc.removeEventListener("keydown", key, true); doc.removeEventListener("pointerdown", outside, true); doc.removeEventListener("focusin", focus, true);
       win.removeEventListener("blur", cancel); win.removeEventListener("resize", cancel);
     },
