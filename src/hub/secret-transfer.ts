@@ -33,6 +33,7 @@ export type SecretResult = z.infer<typeof secretResult>;
 
 export interface SecretLink {
   readonly generation: string;
+  readonly clockOffsetMs: number;
   readonly fleet: string;
   current(): boolean;
   send(requestId: string, packet: SecretPacket): Promise<void>;
@@ -54,7 +55,8 @@ export class SecretTransfers {
     authorize: (target: SecretTarget) => boolean,
     bind: (operation: string, target: SecretTarget) => void,
   ): { operation: string; result: Promise<SecretResult> } | undefined {
-    const issued = Date.now();
+    const started = Date.now();
+    const issued = started + link.clockOffsetMs;
     const parsed = secretPacket.safeParse({ link: link.generation, issued, target, name, action });
     if (!parsed.success || !link.current() || target.fleet !== link.fleet || this.#pending.size >= 32) return;
     const t = Object.freeze(parsed.data.target);
@@ -67,8 +69,8 @@ export class SecretTransfers {
     if (!authorize(t)) return;
     const operation = randomUUID();
     if (action.kind === "add" || action.kind === "replace") bind(operation, t);
-    if (!link.current() || !authorize(t) || Date.now() >= issued + ttl) return;
-    const result = this.wait(operation, link, t, issued + ttl);
+    if (!link.current() || !authorize(t) || Date.now() >= started + ttl) return;
+    const result = this.wait(operation, link, t, started + ttl);
     try { void link.send(operation, parsed.data).catch(this.failed(operation)); }
     catch { this.failed(operation)(); }
     return { operation, result };

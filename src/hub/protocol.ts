@@ -222,7 +222,7 @@ const reconcile = z.strictObject({ afterReceiptSequence: epoch, messages: z.arra
 /** The authenticated link is the target. No caller-supplied Fleet ID, owner or credential. */
 export const memberLeavePayloadSchema = z.strictObject({});
 export const memberFrameSchema = z.union([
-  frame("secret.ready", z.strictObject({ generation: z.uuid() })), frame("secret.result", secretResult),
+  frame("secret.ready", z.strictObject({ generation: z.uuid(), now: z.number().int().positive() })), frame("secret.result", secretResult),
   frame("question.close", questionCloseSchema),
   frame("agent.intro",agentIntroSchema),
   // agent-pictures-v1 (M-3533 R2b): a Fleet's shared agents' pictures, then the chunks the Hub asked for.
