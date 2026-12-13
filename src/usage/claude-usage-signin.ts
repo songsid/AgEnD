@@ -225,8 +225,9 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
     if (!manual && code === 0 && loggedIn === true && before.expiresAt === after.expiresAt && usageSigninDue(after, now())) {
       unchangedExpiry = after.expiresAt;
     }
-    // Never retry a blanked grant, another file, a timed-out process or a revoked press.
-    if (manual && code === 0 && after.expiresAt === before.expiresAt && usageSigninDue(after, now())
+    // An unknown expiry warrants a free status check only. Two absent timestamps also compare equal.
+    if (manual && code === 0 && before.expiresAt !== undefined
+        && after.expiresAt === before.expiresAt && usageSigninDue(after, now())
         && usageFileIdentity(dir) === identity && manual.current()) {
       try { await manual.fallback(dir); } catch { /* only the file proves renewal */ }
       if (!usageFileIdentity(dir)) return "needs_sign_in";

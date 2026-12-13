@@ -243,6 +243,16 @@ it("each usage row names its CLI from the usage spec's provider id", () => {
     .toEqual(["claude-code", "claude-code", "codex", "grok", "muse", "kiro-cli", "antigravity", null]);
 });
 
+it.each([
+  ["en", "Refresh usage for Claude (Han2). If its usage sign-in has expired or is about to, AgEnD renews it, which may use a little of your quota."],
+  ["zh-TW", "重新整理 Claude (Han2) 的用量。如果用量登入已過期或快到期，AgEnD 會一併更新，可能會用掉少量額度。"],
+] as const)("discloses quota use before expiry in both the tooltip and accessible label (%s)", async (lang, warning) => {
+  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[1], renewOnRefresh: true }]);
+  const button = p.root.querySelector(".u-account-refresh")!;
+  expect(button.getAttribute("title")).toBe(warning);
+  expect(button.getAttribute("aria-label")).toBe(warning);
+});
+
 it.each([true, false])("refreshes and requests renewal once on the warned account (compact %s)", async compact => {
   const a = { ...PROVIDERS[1], renewOnRefresh: true };
   const p = await mount("en", compact, INSTANCES, [a]);

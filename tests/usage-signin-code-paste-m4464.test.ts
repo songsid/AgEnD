@@ -230,7 +230,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     const dir = claudeUsageSigninDir(h.dir, "Han2")!;
     mkdirSync(dir, { recursive: true });
     const file = join(dir, ".credentials.json");
-    const save = (expiresAt: number) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
+    const save = (expiresAt: number | undefined) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
       accessToken: "synthetic", refreshToken: "synthetic-refresh", expiresAt,
     } }));
     save(Date.now() - 1000);
@@ -281,6 +281,21 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.fallback.mock.invocationCallOrder[0]!).toBeLessThan(h.fetch.mock.invocationCallOrder[0]!);
       expect(h.fetch).toHaveBeenCalledOnce();
       expect(h.usageRead).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { expiry: "in two minutes", offset: 120_000, checks: 1, requests: 1, result: "renewed" },
+      { expiry: "at five minutes", offset: 300_000, checks: 1, requests: 1, result: "renewed" },
+      { expiry: "outside the window", offset: 300_001, checks: 0, requests: 0, result: null },
+      { expiry: "unknown", offset: undefined, checks: 1, requests: 0, result: "pending" },
+    ])("limits quota use when expiry is $expiry", async ({ offset, checks, requests, result }) => {
+      const h = await panel();
+      h.save(offset === undefined ? undefined : Date.now() + offset);
+      h.fallback.mockImplementationOnce(async () => { h.save(Date.now() + 3_600_000); return { code: 0 }; });
+      expect(await h.press()).toMatchObject({ result });
+      expect(h.status).toHaveBeenCalledTimes(checks);
+      expect(h.fallback).toHaveBeenCalledTimes(requests);
+      expect(h.fetch).toHaveBeenCalledOnce();
     });
 
     it.each(["healthy", "unwarned", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
