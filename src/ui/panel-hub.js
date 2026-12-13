@@ -1124,7 +1124,7 @@ function HubChats() {
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
   if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
     rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
-    popout=${pop} openWindow=${pop ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${signedInAs() || ""}\n${id}`, login: s?.login })}
+    openWindow=${pop ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${signedInAs() || ""}\n${id}`, login: s?.login })}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
   if (id && room) return html`<${HubRoomView} key=${`${signedInAs() || ""}\n${id}`} room=${room} />`;   // M-4394: one sign-in's view (its draft)

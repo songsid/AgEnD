@@ -1056,7 +1056,7 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     box.patch(clientId, (x) => ({ ...x, key, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
   } finally { void ticket.before.then(ticket.done); }
 }
-export function HubRoomPage({ popout = false, openWindow = null, roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
+export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
   // M-4396: the composer's words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
@@ -1395,8 +1395,9 @@ export function HubRoomPage({ popout = false, openWindow = null, roomId, draftKe
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: () => setPinsOpen(true) } : null,
     // M-4169: while the room's read is out too, so ⋯ is in the header from the first frame (held until the read).
     !narrow && (detail?.me || waiting) ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
-    // M-4398: this room (or one-to-one chat) in its own window, its draft with it — on a desktop, and not from that window.
-    !narrow && !popout && openWindow && detail?.me ? { key: "window", label: hpo("open"), icon: "external", onSelect: () => openWindow() } : null,
+    // M-4398: this room (or one-to-one chat) in its own window, its draft with it — on a desktop (the window itself is given
+    // no openWindow, so it offers no further window).
+    !narrow && openWindow && detail?.me ? { key: "window", label: hpo("open"), icon: "external", onSelect: () => openWindow() } : null,
     // M-3311 (4): a phone's header is one row (back, the room, members, ⋯) as the Fleet chat's — its text size and Notify
     // move into ⋯ there (hub-chat.css hides the two buttons at the same width).
     ...(narrow ? [

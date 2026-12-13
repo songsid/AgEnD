@@ -96,6 +96,16 @@ describe("the room's menu item: its own window, the draft with it", () => {
     win2.fire("message", { source: child2, origin, data: msg("refused", { nonce }) });
     expect([composer.hubDraft(parentKey)?.text, notify2.mock.calls.at(-1)?.[0]]).toEqual([DRAFT.text, "retained"]);
   });
+  it("typed on before the window was ready: nothing offered to it, and the draft stays here", () => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    const notify = vi.fn();
+    popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify });
+    composer.keepHubDraft(parentKey, { ...DRAFT, text: "Rewritten before the window was up" });
+    win.fire("message", { source: child, origin, data: msg("ready") });
+    expect([child.postMessage.mock.calls.length, composer.hubDraft(parentKey)?.text, notify.mock.calls.at(-1)?.[0]]).toEqual([0, "Rewritten before the window was up", "retained"]);
+  });
   it("the box shown for the room empties with the move (its words and its reply)", () => {
     composer.keepHubDraft(parentKey, DRAFT);
     const seen: any[] = [];
