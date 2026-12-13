@@ -111,3 +111,68 @@ describe("the agent page's Secrets card", () => {
     expect(f.button("新增機密")).toBeTruthy();
   });
 });
+
+it("offers only proven Hub reception modes and submits the displayed generation and version", async () => {
+  const policy = { mode: "off", generation: "displayed", version: 5 };
+  const f = await fixture({ list: { body: { secrets: [], hubReception: { policy, directProof: true, roomProof: false } } } });
+  expect(f.text()).toContain("Accept secrets from the Hub");
+  expect(f.text()).toContain("so it can't receive secrets in rooms.");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options).toHaveLength(3);
+  expect(options[0].checked).toBe(true);
+  expect(options[2].disabled).toBe(true);
+  fire(options[1], "change");
+  await settle(6);
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-mode",
+    body: { instance: "alpha", policy: { ...policy, mode: "direct" } } });
+});
+
+it.each([false, true])("explains the disabled room option in zh-TW only when needed (proof %s)", async (roomProof) => {
+  const policy = { mode: "direct", generation: "displayed", version: 5 };
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [],
+    hubReception: { policy, directProof: true, roomProof },
+  } } });
+  expect(f.text().includes("所以不能在房間接收機密。")).toBe(!roomProof);
+});
+
+it("hides unsupported controls", async () => {
+  const off = await fixture({ list: { body: { secrets: [] } } });
+  expect(off.text()).not.toContain("Accept secrets from the Hub");
+});
+
+it("lets the owner turn off a previously enabled setting", async () => {
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [], hubReception: {
+    policy: { mode: "rooms", generation: "old", version: 9 }, directProof: false, roomProof: false,
+  } } } });
+  expect(f.text()).toContain("接受來自 Hub 的機密");
+  expect(f.text()).toContain("已停止接收機密");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options[0].disabled).toBeFalsy();
+  expect(options[1].disabled).toBe(true);
+  expect(options[2].disabled).toBe(true);
+});
+
+it("offers only deletion for a Hub sender, separately from local management", async () => {
+  const row = { segment: "a".repeat(32), display: "Alice", name: "gh", reference: "agent-secrets/alpha/hub/r/Alice/gh",
+    revision: "rev", savedAt: "2026-12-10T01:00:00.000Z" };
+  const f = await fixture({ list: { body: { secrets: [], hubSecrets: [row] } } });
+  expect(f.text()).toContain("Top secrets from the Hub");
+  expect(f.text()).toContain(row.reference);
+  expect(f.q("section strong").textContent).toBe("Alice");
+  expect(f.q("section").querySelectorAll("button")).toHaveLength(1);
+  expect(f.q("section button").textContent).toBe("Delete");
+  const dialog = await import("/assets/ui-confirm.js");
+  (globalThis as any).confirm = undefined;
+  for (const confirmed of [false, true]) {
+    fire(f.q("section button"), "click");
+    await settle(4);
+    const question = dialog.confirmStore.get().queue[0];
+    expect(question.message).toContain(row.reference);
+    expect(f.calls).toHaveLength(1);
+    dialog.answerConfirm(question.id, confirmed);
+    await settle(6);
+  }
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-delete",
+    body: { instance: "alpha", name: row.name, segment: row.segment, revision: row.revision } });
+  expect(f.calls[2].method).toBe("GET");
+});

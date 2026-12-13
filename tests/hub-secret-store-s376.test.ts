@@ -142,6 +142,8 @@ it("requires a revision even below management, explicit confirmation above it, a
     level: "top_secret", operation: randomUUID(), replace: true })).toThrow("refused");
   const unconfirmed = JSON.parse(JSON.stringify({ revision, confirmed: false }));
   expect(() => a.manage.save("token", "changed", randomUUID(), unconfirmed)).toThrow("refused");
+  expect(() => a.store.ownerSettings(false, () => true)).toThrow("refused");
+  expect(() => a.store.ownerSettings(true, () => true)).toThrow("refused");
   expect(() => a.store.removePartition(() => {}, () => {})).toThrow("refused");
   expect(a.store.use("token").fields.raw).toBe(canary);
 });

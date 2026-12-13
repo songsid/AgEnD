@@ -149,6 +149,14 @@ export class AgentSecretStore {
     });
   }
 
+  ownerSettings<T>(write: true, work: (directory: string) => T): T;
+  ownerSettings<T>(write: false, work: (directory: string) => T): T | null;
+  ownerSettings<T>(write: boolean, work: (directory: string) => T): T | null {
+    if (this.hub) throw new AgentSecretError("refused");
+    if (write) return this.withWrite(true, () => work(this.directory));
+    return protect(() => secretDirectory(this.root, false) && this.openDirectory(false) ? work(this.directory) : null);
+  }
+
   /** Detach the partition before publishing the removal, and restore it if that save fails. */
   removePartition(persist: () => void, assertWritable: () => void): boolean {
     if (this.hub) throw new AgentSecretError("refused");

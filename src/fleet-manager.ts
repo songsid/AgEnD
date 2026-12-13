@@ -199,7 +199,8 @@ import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretName } from "./agent-secrets.js";
-import { agentSecretStore } from "./agent-secret-target.js";
+import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
+import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { migrateAgentSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
@@ -8198,6 +8199,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private secretNoticeTimer: ReturnType<typeof setInterval> | null = null;
+
+  // A backend must prove direct and room input ownership separately before opt-in.
+  hubSecretProofs(_name: string): SecretProofs { return { directProof: false, roomProof: false }; }
+
+  resetHubReception(name: string, config: InstanceConfig): void {
+    if (!validSecretName(name) || !localSecretAgent(config)) return;
+    const proofs = () => this.hubSecretProofs(name);
+    // Keep creation independent of an unused feature on unsupported hosts.
+    if (!proofs().directProof && !new AgentSecretStore(this.dataDir, name).ownerSettings(false, () => true)) return;
+    const store = agentSecretStore(this.dataDir, { ...this.fleetConfig?.instances, [name]: config }, name);
+    const policy = hubReception(store, proofs);
+    if (!proofs().directProof && !policy.current()) return;
+    if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+    policy.reset();
+  }
 
   agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
 

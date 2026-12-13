@@ -14,6 +14,10 @@ import { api, newKey } from "./settings-confirm.js";
 
 register("agentSecrets", {
   en: {
+    reception: "Accept secrets from the Hub", off: "Off", direct: "One-to-one only", rooms: "One-to-one and rooms",
+    roomRisk: "In a room, this agent can't tell which member is asking it to use a secret, so it can't receive secrets in rooms.",
+    proofLost: "This agent can no longer verify who is asking to use a secret. Receiving secrets is off.",
+    modeFailed: "Couldn't change who can send secrets. Try again.",
     used: "Used {0} times", level: "Level", top_secret: "Top secret", secret: "Secret",
     useOnly: "The agent can use the value but cannot read it directly.", read: "The agent can read and use the value.",
     reason: "{0} wants to read this value because {1}", expects: "Expected fields",
@@ -35,6 +39,7 @@ register("agentSecrets", {
     saved: "Saved \"{0}\" and told the agent how to use it.",
     savedNotTold: "Saved \"{0}\", but the agent couldn't be told right now.",
     deleteAsk: "Delete the secret \"{0}\"? The agent can no longer use it.",
+    hubSecrets: "Top secrets from the Hub",
     deleteGo: "Delete",
     deleted: "Deleted \"{0}\".",
     title: "Secrets",
@@ -53,6 +58,10 @@ register("agentSecrets", {
     e_updating: "AgEnD is finishing an update. Try again in a moment.",
   },
   "zh-TW": {
+    reception: "接受來自 Hub 的機密", off: "關閉", direct: "僅限一對一", rooms: "一對一和房間",
+    roomRisk: "在房間裡，這個 Agent 無法分辨是哪位成員要它使用機密，所以不能在房間接收機密。",
+    proofLost: "這個 Agent 無法再確認是誰要使用機密，已停止接收機密。",
+    modeFailed: "無法變更誰可以傳機密，請再試一次。",
     used: "已使用 {0} 次", level: "等級", top_secret: "極機密", secret: "機密",
     useOnly: "Agent 可以使用這個值，但無法直接讀取。", read: "Agent 可以讀取和使用這個值。",
     reason: "{0} 希望能讀取這個值。原因：{1}", expects: "預期欄位",
@@ -74,6 +83,7 @@ register("agentSecrets", {
     saved: "已儲存「{0}」，並已告訴 Agent 如何使用。",
     savedNotTold: "已儲存「{0}」，但目前無法通知 Agent。",
     deleteAsk: "要刪除機密「{0}」嗎？刪除後 Agent 就無法再使用。",
+    hubSecrets: "來自 Hub 的極機密",
     deleteGo: "刪除",
     deleted: "已刪除「{0}」。",
     title: "機密",
@@ -179,6 +189,29 @@ export function SecretDialog({ instance, label = instance, request, current, fix
   </${Dialog}>`;
 }
 
+function HubReception({ name, view, reload }) {
+  const [saving, setSaving] = useState(false);
+  const { policy, directProof, roomProof } = view;
+  async function change(mode) {
+    if (saving || mode === policy.mode) return;
+    setSaving(true);
+    const result = await api("/ui/secrets/hub-mode", { method: "POST",
+      body: JSON.stringify({ instance: name, policy: { generation: policy.generation, version: policy.version, mode } }),
+    }).catch(() => null);
+    if (!result?.ok) toast(sx("modeFailed"), false);
+    await reload();
+    setSaving(false);
+  }
+  return html`<fieldset disabled=${saving}>
+    <legend>${sx("reception")}</legend>
+    ${["off", "direct", "rooms"].map(mode => html`<label>
+      <input type="radio" name=${"hub-reception-" + name} value=${mode} checked=${policy.mode === mode}
+        disabled=${mode !== "off" && (!directProof || (mode === "rooms" && !roomProof))}
+        onChange=${() => change(mode)} />${sx(mode)}</label>`)}
+    ${!directProof ? html`<p class="note">${sx("proofLost")}</p>` : !roomProof ? html`<p class="note">${sx("roomRisk")}</p>` : null}
+  </fieldset>`;
+}
+
 /** The agent page's list: names and when each was saved, Replace and Delete, and Add. */
 export function AgentSecrets({ name }) {
   const [data, setData] = useState(null);          // { secrets } | { error }
@@ -201,16 +234,18 @@ export function AgentSecrets({ name }) {
     if (!res?.ok) toast(secretError(res), false);
     load();
   }
-  async function remove(secret) {
+  async function remove(secret, hub) {
     if (!(await confirmDialog({ title: sx("deleteGo"), message: sx("deleteAsk", secret), confirmLabel: sx("deleteGo"), danger: true }))) return;
     let res;
-    try { res = await api("/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, name: secret }) }); } catch { res = null; }
+    const target = hub ? { name: hub.name, segment: hub.segment, revision: hub.revision } : { name: secret };
+    try { res = await api(hub ? "/ui/secrets/hub-delete" : "/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, ...target }) }); } catch { res = null; }
     if (res && res.ok) toast(sx("deleted", secret)); else toast(secretError(res), false);
     load();
   }
   if (!data) return null;
   if (data.error) return html`<p class="note">${data.error}</p>`;
   return html`<div class="agent-secrets">
+    ${data.hubReception?.policy ? html`<${HubReception} key=${name} name=${name} view=${data.hubReception} reload=${load} />` : null}
     ${data.secrets.length ? html`<ul class="agent-secrets-list">${data.secrets.map((s) => html`<li key=${s.name}>
         <span class="mono">${s.name}</span><span class="note">${s.state === "broken" ? sx("unreadable") : sx("savedAt", dateTimeText(s.savedAt))}</span>
         ${s.level && html`<strong>${s.level === "top_secret" ? "🔐" : "🔒"} ${sx(s.level)}</strong>
@@ -223,6 +258,12 @@ export function AgentSecrets({ name }) {
       : html`<p class="note">${sx("none")}</p>`}
     <button type="button" class="btn btn-sm" onClick=${() => setDialog({ fixedName: "" })}>${sx("add")}</button>
     <p class="note">${sx("note")}</p>
+    ${data.hubSecrets?.length ? html`<section><h4>${sx("hubSecrets")}</h4>
+      <ul class="agent-secrets-list">${data.hubSecrets.map(row => html`<li key=${row.segment + "/" + row.name}>
+        <strong>${row.display}</strong><span class="mono">${row.reference}</span>
+        <span class="note">${sx("savedAt", dateTimeText(row.savedAt))}</span>
+        <button type="button" class="link-btn danger" onClick=${() => remove(row.reference, row)}>${sx("deleteGo")}</button>
+      </li>`)}</ul></section>` : null}
     ${dialog ? html`<${SecretDialog} instance=${name} fixedName=${dialog.fixedName} current=${dialog.current} onClose=${() => setDialog(null)} onDone=${load} />` : null}
   </div>`;
 }

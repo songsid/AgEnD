@@ -905,3 +905,60 @@ describe("Fleet-written keys: only the Fleet writes them (Fable's B conditions 1
     expect(f.entry(kid).creator_nonce).toBeUndefined();
   });
 });
+
+it("S-376 keeps reception out of agent configuration, defaults, creation, replacement and templates", async () => {
+  const { hubReception } = await import("../src/hub-secret-policy.js");
+  const { AgentSecretStore } = await import("../src/agent-secret-store.js");
+  const f = fleet();
+  const proofs = () => ({ directProof: true, roomProof: true });
+  vi.spyOn(f.fm, "hubSecretProofs").mockImplementation(proofs);
+  const policy = (agent: string) => hubReception(new AgentSecretStore(f.dataDir, agent), proofs);
+  const forged = { hub_reception: "rooms", hubReception: { mode: "rooms", version: 1 } };
+  const child = await f.create("lead", forged);
+  const first = policy(child).current()!;
+  expect(first).toMatchObject({ version: 1, mode: "off" });
+  expect(first.generation).not.toBe(f.entry(child).agent_nonce);
+  await f.call("update_instance_config", { name: child, config: forged }, "admin");
+  await f.call("update_fleet_defaults", { defaults: forged }, "admin");
+  expect(policy(child).current()).toEqual(first);
+  policy(child).update({ ...first, mode: "direct" }, () => true);
+  expect((await replace(f, child)).result).toMatchObject({ success: true });
+  const next = policy(child).current()!;
+  expect(next.mode).toBe("off");
+  expect(next.generation).not.toBe(first.generation);
+  f.fm.fleetConfig!.templates = { one: { instances: { a: forged } } } as never;
+  expect((await f.call("deploy_template", { template: "one", name: "s376", directory: temp("agend-s376-d-") }, "lead")).error).toBeUndefined();
+  const member = Object.keys(f.fm.fleetConfig!.instances).find(n => f.fm.fleetConfig!.instances[n]!.tags?.includes("deployment:s376"))!;
+  expect(policy(member).current()).toMatchObject({ mode: "off", version: 1 });
+  expect(policy(member).current()?.generation).not.toBe(first.generation);
+});
+
+it("S-376 creates no secret partition for a new agent without delivery proof", async () => {
+  const f = fleet();
+  const child = await f.create("lead");
+  const folder = join(f.dataDir, "agent-secrets", child);
+  expect(existsSync(folder)).toBe(false);
+  // A local-only partition still does not opt this agent into Hub settings.
+  new AgentSecretStore(f.dataDir, child).put("local", "fixture", { savedBy: "owner" });
+  expect((await replace(f, child)).result).toMatchObject({ success: true });
+  expect(existsSync(join(folder, ".hub-reception.json"))).toBe(false);
+});
+
+it("S-376 refuses a replacement policy reset during an update trial", async () => {
+  const { hubReception } = await import("../src/hub-secret-policy.js");
+  const { t } = await import("../src/locale.js");
+  const f = fleet();
+  const proofs = () => ({ directProof: true, roomProof: false });
+  vi.spyOn(f.fm, "hubSecretProofs").mockImplementation(proofs);
+  const child = await f.create("lead");
+  const policy = hubReception(new AgentSecretStore(f.dataDir, child), proofs);
+  const enabled = policy.update({ ...policy.current()!, mode: "direct" }, () => true);
+  (f.fm as any).updateTrial = { attemptId: "trial" };
+  expect(() => f.fm.resetHubReception(child, { ...f.fm.fleetConfig!.instances[child]! })).toThrow(t("secret.updating"));
+  expect(policy.current()).toEqual(enabled);
+  const reset = vi.spyOn(f.fm, "resetHubReception");
+  const result = await replace(f, child);
+  expect(result.error).toBeTruthy();
+  expect(reset.mock.results[0]).toMatchObject({ type: "throw", value: { message: t("secret.updating") } });
+  expect(policy.current()).toEqual(enabled);
+});
