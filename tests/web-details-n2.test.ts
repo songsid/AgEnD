@@ -652,3 +652,16 @@ it("M-4428 PR2: Details → Context says the window and the tokens in use, then 
   pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(note()).toBeNull();
 });
+
+it("M-4466: Details → Effort, none set: the level the CLI reports, marked as the default; a set effort as before; nothing reported, no row", async () => {
+  const effort = (pg: AppPage) => ([...pg.root.querySelectorAll(".p-details .kv")] as any[]).find((r) => r.querySelector(".k")?.textContent === "Effort")?.querySelector(".v")?.textContent ?? null;
+  webDevDetail = { effort: null, effort_source: "unset", effort_observed: "high" };
+  let pg = await app("/ui/fleet/agent/web-dev");
+  expect(effort(pg)).toBe("high (default)");
+  webDevDetail = { effort: "low", effort_source: "instance", effort_observed: "high" };   // an older or mixed answer: the set one wins
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(effort(pg)).toBe("low (configured)");
+  webDevDetail = { effort: null, effort_source: "unset" };
+  pg = await reload(pg, "/ui/fleet/agent/web-dev");
+  expect(effort(pg)).toBeNull();
+});

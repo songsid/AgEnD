@@ -23,6 +23,7 @@ import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navSt
 import { machineName } from "/assets/machine-name.js";
 import { contextWindowLines } from "/assets/context-window.js";
 import { compactionLine } from "/assets/compaction-divider.js";
+import { effortShown } from "/assets/effort-shown.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
 import { InstanceSwitch } from "/assets/instance-switch.js";
@@ -42,13 +43,13 @@ register("nativecli", {
   "zh-TW": { unverified:"尚未驗證", unverifiedHint:"{0} {1}：AgEnD 還沒在 Windows 面板中測試過這個版本。它仍然可以執行；遇到 AgEnD 認不得的畫面時，會停下來在「需要你」等你處理。" },
 });
 /**
- * The effort chip's text: the effort set, else "auto" (the CLI's own default) for a backend that takes an effort
- * setting (`effort_supported`, sent by the daemon since the always-shown chip), else none. An older daemon sends no
- * `effort_supported`: the chip then shows only for a set effort, as it always did. Kept here, not in the shared
- * instance-nav.js: a tab opened before an upgrade gets this panel with its old shell.
+ * The effort chip's text: the effort set; else the level the CLI reports in use, marked as the default (M-4466,
+ * 「high（預設）」); else "auto" (the CLI's own default) for a backend that takes an effort setting (`effort_supported`,
+ * sent by the daemon since the always-shown chip); else none. An older daemon sends neither: the chip then shows only
+ * for a set effort, as it always did. `word` dresses a level ("high" → "High").
  */
-export function effortChip(inst) {
-  return inst.effort || (inst.effort_supported === true ? "auto" : "");
+export function effortChip(inst, word) {
+  return effortShown(inst, word);
 }
 function nativeCliTag(inst) {
   if (inst.native_cli_verification !== "unverified") return null;
@@ -979,7 +980,7 @@ function follow(name, thread) {
   const sync = () => {
     if (activityShown() && !feed) {
       feed = observeActivity(name, {
-        changed: () => thread.render(rowsOf(name)),
+        changed: (liveSteps) => thread.render(rowsOf(name), { liveSteps }),
         streamOn: appStore.get().streamOn,
         polling: () => globalThis.document?.body?.dataset?.webTransport === "poll" || appStore.get().connection === "polling",
         wantThinking: () => activityPrefs.get().thinking,
@@ -995,7 +996,11 @@ function follow(name, thread) {
   // the agent starting or stopping work redraws the live line (a turn with nothing to show yet is only a "Working…"
   // line, and the reply row that ends it may come first); a status poll that changes nothing here draws nothing.
   let wasBusy = agentBusy(name);
-  offs.push(store.subscribe((instance, kind) => {
+  // Only live receipts and this tab's send event trigger motion. History and redraws never do.
+  offs.push(store.onAgentReply((reply) => {
+    if (reply.instance === name) thread.enter?.(reply);
+  }));
+  offs.push(store.subscribe((instance, kind, sent) => {
     // A fleet-wide status poll says `null`; an activity event, the instance.
     if ((instance === null || instance === name) && wasBusy !== agentBusy(name)) {
       wasBusy = !wasBusy;
@@ -1007,7 +1012,10 @@ function follow(name, thread) {
     else if (kind === "page") { thread.render(rowsOf(name), { keep: true }); wantEmojis(store.state.msgs[name]); }
     else if (kind === "progress") thread.progress();                       // an upload moved: its bar, in place
     // Sent while scrolled back past an unloaded newest end: the live chat again, then its end (M-3272).
-    else if (kind === "sent") { if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest()); else thread.jumpLatest(); }
+    else if (kind === "sent") {
+      if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest());
+      else { thread.jumpLatest(); if (sent) thread.enter?.(sent); }
+    }
   }));
   offs.push(P() ? P().onChange(() => thread.refreshCards()) : () => {});
   offs.push(panelStore.subscribe(() => thread.refreshCards()));   // a card shows whether the panel has its block
@@ -1784,7 +1792,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
 function ComposerTools({ name, inst, lease, short = false }) {
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
-  const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortWord(effortChip(inst)) : null;
+  const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortChip(inst, effortWord) : null;
   const full = modelLabel(inst?.model || modelText(inst || {}));
   const model = short ? shortModelName(full) : full;
   const pickLabel = effort ? `${full} · ${effort}` : full;   // the whole name is its title and accessible name

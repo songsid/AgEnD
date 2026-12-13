@@ -495,6 +495,8 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .act-block .act-title.act-now { color: var(--text); }
 .act-block .act-meta { flex: none; font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-block .act-ic[data-tool-done] { position: relative; }
+.act-block .act-previous { position: absolute; inset: 0; display: flex; color: var(--accent); }
 .act-block .act-spin { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 /* AGEND-200 (the preview feedback; the look is Multica's run list): nothing in the opened block scrolls, and a step is ONE small,
    quiet line — its icon sits on a thin timeline, then what it did (one line, cut), its kind in a quiet word, its status, and a

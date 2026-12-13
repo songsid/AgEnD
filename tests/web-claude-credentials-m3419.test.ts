@@ -128,3 +128,11 @@ it("setup-token controls share the real local verified/CSRF gate and reject secr
  const [owner,request]=operate.mock.calls[0] as any;expect(owner.current()).toBe(true);expect(owner.actor).toMatchObject({adapterId:"host",userId:"operator"});expect(request).toEqual(body);
  f.setVerified(false);expect(owner.current()).toBe(false);
 });
+
+it("reports the agent token flag for the selected profile even without the accounts list", async () => {
+  const f = await fixture();
+  Object.assign(f.ctx, { claudeEnvToken: (profile: string | null) => profile === "team" });
+  expect((await f.call("GET", undefined, f.session(), "?profile=team")).body).toEqual({ credential: null, envSetupToken: true });
+  expect((await f.call("GET")).body).toEqual({ credential: null });
+  expect(f.write).not.toHaveBeenCalled();
+});

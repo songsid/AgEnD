@@ -514,7 +514,7 @@ export const GetCacheReportArgs = z.object({
 
 /** #2122: tokens, requests, delivered messages and their API-equivalent at list price, read-only. */
 export const GetUsageReportArgs = z.object({
-  detail: z.boolean().optional().describe("Include speed stats and the full per-row basis metadata. Default: basis once, no speed stats."),
+  detail: z.boolean().optional().describe("Default rows and totals include key, total, cacheRead, output, requests and amount. Use detail:true for lists, flags, pricing coverage, token breakdowns, messages, speed and per-row basis."),
   range: z.enum(["today", "7d", "month", "all", "custom"]).optional().describe("The days to sum, in the fleet's timezone. Default: 7d. custom needs from and to."),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("custom: the first day, YYYY-MM-DD."),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("custom: the last day, YYYY-MM-DD."),

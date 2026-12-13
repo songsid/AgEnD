@@ -307,7 +307,7 @@ import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./schedul
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
-import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
+import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel, statuslineEffort } from "./topic-commands.js";
 import { contextFacts, readAutocompactCached } from "./context-window.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
@@ -518,7 +518,7 @@ import { cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
-import { createStructuredSignInTransport } from "./structured-signin-transport.js";
+import { createStructuredSignInTransport, structuredSignInEnvironment } from "./structured-signin-transport.js";
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -688,7 +688,8 @@ type ReconcileObserver = (
   error?: string,
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -2431,6 +2432,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         handOffInFlight: this.handOffsInFlight.has(name),
         ipcConnectInFlight: this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name),
         pendingIdleGated: this.hasPendingIdleGatedDelivery(name), webEchoTail: this.webChannelEchoTails.has(name),
+        pasteQueued: this.daemons.get(name)?.hasQueuedPaste?.() === true,
       };
     });
     return {
@@ -28303,6 +28305,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !this.shuttingDown && typeof record.handle === "string" && this.webSessions?.findByHandle(record.handle) === owner
       && this.isLocalAdminSession(record.handle);
   }
+  /** Authenticate the subscription in the same clean environment as the sign-in child. */
+  private checkClaudeSubscription(profileEnv?: Record<string, string>): Promise<AuthCheckResult> {
+    const env = { ...structuredSignInEnvironment(process.env), ...profileEnv };
+    return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!, env, claudeSubscriptionArgs(env), true);
+  }
+
   /** #2599: default-account controls share the exact writer reservation with chat/profile/install. */
   get browserBackendSignIns(): BrowserBackendSignIns {
     return this.browserBackendSignInsInstance ??= new BrowserBackendSignIns({
@@ -28314,7 +28322,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
-      checkAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
+      checkClaudeAgentAuth: () => checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!),
+      checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
@@ -28336,7 +28345,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         if (event.phase === "done") {
           void this.backendAvailability.refresh([event.backend], { force: true }).catch(() => {});
-          if (launched) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
+          if (launched && !(event.backend === "claude-code" && this.claudeEnvToken(null))) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
         }
       },
     });
@@ -28349,18 +28358,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
-      allowed:(backend,profile)=>backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
+      // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
       installed: backend => this.isCliInstalledOffLoop(backend),
-      known: (backend, profile) => accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
+      known: (backend, profile, usage) => usage ? (accountFolderExists(this.dataDir, backend, profile) && this.usageSigninOffered(profile) ? "exists" : "unknown")
+        : accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
       add: (backend, profile) => {
         const result = addAccountProfile(this.dataDir, backend, profile, this.configuredProfileNames(backend));
         if (result.ok) this.logger.info({ backend, profile }, "Credential profile added by the first sign-in of an account the configuration names");
         return result.ok;
       },
-      checkAuth: (backend, profile) => {
+      checkAuth: (backend, profile, usage) => {
+        // M-4464: the usage folder's own login (never made by a read: no folder is not signed in).
+        if (usage) { const dir = claudeUsageSigninDir(this.dataDir, profile); return dir && existsSync(dir) ? this.checkClaudeSubscription(claudeUsageSigninEnv(dir)) : Promise.resolve("invalid" as const); }
         const launch = credentialProfileLaunch(this.dataDir, backend, profile);
+        if (launch && backend === "claude-code") return this.checkClaudeSubscription(launch.env);
         return launch ? checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args) : Promise.resolve("unknown" as const);
       },
       // AGEND-119: a CLI told its account by an argument (Antigravity) first proves the pin keeps a folder's sign-in in that folder (account-isolation.ts): asked about an empty scratch folder, never the account's own
@@ -28370,11 +28385,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return proveFolderIsolation(backend, launch => checkAuthSignedOut(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args));
       },
       transport: target => createStructuredSignInTransport({
-        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(),
+        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(), ...(target.usage === true ? { usage: true } : {}),
       }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_profile_signin", event); } catch { /* safe metadata only */ }
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
+        // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
+        if (event.usage === true) {
+          if (event.phase === "done") this.usageAfterSignIn();
+          this.needsYou?.poke();
+          // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
+          if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
+            const record = owner as SessionRecord;
+            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", event.profile), record.label, record.handle.slice(0, 8)));
+          }
+          return;
+        }
         if (event.phase === "done") {
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, event.profile);
@@ -28388,7 +28414,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)));
         }
         // A live CLI holds the old token in memory: the agents on THIS account (and no other) wake or restart, as after the other sign-in flows.
-        if (event.phase === "done" && launched) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
+        if (event.phase === "done" && launched && !(event.backend === "claude-code" && this.claudeEnvToken(event.profile))) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
       },
     });
   }
@@ -28563,6 +28589,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      if (!row.credential && !row.credentialUnavailable && this.claudeEnvToken(row.profile)) {
+        const home = this.claudeLoginHome(row.profile);
+        row.envSetupToken = true;
+        row.usageSubscription = claudeStoreEnded(home) ? "ended" : claudeStoreHasLogin(home) ? "connected" : "missing";
+        if (row.state !== "not_installed" && row.state !== "too_old") row.state = "usable";
+        delete row.reconnect;
+        delete row.keepAlive;
+      }
       // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
       if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
         const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
@@ -28657,6 +28691,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.signInKeepAlive ??= new SignInKeepAlive({
       dataDir: this.dataDir,
       log: (level, msg, fields) => this.logger[level](fields, msg),
+      claudeEnvToken: profile => this.claudeEnvToken(profile),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
       inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
@@ -28967,9 +29002,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
+  private readonly usageDisconnecting = new Set<string>();
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
-    const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
-    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
+    // usage sign-in cannot start in the meantime and have its folder removed from under it.
+    const key = profile.toLowerCase();
+    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageDisconnecting.add(key);
+    let done: boolean;
+    try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
+    finally { this.usageDisconnecting.delete(key); }
+    if (done) {
+      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
+      // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
+      try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
+    }
     return done;
   }
 
@@ -29308,9 +29356,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result;
   }
 
+  // A vault binding (including an explicit subscription) controls the launch environment.
+  private claudeLoginHome(profile: string | null): string {
+    return profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")!.sharedRoot();
+  }
+
+  claudeEnvToken(profile: string | null): boolean {
+    try {
+      const env = profile ? { CLAUDE_CONFIG_DIR: this.claudeLoginHome(profile), CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : process.env;
+      return hasClaudeEnvToken(env) && !readClaudeCredentialSelection(this.dataDir, profile);
+    }
+    catch { return false; }
+  }
+
   /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
   private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
     try {
+      if (this.claudeEnvToken(profile)) return null;
       if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
       const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
       return home ? claudeLoginEnds(home, now) : null;
@@ -29352,7 +29414,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend !== "claude-code") return false;
     try {
       const home = profile ? credentialProfileStoreHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot();
-      return !!home && claudeStoreEnded(home);
+      return !!home && claudeStoreEnded(home) && !this.claudeEnvToken(profile);
     } catch { return false; }
   }
 
@@ -33048,6 +33110,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const fallback = (this.fleetConfig?.defaults as { effort?: string } | undefined)?.effort;
     if (fallback) return { effort: fallback, source: "fleet-default" };
     return { effort: null, source: "unset" };
+  }
+
+  /**
+   * M-4466: the effort a Claude Code agent with none set runs at — the level the CLI reports in its statusline
+   * (`effort.level`) — or null: an effort is set (that one is shown), another backend, a Windows agent, or nothing reported.
+   * Like the live model, it is the statusline's last word (a stopped agent keeps the one it last ran with).
+   */
+  observedEffortFor(instanceName: string, statusline?: unknown): string | null {
+    if (isWindowsInstance(this.fleetConfig?.instances[instanceName])) return null;
+    if (this.backendNameForInstance(instanceName) !== "claude-code" || this.effortStrategyFor(instanceName) === "unsupported") return null;
+    if (this.resolveInstanceEffort(instanceName).effort) return null;
+    return statuslineEffort(statusline !== undefined ? statusline : readStatuslineJsonCached(this.dataDir, instanceName));
   }
 
   /**
@@ -37595,6 +37669,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               model_source: resolvedModel.source,
               effort: effortStrategy === "unsupported" ? null : (resolvedEffort.effort ?? "auto"),
               effort_supported: effortStrategy !== "unsupported",
+              // M-4466: with none set ("auto"), the level the CLI reports in use, shown as that level (default).
+              ...(() => { const observed = this.observedEffortFor(inst.name); return observed ? { effort_observed: observed } : {}; })(),
               tool_set: config?.tool_set ?? "full",
               general_topic: config?.general_topic ?? false,
               // User activity is persisted by the daemon, so both the board and
@@ -38106,6 +38182,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Only show effort if backend supports it and it's not antigravity
       const effort = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.effort;
       const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.source;
+      // M-4466: none set — the level the CLI reports in use (Claude Code's statusline), shown as that level (default).
+      const effort_observed = effort_source === "unset" && !isNativePaneInstance(nativeConfig) ? this.observedEffortFor(name, statusline ?? null) : null;
       const identity = resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[name], classic: classicRooms.get(name), profile: profiles.get(name) });
       const compact = this.compactWatchService?.view(name) ?? null;
       let image: { avatar: AvatarDescriptor; accent?: string; themeAvatar?: AvatarDescriptor; themeAccent?: string; roleColor?: string; agentColor?: string; agentShow?: string[] };
@@ -38172,6 +38250,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
+        ...(effort_observed ? { effort_observed } : {}),
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an
         // effort setting at all. Absent from an older daemon: a newer page then shows the chip only for a set effort.
         effort_supported: effortStrategy !== "unsupported" && effortOfferedUnasked(backend),

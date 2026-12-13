@@ -65,8 +65,8 @@ export function agentUsage(payload: UsagePayload, detail = false, now = Date.now
 export function agentUsageReport(r: UsageReport, top = 10, detail = false) {
   const row = (value: UsageReport["totals"]) => {
     if (detail) return { ...value, basis: r.basis };
-    const { speed: _speed, ...compact } = value;
-    return compact;
+    const { key, total, cacheRead, output, requests, amount } = value;
+    return { key, total, cacheRead, output, requests, amount };
   };
   return {
     basis: r.basis, range: r.range, zone: r.zone, granularity: r.granularity, group: r.group,

@@ -237,3 +237,39 @@ it("managed-source admission refuses the native default sign-in before allocatin
  await expect(service.begin(h.owner,"claude-code")).rejects.toThrow("signin_managed_credentials");
  expect(transportFor).not.toHaveBeenCalled();expect(h.transport.start).not.toHaveBeenCalled();
 });
+
+it("isolates the subscription login from both setup-token sources without editing user settings", async () => {
+  const h = nativeRig();
+  const dir = join(h.env.HOME, ".claude");
+  mkdirSync(dir);
+  const settings = JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "synthetic-settings" } });
+  writeFileSync(join(dir, "settings.json"), settings);
+  Object.assign(h.env, { CLAUDE_CODE_OAUTH_TOKEN: "synthetic-env" });
+  try {
+    await h.transport.start({ argv: ["claude", "auth", "login"] }, new AbortController().signal);
+    const { command } = vi.mocked(h.native.start).mock.calls[0]![0];
+    expect(command).toContain("exec env -i");
+    expect(command).toContain("--settings");
+    expect(command).toContain('{"env":{"CLAUDE_CODE_OAUTH_TOKEN":""}}');
+    expect(command).not.toMatch(/synthetic-settings|synthetic-env/);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
+  } finally { await h.transport.close(); }
+});
+
+it("clears the agent-only flag immediately when the Claude subscription sign-in succeeds", async () => {
+  const h = rig();
+  const c = new BrowserBackendSignIns({
+    dataDir: h.dir, selected: ["claude-code"], current: owner => owner === h.owner,
+    installed: h.installed, checkAuth: h.checkAuth, checkClaudeAgentAuth: async () => "valid",
+    transport: () => h.transport,
+  });
+  coordinators.push(c);
+  expect((await c.refresh(h.owner)).claudeAgentOnly).toBe(true);
+  h.state.pane = "Login successful";
+  h.transport.start.mockImplementationOnce(async () => { h.state.auth = "valid"; });
+  await c.begin(h.owner, "claude-code");
+  expect(h.transport.start).toHaveBeenCalledOnce();
+  const view = c.snapshot(h.owner);
+  expect(view.login?.phase).toBe("done");
+  expect(view.claudeAgentOnly).toBeUndefined();
+});

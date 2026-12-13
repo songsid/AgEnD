@@ -25,6 +25,7 @@
  * - Each pass still asks whether each binary is there (`which`, and one `sh` test of the install directories, both
  *   bounded children) — never a CLI.
  */
+import { claudeUserSettings, hasClaudeEnvToken } from "./claude-env-login.js";
 import { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
 export { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
 import { homedir } from "node:os";
@@ -374,6 +375,7 @@ export async function probeOfflineAuth(backend: string, env: NodeJS.ProcessEnv =
   const login = OFFLINE_LOGINS[backend];
   if (!login) return "unknown";
   if (login.keys?.some(k => (env[k] ?? "").trim())) return "valid";
+  if (backend === "claude-code" && hasClaudeEnvToken(env, home)) return "valid";
   for (const file of login.files(env, home)) {
     try { if ((await stat(file)).size > 0) return "valid"; } catch { /* next */ }
   }
@@ -383,7 +385,8 @@ export async function probeOfflineAuth(backend: string, env: NodeJS.ProcessEnv =
 /** mtime and size of the binary and the login files: the probe runs a CLI again only when this changes. */
 export async function availabilitySignature(backend: string, path: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): Promise<string | null> {
   const parts: string[] = [];
-  for (const file of [path, ...(OFFLINE_LOGINS[backend]?.files(env, home) ?? [])]) {
+  const settings = backend === "claude-code" ? [claudeUserSettings(env, home)] : [];
+  for (const file of [path, ...settings, ...(OFFLINE_LOGINS[backend]?.files(env, home) ?? [])]) {
     try { const st = await stat(file); parts.push(`${file}:${st.mtimeMs}:${st.size}`); } catch { parts.push(`${file}:-`); }
   }
   for (const k of OFFLINE_LOGINS[backend]?.keys ?? []) parts.push(`${k}:${env[k] ? 1 : 0}`);

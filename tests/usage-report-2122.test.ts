@@ -491,12 +491,26 @@ describe("get_usage_report: scope and words", () => {
     await ask(ctx, "gt", { range: "month", group: "model", detail });
     expect(usageReport).toHaveBeenLastCalledWith({ range: { kind: "month" }, group: "model" });
   });
-  it("compact carries basis once and omits speed; detail preserves the full tool shape", async () => {
-    const r = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", {});
+  it.each([{}, { detail: false }])("limits compact rows and totals to six columns (%j)", async args => {
+    const r = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", args);
+    const core = ({ key, total, cacheRead, output, requests, amount }: typeof report.totals) =>
+      ({ key, total, cacheRead, output, requests, amount });
+    expect(report.rows).toHaveLength(1);
     expect(r.result.basis).toBe(usageBasis());
-    expect(r.result.rows.every((x: any) => !("basis" in x) && !("speed" in x))).toBe(true);
-    expect(r.result.totals).not.toHaveProperty("basis");
-    expect(r.result.totals).not.toHaveProperty("speed");
+    expect(r.result.rows).toStrictEqual(report.rows.map(core));
+    expect(r.result.totals).toStrictEqual(core(report.totals));
+  });
+  it("keeps zeroes and null prices, with totals covering rows beyond top", async () => {
+    const first = { ...report.rows[0]!, amount: null, output: 0, flags: ["not_priced"] };
+    const source = { ...report, rows: [first, { ...first, key: "second" }], totals: { ...report.totals, total: 12345 } };
+    const ctx = { fleetConfig: { instances: {} }, usageReport: async () => source };
+    const r = await ask(ctx, "general", { top: 1 });
+    expect(r.result).toMatchObject({ rows: [{ amount: null, output: 0 }], more: 1, totals: { total: 12345 } });
+    expect(r.result.rows[0]).not.toHaveProperty("flags");
+    const full = await ask(ctx, "general", { top: 1, detail: true });
+    expect(full.result.rows[0].flags).toEqual(["not_priced"]);
+  });
+  it("detail preserves the full tool shape", async () => {
     const full = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", { detail: true });
     expect(full.result.rows).toEqual(report.rows.map(row => ({ ...row, basis: report.basis })));
     expect(full.result.totals).toEqual({ ...report.totals, basis: report.basis });

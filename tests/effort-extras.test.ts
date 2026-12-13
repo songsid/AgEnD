@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
-import { TopicCommands } from "../src/topic-commands.js";
+import { TopicCommands, statuslineEffort } from "../src/topic-commands.js";
 import { TOOLS } from "../src/channel/mcp-tools.js";
 import { TOOL_PROFILES as TOOL_SETS } from "../src/tool-permissions.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
@@ -71,6 +71,14 @@ describe("/model reply carries the current effort", () => {
   });
 });
 
+describe("M-4466: the effort level Claude Code's statusline reports", () => {
+  it("reads effort.level as a short lowercase word; anything else is none", () => {
+    expect([{ effort: { level: "high" } }, { effort: { level: " XHigh " } }, { effort: { level: "max" } }].map(statuslineEffort)).toEqual(["high", "xhigh", "max"]);
+    expect([undefined, null, {}, { effort: "high" }, { effort: { level: 3 } }, { effort: { level: "" } }, { effort: { level: "high; rm" } },
+      { effort: { level: "a".repeat(17) } }, { effort: { level: "<b>high</b>" } }].map(statuslineEffort)).toEqual(Array(9).fill(null));
+  });
+});
+
 describe("get_effort MCP tool", () => {
   it("is defined and available to ordinary instances", () => {
     expect(TOOLS.find(t => t.name === "get_effort")).toBeDefined();
@@ -99,6 +107,23 @@ describe("get_effort MCP tool", () => {
       // costs it a respawn before it changes its own mid-task.
       change_strategy: "restart",
     }));
+  });
+
+  it("M-4466: none set, it also says the level the CLI reports in use (observed_effort); a set effort or no report: null", async () => {
+    const dir = tmp();
+    const fm = new FleetManager(dir);
+    (fm as unknown as { fleetConfig: unknown }).fleetConfig = {
+      defaults: { backend: "claude-code" },
+      instances: { alpha: { working_directory: "/tmp" }, beta: { working_directory: "/tmp", effort: "low" }, gamma: { working_directory: "/tmp" } },
+    };
+    for (const name of ["alpha", "beta"]) {
+      mkdirSync(join(dir, "instances", name), { recursive: true });
+      writeFileSync(join(dir, "instances", name, "statusline.json"), JSON.stringify({ effort: { level: name === "alpha" ? "high" : "low" } }));
+    }
+    const ask = async (name: string) => { const respond = vi.fn(); await outboundHandlers.get("get_effort")!(fm as never, {}, respond, { instanceName: name } as never); return respond.mock.calls[0]![0]; };
+    expect(await ask("alpha")).toEqual(expect.objectContaining({ effort: null, source: "unset", observed_effort: "high" }));
+    expect(await ask("beta")).toEqual(expect.objectContaining({ effort: "low", source: "instance", observed_effort: null }));
+    expect(await ask("gamma")).toEqual(expect.objectContaining({ effort: null, source: "unset", observed_effort: null }));
   });
 
   it("reports unsupported cleanly rather than an empty-looking success", async () => {

@@ -281,6 +281,36 @@ describe("/ui/instance/:name: the read-only config summary Details shows (#1523 
 });
 
 describe("/ui/instance/:name new fields (B2 wiring)", () => {
+  it("M-4466 (Prism on #5211): a ClassicBot Claude room with no effort set says the level its CLI reports; an effort set on the room, none", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { FleetManager } = await import("../src/fleet-manager.js");
+    const dataDir = mkdtempSync(join(tmpdir(), "m4466-room-"));
+    try {
+      const room = "classic-ops-1";
+      mkdirSync(join(dataDir, "instances", room), { recursive: true });
+      writeFileSync(join(dataDir, "instances", room, "statusline.json"), JSON.stringify({ effort: { level: "high" } }));
+      const read = async (effort: string | undefined) => {
+        // The real fleet's effort rules (the room's own effort, its backend, the statusline), through the real handler.
+        const fm = new FleetManager(dataDir);
+        fm.fleetConfig = { defaults: {}, instances: {} } as never;
+        fm.classicChannels = {
+          getAll: () => [{ instanceName: room, channelId: "555", adapterId: "discord", name: "ops", displayName: "Ops", ...(effort ? { effort } : {}) }],
+          getBackendByInstance: () => "claude-code", getChannelIdByInstance: (n: string) => (n === room ? "555" : undefined), getModel: () => undefined,
+        } as never;
+        // Claude's effort levels come from its account catalog (another test's subject): taken as a runtime switch here.
+        vi.spyOn(fm, "effortStrategyFor").mockReturnValue("runtime");
+        const ctx = makeCtx({ dataDir, getInstanceDir: (n: string) => join(dataDir, "instances", n), fleetConfig: fm.fleetConfig,
+          classicRoomFor: (n: string) => fm.classicRoomFor(n), resolveInstanceEffort: (n: string) => fm.resolveInstanceEffort(n),
+          effortStrategyFor: (n: string) => fm.effortStrategyFor(n), observedEffortFor: (n: string) => fm.observedEffortFor(n) } as never);
+        const d = JSON.parse((await callAndWait("GET", `/ui/instance/${room}`, undefined, ctx)).body);
+        return [d.kind, d.backend, d.effort, d.effort_source, d.effort_observed ?? null];
+      };
+      expect(await read(undefined)).toEqual(["classic", "claude-code", null, "unset", "high"]);
+      expect(await read("low")).toEqual(["classic", "claude-code", "low", "instance", null]);
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
   it("M-4428 PR2: Claude's window, the tokens in use and its last automatic compaction (the status row's rule); none without a share", async () => {
     const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
     const { join } = await import("node:path");

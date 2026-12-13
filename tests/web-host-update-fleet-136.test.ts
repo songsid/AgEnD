@@ -298,10 +298,10 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
 
   it("refuses a launcher that escapes the standalone releases directory", async () => {
     const { standaloneCodex } = await import("../src/codex-host-install.js");
-    const { standalone, codexHome } = copies("0.177.1");
+    const { standalone, codexHome } = copies("0.177.3");
     const unrelated = join(root, "unrelated", "bin");
     mkdirSync(unrelated, { recursive: true });
-    writeFileSync(join(unrelated, "codex"), "#!/bin/sh\necho codex 0.177.1\n", { mode: 0o755 });
+    writeFileSync(join(unrelated, "codex"), "#!/bin/sh\necho codex 0.177.3\n", { mode: 0o755 });
     const current = join(codexHome, "packages/standalone/current");
     rmSync(current);
     symlinkSync(join(root, "unrelated"), current);
@@ -310,7 +310,7 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
 
   it.each(["standalone target changed", "standalone lost execute permission", "npm target changed"])("refuses retirement if the %s at launch", async change => {
     const { standaloneCodex, retireCodexNpm } = await import("../src/codex-host-install.js");
-    const { standalone, npmBin } = copies("0.177.1");
+    const { standalone, npmBin } = copies("0.177.3");
     const selected = (await standaloneCodex(standalone))!;
     const npmBinary = join(npmBin, "codex");
     const command = await retireCodexNpm(npmBinary, selected);
@@ -331,7 +331,7 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
     const { CODEX_HOST_SELECTION_FILE } = await import("../src/codex-host-selection.js");
     const { resolveBinary } = await import("../src/backend/types.js");
     const { resolveBackendBinary } = await import("../src/backend-availability.js");
-    const { npmBin } = copies("0.177.1");
+    const { npmBin } = copies("0.177.3");
     const npmBinary = join(npmBin, "codex");
     expect(await resolveBackendBinary("codex")).toBe(npmBinary);
     writeFileSync(join(root, "data", CODEX_HOST_SELECTION_FILE), "{");
@@ -342,10 +342,10 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
 
   it("rejects a non-version release argument before building an installer command", async () => {
     const { standaloneCodex, standaloneCodexUpdate } = await import("../src/codex-host-install.js");
-    const { standalone } = copies("0.177.1");
+    const { standalone } = copies("0.177.3");
     const install = (await standaloneCodex(standalone))!;
     expect(standaloneCodexUpdate(install, "latest")).toBeNull();
-    expect(standaloneCodexUpdate(install, "0.177.1")).toContain("--release 0.177.1");
+    expect(standaloneCodexUpdate(install, "0.177.3")).toContain("--release 0.177.3");
   });
 
   it("refuses retirement while a host Codex agent is running and verifies the npm copy is actually gone afterwards", async () => {

@@ -1057,6 +1057,19 @@ export class InstanceLifecycle {
       }
       this.ctx.notifyInstanceTopic(name, t("delivery.cancelled_unsent", messages.length, name));
     }, this.ctx.logger, `daemon.human_messages_cancelled[${name}]`));
+    // M-4446: messages still waiting for the CLI when it stopped, that could not be carried to the next one. Each is
+    // marked ❌ and the person is told once (a web-only fleet: a Notice in the web chat).
+    daemon.on("human_messages_unsent", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      if (!messages.length) return;
+      this.ctx.eventLog?.insert(name, "messages_cancelled", { count: messages.length, reason: "stopped" });
+      this.ctx.logger.warn({ name, count: messages.length }, "Messages waiting for the CLI were not carried across its stop — telling the person");
+      for (const m of messages) {
+        if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, m.chatId, m.messageId, "failed", m.threadId);
+        else this.ctx.reactMessageStatus(name, m.chatId, m.messageId, "failed", m.threadId);
+      }
+      this.ctx.notifyInstanceTopic(name, t("delivery.unsent_after_stop", messages.length, name));
+    }, this.ctx.logger, `daemon.human_messages_unsent[${name}]`));
     // #3030: messages handed to the busy CLI's own queue that it never took (it went idle without them), or that a
     // restart left unverifiable (its transcript could not be read, so they were not sent again). Each is marked ❌ and
     // the person is told once — never a silent ✅.

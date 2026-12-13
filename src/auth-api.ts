@@ -251,6 +251,8 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "context-window.js",
     // M-4428 PR3: the chat's compaction line (Chat imports it).
     "compaction-divider.js",
+    // M-4466: the effort an agent runs at, the level its CLI reports marked as the default (the sidebar, Details, Chat, Settings).
+    "effort-shown.js",
     // Hub PR A (#3226): the chat's drawing, shared by the fleet's chat and the Hub's (static code; messages are read
     // behind each listener's own gate): the thread, its Markdown renderer and previews, times, the composer and WorkBar,
     // the right-hand rail's frame and a page head. Their old /ui/js/ paths re-export them for tabs opened before.
