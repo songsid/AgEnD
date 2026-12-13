@@ -145,7 +145,7 @@ describe("renewal: auth status in its own dir only", () => {
     for (const p of ["due", "fresh", "off", "recent"]) login(claudeUsageSigninDir(home, p)!, { expiresAt: p === "fresh" ? NOW + 6 * H : NOW - 1000 });
     setUsageSigninKeepAlive(home, "off", false);
     const run = vi.fn(async (d: string) => { login(d, { expiresAt: NOW + 8 * H }); return { code: 0 }; });
-    await refreshUsageSignin(home, "recent", run, () => NOW - 60_000);
+    await refreshUsageSignin(home, "recent", async () => ({ code: 0 }), () => NOW - 60_000);
     login(claudeUsageSigninDir(home, "recent")!, { expiresAt: NOW - 1000 });
     run.mockClear();
     await keepUsageSigninsAlive(home, run, () => NOW);
@@ -294,6 +294,34 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(usageSigninView(r.home, "work").lastOutcome).toBe("refreshed");
     expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toContain("Fable (weekly) 7");
     expect(run).toHaveBeenCalledOnce();
+  });
+  it.skipIf(process.platform === "darwin")("loggedIn and exit 0 without rotation leave renewal pending until a short retry succeeds", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const r = rig(); login(r.usageDir, { expiresAt: NOW - 1 });
+    const f = stubApi(api(44));
+    let rotate = false;
+    const run = vi.fn(async (dir: string) => {
+      if (rotate) login(dir, { access: "synthetic-retry", expiresAt: Date.now() + 8 * H });
+      return { code: 0, loggedIn: true };
+    });
+    setUsageSigninStatusRunnerForTests(run);
+    const read = () => fetchClaudeUsage(undefined, { profile: "work" });
+    expect(meters(await read())).toEqual(["Session 12", "Weekly 44"]);
+    expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, renewalPending: true, lastOutcome: "transient" });
+    expect(usageSigninView(r.home, "work").ended).toBeUndefined();
+    rotate = true;
+    vi.setSystemTime(NOW + 30_000);
+    await keepUsageSigninsAlive(r.home, run);
+    await read();
+    expect(f).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledOnce();
+    vi.setSystemTime(NOW + 120_000);
+    await keepUsageSigninsAlive(r.home, run);
+    expect(run.mock.calls).toEqual([[r.usageDir], [r.usageDir]]);
+    expect(usageSigninView(r.home, "work")).toMatchObject({ connected: true, lastOutcome: "refreshed" });
+    expect(usageSigninView(r.home, "work").renewalPending).toBeUndefined();
+    expect(meters(await read())).toContain("Fable (weekly) 7");
+    expect(f.mock.calls[0]![1].headers.Authorization).toBe("Bearer synthetic-retry");
   });
   it.skipIf(process.platform === "darwin")("an unsuccessful renewal may use a still-valid token, never one at expiry", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });

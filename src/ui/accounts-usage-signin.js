@@ -3,7 +3,7 @@
 // setup-token. The server (usage/claude-usage-signin.ts) decides and runs; this line shows the state and asks:
 // - Connect / Sign in again: the dashboard's sign-in window with `usage: true` (backend-signin.js openUsageSignIn).
 // - Disconnect: `claude auth logout` in its folder, then the folder goes (POST /ui/accounts/claude-usage).
-// - Keep connection alive: on unless turned off; about once a day, `claude auth status` in its own folder.
+// - Keep connection alive: on unless turned off; when the access token is due, `claude auth status` in its own folder.
 // - "May end on <date>" within 3 days of the stored end; "has ended" once the login was refused; "looks like a different
 //   account" when its weekly usage does not match the agents' own (Usage then shows the agents' numbers).
 // Its own words and module: a tab that loaded an older accounts-view.js never shows it.
@@ -21,10 +21,12 @@ register("accountsUsageSignin", {
     connect: "Connect", reconnect: "Sign in again", disconnect: "Disconnect",
     connected: "Connected", notConnected: "Not connected", plan: "Plan: {0}",
     endsSoon: "This usage sign-in may end on {0}. Sign in again to keep reading usage.",
+    pending: "Renewal pending",
+    pendingHint: "Claude hasn't renewed this usage sign-in yet. You can sign in again to see your plan and model limits.",
     ended: "This usage sign-in has ended. Sign in again to read usage.",
     different: "This sign-in looks like a different account from the agents' setup-token, so Usage shows the agents' own numbers. Check the account, or disconnect it.",
     keepAlive: "Keep connection alive",
-    keepAliveHint: "About once a day, AgEnD renews this usage sign-in with Claude Code's own status check, run in the sign-in's own folder. No model request, and never where the agents run.",
+    keepAliveHint: "Before the usage sign-in expires, AgEnD runs Claude Code's status check in the separate usage folder. This sends no model request.",
     on: "Keep connection alive is on.", off: "Keep connection alive is off.", failed: "That didn't work. Try again.",
     disconnected: "Usage sign-in disconnected.",
   },
@@ -34,10 +36,12 @@ register("accountsUsageSignin", {
     connect: "連接", reconnect: "重新登入", disconnect: "中斷連接",
     connected: "已連接", notConnected: "未連接", plan: "方案：{0}",
     endsSoon: "這個用量登入可能會在 {0} 結束。重新登入才能繼續讀取用量。",
+    pending: "等待更新",
+    pendingHint: "Claude 尚未更新這個用量登入。你可以重新登入，查看方案和各模型的限額。",
     ended: "這個用量登入已結束。重新登入才能讀取用量。",
     different: "這個登入看起來和 Agent 的 setup-token 不是同一個帳號，所以「用量」顯示的是 Agent 自己的數字。請檢查帳號，或中斷連接。",
     keepAlive: "保持連接",
-    keepAliveHint: "AgEnD 大約每天一次，在這個用量登入自己的資料夾裡執行 Claude Code 的狀態檢查來續期。不會呼叫模型，也不會在 Agent 執行的地方進行。",
+    keepAliveHint: "用量登入到期前，AgEnD 會在獨立的用量資料夾裡執行 Claude Code 的狀態檢查。這不會向模型送出請求。",
     on: "已開啟保持連接。", off: "已關閉保持連接。", failed: "沒有成功，請再試一次。",
     disconnected: "已中斷用量登入。",
   },
@@ -70,16 +74,17 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
       if (ok && typeof onSaved === "function") { try { await onSaved(); } catch { /* the next read shows it */ } }
     } finally { if (live.current) setBusy(false); }
   };
-  const state = u.ended ? "ended" : u.connected ? "connected" : "none";
+  const state = u.ended ? "ended" : u.renewalPending ? "pending" : u.connected ? "connected" : "none";
   const needsSignIn = state !== "connected" || u.endsSoon === true;
   return html`<div class="s-account-usage-signin" data-usage-signin=${state}>
     <span class="s-usage-signin-head"><strong>${tu("label")}</strong><${InfoTip} text=${tu("hint")} name=${tu("label")} />
-      <span class=${`tag s-auth-state is-${state === "connected" ? "usable" : state === "ended" ? "not_signed_in" : "unknown"}`}>${state === "connected" ? tu("connected") : tu("notConnected")}</span>
+      <span class=${`tag s-auth-state is-${state === "connected" ? "usable" : state === "ended" ? "not_signed_in" : "unknown"}`}>${state === "connected" ? tu("connected") : state === "pending" ? tu("pending") : tu("notConnected")}</span>
       ${u.plan ? html`<small>${tu("plan", u.plan)}</small>` : null}</span>
     <span class="s-actions">
       ${needsSignIn ? html`<button type="button" class=${state === "connected" ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled=${busy || blocked} onClick=${() => openUsageSignIn(row.profile)}>${state === "none" ? tu("connect") : tu("reconnect")}</button>` : null}
       ${state !== "none" ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${() => act({ disconnect: true }, tu("disconnected"))}>${tu("disconnect")}</button>` : null}
     </span>
+    ${state === "pending" ? html`<p class="note" data-usage-signin-pending>${tu("pendingHint")}</p>` : null}
     ${state === "ended" ? html`<p class="note" data-usage-signin-ended>${tu("ended")}</p>` : null}
     ${state === "connected" && u.endsSoon && u.endsAt ? html`<p class="note" data-usage-signin-ends-soon>${tu("endsSoon", stamp(u.endsAt))}</p>` : null}
     ${state === "connected" && u.seat === "different" ? html`<p class="note" data-usage-signin-different>${tu("different")}</p>` : null}

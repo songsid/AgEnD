@@ -168,6 +168,13 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
   if (!dir) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
   if (live) return live;
+  // A successful status command can leave a due token untouched. Share a short
+  // backoff across reads and the keeper without moving lastAt on skipped attempts.
+  const previous = readSettings(dataDir).get(profile);
+  if (previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
+    const elapsed = now() - previous.lastAt;
+    if (elapsed >= 0 && elapsed < USAGE_SIGNIN_CHECK_MS) return Promise.resolve("transient");
+  }
   const p = (async (): Promise<UsageSigninOutcome> => {
     const before = readUsageSigninLogin(dir);
     if (before.state !== "ok") return "needs_sign_in";
@@ -201,7 +208,7 @@ export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninSta
   for (const profile of claudeUsageSigninProfiles(dataDir)) {
     const s = settings.get(profile);
     if (s?.keepAlive === false) continue;
-    if (s?.lastAt !== undefined && now() >= s.lastAt && now() - s.lastAt < USAGE_SIGNIN_REFRESH_WINDOW_MS) continue;
+
     const dir = claudeUsageSigninDir(dataDir, profile)!;
     if (!usageSigninDue(readUsageSigninLogin(dir), now())) continue;
     await refreshUsageSignin(dataDir, profile, run, now);
@@ -232,6 +239,8 @@ export interface UsageSigninView {
   connected: boolean;
   /** The stored login says it is over (blanked after a refused refresh): sign in again. */
   ended?: true;
+  /** The access token is expired but the CLI still holds a refresh grant. */
+  renewalPending?: true;
   plan?: string;
   /** The stored end of the sign-in, ISO. */
   endsAt?: string;
@@ -250,9 +259,12 @@ export function usageSigninView(dataDir: string, profile: string, now: number = 
   const keepAlive = s.keepAlive !== false;
   const login = dir ? readUsageSigninLogin(dir) : { state: "missing" as const };
   if (login.state === "missing") return { connected: false, keepAlive };
-  const ended = login.state === "ended" || s.lastOutcome === "needs_sign_in";
+  // The current login supersedes old outcomes after a person signs in again.
+  const ended = login.state === "ended";
+  const renewalPending = !ended && login.expiresAt !== undefined && login.expiresAt <= now;
   return {
-    connected: !ended, ...(ended ? { ended: true as const } : {}), keepAlive,
+    connected: !ended && !renewalPending, ...(ended ? { ended: true as const } : {}), keepAlive,
+    ...(renewalPending ? { renewalPending: true as const } : {}),
     ...(login.plan ? { plan: login.plan } : {}),
     ...(login.endsAt !== undefined ? { endsAt: new Date(login.endsAt).toISOString() } : {}),
     ...(!ended && login.endsAt !== undefined && login.endsAt - now <= USAGE_SIGNIN_ENDS_SOON_MS ? { endsSoon: true as const } : {}),

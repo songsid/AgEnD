@@ -52,6 +52,19 @@ const rowOf = (backend: string, acct: string) => card(backend).querySelector(`.s
 const text = (el: any) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
 describe("Settings → Agents → Accounts (#3212)", () => {
+  it.each(["en", "zh-TW"])("an expired access token with a refresh grant offers sign-in again while renewal is pending (%s)", async language => {
+    i18n.setLang(language, { store: false });
+    view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[2],
+      credential: { source: "managed", kind: "setup-token", state: "verified" },
+      usageSignin: { connected: false, renewalPending: true, keepAlive: true, lastOutcome: "transient" },
+    }] }] };
+    await mount();
+    const line = rowOf("claude-code", "work").querySelector("[data-usage-signin=pending]");
+    expect(text(line?.querySelector(".s-auth-state"))).toBe(language === "en" ? "Renewal pending" : "等待更新");
+    expect(text(line.querySelector(".s-actions"))).toContain(language === "en" ? "Sign in again" : "重新登入");
+    expect(text(line.querySelector("[data-usage-signin-pending]"))).toContain("Claude");
+    expect(line.querySelector("[data-usage-signin-ended]")).toBeNull();
+  });
   it.each(["en", "zh-TW"])("labels an external setup-token without hiding the account meter (%s)", async language => {
     i18n.setLang(language, { store: false });
     view = { clis: [{ ...VIEW.clis[0], rows: [{ ...VIEW.clis[0]!.rows[0], envSetupToken: true, usageSubscription: "ended" }] }] };
