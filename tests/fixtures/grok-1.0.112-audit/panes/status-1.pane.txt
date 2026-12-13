@@ -1,0 +1,39 @@
+  master /r/work/memory                                                                      1.8k / 256k │ [Dashboard]
+     /memory ta┌─ Memory ───────────────────────────────────────────────────────────────────────── [✗] ─┐
+               │                                                                                        │
+               │  Nothing remembered yet.                                                               │
+               │                                                                                        │
+               │  • Keep working. Notes are saved automatically after each completed turn.              │
+               │  • /remember <note> saves something specific right now.                                │
+               │  • /dream organizes saved notes into topics.                                           │
+               │                                                                                        │
+               │  Grok Build remembers conventions, decisions, and project facts across                 │
+               │  sessions so you don't have to repeat yourself. Notes live in workspace                │
+               │  memory for this repository and global memory shared across all your                   │
+               │  projects; each has a generated MEMORY.md index that fills in as notes                 │
+               │  are saved.                                                                            │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │                                                                                        │
+               │  Memory enabled for this session.                                                      │
+  ╭────────────│                                                                                        │────────────╮
+  │ ❯          │                     t turn off  |  Ctrl+F fullscreen  |  Esc close                     │            │
+  ╰────────────└────────────────────────────────────────────────────────────────────────────────────────┘ys-approve ─╯
