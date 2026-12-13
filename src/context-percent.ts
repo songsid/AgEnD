@@ -37,9 +37,52 @@ export function parseTokenContextRatio(pane: string): TokenContextRatio | null {
 }
 
 /**
+ * Extract context USED percentage from a captured Muse pane. Muse shows no
+ * persistent percentage (idle/busy screens carry none), only the `/status`
+ * CONTEXT row ("CONTEXT 98% left · 23.2K used / 1008K"). The generic parser
+ * below misreads conversation and tool text ("(100%)", "4/4 ✓", "100% >")
+ * as usage and keeps stale pre-compaction lines after "Context compacted",
+ * so Muse panes must only trust their own CONTEXT row. A compaction marker
+ * resets the read: everything above it is pre-compaction and stale.
+ */
+export function parseMuseContextPercent(pane: string): number | null {
+  const lines = pane.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    // Post-compaction: older lines (a stale high CONTEXT row) must not stick.
+    if (/context\s+compacted/i.test(line)) return null;
+    if (!/context/i.test(line)) continue;
+    const left = line.match(/context\s+(\d+)%\s+left/i);
+    if (left) {
+      const remaining = parseInt(left[1], 10);
+      if (remaining >= 0 && remaining <= 100) return 100 - remaining;
+      continue;
+    }
+    const used = line.match(/context\s+(\d+)%\s+used/i);
+    if (used) {
+      const percentage = parseInt(used[1], 10);
+      if (percentage >= 0 && percentage <= 100) return percentage;
+      continue;
+    }
+    const ratio = line.match(/([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)/);
+    if (ratio) {
+      const usedTokens = tokenCount(ratio[1]);
+      const totalTokens = tokenCount(ratio[2]);
+      if (Number.isFinite(usedTokens) && Number.isFinite(totalTokens)
+        && totalTokens > 0 && usedTokens >= 0 && usedTokens <= totalTokens) {
+        return usedTokens / totalTokens * 100;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Extract context USED percentage from a captured CLI pane. Invalid candidates
  * are ignored rather than clamped so an unrelated line cannot hide a valid
- * status line earlier in the capture.
+ * status line earlier in the capture. Muse panes must use
+ * parseMuseContextPercent instead: this generic parser misreads their
+ * conversation text as usage.
  */
 export function parseContextPercent(pane: string): number | null {
   const lines = pane.split("\n");

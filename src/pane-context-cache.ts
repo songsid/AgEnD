@@ -1,4 +1,4 @@
-import { parseContextPercent, parseTokenContextRatio, type TokenContextRatio } from "./context-percent.js";
+import { parseContextPercent, parseMuseContextPercent, parseTokenContextRatio, type TokenContextRatio } from "./context-percent.js";
 
 /** Captured pane owner; the producer keeps this operation permanently revoked after replacement/stop. */
 export interface PaneContextSource {
@@ -65,8 +65,12 @@ export class PaneContextCache {
       if (!this.current(entry.source)) return;
       const pane = await entry.source.capture();
       if (!this.current(entry.source)) return;
-      const tokenRatio = entry.backend === "grok" ? parseTokenContextRatio(pane) : null;
-      value = { context: tokenRatio?.percentage ?? parseContextPercent(pane), tokenRatio };
+      if (entry.backend === "muse") {
+        value = { context: parseMuseContextPercent(pane), tokenRatio: null };
+      } else {
+        const tokenRatio = entry.backend === "grok" ? parseTokenContextRatio(pane) : null;
+        value = { context: tokenRatio?.percentage ?? parseContextPercent(pane), tokenRatio };
+      }
     } catch { /* unavailable remains unknown, as with the prior scrape */ }
     finally {
       // Forget/re-create, cancel, stop, respawn and a new pane cannot accept this old result.
