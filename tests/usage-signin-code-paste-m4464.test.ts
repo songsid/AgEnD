@@ -241,6 +241,27 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(logout).not.toHaveBeenCalled();
     expect(existsSync(claudeUsageSigninDir(h.dir, "Han2")!)).toBe(true);
   });
+  it("a Disconnect holding its logout reserves the profile: a usage sign-in and a second Disconnect are refused until it is done; then a sign-in starts (Prism)", async () => {
+    const h = fleet(true);
+    const dir = claudeUsageSigninDir(h.dir, "Han2")!;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let release!: () => void;
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockImplementation(() => new Promise(r => { release = () => r(undefined as never); }) as never);
+    const transport = { start: vi.fn(async () => {}), capture: vi.fn(async () => PANE), status: vi.fn(async () => ({ alive: true })), write: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+    (h.deps as any).transport = () => transport; (h.deps as any).checkAuth = async () => "invalid";
+    const disconnecting = h.fm.disconnectUsageSignin("Han2", "tab 1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logout).toHaveBeenCalledTimes(1);
+    await expect(h.service.begin(h.owner, USAGE), "another tab's Connect while the logout is held").rejects.toThrow("signin_busy");
+    await expect(h.service.begin(h.owner, { backend: "claude-code", profile: "han2", usage: true }), "the same account in another case").rejects.toThrow();
+    expect(await h.fm.disconnectUsageSignin("Han2", "tab 2"), "a second Disconnect").toBe(false);
+    expect(transport.start).not.toHaveBeenCalled();
+    release(); expect(await disconnecting).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    await h.service.begin(h.owner, USAGE);
+    expect(transport.start, "after the Disconnect, Connect starts").toHaveBeenCalledTimes(1);
+    await h.service.cancel(h.owner, USAGE);
+  });
   it("the fleet's transport for a usage target launches in the usage folder; for the account's own target, in the account's folder (Fable)", async () => {
     const h = fleet(true);
     const factory = vi.mocked(createStructuredSignInTransport);

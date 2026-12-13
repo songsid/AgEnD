@@ -38,6 +38,8 @@ export interface ProfileSignInSnapshot {
 export interface ProfileSignInDeps {
   /** The signed-in local admin session is still the one that asked. */
   allowed?(backend:string,profile:string,usage:boolean):boolean;
+  /** M-4464 (review): something else holds this login right now (the usage sign-in's Disconnect, until its folder is gone): a start is refused as busy. */
+  busy?(backend: string, profile: string, usage: boolean): boolean;
   current(owner: object): boolean;
   /** The host's own login window: the one every credential writer shares. */
   lock: LoginWindowLock;
@@ -159,6 +161,7 @@ export class ProfileSignIns {
     const usage = target.usage === true;
     if(this.deps.allowed?.(target.backend,target.profile,usage)===false)throw new Error(usage?"signin_profile_unknown":"signin_managed_credentials");
     const kind = this.account(target);
+    if (this.deps.busy?.(target.backend, target.profile, usage)) throw new Error("signin_busy");
     const previous = this.run;
     if (this.cleanupFailed(previous)) throw new Error("signin_cleanup_failed");
     if (previous && !this.terminal(previous)) {
