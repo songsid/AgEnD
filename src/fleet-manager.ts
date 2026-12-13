@@ -496,7 +496,7 @@ import { createRequire as createRequireForUpdate } from "node:module";
 import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
-import { installedChannel, updateNoticeKey } from "./update-check.js";
+import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
 import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
@@ -4242,6 +4242,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     kind: "press" | "unattended";
   }): Promise<boolean> {
     if (this.shuttingDown || this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !input.control.current()) return false;
+    if (!this.newerUpdateTarget(input.version)) return false;
     const claim = { startedAt: Date.now() };
     const hubOwned = input.hub ? { id: input.id, claim } : null;
     if (hubOwned) this.hubUpdateOwned = hubOwned;
@@ -37018,7 +37019,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         let current: string | null = null;
         try { current = this.runningAgendVersion(); } catch { /* unknown: the page compares nothing */ }
         const s = this.updateCheckState;
-        return { current, offer: s?.offer ?? null, hubRecommendation: this.hubRecommendedUpdate(), checkedAt: s?.checkedAt ?? null, checkFailed: s?.failed ?? false, preflight: this.updatePreflight };
+        const offer = current && s?.offer && this.semverGt(s.offer.version, current) ? s.offer : null;
+        return { current, offer, hubRecommendation: this.hubRecommendedUpdate(), checkedAt: s?.checkedAt ?? null, checkFailed: s?.failed ?? false, preflight: this.updatePreflight };
       },
       checkUpdateNow: allowLoginPath => this.checkUpdateNow(allowLoginPath),
       updateProgress: (): WebUpdateProgress | null => webProgressOf(readUpdateProgress(this.dataDir)),
@@ -37212,7 +37214,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const offer = pinned ? { version: pinned } : this.updateCheckState?.offer;
     if (!pinned && !this.updateCheckState?.offer?.installable) return { ok: false, status: 409, error: "nothing_to_install" };
-    if (!offer) return { ok: false, status: 409, error: "nothing_to_install" };
+    if (!offer || !this.newerUpdateTarget(offer.version)) return { ok: false, status: 409, error: "nothing_to_install" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
@@ -37279,29 +37281,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * fields compared as numbers). Sufficient for our X.Y.Z[-beta.N] scheme.
    */
   private semverGt(a: string, b: string): boolean {
-    const parse = (v: string) => {
-      const [core, pre] = v.replace(/^v/, "").split("-");
-      const nums = core.split(".").map(n => parseInt(n, 10) || 0);
-      return { nums: [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0], pre: pre ? pre.split(".") : [] };
-    };
-    const pa = parse(a), pb = parse(b);
-    for (let i = 0; i < 3; i++) {
-      if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] > pb.nums[i];
-    }
-    if (pa.pre.length === 0 && pb.pre.length === 0) return false;
-    if (pa.pre.length === 0) return true;   // a stable, b prerelease → a > b
-    if (pb.pre.length === 0) return false;  // a prerelease, b stable → a < b
-    const len = Math.max(pa.pre.length, pb.pre.length);
-    for (let i = 0; i < len; i++) {
-      const x = pa.pre[i], y = pb.pre[i];
-      if (x === undefined) return false; // a has fewer identifiers → a < b
-      if (y === undefined) return true;  // a has more identifiers → a > b
-      const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
-      if (xn && yn) { const dx = parseInt(x, 10), dy = parseInt(y, 10); if (dx !== dy) return dx > dy; }
-      else if (xn !== yn) return yn;     // numeric has lower precedence than alphanumeric
-      else if (x !== y) return x > y;    // both alphanumeric
-    }
-    return false; // identical
+    return (compareSemver(a, b) ?? 0) > 0;
+  }
+
+  private newerUpdateTarget(version: string): boolean {
+    try { return this.semverGt(version, this.runningAgendVersion()); }
+    catch { return false; }
   }
 
   // ── Health HTTP endpoint ─────────────────────────────────────────────
