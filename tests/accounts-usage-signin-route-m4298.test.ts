@@ -39,7 +39,7 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { add, keep, disconnect, renew, check, token, origin, session, call };
+    return { sessions, add, keep, disconnect, renew, check, token, origin, session, call };
   }
 
   it("the admin session sets the switch and disconnects — never + Add account", async () => {
@@ -61,6 +61,20 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("POST", noCsrf, body)).status).toBe(401);
     expect((await f.call("GET", f.session())).status).toBe(405);
     expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length, f.add.mock.calls.length]).toEqual([0, 0, 0]);
+  });
+  it.each(["revoked", "replaced"])("refuses the result when the original admin is %s during renewal", async mode => {
+    const f = await fixture(), headers = f.session();
+    const other = f.sessions.create({ tier: "admin", surface: "local", label: "Other admin", tokenEpoch: tokenEpoch(f.token) });
+    let stillCurrent: boolean | undefined;
+    f.renew.mockImplementationOnce(async (_profile, current) => {
+      vi.spyOn(f.sessions, "authenticate").mockReturnValue(mode === "revoked" ? null : other.record);
+      stillCurrent = current();
+      return "renewed";
+    });
+    expect(await f.call("POST", headers, { profile: "work", renew: true })).toEqual({
+      status: 409, body: { error: "accounts_session_changed" },
+    });
+    expect(stillCurrent).toBe(false);
   });
   it("only an admin session with CSRF can request a manual renewal", async () => {
     const f = await fixture(), body = { profile: "work", renew: true };

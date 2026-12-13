@@ -9,7 +9,7 @@
  * Fixtures only; every CLI/native effect is a stub.
  */
 import { createServer, request, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, renameSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -282,6 +282,80 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     vi.setSystemTime(Date.now() + 120_000);
     await check();
     expect(h.status).toHaveBeenCalledTimes(mode === "sign-in" ? 4 : 5);
+  });
+  it.each([null, 1])("never sends a model request after status returns %s", async code => {
+    const h = renewable();
+    h.status.mockResolvedValueOnce({ code, loggedIn: true });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a changed but still expired grant is neither renewed nor eligible for fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => { h.save(Date.now() - 1); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a blanked login with the same expiry is no longer due", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file, JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() - 1000, accessToken: "", refreshToken: "" } }));
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a profile withdrawn during status cannot use the fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.fm.usageSigninOffered.mockReturnValue(false);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a replacement file with identical dates cannot inherit the press", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file + ".new", readFileSync(h.file));
+      renameSync(h.file + ".new", h.file);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("refuses a hardlink created while status runs even when expiry advances", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.save(Date.now() + 3600_000);
+      linkSync(h.file, h.file + ".link");
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.skipIf(process.platform === "win32").each(["hardlink", "directory"])("refuses a linked %s before status", async kind => {
+    const h = renewable();
+    if (kind === "hardlink") linkSync(h.file, h.file + ".link");
+    else {
+      renameSync(h.dir, h.dir + "-real");
+      symlinkSync(h.dir + "-real", h.dir);
+    }
+    expect(await h.renew()).toBe("ended");
+    expect(h.status).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a different due expiry found by the keeper starts a fresh retry schedule", async () => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    h.save(Date.now() - 1);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
   });
   it("manual renewal tries status first and one fixed fallback in the usage folder, then checks the file", async () => {
     const h = renewable();
