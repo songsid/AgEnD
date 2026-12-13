@@ -1,0 +1,50 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /tmp/agend-audit/w/adx346
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its
+ repository. Your answer holds for this session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or
+ everything below it.
+
+ Security guide
+
+ ❯ No, start without it
+   Yes, add it
+
+ enter to confirm · esc to exit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

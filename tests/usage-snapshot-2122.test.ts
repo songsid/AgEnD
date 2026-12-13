@@ -21,13 +21,42 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const { addTurn, emptyLedger } = await import("../src/cache-ledger.js");
 const { CacheService } = await import("../src/cache-service.js");
 const { buildUsageReport } = await import("../src/usage-report.js");
-const { readDays } = await import("../src/usage-rollup.js");
+const { emptyDays, readDays } = await import("../src/usage-rollup.js");
 
 const HOUR = 3_600_000, DAY = 86_400_000;
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); hold.gate = null; });
 
 describe("usageData: one coherent snapshot per instance", () => {
+  it("keeps only the requested UTC buckets after the checkpoint in an hourly snapshot", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agend-2122-hour-snapshot-")); dirs.push(root);
+    const now = Date.UTC(2026, 11, 11, 12), ledger = emptyLedger();
+    const inst = { name: "agent", backend: "claude-code", workingDirectory: root, ledgerPath: join(root, "cache-ledger.json") };
+    for (const h of [now - 3 * HOUR, now - 2 * HOUR, now - HOUR, now]) {
+      addTurn(ledger, { kind: "claude", ino: 1, offset: 0 }, {
+        t: h, model: "claude-opus-4-5", prompt: 100, uncached: 100, read: 0, write5m: 0, write1h: 0, write: null, output: 20,
+      }, 0, "work");
+    }
+    const checkpoint = now - 2 * HOUR;
+    writeFileSync(inst.ledgerPath, JSON.stringify(ledger));
+    writeFileSync(join(root, "usage-days.json"), JSON.stringify({ ...emptyDays(), checkpoint, coverage: [[now - DAY, now]] }));
+    const svc = new CacheService({
+      instances: () => [inst], claudeProjectsDir: () => root, claudeKey: () => "agent", codexSessionsDir: () => root,
+      listRollouts: () => [], metaPath: join(root, "meta.json"), now: () => now,
+    });
+    vi.spyOn(svc, "start").mockImplementation(() => {});
+    vi.spyOn(svc, "kick").mockResolvedValue(undefined);
+    const range = { kind: "hours", fromMs: checkpoint + 1, toMs: now, backend: "claude-code", profile: "work" } as const;
+    const full = await svc.usageData(), hourly = await svc.usageData(range);
+    expect(Object.keys(hourly.instances[0]!.ledger.hours)).toEqual([String(now - HOUR)]);
+    expect(hourly.instances[0]!.days).toMatchObject({ checkpoint, rows: [], coverage: [] });
+    const report = (data: typeof full) => buildUsageReport({ now, zone: "Asia/Taipei", range, group: "instance", messages: [], scanning: data.scanning,
+      instances: data.instances.map(({ inst, ...rest }) => ({ ...rest, name: inst.name, backend: inst.backend, team: null })) });
+    expect(report(hourly)).toEqual(report(full));
+    expect(report(hourly).totals.requests).toBe(1);
+    await svc.stop();
+  });
+
   it("A's hour folded and pruned by a pass while B is being read: the report counts it exactly once", async () => {
     const root = mkdtempSync(join(tmpdir(), "agend-2122s-")); dirs.push(root);
     const t0 = Date.UTC(2026, 9, 18, 12), hourA = t0 - 30 * DAY - (t0 % HOUR);   // inside the 31 days at t0

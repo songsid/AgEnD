@@ -1,10 +1,13 @@
 /** Native adapter for the closed driver. Tests inject TerminalBackend; never a fleet pane. */
+import { claudeSubscriptionArgs } from "./claude-env-login.js";
+import { claudeUsageSigninEnv, ensureClaudeUsageSigninDir } from "./usage/claude-usage-signin.js";
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { fingerprintStore, storeWrittenSince } from "./credential-store-proof.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { TmuxTerminalBackend, shellQuote, segmentInput, type TerminalBackend } from "./web-terminal.js";
+import { codexHostSelection } from "./codex-host-selection.js";
 import type { StructuredSignInLaunch, StructuredSignInTransport } from "./structured-signin.js";
 import { hostFacts, hostIds } from "./cli-registry.js";
 import { credentialHomeSpec, credentialProfileArgs, credentialProfileEnv, credentialProfileHome, isCredentialProfileName, prepareCredentialProfileHome } from "./backend/credential-profile.js";
@@ -58,6 +61,20 @@ export function structuredSignInProfileEnvironment(dataDir: string, backend: str
   return env;
 }
 
+/**
+ * M-4464: what a profile's usage-only sign-in adds to the environment: its usage folder and nothing else (`claudeUsageSigninEnv`). Only a NAME comes in; the
+ * account must exist (its own folder, made by Add). Throws as `structuredSignInProfileEnvironment` does.
+ */
+export function structuredSignInUsageEnvironment(dataDir: string, backend: string, profile: string): Record<string, string> {
+  if (typeof profile !== "string" || !isCredentialProfileName(profile)) throw new Error("signin_profile_invalid");
+  if (backend !== "claude-code") throw new Error("signin_profile_unsupported");
+  if (!accountFolderThere(dataDir, backend, profile)) throw new Error("signin_profile_unknown");
+  let dir: string | null = null;
+  try { dir = ensureClaudeUsageSigninDir(dataDir, profile); } catch { dir = null; }
+  if (!dir) throw new Error("signin_profile_failed");
+  return claudeUsageSigninEnv(dir);
+}
+
 export interface StructuredSignInTransportOptions {
   native?: TerminalBackend;
   env?: NodeJS.ProcessEnv;
@@ -65,6 +82,11 @@ export interface StructuredSignInTransportOptions {
   backend?: string;
   dataDir?: string;
   claudeNativeSwitchOffered?: () => Promise<boolean>;
+  /**
+   * M-4464: the profile's usage-only Claude sign-in. The login goes to the profile's usage folder (`claudeUsageSigninDir`, made 0700 as M-4298's window makes it) and
+   * nowhere else: the profile's own folder is not prepared, read or written, so a setup-token its agents use stays as it is. Claude Code only.
+   */
+  usage?: boolean;
 }
 
 export function createStructuredSignInTransport(options: StructuredSignInTransportOptions = {}): StructuredSignInTransport {
@@ -92,9 +114,10 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
         claude = argv[0] === "claude";
         if (spec.profile !== undefined) {
           if (!options.backend || !options.dataDir) throw new Error("signin_profile_unsupported");
-          Object.assign(environment, structuredSignInProfileEnvironment(options.dataDir, options.backend, spec.profile));
+          if (options.usage) Object.assign(environment, structuredSignInUsageEnvironment(options.dataDir, options.backend, spec.profile));
+          else Object.assign(environment, structuredSignInProfileEnvironment(options.dataDir, options.backend, spec.profile));
           // AGEND-119: a CLI told its account by an argument (agy --app_data_dir <folder> acp --login) gets it right after the binary; the folder is the one the check above made.
-          const args = credentialProfileArgs(options.dataDir, options.backend, spec.profile);
+          const args = options.usage ? [] : credentialProfileArgs(options.dataDir, options.backend, spec.profile);
           if (args.length) {
             argv = [spec.argv[0]!, ...args, ...spec.argv.slice(1)];
             const facts = hostFacts(options.backend, "namedAccounts"), backend = options.backend, dataDir = options.dataDir, profile = spec.profile;
@@ -106,11 +129,15 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
             keptIn = () => !!storePath && storeWrittenSince(storePath, before);
           }
         }
+        if (claude && argv[1] === "auth" && argv[2] === "login") argv = [argv[0]!, ...claudeSubscriptionArgs(environment), ...argv.slice(1)];
         const envArgs = Object.entries(environment).map(([key, value]) => shellQuote(`${key}=${value}`)).join(" ");
+        const codex = argv[0] === "codex" ? codexHostSelection(options.dataDir) : null;
+        if (codex) argv = [codex.binary, ...argv.slice(1)];
         // Exec closes the shell boundary after the fixed login command exits.
         // Neither this spec nor env values come from browser-provided bytes.
         const login = "exec " + argv.map(shellQuote).join(" ");
-        const command = spec.logoutArgv ? spec.logoutArgv.map(shellQuote).join(" ") + " && " + login : login;
+        const logoutArgv = codex && spec.logoutArgv?.[0] === "codex" ? [codex.binary, ...spec.logoutArgv.slice(1)] : spec.logoutArgv;
+        const command = logoutArgv ? logoutArgv.map(shellQuote).join(" ") + " && " + login : login;
         dir = mkdtempSync(join(tmpdir(), "agend-signin-"));
         touched = true;
         await native.start({ socket, command: `exec env -i ${envArgs} sh -c ${shellQuote(command)}`, cwd: dir,

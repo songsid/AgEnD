@@ -299,10 +299,21 @@ describe("M-3307: the switch to Claude's native install and the npm copy's remov
     expect(h.store.get(sw.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toMatch(/Claude's native install: run claude\.ai\/install\.sh for \d+\.\d+\.\d+/);
     expect(h.store.get(rm.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toMatch(/npm -g uninstall @anthropic-ai\/claude-code/);
   });
+  it("M-4436: Codex selection and npm retirement each get their own confirmation and summary", async () => {
+    const h = harness({ enrolled: true }), s = h.session("code", "lan");
+    const sw = await send(h, s, "/ui/host-native-switch", { backend: "codex" });
+    await vi.waitFor(() => expect(h.stateOf(sw, s)).toBe("applied"));
+    expect(h.starts.map(x => [x.backend, x.mode])).toEqual([["codex", "native"]]);
+    const rm = await send(h, s, "/ui/host-npm-remove", { backend: "codex" });
+    await vi.waitFor(() => expect(h.stateOf(rm, s)).toBe("applied"));
+    expect(h.starts.map(x => [x.backend, x.mode])).toEqual([["codex", "native"], ["codex", "remove-npm"]]);
+    expect(h.store.get(sw.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toMatch(/Switch this Fleet to standalone Codex \d+\.\d+\.\d+/);
+    expect(h.store.get(rm.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toContain("Remove the npm copy of Codex from this computer.");
+  });
   it("any other CLI, or any extra field, is refused before it is proposed; the public link's read session, a guest and a hand-built POST start nothing", async () => {
     const h = harness({ enrolled: true });
     const admin = h.session("code", "lan");
-    for (const body of [{ backend: "codex" }, { backend: "claude-code", target: "9.9.9" }, {}]) {
+    for (const body of [{ backend: "grok" }, { backend: "claude-code", target: "9.9.9" }, { backend: "codex", path: "/tmp/codex" }, {}]) {
       for (const path of ["/ui/host-native-switch", "/ui/host-npm-remove"]) {
         const r = await send(h, admin, path, body);
         expect([path, r.status, r.body.error]).toEqual([path, 400, "install_args"]);

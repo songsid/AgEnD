@@ -61,12 +61,12 @@ describe("2.1.322 file-send card (Gap A)", () => {
     expect(claudeFileSendCardActive(DANGER)).toBe(false);
     const d = hit(backend.getRuntimeDialogs!(), DANGER)!;
     expect(d.interactionKind).toBe("dangerous_command");
-    expect(d.keys).toEqual(["Down", "Enter"]);
+    expect(d.keys).toEqual(["Down"]);   // Prism #5165 P1: Enter on a later poll that sees No
   });
 
   it("negative control: the lead row quoted in the transcript above a dangerous-command card does not make it a file send", () => {
     const quoted = DANGER.replace("❯ DANGER go", "❯ DANGER go\n  This call sends 1 file from this computer");
     expect(claudeFileSendCardActive(quoted)).toBe(false);
-    expect(hit(backend.getRuntimeDialogs!(), quoted)!.keys).toEqual(["Down", "Enter"]);
+    expect(hit(backend.getRuntimeDialogs!(), quoted)!.keys).toEqual(["Down"]);
   });
 });

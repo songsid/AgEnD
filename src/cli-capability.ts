@@ -91,7 +91,7 @@ export interface HostCapabilities {
    * release, so the button runs `command` as it is (no `{version}`) and the CLI goes to the newest release the vendor serves, which AgEnD has NOT audited. The page says so on
    * the button; every other rule (the held change, the asker's code, no public link, the install switch on a paired computer, the publisher's signature) is the same.
    */
-  readonly update: Cap<{ binary: string; command: string; release?: "latest-unaudited" }>;
+  readonly update: Cap<{ binary: string; command: string; release?: "latest-unaudited"; nativeMigration?: "install" | "select" }>;
   /** `/login <name>` in chat: the names it accepts besides the id, and what it does. */
   readonly chatLogin: Cap<{ aliases: readonly string[]; mode: ChatLoginMode }>;
   /** The dashboard can sign this CLI in (the browser-terminal flow, `dashboardSignInSupported`); `named`: a named account too. */

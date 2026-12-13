@@ -270,7 +270,8 @@ export function LogRow({ x, prev, paths, chat, compact, latest }) {
   // said show two lines of their text until opened. Nothing in here scrolls: a long output is cut per step ("Show all").
   const chev = html`<span class="log-chev" aria-hidden="true"><${Icon} name="chevron" size=${12} /></span>`;
   const line = (icon, label, tail, can, cls) => {
-    const inner = html`<span class="log-icon" aria-hidden="true"><${Icon} name=${icon} size=${14} /></span>${label}<span class="grow"></span>${tail || null}${can ? chev : html`<span class="log-chev none" aria-hidden="true"></span>`}`;
+    const done = chat && x.kind === "tool" && x.status === "done" && !x.background && !x.exitCode;
+    const inner = html`<span class="log-icon" aria-hidden="true" data-tool-done=${done ? x.id : null}><${Icon} name=${done ? "check" : icon} size=${14} /></span>${label}<span class="grow"></span>${tail || null}${can ? chev : html`<span class="log-chev none" aria-hidden="true"></span>`}`;
     return can
       ? html`<button type="button" class=${`log-head log-fold log-toggle${cls ? ` ${cls}` : ""}`} aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen(!open)}>${inner}</button>`
       : html`<div class="log-head">${inner}</div>`;

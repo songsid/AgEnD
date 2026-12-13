@@ -770,6 +770,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
       instance, sender: displayLabel(senderLabel), role: "status", text: out.text, ts: new Date().toISOString(),
       ...(out.textLinks.length ? { links: out.textLinks } : {}),
       ...(posted ? { channel: true } : {}),
+      crossInstance: true,                     // M-4432: one agent's message to another (the chat's focus mode hides it)
       ...(requestView?{requestProvenance:requestView.view}:{}),
     });
   };
@@ -1412,6 +1413,7 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     effortLevelsFor?(n: string): string[];
     effortStrategyFor?(n: string): "runtime" | "restart" | "unsupported";
     resolveInstanceEffort?(n: string): { effort: string | null; source: string };
+    observedEffortFor?(n: string): string | null;
     backendNameForInstance?(n: string): string;
   };
   const strategy = fm.effortStrategyFor?.(name) ?? "unsupported";
@@ -1425,6 +1427,8 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     // than parse a sentinel string.
     effort: supported ? resolved.effort : null,
     source: supported ? resolved.source : "unsupported",
+    // M-4466: with none set, the level the CLI reports in use (Claude Code's statusline); null when it reports none.
+    observed_effort: supported && !resolved.effort ? fm.observedEffortFor?.(name) ?? null : null,
     available_levels: levels,
     // "restart" warns the agent that changing this costs a respawn — worth
     // knowing before it changes its own effort mid-task.

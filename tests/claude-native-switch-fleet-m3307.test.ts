@@ -122,7 +122,7 @@ describe("M-3307: switch to Claude's native install", () => {
 
   it("another CLI cannot be switched", async () => {
     const { fm, reporter } = fleet();
-    expect(await fm.startWebInstall("codex", reporter(), undefined, "native")).toEqual({ refused: "unsupported" });
+    expect(await fm.startWebInstall("grok", reporter(), undefined, "native")).toEqual({ refused: "unsupported" });
   });
 });
 

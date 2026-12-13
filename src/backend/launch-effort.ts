@@ -7,7 +7,8 @@
  *    option and not start — verified: grok 1.0.46 and agy 1.3.4 exit on an unknown flag, claude 2.1.299 too), and
  *  - the level is one it takes: the values its help lists (claude, agy), grok's known three (its help lists none,
  *    and it takes any string at parse time — verified with 1.0.46), or for codex the levels the model's own catalog
- *    entry lists (codex 0.162.1 launches with any `model_reasoning_effort`, "bogus" included, and the API would
+ *    entry lists (M-4438: the menu levels for an explicit model absent from a readable default-provider catalog).
+ *    (codex 0.162.1 launches with any `model_reasoning_effort`, "bogus" included, and the API would
  *    refuse it at the first turn).
  * Anything else launches without the flag and says why in a quiet note (daemon.log and the Log tab), never a channel
  * notice. A resumed session gets the flag too (verified: claude `--continue`/`--resume` with `--effort`, codex
@@ -154,8 +155,8 @@ export function resolveAgyLaunch(
 }
 
 /**
- * codex: `-c model_reasoning_effort="<level>"` when the model's own catalog entry lists the level. `-c` is in every
- * codex AgEnD runs; what it does not check is the value, so the catalog is the gate.
+ * codex: `-c model_reasoning_effort="<level>"` when the launch metadata allows the level. `-c` is in every
+ * codex AgEnD runs; what it does not check is the value, so the caller supplies the allowed levels.
  */
 export function codexEffort(
   effort: string | undefined, catalog: { model: string | null; levels: string[] | null; unproven?: boolean },

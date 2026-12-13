@@ -314,7 +314,8 @@ import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./schedul
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
-import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
+import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel, statuslineEffort } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
 import { WebhookEmitter } from "./webhook-emitter.js";
@@ -518,12 +519,14 @@ import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback
 import { admitProfileLogin, LoginController, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
+import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
+import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
 import { cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
-import { createStructuredSignInTransport } from "./structured-signin-transport.js";
+import { createStructuredSignInTransport, structuredSignInEnvironment } from "./structured-signin-transport.js";
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
@@ -567,7 +570,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -694,7 +697,8 @@ type ReconcileObserver = (
   error?: string,
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -2468,6 +2472,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         handOffInFlight: this.handOffsInFlight.has(name),
         ipcConnectInFlight: this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name),
         pendingIdleGated: this.hasPendingIdleGatedDelivery(name), webEchoTail: this.webChannelEchoTails.has(name),
+        pasteQueued: this.daemons.get(name)?.hasQueuedPaste?.() === true,
       };
     });
     return {
@@ -6650,7 +6655,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const generation = this.settingsGeneration;
     const current = (): boolean => !this.shuttingDown && this.settingsGeneration === generation;
     const baselines = this.settingsBaselineReader = new SettingsBaselines({ dataDir: this.dataDir, configPath: () => this.configPath,
-      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown],
+      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown, codexHostSelection(this.dataDir)],
       generalLocation: input => this.previewGeneralLocation(input),
       requestContextControl: () => this.requestContextControl?.snapshot() ?? null,
       hubMembership: raw => hubMembershipSettings(raw),
@@ -25266,7 +25271,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   async usageReport(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup; only?: string }): Promise<import("./usage-report.js").UsageReport> {
     const { buildUsageReport } = await import("./usage-report.js");
-    const data = await this.cacheServiceFor().usageData();
+    const data = await this.cacheServiceFor().usageData(params.range.kind === "hours" ? params.range : undefined);
     const team = new Map<string, string>();
     for (const [t, cfg] of Object.entries(this.fleetConfig?.teams ?? {})) for (const m of cfg?.members ?? []) if (!team.has(m)) team.set(m, t);
     const now = Date.now();
@@ -28740,6 +28745,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !this.shuttingDown && typeof record.handle === "string" && this.webSessions?.findByHandle(record.handle) === owner
       && this.isLocalAdminSession(record.handle);
   }
+  /** Authenticate the subscription in the same clean environment as the sign-in child. */
+  private checkClaudeSubscription(profileEnv?: Record<string, string>): Promise<AuthCheckResult> {
+    const env = { ...structuredSignInEnvironment(process.env), ...profileEnv };
+    return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!, env, claudeSubscriptionArgs(env), true);
+  }
+
   /** #2599: default-account controls share the exact writer reservation with chat/profile/install. */
   get browserBackendSignIns(): BrowserBackendSignIns {
     return this.browserBackendSignInsInstance ??= new BrowserBackendSignIns({
@@ -28751,7 +28762,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
-      checkAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
+      checkClaudeAgentAuth: () => checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!),
+      checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
@@ -28773,7 +28785,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         if (event.phase === "done") {
           void this.backendAvailability.refresh([event.backend], { force: true }).catch(() => {});
-          if (launched) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
+          if (launched && !(event.backend === "claude-code" && this.claudeEnvToken(null))) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
         }
       },
     });
@@ -28786,18 +28798,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
-      allowed:(backend,profile)=>backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
+      // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
       installed: backend => this.isCliInstalledOffLoop(backend),
-      known: (backend, profile) => accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
+      known: (backend, profile, usage) => usage ? (accountFolderExists(this.dataDir, backend, profile) && this.usageSigninOffered(profile) ? "exists" : "unknown")
+        : accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
       add: (backend, profile) => {
         const result = addAccountProfile(this.dataDir, backend, profile, this.configuredProfileNames(backend));
         if (result.ok) this.logger.info({ backend, profile }, "Credential profile added by the first sign-in of an account the configuration names");
         return result.ok;
       },
-      checkAuth: (backend, profile) => {
+      checkAuth: (backend, profile, usage) => {
+        // M-4464: the usage folder's own login (never made by a read: no folder is not signed in).
+        if (usage) { const dir = claudeUsageSigninDir(this.dataDir, profile); return dir && existsSync(dir) ? this.checkClaudeSubscription(claudeUsageSigninEnv(dir)) : Promise.resolve("invalid" as const); }
         const launch = credentialProfileLaunch(this.dataDir, backend, profile);
+        if (launch && backend === "claude-code") return this.checkClaudeSubscription(launch.env);
         return launch ? checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args) : Promise.resolve("unknown" as const);
       },
       // AGEND-119: a CLI told its account by an argument (Antigravity) first proves the pin keeps a folder's sign-in in that folder (account-isolation.ts): asked about an empty scratch folder, never the account's own
@@ -28807,11 +28825,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return proveFolderIsolation(backend, launch => checkAuthSignedOut(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args));
       },
       transport: target => createStructuredSignInTransport({
-        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(),
+        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(), ...(target.usage === true ? { usage: true } : {}),
       }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_profile_signin", event); } catch { /* safe metadata only */ }
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
+        // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
+        if (event.usage === true) {
+          if (event.phase === "done") this.usageAfterSignIn();
+          this.needsYou?.poke();
+          // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
+          if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
+            const record = owner as SessionRecord;
+            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", event.profile), record.label, record.handle.slice(0, 8)));
+          }
+          return;
+        }
         if (event.phase === "done") {
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, event.profile);
@@ -28825,7 +28854,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)));
         }
         // A live CLI holds the old token in memory: the agents on THIS account (and no other) wake or restart, as after the other sign-in flows.
-        if (event.phase === "done" && launched) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
+        if (event.phase === "done" && launched && !(event.backend === "claude-code" && this.claudeEnvToken(event.profile))) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
       },
     });
   }
@@ -28994,11 +29023,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let machines: Awaited<ReturnType<MachineAccounts["list"]>> = [];
     if (remoteRuntimeEnabled()) { try { machines = await this.machineAccounts.list(); } catch (err) { this.logger.debug({ err: (err as Error).message }, "Computer accounts not read"); } }
     const view=buildAccountsView({ targets, diskProfiles, agents, classic, fleetDefaults, usage, keepAlive, machines, installShown: this.webHostInstalls.view()?.backend ?? null,
-      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown() });
+      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown(),
+      codexInstall: await this.codexInstallShown() });
     for(const cli of view.clis)for(const row of cli.rows){
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      if (!row.credential && !row.credentialUnavailable && this.claudeEnvToken(row.profile)) {
+        const home = this.claudeLoginHome(row.profile);
+        row.envSetupToken = true;
+        row.usageSubscription = claudeStoreEnded(home) ? "ended" : claudeStoreHasLogin(home) ? "connected" : "missing";
+        if (row.state !== "not_installed" && row.state !== "too_old") row.state = "usable";
+        delete row.reconnect;
+        delete row.keepAlive;
+      }
       // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
       if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
         const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
@@ -29028,6 +29066,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private claudeNpmCopyCache: { at: number; dir: string | null } | null = null;
+
+  private async codexInstallShown(): Promise<{ activePath?: string; switch?: true; removeNpm?: true } | undefined> {
+    const path = this.backendAvailabilityRows().find(row => row.backend === "codex")?.path;
+    if (!path || process.platform === "win32") return undefined;
+    const selection = codexHostSelection(this.dataDir);
+    const [multiple, npm, leftover] = await Promise.all([
+      otherCodexCopy(path, selection?.npmBinary), !selection && codexNpmCopy(path),
+      selection?.npmBinary ? codexNpmCopy(selection.npmBinary) : null,
+    ]);
+    return { ...(multiple ? { activePath: displayHostPath(path, homedir())! } : {}), ...(npm ? { switch: true as const } : {}),
+      ...(leftover ? { removeNpm: true as const } : {}) };
+  }
   /**
    * M-3307 (Fable note 1 on #4163): an npm copy of Claude Code on this computer, looked for afresh: the one a switch in this process found, else `<npm root -g>/@anthropic-ai/claude-code`
    * (a fresh login shell's npm), else the system prefixes' (/usr/lib, /usr/local/lib). The answer is kept a minute (the page reads it on each view). Null: none.
@@ -29081,6 +29131,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.signInKeepAlive ??= new SignInKeepAlive({
       dataDir: this.dataDir,
       log: (level, msg, fields) => this.logger[level](fields, msg),
+      claudeEnvToken: profile => this.claudeEnvToken(profile),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
       inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
@@ -29391,9 +29442,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
+  private readonly usageDisconnecting = new Set<string>();
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
-    const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
-    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
+    // usage sign-in cannot start in the meantime and have its folder removed from under it.
+    const key = profile.toLowerCase();
+    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageDisconnecting.add(key);
+    let done: boolean;
+    try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
+    finally { this.usageDisconnecting.delete(key); }
+    if (done) {
+      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
+      // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
+      try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
+    }
     return done;
   }
 
@@ -29732,9 +29796,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result;
   }
 
+  // A vault binding (including an explicit subscription) controls the launch environment.
+  private claudeLoginHome(profile: string | null): string {
+    return profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")!.sharedRoot();
+  }
+
+  claudeEnvToken(profile: string | null): boolean {
+    try {
+      const env = profile ? { CLAUDE_CONFIG_DIR: this.claudeLoginHome(profile), CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : process.env;
+      return hasClaudeEnvToken(env) && !readClaudeCredentialSelection(this.dataDir, profile);
+    }
+    catch { return false; }
+  }
+
   /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
   private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
     try {
+      if (this.claudeEnvToken(profile)) return null;
       if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
       const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
       return home ? claudeLoginEnds(home, now) : null;
@@ -29776,7 +29854,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend !== "claude-code") return false;
     try {
       const home = profile ? credentialProfileStoreHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot();
-      return !!home && claudeStoreEnded(home);
+      return !!home && claudeStoreEnded(home) && !this.claudeEnvToken(profile);
     } catch { return false; }
   }
 
@@ -30450,7 +30528,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Reserve the fleet-wide window before the first await (shared with web
     // login). Owned by this method until the session is published.
     const claim = this.loginWindow.tryClaim("install", backend);
-    if (claim && await checkBinaryInstalledAsync(info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
+    if (claim && await this.hostInstallBinaryPresent(backend, info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
     if (!claim) return this.loginWindow.busyMessage(backend);
 
     // M-2281: the installer's output, live, in the chat that asked — no page shows this window.
@@ -30637,11 +30715,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()] ?? backendArg.toLowerCase();
     const base = BACKEND_INSTALLATION_INFO[backend];
     if (!base || isRemovedBackend(backend)) return { refused: "unsupported" };
+    if (mode === "native" || mode === "remove-npm") {
+      const migration = hostFacts(backend, "update")?.nativeMigration;
+      if (!migration) return { refused: "unsupported" };
+      if (migration === "select") return this.migrateHostCodex(mode, reporter, execution);
+    }
+    const updateCodex = process.platform !== "win32" && backend === "codex" && mode === "update";
+    let updatedCodexPath: string | undefined;
     // AGEND-136: an update runs the registry's `host.update` command with the audited release in it (hostUpdatePlan); the window, its judgement and its release are the install's.
     const plan = mode === "update" || mode === "native" ? hostUpdatePlan(backend) : null;
     if ((mode === "update" || mode === "native") && !plan) return { refused: "unsupported" };
-    // M-3307 (#4146): the switch and the npm copy's removal are Claude Code's alone.
-    if ((mode === "native" || mode === "remove-npm") && backend !== "claude-code") return { refused: "unsupported" };
     // remove-npm: the npm copy the switch found (its package directory), removed with npm of that same prefix (<prefix>/lib/node_modules/@anthropic-ai/claude-code).
     // Fable note 1 on #4163: found afresh, so a restart after the switch does not lose it.
     if (mode === "remove-npm") this.claudeNpmCopyCache = null;
@@ -30653,7 +30736,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const busy = await this.otherNpmChanging().catch(() => null);
       if (busy && busy.length) return { refused: "npm_busy", message: busy.map(row => `pid ${row.pid}: npm ${row.command}`).join("; ") };
     }
-    const info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
+    let info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
     // The fleet-wide window, claimed before the first await (shared with /login, chat's install and sign-in).
     const claim = this.loginWindow.tryClaim("install", backend);
     if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
@@ -30662,10 +30745,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3542 / AGEND-144 (Prism on #3539): the claim is a lock, not the asker's authority. The confirmed change's own execution (its session, role, confirmation and the settings it was held
     // against) is asked again after each wait (the binary check, the version refresh), and its admission ends at the tmux command that starts the installer (openInstallWindow → `launch`).
     const asker = (): boolean => { try { return !execution || execution.current(); } catch { return false; } };
-    const present = await checkBinaryInstalledAsync(base.binary);
+    const present = !updateCodex && await this.hostInstallBinaryPresent(backend, base.binary);
     if (mode === "install" && present) { this.loginWindow.release(claim); return { refused: "already" }; }
     // An update needs the CLI where the Accounts page found it: on the fleet's PATH, else (a fresh login shell, then) the installer's own directories (~/.grok/bin, ~/.opencode/bin …).
-    if ((mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
+    if (!updateCodex && (mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
     // M-3307: the switch is offered only over an npm-global install; the removal only once `claude` resolves to the native install (else nothing would be left).
     let nativeSwitchPath: string | undefined;
     if (mode === "native") {
@@ -30697,6 +30780,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!fresh) { this.loginWindow.release(claim); return { refused: "version_unreadable" }; }
       // AGEND-153: the named exception (`release: "latest-unaudited"`) is offered at any readable version (it goes to the vendor's newest, not to our audited release), so "behind" does not decide it.
       if (mode === "update" && cliUpdateView(backend, versionBefore, true, plan.target === null)?.button !== true) { this.loginWindow.release(claim); return { refused: "up_to_date" }; }
+      if (updateCodex) {
+        const installed = await standaloneCodex(fresh.path);
+        const command = installed && plan.target ? standaloneCodexUpdate(installed, plan.target) : null;
+        if (!command) { this.loginWindow.release(claim); return { refused: "codex_standalone_unverified" }; }
+        if (!asker() || !this.loginWindow.isCurrent(claim)) { this.loginWindow.release(claim); return { refused: "failed" }; }
+        updatedCodexPath = fresh.path;
+        info = { install: command };
+      }
       try { reporter.update?.(versionOf(versionBefore), plan.target); } catch { /* a view never stops the update */ }
     } else this.recordLoginFlow(backend, "install_only", "web");
     const opened = await this.openInstallWindow(backend, info, claim, {
@@ -30705,7 +30796,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok) {
+        if (ok && updateCodex) {
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
+          if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
+        } else if (ok) {
           // The installer may only have added the binary to a profile PATH; a fresh login shell sees that, the fleet's own PATH may not.
           const installedAt = await this.locateInstalledCli(backend, base.binary).catch(() => null);
           if (installedAt) {
@@ -30732,6 +30827,58 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { refused: "failed", message: opened.message };
     }
     return { started: true };
+  }
+
+  private async migrateHostCodex(mode: "native" | "remove-npm", reporter: HostInstallReporter, execution?: SettingsExecution): Promise<HostInstallStart> {
+    if (process.platform === "win32") return { refused: "unsupported" };
+    if (!execution || this.updateTrial || this.updateTrialLeaving) return { refused: "not_allowed" };
+    const claim = this.loginWindow.tryClaim("install", "codex");
+    if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
+    let openedWindow = false;
+    const current = () => execution.current() && this.loginWindow.isCurrent(claim) && !this.updateTrial && !this.updateTrialLeaving;
+    try {
+      const selection = codexHostSelection(this.dataDir);
+      const candidate = selection ? await standaloneCodex(selection.binary) : await findStandaloneCodex();
+      const target = hostUpdatePlan("codex")?.target;
+      const fresh = candidate ? await this.backendAvailability.freshVersion("codex", candidate.binary).catch(() => null) : null;
+      if (!candidate || !target || versionOf(fresh?.version) !== target ||
+        (await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+      if (mode === "native") {
+        if (selection) return { refused: "already" };
+        const path = await resolveBackendBinary("codex").catch(() => null);
+        const npmBinary = path && await codexNpmCopy(path) ? path : null;
+        if ((await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+        if (!current() || codexHostSelection(this.dataDir)) return { refused: "failed" };
+        execution.commit(() => saveCodexHostSelection(this.dataDir, { binary: candidate.binary, npmBinary }));
+        noteResolvedBinary("codex", candidate.binary);
+        void this.backendAvailability.refresh(["codex"], { force: true }).catch(() => {});
+        reporter.update?.(null, target);
+        reporter.done({ ok: true, detail: "", verified: true, version: target, signIn: false });
+        return { started: true };
+      }
+      if (!selection?.npmBinary) return { refused: "no_npm_copy" };
+      const codexAgentsRunning = () => [...this.daemons].some(([name]) => !isWindowsInstance(this.fleetConfig?.instances[name]) && this.backendNameOf(name) === "codex");
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if ((await this.otherNpmChanging().catch(() => null))?.length) return { refused: "npm_busy" };
+      const command = await retireCodexNpm(selection.npmBinary, candidate);
+      if (!command) return { refused: "no_npm_copy" };
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if (!current()) return { refused: "failed" };
+      const opened = await this.openInstallWindow("codex", { install: command }, claim, {
+        onProgress: pane => reporter.progress(pane),
+        onDone: async ({ ok, detail, cleanupFailed }) => {
+          this.activeInstall = null;
+          this.loginWindow.release(claim);
+          const removed = ok && !(await codexNpmCopy(selection.npmBinary!));
+          reporter.done({ ok: removed, detail, cleanupFailed, verified: removed, version: target, signIn: false });
+        },
+      }, execution);
+      if ("failure" in opened) return { refused: opened.failure === "shutting_down" ? "shutting_down" : "failed" };
+      openedWindow = true;
+      return { started: true };
+    } finally {
+      if (!openedWindow) this.loginWindow.release(claim);
+    }
   }
 
   /** M-3307: the npm copy of Claude Code the last switch found (its package directory), the one `remove-npm` removes. */
@@ -30774,13 +30921,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
   isCliInstalled(backend: string): boolean {
     const info = BACKEND_INSTALLATION_INFO[backend];
+    const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
+    if (selected) {
+      try { accessSync(selected.binary, fsConstants.X_OK); return statSync(selected.binary).isFile(); } catch { return false; }
+    }
     return !!info && checkBinaryInstalled(info.binary);
   }
 
   /** M-2281: isCliInstalled without holding the fleet loop (a chat click's path: `which` on a slow PATH can take seconds). */
   async isCliInstalledOffLoop(backend: string): Promise<boolean> {
     const info = BACKEND_INSTALLATION_INFO[backend];
-    return !!info && await checkBinaryInstalledAsync(info.binary);
+    return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
+  }
+
+  private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
+    return checkBinaryInstalledAsync(binary);
   }
 
   /** Abort the active install (`/login cancel`) and remove its window. */
@@ -30975,7 +31131,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30990,6 +31146,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         click: m.click,
         links: m.links,
         channel: m.channel,
+        crossInstance: m.crossInstance,                  // M-4432: one agent's message to another
         from: m.from,
         replyTo: m.replyTo,
         cards: m.cards,
@@ -33378,6 +33535,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const fallback = (this.fleetConfig?.defaults as { effort?: string } | undefined)?.effort;
     if (fallback) return { effort: fallback, source: "fleet-default" };
     return { effort: null, source: "unset" };
+  }
+
+  /**
+   * M-4466: the effort a Claude Code agent with none set runs at — the level the CLI reports in its statusline
+   * (`effort.level`) — or null: an effort is set (that one is shown), another backend, a Windows agent, or nothing reported.
+   * Like the live model, it is the statusline's last word (a stopped agent keeps the one it last ran with).
+   */
+  observedEffortFor(instanceName: string, statusline?: unknown): string | null {
+    if (isWindowsInstance(this.fleetConfig?.instances[instanceName])) return null;
+    if (this.backendNameForInstance(instanceName) !== "claude-code" || this.effortStrategyFor(instanceName) === "unsupported") return null;
+    if (this.resolveInstanceEffort(instanceName).effort) return null;
+    return statuslineEffort(statusline !== undefined ? statusline : readStatuslineJsonCached(this.dataDir, instanceName));
   }
 
   /**
@@ -37931,6 +38100,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               model_source: resolvedModel.source,
               effort: effortStrategy === "unsupported" ? null : (resolvedEffort.effort ?? "auto"),
               effort_supported: effortStrategy !== "unsupported",
+              // M-4466: with none set ("auto"), the level the CLI reports in use, shown as that level (default).
+              ...(() => { const observed = this.observedEffortFor(inst.name); return observed ? { effort_observed: observed } : {}; })(),
               tool_set: config?.tool_set ?? "full",
               general_topic: config?.general_topic ?? false,
               // User activity is persisted by the daemon, so both the board and
@@ -38431,6 +38602,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
       // context_pct: null when unavailable, not 0
       const context_pct = context ?? null;
+      // M-4428: the window, the tokens in use and Claude's last automatic compaction, where the CLI reports them.
+      const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+        autocompact: backend === "claude-code" ? readAutocompactCached(this.getInstanceDir(name)) : null });
       // Model: Only Claude Code has live statusline; others use the effective resolver.
       // statuslineModel gives the /ctx-aligned display_name+id combo for Claude (readStatuslineModel's rule).
       // Non-Claude backends must NOT read statusline.json model (may be stale from previous Claude run).
@@ -38447,6 +38621,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Only show effort if backend supports it and it's not antigravity
       const effort = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.effort;
       const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.source;
+      // M-4466: none set — the level the CLI reports in use (Claude Code's statusline), shown as that level (default).
+      const effort_observed = effort_source === "unset" && !isNativePaneInstance(nativeConfig) ? this.observedEffortFor(name, statusline ?? null) : null;
       const identity = resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[name], classic: classicRooms.get(name), profile: profiles.get(name) });
       const compact = this.compactWatchService?.view(name) ?? null;
       let image: { avatar: AvatarDescriptor; accent?: string; themeAvatar?: AvatarDescriptor; themeAccent?: string; roleColor?: string; agentColor?: string; agentShow?: string[] };
@@ -38501,6 +38677,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // `state` (presentation: may be awaiting_input) and `execution_state` (working / idle / stuck, or null —
         // what the dashboard's activity events carry) come from instancePresentation (#1212).
         context_pct,
+        ...contextWindow,
         cost,
         model,
         model_source,
@@ -38512,6 +38689,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
+        ...(effort_observed ? { effort_observed } : {}),
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an
         // effort setting at all. Absent from an older daemon: a newer page then shows the chip only for a set effort.
         effort_supported: effortStrategy !== "unsupported" && effortOfferedUnasked(backend),

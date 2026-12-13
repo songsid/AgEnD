@@ -495,6 +495,8 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .act-block .act-title.act-now { color: var(--text); }
 .act-block .act-meta { flex: none; font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-block .act-ic[data-tool-done] { position: relative; }
+.act-block .act-previous { position: absolute; inset: 0; display: flex; color: var(--accent); }
 .act-block .act-spin { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 /* AGEND-200 (the preview feedback; the look is Multica's run list): nothing in the opened block scrolls, and a step is ONE small,
    quiet line — its icon sits on a thin timeline, then what it did (one line, cut), its kind in a quiet word, its status, and a
@@ -1419,6 +1421,34 @@ img.amb-p { object-fit: contain; }
    tab order and the accessibility tree, and keyboard focus shows it again. Reduced motion: no fade, just gone. */
 .jump-latest.is-idle:not(:focus-visible) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .jump-latest { transition: none; } }
+/* M-4432 (#5162): focus mode — only the messages meant for the person. The offer sits where 最新 does, above it when
+   both show; the strip heads the thread while focus is on; the switch lives in the line under the box (a phone's
+   status line). */
+.focus-offer {
+  position: absolute; bottom: calc(var(--s-3) + 40px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-full); box-shadow: var(--shadow-2);
+  padding: 6px var(--s-4); font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer; min-height: 32px;
+}
+.jump-dock:not(:has(.jump-latest)) .focus-offer { bottom: var(--s-3); }
+/* While the offer shows, the thread keeps room under its last row so the button never covers it (the list's resize keeps
+   a view at the bottom there). */
+.scroller:has(+ .jump-dock .focus-offer) .thread, .scroller:has(.focus-offer) .thread { padding-bottom: 48px; }
+.focus-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); flex: 0 0 auto;
+  margin: var(--s-2) auto; padding: 4px var(--s-3); max-width: calc(100% - 2 * var(--s-3));
+  border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs);
+}
+.focus-switch {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; min-height: 32px; border: 0; background: none;
+  color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer;
+}
+.focus-track { position: relative; display: inline-block; width: 28px; height: 16px; border-radius: var(--r-full); background: var(--border); transition: background 150ms ease; }
+.focus-knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); transition: left 150ms ease; }
+.focus-switch.on { color: var(--text); }
+.focus-switch.on .focus-track { background: var(--accent); }
+.focus-switch.on .focus-knob { left: 14px; }
+.focus-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+@media (prefers-reduced-motion: reduce) { .focus-track, .focus-knob { transition: none; } }
 .dock { flex-shrink: 0; padding: 0 max(var(--s-5), env(safe-area-inset-right)) max(var(--s-3), env(safe-area-inset-bottom)) max(var(--s-5), env(safe-area-inset-left)); }
 .dock-col { max-width: var(--col); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-2); }
 /* M3540: reserve an 8px gutter in normal flow; its bottom uses existing dock padding, avoiding a double keyboard gap. */
@@ -1866,8 +1896,30 @@ img.amb-p { object-fit: contain; }
 .inst-nav.compact .inst-line2 { flex: 0 1 auto; min-width: 0; }
 /* M-3674: the name keeps room beside two times (a person's and an agent's); the times ellipsize, the title has them whole. */
 .inst-nav.compact .inst-line { min-width: 40%; }
-.inst-nav.compact .inst-line2 > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.inst-nav.compact .inst-meta > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .inst-nav.compact .inst-when { color: var(--text-3); font-weight: var(--fw-normal); }
+/* M-4428 (the user 12-12): a compact row's context share after its time (「11 小時前 99%」), never shrunk, wrapped or
+   pushed out; a narrow row drops the time's "ago" word first (「11 小時 99%」), never the %. */
+.inst-nav.compact .inst-text { container-type: inline-size; container-name: nav-row; }
+.inst-ctx { display: none; }
+.inst-nav.compact .inst-ctx { display: inline; flex: none; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* M-4428: at or past 85 % of where it last compacted on its own. */
+.inst-nav .inst-meta > .inst-ctx.near { color: var(--warn); }
+.inst-nav.compact .inst-when-short { display: none; }
+@container nav-row (max-width: 170px) {
+  .inst-nav.compact .inst-meta > .inst-when:not(.inst-when-short) { display: none; }
+  .inst-nav.compact .inst-meta > .inst-when-short { display: inline; }
+  /* A narrow row keeps a narrower column, still left-aligned: room for 「11 小時 100%」. */
+  .inst-nav.compact .inst-line2 > .inst-meta { min-width: 7em; }
+}
+.inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }
+/* M-4428 (the user 12-12): the time and % LEFT-aligned in the row's meta area — a column wide enough for the longest
+   ("yesterday 100%", 「11 小時前 100%」), so every row's time starts at the same place. */
+.inst-meta { display: inline-flex; align-items: baseline; gap: 4px; flex: none; justify-content: flex-start; white-space: nowrap; }
+.inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }
+.inst-nav.compact .inst-meta > * { font-size: inherit; }
+/* The time and % never give way: the name takes what is left and ellipsizes. */
+.inst-nav.compact .inst-line { min-width: 0; }
 .inst-nav.compact .inst-row-menu > .icon-btn { height: 28px; min-height: 28px; }
 .inst-status.off { background: var(--text-2); }
 .inst-status.hollow { box-sizing: border-box; background: var(--bg-sidebar); border: 2px solid var(--text-2); }
@@ -2019,6 +2071,19 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
    its state at the end in the secondary text colour, a running or crashed one marked by a coloured dot; "and N more"
    after twelve. */
 .u-agents-tip .info-tip-body { min-width: 12em; }
+.u-agents-tip .info-tip-body:not([hidden]):has(.u-tip-tabs) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(var(--tip-max, 100dvh), 260px, 44dvh);
+  overflow: hidden;
+}
+.u-agents-tip .info-tip-body:has(.u-tip-tabs)::after { display: none; }
+.u-tip-tabs { display: flex; flex-shrink: 0; gap: var(--s-1); margin-bottom: var(--s-2); border-bottom: 1px solid var(--border); }
+.u-tip-tabs > button { flex: 1; padding: var(--s-1) var(--s-2); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.u-tip-tabs > button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--fw-semibold); }
+.u-tip-tabs > button:focus-visible, .u-tip-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.u-tip-panel { display: block; min-height: 0; overflow: auto; overscroll-behavior: contain; white-space: normal; }
+@media (pointer: coarse) { .u-tip-tabs > button { min-height: var(--tap); } }
 .u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
 .u-agents-row, .u-window-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
 .u-agents-name { min-width: 0; overflow-wrap: anywhere; }
@@ -2027,7 +2092,6 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-agents-state.is-crashed::before { color: var(--danger); }
 .u-agents-more { display: block; color: var(--text-3); }
 .u-local-usage, .u-local-window, .u-local-note { display: block; }
-.u-local-usage { margin-top: var(--s-2); }
 .u-local-window { margin-top: var(--s-2); }
 .u-local-window > a { display: inline-block; margin-top: var(--s-1); }
 .u-local-note { color: var(--text-2); }
@@ -2389,6 +2453,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .op-line { display: flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .op-line.ok { color: var(--ok); }
 .op-line.bad { color: var(--danger); }
+/* M-4437: the line's × — a full touch target where the pointer is a finger. */
+@media (pointer: coarse) { .op-line .op-close { min-width: 44px; min-height: 44px; } }
 /* #2347: saved changes waiting for an AgEnD restart — one line, the shared straight bar on its left. */
 .restart-line { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s-2); color: var(--text);
   --lbar-color: var(--warn); }
@@ -5693,6 +5759,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
   .sidebar.fleet-side .side-new .grow { display: none; }
   .sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .av-cli, .sidebar.fleet-side .v-group-kind, .sidebar.fleet-side .v-meta { display: none !important; }
+  /* M-4428: the phone's detailed rows have no % column; the share follows the time on the second line. */
+  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta { min-width: 8.6em; }
+  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx { display: inline; flex: none; margin-inline-start: 0; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sidebar.fleet-side .inst-nav:not(.compact) .inst-meta > .inst-ctx.near { color: var(--warn); }
   .p-fleet > .panel-head .sb-search, .p-fleet > .panel-head .panel-actions { display: none !important; }
   /* M-3722: two rows — ☰ and this page's name (a host-memory warning, its subtitle, under it, #4008 review), then every tab
      as an icon across the whole width, each a full touch target: eight no longer fit beside ☰ at 390 px. A tab's name stays

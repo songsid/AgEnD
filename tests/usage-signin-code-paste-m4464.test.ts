@@ -1,0 +1,364 @@
+/**
+ * M-4464: a setup-token profile's usage-only Claude sign-in (M-4298) uses the same controls as adding an account — open Claude's page, paste the code back —
+ * not the web-terminal window (a one-time access code, a temporary public link). It still signs in only the usage folder; the profile's own folder (and the
+ * setup-token its agents use) is not touched.
+ *  - the transport: a usage launch carries the usage folder's variable, never the profile's;
+ *  - `ProfileSignIns`: the usage sign-in is its own target (its own probe, run and answer), Claude Code only, and only where it is offered;
+ *  - the route: `?backend=claude-code&profile=<name>&usage=1`, exactly;
+ *  - the dialog: openUsageSignIn opens the code-paste dialog on that endpoint, with no terminal fallback.
+ * Fixtures only; every CLI/native effect is a stub.
+ */
+import { createServer, request, type Server } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+// Fable: FleetManager's transport factory is recorded (and still real), so a test can rebuild what it made on a stub terminal and read the launch.
+vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/structured-signin-transport.js")>();
+  return { ...real, createStructuredSignInTransport: vi.fn(real.createStructuredSignInTransport) };
+});
+import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
+import { LoginWindowLock } from "../src/login-window-lock.js";
+import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
+import { claudeUsageSigninDir } from "../src/usage/claude-usage-signin.js";
+import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
+import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import type { TerminalBackend } from "../src/web-terminal.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { t } from "../src/locale.js";
+import { realRunners as keepAliveRunners } from "../src/signin-keepalive.js";
+import { page, settle, h as hh, type AppPage } from "./helpers/app-harness.js";
+
+const dirs: string[] = [];
+const temp = () => { const dir = mkdtempSync(join(tmpdir(), "agend-usage-signin-")); dirs.push(dir); return dir; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+const profileHome = (dataDir: string, name: string) => resolve(dataDir, "credential-profiles", "claude-code", name);
+const addAccount = (dataDir: string, name: string) => { mkdirSync(profileHome(dataDir, name), { recursive: true, mode: 0o700 }); return profileHome(dataDir, name); };
+const URL_OK = "https://claude.com/cai/oauth/authorize?state=test";
+const PANE = `Browser didn't open? Use the url below to sign in\n${URL_OK}\nPaste code here if prompted >\n`;
+
+describe("the transport: a usage sign-in goes to the usage folder only", () => {
+  function nativeRig(dataDir: string, usage: boolean) {
+    const native: TerminalBackend = { start: vi.fn(async () => {}), sendInput: vi.fn(async () => {}), resize: vi.fn(async () => {}), capture: vi.fn(async () => "pane"),
+      paneStatus: vi.fn(async () => ({ alive: true })), kill: vi.fn(async () => {}) };
+    const env = { HOME: temp(), PATH: "/stub/bin", CLAUDE_CONFIG_DIR: "/host/default-claude-home" };
+    return { native, transport: createStructuredSignInTransport({ native, env, backend: "claude-code", dataDir, usage }) };
+  }
+  const launched = (r: ReturnType<typeof nativeRig>) => vi.mocked(r.native.start).mock.calls[0]![0].command;
+
+  it("the environment is the usage folder (made private) and nothing else; the profile's own folder is left exactly as it was", () => {
+    const dir = temp(); const own = addAccount(dir, "Han2");
+    const usage = claudeUsageSigninDir(dir, "Han2")!;
+    expect(structuredSignInUsageEnvironment(dir, "claude-code", "Han2")).toEqual({ CLAUDE_CONFIG_DIR: usage });
+    expect(statSync(usage).mode & 0o777).toBe(0o700);
+    expect(readdirSync(own), "the profile's folder is not prepared (no links, no seeded settings)").toEqual([]);
+  });
+  it("refuses a name that is not an account, a bad name and another CLI, and makes no usage folder", () => {
+    const dir = temp();
+    expect(() => structuredSignInUsageEnvironment(dir, "claude-code", "Han2")).toThrow("signin_profile_unknown");
+    expect(() => structuredSignInUsageEnvironment(dir, "claude-code", "../x")).toThrow("signin_profile_invalid");
+    addAccount(dir, "Han2");
+    expect(() => structuredSignInUsageEnvironment(dir, "antigravity", "Han2")).toThrow("signin_profile_unsupported");
+    expect(existsSync(join(dir, "credential-profiles", "claude-code-usage"))).toBe(false);
+  });
+  it("the launch carries the usage folder's variable once, never the profile's or the host's; a launch without usage still carries the profile's", async () => {
+    const dir = temp(); addAccount(dir, "Han2");
+    const u = nativeRig(dir, true);
+    await u.transport.start({ argv: ["claude", "auth", "login"], profile: "Han2" }, new AbortController().signal);
+    expect(launched(u)).toContain(`'CLAUDE_CONFIG_DIR=${claudeUsageSigninDir(dir, "Han2")}'`);
+    expect(launched(u).match(/CLAUDE_CONFIG_DIR=/g)).toHaveLength(1);
+    expect(launched(u)).not.toContain(`CLAUDE_CONFIG_DIR=${profileHome(dir, "Han2")}'`);
+    expect(launched(u)).not.toContain("/host/default-claude-home");
+    await u.transport.close();
+    const own = nativeRig(dir, false);
+    await own.transport.start({ argv: ["claude", "auth", "login"], profile: "Han2" }, new AbortController().signal);
+    expect(launched(own)).toContain(`'CLAUDE_CONFIG_DIR=${profileHome(dir, "Han2")}'`);
+    await own.transport.close();
+  });
+  it("Sign in again's logout runs in the usage folder too (one environment for the whole command)", async () => {
+    const dir = temp(); addAccount(dir, "Han2");
+    const u = nativeRig(dir, true);
+    await u.transport.start({ argv: ["claude", "auth", "login"], profile: "Han2", logoutArgv: ["claude", "auth", "logout"] }, new AbortController().signal);
+    expect(launched(u)).toMatch(/^exec env -i .*CLAUDE_CONFIG_DIR=[^ ]*claude-code-usage[^ ]* sh -c .*logout.*&&.*login/);
+    await u.transport.close();
+  });
+});
+
+function rig(extra: Partial<ProfileSignInDeps> = {}) {
+  vi.useFakeTimers();
+  const owner = {};
+  const lock = new LoginWindowLock();
+  const state = { pane: PANE, auth: "invalid" as "valid" | "invalid" | "unknown", alive: true };
+  const transport = { start: vi.fn(async (..._a: unknown[]) => {}), capture: vi.fn(async () => state.pane), status: vi.fn(async () => ({ alive: state.alive })), write: vi.fn(async (..._a: unknown[]) => {}), close: vi.fn(async () => {}) };
+  const checkAuth = vi.fn(async (_b: string, _p: string, _u: boolean) => state.auth);
+  const known = vi.fn((_b: string, _p: string, _u: boolean) => "exists" as const);
+  const add = vi.fn(() => true);
+  const transportFor = vi.fn((_target: unknown) => transport);
+  const events: any[] = [];
+  const c = new ProfileSignIns({ lock, current: who => who === owner, installed: async () => true, known, add, checkAuth, transport: transportFor, changed: e => events.push(e), ...extra });
+  return { c, owner, lock, state, transport, checkAuth, known, add, transportFor, events };
+}
+const USAGE = { backend: "claude-code", profile: "Han2", usage: true as const };
+const OWN = { backend: "claude-code", profile: "Han2" };
+
+describe("ProfileSignIns: the usage sign-in is its own target", () => {
+  it("probes the usage login, starts a run built for the usage folder, and answers with its target", async () => {
+    const h = rig();
+    const read = await h.c.refresh(h.owner, USAGE);
+    expect(read.target).toEqual(USAGE);
+    expect(h.checkAuth).toHaveBeenCalledWith("claude-code", "Han2", true);
+    expect(h.known).toHaveBeenCalledWith("claude-code", "Han2", true);
+    const started = await h.c.begin(h.owner, USAGE);
+    expect(h.transportFor).toHaveBeenCalledWith(USAGE);
+    expect(h.transport.start.mock.calls[0]![0]).toEqual({ argv: ["claude", "auth", "login"], profile: "Han2" });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(h.c.snapshot(h.owner, USAGE).login).toMatchObject({ phase: "code", url: URL_OK });
+    expect(started.target).toEqual(USAGE);
+    expect(h.events.every(e => e.usage === true)).toBe(true);
+    await h.c.cancel(h.owner, USAGE);
+  });
+  it("the profile's own sign-in does not see, join or answer the usage run (and the other way round)", async () => {
+    const h = rig();
+    await h.c.begin(h.owner, USAGE);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(h.c.snapshot(h.owner, OWN).login, "the account's own card shows no run").toBeNull();
+    const id = h.c.snapshot(h.owner, USAGE).login!.id;
+    await expect(h.c.input(h.owner, OWN, id, 0, { kind: "code", value: "x" })).rejects.toThrow("signin_session_expired");
+    await expect(h.c.begin(h.owner, OWN), "one sign-in at a time on the host; not a join").rejects.toThrow("signin_busy");
+    await h.c.cancel(h.owner, OWN);
+    expect(h.c.snapshot(h.owner, USAGE).login!.phase, "cancelling the account's own sign-in leaves the usage run").toBe("code");
+    await h.c.cancel(h.owner, USAGE);
+  });
+  it("Claude Code only, `usage` exactly true, and refused where the usage sign-in is not offered; a configured name is never added by it", async () => {
+    const h = rig({ known: () => "configured" });
+    for (const bad of [{ backend: "antigravity", profile: "Han2", usage: true }, { backend: "claude-code", profile: "Han2", usage: 1 }, { backend: "claude-code", profile: "Han2", usage: false }])
+      expect(() => h.c.snapshot(h.owner, bad as never), JSON.stringify(bad)).toThrow("invalid_signin_target");
+    const r = rig({ allowed: (_b, _p, usage) => !usage });
+    await expect(r.c.begin(r.owner, USAGE)).rejects.toThrow("signin_profile_unknown");
+    expect(r.transport.start).not.toHaveBeenCalled();
+    await h.c.begin(h.owner, USAGE).catch(() => {});
+    expect(h.add, "Add's path is the profile's own sign-in's, not the usage one's").not.toHaveBeenCalled();
+    await h.c.close();
+  });
+});
+
+describe("Disconnect after a finished usage sign-in (Prism P2)", () => {
+  async function signedIn() {
+    const h = rig();
+    await h.c.begin(h.owner, USAGE);
+    await vi.advanceTimersByTimeAsync(1500);
+    const v = h.c.snapshot(h.owner, USAGE).login!;
+    await h.c.input(h.owner, USAGE, v.id, v.revision, { kind: "code", value: "AbCd-1234" });
+    h.state.auth = "valid"; h.state.alive = false; h.state.pane = "Login successful.";
+    await vi.advanceTimersByTimeAsync(600);
+    expect(h.c.snapshot(h.owner, USAGE)).toMatchObject({ pending: [], ready: true, login: { phase: "done" } });
+    return h;
+  }
+  it("done → disconnect → reopen: not signed in (state invalid, Claude pending, ready false), even though the finished run said done; the account's own state stays", async () => {
+    const h = await signedIn();
+    h.state.auth = "valid"; await h.c.refresh(h.owner, OWN, true);   // the account's own login, read before the disconnect
+    h.state.auth = "invalid";   // the usage folder is gone
+    h.c.forget(USAGE);
+    const reopened = await h.c.refresh(h.owner, USAGE);
+    expect(reopened).toMatchObject({ states: { "claude-code": "invalid" }, pending: ["claude-code"], ready: false, login: null });
+    expect((await h.c.refresh(h.owner, USAGE, true)).states["claude-code"], "a forced read too").toBe("invalid");
+    expect(h.c.snapshot(h.owner, OWN).states["claude-code"], "the account's own read is not dropped").toBe("valid");
+  });
+  it("a probe already under way when the disconnect lands cannot put its old answer back", async () => {
+    const h = rig();
+    let finish!: (v: "valid") => void;
+    h.checkAuth.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+    const reading = h.c.refresh(h.owner, USAGE);
+    await vi.advanceTimersByTimeAsync(0);
+    h.c.forget(USAGE);
+    finish("valid"); await reading;
+    expect(h.c.snapshot(h.owner, USAGE).states["claude-code"]).toBe("unknown");
+    expect((await h.c.refresh(h.owner, USAGE)).states["claude-code"], "the next read probes again").toBe("invalid");
+  });
+  it("forget(usage) leaves the account's own finished run (and its done) as it is", async () => {
+    const h = rig();
+    await h.c.begin(h.owner, OWN); await vi.advanceTimersByTimeAsync(1500);
+    const v = h.c.snapshot(h.owner, OWN).login!;
+    await h.c.input(h.owner, OWN, v.id, v.revision, { kind: "code", value: "AbCd-1234" });
+    h.state.auth = "valid"; h.state.alive = false; h.state.pane = "Login successful.";
+    await vi.advanceTimersByTimeAsync(600);
+    h.c.forget(USAGE);
+    expect(h.c.snapshot(h.owner, OWN)).toMatchObject({ login: { phase: "done" }, ready: true });
+  });
+  it("a sign-in still running is kept (it holds the window; its own end says what happened)", async () => {
+    const h = rig();
+    await h.c.begin(h.owner, USAGE); await vi.advanceTimersByTimeAsync(1500);
+    h.c.forget(USAGE);
+    expect(h.c.snapshot(h.owner, USAGE).login?.phase).toBe("code");
+    await h.c.cancel(h.owner, USAGE);
+  });
+});
+
+describe("FleetManager: what a usage sign-in may touch", () => {
+  function fleet(offered: boolean) {
+    vi.useFakeTimers();
+    const dir = temp(); addAccount(dir, "Han2");
+    const fm = new FleetManager(dir) as any; fm.fleetConfig = { defaults: {}, instances: {} };
+    const sessions = new WebSessionStore({}); fm.webSessions = sessions; Object.defineProperty(fm, "webToken", { get: () => "scratch-token" });
+    const owner = sessions.create({ tier: "admin", surface: "local", label: "Scratch browser", tokenEpoch: tokenEpoch("scratch-token") }).record;
+    vi.spyOn(fm, "isCliInstalledOffLoop").mockResolvedValue(true);
+    vi.spyOn(fm, "usageSigninOffered").mockImplementation((profile: unknown) => offered && profile === "Han2");
+    const notice = vi.spyOn(fm, "notifyFleetError").mockImplementation(() => {});
+    const recovery = vi.spyOn(fm, "recoverBackendInstances").mockResolvedValue({ woken: [], restarted: [], pending: [] });
+    const keepAlive = vi.spyOn(fm, "keepAliveAfterSignIn").mockImplementation(() => {});
+    const models = vi.spyOn(fm, "modelsAfterSignIn").mockImplementation(() => {});
+    const usageRead = vi.spyOn(fm, "usageAfterSignIn").mockImplementation(() => {});
+    const service = fm.profileSignIns as ProfileSignIns, deps = (service as unknown as { deps: ProfileSignInDeps }).deps;
+    return { fm, dir, owner, service, deps, notice, recovery, keepAlive, models, usageRead };
+  }
+  it("offered only where M-4298 offers it (an AgEnD-saved setup-token); a read of a usage login that was never made makes nothing", async () => {
+    const no = fleet(false);
+    expect(no.deps.known("claude-code", "Han2", true)).toBe("unknown");
+    expect(no.deps.allowed!("claude-code", "Han2", true)).toBe(false);
+    const yes = fleet(true);
+    expect(yes.deps.known("claude-code", "Han2", true)).toBe("exists");
+    expect(yes.deps.known("claude-code", "Other", true)).toBe("unknown");
+    expect(yes.deps.allowed!("claude-code", "Han2", true)).toBe(true);
+    expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
+    expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
+  });
+  it("Disconnect drops the dialog's answer for that usage sign-in only (Prism P2)", async () => {
+    const h = fleet(true);
+    mkdirSync(claudeUsageSigninDir(h.dir, "Han2")!, { recursive: true, mode: 0o700 });
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+    const forget = vi.spyOn(h.service, "forget");
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(true);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(forget.mock.calls).toEqual([[USAGE]]);
+  });
+  it("Disconnect is refused while a sign-in of that account runs (its folder would go from under the login)", async () => {
+    const h = fleet(true);
+    mkdirSync(claudeUsageSigninDir(h.dir, "Han2")!, { recursive: true, mode: 0o700 });
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+    vi.spyOn(h.service, "signingIn").mockImplementation((b: string, p: string) => b === "claude-code" && p === "Han2");
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(false);
+    expect(logout).not.toHaveBeenCalled();
+    expect(existsSync(claudeUsageSigninDir(h.dir, "Han2")!)).toBe(true);
+  });
+  it("a Disconnect holding its logout reserves the profile: a usage sign-in and a second Disconnect are refused until it is done; then a sign-in starts (Prism)", async () => {
+    const h = fleet(true);
+    const dir = claudeUsageSigninDir(h.dir, "Han2")!;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let release!: () => void;
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockImplementation(() => new Promise(r => { release = () => r(undefined as never); }) as never);
+    const transport = { start: vi.fn(async () => {}), capture: vi.fn(async () => PANE), status: vi.fn(async () => ({ alive: true })), write: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+    (h.deps as any).transport = () => transport; (h.deps as any).checkAuth = async () => "invalid";
+    const disconnecting = h.fm.disconnectUsageSignin("Han2", "tab 1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logout).toHaveBeenCalledTimes(1);
+    await expect(h.service.begin(h.owner, USAGE), "another tab's Connect while the logout is held").rejects.toThrow("signin_busy");
+    await expect(h.service.begin(h.owner, { backend: "claude-code", profile: "han2", usage: true }), "the same account in another case").rejects.toThrow();
+    expect(await h.fm.disconnectUsageSignin("Han2", "tab 2"), "a second Disconnect").toBe(false);
+    expect(transport.start).not.toHaveBeenCalled();
+    release(); expect(await disconnecting).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    await h.service.begin(h.owner, USAGE);
+    expect(transport.start, "after the Disconnect, Connect starts").toHaveBeenCalledTimes(1);
+    await h.service.cancel(h.owner, USAGE);
+  });
+  it("the fleet's transport for a usage target launches in the usage folder; for the account's own target, in the account's folder (Fable)", async () => {
+    const h = fleet(true);
+    const factory = vi.mocked(createStructuredSignInTransport);
+    const real = (await vi.importActual<typeof import("../src/structured-signin-transport.js")>("../src/structured-signin-transport.js")).createStructuredSignInTransport;
+    const launch = async (target: { backend: string; profile: string; usage?: true }) => {
+      factory.mockClear();
+      h.deps.transport(target as never);
+      expect(factory).toHaveBeenCalledTimes(1);
+      const native: TerminalBackend = { start: vi.fn(async () => {}), sendInput: vi.fn(async () => {}), resize: vi.fn(async () => {}), capture: vi.fn(async () => "pane"),
+        paneStatus: vi.fn(async () => ({ alive: true })), kill: vi.fn(async () => {}) };
+      const t = real({ ...factory.mock.calls[0]![0], native, env: { HOME: temp(), PATH: "/stub/bin" } });
+      await t.start({ argv: ["claude", "auth", "login"], profile: "Han2", logoutArgv: ["claude", "auth", "logout"] }, new AbortController().signal);
+      const command = vi.mocked(native.start).mock.calls[0]![0].command; await t.close();
+      return command;
+    };
+    const usage = await launch(USAGE);
+    expect(usage).toContain(`'CLAUDE_CONFIG_DIR=${claudeUsageSigninDir(h.dir, "Han2")}'`);
+    expect(usage).not.toContain(`CLAUDE_CONFIG_DIR=${profileHome(h.dir, "Han2")}'`);
+    expect(usage).toMatch(/logout.*&&.*login/);   // Sign in again's logout too: one environment for the whole command
+    const own = await launch(OWN);
+    expect(own).toContain(`'CLAUDE_CONFIG_DIR=${profileHome(h.dir, "Han2")}'`);
+    expect(own).not.toContain("claude-code-usage");
+  });
+  it("done: Usage reads again; no agent is restarted, and the account's models and keep-alive are not touched; starting gives the usage-named notice", () => {
+    const h = fleet(true);
+    h.deps.changed!({ backend: "claude-code", profile: "Han2", usage: true, phase: "starting" }, h.owner, false);
+    expect(h.notice).toHaveBeenCalledTimes(1);
+    expect(String(h.notice.mock.calls[0]![0])).toContain(t("login.usage_label", "Han2"));
+    h.deps.changed!({ backend: "claude-code", profile: "Han2", usage: true, phase: "done" }, h.owner, true);
+    expect(h.usageRead).toHaveBeenCalledTimes(1);
+    for (const spy of [h.recovery, h.keepAlive, h.models]) expect(spy).not.toHaveBeenCalled();
+    // The account's own sign-in, as before: its agents are brought back.
+    h.deps.changed!({ backend: "claude-code", profile: "Han2", phase: "done" }, h.owner, true);
+    expect(h.recovery).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the route: ?backend=claude-code&profile=<name>&usage=1", () => {
+  const rigs: { server: Server; service: ProfileSignIns }[] = [];
+  afterEach(async () => { for (const r of rigs.splice(0)) { await r.service.close(); r.server.closeAllConnections(); await new Promise<void>(res => r.server.close(() => res())); } });
+  async function http() {
+    const token = "scratch-fleet-token", sessions = new WebSessionStore({});
+    const h = rig({ current: owner => sessions.findByHandle((owner as { handle: string }).handle) === owner && sessions.isCurrent(owner as any, tokenEpoch(token)) });
+    const context = { webToken: token, webSessions: sessions, profileSignIns: h.c, browserBackendSignIns: { refresh: vi.fn(async () => ({})) } } as unknown as WebApiContext;
+    const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, origin), context)) { res.writeHead(404); res.end(); } });
+    await new Promise<void>(r => server.listen(0, "127.0.0.1", r)); const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    rigs.push({ server, service: h.c });
+    const made = sessions.create({ tier: "admin", surface: "local", label: "scratch browser", tokenEpoch: tokenEpoch(token) });
+    const headers = { cookie: `agend_session=${made.sessionId}`, origin, "x-agend-csrf": csrfTokenFor(made.sessionId), "content-type": "application/json" } as Record<string, string>;
+    const call = (query: string, body?: unknown) => new Promise<{ status: number; body: any }>((ok, fail) => {
+      const req = request(origin + "/ui/browser-backend-signins" + query, { method: body ? "POST" : "GET", headers }, res => {
+        let raw = ""; res.on("data", c => { raw += c; }); res.on("end", () => { try { ok({ status: res.statusCode!, body: JSON.parse(raw) }); } catch (e) { fail(e); } });
+      }); req.on("error", fail); req.end(body ? JSON.stringify(body) : undefined);
+    });
+    vi.useRealTimers();
+    return { ...h, call };
+  }
+  it("reads and starts the usage sign-in of that account (the transport is built for the usage folder)", async () => {
+    const h = await http();
+    const read = await h.call("?backend=claude-code&profile=Han2&usage=1");
+    expect(read.status).toBe(200); expect(read.body.target).toEqual(USAGE);
+    const started = await h.call("?backend=claude-code&profile=Han2&usage=1", { operation: "start", backend: "claude-code" });
+    expect(started.status).toBe(200);
+    expect(h.transportFor).toHaveBeenCalledWith(USAGE);
+    await h.call("?backend=claude-code&profile=Han2&usage=1", { operation: "cancel" });
+  });
+  it.each([["?backend=claude-code&profile=Han2&usage=0"], ["?backend=claude-code&profile=Han2&usage=true"], ["?backend=antigravity&profile=Han2&usage=1"],
+    ["?backend=claude-code&usage=1"], ["?backend=claude-code&profile=Han2&usage=1&x=1"], ["?backend=claude-code&profile=Han2&usage=1&usage=1"]])("%s is not an address (404)", async (q) => {
+    const h = await http();
+    expect((await h.call(q)).status).toBe(404);
+    expect(h.transport.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("the dialog: Connect / Sign in again on the usage line", () => {
+  let p: AppPage, S: any, shell: any, i18n: any;
+  const reqs: string[] = [];
+  beforeAll(async () => {
+    p = page({ url: "http://127.0.0.1:19281/settings/accounts", storage: { agend_tour_done: "1" } });
+    (globalThis as any).fetch = async (url: string, init: any = {}) => { reqs.push(`${init.method || "GET"} ${url}`); return { ok: true, status: 200, json: async () => ({ selected: ["claude-code"], pending: ["claude-code"], skipped: [], states: { "claude-code": "invalid" }, login: null, ready: false, target: USAGE }) }; };
+    shell = await import("/assets/app-shell.js"); i18n = await import("/assets/app-i18n.js"); S = await import("/ui/js/backend-signin.js");
+  });
+  afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
+  it.each([["en", "Connect an AI account: Claude Code · usage sign-in of Han2"], ["zh-TW", "連接 AI 帳號：Claude Code · Han2 的用量登入"]])(
+    "%s: the code-paste dialog on the usage endpoint, titled for the usage sign-in, with no temporary public link or terminal fallback", async (lang, title) => {
+      await p.unmount(); reqs.length = 0; i18n.setLang(lang, { store: false }); shell.shellStore.set({ dialog: null });
+      S.openUsageSignIn("Han2");
+      const dialog = shell.shellStore.get().dialog;
+      expect(dialog.Component).toBe(S.BrowserSignInDialog);
+      expect(dialog.props).toEqual({ backend: "claude-code", profile: "Han2", usage: true });
+      await p.mount(hh(dialog.Component, dialog.props)); await settle(10);
+      expect(reqs[0]).toBe("GET /ui/browser-backend-signins?backend=claude-code&profile=Han2&usage=1");
+      // The page's shared status read (GET /ui/backend-login) is not a sign-in; the web-terminal window's check/start are.
+      expect(reqs.filter(u => u.startsWith("POST /ui/backend-login")), "the web-terminal flow is not used").toEqual([]);
+      expect(p.root.querySelector(".dlg-title").textContent).toBe(title);
+      const text = p.root.textContent;
+      for (const gone of ["temporary public link", "臨時公開連結", "access code", "一次性存取碼"]) expect(text, gone).not.toContain(gone);
+      expect(p.root.querySelector("[data-signin-console-note]"), "no terminal fallback: it would sign in the account's own login").toBeNull();
+    });
+});
