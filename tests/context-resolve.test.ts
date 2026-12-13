@@ -208,6 +208,7 @@ describe("muse strict context parser (M-4489)", () => {
       "coverage (100%) done",
       "❯ run 4/4 ✓",
       "[100%]",
+      "Tool: 4K used / 8K slots",
       "100% -> done",
       MUSE_FOOTER,
     ].join("\n");
