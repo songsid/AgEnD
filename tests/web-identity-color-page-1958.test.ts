@@ -58,7 +58,7 @@ describe("the page's resolver is the server's", () => {
   });
   it("matches the light name swatches below and above the saturation cap", () => {
     expect(C.identityOf({ color: { auto: "auto:sea" } }).nameLight).toBe("#215c74");
-    expect(C.identityOf({ color: { person: "preset:orange" } }).nameLight).toBe("#8a410f");
+    expect(C.identityOf({ color: { person: "preset:orange" } }).nameLight).toBe("#923b00");
   });
   for (const [tier, palette] of [["preset", S.IDENTITY_PALETTE], ["auto", S.AUTO_PALETTE]] as const) {
     for (const { id, light, dark } of palette) {

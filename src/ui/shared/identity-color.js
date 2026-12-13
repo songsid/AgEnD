@@ -69,7 +69,9 @@ function lightName(hex) {
   const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   const lo = Math.min(...rgb), hi = Math.max(...rgb);
   const mid = (lo + hi) / 2, radius = (hi - lo) / 2;
-  const saturation = radius ? Math.min(.8, 1.55 * radius / Math.min(mid, 1 - mid)) : 0;
+  const original = radius ? radius / Math.min(mid, 1 - mid) : 0;
+  // The cap only limits the boost. Keep already vivid presets at their original saturation.
+  const saturation = Math.max(original, Math.min(.8, 1.55 * original));
   const hue = rgb.map(channel => radius ? (channel - mid) / radius : 0);
   let start = 0, end = 1000, best = "#000000";
   while (start <= end) {
