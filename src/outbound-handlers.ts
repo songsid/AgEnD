@@ -1399,6 +1399,7 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     effortLevelsFor?(n: string): string[];
     effortStrategyFor?(n: string): "runtime" | "restart" | "unsupported";
     resolveInstanceEffort?(n: string): { effort: string | null; source: string };
+    observedEffortFor?(n: string): string | null;
     backendNameForInstance?(n: string): string;
   };
   const strategy = fm.effortStrategyFor?.(name) ?? "unsupported";
@@ -1412,6 +1413,8 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     // than parse a sentinel string.
     effort: supported ? resolved.effort : null,
     source: supported ? resolved.source : "unsupported",
+    // M-4466: with none set, the level the CLI reports in use (Claude Code's statusline); null when it reports none.
+    observed_effort: supported && !resolved.effort ? fm.observedEffortFor?.(name) ?? null : null,
     available_levels: levels,
     // "restart" warns the agent that changing this costs a respawn — worth
     // knowing before it changes its own effort mid-task.

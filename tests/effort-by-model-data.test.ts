@@ -229,6 +229,15 @@ describe("muse's effort in the settings summary", () => {
     expect(effectiveSummary({ backend: "muse" }, {}, {}, undefined).effort).toBe("auto");
     expect(effectiveSummary({ backend: "muse" }, { effort: "xhigh" }, {}, undefined).effort).toBe("xhigh");
   });
+  it("M-4466: none set, the summary keeps auto and says the level the CLI reports (the panel marks it as the default)", () => {
+    const s = (live: Record<string, unknown>, config: Record<string, unknown> = {}, d: Record<string, unknown> = {}) => effectiveSummary(live, config, d, undefined);
+    expect(s({ backend: "claude-code", effort: "auto", effort_observed: "high" })).toMatchObject({ effort: "auto", observedEffort: "high" });
+    expect(s({ backend: "claude-code", effort: "low", effort_observed: "high" })).toMatchObject({ effort: "low", observedEffort: null });
+    expect(s({ backend: "claude-code", effort: "auto" }, { effort: "max" })).toMatchObject({ effort: "max", observedEffort: null });
+    expect(s({ backend: "claude-code", effort: "auto", effort_observed: "high" }, {}, { effort: "medium" })).toMatchObject({ effort: "medium", observedEffort: null });
+    expect(s({ backend: "claude-code", effort: "auto" })).toMatchObject({ effort: "auto", observedEffort: null });
+    expect(s({ backend: "opencode", effort_supported: false, effort_observed: "high" })).toMatchObject({ effort: "—", observedEffort: null });
+  });
 });
 
 describe("FleetManager: the running model's levels, and what the chat header is told", { timeout: 60_000 }, () => {

@@ -21,6 +21,7 @@ import { InstanceSwitch } from "/assets/instance-switch.js";
 import { AgentSheetButton, usePhone } from "/assets/agent-sheet.js";
 import { backendLabel, modelText, namesOf, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { contextWindowLines, nearAutocompact } from "/assets/context-window.js";
+import { effortDefault } from "/assets/effort-shown.js";
 import { HeaderTools } from "/assets/header-tools.js";
 import { Menu } from "/assets/ui-menu.js";
 import { themeMenuItems, themesStore } from "/assets/app-themes.js";
@@ -199,7 +200,8 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
         ${observed ? html`${row(observationLabel("configured"), modelName(observed.configured) || observationLabel("unresolved"))}
           ${row(observationLabel("served"), modelName(observed.lastServed) || observationLabel("unresolved"))}
           ${observed.active ? html`<p class="note model-switch" role="status">${modelSwitchText(observed.active)}</p>` : null}` : null}
-        ${d.effort ? row(t("chat.dEffort"), `${d.effort}${src(d.effort_source)}`) : null}
+        ${d.effort ? row(t("chat.dEffort"), `${d.effort}${src(d.effort_source)}`)
+          : d.effort_observed ? row(t("chat.dEffort"), effortDefault(d.effort_observed)) : null}
         ${row(t("chat.dCost"), `$${cost.toFixed(2)} ${t("chat.dCostNote")}`)}
         ${row(t("chat.dContext"), html`<span class="pct">${ctx != null ? `${Math.round(ctx)}%` : "--"}</span>${ctx != null ? bar(ctx, ctxWarn ? "warn" : "") : null}`)}
         ${(() => { const lines = contextWindowLines(d, backendLabel(d.backend)); // M-4428: the window, and where it last compacted

@@ -48,6 +48,19 @@ describe("GET /ui/effort-options", () => {
     }
     expect(effortOptionsFor).not.toHaveBeenCalled();
   });
+  it("M-4466: none set, it says the level the running CLI reports (observed), for the saved model only", async () => {
+    const config = { instances: { coder: { working_directory: "/w", model: "opus-a" } }, defaults: {} };
+    const observedEffortFor = vi.fn(() => "high");
+    const ask = async (q: string, effort: string | null = null) => {
+      const r = get(`/ui/effort-options?instance=coder${q}`, { fleetConfig: config, observedEffortFor, effortOptionsFor: () => ({ levels: ["low", "high"], effort, source: effort ? "instance" : "unset" }) });
+      await r.finished; return r.json();
+    };
+    expect((await ask("")).observed).toBe("high");
+    expect((await ask("&model=opus-a")).observed).toBe("high");             // the saved model, as the field sends it
+    expect("observed" in await ask("&model=opus-b")).toBe(false);           // a model not saved yet: its level is not known
+    expect("observed" in await ask("", "low")).toBe(false);                 // an effort set: that one is the answer
+    expect(observedEffortFor).toHaveBeenCalledWith("coder");
+  });
   it("a daemon without the method (older) answers 404, so a newer page just shows no field", async () => {
     const r = get("/ui/effort-options?instance=coder", { fleetConfig });
     await r.finished;
@@ -56,7 +69,7 @@ describe("GET /ui/effort-options", () => {
 });
 
 describe("the effort field in Runtime & model", () => {
-  let p: AppPage, D: any, calls: Array<{ path: string; method: string; body: any }>, options: any, nowEffort: string | null, commandAnswer: any, savedModel = "";
+  let p: AppPage, D: any, calls: Array<{ path: string; method: string; body: any }>, options: any, nowEffort: string | null, commandAnswer: any, savedModel = "", observed: string | null = null;
   const originalFetch = globalThis.fetch;
   const response = (body: any, status = 200) => ({ ok: status < 400, status, json: async () => body });
   beforeAll(async () => {
@@ -67,7 +80,7 @@ describe("the effort field in Runtime & model", () => {
       if (path.startsWith("/ui/effort-options?")) {
         const model = new URL(path, "http://x").searchParams.get("model") || "";
         const levels = options[model] ?? options[""];
-        return levels === 404 ? response({}, 404) : response({ instance: "coder", levels, effort: nowEffort, source: nowEffort ? "instance" : "unset", model: savedModel });
+        return levels === 404 ? response({}, 404) : response({ instance: "coder", levels, effort: nowEffort, source: nowEffort ? "instance" : "unset", model: savedModel, ...(observed && !nowEffort ? { observed } : {}) });
       }
       if (path === "/ui/command") { if (commandAnswer.ok === false) return response({ error: "nope" }, 409); nowEffort = body.args; return response({ text: "Effort set" }); }
       if (path.startsWith("/ui/models?")) return response({ models: [{ id: "opus-a", label: "opus-a" }, { id: "opus-b", label: "opus-b" }, { id: "haiku", label: "haiku" }], source: "cli-cache" });
@@ -78,7 +91,7 @@ describe("the effort field in Runtime & model", () => {
   });
   afterAll(() => { p.restore(); globalThis.fetch = originalFetch; });
   beforeEach(() => {
-    calls = []; nowEffort = null; commandAnswer = {};
+    calls = []; nowEffort = null; commandAnswer = {}; observed = null;
     options = { "": ["low", "medium", "high", "max"], "opus-a": ["low", "medium", "high", "max"], "opus-b": ["low", "medium", "high"], haiku: [] };
   });
   afterEach(async () => { await p.unmount(); });
@@ -105,6 +118,16 @@ describe("the effort field in Runtime & model", () => {
     expect(calls.filter(c => c.method !== "GET")).toEqual([]);
     expect(f.ctx.stageAgent).not.toHaveBeenCalled();
     expect(f.$(".s-lab .impact")?.textContent).toBeTruthy();                 // takes effect now: said beside its ⓘ
+  });
+
+  it("M-4466: none set and the running CLI reports its level: Default (high), EN and zh-TW", async () => {
+    observed = "high";
+    const f = await mount({ backend: "claude-code", model: "opus-a", working_directory: "/w" });
+    expect(f.labels()).toEqual(["Default (high)", "low", "medium", "high", "max"]);
+    expect(f.$("#ag-effort").value).toBe("");
+    const i18n = await import("/assets/app-i18n.js"); i18n.setLang("zh-TW", { store: false });
+    try { await p.unmount(); const g = await mount({ backend: "claude-code", model: "opus-a", working_directory: "/w" }); expect(g.labels()[0]).toBe("預設（high）"); }
+    finally { i18n.setLang("en", { store: false }); }
   });
 
   it("follows the model: another model's levels replace them, one without an effort setting hides the field; nothing is written", async () => {
