@@ -39,6 +39,7 @@ register("agentSecrets", {
     saved: "Saved \"{0}\" and told the agent how to use it.",
     savedNotTold: "Saved \"{0}\", but the agent couldn't be told right now.",
     deleteAsk: "Delete the secret \"{0}\"? The agent can no longer use it.",
+    hubSecrets: "Top secrets from the Hub",
     deleteGo: "Delete",
     deleted: "Deleted \"{0}\".",
     title: "Secrets",
@@ -82,6 +83,7 @@ register("agentSecrets", {
     saved: "已儲存「{0}」，並已告訴 Agent 如何使用。",
     savedNotTold: "已儲存「{0}」，但目前無法通知 Agent。",
     deleteAsk: "要刪除機密「{0}」嗎？刪除後 Agent 就無法再使用。",
+    hubSecrets: "來自 Hub 的極機密",
     deleteGo: "刪除",
     deleted: "已刪除「{0}」。",
     title: "機密",
@@ -232,10 +234,11 @@ export function AgentSecrets({ name }) {
     if (!res?.ok) toast(secretError(res), false);
     load();
   }
-  async function remove(secret) {
+  async function remove(secret, hub) {
     if (!(await confirmDialog({ title: sx("deleteGo"), message: sx("deleteAsk", secret), confirmLabel: sx("deleteGo"), danger: true }))) return;
     let res;
-    try { res = await api("/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, name: secret }) }); } catch { res = null; }
+    const target = hub ? { name: hub.name, segment: hub.segment, revision: hub.revision } : { name: secret };
+    try { res = await api(hub ? "/ui/secrets/hub-delete" : "/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, ...target }) }); } catch { res = null; }
     if (res && res.ok) toast(sx("deleted", secret)); else toast(secretError(res), false);
     load();
   }
@@ -255,6 +258,12 @@ export function AgentSecrets({ name }) {
       : html`<p class="note">${sx("none")}</p>`}
     <button type="button" class="btn btn-sm" onClick=${() => setDialog({ fixedName: "" })}>${sx("add")}</button>
     <p class="note">${sx("note")}</p>
+    ${data.hubSecrets?.length ? html`<section><h4>${sx("hubSecrets")}</h4>
+      <ul class="agent-secrets-list">${data.hubSecrets.map(row => html`<li key=${row.segment + "/" + row.name}>
+        <strong>${row.display}</strong><span class="mono">${row.reference}</span>
+        <span class="note">${sx("savedAt", dateTimeText(row.savedAt))}</span>
+        <button type="button" class="link-btn danger" onClick=${() => remove(row.reference, row)}>${sx("deleteGo")}</button>
+      </li>`)}</ul></section>` : null}
     ${dialog ? html`<${SecretDialog} instance=${name} fixedName=${dialog.fixedName} current=${dialog.current} onClose=${() => setDialog(null)} onDone=${load} />` : null}
   </div>`;
 }

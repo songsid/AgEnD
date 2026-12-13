@@ -102,6 +102,7 @@ import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLI
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
 import { AgentSecretError, agentSecretDeletedLine, agentSecretSavedLine } from "./agent-secrets.js";
+import { hubSecretCleanup } from "./hub-secret-cleanup.js";
 import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { agentSecretStore } from "./agent-secret-target.js";
 import { readReplyPreview, ReplyPreviewError } from "./reply-preview-files.js";
@@ -3797,8 +3798,8 @@ export function handleWebRequest(
     return true;
   }
   // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
-  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete" || path === "/ui/secrets/level" || path === "/ui/secrets/hub-mode"))) {
-    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/hub-mode" ? "hub-mode" : path === "/ui/secrets/level" ? "level" : path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete" || path === "/ui/secrets/level" || path === "/ui/secrets/hub-delete" || path === "/ui/secrets/hub-mode"))) {
+    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/hub-delete" ? "hub-delete" : path === "/ui/secrets/hub-mode" ? "hub-mode" : path === "/ui/secrets/level" ? "level" : path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
     return true;
   }
 
@@ -5940,9 +5941,9 @@ const secretSavesByServer = new WeakMap<WebApiContext, Map<string, { at: number;
  * into an answer, a log, the chat's history, the channel, the search index or the receipt. The agent gets one line
  * (its name and path), delivered as the person, the line being all any of those keep.
  */
-function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete" | "level" | "hub-mode"): void {
+function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete" | "level" | "hub-mode" | "hub-delete"): void {
   const arrival = webAuthorityOf(req, url, ctx);
-  const priorPerson = op === "hub-mode" ? webPersonOf(req, url, ctx)?.key : undefined;
+  const priorPerson = op === "list" || op === "hub-delete" || op === "hub-mode" ? webPersonOf(req, url, ctx)?.key : undefined;
   const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
   void (async () => {
     let body: Record<string, unknown> = {};
@@ -5984,9 +5985,16 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
     const stillOwner = () => ctx.fleetConfig?.instances[instance] === cfg && !ctx.agentSecretWritesHeld?.() &&
       confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance)).authority.kind === "web-verified" &&
       webPersonOf(req, url, ctx)?.key === person.key;
-    if (op === "hub-mode") {
+    const cleanup = () => hubSecretCleanup(ctx.dataDir, ctx.fleetConfig!.instances, instance, stillOwner);
+    if (op === "hub-delete" || op === "hub-mode") {
       if (!priorPerson || priorPerson !== person.key) return answer(403, { error: "secret_not_verified" });
       try {
+        if (op === "hub-delete") {
+          const { segment, name, revision } = body;
+          if (typeof segment !== "string" || typeof name !== "string" || typeof revision !== "string") return answer(400, { error: "invalid_body" });
+          cleanup().remove(segment, name, revision);
+          return answer(200, { ok: true });
+        }
         const policy = reception.update(body.policy, stillOwner);
         answer(200, { policy });
       } catch (err) { answer(...refused(err)); }
@@ -5999,7 +6007,11 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
         const proof = proofs();
         if (policy && (proof.directProof || policy.mode !== "off")) hubReceptionView = { policy, ...proof };
       } catch { /* A malformed owner policy closes reception without hiding local secrets. */ }
-      try { answer(200, { ...(hubReceptionView ? { hubReception: hubReceptionView } : {}), secrets: store.list(!held, true).map(row => {
+      let hubSecrets: ReturnType<ReturnType<typeof cleanup>["list"]> = [];
+      try {
+        if (!held && priorPerson === person.key) hubSecrets = cleanup().list();
+      } catch { /* A damaged sender partition must not block local secrets. */ }
+      try { answer(200, { ...(hubSecrets.length ? { hubSecrets } : {}), ...(hubReceptionView ? { hubReception: hubReceptionView } : {}), secrets: store.list(!held, true).map(row => {
         if (row.state === "broken") return row;
         const { savedBy, ...info } = row;
         return { ...info, canLower: savedBy === person.key };

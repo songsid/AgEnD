@@ -5,6 +5,9 @@
  * the agent is handed, on the good path and on every error path.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { HubSecretPartition } from "../src/hub-secret-partition.js";
+import { hubSecretManagement } from "../src/hub-secret-store.js";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -395,4 +398,42 @@ describe("S-376 owner-only Hub reception", () => {
     expect(next.generation).not.toBe(policy.generation);
     expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, mode: "direct" } })).status).toBe(403);
   });
+});
+
+it("lets a verified owner clean up a departed sender without touching local or other senders' namesakes", async () => {
+  const h = rig(), owner = session(h);
+  const local = new AgentSecretStore(h.dir, "general");
+  local.put("gh", "local", { savedBy: "owner" });
+  const generation = randomUUID();
+  function sender(person: string) {
+    const scope = new HubSecretPartition({ issuer: "issuer", realm: "r", person, generation, membership: 1 }, () => {}, person);
+    const manage = hubSecretManagement(h.dir, h.fm.fleetConfig!.instances, "general", scope);
+    const { revision } = manage.save("gh", CANARY, randomUUID())!;
+    return { manage, segment: scope.segment, revision };
+  }
+  const a = sender("Alice"), b = sender("Bob");
+  const list = async () => (await web(h, "GET", "/ui/secrets?instance=general", owner)).body;
+  const view = await list();
+  expect(view.secrets.map((row: any) => row.name)).toEqual(["gh"]);
+  expect(view.hubSecrets).toHaveLength(2);
+  expect(view.hubSecrets).toContainEqual(expect.objectContaining({ display: "Alice", segment: a.segment, revision: a.revision, reference: "agent-secrets/general/hub/r/Alice/gh" }));
+  expect(JSON.stringify(view)).not.toContain(CANARY);
+  const path = "/ui/secrets/hub-delete";
+  const req = { instance: "general", name: "gh", segment: a.segment, revision: a.revision };
+  for (const who of [session(h, { authorized: false }), session(h, { tier: "guest" }), { token: TOKEN }, { ...owner, csrf: false as const }]) {
+    expect((await web(h, "POST", path, who, req)).status).toBeGreaterThanOrEqual(400);
+  }
+  for (const segment of ["../", b.segment]) expect((await web(h, "POST", path, owner, { ...req, segment })).status).toBe(403);
+  const updated = a.manage.save("gh", "replacement", randomUUID(), { confirmed: true, revision: a.revision })!;
+  expect((await web(h, "POST", path, owner, req)).status).toBe(403);
+  expect((await web(h, "POST", path, owner, { ...req, revision: updated.revision })).status).toBe(200);
+  expect((await list()).hubSecrets).toEqual([expect.objectContaining({ display: "Bob" })]);
+  const corrupt = sender("Carol");
+  writeFileSync(join(h.dir, "agent-secrets", "general", "hub", corrupt.segment, ".sender.json"), "{");
+  expect((await list()).hubSecrets).toEqual([expect.objectContaining({ display: "Bob" })]);
+  expect((await web(h, "POST", path, owner, { ...req, segment: corrupt.segment, revision: corrupt.revision })).status).toBeGreaterThanOrEqual(400);
+  expect(a.manage.revision("gh")).toBeUndefined();
+  expect(b.manage.revision("gh")).toBe(b.revision);
+  expect(local.use("gh").fields.raw).toBe("local");
+  expect(h.got).toEqual([]);
 });

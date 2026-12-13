@@ -143,3 +143,14 @@ it("lets the owner turn off a previously enabled setting", async () => {
   expect(options[1].disabled).toBe(true);
   expect(options[2].disabled).toBe(true);
 });
+
+it("offers only deletion for a Hub sender, separately from local management", async () => {
+  const row = { segment: "a".repeat(32), display: "Alice", name: "gh", reference: "agent-secrets/alpha/hub/r/Alice/gh",
+    revision: "rev", savedAt: "2026-12-10T01:00:00.000Z" };
+  const f = await fixture({ list: { body: { secrets: [], hubSecrets: [row] } } });
+  expect(f.text()).toContain("Top secrets from the Hub");
+  expect(f.text()).toContain(row.reference);
+  expect(f.q("section strong").textContent).toBe("Alice");
+  expect(f.q("section").querySelectorAll("button")).toHaveLength(1);
+  expect(f.q("section button").textContent).toBe("Delete");
+});

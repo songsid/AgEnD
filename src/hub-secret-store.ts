@@ -24,6 +24,7 @@ export function hubSecretManagement(home: string, instances: AgentSecretEntries,
       return store.hubReceipt(name, operation);
     },
     // A rejoined sender can confirm replacement or deletion without opening an old record.
+    metadata(name: string) { return store.hubReceipt(name); },
     revision(name: string) { return store.hubReceipt(name)?.revision; },
     remove(name: string, revision: string) { store.delete(name, revision); },
   };
