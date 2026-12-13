@@ -620,17 +620,17 @@ function directChatChoices(catalog) {
  * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新聊天
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
  */
-export async function openDirectChat(member, rooms = []) {
+export async function openDirectChat(member, rooms = [], pathFor = roomPath) {
   const id = member && member.id;
   if (!id) return false;
   const have = rooms.find((r) => r && r.kind === "direct" && !r.archived && (r.agent || r.legacy || {}).exposureId === id);
-  if (have) { navigate(roomPath(have.id)); return true; }
+  if (have) { navigate(pathFor(have.id)); return true; }
   const cat = await hubClient().catalog().catch(() => null);
   const it = directChatChoices(cat).find(x => x.exposure.id === id);
   if (!it) { toast(hw("errNotFound"), false); return false; }
   const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
   if (!r.ok) { toast(errText(r), false); return false; }
-  await refreshRoomsAfterWrite(); navigate(roomPath(r.room.id));
+  await refreshRoomsAfterWrite(); navigate(pathFor(r.room.id));
   return true;
 }
 
@@ -1104,11 +1104,17 @@ function HubChats() {
   // M-4398: a room's own window (hub-popout.js) — that conversation alone (the shell drops the rooms list), and the draft
   // its opener offers, taken once this page knows who is signed in.
   const pop = isHubPopout();
-  useLayoutEffect(() => { if (pop) shellStore.set({ hubPopout: true, drawer: false }); }, [pop]);
+  // The flag follows the address (Prism on #5221): set while the window shows its room, back off when it leaves it.
+  useLayoutEffect(() => { shellStore.set({ hubPopout: pop, ...(pop ? { drawer: false } : {}) }); return () => { if (pop) shellStore.set({ hubPopout: false }); }; }, [pop]);
   useEffect(() => (pop && id && s?.login
     ? receiveHubRoomDraft({ roomId: id, login: s.login, draftKey: () => (signedInAs() ? `room\n${signedInAs()}\n${id}` : null) })
     : undefined), [pop, id, s?.login]);
-  const toRoom = (rid) => navigate(pop ? hubPopoutPath(rid) : roomPath(rid));
+  // A room's own window keeps to windows: another room, a one-to-one chat and the Office open in it as windows too.
+  const pathFor = (rid) => (pop ? hubPopoutPath(rid) : roomPath(rid));
+  const viewPathFor = (rid, v) => (pop ? `${hubPopoutPath(rid)}${v === "office" ? "&view=office" : ""}` : roomViewPath(rid, v));
+  const toRoom = (rid) => navigate(pathFor(rid));
+  // The menu's window: this render's sign-in and draft key, and that sign-in still the page's when it moves the draft.
+  const rendered = signedInAs();
   useLayoutEffect(() => {
     if (!rs.loaded || autoOpened()) return;
     openedIn.add(thisWindow());
@@ -1123,10 +1129,10 @@ function HubChats() {
   // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
   if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
-    rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
-    openWindow=${pop ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${signedInAs() || ""}\n${id}`, login: s?.login })}
+    rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
+    openWindow=${pop || !rendered ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${rendered}\n${id}`, login: s?.login, signedIn: () => signedInAs() === rendered })}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
-    view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
+    view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))} />`;
   if (id && room) return html`<${HubRoomView} key=${`${signedInAs() || ""}\n${id}`} room=${room} />`;   // M-4394: one sign-in's view (its draft)
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
   if (opening && (!rs.loaded || recentRoom(rs.rooms))) return html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><div class="hub-home-pick center"><${Skeleton} variant="rows" lines=${4} /></div></div>`;

@@ -36,6 +36,7 @@ function windowDouble(href = `${origin}/ui/hub?room=${ROOM}`) {
   const w: any = { location: { origin, href }, crypto: { randomUUID: () => nonce }, closed: false,
     addEventListener: (k: string, f: Function) => { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k)!.add(f); },
     removeEventListener: (k: string, f: Function) => listeners.get(k)?.delete(f),
+    count: (type: string) => listeners.get(type)?.size || 0,
     fire: (type: string, e: any = {}) => [...(listeners.get(type) || [])].forEach(f => f(e)), postMessage: vi.fn() };
   w.open = vi.fn(); return w;
 }
@@ -106,6 +107,47 @@ describe("the room's menu item: its own window, the draft with it", () => {
     win.fire("message", { source: child, origin, data: msg("ready") });
     expect([child.postMessage.mock.calls.length, composer.hubDraft(parentKey)?.text, notify.mock.calls.at(-1)?.[0]]).toEqual([0, "Rewritten before the window was up", "retained"]);
   });
+  it("one window opening at a time (Prism on #5221): a second click while one is out is said, and a later one opens", () => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    const notify = vi.fn();
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify })).toBe(true);
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify })).toBe(false);
+    expect([win.open.mock.calls.length, notify.mock.calls.at(-1)?.[0]]).toEqual([1, "busy"]);
+    win.fire("message", { source: child, origin, data: msg("ready") });
+    win.fire("message", { source: child, origin, data: msg("received", { nonce }) });
+    expect(child.postMessage).toHaveBeenCalledTimes(1);                                                   // offered once
+    expect([composer.hubDraft(parentKey), win.count("message"), win.count("pagehide")]).toEqual([null, 0, 0]);   // disposed
+    composer.keepHubDraft(parentKey, DRAFT);
+    const child2 = windowDouble(); win.open.mockReturnValue(child2);
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify })).toBe(true);
+    win.fire("pagehide");                                                                                  // ended: frees the next test's opens
+  });
+  it.each(["blocked", "refused", "timeout", "pagehide"])("every way an open ends disposes its handshake and frees the next (%s)", (how) => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(how === "blocked" ? null : child);
+    popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify: vi.fn() });
+    if (how === "refused") { win.fire("message", { source: child, origin, data: msg("ready") }); win.fire("message", { source: child, origin, data: msg("refused", { nonce }) }); }
+    if (how === "timeout") vi.advanceTimersByTime(handshake.POPOUT_DEADLINE_MS + 200);
+    if (how === "pagehide") win.fire("pagehide");
+    expect([composer.hubDraft(parentKey)?.text, win.count("message"), win.count("pagehide")]).toEqual([DRAFT.text, 0, 0]);
+    win.open.mockReturnValue(windowDouble());
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify: vi.fn() })).toBe(true);
+    win.fire("pagehide");
+  });
+  it("the opener's sign-in changed before the window's ACK (Prism on #5221): the draft stays", () => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    let signed = true;
+    popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", signedIn: () => signed, win, notify: vi.fn() });
+    win.fire("message", { source: child, origin, data: msg("ready") });
+    signed = false;
+    win.fire("message", { source: child, origin, data: msg("received", { nonce }) });
+    expect(composer.hubDraft(parentKey)?.text).toBe(DRAFT.text);
+  });
   it("the box shown for the room empties with the move (its words and its reply)", () => {
     composer.keepHubDraft(parentKey, DRAFT);
     const seen: any[] = [];
@@ -149,6 +191,32 @@ describe("the room's own window takes the draft", () => {
       expect([composer.hubDraft(childKey), c.parent.postMessage.mock.calls.at(-1)?.[0]?.type], JSON.stringify(bad)).toEqual([null, "refused"]);
     }
   });
+  it("a sign-in that changed between ready and the draft (Prism on #5221): nothing written under the new one, refused", () => {
+    let key: string | null = childKey;
+    const c = child({ key: () => key });
+    expect(c.parent.postMessage).toHaveBeenCalledWith(msg("ready"), origin);                             // ready as wang
+    const bobKey = `room\nbob\ncsrf-bob\n${ROOM}`, renewed = `room\nwang\ncsrf-renewed\n${ROOM}`;
+    key = bobKey;
+    c.offer({ text: DRAFT.text, bindings: [], reply: null });
+    expect([composer.hubDraft(bobKey), composer.hubDraft(childKey), c.parent.postMessage.mock.calls.at(-1)?.[0]?.type]).toEqual([null, null, "refused"]);
+    key = childKey;
+    const again = child({ key: () => key });
+    key = renewed;                                                                                         // the same person, a new session
+    again.offer({ text: DRAFT.text, bindings: [], reply: null });
+    expect([composer.hubDraft(renewed), again.parent.postMessage.mock.calls.at(-1)?.[0]?.type]).toEqual([null, "refused"]);
+  });
+  it("a reply picked here that is not the draft's (Prism on #5221): refused, both quotes kept; the same reply: taken", () => {
+    composer.keepHubDraft(childKey, { text: "", bindings: [], reply: { id: "msg-here" }, retry: null });
+    const c = child();
+    c.offer({ text: DRAFT.text, bindings: [], reply: { id: "msg-there" } });
+    expect([composer.hubDraft(childKey)?.reply, c.parent.postMessage.mock.calls.at(-1)?.[0]?.type]).toEqual([{ id: "msg-here" }, "refused"]);
+    const none = child();
+    none.offer({ text: DRAFT.text, bindings: [], reply: null });                                         // the words answered nothing
+    expect(none.parent.postMessage.mock.calls.at(-1)?.[0]?.type).toBe("refused");
+    const same = child();
+    same.offer({ text: DRAFT.text, bindings: [], reply: { id: "msg-here" } });
+    expect([composer.hubDraft(childKey)?.text, same.parent.postMessage.mock.calls.at(-1)?.[0]?.type]).toEqual([DRAFT.text, "received"]);
+  });
   it("not a room's own window, or no one signed in: listens for nothing", () => {
     const win = windowDouble(`${origin}/ui/hub?room=${ROOM}`), parent = windowDouble(); win.opener = parent;
     popout.receiveHubRoomDraft({ roomId: ROOM, login: "wang", draftKey: () => childKey, win });
@@ -156,6 +224,24 @@ describe("the room's own window takes the draft", () => {
     popout.receiveHubRoomDraft({ roomId: ROOM, login: "", draftKey: () => childKey, win: win2 });
     vi.useFakeTimers(); vi.advanceTimersByTime(200);
     expect(parent.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tab holding an older cached composer (Prism on #5221, #4676)", () => {
+  it("still links (a namespace import), and the window opens without moving the draft", async () => {
+    const src = (await import("node:fs")).readFileSync("src/ui/hub-popout.js", "utf8");
+    expect(src).toMatch(/import \* as composer from "\.\/hub-room-composer\.js";/);
+    expect(src).not.toMatch(/import \{[^}]*\} from "\.\/hub-room-composer\.js"/);
+    composer.keepHubDraft(parentKey, DRAFT);   // with this PR's composer this would be a handshake, not a plain window
+    // The composer as released before this PR: no clearHubDraft (a browser's namespace says undefined for it).
+    vi.doMock("/ui/js/hub-room-composer.js", () => ({ hubDraft: () => ({ text: "kept here", bindings: [], reply: null }), putBackHubDraft: () => true, clearHubDraft: undefined }));
+    try {
+      // @ts-expect-error — a JS module of the app (a second instance, linked against the older composer)
+      const old: any = await import("../src/ui/hub-popout.js?older-composer");
+      const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+      expect(old.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify: vi.fn() })).toBe(true);
+      expect([win.open.mock.calls.length, child.postMessage.mock.calls.length, child.opener]).toEqual([1, 0, null]);   // a plain window
+    } finally { vi.doUnmock("/ui/js/hub-room-composer.js"); }
   });
 });
 
@@ -205,6 +291,27 @@ describe("on the Hub page", () => {
     // Live: a message posted in the room arrives in this window over its own stream.
     fx.emit("message.added", { roomId: ROOM, message: { id: "live-1", roomId: ROOM, at: Date.now(), author: { kind: "person", id: "alex", name: "Alex" }, text: "Arrived live in the window", mentions: [] } });
     await until(() => pg.root.querySelector(".hub-room-page")?.textContent?.includes("Arrived live in the window"));
+  });
+  it("inside the window, the Office and back stay in the window; leaving the window's address draws the page again (Prism on #5221)", async () => {
+    const { pg } = await hubAt(`room=${ROOM}&presentation=popout`);
+    await until(() => pg.root.querySelector(".shell.chat-popout"));
+    router.navigate(`/ui/hub?room=${ROOM}&presentation=popout&view=office`);
+    await settle(30);
+    expect(pg.root.querySelector(".shell")!.className).toContain("chat-popout");
+    router.navigate(`/ui/hub?room=${ROOM}`);
+    await until(() => !pg.root.querySelector(".shell")!.className.includes("chat-popout"));
+    const src = (await import("node:fs")).readFileSync("src/ui/panel-hub.js", "utf8");
+    expect(src).toContain("officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))}");
+    expect(src).toContain("openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)}");
+  });
+  it("openDirectChat opens the chat at the address it is given (a window's own, inside a window)", async () => {
+    await hubAt(`room=${ROOM}&presentation=popout`);
+    const to: string[] = [];
+    const nav = router.navigate; (router as any).navigateSpy = to;
+    expect(await hubPanel.openDirectChat({ id: "exp-x" }, [{ id: "room-dm", kind: "direct", agent: { exposureId: "exp-x" } }], (rid: string) => popout.hubPopoutPath(rid))).toBe(true);
+    expect(location.search).toContain("room=room-dm");
+    expect(location.search).toContain("presentation=popout");
+    void nav;
   });
   it("the Hub session ends in that window: the sign-in page, and none of the room's messages", async () => {
     const { pg, end } = await hubAt(`room=${ROOM}&presentation=popout`);
