@@ -52,6 +52,12 @@
   .s-usage-signin-label, .s-usage-signin-cost { padding-inline-end: var(--s-3); }
 }
 
+@media (max-width: 479px) {
+  .s-account-usage-signin > .s-actions { column-gap: var(--s-1); }
+  .s-account-usage-signin > .s-actions > .btn-sm { padding-inline: var(--s-2); }
+  .s-usage-signin-cost { flex-basis: 100%; }
+}
+
 /* Layer 2: the meta bar — who it is, who uses it (`.tag` pills). */
 .s-account-meta-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; margin-top: var(--s-3); }
 /* The shared `.tag` is nowrap; a whole address can be long, so the identity pill wraps inside the row (`.tag.` keeps it above `.tag` whichever sheet loads last). */
