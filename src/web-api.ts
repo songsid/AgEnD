@@ -90,6 +90,7 @@ import type { Schedule, ScheduleRetry } from "./scheduler/types.js";
 import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
 import { TASK_REF_SEPARATOR, cardsForRefs, taskReadWay, taskRefBlock, taskRefCodes, taskRefView } from "./chat-task-refs.js";
 import { readStatuslineModel, resolveInstanceContext } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import { z } from "zod";
 import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
@@ -885,6 +886,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   effortStrategyFor?(name: string): "runtime" | "restart" | "unsupported";
   /** Settings → Runtime & model's effort choices: the levels `model` (null: the running one) takes, and the effort in force. */
   effortOptionsFor?(name: string, model?: string | null): { levels: string[]; effort: string | null; source: "instance" | "fleet-default" | "unset" };
+  observedEffortFor?(name: string): string | null;
   readonly scheduler: {
     db: {
       listTasks(opts?: { assignee?: string; status?: string }): unknown[];
@@ -1965,7 +1967,7 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
   // in full before anything else happens.
   const keys = [...url.searchParams.keys()];
   let target: { machine: string; profile?: string; backend?: RuntimeDefaultLoginCli } | null = null;   // backend + profile (AGEND-124): a named Antigravity account on a computer
-  let account: { backend: string; profile: string } | null = null;
+  let account: { backend: string; profile: string; usage?: true } | null = null;
   if (keys.length) {
     const machine = url.searchParams.get("machine"), backend = url.searchParams.get("backend"), profile = url.searchParams.get("profile");
     const shape = keys.length === 2 && new Set(keys).size === 2 && profile && validCredentialProfileName(profile);
@@ -1975,7 +1977,9 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
     else if (keys.length === 2 && new Set(keys).size === 2 && computer && isRuntimeDefaultLoginCli(backend) && !profile) target = { machine: machine!, backend };
     // AGEND-124: `?machine=<id>&backend=<cli>&profile=<name>` is a NAMED account of a CLI other than Claude Code on that computer (the registry's `runtime.namedAccounts`: Antigravity): exactly these three keys.
     else if (keys.length === 3 && new Set(keys).size === 3 && computer && profile && validCredentialProfileName(profile) && isRuntimeDefaultLoginCli(backend) && MACHINE_ACCOUNT_CLIS.has(backend)) target = { machine: machine!, backend, profile };
-    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
+    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };
+    // M-4464: `?backend=claude-code&profile=<name>&usage=1` is that account's usage-only sign-in (its own folder; the account's own login is not touched): exactly these three keys.
+    else if (keys.length === 3 && new Set(keys).size === 3 && backend === "claude-code" && profile && validCredentialProfileName(profile) && url.searchParams.get("usage") === "1" && !machine) account = { backend, profile, usage: true };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
     else { json(res, 404, { error: "not_found" }); return true; }
   }
   // Only the one that is asked for is looked up: the host's creates its checklist state, a computer's or a named account's does not need it.
@@ -2147,7 +2151,7 @@ function handleBackendLogin(req: IncomingMessage, res: ServerResponse, url: URL,
  * is ever run; `POST …/cancel` `{}` stops the running one. Every answer is no-store.
  */
 const HOST_INSTALL_STATUS: Readonly<Record<string, number>> = { not_allowed: 403, unsupported: 400, already: 409, not_installed: 409, up_to_date: 409, version_unreadable: 409, cli_self_updating: 409,
-  not_npm: 409, still_npm: 409, no_npm_copy: 409, npm_busy: 409, busy: 409, shutting_down: 503, failed: 500 };
+  not_npm: 409, still_npm: 409, no_npm_copy: 409, npm_busy: 409, codex_standalone_unverified: 409, codex_agents_running: 409, busy: 409, shutting_down: 503, failed: 500 };
 function handleHostInstall(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -3261,7 +3265,10 @@ export function handleWebRequest(
     const { levels, effort, source } = ctx.effortOptionsFor(instance, model || null);
     // `model`: the one saved for the agent (empty: it follows the default), so the page can tell a model it has not saved yet.
     const saved = (ctx.fleetConfig!.instances[instance] as { model?: unknown }).model;
-    json(res, 200, { instance, levels, effort, source, model: typeof saved === "string" ? saved : "" });
+    const savedModel = typeof saved === "string" ? saved : "";
+    // M-4466: with none set, the level the running CLI reports (for "Default (high)"); not for a model not saved yet.
+    const observed = !effort && (!model || model.trim() === savedModel.trim()) ? ctx.observedEffortFor?.(instance) ?? null : null;
+    json(res, 200, { instance, levels, effort, source, model: savedModel, ...(observed ? { observed } : {}) });
     return true;
   }
 
@@ -4959,6 +4966,9 @@ export function handleWebRequest(
     // Context: aligned with /ctx — resolveInstanceContext, not statusline
     const { context } = resolveInstanceContext(ctx.dataDir, name, backend, { source: ctx.getPaneContextSource?.(name) });
     const context_pct = context; // null when unavailable, not 0
+    // M-4428: the window, the tokens in use and Claude's last automatic compaction (the status row's rule).
+    const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+      autocompact: backend === "claude-code" ? readAutocompactCached(ctx.getInstanceDir(name)) : null });
     // Model: Claude Code has live statusline, others use the effective resolver (aligned with /ctx).
     const statuslineModel = backend === "claude-code" ? readStatuslineModel(ctx.dataDir, name) : null;
     const resolved = ctx.resolveInstanceModel?.(name);
@@ -4970,6 +4980,8 @@ export function handleWebRequest(
     const effortResolved = ctx.resolveInstanceEffort?.(name);
     const effort = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.effort ?? null);
     const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.source ?? "unset");
+    // M-4466: none set, the level the CLI reports in use (Details shows it as that level (default)).
+    const effort_observed = effort_source === "unset" ? ctx.observedEffortFor?.(name) ?? null : null;   // a ClassicBot room's too (Prism on #5211)
 
     // The instance's other fleet.yaml fields this read shows (the context's type names only the ones it always needed).
     const more = config as { tags?: unknown; channel_id?: unknown; general_topic?: unknown };
@@ -4997,11 +5009,13 @@ export function handleWebRequest(
       ...(room ? { room: { name: room.name, channel_id: room.channel_id, adapter_id: room.adapter_id } } : {}),
       backend,
       context_pct,
+      ...contextWindow,
       model,
       model_source,
       ...(backend === "claude-code" ? { model_observation: ctx.modelObservationForInstance?.(name) ?? null } : {}),
       effort,
       effort_source,
+      ...(effort_observed ? { effort_observed } : {}),
       statusline,
       recent_activity: instanceActivity.slice(0, 20),
       // M-3522: the files the agent's CLI loads every session and their sizes (stat only), for the Details card.

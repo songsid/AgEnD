@@ -521,6 +521,8 @@ describe("the chat's commands (the real page modules)", () => {
     ["an older daemon does not say", { effort: null }, []],
     ["an older daemon, an effort set: as before", { effort: "high" }, ["high"]],
     ["a set effort beyond the old three", { effort: "xhigh", effort_supported: true }, ["xhigh"]],
+    ["M-4466: none set, the CLI reports its level", { effort: null, effort_supported: true, effort_observed: "high" }, ["high (default)"]],
+    ["M-4466: a set effort wins over the CLI's report", { effort: "low", effort_supported: true, effort_observed: "high" }, ["low"]],
   ] as Array<[string, Record<string, unknown>, string[]]>) {
     it(`effort chip: ${why}`, async () => {
       const c = await chatPage({ model: "m", ...over });

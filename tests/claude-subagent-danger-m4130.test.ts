@@ -18,19 +18,22 @@ const LIVE = fx("claude-2.1.335-subagent-danger-live");
 const backend = new ClaudeCodeBackend("/tmp/agend-test-m4130-nonexistent");
 const dialogs = () => backend.getRuntimeDialogs!();
 const hit = (pane: string) => dialogs().find(d => { d.pattern.lastIndex = 0; return d.isActive ? d.isActive(pane) : d.pattern.test(pane); });
+/** M-4433: the hold that describes a danger prompt once AgEnD's one Esc has been sent (what Needs you shows if it stays). */
+const hold = (pane: string) => dialogs().find(d => { d.pattern.lastIndex = 0; return !!d.holdOnly && (d.isActive ? d.isActive(pane) : d.pattern.test(pane)); });
 const TITLE = " Bash command · from the general-purpose agent";
 const onNo = (pane: string) => pane.replace(" ❯ 1. Yes", "   1. Yes").replace("   2. No", " ❯ 2. No");
 const titled = (title: string) => LIVE.replace(TITLE, title);
 
 describe("M-4130: a subagent's dangerous command is declined like the main agent's", () => {
-  it("the live frame (cursor on Yes): Down, Enter → No, then the blocked notice; never held", () => {
+  it("the live frame (cursor on Yes): Down → No (Enter on a later poll that sees No, with the blocked notice); never held", () => {
     expect(LIVE).toContain(TITLE);
     expect(claudeDangerousCommandPromptState(LIVE)).toEqual({ active: true, cursor: "yes" });
     expect(claudeShellCommandCardProven(LIVE)).toBe(true);
     const d = hit(LIVE)!;
-    expect(d).toMatchObject({ interactionKind: "dangerous_command", keys: ["Down", "Enter"], description: "Claude dangerous-command prompt — select No" });
+    expect(d).toMatchObject({ interactionKind: "dangerous_command", keys: ["Down"], description: "Claude dangerous-command prompt — select No" });
     expect(d.holdOnly).toBeFalsy();
-    expect(d.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
+    expect(d.postDismissNotice).toBeUndefined();                     // Prism #5165 P1: nothing is refused until the Enter
+    expect(hit(onNo(LIVE))!.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
     for (const other of dialogs().filter(x => x.holdOnly && x.interactionKind === "dangerous_command")) expect(other.isActive!(LIVE)).toBe(false);
   });
 
@@ -58,7 +61,8 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
   ])("every title Claude builds for a shell card is proven and declined: %s", title => {
     const pane = titled(title);
     expect(claudeShellCommandCardProven(pane)).toBe(true);
-    expect(hit(pane)?.keys).toEqual(["Down", "Enter"]);
+    expect(hit(pane)?.keys).toEqual(["Down"]);
+    expect(hit(onNo(pane))?.keys).toEqual(["Enter"]);
   });
 
   it.each([
@@ -69,16 +73,20 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
     " Read Bash command",
     " Tool use",
     " Read rooms section markup and email card styles",
-  ])("anything else as the first row stays unproven and held for a person, no keys: %s", title => {
+  ])("anything else as the first row stays unproven: cancelled with Esc, never Yes (M-4433), then held for a person: %s", title => {
     const pane = titled(title);
     expect(claudeShellCommandCardProven(pane)).toBe(false);
-    expect(hit(pane)).toMatchObject({ keys: [], holdOnly: true, interactionKind: "dangerous_command" });
+    // M-4433 / Prism #5165 P2: Esc needs Claude's warning in place AND a shell card title (Claude's own, a new suffix allowed);
+    // any other first row (a tool's card, a description, another word) stays held, no key.
+    const shellTitle = /^[ \t]*(?:Bash command|PowerShell command|Run command|Run PowerShell command)\b/.test(title);
+    expect(hit(pane)).toMatchObject({ keys: shellTitle ? ["Escape"] : [], interactionKind: "dangerous_command" });
+    expect(hold(pane)).toMatchObject({ keys: [], holdOnly: true, interactionKind: "dangerous_command" });
   });
 
   it("an MCP row inside the card still keeps it unproven (#4745), the subagent title notwithstanding", () => {
     const pane = LIVE.replace(" Read rooms section markup and email card styles", " mcp__agend__delete (MCP)");
     expect(claudeShellCommandCardProven(pane)).toBe(false);
-    expect(hit(pane)?.holdOnly).toBe(true);
+    expect(hit(pane)?.holdOnly).toBe(true);                     // M-4433: an MCP card is never keyed, not even Esc
   });
 
   it("two subagent requests with different commands are different requests (identity starts at the title)", () => {
@@ -91,7 +99,7 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
   it("a held dangerous-command card offers its own buttons (1. Yes / 2. No) with the whole command, never an Esc", () => {
     // Held: a row that keeps the proof from passing; the card is still a parseable shell card.
     const held = LIVE.replace(" Read rooms section markup and email card styles", " Tool use");
-    const d = hit(held)!;
+    const d = hold(held)!;
     expect(d).toMatchObject({ holdOnly: true, interactionKind: "dangerous_command" });
     const card = d.remoteCard!(held)!;
     expect(card).toMatchObject({ kind: "question", title: "Claude Code", cursor: 0, noSkip: true, webOnly: true });
@@ -116,16 +124,18 @@ describe("M-4130: a subagent's dangerous command is declined like the main agent
 describe("M-4130: the real 2.1.335 frames", () => {
   const MAIN = fx("claude-2.1.335-main-danger-rig"), SUB = fx("claude-2.1.335-subagent-danger-rig"), PERM = fx("claude-2.1.335-subagent-bash-permission");
 
-  it("the main agent's dangerous rm: declined (Down, Enter), as before", () => {
+  it("the main agent's dangerous rm: moved to No (Down), then declined (Enter) — Prism #5165 P1", () => {
     expect(MAIN).toMatch(/^ Bash command$/m);
-    expect(hit(MAIN)).toMatchObject({ keys: ["Down", "Enter"], interactionKind: "dangerous_command" });
+    expect(hit(MAIN)).toMatchObject({ keys: ["Down"], interactionKind: "dangerous_command" });
+    expect(hit(onNo(MAIN))).toMatchObject({ keys: ["Enter"], interactionKind: "dangerous_command" });
   });
 
-  it("the background subagent's dangerous rm: declined (Down, Enter) with the blocked notice, never held", () => {
+  it("the background subagent's dangerous rm: moved to No, declined with the blocked notice, never held", () => {
     expect(SUB).toMatch(/^ Bash command · from the general-purpose agent$/m);
     expect(SUB).toMatch(/Esc to cancel · Tab to amend · ctrl\+x ctrl\+k twice to stop background agents/);
-    const d = hit(SUB)!;
-    expect(d).toMatchObject({ keys: ["Down", "Enter"], interactionKind: "dangerous_command" });
+    expect(hit(SUB)).toMatchObject({ keys: ["Down"], interactionKind: "dangerous_command" });
+    const d = hit(onNo(SUB))!;
+    expect(d).toMatchObject({ keys: ["Enter"], interactionKind: "dangerous_command" });
     expect(d.postDismissNotice?.text).toBe(CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE);
   });
 

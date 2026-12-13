@@ -53,7 +53,7 @@ function harness(o: { enrolled?: boolean; strict?: boolean } = {}) {
   stores.push(store); fleets.push({ fm });
   // The paired computer, as the Runtime handler sees it: what `cli.install` was asked and with whom as the actor; its answer is that computer's owner's own switch.
   const calls: Array<{ operation: string; payload: any }> = [];
-  let answer: () => Promise<unknown> = async () => ({ version: "0.177.1" });
+  let answer: () => Promise<unknown> = async () => ({ version: "0.177.3" });
   // AGEND-153: what the computer already has (its last inventory) — the route sends `cli.update` for the named exception's CLI when it is there.
   let inventory: unknown;
   const hub = {
@@ -135,7 +135,7 @@ describe("AGEND-153: Antigravity's update to the vendor's latest goes through th
     const r = await h.install(s, "antigravity", true);
     await vi.waitFor(() => expect(h.stateOf(r, s)).toBe("applied"));
     const text = h.store.get(r.body.pending_change.id, s.record.idHash)!.summary.join(" ");
-    expect(text).toMatch(/Install antigravity 1\.5\.29 on the paired Windows computer/);
+    expect(text).toMatch(/Install antigravity 1\.5\.30 on the paired Windows computer/);
     expect(text).toMatch(/If antigravity is already on the paired Windows computer .*updates it to the vendor's LATEST release \(not audited by AgEnD\)/);
     // a CLI whose update is the pinned install carries no such sentence
     const other = await h.install(s, "codex");

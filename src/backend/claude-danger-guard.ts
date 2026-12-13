@@ -7,6 +7,9 @@
  *   - `cd`/`pushd` whose target starts with a variable that may be empty (`$X`, `"$X"`, `${X}`, `$1`, `${X:-}` …),
  *     anywhere in the command (after `;`, `&&`, `|`, inside `( )`, `$( )`, backticks, `bash -c`, `eval`).
  * `${X:?}`, a literal path and an ordinary `find` are allowed.
+ * M-4433 (user rule 12-12; Claude's own "Dangerous rmdir operation on '.'" prompt held a subagent for 13 minutes): a delete
+ * whose target depends on a `cd` in the same command — `rm`/`rmdir`/`unlink` after a `cd`/`pushd`, or `rmdir .` — is denied
+ * too ("cd-delete"), before Claude asks. Run the `cd` on its own, then delete with literal paths.
  *
  * The hook is written into the instance's own --settings file (claude-settings.json), never ~/.claude or a project's
  * settings, so the person's own hooks keep running beside it. It must never break the agent: bad input, a parse
@@ -16,7 +19,7 @@ import { appendFileSync, statSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** "too-deep": nesting past 8 levels was not scanned; the hook allows it and logs that (no decision). */
-export type DangerGuardHit = { rule: "find-delete" | "cd-variable" | "too-deep" };
+export type DangerGuardHit = { rule: "find-delete" | "cd-delete" | "cd-variable" | "too-deep" };
 
 /**
  * Self-contained on purpose: the hook script embeds this function's source (`toString()`), so it may not refer to
@@ -169,7 +172,9 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
   // A find delete anywhere wins over a cd: it is the destructive part, and its reason says not to rewrite it.
   let cdHit = false;
   let deep = false;
-  const take = (hit: DangerGuardHit | null): boolean => { if (hit?.rule === "cd-variable") cdHit = true; if (hit?.rule === "too-deep") deep = true; return hit?.rule === "find-delete"; };
+  // M-4433: a cd/pushd seen earlier in this command, and a delete whose target depends on it (or `rmdir .`).
+  let sawCd = false, deleteHit = false;
+  const take = (hit: DangerGuardHit | null): boolean => { if (hit?.rule === "cd-variable") cdHit = true; if (hit?.rule === "cd-delete") deleteHit = true; if (hit?.rule === "too-deep") deep = true; return hit?.rule === "find-delete"; };
   for (let cmd of commands) {
     // Strip leading keywords, assignments and wrappers to reach the real command name.
     for (let guard = 0; guard < 32 && cmd.length; guard++) {
@@ -214,7 +219,11 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
         k += t === "-fprintf" ? 3 : ONE.has(t) || /^-newer[aBcmt][aBcmt]$/.test(t) ? 2 : 1;
       }
     }
+    if (name === "rm" || name === "rmdir" || name === "unlink") {
+      if (sawCd || (name === "rmdir" && cmd.slice(1).some(x => x.lead === "literal" && /^\.\/*$/.test(x.text)))) deleteHit = true;
+    }
     if (name === "cd" || name === "pushd") {
+      sawCd = true;
       let k = 1;
       while (k < cmd.length && /^(?:-[LPe@]*|--)$/.test(cmd[k]!.text) && cmd[k]!.lead === "literal") { const t = cmd[k]!.text; k++; if (t === "--") break; }
       const target = cmd[k];
@@ -235,12 +244,14 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
     }
   }
   for (const inner of nested) if (take(analyzeShellCommand(inner, depth + 1))) return { rule: "find-delete" };
-  return cdHit ? { rule: "cd-variable" } : deep ? { rule: "too-deep" } : null;
+  // An unguarded cd keeps its own reason (it says how to guard the variable); a delete after a literal cd is cd-delete.
+  return cdHit ? { rule: "cd-variable" } : deleteHit ? { rule: "cd-delete" } : deep ? { rule: "too-deep" } : null;
 }
 
 /** What the agent reads when the hook denies a command (leader copy). */
-export const CLAUDE_DANGER_GUARD_REASONS: Record<"find-delete" | "cd-variable", string> = {
+export const CLAUDE_DANGER_GUARD_REASONS: Record<"find-delete" | "cd-delete" | "cd-variable", string> = {
   "find-delete": "AgEnD's safety guard denied this command: `find` with `-delete` or `-exec rm` can remove far more than you meant. The person did not decline it, and it did not run. Do not rewrite it to get past the guard. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.",
+  "cd-delete": "AgEnD's safety guard denied this command: it deletes after changing directory in the same command (`cd … && rm …`, or `rmdir .`), so what it removes depends on where the `cd` landed. The person did not decline it, and it did not run. Do not rewrite it to get past the guard. Run the `cd` on its own and check `pwd`, then delete with literal paths in a separate command, or ask the person to run it.",
   "cd-variable": "AgEnD's safety guard denied this command: it runs `cd` on a variable that may be empty, which can send `cd` to your home folder or to a place you didn't mean. The person did not decline it, and it did not run. Use `cd \"${VAR:?}\"` or a literal path, run the `cd` on its own, check `pwd`, and then continue.",
 };
 

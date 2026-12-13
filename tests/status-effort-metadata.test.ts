@@ -296,6 +296,44 @@ describe("FleetManager status composers", () => {
     ]));
     assertPure();
   });
+  it("M-4466: none set, a Claude agent's row carries the level its CLI reports (effort_observed); a set one, another backend or nothing reported carry none", () => {
+    const fm = fleet();
+    delete (fm.fleetConfig!.defaults as { effort?: string }).effort;
+    (fm.fleetConfig as any).instances.claudeset = { backend: "claude-code", effort: "low", working_directory: root };
+    (fm.fleetConfig as any).instances.claudequiet = { backend: "claude-code", working_directory: root };
+    const line = (name: string, data: unknown) => { mkdirSync(join(root, "instances", name), { recursive: true }); writeFileSync(join(root, "instances", name, "statusline.json"), JSON.stringify(data)); };
+    line("claude", { effort: { level: "high" }, model: { id: "claude-opus-5-5" } });
+    line("claudeset", { effort: { level: "low" } });
+    line("claudequiet", { model: { id: "claude-opus-5-5" } });          // an older CLI: no effort in its statusline
+    line("worker", { effort: { level: "high" } });                       // a Codex agent's leftover file from a Claude run
+    arm();
+    const rows = (fm.getUiStatus() as { instances: Array<Record<string, unknown>> }).instances;
+    const by = Object.fromEntries(rows.map(r => [r.name, r]));
+    expect([by.claude.effort, by.claude.effort_source, by.claude.effort_observed]).toEqual([null, "unset", "high"]);
+    expect([by.claudeset.effort, "effort_observed" in by.claudeset]).toEqual(["low", false]);
+    expect([by.claudequiet.effort, "effort_observed" in by.claudequiet]).toEqual([null, false]);
+    expect([by.worker.effort, "effort_observed" in by.worker]).toEqual(["max", false]);
+    expect(["effort_observed" in by.inherited, "effort_observed" in by.stopped]).toEqual([false, false]);
+    expect([fm.observedEffortFor("claude"), fm.observedEffortFor("claudeset"), fm.observedEffortFor("claudequiet"), fm.observedEffortFor("worker")]).toEqual(["high", null, null, null]);
+    assertPure();
+  });
+  it("M-4466: /api/fleet (Settings) says the observed level beside \"auto\"", () => {
+    const fm = fleet(); const token = "a".repeat(48);
+    delete (fm.fleetConfig!.defaults as { effort?: string }).effort;
+    mkdirSync(join(root, "instances", "claude"), { recursive: true });
+    writeFileSync(join(root, "instances", "claude", "statusline.json"), JSON.stringify({ effort: { level: "xhigh" } }));
+    vi.spyOn(fm as unknown as { readonly webToken: string | null }, "webToken", "get").mockReturnValue(token);
+    vi.spyOn(fm, "getSysInfo").mockReturnValue({ instances: Object.keys(fm.fleetConfig!.instances).map(name => ({ name, status: "stopped" })) } as never);
+    fm["startHealthServer"](0);
+    const req = { method: "GET", url: "/api/fleet", headers: { host: "localhost", "x-agend-token": token } } as unknown as IncomingMessage;
+    const res = { setHeader: vi.fn(), writeHead: vi.fn(), end: vi.fn() };
+    arm(); guards.httpHandler!(req, res as unknown as ServerResponse);
+    const body = JSON.parse(String(res.end.mock.calls[0]![0])) as { instances: Array<Record<string, unknown>> };
+    const by = Object.fromEntries(body.instances.map(r => [r.name, r]));
+    expect([by.claude.effort, by.claude.effort_observed]).toEqual(["auto", "xhigh"]);
+    expect([by.worker.effort, "effort_observed" in by.worker]).toEqual(["max", false]);
+    assertPure();
+  });
   it("keeps the running build snapshot across updater replacements and omits it on the public gateway", () => {
     const fm = fleet(), token = "a".repeat(48), running = fm.currentBuild;
     const reader = vi.spyOn(buildInfo, "readInstalledBuild").mockReturnValue({ version: "99.9.9", source: null, label: "replacement" });

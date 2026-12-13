@@ -244,7 +244,7 @@ describe("M-3175: /model and /effort on a codex instance — in place when codex
     const restart = vi.fn(async () => {});
     fm.restartSingleInstance = restart;
     const saved = () => (yaml.load(readFileSync(configPath, "utf-8")) as any).instances.cx;
-    return { fm, send, restart, saved, cleanup: () => rmSync(dataDir, { recursive: true, force: true }) };
+    return { fm, send, restart, saved, configPath, cleanup: () => rmSync(dataDir, { recursive: true, force: true }) };
   }
   it("a model, confirmed by codex: no restart; typed with the effort a restart would launch with; saved", async () => {
     const f = fleet({ outcome: "switched", confirmed: true, shown: "gpt-6-astra high" }, { effort: "high" });
@@ -291,6 +291,32 @@ describe("M-3175: /model and /effort on a codex instance — in place when codex
       expect(await old.fm.applyEffort("cx", "medium")).toMatch(/Set cx effort to `medium` and restarted: .*0\.164\.0/);
       expect([old.restart.mock.calls.length, old.saved().effort]).toEqual([1, "medium"]);
     } finally { old.cleanup(); }
+  });
+  it.each(["gpt-6.1-sol", "gpt-6.3-astra"])("M-4438: restart after an in-place effort switch, launch and resume with %s cached", async slug => {
+    const f = fleet({ outcome: "switched", confirmed: true, shown: "gpt-6.1-sol low" });
+    try {
+      await f.fm.applyEffort("cx", "low");
+      expect(f.restart).not.toHaveBeenCalled();
+      expect(f.saved().effort).toBe("low");
+      await f.fm.applyModel("cx", "gpt-6.3-astra");
+      f.fm.loadConfig(f.configPath);
+      const d = codexDaemon({ text: "" });
+      d.config = f.fm.fleetConfig.instances.cx;
+      const home = join(dir, "isolated");
+      d.backend.isolatedCodexHome = home;
+      d.backend.sharedCodexHome = join(dir, "shared");
+      mkdirSync(home, { recursive: true });
+      writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [
+        { slug, supported_reasoning_levels: [{ effort: "low" }] },
+      ] }));
+      for (const resume of [false, true]) {
+        d.backend.planResume = () => resume ? { mode: "resume", id: "019a-thread" } : { mode: "fresh", reason: "no-session" };
+        const cmd = d.backend.buildCommand(d.buildBackendConfig());
+        expect(cmd.includes("resume '019a-thread'")).toBe(resume);
+        expect(cmd).toContain('model="gpt-6.3-astra"');
+        expect(cmd).toContain('model_reasoning_effort="low"');
+      }
+    } finally { f.cleanup(); }
   });
   it("a codex instance that is not running is saved and restarted as before (nothing typed)", async () => {
     const f = fleet({ outcome: "switched", confirmed: true });

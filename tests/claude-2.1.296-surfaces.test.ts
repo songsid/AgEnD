@@ -126,7 +126,7 @@ describe("Claude Code 2.1.296 screens (real panes)", () => {
     const danger = pane("bypass-dangerous-rm-prompt");
     expect(claudeDangerousCommandPromptState(danger)).toEqual({ active: true, cursor: "yes" });
     expect(acting(backend.getRuntimeDialogs(), danger).map(d => [d.description, d.keys])).toEqual([
-      ["Claude dangerous-command prompt — select No", ["Down", "Enter"]],
+      ["Claude dangerous-command prompt — select No", ["Down"]],
     ]);
     const perm = pane("bash-permission-prompt");
     expect(claudeBashPermissionActive(perm)).toBe(true);

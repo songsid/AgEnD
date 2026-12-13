@@ -190,10 +190,28 @@ describe("the real builders: fresh and resumed launches", () => {
     expect(b.consumeQuietLaunchNotes()).toHaveLength(1);
   });
 
+  it("M-4438: an unlisted model from config.toml alone gets no fallback effort", () => {
+    const dir = instanceDir();
+    const home = join(root, "codex-shared");
+    writeFileSync(join(home, "config.toml"), 'model = "unlisted"\n');
+    writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models: [{ slug: "older" }] }));
+    const b = new CodexBackend(dir);
+    expect(b.buildCommand(config(dir, { effort: "low" }))).not.toContain("model_reasoning_effort");
+    expect(b.consumeQuietLaunchNotes()).toEqual([t("effort.launch_skipped", "low", "codex", t("effort.launch_codex_unknown_model", "unlisted"))]);
+  });
+
+  it.each(["{}", "{"])("M-4438: an explicit model needs a readable models list for fallback (cache %s)", cache => {
+    const dir = instanceDir();
+    writeFileSync(join(root, "codex-shared", "models_cache.json"), cache);
+    const b = new CodexBackend(dir);
+    expect(b.buildCommand(config(dir, { model: "unlisted", effort: "low" }))).not.toContain("model_reasoning_effort");
+  });
+
   it("codex: -c model_reasoning_effort, on a resume too, when the model's catalog lists the level", () => {
     const dir = instanceDir();
     writeFileSync(join(root, "codex-shared", "models_cache.json"), JSON.stringify({ models: [
       { slug: "gpt-6.1-sol", supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map(effort => ({ effort })) },
+      { slug: "gpt-9", supported_reasoning_levels: [] },
       { slug: "gpt-5.5", supported_reasoning_levels: ["low", "medium", "high", "xhigh"].map(effort => ({ effort })) },
     ] }));
     const b = new CodexBackend(dir);
@@ -205,9 +223,12 @@ describe("the real builders: fresh and resumed launches", () => {
     // gpt-5.5 lists no max: launched without it.
     expect(b.buildCommand(config(dir, { effort: "max", model: "gpt-5.5" }))).not.toContain("model_reasoning_effort");
     expect(b.consumeQuietLaunchNotes()).toEqual([t("effort.launch_skipped", "max", "codex", t("effort.launch_level_not_offered", "low, medium, high, xhigh"))]);
-    // A model the catalog does not list (or lists without levels): nothing is passed — no guessed floor.
+    // A listed model without levels still gets no effort.
     expect(b.buildCommand(config(dir, { effort: "high", model: "gpt-9" }))).not.toContain("model_reasoning_effort");
     expect(b.consumeQuietLaunchNotes()).toEqual([t("effort.launch_skipped", "high", "codex", t("effort.launch_codex_unknown_model", "gpt-9"))]);
+    // A stale catalog cannot establish max support or a custom provider's levels.
+    expect(b.buildCommand(config(dir, { effort: "max", model: "unlisted" }))).not.toContain("model_reasoning_effort");
+    expect(b.buildCommand(config(dir, { effort: "low", model: "unlisted", backendOptions: { provider: "other" } }))).not.toContain("model_reasoning_effort");
     // No model given: config.toml's model is the one that runs.
     writeFileSync(join(root, "codex-shared", "config.toml"), `model = "gpt-5.5"\n`);
     expect(b.buildCommand(config(dir, { effort: "xhigh" }))).toContain(` -c 'model_reasoning_effort="xhigh"'`);

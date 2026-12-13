@@ -713,6 +713,8 @@ register("pendingSummary", {
     "host_clock.sync": "Set this computer's clock now: {0}",
     "host_cli.update": "Update {0} on the AgEnD computer to {1}, the release AgEnD has audited (the registry's update command, run unattended). Only this CLI changes, using AgEnD's own command.",
     "host_cli.update_latest": "Update {0} on the AgEnD computer to the LATEST release (not audited by AgEnD): the registry's update command for this CLI, run unattended; the CLI's own updater picks the release. Only this CLI changes, using AgEnD's own command.",
+    "host_cli.codex_switch": "Switch this Fleet to standalone Codex {0}. New Codex sessions will use it. The npm copy stays until you remove it separately.",
+    "host_cli.codex_npm_remove": "Remove the npm copy of Codex from this computer. The Fleet will keep using standalone Codex.",
     "host_cli.native_switch": "Switch Claude Code on the AgEnD computer from its npm install to Claude's native install: run claude.ai/install.sh for {0}, the release AgEnD has audited (unattended). The npm copy stays until you remove it in a separate step.",
     "host_cli.npm_remove": "Remove the npm copy of Claude Code from the AgEnD computer (npm -g uninstall @anthropic-ai/claude-code, in that copy's own npm prefix). Only after `claude` already runs from the native install.",
     "runtime_cli.install": "Install {0} {1} on the paired Windows computer {2}: the version AgEnD pins, checked on that computer (its pinned hashes, the registry's signatures, the publisher's signature). Only this CLI is installed; nothing the page sent is run. That computer's owner's own switch still has to allow it.",
@@ -789,6 +791,8 @@ register("pendingSummary", {
     "host_clock.sync": "立即校正這台電腦的時鐘：{0}",
     "host_cli.update": "在 AgEnD 這台電腦上把 {0} 更新到 {1}（AgEnD 稽核過的版本），使用登錄表裡的更新指令（無人值守執行）。只會更新這個 CLI，使用 AgEnD 自己的指令。",
     "host_cli.update_latest": "在 AgEnD 這台電腦上把 {0} 更新到「最新版」（未經 AgEnD 稽核）：使用登錄表裡這個 CLI 的更新指令（無人值守執行），版本由 CLI 自己的更新器決定。只會更新這個 CLI，使用 AgEnD 自己的指令。",
+    "host_cli.codex_switch": "讓這個 Fleet 改用獨立版 Codex {0}。新的 Codex 工作階段會使用它。npm 那份會保留，直到你另外移除。",
+    "host_cli.codex_npm_remove": "從這台電腦移除 npm 安裝的 Codex。Fleet 會繼續使用獨立版 Codex。",
     "host_cli.native_switch": "把 AgEnD 這台電腦上的 Claude Code 從 npm 安裝改成 Claude 的原生安裝：以 claude.ai/install.sh 安裝 {0}（AgEnD 稽核過的版本，無人值守執行）。npm 那份會留著，等你另外移除。",
     "host_cli.npm_remove": "從 AgEnD 這台電腦移除 npm 安裝的 Claude Code（在那份所在的 npm 目錄執行 npm -g uninstall @anthropic-ai/claude-code）。只有在 `claude` 已經改用原生安裝時才會執行。",
     "runtime_cli.install": "在已配對的 Windows 電腦 {2} 上安裝 {0} {1}：AgEnD 固定的版本，並在那台電腦上檢查（固定的雜湊、registry 簽章、發行者簽章）。只會安裝這個 CLI；頁面送來的內容不會被執行。仍需要那台電腦主人自己的開關允許。",
@@ -866,6 +870,8 @@ const pendingSummaryArguments = Object.fromEntries([
   ["host_clock.sync", "s"],
   ["host_cli.update", "ss"],
   ["host_cli.update_latest", "s"],
+  ["host_cli.codex_switch", "s"],
+  ["host_cli.codex_npm_remove", ""],
   ["host_cli.native_switch", "s"],
   ["host_cli.npm_remove", ""],
   ["runtime_cli.install", "sss"],
@@ -1227,20 +1233,78 @@ function PendingHow({ p }) {
     ${advanced}`;
 }
 
-/** Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel). */
+/**
+ * Settings' Apply, followed from another panel: one line, and the way back to it (§5: progress shows in any panel).
+ * M-4437 (the user 12-12): a finished operation's line no longer stays for good. A clean "applied" leaves by itself after a
+ * few seconds; one that needs a look (failed, partly applied, a restart, an outcome not known) stays until closed with
+ * its ×. Prism on #5169: the line is only hidden (that run of the operation, below) — the operation itself stays, so
+ * Settings still has every edit it did not run; and a late timer for an earlier run hides nothing newer.
+ */
+const OP_DONE_MS = 6000;
+/**
+ * Prism on #5169: what is hidden is a run of an operation, not the operation — its id with the state it finished in. A
+ * restart of the same operation (Settings' Restart now reuses it) is another run: its progress and its new result show.
+ */
+// Each time an operation goes busy again (a restart of it), a new run: counted per operation as the shell sees it.
+const opRuns = new Map(), opWasBusy = new Map();
+const opBusy = (op) => !!op && (op.phase === "writing" || op.phase === "posting" || op.phase === "watching" || op.restart === "busy");
+function noteOpRun(op) {
+  if (!op) return;
+  const busy = opBusy(op);
+  if (busy && !opWasBusy.get(op.id)) opRuns.set(op.id, (opRuns.get(op.id) || 0) + 1);
+  opWasBusy.set(op.id, busy);
+}
+const opRun = (op) => (op ? [opRuns.get(op.id) || 0, op.phase, op.restart, op.lostJob ? 1 : 0, op.job ? op.job.id : "", op.job ? op.job.status : "",
+  ...(op.job && op.job.targets ? op.job.targets.map((r) => r.status) : [])].join("|") : "");
+const hideOpLine = (id, run) => {
+  const cur = appStore.get().settingsOp;
+  if (!cur || cur.id !== id || opRun(cur) !== run) return;          // a late timer of an earlier run changes nothing
+  appStore.set({ opLineHidden: { ...(appStore.get().opLineHidden || {}), [id]: run } });
+};
 function OperationLine({ route }) {
-  const { settingsOp: op } = useStore(appStore);
-  if (!op || (route && route.panel === "settings")) return null;
+  const { settingsOp: op, opLineHidden } = useStore(appStore);
+  noteOpRun(op);
+  const run = opRun(op);
+  const shown = !!op && !(route && route.panel === "settings") && !(opLineHidden && opLineHidden[op.id] === run);
+  const restart = !!(op && op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required"));
+  // A failed job counts even when no row says so (a job-level failure).
+  const failedRows = !!(op && op.job && ((op.job.targets && op.job.targets.some(r => r.status === "failed")) || op.job.status === "failed"));
+  // A step's note (a token kept for the next start, a change waiting for a restart) is something to read, not to hide.
+  const noted = !!(op && op.steps.some(s => s.note || (Array.isArray(s.notes) && s.notes.length)));
+  // Still going: its writes, its job, or a restart it asked for (as operationActive() counts it).
+  const busy = opBusy(op);
+  // Done, but not known how: the job was lost, or the watch ended while it still said it was running.
+  const unknown = !!op && !busy && op.phase === "done" && (op.lostJob === true || (!!op.job && op.job.status === "running"));
+  const clean = !!op && !busy && !unknown && op.phase === "done" && !restart && !failedRows && !noted && !(op.leftover && op.leftover.length)
+    && (!op.job || op.job.status === "done");
+  const lineRef = useRef(null);
+  useEffect(() => {
+    if (!shown || !clean) return undefined;
+    const id = op.id, thisRun = run;
+    let off = null;
+    const timer = setTimeout(() => {
+      // Not from under a person's focus (its link or ×): it leaves once focus does.
+      const el = lineRef.current, doc = el && el.ownerDocument;
+      if (el && doc && el.contains(doc.activeElement)) {
+        const leave = (e) => { if (!el.contains(e.relatedTarget)) { el.removeEventListener("focusout", leave); hideOpLine(id, thisRun); } };
+        el.addEventListener("focusout", leave); off = () => el.removeEventListener("focusout", leave);
+        return;
+      }
+      hideOpLine(id, thisRun);
+    }, OP_DONE_MS);
+    return () => { clearTimeout(timer); off?.(); };
+  }, [shown, clean, op && op.id, run]);
+  if (!shown) return null;
   const waiting = op.steps.some(s => s.status === "waiting");
   const done = op.steps.filter(s => s.status === "done").length;
-  const restart = op.job && op.job.targets && op.job.targets.some(r => r.status === "restart-required");
-  const failedRows = op.job && op.job.targets && op.job.targets.some(r => r.status === "failed");
   const text = op.phase === "writing" ? (waiting ? t("app.opWaiting") : t("app.opWriting", done, op.steps.length))
     : op.phase === "posting" || op.phase === "watching" ? t("app.opApplying")
-    : op.phase === "failed" ? t("app.opFailed") : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
-  const busy = op.phase === "writing" || op.phase === "posting" || op.phase === "watching";
-  return html`<div data-trust="status" class=${`conn op-line${busy ? "" : op.phase === "failed" || restart || failedRows ? " bad" : " ok"}`} role="status">
-    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a></div>`;
+    : op.phase === "failed" ? t("app.opFailed") : unknown ? t("settings.applyLostJob")
+    : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
+  return html`<div data-trust="status" ref=${lineRef} class=${`conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`} role="status">
+    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
+    ${busy ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
+      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}</div>`;
 }
 
 /**

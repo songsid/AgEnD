@@ -103,6 +103,8 @@ export interface BarrierAgent {
   pendingIdleGated?: boolean;
   webEchoTail?: boolean;
   workLease?: boolean;
+  /** M-4446: the daemon holds a message in its paste queue (waiting for the CLI to start, or for its prompt). */
+  pasteQueued?: boolean;
 }
 
 /**
@@ -150,6 +152,7 @@ export function barrierIdle(snap: BarrierSnapshot): boolean {
     if (agent.restartInFlight || agent.stopInFlight || agent.handOffInFlight || agent.ipcConnectInFlight) return false;
     if (agent.pendingIdleGated || agent.webEchoTail) return false;
     if (agent.workLease) return false;
+    if (agent.pasteQueued) return false;
     if (agent.process !== "running") return false;
     if (agent.phase === "waiting") continue;
     if (agent.execution !== "idle") return false;

@@ -151,8 +151,11 @@ export function effectiveSummary(live, config, fleetDefaults, classicDefaults) {
   const scoped = (d, fallbackBackend) => backend === (d?.backend || fallbackBackend || "claude-code") ? d?.model : undefined;
   const model = live.model_display || config.model || scoped(defaults, fleetDefaults?.backend) || scoped(fleetDefaults) || "default";
   const effortSupported = live.effort_supported ?? EFFORT_BACKENDS.has(backend);
-  const effort = effortSupported ? (live.effort || config.effort || (fleetDefaults && fleetDefaults.effort) || "auto") : "—";
-  return { backend, model, effort };
+  const set = live.effort && live.effort !== "auto" ? live.effort : config.effort || (fleetDefaults && fleetDefaults.effort);
+  const effort = effortSupported ? (set || "auto") : "—";
+  // M-4466: none set, the level the CLI reports in use (the panel shows it marked as the default: "high (default)").
+  const observedEffort = effortSupported && !set && typeof live.effort_observed === "string" && live.effort_observed ? live.effort_observed : null;
+  return { backend, model, effort, observedEffort };
 }
 
 /**
