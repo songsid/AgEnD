@@ -10,6 +10,7 @@
  * S-261 (the flip, leader 12-12): releases declare `updateTx` 1 and the switch is on unless `AGEND_UPDATE_TX` is "0", the
  * way back to today's updater alone.
  */
+import { tForLocale, type Locale } from "./locale.js";
 import type { PreflightClass } from "./update-readiness.js";
 
 /** The `agend.updateTx` of a package.json's parsed contents (0: absent or not a positive integer). */
@@ -69,23 +70,23 @@ export const MIN_UPDATE_TX = 1;
  * switch: Phase 1 never reads the journal, so running it under an open or unresolved attempt would reinstall and restart
  * under that attempt's fence and recovery route — refused, even with the switch off again (Fable #4551 F1).
  */
-export function selectUpdatePhase(i: PhaseInputs): PhaseChoice {
+export function selectUpdatePhase(i: PhaseInputs, locale: Locale = "en"): PhaseChoice {
   const unresolved = unresolvedAttemptRefusal(i);
   if (unresolved) return { refuse: true, why: unresolved };
   const one = (why: string): PhaseChoice => ({ phase: 1, why });
   if (!i.switchedOn) return one("the update transaction isn't switched on yet");
-  if (i.preflightClass !== "self") return one(`the readiness check says ${i.preflightClass}, not self`);
-  if (i.runningTx < MIN_UPDATE_TX) return one("the running AgEnD doesn't speak the update transaction");
-  if (i.targetTx < MIN_UPDATE_TX) return one("the target AgEnD doesn't speak the update transaction");
+  if (i.preflightClass !== "self") return one(tForLocale(locale, "update.terminal.check", i.preflightClass));
+  if (i.runningTx < MIN_UPDATE_TX) return one(tForLocale(locale, "update.terminal.running"));
+  if (i.targetTx < MIN_UPDATE_TX) return one(tForLocale(locale, "update.terminal.target"));
   // S-252 rig (leader 12-05): a hand-started fleet has no service to recover through — an updater that dies mid-attempt
   // would leave a fleet that refuses to start and a `--recover` that refuses it (no way back). It keeps today's updater
   // until that path exists.
-  if (i.service === null) return one("a hand-started fleet keeps today's updater (no service to recover it through)");
-  if (i.service === "launchd") return one("macOS service installs keep today's updater for now (S-260)");
+  if (i.service === null) return one(tForLocale(locale, "update.terminal.manual"));
+  if (i.service === "launchd") return one(tForLocale(locale, "update.terminal.mac"));
   // Fable part 5 (c): selection, not the readiness check — the P-checks weren't written for this route.
-  if (i.service === "systemd" && i.systemUnit && !i.root) return one("the system service needs root; today's updater handles it");
+  if (i.service === "systemd" && i.systemUnit && !i.root) return one(tForLocale(locale, "update.terminal.root"));
   if (i.requestContext !== "off") return one(i.requestContext === "on"
-    ? "request-based contact approvals are on: a held message couldn't be replayed with its verification"
-    : "whether request-based contact approvals are on can't be read");
+    ? tForLocale(locale, "update.terminal.on")
+    : tForLocale(locale, "update.terminal.unknown"));
   return { phase: 2, why: "both versions speak the update transaction" };
 }

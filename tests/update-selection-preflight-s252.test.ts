@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { tForLocale } from "../src/locale.js";
 import { selectUpdatePhase, type PhaseInputs } from "../src/update-phase.js";
 import { summarize, type PreflightCheck, type UpdatePreflight } from "../src/update-readiness.js";
 import { checkQuiet, type HostDeps } from "../src/update-readiness-host.js";
@@ -81,6 +82,33 @@ describe("S-252: a CLI-launched update reads the fleet's readiness check", () =>
     expect(selectUpdatePhase({ ...ready, preflightClass: selectionClass(silent) })).toMatchObject({ phase: 1 });
   });
 
+  it("M-4470: translates the fallback without changing selection or the preflight class", async () => {
+    const deps = { alive: () => true, askFleet: async () => null, runLocal: async () => SELF };
+    const held = await selectionPreflight("2.5.1", { ...deps, readLock: () => ({ pid: 42, role: "update" }) }, "zh-TW");
+    const silent = await selectionPreflight("2.5.1", { ...deps, readLock: () => ({ pid: 42, role: "fleet" }) }, "zh-TW");
+    expect(held).toEqual({ source: "none", reason: "update（PID 42）正在使用 fleet.lock" });
+    expect(silent).toEqual({ source: "none", reason: "執行中的 Fleet（PID 42）沒有回應更新前檢查" });
+    expect([selectionClass(held), selectionClass(silent)]).toEqual(["stop", "stop"]);
+    const cases: [Partial<PhaseInputs>, string][] = [
+      [{ preflightClass: "admin-only" }, "更新前檢查的結果是 admin-only，不符合自動更新的條件"],
+      [{ runningTx: 0 }, "目前執行的 AgEnD 版本不支援新的更新方式"],
+      [{ targetTx: 0 }, "要安裝的 AgEnD 版本不支援新的更新方式"],
+      [{ service: null }, "這個 Fleet 是手動啟動的，無法透過系統服務復原"],
+      [{ service: "launchd" }, "這台電腦透過 macOS 服務執行 AgEnD"],
+      [{ systemUnit: true, root: false }, "更新系統服務需要 root 權限"],
+      [{ requestContext: "on" }, "已開啟「依請求核准聯絡」，重新傳送暫存訊息時無法保留驗證資訊"],
+      [{ requestContext: "unknown" }, "無法讀取「依請求核准聯絡」的設定"],
+    ];
+    for (const [input, why] of cases) {
+      expect(selectUpdatePhase({ ...ready, preflightClass: "self", ...input }, "zh-TW")).toEqual({ phase: 1, why });
+    }
+    for (const locale of ["en", "zh-TW"] as const) {
+      expect(tForLocale(locale, "update.terminal.fallback", tForLocale(locale, "update.terminal.chat"))).toBe(locale === "en"
+        ? "Today's updater runs: a chat /update that couldn't claim the machine keeps it."
+        : "這次沿用原本的更新方式，因為聊天裡的 /update 無法取得這台電腦的更新權。");
+    }
+  });
+
   it("askFleetPreflight: a wrong token, a refused port, a bad body or a non-exact target is no answer", async () => {
     const port = await fleetPort("tok-123", SELF);
     expect(await askFleetPreflight(port, "wrong", "2.5.1")).toBeNull();
@@ -104,6 +132,9 @@ describe("S-252: a CLI-launched update reads the fleet's readiness check", () =>
   it("agend update's selection reads selectionPreflight, never its own runUpdatePreflight for a running fleet; the fleet serves the route", () => {
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     const at = cli.indexOf("const choice = phase.selectUpdatePhase(");
+    const selection = cli.slice(cli.indexOf("readiness = await sel.selectionPreflight("), cli.indexOf('t("update.terminal.fallback"'));
+    expect(selection.match(/}, getLocale\(\)\);/g)).toHaveLength(2);
+    expect(selection).toContain('UPDATE_LAUNCH.chat ? t("update.terminal.chat") : readiness?.source === "none" ? readiness.reason : choice.why');
     const block = cli.slice(cli.lastIndexOf("M-3770 2.5: the update transaction (Phase 2)", at), at + 400);
     expect(block).toContain("sel.selectionPreflight(targetVersion,");
     expect(block).toContain("preflightClass: readiness ?");

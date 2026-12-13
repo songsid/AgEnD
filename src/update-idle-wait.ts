@@ -6,6 +6,7 @@
  * host's `updates.maxIdleWait`). Idle → the update opens its attempt and arms the barrier once, as before (a `busy` there
  * still abandons; the race is now the gap between this answer and the arm).
  */
+import { t } from "./locale.js";
 import { barrierIdle, barrierRefusal, type BarrierRefusal, type BarrierSnapshot } from "./update-quiescence.js";
 
 /** The fleet's answer. `refused` names why (pin, pause, shutdown, reconcile, another claim, starting, request-context). */
@@ -75,7 +76,7 @@ export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeo
     if (answer.idle === "refused" && answer.why !== "starting") return "asIs";
     const left = d.maxMs - (d.now() - start);
     if (left <= 0) return "timeout";
-    if (!waiting) { waiting = true; d.onWait?.(); d.log(`  … The fleet is busy. Waiting up to ${waitWords(d.maxMs)} for it to be idle.`); }
+    if (!waiting) { waiting = true; d.onWait?.(); d.log(`  … ${t("update.terminal.wait", waitWords(d.maxMs))}`); }
     await d.sleep(Math.min(pause, left));
     pause = Math.min(pause * 2, maxPoll);
   }
@@ -83,7 +84,7 @@ export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeo
 
 export function waitWords(ms: number): string {
   const h = ms / 3_600_000;
-  if (h >= 1 && Number.isInteger(h)) return `${h} ${h === 1 ? "hour" : "hours"}`;
+  if (h >= 1 && Number.isInteger(h)) return t(h === 1 ? "outside.duration_hour" : "outside.duration_hours", h);
   const m = Math.max(1, Math.round(ms / 60_000));
-  return `${m} ${m === 1 ? "minute" : "minutes"}`;
+  return t(m === 1 ? "outside.duration_minute" : "outside.duration_minutes", m);
 }

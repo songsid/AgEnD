@@ -10,6 +10,7 @@
  * - anything else (an update or recovery holds fleet.lock, the fleet doesn't answer): no readiness result — selection
  *   keeps today's updater, and says why.
  */
+import { tForLocale, type Locale } from "./locale.js";
 import { timingSafeEqual } from "node:crypto";
 import type { UpdatePreflight } from "./update-readiness.js";
 import { isWebUpdateTarget } from "./web-update.js";
@@ -31,12 +32,12 @@ export type SelectionPreflight =
   | { source: "fleet" | "no-fleet"; preflight: UpdatePreflight }
   | { source: "none"; reason: string };
 
-export async function selectionPreflight(target: string, d: SelectionPreflightDeps): Promise<SelectionPreflight> {
+export async function selectionPreflight(target: string, d: SelectionPreflightDeps, locale: Locale = "en"): Promise<SelectionPreflight> {
   const rec = d.readLock();
   if (!rec || !d.alive(rec.pid)) return { source: "no-fleet", preflight: await d.runLocal({ target, noFleet: true }) };
-  if ((rec.role ?? "fleet") !== "fleet") return { source: "none", reason: `fleet.lock is held by ${rec.role} (pid ${rec.pid})` };
+  if ((rec.role ?? "fleet") !== "fleet") return { source: "none", reason: tForLocale(locale, "update.terminal.held", String(rec.role), rec.pid) };
   const answer = await d.askFleet(target);
-  return answer ? { source: "fleet", preflight: answer } : { source: "none", reason: `the running fleet (pid ${rec.pid}) didn't answer the readiness check` };
+  return answer ? { source: "fleet", preflight: answer } : { source: "none", reason: tForLocale(locale, "update.terminal.silent", rec.pid) };
 }
 
 /** The class selection reads: a missing result is a stop (today's updater runs). */
