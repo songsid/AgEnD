@@ -16,7 +16,7 @@ vi.mock("../src/claude-effort-session.js", async importOriginal => {
   return { ...actual, runClaudeEffortSession: async (level: string, deps: any, waits?: any) => {
     if (session.real) return actual.runClaudeEffortSession(level, deps, waits);
     session.calls.push({ level, deps });
-    return session.answer;
+    return typeof session.answer === "function" ? await (session.answer as (l: string) => unknown)(level) : session.answer;
   } };
 });
 import { claudeEffortPickerKeys, readClaudeEffortPicker, CLAUDE_EFFORT_PICKER_SESSION_ONLY } from "../src/backend/claude-effort-picker.js";
@@ -253,6 +253,55 @@ describe("the daemon: the next idle, under the paste lock; a newer change replac
     expect(session.calls.map(c => c.level)).toEqual(["max"]);
     expect(broadcast[1]).toEqual({ type: "runtime_switch_result", id: "effort-0002bbbb", outcome: "switched", restored: false });
   });
+  it("a pane replaced while it waited (Fable's d-tmux-same-off): not typed, answered gone", async () => {
+    vi.useFakeTimers();
+    session.real = false; session.answer = { outcome: "switched", restored: false };
+    const { d, broadcast } = claudeDaemon();
+    let idle = false;
+    d.isPaneAuthoritativelyIdle = async () => idle;
+    d.handleClaudeEffortSession({ id: "effort-0005eeee", level: "low" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    d.tmux = { ...d.tmux };                                                                                  // another pane now
+    idle = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(broadcast).toHaveLength(1));
+    expect([session.calls, broadcast]).toEqual([[], [{ type: "runtime_switch_result", id: "effort-0005eeee", outcome: "not_sent", reason: "gone" }]]);
+  });
+  it("a turn that starts between the idle check and the paste lock (Fable's d-relock-idle-off): the picker waits for the next idle", async () => {
+    vi.useFakeTimers();
+    session.real = false; session.answer = { outcome: "switched", restored: false };
+    const { d, broadcast } = claudeDaemon();
+    const answers = [true, false];                                                                           // idle off the lock, busy under it
+    let later = false;
+    d.isPaneAuthoritativelyIdle = async () => (answers.length ? answers.shift()! : later);
+    d.handleClaudeEffortSession({ id: "effort-0006ffff", level: "low" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([session.calls.length, broadcast]).toEqual([0, []]);
+    later = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(broadcast).toHaveLength(1));
+    expect([session.calls.length, broadcast[0]]).toEqual([1, { type: "runtime_switch_result", id: "effort-0006ffff", outcome: "switched", restored: false }]);
+  });
+  it("replaced while its picker runs (Fable's d-mine-after-off): the old run neither answers nor clears the newer request, which then runs", async () => {
+    session.real = false;
+    const { d, broadcast } = claudeDaemon();
+    d.isPaneAuthoritativelyIdle = async () => true;
+    let finishOld!: () => void;
+    session.answer = (level: string) => (level === "low"
+      ? new Promise(resolve => { finishOld = () => resolve({ outcome: "switched", restored: false }); })
+      : { outcome: "switched", restored: false });
+    d.handleClaudeEffortSession({ id: "effort-0007aaaa", level: "low" });
+    await vi.waitFor(() => expect(session.calls).toHaveLength(1));                                         // the old one's picker is up
+    d.handleClaudeEffortSession({ id: "effort-0008bbbb", level: "max" });
+    finishOld();
+    await vi.waitFor(() => expect(session.calls).toHaveLength(2));
+    await vi.waitFor(() => expect(broadcast).toHaveLength(2));
+    expect(broadcast).toEqual([
+      { type: "runtime_switch_result", id: "effort-0007aaaa", outcome: "not_sent", reason: "superseded" },
+      { type: "runtime_switch_result", id: "effort-0008bbbb", outcome: "switched", restored: false },
+    ]);
+    expect([session.calls.map(c => c.level), d.claudeEffortSessionPending]).toEqual([["low", "max"], null]);
+  });
   it("a request that is not one: no id, nothing; a level that is not a word, refused without typing", async () => {
     session.real = false;
     const { d, broadcast } = claudeDaemon();
@@ -310,6 +359,24 @@ describe("applyEffort on a Claude agent: its own effort, never the profile's", (
     f.fm.runtimeSwitchWaiters.get(f.sent[0].id)?.({ outcome: "switched", restored: false });
     await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 2);
     expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
+  });
+  it("a restart waiting for the next idle: not for an agent replaced meanwhile (Fable's f-pin-off), nor when a newer one took its place (f-latest-off)", async () => {
+    vi.useFakeTimers();
+    const f = fleet({ outcome: "switched", restored: false });
+    f.setState("working");
+    let pinned = true;
+    expect(await f.fm.restartClaudeWhenIdle("cc", () => pinned)).toBe(false);
+    await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 2);
+    pinned = false;                                                                                          // the agent was replaced
+    f.setState("idle");
+    await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 3);
+    expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
+    f.setState("working");
+    expect(await f.fm.restartClaudeWhenIdle("cc", () => true)).toBe(false);
+    expect(await f.fm.restartClaudeWhenIdle("cc", () => true)).toBe(false);                                // the newer one takes its place
+    f.setState("idle");
+    await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 3);
+    expect(f.fm.restartSingleInstance).toHaveBeenCalledTimes(1);
   });
   it("a ClassicBot room (its launch does not carry the effort): not confirmed is said, never restarted into the old one", async () => {
     const f = fleet({ outcome: "not_confirmed", reason: "picker", restored: false });
