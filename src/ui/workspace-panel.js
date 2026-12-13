@@ -446,7 +446,8 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   useEffect(() => {
     if (!review) return;
     review.refresh = draw;
-    return () => { if (review.refresh === draw) { delete review.refresh; review.focused = false; } };
+    const unsubscribe = review.drafts.watch?.(draw);
+    return () => { unsubscribe?.(); if (review.refresh === draw) { delete review.refresh; review.focused = false; } };
   }, [review]);
   if (!state || state.state === "loading") return html`<${Skeleton} variant="rows" lines=${4} label=${t("chat.pvLoading")} />`;
   if (state.state === "failed") return html`<div class="pv-note" role="alert">${errText(state.error)}</div>`;
@@ -459,7 +460,10 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const anchors = locateNotes(secs, review?.notes || new Map());
   const step = review && c.comparison?.head && review.step?.(c.comparison.head);
   const stepText = () => step?.owner.notes.get(reviewKey({}))?.text || "";
-  const canApprove = () => !review.sending && !pendingNotes(review).length && !state.stale
+  const snapshot = () => review?.drafts.snapshot?.() || { count: notes.length };
+  const { count, retry } = snapshot();
+  const bound = new Map(retry?.rows.map((row, i) => [reviewKey(row), retry.positions?.[i]]));
+  const canApprove = (pending = count) => !review.sending && !pending && !state.stale
     && !state.refreshing && !state.refreshError;
   const edit = (a, value) => {
     if (review.sending) return;
@@ -469,14 +473,14 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     if (value !== (before?.text ?? "")) review.forget();
     review.drafts.edit(a, value);
     // Typing in an existing draft doesn't need to redraw the diff.
-    if (!before || value == null || !!value.trim() !== !!before.text.trim()) draw();
+    if (retry || !before || value == null || !!value.trim() !== !!before.text.trim()) draw();
   };
   const editor = (a, overall = false) => {
     if (!review) return null;
     const key = reviewKey(a), note = review.notes.get(key);
     visible.add(key);
     if (!note && !overall) return null;
-    const display = positioned(a, anchors.position(a));
+    const display = positioned(a, bound.has(key) ? bound.get(key) : anchors.position(a));
     const label = overall ? t("review.overall") : locationLabel(display) + (display.moved ? " · " + t("review.moved") : "");
     return html`<div class="ws-editor" key=${key}>
       <div class="ws-editor-head"><strong>${label}</strong>
@@ -533,7 +537,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const hiddenCount = outside.filter(n => n.text.trim()).length;
   const send = async (next = false) => {
     if (review.sending) return;
-    if (next && (!canApprove() || !stepText().trim())) return;
+    if (next && (!canApprove(snapshot().count) || !stepText().trim())) { draw(); return; }
     const current = next ? [...step.owner.notes.values()] : pendingNotes(review);
     if (!current.length) return;
     review.sending = true;
@@ -569,7 +573,8 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
           ${step ? html`<button type="button" class="btn ws-good" disabled=${!canApprove()} aria-expanded=${step.open}
             onClick=${() => { pause(); step.open = !step.open; draw(); }}>${t("review.good")}</button>` : null}
         </div>
-        ${step && notes.length ? html`<small>${t(notes.length === 1 ? "review.clearOne" : "review.clearMany", notes.length)}</small>` : null}
+        ${retry?.head ? html`<small class="ws-retry">${t("review.retry", retry.head)}</small>` : null}
+        ${step && count ? html`<small>${t(count === 1 ? "review.clearOne" : "review.clearMany", count)}</small>` : null}
         ${step?.open ? html`<form class="ws-next" onSubmit=${e => { e.preventDefault(); send(true); }}>
           <label>${t("review.next")}<input type="text" value=${stepText()} disabled=${!canApprove()}
             onFocus=${() => { pause(); review.focused = true; }} onBlur=${() => { review.focused = false; }}

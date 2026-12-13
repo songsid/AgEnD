@@ -55,6 +55,27 @@ export function reviewDrafts(handle, instance, base, branch) {
   }
   return {
     notes,
+    snapshot() {
+      const local = [...notes].filter(([, n]) => n.text.trim());
+      const ids = new Set(local.map(([id]) => id));
+      let retry = attempt;
+      if (key && !discarded) try {
+        const saved = readNotes(key);
+        // Mirror begin() for a retry initiated by another tab before this one.
+        if (!retry && saved.clientId && saved.notes.size === local.length &&
+          local.every(([id, n]) => saved.notes.get(id)?.text === n.text)) {
+          retry = { head: saved.head, rows: [...saved.notes.values()], positions: saved.positions };
+        }
+        for (const id of saved.notes.keys()) ids.add(id);
+      } catch { /* page only */ }
+      return { count: ids.size, retry };
+    },
+    watch(draw) {
+      if (!key || typeof window === "undefined") return;
+      const changed = e => { if (e.key == null || e.key === key) draw(); };
+      window.addEventListener("storage", changed);
+      return () => window.removeEventListener("storage", changed);
+    },
     // The first attempt binds a client ID to an ordered batch. Resolve both before
     // formatting: a second tab may have opened these editors in another order.
     begin(fresh, head, locate) {

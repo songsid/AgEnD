@@ -612,11 +612,16 @@ it.each([null, { code: "M-2", sha: null }])("explains a missing task baseline (%
 });
 
 describe("review next step and moving lines (M-4480 P3)", () => {
-  async function start() {
+  async function start(branch = "next-step", seed?: () => void) {
+    // This suite shares a booted page. Start with a fresh agent map before seeding storage.
+    store.appStore.set({ instances: [] });
+    store.appStore.set({ instances: [{ name: "w", status: "running" }] });
     const comparison = { workspace: "ff11111122222222", folder: "desk", base: "task", head: "12345678abcd", sha: "abcde1234567", task: { code: "S-1" } };
-    const body = { ...CHANGES, comparison, branch: "next-step" };
+    const body = { ...CHANGES, comparison, branch };
     serve({ "changes:": [200, body] });
     const doc = await chat();
+    vi.stubGlobal("AgendAuth", { sessionHandle: async () => "admin" });
+    seed?.();
     panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
     await settleAll();
     const type = async (field: any, text: string) => {
@@ -626,6 +631,58 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     };
     return { doc, body, type };
   }
+
+  it("observes another tab’s comments and checks again at submit before the storage event", async () => {
+    const { doc, type } = await start("other-tab");
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const other = reviewDrafts("admin", "w", "ff11111122222222:task:S-1:abcde1234567", "other-tab");
+    const change = async () => { window.dispatchEvent(new Event("storage")); await settleAll(); };
+    doc.querySelector(".ws-good").click(); await settleAll();
+    await type(doc.querySelector(".ws-next input"), "Continue");
+    const submit = async () => {
+      doc.querySelector(".ws-next").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settleAll();
+    };
+    other.edit({}, "Hold on");
+    await submit();
+    expect(sent).toHaveLength(0);
+    expect(doc.querySelector(".ws-good").disabled).toBe(true);
+    other.edit({}, null); await change();
+    expect(doc.querySelector(".ws-next button").disabled).toBe(false);
+    other.edit({}, "Still reviewing"); await change();
+    expect(doc.querySelector(".ws-next button").disabled).toBe(true);
+    await submit();
+    expect(sent).toHaveLength(0);
+    other.edit({}, null); await change();
+    await submit();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("displays the original retry after reload until an edit uses the live position and a fresh ID", async () => {
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const { doc, type } = await start("restored", () => {
+      const saved = reviewDrafts("admin", "w", "ff11111122222222:task:S-1:abcde1234567", "restored");
+      saved.edit({ path: "app.js", side: "added", code: "const a = 2;", number: 1 }, "Old");
+      saved.begin("c" + "a".repeat(24), "abcdef01", () => 8);
+    });
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    expect(doc.querySelector(".ws-editor strong").textContent).toContain("Line 8");
+    expect(doc.querySelector(".ws-retry").textContent).toContain("abcdef01");
+    loseResponse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[0].clientId).toBe("c" + "a".repeat(24));
+    expect(sent[0].message).toContain("line 8 (added)");
+    expect(sent[0].message).toContain("on abcdef01");
+    loseResponse = false;
+    await type(doc.querySelector(".ws-editor textarea"), "New");
+    expect(doc.querySelector(".ws-editor strong").textContent).toContain("Line 1");
+    expect(doc.querySelector(".ws-retry")).toBeNull();
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[1].message).toContain("line 1 (added)");
+    expect(sent[1].clientId).not.toBe(sent[0].clientId);
+  });
 
   it("sends only a scoped next step and preserves its retry ID, with pending comments taking precedence", async () => {
     const { doc, type } = await start();
@@ -673,7 +730,10 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent[0].message).toContain(mode === "unique" ? "line 8 (added)**" : "line 1 (added) (line may have moved)**");
     body.patch = CHANGES.patch;
+    body.comparison.head = "99999999abcd";
     doc.querySelector(".ws-refresh").click(); await settleAll();
+    expect(doc.querySelector(".ws-editor strong").textContent).toBe(label);
+    expect(doc.querySelector(".ws-retry").textContent).toContain("12345678");
     loseResponse = false;
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent[1]).toEqual(sent[0]);
