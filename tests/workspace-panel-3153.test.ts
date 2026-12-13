@@ -632,6 +632,40 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     return { doc, body, type };
   }
 
+  it("opens the tapped line above the phone keyboard and keeps its text in the review", async () => {
+    const { doc, type } = await start("phone");
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const view = Object.assign(doc.createElement("div"), { height: 800, offsetTop: 0 });
+    Object.defineProperties(window, { visualViewport: { value: view, configurable: true }, innerHeight: { value: 800, configurable: true } });
+    const unlisten = vi.spyOn(view, "removeEventListener");
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    const tap = async (i: number) => {
+      doc.querySelectorAll(".ws-line .ws-comment")[i].click(); await settleAll();
+      return doc.querySelector(".ws-sheet");
+    };
+    const sheet = await tap(1);
+    expect(sheet.open).toBe(true);
+    expect(sheet.querySelector("code").textContent).toBe("const a = 2;");
+    expect(doc.activeElement).toBe(sheet.querySelector("textarea"));
+    view.height = 400; view.offsetTop = 24;
+    view.dispatchEvent(new Event("resize"));
+    expect(sheet.style["--ws-bottom"]).toBe("376px");
+    await type(sheet.querySelector("textarea"), "Review on phone");
+    sheet.querySelector("button").click(); await settleAll();
+    expect(sheet.open).toBe(false);
+    expect(unlisten).toHaveBeenCalledTimes(2);
+    expect(doc.querySelector(".ws-editor textarea").value).toBe("Review on phone");
+    expect((await tap(0)).querySelector("code").textContent).toBe("const a = 1;");
+    expect(sheet.querySelector("textarea").value).toBe("");
+    sheet.dispatchEvent(new Event("cancel")); await settleAll();
+    expect((await tap(1)).querySelector("textarea").value).toBe("Review on phone");
+    sheet.querySelector("button").click(); await settleAll();
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].message).toContain("line 1 (added)");
+    expect(sent[0].message).toContain("Review on phone");
+  });
+
   it("observes another tab’s comments and checks again at submit before the storage event", async () => {
     const { doc, type } = await start("other-tab");
     // @ts-expect-error app JS
