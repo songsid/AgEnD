@@ -155,15 +155,16 @@ export function createThread(list, scroller, opts) {
   function entryTarget(node, sent) {
     if (sent) return node.querySelector(".body");
     const md = node.querySelector(".body .md");
-    return md?.firstElementChild || md;
+    // An attachment-only answer has no Markdown block to fade.
+    return md?.firstElementChild || (md?.textContent ? md : node.querySelector(".body"));
   }
   function enter(message) {
     const row = nodes.get(msgKey(message));
     if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const sent = !!row.x.outgoing;
+    const sent = !!row.x.outgoing || opts.isUser(row.x);
     const target = entryTarget(row.node, sent);
     if (!target?.animate) return;
-    const key = sent ? "out:" + row.x.clientId : msgKey(message);
+    const key = sent && row.x.clientId ? "out:" + row.x.clientId : msgKey(message);
     const frames = sent
       ? [{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
       : [{ opacity: 0 }, { opacity: 1 }];
@@ -1097,13 +1098,13 @@ export function createThread(list, scroller, opts) {
       // Filling in older messages: a node drawn from this very message object is current — not drawn again.
       if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
       const html = msgHtml(x);
-      if (!have || have.html !== html) {
+      if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
         const node = msgNode(html, x, stopped);
         if (entering.size) {
           const sent = x.role === "user" && x.clientId;
           const anim = entering.get(sent ? "out:" + x.clientId : key);
-          if (anim?.effect) anim.effect.target = entryTarget(node, sent);
+          if (anim?.effect) anim.effect.target = entryTarget(node, sent || opts.isUser(x));
         }
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);

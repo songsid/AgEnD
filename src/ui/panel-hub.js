@@ -1562,8 +1562,9 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     announcements.setAttribute("aria-relevant", "additions");
     host.current.append(announcements);
     let clearAnnouncements;
-    const off = store.subscribe((incoming) => {
+    const off = store.subscribe((incoming, arrivals) => {
       thread.render(store.messages()); maybeOlder();
+      for (const row of arrivals || []) thread.enter?.(row);
       for (const { sender, reply } of incoming || []) {
         const line = doc.createElement("div");
         line.textContent = reply ? t("chat.a11yReplied", sender || name) : hc("incoming", sender);

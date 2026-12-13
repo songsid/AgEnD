@@ -25,7 +25,7 @@ describe("hubEntryToMessages", () => {
   it("a question and its answer: the asker's own (with its stage), then the agent's under the exposure's name", () => {
     const m = S.hubEntryToMessages({ messageId: "m", sequence: 3, askedAt: Date.UTC(2026, 10, 6, 9), receipt: { stage: "answered", at: Date.UTC(2026, 10, 6, 10) }, question: "Q?", answer: "A." }, room, { me: "Alex", reason });
     expect(m).toEqual([
-      { boot: "hub", id: 6, role: "user", sender: "Alex", ts: "2026-11-06T09:00:00.000Z", text: "Q?", delivery: "delivered" },
+      { boot: "hub", id: 6, role: "user", clientId: "m", sender: "Alex", ts: "2026-11-06T09:00:00.000Z", text: "Q?", delivery: "delivered" },
       { boot: "hub", id: 7, role: "agent", sender: "Sales numbers", ts: "2026-11-06T10:00:00.000Z", text: "A.", roomMessage: "m:answer", shareablePreview: true },
     ]);
   });
@@ -83,12 +83,28 @@ describe("createHubChatStore", () => {
     const c = client([past, [{ ...a, messageId: "older", sequence: S.PAGE + 1 }, q], [q], [a], [a]].map(entries => ({ ok: true, entries })));
     const s = S.createHubChatStore(room, { client: c, timers: t, doc: null });
     const notices: unknown[] = [];
-    s.subscribe((batch: unknown[] = []) => notices.push(...batch));
+    const arrivals: unknown[] = [];
+    s.subscribe((batch: unknown[] = [], rows: unknown[] = []) => { notices.push(...batch); arrivals.push(...rows); });
     await flush();
     for (let n = 0; n < 2; n++) { t.run(); await flush(); }
     expect(notices).toEqual([]);
     for (let n = 0; n < 2; n++) { t.run(); await flush(); }
     expect(notices).toEqual([{ sender: room.exposureName, reply: true }]);
+    expect(arrivals).toEqual([{ boot: "hub", id: q.sequence * 2 + 1 }]);
+    s.stop();
+  });
+  it("animates a local send once and skips answers recovered after a failed poll", async () => {
+    const t = fakeTimers(), q = { sequence: 1, messageId: "m9", question: "hello", answer: "backlog" };
+    const c = client([{ ok: true, entries: [] }, { ok: false, code: "unreachable" }, { ok: true, entries: [q] }]);
+    const s = S.createHubChatStore(room, { client: c, timers: t, doc: null });
+    const rows: unknown[] = [];
+    s.subscribe((_: unknown, arrivals: unknown[] = []) => rows.push(...arrivals));
+    await flush();
+    await s.send("hello");
+    await s.send("hello");
+    t.run(); await flush(); t.run(); await flush();
+    expect(s.messages().at(-1).text).toBe("backlog");
+    expect(rows).toEqual([{ boot: "hub", id: 2 }]);
     s.stop();
   });
   it("qualifies a definite refusal until a fresh room check, without closing on unknown", async () => {

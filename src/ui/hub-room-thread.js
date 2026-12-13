@@ -395,7 +395,9 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
         st.messages[i] = { id: row.id, roomId, at: row.at, author: row.author, sequence: row.sequence, text: "", mentions: [], removed: "with-question" };
     }
   };
-  const changed = (notice) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
+  // The optional second subscriber argument identifies just the rows to animate
+  // after render. Pages, reconnects and outbox patches never supply arrivals.
+  const changed = (notice, arrival) => { settleEnded(); ordered(); st.view = toThreadMessages(st.messages, { meId: st.detail?.me?.id || meId, ids, direct: st.detail?.room?.kind === "direct", expanded,
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
@@ -409,13 +411,21 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       const me = st.detail?.me?.id || meId;
       // A bubble is matched only once its post is bound (its exact payload and wire key): before that its key is the
       // composer's guess, which an earlier post with other files may hold.
-      if (me) for (const e of outbox.list()) if (e.bound && st.messages.some((m) => mineWithKey(m, e.key, me) && rowIsPost(m, e.post))) outbox.retire(e.clientId, { quiet: true });
+      if (me) for (const e of outbox.list()) {
+        const ack = e.bound && st.messages.find((m) => mineWithKey(m, e.key, me) && rowIsPost(m, e.post));
+        if (!ack) continue;
+        // Transfer the pending animation to a fast acknowledgement without restarting its clock.
+        const row = st.view.find((x) => x.roomMessage === ack.id);
+        if (row) row.clientId = e.clientId;
+        outbox.retire(e.clientId, { quiet: true });
+      }
       const outs = outbox.list();
       if (outs.length) st.view = [...st.view, ...outs.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })),
         outgoing: e.outgoing.state === "failed" && !e.outgoing.error ? { ...e.outgoing, error: (describeOut && describeOut(e.outgoing.refusal || {})) || String(e.outgoing.refusal?.code || "failed") } : e.outgoing }))];
     }
     const incoming = notice?.sender ? [notice] : undefined;
-    for (const fn of [...subs]) { try { fn(incoming); } catch { /* a subscriber's own failure */ } } };
+    const row = typeof arrival === "string" ? st.view.find((x) => x.roomMessage === arrival) : arrival;
+    for (const fn of [...subs]) { try { fn(incoming, row ? [row] : undefined); } catch { /* a subscriber's own failure */ } } };
   // A completed direct reply carries replyTo instead of answerTo and no stage. Replace its placeholder
   // wholesale so a file-only answer cannot inherit "working", or a late group reply inherit a hidden marker.
   const mergedRow = (prev, m) => {
@@ -588,6 +598,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     if (r?.ok && Array.isArray(r.pins)) { st.pins = r.pins.filter((p) => p && typeof p.messageId === "string"); changed(); }
   }
   // An event can fill an existing waiting row. Edits, reactions, history and reconnect pages stay silent.
+  const entered = new Set();
   const onMessage = (added) => (d) => {
     if (!st.live || d?.roomId !== roomId) return;
     const m = d.message;
@@ -598,7 +609,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     const sender = fresh && authorLine(m.author, isMine(m.author, st.detail?.me?.id || meId), st.detail?.room?.kind === "direct");
     live(m);
     if (!added && d.parent) liveParent(d.parent);
-    changed(sender ? { sender, reply: agentDirect() } : undefined);
+    // Only a live first delivery starts motion. Own sends enter through the outbox.
+    const arriving = fresh && st.loaded && !isMine(m.author, st.detail?.me?.id || meId) && !entered.has(m.id);
+    if (arriving) entered.add(m.id);
+    changed(sender ? { sender, reply: agentDirect() } : undefined, arriving ? m.id : undefined);
   };
   const on = (fn) => (data) => { if (st.live && data && data.roomId === roomId) { fn(data); changed(); } };
   // M-3127 B: an answer's buttons and polls — the direct chat's own actions (one key per intent, my vote kept in this tab),
@@ -657,7 +671,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     return st.messages.some((m) => m.id === wanted);
   }
   void refresh();
-  const offOutbox = outbox.subscribe(() => { if (st.live) changed(); });
+  const offOutbox = outbox.subscribe((added) => { if (st.live) changed(undefined, added); });
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
@@ -682,7 +696,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       // M-4396: `draw: false` — the room page already shows this message as its sending bubble.
       const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = draw && !files?.length && !!text && !!me && !confirmed;
       if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
-        ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(); }
+        ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(undefined, local); }
       let r;
       try { r = await client.sendRoomMessage(roomId, { text, mentions, replyTo, idempotencyKey, ...(files?.length ? { files } : {}) }); }
       finally { if (draws) st.messages = st.messages.filter((m) => m.id !== local); }
@@ -918,13 +932,13 @@ function makeOutbox() {
   // keeps its outbox: what is sent after the boundary is admitted in the new generation); a send in flight from before
   // carries its own generation and stops at the next step.
   let list = [], turn = Promise.resolve(), gen = outboxEpoch, store = null;
-  const notify = () => { outboxHolds(holds, list); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+  const notify = (added) => { outboxHolds(holds, list); for (const fn of [...subs]) { try { fn(added); } catch { /* a subscriber's own failure */ } } };
   return {
     fileDraft, setFiles,
     list: () => list,
     take: (clientId) => list.find((e) => e.clientId === clientId) || null,
     /** Admitted into the session's generation now: false only when it could not be (the caller keeps the words). */
-    add(e) { if (gen !== outboxEpoch) { for (const x of list) freeOutFiles(x); list = []; turn = Promise.resolve(); gen = outboxEpoch; } list = [...list, { ...e, gen }]; notify(); return true; },
+    add(e) { if (gen !== outboxEpoch) { for (const x of list) freeOutFiles(x); list = []; turn = Promise.resolve(); gen = outboxEpoch; } list = [...list, { ...e, gen }]; notify(e); return true; },
     patch(clientId, fn) { let hit = false; list = list.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) notify(); return hit; },
     /** Out of the outbox (sent, stored, deleted, put back): its local previews go with it. */
     retire(clientId, { quiet = false } = {}) {
