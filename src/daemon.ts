@@ -36,7 +36,7 @@ import type { WorkingStateObservation, WorkingStateReason } from "./working-stat
 import { agendVersion, planWhatsNew, readWhatsNewRecord, recordWhatsNew, type WhatsNewAudience, withWhatsNew } from "./agent-whats-new.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, lstatSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
 import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
@@ -16217,8 +16217,12 @@ export class Daemon extends EventEmitter {
         key: (key) => tmux!.sendSpecialKey(key),
         statuslineLevel: () => { try { return statuslineEffort(JSON.parse(readFileSync(statusFile, "utf-8"))); } catch { return null; } },
         readProfileSettings: () => { try { return readFileSync(settingsFile); } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; throw err; } },
-        // Back as it was read: the same bytes in the same file (its inode and mode kept), or no file when there was none.
-        restoreProfileSettings: (bytes) => { if (bytes === null) unlinkSync(settingsFile); else writeFileSync(settingsFile, bytes); },
+        // The same file (its inode and mode kept), or no file when there was none; never through a symlink (Fable on #5217).
+        writeProfileSettings: (bytes) => {
+          if (lstatSync(settingsFile, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("settings.json is a symlink: not written through");
+          if (bytes === null) unlinkSync(settingsFile); else writeFileSync(settingsFile, bytes);
+        },
+        erase: (count) => tmux!.deleteBackward(count),
         current,
         sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => performance.now(),

@@ -5,7 +5,7 @@
  * (scripts/manual/claude-version-audit/m4467-picker.sh; claude 2.1.346 against a mock API, no network).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -20,7 +20,7 @@ vi.mock("../src/claude-effort-session.js", async importOriginal => {
   } };
 });
 import { claudeEffortPickerKeys, readClaudeEffortPicker, CLAUDE_EFFORT_PICKER_SESSION_ONLY } from "../src/backend/claude-effort-picker.js";
-import { runClaudeEffortSession, type ClaudeEffortSessionDeps } from "../src/claude-effort-session.js";
+import { revertEffortKeys, runClaudeEffortSession, type ClaudeEffortSessionDeps } from "../src/claude-effort-session.js";
 import { MuseBackend } from "../src/backend/muse.js";
 import { Daemon } from "../src/daemon.js";
 import { FleetManager, CLAUDE_EFFORT_REPLY_MS, CLAUDE_EFFORT_IDLE_POLL_MS } from "../src/fleet-manager.js";
@@ -71,16 +71,19 @@ function pickerAt(level: string): string {
 }
 
 /** A Claude pane that answers the picker's keys as the rig's did. */
-function fakeCli(o: { start?: string; opens?: boolean; moves?: boolean; confirms?: boolean; writesProfile?: boolean; profile?: Buffer | null } = {}) {
-  const st = { open: false, at: LEVELS.indexOf(o.start ?? "high"), statusline: o.start ?? "high", profile: o.profile === undefined ? Buffer.from('{\n  "theme": "dark"\n}\n') : o.profile, typed: [] as string[], keys: [] as string[], warned: [] as string[], restored: [] as Array<Buffer | null>, clock: 0, current: true };
+function fakeCli(o: { start?: string; opens?: boolean; moves?: boolean; confirms?: boolean; profile?: Buffer | null;
+  onS?: (profile: Buffer | null) => Buffer | null; closesBeforeS?: boolean } = {}) {
+  const st = { open: false, at: LEVELS.indexOf(o.start ?? "high"), statusline: o.start ?? "high", profile: o.profile === undefined ? Buffer.from('{\n  "theme": "dark"\n}\n') : o.profile, typed: [] as string[], keys: [] as string[], warned: [] as string[], restored: [] as Array<Buffer | null>, clock: 0, current: true, box: "", erased: 0 };
   const deps: ClaudeEffortSessionDeps = {
-    capture: async () => (st.open ? pickerAt(LEVELS[st.at]!) : fixture("after-s")),
+    // Closed, the rig's pane after `s`, its input box holding what was typed into it.
+    capture: async () => (st.open ? pickerAt(LEVELS[st.at]!) : fixture("after-s").replace("❯\u00a0", `❯\u00a0${st.box}`)),
     type: async (text) => {
       st.typed.push(text);
+      if (text === "s" && st.open && o.closesBeforeS) { st.open = false; st.box += "s"; return true; }   // the picker had just closed
       if (text === "s" && st.open) {
         st.open = false;
         if (o.confirms !== false) st.statusline = LEVELS[st.at]!;
-        if (o.writesProfile) st.profile = Buffer.from(`{"modelSettings":{"claude-opus-5-5":{"effortLevel":"${LEVELS[st.at]}"}}}`);
+        if (o.onS) st.profile = o.onS(st.profile);
       }
       return true;
     },
@@ -94,7 +97,8 @@ function fakeCli(o: { start?: string; opens?: boolean; moves?: boolean; confirms
     },
     statuslineLevel: () => st.statusline,
     readProfileSettings: () => st.profile,
-    restoreProfileSettings: (bytes) => { st.restored.push(bytes); st.profile = bytes; },
+    writeProfileSettings: (bytes) => { st.restored.push(bytes); st.profile = bytes; },
+    erase: async (n) => { st.erased += n; st.box = st.box.slice(0, -n); return true; },
     current: () => st.current,
     sleep: async () => {},
     now: () => (st.clock += 10),
@@ -113,15 +117,38 @@ describe("runClaudeEffortSession: this session only, never the profile's default
     expect([c.st.profile, c.st.restored, c.st.warned]).toEqual([before, [], []]);
     expect(c.st.typed.some(t => /^\/effort \w/.test(t))).toBe(false);                                     // never `/effort <level>`
   });
-  it("a CLI that writes the profile's settings.json anyway: the bytes put back as they were read, and said so", async () => {
-    const c = fakeCli({ start: "medium", writesProfile: true });
-    const before = Buffer.from(c.st.profile!);
+  it("the profile's effort keys changed during the change: only those put back, and said so; every other change stays (Fable on #5217)", async () => {
+    // The CLI saved the level, and someone else (another agent's /model, the user's own session) changed the theme meanwhile.
+    const c = fakeCli({ start: "medium", profile: Buffer.from('{\n  "theme": "dark",\n  "modelSettings": {\n    "claude-haiku-5-5": { "effortLevel": "xhigh" }\n  }\n}\n'),
+      onS: () => Buffer.from('{"theme":"light","model":"opus","modelSettings":{"claude-haiku-5-5":{"effortLevel":"xhigh"},"claude-opus-5-5":{"effortLevel":"max"}}}') });
     expect(await runClaudeEffortSession("max", c.deps, fast)).toEqual({ outcome: "switched", restored: true });
-    expect(c.st.profile!.equals(before)).toBe(true);
-    expect(c.st.warned).toEqual(["Claude effort change: the CLI wrote the profile's settings.json anyway; put back as it was"]);
-    const none = fakeCli({ start: "high", writesProfile: true, profile: null });                          // there was none: none again
+    expect(JSON.parse(c.st.profile!.toString())).toEqual({ theme: "light", model: "opus", modelSettings: { "claude-haiku-5-5": { effortLevel: "xhigh" } } });
+    expect(c.st.warned).toEqual(["Claude effort change: the profile's effort setting changed during the change; put back as it was"]);
+    // Someone else's change alone (no effort key moved): nothing written.
+    const other = fakeCli({ start: "medium", onS: () => Buffer.from('{"theme":"light"}') });
+    expect(await runClaudeEffortSession("max", other.deps, fast)).toEqual({ outcome: "switched", restored: false });
+    expect([other.st.restored, other.st.profile!.toString(), other.st.warned]).toEqual([[], '{"theme":"light"}', []]);
+    // There was none, and only the CLI's effort is in it now: none again.
+    const none = fakeCli({ start: "high", profile: null, onS: () => Buffer.from('{"modelSettings":{"claude-opus-5-5":{"effortLevel":"low"}}}') });
     expect(await runClaudeEffortSession("low", none.deps, fast)).toEqual({ outcome: "switched", restored: true });
     expect([none.st.restored, none.st.profile]).toEqual([[null], null]);
+    // A file that does not read as JSON now: left as it is, said so.
+    const bad = fakeCli({ start: "high", onS: () => Buffer.from('{"theme": "dark",') });
+    expect(await runClaudeEffortSession("low", bad.deps, fast)).toEqual({ outcome: "switched", restored: false });
+    expect([bad.st.restored, bad.st.warned]).toEqual([[], ["Claude effort change: the profile's settings.json changed and does not read as JSON; left as it is"]]);
+  });
+  it("revertEffortKeys: the effort keys as before, top-level and per model; every other key as now", () => {
+    const j = (o: unknown) => Buffer.from(JSON.stringify(o));
+    const w = (r: ReturnType<typeof revertEffortKeys>) => ("write" in r ? (r.write === null ? null : JSON.parse(r.write.toString())) : r.keep);
+    expect(w(revertEffortKeys(j({ effortLevel: "high", a: 1 }), j({ effortLevel: "low", a: 2 })))).toEqual({ effortLevel: "high", a: 2 });
+    expect(w(revertEffortKeys(j({ a: 1 }), j({ effortLevel: "low", a: 1 })))).toEqual({ a: 1 });
+    expect(w(revertEffortKeys(j({ modelSettings: { m: { effortLevel: "high", x: 1 } } }), j({ modelSettings: { m: { effortLevel: "low", x: 2 } } })))).toEqual({ modelSettings: { m: { effortLevel: "high", x: 2 } } });
+    expect(w(revertEffortKeys(j({ modelSettings: { m: { x: 1 } } }), j({ modelSettings: { m: { x: 1, effortLevel: "low" }, n: { effortLevel: "max" } } })))).toEqual({ modelSettings: { m: { x: 1 } } });
+    expect(w(revertEffortKeys(j({ a: 1 }), j({ a: 2 })))).toBe("unchanged");
+    expect(w(revertEffortKeys(j({ a: 1 }), Buffer.from("[1]")))).toBe("unparsable");
+    expect(w(revertEffortKeys(j({ a: 1 }), j({ modelSettings: "x" })))).toBe("unparsable");
+    expect(w(revertEffortKeys(null, j({ effortLevel: "low" })))).toBeNull();
+    expect(w(revertEffortKeys(null, j({ effortLevel: "low", theme: "x" })))).toEqual({ theme: "x" });
   });
   it("no picker (another CLI build): not confirmed, nothing more pressed, the profile as it was", async () => {
     const c = fakeCli({ opens: false });
@@ -139,7 +166,12 @@ describe("runClaudeEffortSession: this session only, never the profile's default
   it("the statusline never names the level: not confirmed (the fleet restarts the agent when idle)", async () => {
     const c = fakeCli({ confirms: false });
     expect(await runClaudeEffortSession("low", c.deps, fast)).toEqual({ outcome: "not_confirmed", reason: "statusline", restored: false });
-    expect(c.st.keys).not.toContain("Escape");                                                             // the picker had closed
+    expect([c.st.keys.includes("Escape"), c.st.erased]).toEqual([false, 0]);                              // the picker had closed; the box empty
+  });
+  it("the picker closed just before the `s` (Fable on #5217): the `s` in the input box is taken back", async () => {
+    const c = fakeCli({ closesBeforeS: true });
+    expect(await runClaudeEffortSession("low", c.deps, fast)).toEqual({ outcome: "not_confirmed", reason: "statusline", restored: false });
+    expect([c.st.erased, c.st.box]).toEqual([1, ""]);
   });
   it("a pane that is no longer this launch's: nothing typed", async () => {
     const c = fakeCli();
@@ -178,10 +210,31 @@ describe("the daemon: the next idle, under the paste lock; a newer change replac
     writeFileSync(join(dir, "inst", "statusline.json"), JSON.stringify({ effort: { level: "low" } }));
     writeFileSync(join(dir, "cfg", "settings.json"), "{}\n");
     expect([session.calls[0]!.level, deps.statuslineLevel(), deps.readProfileSettings().toString()]).toEqual(["low", "low", "{}\n"]);
-    deps.restoreProfileSettings(Buffer.from('{"a":1}'));
+    deps.writeProfileSettings(Buffer.from('{"a":1}'));
     expect(readFileSync(join(dir, "cfg", "settings.json"), "utf8")).toBe('{"a":1}');
-    deps.restoreProfileSettings(null);
+    deps.writeProfileSettings(null);
     expect([existsSync(join(dir, "cfg", "settings.json")), deps.readProfileSettings()]).toEqual([false, null]);
+    // Never through a symlink (Fable on #5217): refused, its target untouched.
+    writeFileSync(join(dir, "target.json"), "{}");
+    symlinkSync(join(dir, "target.json"), join(dir, "cfg", "settings.json"));
+    expect(() => deps.writeProfileSettings(Buffer.from('{"a":2}'))).toThrow(/symlink/);
+    expect(readFileSync(join(dir, "target.json"), "utf8")).toBe("{}");
+  });
+  it("a request for another launch (Fable's mutant d-launch-off): the pane relaunched while it waited → not typed, answered gone", async () => {
+    vi.useFakeTimers();
+    session.real = false; session.answer = { outcome: "switched", restored: false };
+    const { d, broadcast } = claudeDaemon();
+    let owner = { bootId: "b", spawnGeneration: 1, launchAttempt: 1, launchFenceEpoch: 0 };
+    d.interactionOwner = () => owner;
+    let idle = false;
+    d.isPaneAuthoritativelyIdle = async () => idle;
+    d.handleClaudeEffortSession({ id: "effort-0004dddd", level: "low" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    owner = { ...owner, spawnGeneration: 2 };                                                               // relaunched meanwhile
+    idle = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(broadcast).toHaveLength(1));
+    expect([session.calls, broadcast]).toEqual([[], [{ type: "runtime_switch_result", id: "effort-0004dddd", outcome: "not_sent", reason: "gone" }]]);
   });
   it("busy: nothing typed until the pane is idle; a newer change while waiting replaces it (answered as superseded)", async () => {
     vi.useFakeTimers();
