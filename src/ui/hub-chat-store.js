@@ -42,6 +42,8 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
   const files = (list) => { const a = Array.isArray(list) ? list.map(hubFileAttachment).filter(Boolean) : []; return a.length ? { attachments: a } : {}; };
   // A closed poll's tally is already in its widget. Its automatic agent prompt was not typed by the asker.
   if (entry.pollResult !== true && entry.ownPost !== true) out.push({ boot: "hub", id, role: "user", sender: me, ts: iso(entry.askedAt) ?? iso(at),
+    // A concurrent send can take the pending sequence. Keep the slide with the receipt across that redraw.
+    ...(typeof entry.messageId === "string" ? { clientId: entry.messageId } : {}),
     text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), ...(!noReply&&!deliveredLine?{delivery:stageMark(stage)}:{}),
     ...files(entry.questionFiles), ...(entry.questionFiles?.length ? { htmlFileCards: true } : {}), ...(entry.quote ? { quote: entry.quote } : {}) });
   if (entry.answer !== undefined) {

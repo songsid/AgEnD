@@ -1098,7 +1098,7 @@ export function createThread(list, scroller, opts) {
       // Filling in older messages: a node drawn from this very message object is current — not drawn again.
       if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
       const html = msgHtml(x);
-      if (!have || have.html !== html) {
+      if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
         const node = msgNode(html, x, stopped);
         if (entering.size) {

@@ -102,3 +102,41 @@ it("a cached store emitting sent without an identity still pumps the send", asyn
     expect(animate).not.toHaveBeenCalled();
   } finally { old.mockRestore(); }
 });
+
+it("keeps a Hub slide on the receipt's question when another tab took its provisional sequence", async () => {
+  const animate = harness(false);
+  const { createThread } = await import("/ui/js/chat-thread.js");
+  const { createHubChatStore } = await import("/ui/js/hub-chat-store.js");
+  const scroller = pg.document.createElement("div"), list = pg.document.createElement("div");
+  scroller.append(list);
+  pg.document.body.append(scroller);
+  const thread = createThread(list, scroller, {
+    t: (key: string) => key, tf: (key: string) => key, isUser: (x: any) => x.role === "user", onJump() {}, onEmpty() {},
+  });
+  let poll!: () => void;
+  const entries: any[] = [];
+  const store = createHubChatStore({ id: "room" }, {
+    doc: null, me: "Alex",
+    timers: { setTimeout(fn: () => void) { poll = fn; return 1; }, clearTimeout() {} },
+    client: { read: async () => ({ ok: true, entries }), ask: async () => ({ ok: true, receipt: { messageId: "B", at: 123 } }) },
+  });
+  store.subscribe((_: unknown, arrivals: any[] = []) => {
+    thread.render(store.messages());
+    arrivals.forEach(thread.enter);
+  });
+  try {
+    await settle();
+    await store.send("This tab");
+    expect(animate).toHaveBeenCalledTimes(1);
+    const effect = animate.mock.results[0].value.effect;
+    expect(effect.target.textContent).toContain("This tab");
+    entries.push({ messageId: "A", sequence: 1, question: "Other tab" }, { messageId: "B", sequence: 2, question: "This tab" });
+    poll();
+    await settle();
+    const bodies = list.querySelectorAll(".msg.user .body");
+    expect(bodies[0].textContent).toContain("Other tab");
+    expect(bodies[1].textContent).toContain("This tab");
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(effect.target === bodies[1]).toBe(true);
+  } finally { store.stop(); thread.dispose(); }
+});

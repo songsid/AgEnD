@@ -1030,7 +1030,8 @@ describe("Hub message motion (#5242)", () => {
       expect(calls).toHaveLength(1);
       expect(calls[0].frames).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
       expect(calls[0].timing.duration).toBe(150);
-      expect(calls[0].effect.target.classList.contains("body")).toBe(true);
+      const acknowledged = msgs(pg).find(m => !m.classList.contains("out") && m.textContent.includes("Local send"));
+      expect(acknowledged?.querySelector(".body") === calls[0].effect.target).toBe(true);
       const post = { id: "motion", roomId, at: Date.now(), text: "Hello", mentions: [], author: { kind: "person", id: "alex", name: "Alex" } };
       fx.emit("message.added", { roomId, message: post });
       fx.emit("message.added", { roomId, message: post });
