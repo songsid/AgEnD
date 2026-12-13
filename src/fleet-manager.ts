@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, renewUsageSigninNow, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -28397,7 +28397,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
         // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
         if (event.usage === true) {
-          if (event.phase === "done") this.usageAfterSignIn();
+          if (event.phase === "done") {
+            resetUsageSigninRetry(this.dataDir, event.profile);
+            this.usageAfterSignIn();
+          }
           this.needsYou?.poke();
           // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
           if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {

@@ -21,7 +21,7 @@ vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
 import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
-import { claudeUsageSigninDir } from "../src/usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin } from "../src/usage/claude-usage-signin.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
@@ -236,6 +236,53 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     const fallback = vi.spyOn(keepAliveRunners, "claudeFallback").mockResolvedValue({ code: 0 });
     return { ...h, dir, file, save, status, fallback, renew: (current = () => true) => h.fm.renewUsageSignin("Han2", current) };
   }
+  it("backs off only confirmed unchanged status across keeper and reads, capped at one hour", async () => {
+    const h = renewable();
+    const run = h.fm.usageSigninStatus;
+    await keepUsageSigninsAlive(h.fm.dataDir, run);
+    let calls = 1;
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      vi.setSystemTime(Date.now() + minutes * 60_000 - 1);
+      await refreshUsageSignin(h.fm.dataDir, "Han2", run);
+      expect(h.status).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(Date.now() + 1);
+      await keepUsageSigninsAlive(h.fm.dataDir, run);
+      expect(h.status).toHaveBeenCalledTimes(++calls);
+    }
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.each(["manual", "sign-in", "renewed", "unconfirmed"])("resets the retry interval after %s", async mode => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(2);
+    if (mode === "manual") {
+      expect(await h.renew()).toBe("pending");
+    } else if (mode === "sign-in") {
+      h.deps.changed!({ backend: "claude-code", profile: "Han2", usage: true, phase: "done" }, h.owner, true);
+      await check();
+    } else {
+      vi.setSystemTime(Date.now() + 120_000);
+      if (mode === "renewed") h.status.mockImplementationOnce(async () => {
+        h.save(Date.now() + 8 * 3600_000);
+        return { code: 0, loggedIn: true };
+      });
+      else h.status.mockResolvedValueOnce({ code: 0, loggedIn: null });
+      await check();
+      if (mode === "renewed") vi.setSystemTime(Date.now() + 8 * 3600_000);
+    }
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(mode === "sign-in" ? 4 : 5);
+  });
   it("manual renewal tries status first and one fixed fallback in the usage folder, then checks the file", async () => {
     const h = renewable();
     h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3600_000); return { code: 0 }; });

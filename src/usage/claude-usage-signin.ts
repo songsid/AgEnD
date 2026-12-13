@@ -94,7 +94,7 @@ export function readUsageSigninLogin(dir: string): UsageSigninLogin {
 // ── Settings: Keep sign-in alive (on unless turned off) and the last renewal ───────────────────────────────────
 
 export type UsageSigninOutcome = "refreshed" | "not_needed" | "needs_sign_in" | "transient";
-interface Stored { keepAlive?: boolean; lastAt?: number; lastOutcome?: UsageSigninOutcome }
+interface Stored { keepAlive?: boolean; lastAt?: number; lastOutcome?: UsageSigninOutcome; retryMs?: number; retryExpiry?: number }
 const OUTCOMES: ReadonlySet<string> = new Set(["refreshed", "not_needed", "needs_sign_in", "transient"]);
 
 function readSettings(dataDir: string): Map<string, Stored> {
@@ -109,6 +109,8 @@ function readSettings(dataDir: string): Map<string, Stored> {
     out.set(name, {
       ...(typeof s.keepAlive === "boolean" ? { keepAlive: s.keepAlive } : {}),
       ...(typeof s.lastAt === "number" && Number.isFinite(s.lastAt) ? { lastAt: s.lastAt } : {}),
+      ...(typeof s.retryMs === "number" && s.retryMs >= USAGE_SIGNIN_CHECK_MS && s.retryMs <= HOUR
+        && typeof s.retryExpiry === "number" && Number.isFinite(s.retryExpiry) ? { retryMs: s.retryMs, retryExpiry: s.retryExpiry } : {}),
       ...(typeof s.lastOutcome === "string" && OUTCOMES.has(s.lastOutcome) ? { lastOutcome: s.lastOutcome as UsageSigninOutcome } : {}),
     });
   }
@@ -125,6 +127,12 @@ function updateSettings(dataDir: string, profile: string, change: (s: Stored) =>
   const all = readSettings(dataDir), next = change(all.get(profile) ?? {});
   if (next) all.set(profile, next); else all.delete(profile);
   writeSettings(dataDir, all);
+}
+
+/** A new grant starts with no retry history. Preserve the person's keeper choice. */
+export function resetUsageSigninRetry(dataDir: string, profile: string): void {
+  try { updateSettings(dataDir, profile, s => s.keepAlive === undefined ? null : { keepAlive: s.keepAlive }); }
+  catch { /* A settings failure must not undo a completed sign-in. */ }
 }
 
 /** Keep sign-in alive for this usage sign-in: on unless the person turned it off. */
@@ -159,7 +167,7 @@ export function lastSeat(profile: string): SeatVerdict { return seats.get(profil
 // ── Refresh: `claude auth status` in the usage dir, one at a time per profile ──────────────────────────────────
 
 /** Runs `claude auth status --json` with `CLAUDE_CONFIG_DIR` = the dir (keep-alive's runner; code null: it did not finish). */
-export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null }>;
+export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null; loggedIn?: boolean | null }>;
 const running = new Map<string, Promise<UsageSigninOutcome>>();
 
 /** No linked directories or credentials may redirect renewal to a runner's login. */
@@ -193,12 +201,16 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
   if (!dir) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
   if (live) return live;
-  // A successful status command can leave a due token untouched. Share a short
-  // backoff across reads and the keeper without moving lastAt on skipped attempts.
+  // Reads and the keeper share the same retry clock. A new expiry never inherits a long delay.
   const previous = readSettings(dataDir).get(profile);
+  let unchangedExpiry: number | undefined;
+  const priorDelay = previous?.retryMs ?? 0;
   if (!manual && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
     const elapsed = now() - previous.lastAt;
-    if (elapsed >= 0 && elapsed < USAGE_SIGNIN_CHECK_MS) return Promise.resolve("transient");
+    if (elapsed >= 0 && elapsed < (priorDelay || USAGE_SIGNIN_CHECK_MS)
+        && (!priorDelay || (usageFileIdentity(dir) && readUsageSigninLogin(dir).expiresAt === previous.retryExpiry))) {
+      return Promise.resolve("transient");
+    }
   }
   const p = (async (): Promise<UsageSigninOutcome> => {
     const identity = usageFileIdentity(dir);
@@ -206,9 +218,13 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
     const before = readUsageSigninLogin(dir);
     if (before.state !== "ok") return "needs_sign_in";
     let code: number | null = null;
-    try { code = (await run(dir)).code; } catch { code = null; }
+    let loggedIn: boolean | null | undefined;
+    try { ({ code, loggedIn } = await run(dir)); } catch { code = null; }
     if (!usageFileIdentity(dir)) return "needs_sign_in";
     let after = readUsageSigninLogin(dir);
+    if (!manual && code === 0 && loggedIn === true && before.expiresAt === after.expiresAt && usageSigninDue(after, now())) {
+      unchangedExpiry = after.expiresAt;
+    }
     // Never retry a blanked grant, another file, a timed-out process or a revoked press.
     if (manual && code === 0 && after.expiresAt === before.expiresAt && usageSigninDue(after, now())
         && usageFileIdentity(dir) === identity && manual.current()) {
@@ -222,7 +238,11 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
     if (code === null) return "transient";
     return after.state === "ok" && (after.expiresAt ?? 0) > now() + USAGE_SIGNIN_REFRESH_WINDOW_MS ? "not_needed" : "transient";
   })().then(outcome => {
-    try { updateSettings(dataDir, profile, s => ({ ...s, lastAt: now(), lastOutcome: outcome })); } catch { /* the outcome stands */ }
+    const retryMs = unchangedExpiry === undefined ? undefined
+      : previous?.retryExpiry === unchangedExpiry ? Math.min(HOUR, priorDelay * 2) : USAGE_SIGNIN_CHECK_MS;
+    try {
+      updateSettings(dataDir, profile, s => ({ ...s, lastAt: now(), lastOutcome: outcome, retryMs, retryExpiry: unchangedExpiry }));
+    } catch { /* the outcome stands */ }
     return outcome;
   }).finally(() => running.delete(dir));
   running.set(dir, p);

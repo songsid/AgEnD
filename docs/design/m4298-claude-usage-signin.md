@@ -67,8 +67,9 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
 - Claude Code owns the refresh grant. Every check uses `claude auth status --json` with `CLAUDE_CONFIG_DIR` set to the
   usage folder. An exit code of zero or a signed-in status alone does not prove renewal. AgEnD reads the expiry back.
 - With Keep connection alive on, AgEnD checks every two minutes and renews within five minutes of expiry.
-  A usage read can join or start that check and waits up to four seconds. An unchanged expiry gets a two-minute
-  retry delay. Neither path can send a prompt.
+  A usage read can join or start that check and waits up to four seconds. When status confirms a signed-in account
+  but the expiry stays unchanged, the retry delay starts at two minutes and doubles up to one hour.
+  Renewal, a manual press or a new sign-in resets the delay. Neither automatic path can send a prompt.
 - **Renew now** is available to an administrator when the usage access token is due or expired. The hint explains
   the possible quota use before the person presses it. The press runs the status check first. If that succeeds
   with the same due expiry and the grant is still present, AgEnD rechecks the session and account, then runs
