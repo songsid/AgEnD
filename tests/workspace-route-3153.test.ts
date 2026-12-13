@@ -131,3 +131,38 @@ describe("GET /ui/workspace (#3153 P1)", () => {
     expect((await get(sid, "instance=dev&op=write")).status).toBe(400);
   });
 });
+
+it("resolves the claimed task on the server and refuses a supplied commit or an unavailable base", async () => {
+  const sid = session("admin");
+  const { SchedulerDb } = await import("../src/scheduler/db.js");
+  const db = new SchedulerDb(join(dir, "review.db"));
+  const read = (base: string) => get(sid, "instance=dev&op=changes&base=" + encodeURIComponent(base));
+  const git = (...args: string[]) => execFileSync("git", ["-C", work, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]).toString().trim();
+  const previous = fm.scheduler;
+  try {
+    fm.scheduler = { db };
+    fm.attachTaskBoard(db);
+    git("add", "."); git("commit", "-qm", "start");
+    const sha = git("rev-parse", "HEAD");
+    expect((await read("task")).status).toBe(403);
+    expect((await read(sha)).status).toBe(403);
+    expect((await read("ref:main~1")).status).toBe(403);
+    const person = { kind: "person" as const, name: "Ann" };
+    db.board.createProject(person, { name: "Review" });
+    const c = db.board.createCards(person, { project: "Review", cards: [{ title: "Review this" }] }).cards[0]!;
+    db.board.legacyClaim({ kind: "instance", name: "dev" }, c.uuid, "dev");
+    await vi.waitFor(() => expect(db.board.reviewBase(c.uuid, "dev", work)).toBe(sha));
+    writeFileSync(join(work, "a.txt"), "finished\n");
+    git("commit", "-qam", "done");
+    const changes = json(await read("task"));
+    expect(changes.comparison).toMatchObject({ task: { code: c.code, sha }, base: "task", sha });
+    expect(changes.patch).toContain("+finished");
+    expect(json(await read("head")).patch).toBe("");
+    db.board.updateCard(person, c.code, { assignee: "lead" });
+    expect((await read("task")).status).toBe(403);
+  } finally {
+    fm.taskBoardWaker?.stop();
+    fm.scheduler = previous;
+    db.close();
+  }
+});

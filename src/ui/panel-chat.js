@@ -419,16 +419,20 @@ function showChanges(name) {
       if (reviews.get(name) !== review) return;
       // Pin one editor and its send callbacks to the branch returned with this diff.
       // A refresh may switch branches while the previous branch's POST is in flight.
-      review.forBranch = branch => {
-        if (!review.branches.has(branch)) {
-          const drafts = reviewDrafts(handle, name, "head", branch);
-          review.branches.set(branch, {
+      review.forBranch = (branch, comparison) => {
+        const source = !comparison || comparison.base === "head" ? "head"
+          : comparison.base + ":" + (comparison.base === "task" ? comparison.task.code + ":" : "") + comparison.sha;
+        const base = comparison?.workspace ? comparison.workspace + ":" + source : source;
+        const key = JSON.stringify([branch, base]);
+        if (!review.branches.has(key)) {
+          const drafts = reviewDrafts(handle, name, base, branch);
+          review.branches.set(key, {
             drafts, notes: drafts.notes, busy: () => agentBusy(name),
-            send: (format, accepted) => store.sendReview(name, drafts, format, accepted),
+            send: (format, accepted, head) => store.sendReview(name, drafts, format, accepted, head),
             forget: () => store.forgetReview(drafts),
           });
         }
-        return review.branches.get(branch);
+        return review.branches.get(key);
       };
     })();
   }
