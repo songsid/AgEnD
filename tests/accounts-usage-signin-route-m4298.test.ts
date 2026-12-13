@@ -19,8 +19,9 @@ describe("POST /ui/accounts/claude-usage", () => {
     const add = vi.fn(() => ({ ok: true } as any));
     const keep = vi.fn((_p: string, _e: boolean, _by: string) => true);
     const disconnect = vi.fn(async (_p: string, _by: string) => true);
+    const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
-    const ctx = { webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect,
+    const ctx = { webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
@@ -38,7 +39,7 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { add, keep, disconnect, check, token, origin, session, call };
+    return { sessions, add, keep, disconnect, renew, check, token, origin, session, call };
   }
 
   it("the admin session sets the switch and disconnects — never + Add account", async () => {
@@ -61,9 +62,35 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("GET", f.session())).status).toBe(405);
     expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length, f.add.mock.calls.length]).toEqual([0, 0, 0]);
   });
+  it.each(["revoked", "replaced"])("refuses the result when the original admin is %s during renewal", async mode => {
+    const f = await fixture(), headers = f.session();
+    const other = f.sessions.create({ tier: "admin", surface: "local", label: "Other admin", tokenEpoch: tokenEpoch(f.token) });
+    let stillCurrent: boolean | undefined;
+    f.renew.mockImplementationOnce(async (_profile, current) => {
+      vi.spyOn(f.sessions, "authenticate").mockReturnValue(mode === "revoked" ? null : other.record);
+      stillCurrent = current();
+      return "renewed";
+    });
+    expect(await f.call("POST", headers, { profile: "work", renew: true })).toEqual({
+      status: 409, body: { error: "accounts_session_changed" },
+    });
+    expect(stillCurrent).toBe(false);
+  });
+  it("only an admin session with CSRF can request a manual renewal", async () => {
+    const f = await fixture(), body = { profile: "work", renew: true };
+    const { "x-agend-csrf": _csrf, ...noCsrf } = f.session();
+    for (const headers of [noCsrf, f.session("read"), f.session("guest"), { "x-agend-token": f.token, origin: f.origin, "content-type": "application/json" }]) {
+      expect((await f.call("POST", headers, body)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(f.renew).not.toHaveBeenCalled();
+    expect(await f.call("POST", f.session(), body)).toEqual({ status: 200, body: { ok: true, result: "renewed" } });
+    expect(f.renew).toHaveBeenCalledWith("work", expect.any(Function));
+    expect(f.keep).not.toHaveBeenCalled();
+    expect(f.disconnect).not.toHaveBeenCalled();
+  });
   it("a strict body", async () => {
     const f = await fixture(), a = f.session();
-    for (const bad of [{ profile: "work" }, { profile: "work", keepAlive: "no" }, { profile: "work", disconnect: false }, { profile: "work", keepAlive: true, disconnect: true }, { keepAlive: true }, { profile: "", keepAlive: true }]) {
+    for (const bad of [{ profile: "work", renew: false }, { profile: "work", renew: true, disconnect: true }, { profile: "work", renew: true, prompt: "x" }, { profile: "work" }, { profile: "work", keepAlive: "no" }, { profile: "work", disconnect: false }, { profile: "work", keepAlive: true, disconnect: true }, { keepAlive: true }, { profile: "", keepAlive: true }]) {
       expect((await f.call("POST", a, bad)).status, JSON.stringify(bad)).toBe(400);
     }
     expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length]).toEqual([0, 0]);

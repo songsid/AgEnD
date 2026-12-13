@@ -9,7 +9,7 @@
  * Fixtures only; every CLI/native effect is a stub.
  */
 import { createServer, request, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, renameSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
 import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
-import { claudeUsageSigninDir } from "../src/usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin } from "../src/usage/claude-usage-signin.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
@@ -222,6 +222,187 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(yes.deps.allowed!("claude-code", "Han2", true)).toBe(true);
     expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
     expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
+  });
+  function renewable() {
+    const h = fleet(true);
+    const dir = claudeUsageSigninDir(h.dir, "Han2")!;
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, ".credentials.json");
+    const save = (expiresAt: number) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
+      accessToken: "synthetic", refreshToken: "synthetic-refresh", expiresAt,
+    } }));
+    save(Date.now() - 1000);
+    const status = vi.spyOn(keepAliveRunners, "claudeStatus").mockResolvedValue({ code: 0, loggedIn: true });
+    const fallback = vi.spyOn(keepAliveRunners, "claudeFallback").mockResolvedValue({ code: 0 });
+    return { ...h, dir, file, save, status, fallback, renew: (current = () => true) => h.fm.renewUsageSignin("Han2", current) };
+  }
+  it("backs off only confirmed unchanged status across keeper and reads, capped at one hour", async () => {
+    const h = renewable();
+    const run = h.fm.usageSigninStatus;
+    await keepUsageSigninsAlive(h.fm.dataDir, run);
+    let calls = 1;
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      vi.setSystemTime(Date.now() + minutes * 60_000 - 1);
+      await refreshUsageSignin(h.fm.dataDir, "Han2", run);
+      expect(h.status).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(Date.now() + 1);
+      await keepUsageSigninsAlive(h.fm.dataDir, run);
+      expect(h.status).toHaveBeenCalledTimes(++calls);
+    }
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.each(["manual", "sign-in", "renewed", "unconfirmed"])("resets the retry interval after %s", async mode => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(2);
+    if (mode === "manual") {
+      expect(await h.renew()).toBe("pending");
+    } else if (mode === "sign-in") {
+      h.deps.changed!({ backend: "claude-code", profile: "Han2", usage: true, phase: "done" }, h.owner, true);
+      await check();
+    } else {
+      vi.setSystemTime(Date.now() + 120_000);
+      if (mode === "renewed") h.status.mockImplementationOnce(async () => {
+        h.save(Date.now() + 8 * 3600_000);
+        return { code: 0, loggedIn: true };
+      });
+      else h.status.mockResolvedValueOnce({ code: 0, loggedIn: null });
+      await check();
+      if (mode === "renewed") vi.setSystemTime(Date.now() + 8 * 3600_000);
+    }
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(mode === "sign-in" ? 4 : 5);
+  });
+  it.each([null, 1])("never sends a model request after status returns %s", async code => {
+    const h = renewable();
+    h.status.mockResolvedValueOnce({ code, loggedIn: true });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a changed but still expired grant is neither renewed nor eligible for fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => { h.save(Date.now() - 1); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a blanked login with the same expiry is no longer due", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file, JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() - 1000, accessToken: "", refreshToken: "" } }));
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a profile withdrawn during status cannot use the fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.fm.usageSigninOffered.mockReturnValue(false);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a replacement file with identical dates cannot inherit the press", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file + ".new", readFileSync(h.file));
+      renameSync(h.file + ".new", h.file);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("refuses a hardlink created while status runs even when expiry advances", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.save(Date.now() + 3600_000);
+      linkSync(h.file, h.file + ".link");
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.skipIf(process.platform === "win32").each(["hardlink", "directory"])("refuses a linked %s before status", async kind => {
+    const h = renewable();
+    if (kind === "hardlink") linkSync(h.file, h.file + ".link");
+    else {
+      renameSync(h.dir, h.dir + "-real");
+      symlinkSync(h.dir + "-real", h.dir);
+    }
+    expect(await h.renew()).toBe("ended");
+    expect(h.status).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a different due expiry found by the keeper starts a fresh retry schedule", async () => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    h.save(Date.now() - 1);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
+  });
+  it("manual renewal tries status first and one fixed fallback in the usage folder, then checks the file", async () => {
+    const h = renewable();
+    h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3600_000); return { code: 0 }; });
+    expect(await h.renew()).toBe("renewed");
+    expect(h.status).toHaveBeenCalledWith(h.dir, h.dir, expect.any(AbortSignal));
+    expect(h.fallback).toHaveBeenCalledWith(h.dir, h.dir, expect.any(AbortSignal));
+    expect(h.status.mock.invocationCallOrder[0]).toBeLessThan(h.fallback.mock.invocationCallOrder[0]!);
+    expect(h.fallback).toHaveBeenCalledOnce();
+    expect(h.usageRead).toHaveBeenCalledOnce();
+    await h.renew();
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(h.fallback).toHaveBeenCalledOnce();
+  });
+  it("no fallback after status renews, after revocation or on a blanked grant", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => { h.save(Date.now() + 3600_000); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("renewed");
+    h.save(Date.now() - 1);
+    let allowed = true;
+    h.status.mockImplementationOnce(async () => { allowed = false; return { code: 0, loggedIn: true }; });
+    expect(await h.renew(() => allowed)).toBe("pending");
+    h.status.mockImplementationOnce(async () => { h.save(0); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("one press excludes a concurrent press and disconnect, and a zero exit with no rotation is still pending", async () => {
+    const h = renewable();
+    const first = h.renew();
+    expect(await h.renew()).toBeNull();
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(false);
+    expect(await first).toBe("pending");
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(h.fallback).toHaveBeenCalledOnce();
+    expect(h.usageRead).not.toHaveBeenCalled();
+    expect(await h.renew()).toBe("pending");
+    expect(h.status).toHaveBeenCalledTimes(2);
+  });
+  it.skipIf(process.platform === "win32")("manual renewal refuses a linked credential file", async () => {
+    const h = renewable();
+    rmSync(h.file);
+    const other = join(temp(), "other");
+    writeFileSync(other, JSON.stringify({ claudeAiOauth: { accessToken: "test", refreshToken: "test", expiresAt: 1 } }));
+    symlinkSync(other, h.file);
+    expect(await h.renew()).toBe("ended");
+    expect(h.status).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
   });
   it("Disconnect drops the dialog's answer for that usage sign-in only (Prism P2)", async () => {
     const h = fleet(true);

@@ -632,7 +632,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   setAccountKeepAlive?(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): { ok: true } | { ok: false; error: string };
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
-  /** M-4298: a usage-only Claude sign-in's Disconnect (false: there was none). */
+  /** Manual renewal must recheck the same admin before the optional model call. */
+  renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
@@ -2338,8 +2339,18 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
     if (now.handle !== first.handle) { json(res, 409, { error: "accounts_session_changed" }); return; }
     let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "accounts_json" }); return; }
     const profile = z.string().min(1).max(64);
-    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) })]).safeParse(body);
+    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) }), z.strictObject({ profile, renew: z.literal(true) })]).safeParse(body);
     if (!parsed.success) { json(res, 400, { error: "accounts_args" }); return; }
+    if ("renew" in parsed.data) {
+      const current = () => {
+        const session = who();
+        return !res.destroyed && !("error" in session) && session.handle === first.handle;
+      };
+      const result = await ctx.renewUsageSignin?.(parsed.data.profile, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, result ? 200 : 409, result ? { ok: true, result } : { error: "usage_signin_unavailable" });
+      return;
+    }
     const ok = "disconnect" in parsed.data
       ? await ctx.disconnectUsageSignin!(parsed.data.profile, now.label)
       : ctx.setUsageSigninKeepAlive!(parsed.data.profile, parsed.data.keepAlive, now.label);
