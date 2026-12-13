@@ -153,7 +153,7 @@ describe("the sidebar", () => {
     expect(css).toContain(".v-meta.near { color: var(--warn); }");
   });
   it("M-4479: the full detailed drawer puts activity beside the name and gives the ID the whole next line", async () => {
-    const id = "agend-data-lab-t1234567890123456789";
+    const id = "agend-data-lab-t1000000000000000001";
     const { pg, nav } = await sidebar([
       I(id, 30, { display_name: "Data Lab" }),
       I("near", 360, { context_window: 1_000_000, context_pct: 35, context_used: 350_000, autocompact_seen: 400_000 }),
