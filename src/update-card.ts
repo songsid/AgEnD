@@ -312,6 +312,11 @@ export class UpdateOfferCard {
       return;
     }
     if (this.stored?.owner !== "hub" || this.stored.queueId !== row.id) return;
+    if (row.reason === "already-current") {
+      this.stored = null;
+      this.save();
+      return;
+    }
     if (row.state === "done") this.stored = { ...this.stored, state: "done" };
     else if (row.state === "failed" || row.state === "rolled-back") this.stored = { ...this.stored, state: "failed", failed: { cause: "other", rolledBack: row.state === "rolled-back" } };
     else this.stored = { ...this.stored, state: "offered" };

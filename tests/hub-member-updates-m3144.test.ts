@@ -30,6 +30,51 @@ it("waits for idle after verifying an opted-in request and emits the owner notic
   expect(w.value.view(request.id)).toMatchObject({ state: "updating" });
   w.value.receive(request, w.link); await w.value.tick(); expect(w.launch).toHaveBeenCalledTimes(1);
 });
+it.each([
+  ["waiting", "2.4.4-beta.17", true],
+  ["starting", "2.4.4-beta.19", false],
+  ["waiting", "2.4.4", false],
+] as const)("retires a restored %s request as already current on %s (idle %s)", async (state, version, idle) => {
+  const w = world(); w.value.setConsent(true);
+  const request = { ...w.request(), version: "2.4.4-beta.17" };
+  w.value.receive(request, w.link); await w.value.tick();
+  expect(w.value.idlePending()?.state).toBe("waiting");
+  w.value.close();
+  if (state === "starting") w.db.prepare("UPDATE fleet_idle_updates SET state='starting' WHERE id=?").run(request.id);
+  w.launch.mockResolvedValue(false); // The launch guard refuses a target already reached.
+  w.idle(idle);
+  const next = new HubMemberUpdates({ ...w.options, version }); closes.push(() => next.close());
+  await next.start();
+  expect(next.idlePending()).toBeNull();
+  expect(next.view(request.id)).toMatchObject({ state: "refused", currentVersion: version });
+  next.connected(w.link); await next.tick();
+  expect(w.sent.at(-1)).toMatchObject({ payload: { id: request.id, version: request.version, state: "refused", reasonCode: "already-current", currentVersion: version } });
+  expect(await next.updateNow(request.id, () => true)).toBe(false);
+  expect(w.launch).not.toHaveBeenCalled();
+  expect(w.notices).toHaveLength(1);
+});
+
+it("still starts a waiting request when the new Fleet is below the target", async () => {
+  const w = world(); w.value.setConsent(true);
+  const request = { ...w.request(), version: "2.4.4-beta.10" };
+  w.value.receive(request, w.link); await w.value.tick(); w.value.close();
+  w.idle(true);
+  const next = new HubMemberUpdates({ ...w.options, version: "2.4.4-beta.9" }); closes.push(() => next.close());
+  await next.start();
+  expect(next.view(request.id)?.state).toBe("updating");
+  expect(w.launch).toHaveBeenCalledTimes(1);
+});
+
+it("still reports launch-failed when a newer target cannot start", async () => {
+  const w = world(); w.value.setConsent(true); w.idle(true);
+  w.launch.mockResolvedValue(false);
+  const request = w.request();
+  w.value.receive(request, w.link); await w.value.tick();
+  expect(w.launch).toHaveBeenCalledTimes(1);
+  expect(w.sent.at(-1)).toMatchObject({ payload: { id: request.id, state: "failed", reasonCode: "launch-failed" } });
+  expect(w.notices.at(-1)).toMatchObject({ state: "failed" });
+});
+
 it("settles a claimed update after restart without launching it again or holding later requests busy", async () => {
   const w = world(); w.value.setConsent(true); w.idle(true); const request = w.request();
   w.value.receive(request, w.link); await vi.waitFor(() => expect(w.launch).toHaveBeenCalledTimes(1)); w.value.close();
