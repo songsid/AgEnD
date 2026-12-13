@@ -4862,7 +4862,7 @@ export function handleWebRequest(
     const effort = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.effort ?? null);
     const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.source ?? "unset");
     // M-4466: none set, the level the CLI reports in use (Details shows it as that level (default)).
-    const effort_observed = effort_source === "unset" && !room ? ctx.observedEffortFor?.(name) ?? null : null;
+    const effort_observed = effort_source === "unset" ? ctx.observedEffortFor?.(name) ?? null : null;   // a ClassicBot room's too (Prism on #5211)
 
     // The instance's other fleet.yaml fields this read shows (the context's type names only the ones it always needed).
     const more = config as { tags?: unknown; channel_id?: unknown; general_topic?: unknown };
