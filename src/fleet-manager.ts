@@ -1308,6 +1308,10 @@ const MODEL_OPEN_PROBE_COOLDOWN_MS = 60_000;
 export const RUNTIME_SWITCH_RESULT_MS = 12_000;
 /** M-3175: a codex switch may wait up to a minute for its pane to be idle, then up to 10 s for codex to record it. */
 export const CODEX_RUNTIME_SWITCH_RESULT_MS = 80_000;
+/** M-4467: how long a Claude effort change's reply waits for the session's answer before saying it applies at the next idle. */
+export const CLAUDE_EFFORT_REPLY_MS = 30_000;
+/** M-4467: how often a restart waiting for a Claude agent's next idle looks. */
+export const CLAUDE_EFFORT_IDLE_POLL_MS = 5_000;
 /** M-3180: a CLI_RUNTIME_SWITCH step's result; the fleet itself declines a model the CLI cannot vouch for, or a value that is not one command. */
 type CliSwitchResult = OwnSwitchOutcome | { outcome: "not_sent"; reason: "unknown_model" | "command"; version?: undefined };
 
@@ -31833,6 +31837,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Paste raw text directly to a classic instance's CLI (no [user:] wrapping) */
   /** #1690: our own runtime switches awaiting the daemon's outcome, by id. */
   private readonly runtimeSwitchWaiters = new Map<string, (result: OwnSwitchOutcome) => void>();
+  /** M-4467: a Claude agent's restart waiting for its next idle (the latest request per agent). */
+  private readonly claudeEffortRestarts = new Map<string, symbol>();
 
   /**
    * #1690: type `/model <model>` and wait for what it came to: the daemon answers claude's "Switch model?" for us (Yes
@@ -33176,6 +33182,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (strategy === "runtime") {
       if (!this.instanceIpcClients.get(instanceName)) return `${warn}${t("effort.not_running", instanceName)}`;
+      // M-4467: Claude Code's `/effort <level>` also saves the level as the credential profile's default, which moves every
+      // agent on that profile with no effort of its own: this session only, through its picker (claude-effort-session.ts).
+      if (backendName === "claude-code") return `${warn}${await this.applyClaudeEffortInSession(instanceName, applied, opts)}`;
       this.pasteRawToClassicInstance(instanceName, `/effort ${applied}`);
       return `${warn}${t("effort.runtime_success", instanceName, applied)}`;
     }
@@ -33194,6 +33203,65 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
     return `${warn}${t("effort.restart_success", instanceName, applied)}`;
+  }
+
+  /**
+   * M-4467: one Claude agent's effort, for its running session only — never the profile's default. The daemon changes it
+   * through the CLI's picker when the pane is idle (a turn is never interrupted) and says whether the CLI's statusline
+   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort (fleet.yaml holds it). A
+   * reply waits CLAUDE_EFFORT_REPLY_MS: an agent busy longer is told it takes effect at its next idle, and the change (or
+   * its restart) finishes then.
+   */
+  private async applyClaudeEffortInSession(instanceName: string, level: string, opts?: { current?: () => boolean }): Promise<string> {
+    const ipc = this.instanceIpcClients.get(instanceName);
+    if (!ipc) return t("effort.not_running", instanceName);
+    const pin = opts?.current ?? this.lifecyclePin(instanceName);
+    const saved = !!this.fleetConfig?.instances[instanceName];            // the launch carries it (a ClassicBot room's does not)
+    const id = `effort-${randomUUID()}`;
+    const outcome = new Promise<Record<string, unknown>>(resolve => {
+      this.runtimeSwitchWaiters.set(id, r => resolve(r as unknown as Record<string, unknown>));
+      if (!ipc.send({ type: "claude_effort_session", id, level })) { this.runtimeSwitchWaiters.delete(id); resolve({ outcome: "not_sent" }); }
+    });
+    // What came of it: the reply's words, or null when the restart waits for the agent's next idle.
+    const settle = async (r: Record<string, unknown>): Promise<string | null> => {
+      if (r.outcome === "switched") return t("effort.codex_switched", instanceName, level);
+      if (r.outcome !== "not_confirmed") return null;                     // replaced by a newer change, or the session went
+      this.logger.info({ instanceName, effort: level, result: r }, "Claude effort change not confirmed in its session: restart when idle");
+      if (!saved) return t("effort.not_applied", instanceName, level);
+      return await this.restartClaudeWhenIdle(instanceName, pin)
+        ? t("effort.codex_restarted", instanceName, level, t("cli_switch.unconfirmed", BACKEND_LABELS["claude-code"] ?? "Claude Code"))
+        : null;
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const quick = await Promise.race([outcome, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), CLAUDE_EFFORT_REPLY_MS); timer.unref?.(); })]);
+    clearTimeout(timer);
+    if (quick) return (await settle(quick)) ?? t("effort.when_idle", instanceName, level);
+    void outcome.then(settle).catch(err => this.logger.warn({ err: (err as Error).message, instanceName }, "Claude effort change failed"));
+    return t("effort.when_idle", instanceName, level);
+  }
+
+  /**
+   * M-4467: restart a Claude agent whose effort change its session did not confirm — now when it is idle (true), else at its
+   * next idle (false; checked every CLAUDE_EFFORT_IDLE_POLL_MS while the same lifecycle and the latest such request).
+   */
+  private async restartClaudeWhenIdle(instanceName: string, current: () => boolean): Promise<boolean> {
+    const token = Symbol(instanceName);
+    this.claudeEffortRestarts.set(instanceName, token);
+    const mine = () => this.claudeEffortRestarts.get(instanceName) === token && current();
+    const idle = () => this.getInstanceExecutionState(instanceName) === "idle";
+    const restart = async () => {
+      if (this.claudeEffortRestarts.get(instanceName) === token) this.claudeEffortRestarts.delete(instanceName);
+      await this.restartSingleInstance(instanceName, { ownerCurrent: current });
+    };
+    if (idle()) { await restart(); return true; }
+    void (async () => {
+      while (mine()) {
+        await new Promise(resolve => { const t = setTimeout(resolve, CLAUDE_EFFORT_IDLE_POLL_MS); t.unref?.(); });
+        if (!mine()) return;
+        if (idle()) { await restart(); return; }
+      }
+    })().catch(err => this.logger.warn({ err: (err as Error).message, instanceName }, "Claude effort restart failed"));
+    return false;
   }
 
   async applyModel(instanceName: string, model: string, opts?: { current?: () => boolean }): Promise<string> {
