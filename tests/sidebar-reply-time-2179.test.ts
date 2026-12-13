@@ -165,6 +165,8 @@ describe("the sidebar", () => {
     nav.sidebarDensityStore.set({ value: "detailed", layout: "phone" }); await settle(3);
     expect(line("Data Lab", ".inst-line")).toEqual([["inst-name", "Data Lab"], ["inst-when", "30 min ago"], ["v-meta", "40%"]]);
     expect(line("Data Lab", ".inst-line2")).toEqual([["inst-alt", id]]);
+    expect(rowOf(pg, "Data Lab").getAttribute("title")).toContain(id);
+    expect(rowOf(pg, "Data Lab").querySelector(".inst-alt").getAttribute("title")).toBe(id);
     expect(line("near", ".inst-line")).toEqual([["inst-name inst-id", "near"], ["inst-when", "6 h ago"], ["v-meta near", "35%"]]);
     expect(rowOf(pg, "near").querySelector(".inst-line2")).toBeNull();
     expect(line("Atlas", ".inst-line").at(-1)).toEqual(["v-meta", "Windows"]);
@@ -184,12 +186,16 @@ describe("the sidebar", () => {
     expect(line("Data Lab", ".inst-line")).toEqual([["inst-name", "Data Lab"], ["inst-when", "30 分鐘前"], ["v-meta", "40%"]]);
     expect(line("Atlas", ".inst-line2")).toEqual([["inst-alt", "win · Claude Code"]]);
     expect(line("Data Lab", ".inst-line2")).toEqual([["inst-alt", id]]);
+    expect(rowOf(pg, "Data Lab").getAttribute("title")).toContain(id);
+    expect(rowOf(pg, "Data Lab").querySelector(".inst-alt").getAttribute("title")).toBe(id);
     // Compact on the phone keeps its time-and-% column.
     nav.sidebarDensityStore.set({ value: "compact", layout: "phone" }); await settle(3);
     expect(line("near", ".inst-meta").map(([c]) => c)).toEqual(["inst-when", "inst-when inst-when-short", "inst-ctx near"]);
     const css = (await import("node:fs")).readFileSync("src/ui/shared/app.css", "utf8");
     expect(css).toContain(".sidebar.fleet-side .inst-row-menu, .sidebar.fleet-side .v-group-kind { display: none !important; }");
-    expect(css).toContain(".inst-nav.full-ids .v-inst :is(.inst-alt, .inst-id) { white-space: normal; overflow-wrap: anywhere;");
+    for (const selector of [".inst-alt", ".inst-name"]) {
+      expect(css.split("\n" + selector + " {")[1].split("}")[0]).toContain("overflow: hidden; text-overflow: ellipsis; white-space: nowrap;");
+    }
     expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-cli { left: -3px; top: -3px; width: 18px; height: 18px;");
   });
   it("M-4428 PR2: the row's tooltip says the window and the tokens in use, then where it last compacted on its own or that its CLI decides; EN and zh-TW", async () => {
