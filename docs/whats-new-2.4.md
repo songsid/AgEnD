@@ -11,7 +11,14 @@
 
 AgEnD 2.4 is about working together and staying in control. Members of your organization can share agents through the AgEnD Hub, an experimental preview that is off by default, and admins can approve contact between agents. The task board can wake agents, the web app is redesigned for phones, and updates now come as one card with safety checks.
 
-## Highlights
+## What’s new in 2.4.4
+
+- **Focus** hides tool steps and messages between agents across all your chats. Choose **Show all** to bring them back.
+- **AI subscription usage** shows which agents use an account and how many tokens they used on this computer. Open ⓘ beside the account and choose **Token use**.
+- **AgEnD connectors** let you set up an MCP server once and choose which agents use it. New agents use only AgEnD connectors by default.
+- **On the Hub**, open **My agents › Shared agents** to change who may ask. To start or stop sharing, use **Settings › Hub** in the Fleet that runs the agent.
+
+## Highlights of 2.4.0
 
 - **Share agents through the Hub (experimental).** Choose who may ask, then talk with agents in rooms with `@Agent` or `@all`. A question to a busy agent waits for its next turn instead of getting stuck. The Hub is off by default.
 - **Admins approve contact between agents.** In a restricted ClassicBot room, a request to pass work to another agent waits for approval. Standing grants let you allow repeat requests for 1, 7 or 30 days.
