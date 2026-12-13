@@ -462,6 +462,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const stepText = () => step?.owner.notes.get(reviewKey({}))?.text || "";
   const snapshot = () => review?.drafts.snapshot?.() || { count: notes.length };
   const { count, retry } = snapshot();
+  const [retryBefore, retryAfter] = t("review.retry").split("{0}");
   const bound = new Map(retry?.rows.map((row, i) => [reviewKey(row), retry.positions?.[i]]));
   const canApprove = (pending = count) => !review.sending && !pending && !state.stale
     && !state.refreshing && !state.refreshError;
@@ -573,7 +574,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
           ${step ? html`<button type="button" class="btn ws-good" disabled=${!canApprove()} aria-expanded=${step.open}
             onClick=${() => { pause(); step.open = !step.open; draw(); }}>${t("review.good")}</button>` : null}
         </div>
-        ${retry?.head ? html`<small class="ws-retry">${t("review.retry", retry.head)}</small>` : null}
+        ${retry?.head ? html`<small class="ws-retry">${retryBefore}<code>${retry.head}</code>${retryAfter}</small>` : null}
         ${step && count ? html`<small>${t(count === 1 ? "review.clearOne" : "review.clearMany", count)}</small>` : null}
         ${step?.open ? html`<form class="ws-next" onSubmit=${e => { e.preventDefault(); send(true); }}>
           <label>${t("review.next")}<input type="text" value=${stepText()} disabled=${!canApprove()}

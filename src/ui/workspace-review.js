@@ -3,6 +3,7 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("review", {
   en: {
+    retry: "Retrying resends the review as it was at {0}. Edit a comment to use the current lines.",
     good: "Looks good", next: "What should the agent do next?", sendNext: "Send next step",
     nextHelp: "This sends a message to the agent’s chat.",
     clearOne: "Send or delete 1 comment first.", clearMany: "Send or delete {0} comments first.",
@@ -24,6 +25,7 @@ register("review", {
     all: "Overall", whole: "Whole file", added: "Line {0} (added)", removed: "Old line {0} (removed)", open: "Open in Files & changes",
   },
   "zh-TW": {
+    retry: "重送時會沿用 {0} 時的原始審查內容。編輯任一則留言，就會改用目前的行號。",
     good: "沒問題", next: "接下來請 Agent 做什麼？", sendNext: "送出下一步",
     nextHelp: "這會送出一則訊息到 Agent 的聊天。",
     clearOne: "請先送出或刪除 1 則留言。", clearMany: "請先送出或刪除 {0} 則留言。",

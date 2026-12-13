@@ -669,7 +669,7 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     });
     doc.querySelector(".ws-change-head").click(); await settleAll();
     expect(doc.querySelector(".ws-editor strong").textContent).toContain("Line 8");
-    expect(doc.querySelector(".ws-retry").textContent).toContain("abcdef01");
+    expect(doc.querySelector(".ws-retry code").textContent).toContain("abcdef01");
     loseResponse = true;
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent[0].clientId).toBe("c" + "a".repeat(24));
@@ -733,7 +733,7 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     body.comparison.head = "99999999abcd";
     doc.querySelector(".ws-refresh").click(); await settleAll();
     expect(doc.querySelector(".ws-editor strong").textContent).toBe(label);
-    expect(doc.querySelector(".ws-retry").textContent).toContain("12345678");
+    expect(doc.querySelector(".ws-retry code").textContent).toContain("12345678");
     loseResponse = false;
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent[1]).toEqual(sent[0]);
