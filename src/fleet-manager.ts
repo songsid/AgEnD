@@ -28998,7 +28998,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
     const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
-    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    if (done) {
+      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
+      // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
+      try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
+    }
     return done;
   }
 

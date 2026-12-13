@@ -76,6 +76,8 @@ export class ProfileSignIns {
   /** What the last probe said, by account; dropped when a run on it ends and when asked to read again (one probe per poll would be a process a second). */
   private readonly states = new Map<string, AuthCheckResult | "not_installed">();
   private reading: Promise<void> | null = null;
+  /** M-4464 (Prism P2): bumped by `forget`, so a probe that began before it cannot put back what it found. */
+  private readonly generations = new Map<string, number>();
 
   constructor(private readonly deps: ProfileSignInDeps) {}
 
@@ -108,6 +110,7 @@ export class ProfileSignIns {
     const key = keyOf(target);
     while (this.reading) await this.reading;   // one probe at a time on the host; a poll that waited then sees what the one before it found
     if (!force && this.states.has(key)) return;
+    const generation = this.generations.get(key) ?? 0;
     const mine = (async () => {
       let state: AuthCheckResult | "not_installed";
       try {
@@ -116,7 +119,7 @@ export class ProfileSignIns {
         else if (this.run && !this.terminal(this.run) && sameTarget(this.run.target, target)) state = "unknown";
         else state = await this.deps.checkAuth(target.backend, target.profile, target.usage === true);
       } catch { state = "unknown"; }
-      if (this.current(owner)) this.states.set(key, state);
+      if (this.current(owner) && (this.generations.get(key) ?? 0) === generation) this.states.set(key, state);
     })().finally(() => { if (this.reading === mine) this.reading = null; });
     this.reading = mine;
     await mine;
@@ -234,6 +237,19 @@ export class ProfileSignIns {
     if (!run || (this.terminal(run) && !this.cleanupFailed(run)) || run.target.backend !== backend || !same(run.target.profile, profile)) return false;
     await run.session.cancel();
     return true;
+  }
+  /**
+   * M-4464 (Prism P2): this login was removed outside a sign-in (the usage sign-in's Disconnect): what was read about it and a finished run on it (whose "done"
+   * would still say signed in) are dropped, and a probe already under way cannot put its answer back. Only this target: the account's own login (or its usage
+   * one) is left as it is. A run still going, or one whose child was not shown gone, is kept (it holds the window; its own end says what happened).
+   */
+  forget(target: ProfileSignInTarget): void {
+    this.valid(target);
+    const key = keyOf(target);
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+    this.states.delete(key);
+    const run = this.run;
+    if (run && sameTarget(run.target, target) && this.terminal(run) && !this.cleanupFailed(run)) this.run = null;
   }
   /** Whether a sign-in for this account is running (Remove and Sign out refuse while it is), or its child was not shown gone. */
   signingIn(backend: string, profile: string): boolean {

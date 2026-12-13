@@ -22,6 +22,7 @@ import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js
 import type { TerminalBackend } from "../src/web-terminal.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { t } from "../src/locale.js";
+import { realRunners as keepAliveRunners } from "../src/signin-keepalive.js";
 import { page, settle, h as hh, type AppPage } from "./helpers/app-harness.js";
 
 const dirs: string[] = [];
@@ -83,8 +84,8 @@ function rig(extra: Partial<ProfileSignInDeps> = {}) {
   vi.useFakeTimers();
   const owner = {};
   const lock = new LoginWindowLock();
-  const state = { pane: PANE, auth: "invalid" as "valid" | "invalid" | "unknown" };
-  const transport = { start: vi.fn(async (..._a: unknown[]) => {}), capture: vi.fn(async () => state.pane), status: vi.fn(async () => ({ alive: true })), write: vi.fn(async (..._a: unknown[]) => {}), close: vi.fn(async () => {}) };
+  const state = { pane: PANE, auth: "invalid" as "valid" | "invalid" | "unknown", alive: true };
+  const transport = { start: vi.fn(async (..._a: unknown[]) => {}), capture: vi.fn(async () => state.pane), status: vi.fn(async () => ({ alive: state.alive })), write: vi.fn(async (..._a: unknown[]) => {}), close: vi.fn(async () => {}) };
   const checkAuth = vi.fn(async (_b: string, _p: string, _u: boolean) => state.auth);
   const known = vi.fn((_b: string, _p: string, _u: boolean) => "exists" as const);
   const add = vi.fn(() => true);
@@ -137,6 +138,48 @@ describe("ProfileSignIns: the usage sign-in is its own target", () => {
   });
 });
 
+describe("Disconnect after a finished usage sign-in (Prism P2)", () => {
+  async function signedIn() {
+    const h = rig();
+    await h.c.begin(h.owner, USAGE);
+    await vi.advanceTimersByTimeAsync(1500);
+    const v = h.c.snapshot(h.owner, USAGE).login!;
+    await h.c.input(h.owner, USAGE, v.id, v.revision, { kind: "code", value: "AbCd-1234" });
+    h.state.auth = "valid"; h.state.alive = false; h.state.pane = "Login successful.";
+    await vi.advanceTimersByTimeAsync(600);
+    expect(h.c.snapshot(h.owner, USAGE)).toMatchObject({ pending: [], ready: true, login: { phase: "done" } });
+    return h;
+  }
+  it("done → disconnect → reopen: not signed in (state invalid, Claude pending, ready false), even though the finished run said done; the account's own state stays", async () => {
+    const h = await signedIn();
+    h.state.auth = "valid"; await h.c.refresh(h.owner, OWN, true);   // the account's own login, read before the disconnect
+    h.state.auth = "invalid";   // the usage folder is gone
+    h.c.forget(USAGE);
+    const reopened = await h.c.refresh(h.owner, USAGE);
+    expect(reopened).toMatchObject({ states: { "claude-code": "invalid" }, pending: ["claude-code"], ready: false, login: null });
+    expect((await h.c.refresh(h.owner, USAGE, true)).states["claude-code"], "a forced read too").toBe("invalid");
+    expect(h.c.snapshot(h.owner, OWN).states["claude-code"], "the account's own read is not dropped").toBe("valid");
+  });
+  it("a probe already under way when the disconnect lands cannot put its old answer back", async () => {
+    const h = rig();
+    let finish!: (v: "valid") => void;
+    h.checkAuth.mockImplementationOnce(() => new Promise(r => { finish = r; }));
+    const reading = h.c.refresh(h.owner, USAGE);
+    await vi.advanceTimersByTimeAsync(0);
+    h.c.forget(USAGE);
+    finish("valid"); await reading;
+    expect(h.c.snapshot(h.owner, USAGE).states["claude-code"]).toBe("unknown");
+    expect((await h.c.refresh(h.owner, USAGE)).states["claude-code"], "the next read probes again").toBe("invalid");
+  });
+  it("a sign-in still running is kept (it holds the window; its own end says what happened)", async () => {
+    const h = rig();
+    await h.c.begin(h.owner, USAGE); await vi.advanceTimersByTimeAsync(1500);
+    h.c.forget(USAGE);
+    expect(h.c.snapshot(h.owner, USAGE).login?.phase).toBe("code");
+    await h.c.cancel(h.owner, USAGE);
+  });
+});
+
 describe("FleetManager: what a usage sign-in may touch", () => {
   function fleet(offered: boolean) {
     vi.useFakeTimers();
@@ -164,6 +207,15 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(yes.deps.allowed!("claude-code", "Han2", true)).toBe(true);
     expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
     expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
+  });
+  it("Disconnect drops the dialog's answer for that usage sign-in only (Prism P2)", async () => {
+    const h = fleet(true);
+    mkdirSync(claudeUsageSigninDir(h.dir, "Han2")!, { recursive: true, mode: 0o700 });
+    const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+    const forget = vi.spyOn(h.service, "forget");
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(true);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(forget.mock.calls).toEqual([[USAGE]]);
   });
   it("done: Usage reads again; no agent is restarted, and the account's models and keep-alive are not touched; starting gives the usage-named notice", () => {
     const h = fleet(true);
