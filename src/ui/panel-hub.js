@@ -1362,6 +1362,7 @@ function HubRoomView({ room: given }) {
     setPanelOpen(panelOpenFor(panelKey));
     const off = panelStore.subscribe(() => setPanelOpen(panelOpenFor(panelKey)));
     const release = bindRoomFeedback({
+      panelKey,
       sharePage: roomPreviewSharing(hubClient(), given.id, "direct", s?.features?.includes("preview-shares-v1")),
       findMsg: (key) => store.messages().find((x) => msgKey(x) === key) || null,
       addLine: (line) => setDraft((d) => draftWithLine(d, line)),

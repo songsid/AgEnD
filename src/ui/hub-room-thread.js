@@ -12,7 +12,7 @@ import {hp} from "./hub-personal-agent-strings.js";
 //   都回答了」; one agent: the Fleet's delivery marks on my own message; an answer still to come is not a row of its own.
 // The store reads the room (seam 1 of docs/design/hub-rooms-split.md), keeps it live from the tab's one stream, sends with
 // an idempotency key, and answers HubThread's store interface.
-import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { agentStopText, hra } from "./hub-room-agent-strings.js";
 import { WorkBarView } from "/assets/chat-composer.js";
 import { RailFrame } from "/assets/side-rail.js";
@@ -905,6 +905,14 @@ function outboxHolds(holds, list) {
   } catch { /* the page's reload check is never a reason a send fails */ }
 }
 function makeOutbox() {
+  // Keep a collapsed pane's unsent files in memory under the same room and
+  // session key as its outbox. Late upload patches follow the draft across mounts.
+  const fileDraft = { current: [], listener: null };
+  const setFiles = (next) => {
+    fileDraft.current = next;
+    holdFiles(fileDraft, next);
+    fileDraft.listener?.(next);
+  };
   const subs = new Set(), holds = { send: {}, files: {}, words: {} };
   // `gen`: the session generation this outbox serves now. A session boundary empties it and moves it on (a mounted room
   // keeps its outbox: what is sent after the boundary is admitted in the new generation); a send in flight from before
@@ -912,6 +920,7 @@ function makeOutbox() {
   let list = [], turn = Promise.resolve(), gen = outboxEpoch, store = null;
   const notify = () => { outboxHolds(holds, list); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   return {
+    fileDraft, setFiles,
     list: () => list,
     take: (clientId) => list.find((e) => e.clientId === clientId) || null,
     /** Admitted into the session's generation now: false only when it could not be (the caller keeps the words). */
@@ -925,7 +934,7 @@ function makeOutbox() {
       if (!quiet) notify(); else outboxHolds(holds, list);
       return e;
     },
-    drop() { for (const e of list) freeOutFiles(e); list = []; turn = Promise.resolve(); gen = outboxEpoch; notify(); },
+    drop() { setFiles([]); for (const e of list) freeOutFiles(e); list = []; turn = Promise.resolve(); gen = outboxEpoch; notify(); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     /**
      * A send's place in the room's post order, taken when it is sent: `before` settles when every earlier send has.
@@ -1076,11 +1085,21 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const setRail = (open) => { setRailState(open); setRoomRailPref(open); };
   // M-3125: the room's pending files, as in a 1:1 chat (hub-attachments.js): Attach left of the box, chips inside it.
   // The ref moves with every set, not on the next render: uploadChosen reads it between its own sets (as panel-hub.js does).
-  const [files, setFilesState] = useState([]), filesRef = useRef([]), alive = useRef(true), [fileMsg, setFileMsg] = useState("");
-  // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
-  useEffect(() => { alive.current = true; return () => { alive.current = false; holdFiles(filesRef, 0); }; }, []);
-  useEffect(() => { setFiles([]); setFileMsg(""); }, [roomId]);
+  const { fileDraft: filesRef, setFiles } = outbox;
+  const [files, setFilesState] = useState(filesRef.current), alive = useRef(true), [fileMsg, setFileMsg] = useState("");
+  const collapse = pane?.collapse;
+  useLayoutEffect(() => {
+    alive.current = true;
+    filesRef.listener = setFilesState;
+    setFilesState(filesRef.current);
+    setFileMsg("");
+    return () => {
+      alive.current = false;
+      if (filesRef.listener !== setFilesState) return;
+      filesRef.listener = null;
+      if (collapse?.current !== roomId) setFiles([]);
+    };
+  }, [filesRef, collapse, roomId]);
   const wide = useRailWide() && !pane?.split;
   const input = useRef(null), threadRef = useRef(null), insert = useRef(null), editDraft = useRef(null);
   const Panel = useMembersPanel();
@@ -1094,6 +1113,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     setPanelOpen(panelOpenFor(panelKey));
     const off = panelStore.subscribe(() => setPanelOpen(panelOpenFor(panelKey)));
     const release = bindRoomFeedback({
+      panelKey,
       sharePage: roomPreviewSharing(client, roomId, listed?.kind === "direct" ? "direct" : "group", client.previewSharesOffered?.()),
       findMsg: (key) => store.messages().find((x) => msgKey(x) === key) || null,
       addLine: (line) => editDraft.current?.((d) => draftWithLine(d, line)),
@@ -1186,7 +1206,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const outPatchFile = (key, fields) => outPatchFileIn(outbox, key, fields, 0);   // the composer's own upload (attempt 0)
   const inBox = (key) => filesRef.current.some((f) => f.key === key);
   // A chip sent while it uploads goes on in its bubble: uploadChosen asks where it is now.
+  const epoch = outboxEpoch;
   const follow = {
+    alive: () => epoch === outboxEpoch && (alive.current || filesRef.current.length > 0),
     live: (key) => inBox(key) || outbox.list().some((e) => e.files.some((f) => f.key === key)),
     patch: (key, fields) => { if (inBox(key)) setFiles(filesRef.current.map((f) => (f.key === key ? { ...f, ...fields } : f))); else outPatchFile(key, fields); },
     failed: (key, text) => !inBox(key) && outPatchFile(key, { state: "failed", error: text }),
@@ -1209,7 +1231,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const ready = back.filter((f) => f.state === "done").map((f) => ({ key: f.key, name: f.name, size: f.size, state: "ready", id: f.id, mime: f.mime, url: f.hubUrl, file: f.file, ...(f.text ? { text: f.text } : {}) }));
     if (ready.length) setFiles([...filesRef.current, ...ready]);
     const again = back.filter((f) => f.state !== "done" && f.file).map((f) => f.file);
-    if (again.length) void uploadChosen(client, room.id || roomId, again, { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow });
+    if (again.length) void uploadChosen(client, room.id || roomId, again, { current: () => filesRef.current, set: setFiles, ...follow });
     setTimeout(() => input.current?.focus(), 0);
   };
   // The thread keeps its options from its first render: its buttons reach this render's handlers through here.
@@ -1219,7 +1241,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const attach = takesFiles ? { title: hf("attach"), left: () => MAX_FILES - filesRef.current.length, notice: (text) => { if (alive.current) toast(text); },
     onFiles: async (list) => {
       setFileMsg("");
-      const refused = await uploadChosen(client, room.id || roomId, list, { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow });
+      const refused = await uploadChosen(client, room.id || roomId, list, { current: () => filesRef.current, set: setFiles, ...follow });
       if (alive.current && refused.length) setFileMsg(refused.join(" "));
       return refused;
     } } : waiting && pageFiles ? { title: hf("attach"), disabled: true, onFiles: () => [] } : null;
@@ -1238,7 +1260,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const message = store.messages().find((x) => `${x.boot}-${x.id}` === key) || null;
     return { notice: (text) => setFileMsg(text), targets: [{ key: "self", label: t("hubRoomAnnotate.quote"), quote: (file, live = () => true) => {
       if (!live() || !alive.current || store.closed()) return false;
-      void uploadChosen(client, room.id || roomId, [file], { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow })
+      void uploadChosen(client, room.id || roomId, [file], { current: () => filesRef.current, set: setFiles, ...follow })
         .then((refused) => { if (alive.current && refused.length) setFileMsg(refused.join(" ")); });
       if (message) setReply(message);
       setTimeout(() => input.current?.focus(), 0);
@@ -1448,7 +1470,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
   return html`<div class=${`hub-chat hub-room-page${showRail ? " with-rail" : ""}`} data-room=${roomId} data-width=${fullWidth ? "full" : undefined} ref=${split}>
-    <${LightboxHost} />
+    <${LightboxHost} owner=${split} />
     ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
     <section class="hub-chat-main" ref=${mainRef}>
       ${takesFiles && !inOffice ? html`<${DropOverlay} />` : null}

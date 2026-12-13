@@ -35,6 +35,11 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const choices = fits("right") && eligible(primary) ? rooms.filter(r => r.id !== primary.id && eligible(r)) : [];
   const second = workspace?.a.route.instance === primary.id && choices.find(r => r.id === workspace.b.route.instance);
   const w = second ? workspace : null;
+  // The departing pane reads this at unmount. Only a passive collapse retains
+  // its file draft, not a close, navigation or loss of room access.
+  const collapse = useRef(null);
+  collapse.current = enabled && workspace?.a.route.instance === primary.id && !fits("right")
+    && rooms.some(r => r.id === workspace.b.route.instance && eligible(r)) ? workspace.b.route.instance : null;
   const choosing = picker && picker.room === primary.id && choices.length > 0;
   // A navigation, loss of access or phone width ends this split. A short desktop can still show two columns.
   useLayoutEffect(() => {
@@ -80,7 +85,7 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const pane = (id, room) => html`<section key=${room.id} data-hub-pane=${id} tabindex="-1"
     aria-label=${w?.focus === id ? word("current") + " · " + rowView(room).title : rowView(room).title} class=${"hub-chat-pane" + (w?.focus === id ? " focused" : "")}
     onPointerDownCapture=${() => focus(id)} onFocusIn=${() => focus(id)}>
-    ${renderRoom(room, { menu: menu(id), split: !!w, compact: !!w && layout === "right", secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
+    ${renderRoom(room, { menu: menu(id), collapse, split: !!w, compact: !!w && layout === "right", secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
   </section>`;
   return html`<div ref=${root} class=${"hub-chat-pair" + (w ? " paired " + layout + (w.flipped ? " flipped" : "") : "")}>
     ${pane("a", primary)}${w ? pane("b", second) : null}
