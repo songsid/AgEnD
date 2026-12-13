@@ -352,6 +352,17 @@ export function putBackHubDraft(key, put) {
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
 }
+/**
+ * M-4398: a room's draft moved to its own window (hub-popout.js, once that window said it has it): emptied here, and the
+ * box shown for the room now empties with it — its words, mentions and the message it replied to.
+ */
+export function clearHubDraft(key) {
+  if (!key) return false;
+  keepHubDraft(key, null);
+  const empty = { text: "", bindings: [], reply: null, retry: null, cleared: true };
+  for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(empty); } catch { /* one box's failure stops no other */ } }
+  return true;
+}
 export function restoreHubDraft(key, draft, since, epoch) {
   if (!key || epoch !== draftEpoch || !since || draftVersions.get(key) !== since) return false;
   keepHubDraft(key, draft);
@@ -369,7 +380,7 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
   // #5146 review: a refused send's draft, put back while this box is the room's (restoreHubDraft decides; see there).
   useLayoutEffect(() => watchHubDraft(draftKey, (d) => {
     bindings.current = (d.bindings || []).map((b) => ({ ...b })); retryOf.current = d.retry || null;
-    setValue(d.text || ""); if (d.reply) onReply(d.reply);
+    setValue(d.text || ""); if (d.reply) onReply(d.reply); else if (d.cleared) onReply(null);
   }), [draftKey]);
   // …and what is in the box now is the room's draft (the send empties the box at once, so a sent draft is gone). Kept as
   // each change is drawn (a layout effect), not after the next paint: a room left within that frame keeps its last state.

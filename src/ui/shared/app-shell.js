@@ -1774,7 +1774,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   const guest = guestPage();             // #1920: a guest's page — no operations, pending changes or owner CSS (#2855: usage, yes)
   // AgEnD Hub P1 (S3b): a Hub workspace has none of the fleet's lines, rails, tabs or bars (their endpoints are the fleet's).
   const hub = hubMarks().hub;
-  const popout = shell.popout === true && !!openInstanceOf(nav.route);
+  // M-4398: a Hub room's own window (hub-popout.js) is drawn as the Fleet chat's is — no list beside its one conversation.
+  const popout = hub ? shell.hubPopout === true : shell.popout === true && !!openInstanceOf(nav.route);
   // M-3115: an agent's own pages (its chat, View, Log, Details) — a phone shows them without the bottom tabs.
   const inAgent = !!openInstanceOf(nav.route) && !guest;
   const cls = ["shell", popout ? "chat-popout" : "", shell.collapsed ? "sb-collapsed" : "", shell.drawer ? "sb-open" : "", shell.keyboard ? "kb-open" : "", guest ? "guest" : "", inAgent ? "in-agent" : ""].filter(Boolean).join(" ");
