@@ -146,13 +146,13 @@ describe("ProfileSignIns", () => {
     const first = await h.c.refresh(h.owner, h.target());
     expect(first).toEqual({ selected: ["claude-code"], pending: ["claude-code"], skipped: [], states: { "claude-code": "invalid" }, login: null, ready: false, target: { backend: "claude-code", profile: "CHY" } });
     await h.c.refresh(h.owner, h.target());
-    expect(h.checkAuth).toHaveBeenCalledTimes(1); expect(h.checkAuth).toHaveBeenCalledWith("claude-code", "CHY");
+    expect(h.checkAuth).toHaveBeenCalledTimes(1); expect(h.checkAuth).toHaveBeenCalledWith("claude-code", "CHY", false);
     h.state.auth = "valid";
     const signedIn = await h.c.refresh(h.owner, h.target(), true);
     expect(signedIn.pending).toEqual([]); expect(signedIn.ready, "signed in and nothing running: the cards may say so").toBe(true);
     expect(h.checkAuth).toHaveBeenCalledTimes(2);
     // Another account is read separately.
-    await h.c.refresh(h.owner, h.target("home")); expect(h.checkAuth).toHaveBeenLastCalledWith("claude-code", "home");
+    await h.c.refresh(h.owner, h.target("home")); expect(h.checkAuth).toHaveBeenLastCalledWith("claude-code", "home", false);
     expect(h.transport.start).not.toHaveBeenCalled();
   });
   it("not installed: said, and nothing starts", async () => {
@@ -178,7 +178,7 @@ describe("ProfileSignIns", () => {
     const done = h.c.snapshot(h.owner, h.target());
     expect(done).toMatchObject({ pending: [], states: { "claude-code": "valid" }, ready: true });
     expect(done.login).toMatchObject({ phase: "done" });
-    expect(h.checkAuth).toHaveBeenLastCalledWith("claude-code", "CHY");
+    expect(h.checkAuth).toHaveBeenLastCalledWith("claude-code", "CHY", false);
     expect(h.transport.close).toHaveBeenCalledTimes(1); expect(h.lock.isHeld).toBe(false);
     expect(h.events.at(-1)).toEqual({ backend: "claude-code", profile: "CHY", phase: "done", launched: true });
     // Safe fields only: a backend, the profile NAME, a phase — never the link, the code or an address.
