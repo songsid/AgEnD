@@ -15,7 +15,7 @@ import { api, newKey } from "./settings-confirm.js";
 register("agentSecrets", {
   en: {
     reception: "Accept secrets from the Hub", off: "Off", direct: "One-to-one only", rooms: "One-to-one and rooms",
-    roomRisk: "In a room, this agent can't tell which member is asking it to use a secret, so anyone in the room could get it to use yours.",
+    roomRisk: "In a room, this agent can't tell which member is asking it to use a secret, so it can't receive secrets in rooms.",
     proofLost: "This agent can no longer verify who is asking to use a secret. Receiving secrets is off.",
     modeFailed: "Couldn't change who can send secrets. Try again.",
     used: "Used {0} times", level: "Level", top_secret: "Top secret", secret: "Secret",
@@ -59,7 +59,7 @@ register("agentSecrets", {
   },
   "zh-TW": {
     reception: "接受來自 Hub 的機密", off: "關閉", direct: "僅限一對一", rooms: "一對一和房間",
-    roomRisk: "在房間裡，Agent 無法分辨是哪位成員要它使用機密，所以房間裡任何人都可能讓它用到你的機密。",
+    roomRisk: "在房間裡，這個 Agent 無法分辨是哪位成員要它使用機密，所以不能在房間接收機密。",
     proofLost: "這個 Agent 無法再確認是誰要使用機密，已停止接收機密。",
     modeFailed: "無法變更誰可以傳機密，請再試一次。",
     used: "已使用 {0} 次", level: "等級", top_secret: "極機密", secret: "機密",

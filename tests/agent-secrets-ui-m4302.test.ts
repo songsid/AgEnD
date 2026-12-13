@@ -116,7 +116,7 @@ it("offers only proven Hub reception modes and submits the displayed generation 
   const policy = { mode: "off", generation: "displayed", version: 5 };
   const f = await fixture({ list: { body: { secrets: [], hubReception: { policy, directProof: true, roomProof: false } } } });
   expect(f.text()).toContain("Accept secrets from the Hub");
-  expect(f.text()).toContain("anyone in the room");
+  expect(f.text()).toContain("so it can't receive secrets in rooms.");
   const options = [...f.pg.root.querySelectorAll("input")] as any[];
   expect(options).toHaveLength(3);
   expect(options[0].checked).toBe(true);
@@ -125,6 +125,14 @@ it("offers only proven Hub reception modes and submits the displayed generation 
   await settle(6);
   expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-mode",
     body: { instance: "alpha", policy: { ...policy, mode: "direct" } } });
+});
+
+it.each([false, true])("explains the disabled room option in zh-TW only when needed (proof %s)", async (roomProof) => {
+  const policy = { mode: "direct", generation: "displayed", version: 5 };
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [],
+    hubReception: { policy, directProof: true, roomProof },
+  } } });
+  expect(f.text().includes("所以不能在房間接收機密。")).toBe(!roomProof);
 });
 
 it("hides unsupported controls", async () => {
