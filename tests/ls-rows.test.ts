@@ -113,4 +113,20 @@ describe("collectLsRows concurrency", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // M-4489: swapping the Muse branch for the generic parser must turn this
+  // red — the generic parser reads this stray "(100%)" as 100% used.
+  it("muse rows use the strict parser, not the generic one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-ls-rows-"));
+    try {
+      const pane = ["coverage (100%) done", "  muse-spark-1.3-contributor · high · ~/cwd"].join("\n");
+      const env = envWith(async () => pane, dir);
+
+      const [row] = await collectLsRows([input("muse-bot", "muse")], env);
+
+      expect(row.context).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
