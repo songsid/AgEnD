@@ -278,6 +278,77 @@ describe("on the Hub page", () => {
     fire(trigger, "click"); await settle(10);
     return [...pg.root.querySelectorAll("[role=menuitem], [role=menuitemcheckbox]")].map((b: any) => b.textContent.trim());
   };
+  describe("M-4400 split conversations", () => {
+    const resize = async (pg: AppPage, width: number) => {
+      (pg.window as any).innerWidth = width;
+      fire(pg.window as any, "resize"); await settle(10);
+    };
+    const action = async (pg: AppPage, label: string, pane = "a") => {
+      const root = pg.root.querySelector(`[data-hub-pane="${pane}"]`)!;
+      fire(root.querySelector(".hub-room-menu button") as any, "click"); await settle(8);
+      const item = [...root.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === label);
+      expect(item, label).toBeTruthy(); fire(item as any, "click"); await settle(10);
+    };
+    const choose = async (pg: AppPage, stack = false) => {
+      const picker = pg.root.querySelector(".hub-split-picker")!;
+      if (stack) { fire(picker.querySelectorAll(".seg-item")[1] as any, "click"); await settle(5); }
+      fire(picker.querySelector('[data-choice="room-helper"]') as any, "click");
+      await until(() => pg.root.querySelector('[data-hub-pane="b"] textarea')); await settle(12);
+    };
+    const shortcut = (pg: AppPage, altKey = false, shiftKey = false) =>
+      fire(pg.document as any, "keydown", { key: "\\", ctrlKey: true, altKey, shiftKey });
+    it("keeps separate live threads, read cursors and send destinations through menu swap and focus", async () => {
+      const { pg, fx } = await hubAt(`room=${ROOM}`);
+      await resize(pg, 1400);
+      const box = (id: string) => pg.root.querySelector(`[data-hub-pane="${id}"] textarea`) as any;
+      const a = box("a"); a.value = "draft for weekly"; fire(a, "input"); await settle(5);
+      await action(pg, "Split chat"); await choose(pg, true);
+      expect(pg.root.querySelector(".hub-chat-pair.stack")).toBeTruthy();
+      const b = box("b"); b.value = "draft for helper"; fire(b, "input"); await settle(5);
+      await action(pg, "Swap positions", "b");
+      expect(pg.root.querySelector(".hub-chat-pair.flipped")).toBeTruthy();
+      expect(box("a")).toBe(a); expect(box("b")).toBe(b);
+      await action(pg, "Focus the other pane", "b");
+      expect(pg.document.activeElement).toBe(a);
+      expect([a.value, b.value]).toEqual(["draft for weekly", "draft for helper"]);
+      const room = (id: string) => fx.rooms.find(r => r.id === id)!;
+      for (const [pane, id, text] of [["a", ROOM, "draft for weekly"], ["b", "room-helper", "draft for helper"]] as const) {
+        fire(pg.root.querySelector(`[data-hub-pane="${pane}"] .btn-send`) as any, "click");
+        await until(() => room(id).messages.some(m => m.text === text));
+        expect(room(id === ROOM ? "room-helper" : ROOM).messages.some(m => m.text === text)).toBe(false);
+        const message = { ...room(id).messages[0]!, id: "live-" + pane, at: Date.now(), text: "arrived in " + id };
+        room(id).messages.push(message);
+        fx.emit("message.added", { roomId: id, message });
+        await until(() => room(id).readUpTo === message.id);
+        expect(pg.root.querySelector(`[data-hub-pane="${pane}"] .thread`)!.textContent).toContain(message.text);
+        expect(pg.root.querySelector(`[data-hub-pane="${pane === "a" ? "b" : "a"}"] .thread`)!.textContent).not.toContain(message.text);
+      }
+      await action(pg, "Close this pane", "a");
+      expect(location.search).toContain("room-helper");
+      expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+    });
+    it("opens, focuses and swaps by keyboard, drops the second pane at phone width and restores its draft", async () => {
+      const { pg } = await hubAt(`room=${ROOM}`); await resize(pg, 1400);
+      expect(shortcut(pg).defaultPrevented).toBe(true); await settle(8); await choose(pg);
+      expect(pg.root.querySelector(".hub-chat-pair.right")).toBeTruthy();
+      const b = pg.root.querySelector("#hubSecondMsg") as any;
+      b.value = "unsent"; fire(b, "input"); await settle(6);
+      shortcut(pg, true); await settle(6);
+      expect(pg.document.activeElement).toBe(pg.root.querySelector("#msgIn"));
+      shortcut(pg, true, true); await settle(6);
+      expect(pg.root.querySelector(".hub-chat-pair.flipped")).toBeTruthy();
+      await resize(pg, 390); expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+      expect(shortcut(pg).defaultPrevented).toBe(false);
+      await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+      expect((pg.root.querySelector("#hubSecondMsg") as any).value).toBe("unsent");
+      await action(pg, "Close this pane", "b"); expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+    });
+    it.each([["", 390], ["&presentation=popout", 1400], ["&view=office", 1400]] as const)("does not offer split at %s / %i", async (suffix, width) => {
+      const { pg } = await hubAt(`room=${ROOM}${suffix}`); await resize(pg, width);
+      expect(shortcut(pg).defaultPrevented).toBe(false);
+      expect(await menuLabels(pg)).not.toContain("Split chat");
+    });
+  });
   it("a room in the page: its ⋯ offers its own window; the list is beside it", async () => {
     const { pg } = await hubAt(`room=${ROOM}`);
     expect(await menuLabels(pg)).toContain("Open in a new window");

@@ -48,6 +48,7 @@ import { hc, linkHubChatCss } from "./hub-chat-strings.js";
 import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
+import { HubChatSplit } from "./hub-chat-split.js";
 import { HubRoomPage } from "./hub-room-thread.js";
 import { hubPopoutPath, isHubPopout, openHubRoomWindow, receiveHubRoomDraft } from "./hub-popout.js";
 import * as hubRoomThread from "./hub-room-thread.js";
@@ -1128,11 +1129,18 @@ function HubChats() {
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
   // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
-    rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
-    openWindow=${pop || !rendered ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${rendered}\n${id}`, login: s?.login, signedIn: () => signedInAs() === rendered })}
-    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
-    view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))} />`;
+  if (id && listed && !listed.legacy) {
+    const renderRoom = (listed, pane) => {
+      const id = listed.id;
+      return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} pane=${pane} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
+        rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
+        openWindow=${pop || !rendered ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${rendered}\n${id}`, login: s?.login, signedIn: () => signedInAs() === rendered })}
+        onLeft=${() => { void refreshRooms(); if (pane.split) pane.close(); else navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
+        view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))} />`;
+    };
+    return html`<${HubChatSplit} key=${rendered} primary=${listed} rooms=${rs.rooms} enabled=${!!rendered && !pop && viewParam() !== "office"}
+      go=${toRoom} renderRoom=${renderRoom} />`;
+  }
   if (id && room) return html`<${HubRoomView} key=${`${signedInAs() || ""}\n${id}`} room=${room} />`;   // M-4394: one sign-in's view (its draft)
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
   if (opening && (!rs.loaded || recentRoom(rs.rooms))) return html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><div class="hub-home-pick center"><${Skeleton} variant="rows" lines=${4} /></div></div>`;

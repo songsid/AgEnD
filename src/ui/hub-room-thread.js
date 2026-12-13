@@ -1056,7 +1056,7 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     box.patch(clientId, (x) => ({ ...x, key, outgoing: { state: "failed", refusal: { ok: false, status: r?.status, code: r?.code, error: r?.error } } }));
   } finally { void ticket.before.then(ticket.done); }
 }
-export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
+export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey = "", listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
   // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
   // M-4396: the composer's words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
@@ -1081,7 +1081,7 @@ export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed =
   const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
   useEffect(() => { alive.current = true; return () => { alive.current = false; holdFiles(filesRef, 0); }; }, []);
   useEffect(() => { setFiles([]); setFileMsg(""); }, [roomId]);
-  const wide = useRailWide();
+  const wide = useRailWide() && !pane?.split;
   const input = useRef(null), threadRef = useRef(null), insert = useRef(null), editDraft = useRef(null);
   const Panel = useMembersPanel();
   // M-3591: the room's side panel for its HTML pages — the one-to-one chat's (panel-hub.js HubRoomView): the previews set
@@ -1274,7 +1274,7 @@ export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed =
   const hasAssistant = (detail?.members || []).some((m) => m.kind === "assistant");
   // M-3127 C: a search hit opens the room at its message — loaded back to it, scrolled to and flashed (the thread's reveal),
   // then the address loses `m` (a reload does not jump again). Read each render: a hit in the room already open jumps too.
-  const jump = jumpParam();
+  const jump = pane?.secondary ? null : jumpParam();
   useEffect(() => {
     if (!jump) return undefined;
     let live = true;
@@ -1397,10 +1397,11 @@ export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed =
     !narrow && (detail?.me || waiting) ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
     // M-4398: this room (or one-to-one chat) in its own window, its draft with it — on a desktop (the window itself is given
     // no openWindow, so it offers no further window).
+    ...(!narrow && pane ? pane.menu : []),
     !narrow && openWindow && detail?.me ? { key: "window", label: hpo("open"), icon: "external", onSelect: () => openWindow() } : null,
     // M-3311 (4): a phone's header is one row (back, the room, members, ⋯) as the Fleet chat's — its text size and Notify
     // move into ⋯ there (hub-chat.css hides the two buttons at the same width).
-    ...(narrow ? [
+    ...(narrow || pane?.compact ? [
       { key: "textSize", label: t("app.textSize", t(`app.textSize_${textSize.size}`)), icon: "type", onSelect: () => setTextSize(TEXT_SIZES[(TEXT_SIZES.indexOf(textSize.size) + 1) % TEXT_SIZES.length]) },
       ...(notifySupport() === "ok" ? [{ key: "notify", checkbox: true, checked: notify.state === "on", disabled: notify.asking, label: hroom("notifyTitle"), onSelect: () => { void setHubNotify(notify.state !== "on"); } }] : []),
       // S-255: Install as an app sits by the bell, so on a phone it moves into ⋯ with it.
@@ -1487,7 +1488,7 @@ export function HubRoomPage({ openWindow = null, roomId, draftKey = "", listed =
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")}
           withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}
