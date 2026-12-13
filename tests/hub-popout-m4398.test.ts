@@ -1,0 +1,200 @@
+/**
+ * M-4398 (Hub chat H5, from M-4391 G8): a Hub room or one-to-one chat opens in its own window from its menu, with the
+ * draft carried over (the exact-window handshake the Fleet chat's pop-out uses, #3637, on its own Hub channel); the
+ * window shows only that conversation and stays live; when the Hub session ends it asks to sign in again and shows no
+ * further messages.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+
+const g = globalThis as any;
+let popout: any, composer: any, handshake: any;
+let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any;
+beforeAll(async () => {
+  const pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
+  g.fetch = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
+  store = await import("/assets/app-store.js"); router = await import("/assets/app-nav.js"); shell = await import("/assets/app-shell.js");
+  i18n = await import("/assets/app-i18n.js"); client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
+  popout = await import("/ui/js/hub-popout.js"); composer = await import("/ui/js/hub-room-composer.js"); handshake = await import("/assets/popout-handshake.js");
+  pg.restore();
+});
+const mounted: AppPage[] = [];
+const realES = g.EventSource, realFetch = g.fetch;
+afterEach(async () => {
+  for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+  client?.setHubClient(null); i18n?.setLang("en", { store: false }); g.EventSource = realES; g.fetch = realFetch;
+  composer?.forgetHubDrafts(); vi.useRealTimers();
+});
+
+const ROOM = "room-weekly", nonce = "12a34567-1234-1234-1234-123456789abc", origin = "https://hub.example";
+const parentKey = `room\nwang\ncsrf-parent\n${ROOM}`, childKey = `room\nwang\ncsrf-child\n${ROOM}`;
+const msg = (type: string, rest = {}) => ({ channel: "agend-hub-popout-v1", type, name: ROOM, scope: "hub:wang", ...rest });
+function windowDouble(href = `${origin}/ui/hub?room=${ROOM}`) {
+  const listeners = new Map<string, Set<Function>>();
+  const w: any = { location: { origin, href }, crypto: { randomUUID: () => nonce }, closed: false,
+    addEventListener: (k: string, f: Function) => { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k)!.add(f); },
+    removeEventListener: (k: string, f: Function) => listeners.get(k)?.delete(f),
+    fire: (type: string, e: any = {}) => [...(listeners.get(type) || [])].forEach(f => f(e)), postMessage: vi.fn() };
+  w.open = vi.fn(); return w;
+}
+const DRAFT = { text: "Hello @Ann, about the plan", bindings: [{ id: "m-ann", name: "Ann", start: 6 }], reply: { id: "msg-1", text: "the plan" }, retry: "post-key-1" };
+
+describe("the window's address and the handshake's protocol", () => {
+  it("is the page's own room with presentation=popout; only that marks a room's own window", () => {
+    expect(popout.hubPopoutPath("room-a1")).toBe("/ui/hub?room=room-a1&presentation=popout");
+    expect(popout.isHubPopout({ href: `${origin}/ui/hub?room=room-a1&presentation=popout` })).toBe(true);
+    expect(popout.isHubPopout({ href: `${origin}/ui/hub?room=room-a1` })).toBe(false);
+    expect(popout.isHubPopout({ href: `${origin}/ui/hub?presentation=popout` })).toBe(false);
+    expect(popout.isHubPopout({ href: `${origin}/ui/hub?room=..%2Fx&presentation=popout` })).toBe(false);
+  });
+  it("the shared handshake refuses a protocol it cannot use (nothing opened)", () => {
+    const win = windowDouble();
+    expect(handshake.createWindowHandoff({ win, scope: "s", protocol: { channel: "c" } }).open({ name: ROOM, payload: {}, current: () => true, complete: () => true })).toBe(false);
+    expect(win.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("the room's menu item: its own window, the draft with it", () => {
+  it("nothing typed: the window just opens (its opener let go); blocked: said, nothing else", () => {
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify: vi.fn() })).toBe(true);
+    expect(win.open).toHaveBeenCalledWith(`/ui/hub?room=${ROOM}&presentation=popout`, "_blank", expect.any(String));
+    expect(child.opener).toBeNull();
+    const blocked = windowDouble(), notify = vi.fn();
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win: blocked, notify })).toBe(false);
+    expect(notify).toHaveBeenCalledWith("blocked");
+  });
+  it("a draft: offered once the window is ready — its words, mentions and reply, never the session's CSRF or its retry key — and gone here only on the window's ACK", () => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    expect(popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify: vi.fn() })).toBe(true);
+    win.fire("message", { source: child, origin, data: msg("ready") });
+    expect(child.postMessage).toHaveBeenCalledWith(msg("draft", { nonce, payload: { text: DRAFT.text, bindings: DRAFT.bindings, reply: DRAFT.reply } }), origin);
+    expect(JSON.stringify(child.postMessage.mock.calls)).not.toMatch(/csrf|post-key-1/);
+    expect(composer.hubDraft(parentKey)?.text).toBe(DRAFT.text);                                         // not before the ACK
+    win.fire("message", { source: child, origin, data: msg("received", { nonce }) });
+    expect(composer.hubDraft(parentKey)).toBeNull();
+  });
+  it("typed on meanwhile, or refused by the window: the draft stays here, said so", () => {
+    vi.useFakeTimers();
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win = windowDouble(), child = windowDouble(); win.open.mockReturnValue(child);
+    const notify = vi.fn();
+    popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win, notify });
+    win.fire("message", { source: child, origin, data: msg("ready") });
+    composer.keepHubDraft(parentKey, { ...DRAFT, text: `${DRAFT.text} and more` });
+    win.fire("message", { source: child, origin, data: msg("received", { nonce }) });
+    expect([composer.hubDraft(parentKey)?.text, notify.mock.calls.at(-1)?.[0]]).toEqual([`${DRAFT.text} and more`, "retained"]);
+    composer.keepHubDraft(parentKey, DRAFT);
+    const win2 = windowDouble(), child2 = windowDouble(); win2.open.mockReturnValue(child2);
+    const notify2 = vi.fn();
+    popout.openHubRoomWindow({ roomId: ROOM, draftKey: parentKey, login: "wang", win: win2, notify: notify2 });
+    win2.fire("message", { source: child2, origin, data: msg("ready") });
+    win2.fire("message", { source: child2, origin, data: msg("refused", { nonce }) });
+    expect([composer.hubDraft(parentKey)?.text, notify2.mock.calls.at(-1)?.[0]]).toEqual([DRAFT.text, "retained"]);
+  });
+  it("the box shown for the room empties with the move (its words and its reply)", () => {
+    composer.keepHubDraft(parentKey, DRAFT);
+    const seen: any[] = [];
+    const off = composer.watchHubDraft(parentKey, (d: any) => seen.push(d));
+    expect(composer.clearHubDraft(parentKey)).toBe(true);
+    expect([composer.hubDraft(parentKey), seen]).toEqual([null, [{ text: "", bindings: [], reply: null, retry: null, cleared: true }]]);
+    off();
+  });
+});
+
+describe("the room's own window takes the draft", () => {
+  function child(opts: { key?: () => string | null } = {}) {
+    vi.useFakeTimers();
+    const win = windowDouble(`${origin}/ui/hub?room=${ROOM}&presentation=popout`), parent = windowDouble(); win.opener = parent;
+    const notify = vi.fn();
+    const stop = popout.receiveHubRoomDraft({ roomId: ROOM, login: "wang", draftKey: opts.key ?? (() => childKey), win, notify });
+    vi.advanceTimersByTime(60);
+    const offer = (payload: unknown) => win.fire("message", { source: parent, origin, data: msg("draft", { nonce, payload }) });
+    return { win, parent, notify, stop, offer };
+  }
+  it("once it knows who is signed in: ready, then the draft under its own key, acknowledged", () => {
+    let key: string | null = null;
+    const c = child({ key: () => key });
+    expect(c.parent.postMessage).not.toHaveBeenCalled();                                                 // no session yet: not ready
+    key = childKey; vi.advanceTimersByTime(60);
+    expect(c.parent.postMessage).toHaveBeenCalledWith(msg("ready"), origin);
+    c.offer({ text: DRAFT.text, bindings: DRAFT.bindings, reply: DRAFT.reply });
+    expect(composer.hubDraft(childKey)).toMatchObject({ text: DRAFT.text, bindings: DRAFT.bindings, reply: DRAFT.reply });
+    expect(c.parent.postMessage).toHaveBeenLastCalledWith(msg("received", { nonce }), origin);
+    expect(c.win.opener).toBeNull();
+  });
+  it("something already typed here, or a draft that is not one: refused, nothing written", () => {
+    composer.keepHubDraft(childKey, { text: "mine", bindings: [], reply: null, retry: null });
+    const typed = child();
+    typed.offer({ text: DRAFT.text, bindings: [], reply: null });
+    expect([composer.hubDraft(childKey)?.text, typed.parent.postMessage.mock.calls.at(-1)?.[0]?.type]).toEqual(["mine", "refused"]);
+    composer.forgetHubDrafts();
+    for (const bad of [{ text: "", bindings: [], reply: null }, { text: "x", bindings: [{ id: "a", name: "A", start: 9 }], reply: null },
+      { text: "x", bindings: "no", reply: null }, { text: "x", bindings: [], reply: "no" }, null]) {
+      const c = child(); c.offer(bad);
+      expect([composer.hubDraft(childKey), c.parent.postMessage.mock.calls.at(-1)?.[0]?.type], JSON.stringify(bad)).toEqual([null, "refused"]);
+    }
+  });
+  it("not a room's own window, or no one signed in: listens for nothing", () => {
+    const win = windowDouble(`${origin}/ui/hub?room=${ROOM}`), parent = windowDouble(); win.opener = parent;
+    popout.receiveHubRoomDraft({ roomId: ROOM, login: "wang", draftKey: () => childKey, win });
+    const win2 = windowDouble(`${origin}/ui/hub?room=${ROOM}&presentation=popout`); win2.opener = parent;
+    popout.receiveHubRoomDraft({ roomId: ROOM, login: "", draftKey: () => childKey, win: win2 });
+    vi.useFakeTimers(); vi.advanceTimersByTime(200);
+    expect(parent.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("on the Hub page", () => {
+  const until = async (fn: () => unknown, n = 300) => { for (let i = 0; i < n && !fn(); i++) await settle(5); expect(!!fn()).toBe(true); };
+  async function hubAt(query: string, setup?: (fx: any) => void) {
+    const fx = createHubRoomsFixture();
+    setup?.(fx);
+    let ended = false;
+    g.fetch = (url: string, init?: any) => (ended && !String(url).endsWith("/hub/v1/session")
+      ? Promise.resolve({ ok: false, status: 401, headers: new Headers(), json: async () => ({ code: "signed-out" }), text: async () => "" })
+      : ended ? Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({ signedIn: false }), text: async () => "" }) : fx.fetch(url, init));
+    g.EventSource = fx.EventSource;
+    const pg = page({ url: `http://127.0.0.1:19280/ui/hub?${query}`, storage: { agend_tour_done: "1" } });
+    pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
+    i18n.setLang("en", { store: false });
+    shell.shellStore.set({ hubPopout: false });
+    client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
+    await pg.mount(h(hubPanel.HubWorkspace, null, h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} })));
+    await until(() => pg.root.querySelector(".hub-room-page .hub-room-composer"));
+    await settle(20);
+    return { pg, fx, end: () => { ended = true; } };
+  }
+  const menuLabels = async (pg: AppPage) => {
+    const trigger = pg.root.querySelector(".hub-room-menu button") as any;
+    if (!trigger) return [];
+    fire(trigger, "click"); await settle(10);
+    return [...pg.root.querySelectorAll("[role=menuitem], [role=menuitemcheckbox]")].map((b: any) => b.textContent.trim());
+  };
+  it("a room in the page: its ⋯ offers its own window; the list is beside it", async () => {
+    const { pg } = await hubAt(`room=${ROOM}`);
+    expect(await menuLabels(pg)).toContain("Open in a new window");
+    expect(pg.root.querySelector(".shell")!.className).not.toContain("chat-popout");
+  });
+  it("its own window: that conversation alone (no rooms list), no ⋯ item for another window, and the room stays live", async () => {
+    const { pg, fx } = await hubAt(`room=${ROOM}&presentation=popout`);
+    await until(() => pg.root.querySelector(".shell.chat-popout"));
+    expect(pg.root.querySelector(".hub-side-rooms")).toBeNull();
+    expect(await menuLabels(pg)).not.toContain("Open in a new window");
+    // Live: a message posted in the room arrives in this window over its own stream.
+    fx.emit("message.added", { roomId: ROOM, message: { id: "live-1", roomId: ROOM, at: Date.now(), author: { kind: "person", id: "alex", name: "Alex" }, text: "Arrived live in the window", mentions: [] } });
+    await until(() => pg.root.querySelector(".hub-room-page")?.textContent?.includes("Arrived live in the window"));
+  });
+  it("the Hub session ends in that window: the sign-in page, and none of the room's messages", async () => {
+    const { pg, end } = await hubAt(`room=${ROOM}&presentation=popout`);
+    expect(pg.root.querySelectorAll(".hub-room-page .msg").length).toBeGreaterThan(0);
+    end();
+    await client.hubClient().rooms().catch(() => {});                                                    // any read now answers 401
+    await until(() => pg.root.querySelector(".p-hub-signin"));
+    expect([pg.root.querySelector(".hub-room-page"), pg.root.querySelectorAll(".msg").length]).toEqual([null, 0]);
+  });
+});
