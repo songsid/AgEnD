@@ -1211,7 +1211,15 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     alive: () => epoch === outboxEpoch && (alive.current || filesRef.current.length > 0),
     live: (key) => inBox(key) || outbox.list().some((e) => e.files.some((f) => f.key === key)),
     patch: (key, fields) => { if (inBox(key)) setFiles(filesRef.current.map((f) => (f.key === key ? { ...f, ...fields } : f))); else outPatchFile(key, fields); },
-    failed: (key, text) => !inBox(key) && outPatchFile(key, { state: "failed", error: text }),
+    failed: (key, text) => {
+      const failure = { state: "failed", error: text };
+      if (!inBox(key)) return outPatchFile(key, failure);
+      if (alive.current) return false;
+      // The original pane cannot display a refusal after collapse. Keep it on
+      // the chip with the File and any pasted text, even across another mount.
+      follow.patch(key, failure);
+      return true;
+    },
   };
   const deliver = (clientId) => void deliverOut(outbox, client, roomId, clientId, outbox.queue());
   const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") deliver(clientId); };
@@ -1250,8 +1258,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   useFileDrop(mainRef, inOffice || !takesFiles ? null : attach);
   // M-3311 (3): a long paste's chip — 「改為文字」 puts its text back into the box (the Fleet chat's), and the chip goes.
   const asText = (key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); };
-  const pending = files.length || fileMsg ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
-    formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />${fileMsg ? html`<p class="note" role="alert">${fileMsg}</p>` : null}` : null;
+  const fileNotice = [fileMsg, ...files.map(f => f.error)].filter(Boolean).join(" ");
+  const pending = files.length || fileNotice ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
+    formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />${fileNotice ? html`<p class="note" role="alert">${fileNotice}</p>` : null}` : null;
   // The composer sends through the store; this one adds the ready files, waits for uploads, and clears only what was sent.
   const annotateRef = useRef(null);
   annotateRef.current = (img) => {
@@ -1511,7 +1520,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
-          attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")}
+          attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
           withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}
     </section>

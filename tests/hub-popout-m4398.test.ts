@@ -353,7 +353,13 @@ describe("on the Hub page", () => {
       } finally { lb.closeLightbox(); }
     });
 
-    it.each(["ready", "uploading", "logout"])("retains a file-only draft across passive collapse until sign-out (%s)", async mode => {
+    const uploadCases = ["ready", "uploading", "logout", "refused while hidden", "refused after reopening", "refused paste"];
+    it.each(uploadCases)("retains a file-only draft across passive collapse until sign-out (%s)", async mode => {
+      const refuses = mode.startsWith("refused");
+      let uploads = 0;
+      const posts: string[][] = [];
+      const fileId = "aaaaaaaa-0000-4000-8000-0000000000a1";
+      const pasted = "long paste ".repeat(420);
       const reload = await import("/assets/page-reload.js");
       let finish!: () => void;
       const delayed = new Promise<void>(resolve => { finish = resolve; });
@@ -362,9 +368,10 @@ describe("on the Hub page", () => {
         fx.fetch = async (url: string, init?: any) => {
           if (String(url).endsWith(path + "/files") && init?.method === "POST") {
             if (mode !== "ready") await delayed;
-            const id = "aaaaaaaa-0000-4000-8000-0000000000a1";
-            return Response.json({ file: { id, name: "plan.png", size: 1024, mime: "image/png", url: path + "/files/" + id } });
+            if (++uploads === 1 && refuses) return Response.json({ code: "too-large" }, { status: 413 });
+            return Response.json({ file: { id: fileId, name: "plan.png", size: 1024, mime: "image/png", url: path + "/files/" + fileId } });
           }
+          if (String(url).endsWith(path + "/messages") && init?.method === "POST") posts.push(JSON.parse(init.body).files);
           const res = await original(url, init);
           if (!String(url).endsWith(path)) return res;
           const body = await res.json();
@@ -372,24 +379,53 @@ describe("on the Hub page", () => {
         };
       });
       await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
-      const input = pg.root.querySelector('[data-hub-pane="b"] input[type="file"]') as any;
-      Object.defineProperty(input, "files", { value: [new File([new Uint8Array(1024)], "plan.png", { type: "image/png" })] });
-      fire(input, "change");
+      const box = () => pg.root.querySelector('[data-hub-pane="b"] textarea') as any;
+      if (mode === "refused paste") {
+        fire(box(), "paste", { clipboardData: { files: [], getData: () => pasted } });
+      } else {
+        const input = pg.root.querySelector('[data-hub-pane="b"] input[type="file"]') as any;
+        Object.defineProperty(input, "files", { value: [new File([new Uint8Array(1024)], "plan.png", { type: "image/png" })] });
+        fire(input, "change");
+      }
       const chip = () => pg.root.querySelector('[data-hub-pane="b"] .hub-pending-files .file-chip')?.getAttribute("data-state");
       await until(() => chip() === (mode === "ready" ? "ready" : "uploading"));
       await resize(pg, 390);
       expect(pg.root.querySelector(".hub-pending-files .file-chip")).toBeFalsy();
       expect(reload.pageIdle(null)).toBe(false);
       if (mode === "logout") hubPanel.resetHubSession();
-      finish(); await settle(12);
+      const alert = () => pg.root.querySelector('[data-hub-pane="b"] .note[role=alert]')?.textContent;
+      if (mode !== "refused after reopening") { finish(); await settle(12); }
       if (mode !== "logout") {
+        expect(reload.pageIdle(null)).toBe(false);
         await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
-        expect(chip()).toBe("ready");
+        if (mode === "refused after reopening") {
+          expect(chip()).toBe("uploading");
+          finish(); await settle(12);
+        }
+        expect(chip()).toBe(refuses ? "failed" : "ready");
+        if (refuses) {
+          expect(alert()).toContain("wasn't attached");
+          expect(reload.pageIdle(null)).toBe(false);
+          if (mode === "refused after reopening") {
+            expect(posts).toHaveLength(0);
+            fire(pg.root.querySelector('[data-hub-pane="b"] .btn-send') as any, "click");
+            await until(() => posts.length === 1);
+            expect(uploads).toBe(2);
+            expect(posts).toEqual([[fileId]]);
+          }
+          if (mode === "refused paste") {
+            fire(pg.root.querySelector('[data-hub-pane="b"] .as-text') as any, "click"); await settle(10);
+            expect(box().value).toBe(pasted);
+            expect(alert()).toBeUndefined();
+            box().value = ""; fire(box(), "input"); await settle(10);
+          }
+        }
         expect(pg.root.querySelector('[data-hub-pane="a"] .file-chip')).toBeFalsy();
         hubPanel.resetHubSession();
       }
       await settle(10);
       expect(chip()).toBeUndefined();
+      expect(alert()).toBeUndefined();
       expect(reload.pageIdle(null)).toBe(true);
     });
 
