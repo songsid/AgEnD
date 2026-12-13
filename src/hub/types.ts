@@ -132,7 +132,7 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
-  | HubFrame<"secret.ready", { generation: string }>
+  | HubFrame<"secret.ready", { generation: string; now: number }>
   | HubFrame<"secret.result", import("./secret-transfer.js").SecretResult>
   | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>

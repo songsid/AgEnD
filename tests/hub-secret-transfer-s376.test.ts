@@ -14,7 +14,7 @@ function fixture() {
   const transfers = new SecretTransfers();
   const receiver = new SecretReceiver("f", Date.now(), t => t.authorization === 1);
   const send = vi.fn(async (_id: string, _packet: SecretPacket) => {});
-  const link: SecretLink = { fleet: "f", generation: receiver.generation, current: () => true, send };
+  const link: SecretLink = { clockOffsetMs: 0, fleet: "f", generation: receiver.generation, current: () => true, send };
   const bind = vi.fn();
   const submit = (person = "A", agent = "atlas") => transfers.submit(link, { ...target, person, agent }, "key", add, () => true, bind);
   return { transfers, receiver, send, link, bind, submit };
@@ -127,6 +127,10 @@ it("requires a full handshake snapshot and an uninterrupted series of live autho
   expect(authority.sync({ serial: 2, grants: [next] })).toBe(true);
   expect(authority.current(target)).toBe(false);
   expect(authority.current(next)).toBe(true);
+  expect(authority.current({ ...next, authorization: 1 })).toBe(false);
+  policy.generation = randomUUID();
+  expect(authority.current(next)).toBe(false);
+  policy.generation = next.generation;
   for (const delta of [{ person: "B" }, { membership: 2 }, { generation: randomUUID() }, { source: "direct" as const },
     { conversation: "other" }, { ask: "fake" }, { exposure: "other" }, { agent: "other" }]) {
     expect(authority.current({ ...next, ...delta })).toBe(false);
@@ -135,4 +139,44 @@ it("requires a full handshake snapshot and an uninterrupted series of live autho
   expect(authority.current(next)).toBe(false);
   expect(authority.sync({ serial: 3, grants: [] })).toBe(false);
   expect(invalidate).toHaveBeenCalledTimes(3);
+});
+
+it.each([-5000, -100, 100, 5000])("uses Fleet time at boot with a %i ms skew without extending either deadline", async offset => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const now = () => Date.now() + offset;
+  const receiver = new SecretReceiver("f", now(), () => true, now);
+  const link = { ...f.link, generation: receiver.generation, clockOffsetMs: offset };
+  const p = f.transfers.submit(link, target, "key", add, () => true, f.bind)!;
+  const packet = f.send.mock.calls[0]![1];
+  const apply = () => ({ state: "deleted" as const });
+  expect(receiver.receive(p.operation, packet, apply).state).toBe("deleted");
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(receiver.receive(p.operation, packet, apply).state).toBe("refused");
+  expect(receiver.receive(randomUUID(), packet, apply).state).toBe("deleted");
+  expect(f.transfers.submit(link, target, "key", add, () => true, f.bind)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(receiver.receive(randomUUID(), packet, apply).state).toBe("refused");
+  expect(await p.result).toEqual({ state: "unknown" });
+});
+
+it("refuses a different destination before binding or handing off any value", () => {
+  const f = fixture();
+  expect(f.transfers.submit(f.link, { ...target, fleet: "other" }, "key", add, () => true, f.bind)).toBeUndefined();
+  expect(f.bind).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});
+
+it("refuses new operations at 4096 live replay entries and frees space only on expiry", () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const p = f.submit()!;
+  const packet = f.send.mock.calls[0]![1];
+  const apply = () => ({ state: "deleted" as const });
+  for (let i = 0; i < 4096; i++) {
+    if (f.receiver.receive(i ? randomUUID() : p.operation, packet, apply).state !== "deleted") throw Error("early refusal");
+  }
+  expect(f.receiver.receive(randomUUID(), packet, apply).state).toBe("refused");
+  vi.advanceTimersByTime(15000);
+  expect(f.receiver.receive(randomUUID(), { ...packet, issued: Date.now() }, apply).state).toBe("deleted");
 });
