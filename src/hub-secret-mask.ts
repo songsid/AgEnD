@@ -8,7 +8,14 @@ function forms(value: string): string[] {
   const strict = url.replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
   const form = new URLSearchParams({ v: value }).toString().slice(2);
   const base = bytes.toString("base64");
-  return [value, hex, hex.toUpperCase(), base, base.replace(/=+$/, ""), bytes.toString("base64url"),
+  // An enclosing credential or JSON object can shift the start by one or two bytes.
+  // Keep every six-bit group determined entirely by the value, omitting shared edge bits.
+  const embedded = [0, 1, 2].flatMap(offset => {
+    const padded = Buffer.concat([Buffer.alloc(offset), bytes]);
+    const core = padded.toString("base64").slice(Math.ceil(offset * 8 / 6), Math.floor(padded.length * 8 / 6));
+    return [core, core.replaceAll("+", "-").replaceAll("/", "_")];
+  });
+  return [value, hex, hex.toUpperCase(), base, base.replace(/=+$/, ""), bytes.toString("base64url"), ...embedded,
     ...[url, strict, form].flatMap(s => [s, s.replace(/%[0-9A-F]{2}/g, p => p.toLowerCase())])];
 }
 

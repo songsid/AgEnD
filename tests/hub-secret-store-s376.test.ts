@@ -54,7 +54,16 @@ it("binds all identifiers and the membership header, even with the same encrypti
     copyFileSync(file, join(b.store.directory, "token.enc"));
     expect(() => b.store.use("token")).toThrow();
   }
-  expect(() => setup({ generation: randomUUID() }).store.use("token")).toThrow("folder");
+  const fresh = setup({ generation: randomUUID() });
+  expect(fresh.store.directory).not.toBe(a.store.directory);
+  expect(fresh.scope.aad("atlas", "token", 1)).not.toEqual(a.scope.aad("atlas", "token", 1));
+  expect(fresh.manage.revision("token")).toBeUndefined();
+  expect(fresh.store.list()).toEqual([]);
+  fresh.manage.save("token", "new generation", fresh.op);
+  expect(fresh.store.use("token").fields.raw).toBe("new generation");
+  copyFileSync(file, join(fresh.store.directory, "token.enc"));
+  expect(() => fresh.store.use("token")).toThrow();
+  expect(a.store.use("token").fields.raw).toBe(canary);
   const forged = readFileSync(file);
   forged.writeBigUInt64BE(2n);
   writeFileSync(file, forged);
@@ -124,4 +133,15 @@ it("bounds the path and removes markup and control characters from the private n
   const notice = hubSecretNotice("atlas", a.scope, name);
   expect(notice.display).toBe("A " + "人".repeat(46));
   expect(notice.reference).toBe("agent-secrets/atlas/hub/realm/" + notice.sender + "/" + name);
+});
+
+it("requires a revision even below management, explicit confirmation above it, and refuses partition removal", () => {
+  const a = setup();
+  const { revision } = a.save();
+  expect(() => a.store.put("token", "changed", { source: "hub", savedBy: a.scope.segment,
+    level: "top_secret", operation: randomUUID(), replace: true })).toThrow("refused");
+  const unconfirmed = JSON.parse(JSON.stringify({ revision, confirmed: false }));
+  expect(() => a.manage.save("token", "changed", randomUUID(), unconfirmed)).toThrow("refused");
+  expect(() => a.store.removePartition(() => {}, () => {})).toThrow("refused");
+  expect(a.store.use("token").fields.raw).toBe(canary);
 });
