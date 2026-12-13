@@ -313,6 +313,23 @@ export function grokStopSubagentsShowing(pane: string): boolean {
   return after.some(r => GROK_STOP_SUBAGENTS_ROW.test(r)) && !after.some(r => /│\s*❯/.test(r));
 }
 
+// The memory panel overlays the composer. Its background prompt remains visible
+// even though typed keys (including t) now act on the panel.
+function grokMemoryDialog(): RuntimeDialog {
+  const pattern = /┌─ Memory ─+ \[✗\] ─┐/;
+  return {
+    pattern,
+    isActive: pane => {
+      if (!pattern.test(pane)) return false;
+      const rows = pane.trimEnd().split(/\r?\n/);
+      return /└─+┘/.test(rows.at(-1) ?? "")
+        && /│ +t turn (?:on|off) +\| +Ctrl\+F fullscreen +\| +Esc close +│/.test(rows.at(-2) ?? "");
+    },
+    keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
+    description: "Grok memory panel",
+  };
+}
+
 function grokSignInDialog(): RuntimeDialog {
   const pattern = /^[ \t]*Sign in with Grok[ \t]+l[ \t]*\r?\n[ \t]*Quit[ \t]+q[ \t]*$/m;
   return {
@@ -827,6 +844,7 @@ export class GrokBackend implements CliBackend {
   getStartupDialogs(): StartupDialog[] {
     const dir = this.instanceDir;
     return [
+      grokMemoryDialog(),
       // After the recorded reset: Try Again (question) or Tab (scrollback) first so the ready pattern cannot
       // mistake "Grok Build" in the credits row for a composer. Hold is the fallback (before the reset, and if
       // Try Again is already claimed this launch). Never a paid option from startup.
@@ -911,6 +929,7 @@ export class GrokBackend implements CliBackend {
     // M-4044: the Stop episode this dialog object found active; its answer spends that episode and no newer one.
     let answering: { at: number; answering: boolean } | null = null;
     return [
+      grokMemoryDialog(),
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting
       // for the next full start sequence.
