@@ -571,8 +571,8 @@ it("switches comparison, separates drafts and sends the selected task and commit
   panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
   await settleAll();
   const field = () => doc.querySelector(".ws-changes > .ws-editor textarea");
-  const pick = async (base: string, sha: string) => {
-    response["changes:"] = [200, { ...CHANGES, comparison: { ...comparison, base, sha } }];
+  const pick = async (base: string, sha: string, workspace = comparison.workspace) => {
+    response["changes:"] = [200, { ...CHANGES, comparison: { ...comparison, base, sha, workspace } }];
     const select = doc.querySelector(".ws-base select");
     select.value = base;
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -584,12 +584,16 @@ it("switches comparison, separates drafts and sends the selected task and commit
   field().value = "Task note";
   field().dispatchEvent(new Event("input", { bubbles: true }));
   await settleAll();
+  // Same folder name, branch, task and commit in a different worktree.
+  await pick("task", "22222222", "abcdef1234567890");
+  expect(field().value).toBe("");
   await pick("ref:origin/main", "11111111");
   expect(field().value).toBe("");
   await pick("task", "22222222");
   expect(field().value).toBe("Task note");
   doc.querySelector(".ws-send").click();
   await settleAll();
+  expect(sent[0].message).toContain("branch main in w (work · f1234567)");
   expect(sent[0].message).toContain("base #M-1 22222222 → working folder on abcd1234");
   // @ts-expect-error app JS
   const { reviewCard } = await import("../src/ui/workspace-review.js");

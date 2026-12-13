@@ -158,10 +158,98 @@ it("resolves the claimed task on the server and refuses a supplied commit or an 
     expect(changes.comparison).toMatchObject({ task: { code: c.code, sha }, base: "task", sha });
     expect(changes.patch).toContain("+finished");
     expect(json(await read("head")).patch).toBe("");
-    db.board.updateCard(person, c.code, { assignee: "lead" });
+    fm.fleetConfig.instances.dev.dashboard = { task_board: false };
+    expect(json(await read("head")).comparison.task).toBeNull();
+    expect((await read("task")).status).toBe(403);
+    delete fm.fleetConfig.instances.dev.dashboard;
+
+    // Pause at the result boundary, after the real diff but before the route releases it.
+    const workspace = await import("../src/agent-workspace.js");
+    const changesOf = workspace.workspaceChanges;
+    const hook = vi.spyOn(workspace, "workspaceChanges").mockImplementationOnce(async (...args) => {
+      const result = await changesOf(...args);
+      expect(result.patch).toContain("+finished");
+      db.board.updateCard(person, c.code, { assignee: "lead" });
+      return result;
+    });
+    try {
+      const reply = await read("task");
+      expect(hook).toHaveBeenCalledOnce();
+      expect(reply.status).toBe(403);
+      expect(json(reply)).toEqual({ error: "invalid" });
+    } finally { hook.mockRestore(); }
     expect((await read("task")).status).toBe(403);
   } finally {
     fm.taskBoardWaker?.stop();
+    fm.scheduler = previous;
+    db.close();
+  }
+});
+
+it("skips a paired machine even when its configured path also exists on the Fleet computer", async () => {
+  const { SchedulerDb } = await import("../src/scheduler/db.js");
+  const db = new SchedulerDb(join(dir, "remote.db"));
+  const root = mkdtempSync(join(dir, "local-copy-"));
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]).toString().trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "local");
+  const reader = vi.spyOn(db.board, "setReviewHeadReader");
+  const cfg = fm.fleetConfig.instances;
+  cfg.remote = { ...cfg.dev, working_directory: root, machine_id: "11111111-2222-4333-8444-555555555555" };
+  try {
+    fm.attachTaskBoard(db);
+    const capture = reader.mock.calls[0]![0];
+    expect(await capture("remote")).toBeNull();
+    delete cfg.remote.machine_id;
+    expect(await capture("remote")).toEqual({ root, sha: git("rev-parse", "HEAD") });
+  } finally {
+    delete cfg.remote;
+    fm.taskBoardWaker?.stop();
+    db.close();
+  }
+});
+
+it("skips the first hidden card on the restricted link recheck when admin admission expires during Git", async () => {
+  const { SchedulerDb } = await import("../src/scheduler/db.js");
+  const { bindGatewayRequest } = await import("../src/web-request-context.js");
+  const workspace = await import("../src/agent-workspace.js");
+  const db = new SchedulerDb(join(dir, "restricted.db"));
+  const previous = fm.scheduler;
+  const sid = session("admin", "gateway");
+  const origin = "https://example.test";
+  const changesOf = workspace.workspaceChanges;
+  const hook = vi.spyOn(workspace, "workspaceChanges").mockImplementationOnce(async (...args) => {
+    const result = await changesOf(...args);
+    fm.webSessions.revokeById(sid);
+    return result;
+  });
+  try {
+    fm.scheduler = { db };
+    const b = db.board;
+    const person = { kind: "person" as const, name: "Ann" };
+    b.createProject(person, { name: "Restricted" });
+    const cards = ["Ann", "Bob"].map(name => b.createCards({ ...person, name }, { project: "Restricted", cards: [
+      { title: name, assignee: "dev" },
+    ] }).cards[0]!);
+    for (const card of cards) b.moveCard(person, card.code, "claimed");
+    const [first, second] = b.inProgress("dev");
+    fm.fleetConfig.instances[first!.createdBy] = { cross_instance_visibility: "hidden" };
+    const base = vi.spyOn(b, "reviewBase");
+    fm.healthServer.prependOnceListener("request", (req: object) => bindGatewayRequest(req, {
+      surface: "gateway", exposureId: "e1", expectedOrigin: origin, isCurrent: () => true,
+    }));
+    const result = await raw(port, "/ui/workspace?instance=dev&op=changes", {
+      host: "example.test", origin, cookie: `__Host-agend_session=${sid}`, "sec-fetch-site": "same-origin",
+    });
+    // The valid admin sees all cards. Once restricted, the lookup must skip the
+    // hidden creator before the final session check withholds the entire answer.
+    expect(base.mock.calls.map(([uuid]) => uuid)).toEqual([first!.uuid, second!.uuid]);
+    expect(result.status).toBe(403);
+    expect(result.body.toString()).not.toContain(first!.code);
+  } finally {
+    hook.mockRestore();
+    delete fm.fleetConfig.instances.Ann;
+    delete fm.fleetConfig.instances.Bob;
     fm.scheduler = previous;
     db.close();
   }

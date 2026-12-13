@@ -31,6 +31,10 @@ it("compares committed and working changes from the fork, task or HEAD inside a 
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("tag", "other");
   git("checkout", "-q", "feature");
+  // A local branch can have the same short name as a tracking ref. Also, rev-parse
+  // expands a missing fully qualified name to a tag under refs/tags/refs/...
+  git("branch", "origin/main", "HEAD");
+  git("tag", "refs/heads/only-a-tag", "HEAD");
   write("three", "staged"); git("add", "work/three"); write("three", "unstaged"); write("four", "new");
   const ws = await workspaceRoot(sub, join(dir, "home"));
   const last = await workspaceChanges(ws);
@@ -46,7 +50,9 @@ it("compares committed and working changes from the fork, task or HEAD inside a 
     for (const s of ["+task", "+committed", "+unstaged", "+new"]) expect(branch.patch).toContain(s);
     expect(branch.patch).not.toMatch(/hidden|outside|remote|upstream|work\//);
   }
-  for (const base of ["task", "other", "ref:--help", "ref:HEAD~1", "ref:main..feature", "ref:refs/tags/other", "ref:other", "ref:main:path", "ref:main^{tree}"]) {
+  expect((await workspaceChanges(ws, "ref:refs/heads/origin/main")).comparison?.sha).toBe(await workspaceHead(dir));
+  expect(git("rev-parse", "--verify", "refs/heads/only-a-tag").toString().trim()).toBe(await workspaceHead(dir));
+  for (const base of ["ref:refs/heads/only-a-tag", "task", "other", "ref:--help", "ref:HEAD~1", "ref:main..feature", "ref:refs/tags/other", "ref:other", "ref:main:path", "ref:main^{tree}"]) {
     await expect(workspaceChanges(ws, base)).rejects.toMatchObject({ code: "invalid" });
   }
 });
