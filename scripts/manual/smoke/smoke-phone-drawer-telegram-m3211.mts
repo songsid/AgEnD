@@ -54,7 +54,7 @@ try {
               badId: !!id && (id.clientHeight > Math.ceil(px(id, "lineHeight")) || getComputedStyle(id).whiteSpace !== "nowrap"
                 || getComputedStyle(id).textOverflow !== "ellipsis" || getComputedStyle(id).overflowX !== "hidden"),
               missingTitle: !row.getAttribute("title")?.includes(row.closest("[data-agent-row]")?.getAttribute("data-agent-row") ?? ""),
-              timeOnFirst: !!row.querySelector(".inst-line > .inst-when"),
+              timeOnFirst: !!row.querySelector(".inst-line:not(.inst-line2) > .inst-when"),
               name: px(name, "fontSize"), weight: name ? Number(getComputedStyle(name).fontWeight) : 0, two: two && shown(two) ? px(two, "fontSize") : null,
               av: av && shown(av) ? Math.round(av.getBoundingClientRect().width) : null, dot: shown(dot) };
           }) };
