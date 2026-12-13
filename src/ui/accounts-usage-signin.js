@@ -22,7 +22,8 @@ register("accountsUsageSignin", {
     connected: "Connected", notConnected: "Not connected", plan: "Plan: {0}",
     endsSoon: "This usage sign-in may end on {0}. Sign in again to keep reading usage.",
     renew: "Renew now",
-    renewHint: "AgEnD checks the usage sign-in first. If it hasn't renewed, Claude Haiku gets one request to reply OK. This uses a little of your quota.",
+    renewHint: "AgEnD checks the usage sign-in first. If it hasn't renewed, Claude Haiku gets one request to reply OK.",
+    renewCost: "This uses a little of your quota.",
     renewed: "Usage sign-in renewed.",
     stillPending: "Renewal is still pending. Sign in again to see your plan and model limits.",
     pending: "Renewal pending",
@@ -41,7 +42,8 @@ register("accountsUsageSignin", {
     connected: "已連接", notConnected: "未連接", plan: "方案：{0}",
     endsSoon: "這個用量登入可能會在 {0} 結束。重新登入才能繼續讀取用量。",
     renew: "立即更新",
-    renewHint: "AgEnD 會先檢查用量登入。如果還沒更新，會請 Claude Haiku 回覆一次 OK。這會用掉少量額度。",
+    renewHint: "AgEnD 會先檢查用量登入。如果還沒更新，會請 Claude Haiku 回覆一次 OK。",
+    renewCost: "這會用掉少量額度。",
     renewed: "用量登入已更新。",
     stillPending: "用量登入仍在等待更新。請重新登入，查看方案和各模型的限額。",
     pending: "等待更新",
@@ -92,22 +94,27 @@ export function UsageSigninLine({ row, onSaved, blocked = false }) {
   };
   const state = u.ended ? "ended" : u.renewalPending ? "pending" : u.connected ? "connected" : "none";
   const needsSignIn = state !== "connected" || u.endsSoon === true || (retry && u.canRenew);
-  return html`<div class="s-account-usage-signin" data-usage-signin=${state}>
-    <span class="s-usage-signin-head"><strong>${tu("label")}</strong><${InfoTip} text=${tu("hint")} name=${tu("label")} />
+  return html`<div class="s-account-usage-signin s-account-title-bar" data-usage-signin=${state}>
+    <span class="s-usage-signin-head s-account-title-left">
+      <span class="s-usage-signin-label" data-usage-signin-pending=${state === "pending" ? "" : null}>
+        <strong>${tu("label")}</strong>
+        <${InfoTip} text=${state === "pending" ? html`<span>${tu("pendingHint")}</span><span>${tu("hint")}</span>` : tu("hint")} name=${tu("label")} />
+      </span>
       <span class=${`tag s-auth-state is-${state === "connected" ? "usable" : state === "ended" ? "not_signed_in" : "unknown"}`}>${state === "connected" ? tu("connected") : state === "pending" ? tu("pending") : tu("notConnected")}</span>
       ${u.plan ? html`<small>${tu("plan", u.plan)}</small>` : null}</span>
     <span class="s-actions">
-      ${u.canRenew ? html`<button type="button" data-usage-renew disabled=${busy || blocked} onClick=${() => act({ renew: true })}>${tu("renew")}</button>` : null}
-      ${needsSignIn ? html`<button type="button" class=${state === "connected" ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled=${busy || blocked} onClick=${() => openUsageSignIn(row.profile)}>${state === "none" ? tu("connect") : tu("reconnect")}</button>` : null}
+      ${u.canRenew ? html`<button type="button" class="btn btn-sm btn-primary" data-usage-renew disabled=${busy || blocked} onClick=${() => act({ renew: true })}>${tu("renew")}</button>` : null}
+      ${needsSignIn ? html`<button type="button" class=${u.canRenew || state === "connected" ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled=${busy || blocked} onClick=${() => openUsageSignIn(row.profile)}>${state === "none" ? tu("connect") : tu("reconnect")}</button>` : null}
       ${state !== "none" ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${busy} onClick=${() => act({ disconnect: true }, tu("disconnected"))}>${tu("disconnect")}</button>` : null}
+      ${u.canRenew ? html`<span class="s-usage-signin-cost" data-usage-renew-hint>
+        <small>${tu("renewCost")}</small><${InfoTip} text=${tu("renewHint")} name=${tu("renew")} />
+      </span>` : null}
     </span>
-    ${u.canRenew ? html`<p class="note" data-usage-renew-hint>${tu("renewHint")}</p>` : null}
-    ${state === "pending" ? html`<p class="note" data-usage-signin-pending>${tu("pendingHint")}</p>` : null}
     ${state === "ended" ? html`<p class="note" data-usage-signin-ended>${tu("ended")}</p>` : null}
     ${state === "connected" && u.endsSoon && u.endsAt ? html`<p class="note" data-usage-signin-ends-soon>${tu("endsSoon", stamp(u.endsAt))}</p>` : null}
     ${state === "connected" && u.seat === "different" ? html`<p class="note" data-usage-signin-different>${tu("different")}</p>` : null}
-    ${state !== "none" ? html`<label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${u.keepAlive !== false} disabled=${busy}
+    ${state !== "none" ? html`<div class="s-usage-signin-keep"><label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${u.keepAlive !== false} disabled=${busy}
         onChange=${(e) => { const on = e.currentTarget.checked; act({ keepAlive: on }, tu(on ? "on" : "off")); }} /><span>${tu("keepAlive")}</span></label>
-      <${InfoTip} text=${tu("keepAliveHint")} name=${tu("keepAlive")} />` : null}
+      <${InfoTip} text=${tu("keepAliveHint")} name=${tu("keepAlive")} /></div>` : null}
   </div>`;
 }
