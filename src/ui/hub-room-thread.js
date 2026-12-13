@@ -143,6 +143,7 @@ export function authorLine(author, mine = false, direct = false) {
  */
 const SYSTEM = { "room-created": "createdSys", "member-joined": "sysJoined", "admin-joined": "sysAdminJoined", "poll-closed": "sysPollClosed" };
 export function systemText(m) {
+  if (m?.system?.kind === "secret-sent") return hroom("secretSent", m.system.name, m.system.agent);
   if (m?.system?.kind === "direct-reopened") return regrantText("reopened");
   if(m?.system?.kind==="purpose-changed"&&typeof m.system.purpose==="string"&&typeof m.system.name==="string")return hroom(m.system.purpose?"purposeSetSys":"purposeClearedSys",m.system.name,m.system.purpose);
   if (m?.system?.kind === "office-changed" && typeof m.system.enabled === "boolean" && typeof m.system.name === "string") return hroom(m.system.enabled ? "officeOnSys" : "officeOffSys", m.system.name);

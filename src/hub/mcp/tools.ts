@@ -6,6 +6,7 @@ import type Database from "better-sqlite3";
 import { personKeyString } from "../identity.js";
 import type { HubCore } from "../http/core.js";
 import type { HubCatalogService } from "../catalog.js";
+import type { RoomMessage } from "../rooms/types.js";
 import { HubRoomRefusal, type HubGroupRooms } from "../rooms/service.js";
 import type { HubRoomsService } from "../rooms.js";
 import { HubOpenQuestionsLimit } from "../fairness.js";
@@ -125,6 +126,7 @@ export class HubMcpTools {
       off=this.services.groups.subscribe(person,event=>{
         // An added post, or one that changed (an agent's answer arriving), may now be visible: read again to see.
         if(event.roomId!==roomId||event.type!=="message.added"&&event.type!=="message.updated")return;
+        if ((event.data.message as RoomMessage | undefined)?.system?.kind === "secret-sent") return;
         posted=true;wake?.();
       });
       const end=performance.now()+ms;

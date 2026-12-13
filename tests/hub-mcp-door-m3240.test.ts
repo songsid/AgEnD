@@ -475,3 +475,35 @@ it("M-4215: a post committed while the first read is still running is returned a
   expect(result.data.messages.map((m:{text:string})=>m.text)).toEqual(["Raced"]);
   expect(performance.now()-started).toBeLessThan(2_000);
 },20_000);
+
+it("S-376: a human-only notice neither wakes a waiting app nor takes a slot in its room history", async () => {
+  const w = await world(), { e, link } = await w.exposure(), a = await w.app(), since = await anchor(w, a);
+  const reads = vi.spyOn(HubGroupRooms.prototype, "messages");
+  const ready = subscribed();
+  const wait = a.call("hub_room_read", { room: w.roomId, since, wait: 10 });
+  await ready(1);
+  // Initial page and since check, then the same pair after subscribing.
+  await vi.waitFor(() => expect(reads.mock.calls.length).toBe(4));
+  const rooms = reads.mock.contexts[0]!;
+  if (!(rooms instanceof HubGroupRooms)) throw Error("Missing room service");
+  const target = { issuer: randomUUID(), realm: w.member.realm, person: w.member.objectId, membership: 1,
+    fleet: link.fleetId, agent: "atlas", generation: randomUUID(), exposure: e.id, source: "room" as const,
+    conversation: w.roomId, authorization: 1, setting: 1 };
+  const operation = randomUUID();
+  rooms.bindSecret(operation, target);
+  rooms.confirmSecret(operation, target, { state: "stored", level: "top_secret", revision: randomUUID(), savedAt: w.now() }, () => true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const count = reads.mock.calls.length;
+  const human = await rig!.call(w.browser, "GET", "/hub/v1/rooms/" + w.roomId + "/messages");
+  const notice = human.json.messages.at(-1);
+  const latest = await a.call("hub_room_read", { room: w.roomId, limit: 1 });
+  await post(w, "After notice");
+  const result = await wait;
+  expect(notice.system.kind).toBe("secret-sent");
+  expect.soft(count).toBe(4);
+  expect.soft(latest.data.messages.map((m: { id: string }) => m.id)).toEqual([since]);
+  expect(result.data.messages.map((m: { text: string }) => m.text)).toEqual(["After notice"]);
+  for (const cursor of ["since", "before"]) {
+    expect((await a.call("hub_room_read", { room: w.roomId, [cursor]: notice.id })).ok).toBe(false);
+  }
+});
