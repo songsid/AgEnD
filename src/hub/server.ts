@@ -1,3 +1,6 @@
+import { HUB_SECRET_CAPABILITY } from "./protocol.js";
+import type { SecretLink, SecretTransfers } from "./secret-transfer.js";
+import type { SecretSnapshot } from "./secret-authority.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "./room-file-count-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "./question-withdraw-model.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
@@ -84,10 +87,16 @@ interface Connection { link: HubSocket<HubMemberFrame, HubServerFrame>; context:
   /** M-4183: owner-manage-v1 offered to this member; its first owner.request is the opt-in. */
   ownerOffered?: boolean;
   /** owner.request calls still running (they run beside the link's ordered frames, at most OWNER_IN_FLIGHT). */
+  secretLink?: SecretLink;
   ownerInFlight?: number;
   /** The credential binding the link authenticated with (#3429 B: what a relocation ack's proof is rechecked against). */
   binding: { generation: number; revocationVersion: number } }
 export interface HubServerOptions {
+  secrets?: {
+    transfers: SecretTransfers;
+    connected(link: SecretLink, sync: (snapshot: SecretSnapshot) => Promise<void>): void;
+    closed(link: SecretLink): void;
+  };
   /** Optional cosmetic metadata from validated Hub settings; older mounts serve no endpoint. */
   displayName?: string;
   connected?(link: HubLinkContext): void;
@@ -213,6 +222,10 @@ export class HubServer {
           currentAt: version => this.current() && this.connections.get(binding.fleetId) === connection && this.options.pairing.bindingCurrent(binding.fleetId, binding.generation, version) };
         const link = new HubSocket(ws, { current: context.current, parse: parseMemberFrame, encode: encodeServerFrame,
           receive: frame => this.receive(frame, connection, binding.revocationVersion), closed: code => {
+            if (connection?.secretLink && this.options.secrets) {
+              this.options.secrets.transfers.invalidate(connection.secretLink);
+              this.options.secrets.closed(connection.secretLink);
+            }
             for (const w of [...this.relocations.values()]) if (w.connection === connection) w.settle(null);   // #3429 B: its ack can no longer come
             clearTimeout(connection?.timer); if (this.connections.get(binding.fleetId) === connection) this.connections.delete(binding.fleetId);
             this.options.hold(binding.fleetId, code);
@@ -234,6 +247,8 @@ export class HubServer {
       if (frame.type !== "hello" || frame.linkEpoch !== 0 || !frame.payload.supportedVersions.includes(1) || HUB_CAPABILITIES.some(c => !frame.payload.capabilities.includes(c))) throw new HubProtocolError("incompatible");
       connection.hello = true; clearTimeout(connection.timer);
       const offered = hubWelcomeCapabilities(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES,frame.payload.capabilities), features = context.features as Set<string>;
+      if (this.options.secrets && offered.includes("welcome-caps-v1") && frame.payload.capabilities.includes(HUB_SECRET_CAPABILITY)
+          && offered.length < (frame.payload.capabilities.includes(HUB_WELCOME_WIDE_CAPABILITY) ? HUB_WELCOME_WIDE_MAX : HUB_WELCOME_MAX)) offered.push(HUB_SECRET_CAPABILITY);
       for (const c of offered) if (frame.payload.capabilities.includes(c)) features.add(c);
       // This is a Hub-only receiver offer; it does not take a slot in a member hello.
       if(features.has(HUB_ROOM_ASK_CAPABILITY)&&offered.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY))features.add(HUB_ROOM_ANSWER_STATUS_CAPABILITY);
@@ -282,6 +297,26 @@ export class HubServer {
     if ((frame.type === "room.context-state" || frame.type === "room.context-input") && !context.features.has(HUB_ROOM_CONTEXT_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "question.close" && !context.features.has(HUB_QUESTION_CLOSE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (!connection.ready && !["fleet.info", "exposure.snapshot", "reconcile", "error"].includes(frame.type)) throw new HubProtocolError("unavailable");
+    if (frame.type === "secret.ready" || frame.type === "secret.result") {
+      const secrets = this.options.secrets;
+      if (!secrets || !context.features.has(HUB_SECRET_CAPABILITY)) throw new HubProtocolError("incompatible");
+      if (frame.type === "secret.result") {
+        if (!connection.secretLink) throw new HubProtocolError("stale");
+        secrets.transfers.acknowledge(connection.secretLink, frame.requestId, frame.payload);
+        return;
+      }
+      if (connection.secretLink) throw new HubProtocolError("stale");
+      // Anchor issued times to this Fleet's clock. The ready frame's transit
+      // time consumes part of the TTL rather than extending the replay window.
+      const sender: SecretLink = {
+        clockOffsetMs: frame.payload.now - Date.now(),
+        generation: frame.payload.generation, fleet: context.fleetId, current: () => link.current(),
+        send: (requestId, payload) => link.send({ v: 1, type: "secret.request", linkEpoch: context.linkEpoch, requestId, payload }),
+      };
+      connection.secretLink = sender;
+      secrets.connected(sender, payload => link.send({ v: 1, type: "secret.sync", linkEpoch: context.linkEpoch, requestId: randomUUID(), payload }));
+      return;
+    }
     if (frame.type === "owner.request") {
       // M-4183: the member's first owner call is its opt-in. Calls run beside the link's ordered frames (a group grant can
       // wait on the directory), so they never hold up answers or receipts; each answers on its own request id.
@@ -373,6 +408,7 @@ export class HubServer {
     }
   }
   async send(fleetId: string, frame: HubServerFrame): Promise<void> {
+    if (frame.type === "secret.sync" || frame.type === "secret.request") throw new HubProtocolError("incompatible");
     const connection = this.connections.get(fleetId);
     if (!connection?.ready || !connection.context.current() || frame.linkEpoch !== connection.context.linkEpoch
       || frame.type === "welcome" || frame.type === "question" && (frame.payload.identity.destinationFleetId !== fleetId || frame.payload.identity.issuer !== this.options.hubId)) throw new HubProtocolError("unavailable");

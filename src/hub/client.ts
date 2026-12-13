@@ -1,3 +1,6 @@
+import { HUB_SECRET_CAPABILITY } from "./protocol.js";
+import type { SecretResult, SecretPacket } from "./secret-transfer.js";
+import type { SecretSnapshot } from "./secret-authority.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "./room-file-count-model.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "./question-withdraw-model.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
@@ -50,7 +53,14 @@ export interface HubMemberLink {
   exchange(frame: HubMemberFrame, responseType: HubServerFrame["type"]): Promise<HubServerFrame>;
 }
 interface Pending { expected: HubServerFrame["type"]; resolve(frame: HubServerFrame): void; reject(error: Error): void; timer: NodeJS.Timeout }
+interface SecretEndpoint {
+  generation: string;
+  sync(snapshot: SecretSnapshot): boolean;
+  receive(id: string, packet: SecretPacket): SecretResult;
+  close(): void;
+}
 export interface HubClientOptions {
+  secrets?(link: HubMemberLink): SecretEndpoint;
   /** A mounted Fleet owns reconnects: a retryable first outage leaves it mounted offline. Direct callers still await a ready link. */
   allowOfflineStart?: boolean;
   log?(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
@@ -95,6 +105,7 @@ export class HubMemberClient implements HubMemberTransport {
   private link: HubSocket<HubServerFrame, HubMemberFrame> | null = null;
   private view: HubMemberLink | null = null;
   private pending = new Map<string, Pending>();
+  private secrets?: SecretEndpoint;
   private deferred: HubServerFrame[] = [];
   private deferredBytes = 0;
   private workTail = Promise.resolve();
@@ -146,6 +157,7 @@ export class HubMemberClient implements HubMemberTransport {
     this.connecting = true; this.ready = false; this.deferred = []; this.deferredBytes = 0;
     const profile = this.profile, handshake = randomUUID();
     const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_QUESTION_WITHDRAW_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY && c !== HUB_PAIRING_NOTICE_REVIEW_CAPABILITY && c !== HUB_RESTART_NOTICE_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY);
+    if (this.options.secrets && !this.legacyHello && offered.includes("welcome-caps-v1") && offered.length + HUB_CAPABILITIES.length < HUB_HELLO_MAX) offered.push(HUB_SECRET_CAPABILITY);
     const origins = this.options.dial ? this.options.dial() : [profile.hub.memberOrigin];
     if (!origins.length) {                                       // a relocation state that does not verify: fail closed
       this.connecting = false; this.stopped = true; this.options.hold("key-changed");
@@ -209,6 +221,8 @@ export class HubMemberClient implements HubMemberTransport {
           clearTimeout(handshakeTimer); const wasStopped = this.stopped, usable = this.ready;
           if (code === "replaced" || code === "revoked") this.stopped = true;
           if (this.link !== link) return;
+          this.secrets?.close();
+          this.secrets = undefined;
           this.link = null; this.view = null; this.ready = false; this.deferred = []; this.deferredBytes = 0;
           this.cancelQuestionWork();
           // M-3940: the legacy offer lasts one connection run. A welcomed link that drops (a Hub restart or update) offers
@@ -300,6 +314,10 @@ export class HubMemberClient implements HubMemberTransport {
       }).then(async () => {
         if (!view.current()) return;
         this.ready = true; this.attempt = 0; this.dialIndex = 0; this.firstResolve?.(); this.firstReject = this.firstResolve = null;
+        if (features.has(HUB_SECRET_CAPABILITY) && this.options.secrets) {
+          this.secrets = this.options.secrets(view);
+          await view.send({ v: 1, type: "secret.ready", requestId: randomUUID(), linkEpoch: epoch, payload: { generation: this.secrets.generation, now: Date.now() } });
+        }
         const queued = this.deferred.splice(0); this.deferredBytes = 0;
         for (const waiting of queued) { if (!view.current()) return; await this.dispatch(waiting, view); }
       }).catch(error => link.end(error instanceof HubProtocolError && error.code === "backpressure" ? "backpressure" : "unavailable"));
@@ -307,6 +325,23 @@ export class HubMemberClient implements HubMemberTransport {
     }
     const view = this.view;
     if (frame.type === "welcome" || frame.linkEpoch !== this.epoch) throw new HubProtocolError("stale");
+    // Never defer, log, or pass a paste through general request or question handling.
+    if (frame.type === "secret.request" || frame.type === "secret.sync") {
+      const endpoint = this.secrets;
+      if (!this.ready || !view.current() || !view.features.has(HUB_SECRET_CAPABILITY) || !endpoint) throw new HubProtocolError("incompatible");
+      if (frame.type === "secret.sync") {
+        if (frame.payload.grants.some(t => t.fleet !== view.profile.fleetId || t.issuer !== view.profile.hub.hubId) ||
+            !endpoint.sync(frame.payload)) throw new HubProtocolError("stale");
+        return;
+      }
+      const t = frame.payload.target;
+      if (t.fleet !== view.profile.fleetId || t.issuer !== view.profile.hub.hubId || frame.payload.link !== endpoint.generation) throw new HubProtocolError("stale");
+      let payload: SecretResult;
+      try { payload = endpoint.receive(frame.requestId, frame.payload); }
+      catch { payload = { state: "unknown" }; }
+      await view.send({ v: 1, type: "secret.result", requestId: frame.requestId, linkEpoch: view.linkEpoch, payload });
+      return;
+    }
     // Negotiation is checked before resolving RPCs as well as before dispatching unsolicited work.
     if(frame.type === "agent.intro-result" && !view.features.has(HUB_AGENT_INTRO_CAPABILITY))throw new HubProtocolError("incompatible");
     if (frame.type === "owner.result" && !view.features.has(HUB_OWNER_MANAGE_CAPABILITY)) throw new HubProtocolError("incompatible");

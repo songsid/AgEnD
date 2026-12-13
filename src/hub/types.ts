@@ -132,6 +132,8 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
+  | HubFrame<"secret.ready", { generation: string; now: number }>
+  | HubFrame<"secret.result", import("./secret-transfer.js").SecretResult>
   | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>
   | HubFrame<"agent.intro", import("./agent-intro-model.js").HubAgentIntro>
@@ -174,6 +176,8 @@ export type HubPairingNoticeStatus = HubPairingNotice & { reviewed?: true };
 /** #3429 option B: an issuer-signed member-address relocation (member-origin.ts). */
 export interface HubRelocation { v: 1; from: string; to: string; spkiSha256: Sha256; revision: Epoch; signature: string }
 export type HubServerFrame =
+  | HubFrame<"secret.request", import("./secret-transfer.js").SecretPacket>
+  | HubFrame<"secret.sync", import("./secret-authority.js").SecretSnapshot>
   | HubFrame<"question.close-result", import("./question-close-model.js").HubQuestionCloseResult>
   | HubFrame<"agent.intro-result", import("./agent-intro-model.js").HubAgentIntroResult>
   | HubFrame<"agent.pictures-result", import("./agent-pictures-model.js").HubAgentPicturesResult>
