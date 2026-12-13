@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
-import { fire } from "./helpers/mini-dom.js";
+import { fire, MiniElement } from "./helpers/mini-dom.js";
 import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, thread: any, composer: any;
@@ -1004,4 +1004,53 @@ it.each([
 ])("uses the viewer's language for a secret notice (%s)", (lang, expected) => {
   i18n.setLang(lang, { store: false });
   expect(thread.systemText({ text: "fallback", system: { kind: "secret-sent", name: "Alice", agent: "Guide" } })).toBe(expected);
+});
+
+describe("Hub message motion (#5242)", () => {
+  it.each(["room-weekly", "room-report"])("animates each send and incoming message once in %s", async roomId => {
+    const calls: any[] = [];
+    let reduce = false;
+    const { pg, fx, restore } = await roomPage(roomId, "en", undefined, {
+      before() {
+        const query = g.matchMedia;
+        g.matchMedia = (q: string) => q === "(prefers-reduced-motion: reduce)" ? { matches: reduce } : query(q);
+        (MiniElement.prototype as any).animate = function(frames: unknown, timing: unknown) {
+          const a = { frames, timing, effect: { target: this }, cancel() {} };
+          calls.push(a);
+          return a;
+        };
+      },
+    });
+    try {
+      expect(calls).toHaveLength(0);
+      const box = pg.root.querySelector(".hub-room-page textarea") as any;
+      box.value = "Local send"; fire(box, "input"); await settle(4);
+      fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
+      await settle(12);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].frames).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+      expect(calls[0].timing.duration).toBe(150);
+      expect(calls[0].effect.target.classList.contains("body")).toBe(true);
+      const post = { id: "motion", roomId, at: Date.now(), text: "Hello", mentions: [], author: { kind: "person", id: "alex", name: "Alex" } };
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.updated", { roomId, message: { ...post, text: "Edited" } });
+      expect(calls).toHaveLength(2);
+      expect(calls[1].frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+      const reply = { ...post, id: "motion:answer", answerTo: "motion", author: { kind: "agent", id: "exp-x", name: "Atlas" } };
+      fx.emit("message.added", { roomId, message: { ...reply, stage: "working", text: "" } });
+      expect(calls).toHaveLength(2);
+      fx.emit("message.updated", { roomId, message: reply });
+      fx.emit("message.updated", { roomId, message: reply });
+      expect(calls).toHaveLength(3);
+      reduce = true;
+      const quiet = { ...post, id: "quiet" };
+      fx.emit("message.added", { roomId, message: quiet });
+      box.value = "No animation"; fire(box, "input"); await settle(4);
+      fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click"); await settle(10);
+      reduce = false;
+      fx.emit("message.added", { roomId, message: quiet });
+      expect(calls).toHaveLength(3);
+    } finally { delete (MiniElement.prototype as any).animate; restore(); }
+  });
 });

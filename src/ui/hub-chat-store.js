@@ -65,15 +65,18 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
 export function createHubChatStore(room, { client = hubClient(), me = "", reason, progress, timers = globalThis, doc = typeof document !== "undefined" ? document : null } = {}) {
   const subs = new Set();
   const st = { live: true, timer: 0, inflight: false, entries: [], room: { ...room }, closed: false, loaded: false, error: null, accessDenied: false, accessEpoch: 0, availabilityEpoch: 0, pending: [], full: false, reads: 0, farTurn: 0 };
-  let historyComplete = false;
-  const emit = (incoming) => { for (const fn of subs) { try { fn(incoming); } catch { /* a subscriber's own failure */ } } };
+  // Announcements keep their existing sender batches. Motion gets thread keys
+  // only for live polls, never for pages filling a gap after an outage.
+  let historyComplete = false, recovering = false;
+  const pendingSequence = index => (st.entries.at(-1)?.sequence || 0) + 1 + index;
+  const emit = (incoming, arrivals) => { for (const fn of subs) { try { fn(incoming, arrivals); } catch { /* a subscriber's own failure */ } } };
   const merge = (got) => {
     const byId = new Map(st.entries.map((e) => [e.messageId, e]));
-    let answers = 0;
+    const answers = [];
     for (const e of got) {
       // The first read can span several pages. Later polls revisit unanswered questions and open buttons.
       if (historyComplete && e.answer !== undefined && !e.reopened && byId.get(e.messageId)?.answer === undefined)
-        answers++;
+        answers.push({ boot: "hub", id: e.sequence * 2 + 1 });
       const next = { ...byId.get(e.messageId), ...e };
       // A returned entry is complete: removed/retained-away controls must not survive in the cache.
       if (!e.buttons) delete next.buttons;
@@ -88,7 +91,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     // instead of waiting a whole POLL_MS: the answer it was asked for may have landed after the running read began.
     if (st.inflight) { st.again = true; return; }
     if (!st.live || st.closed) return;
-    if (doc && doc.hidden) { schedule(POLL_MS); return; }
+    if (doc && doc.hidden) { recovering = true; schedule(POLL_MS); return; }
     st.inflight = true;
     const accessEpoch = st.accessEpoch, availabilityEpoch = st.availabilityEpoch;
     // Unsettled entries are read again (from just before the oldest one) — but a full page means there is more after
@@ -126,15 +129,18 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       if (r.room && accessEpoch === st.accessEpoch) st.accessDenied = false;
       if (!st.full) historyComplete = true;
       st.loaded = true; st.error = null;
-      emit(answers ? Array.from({ length: answers }, () => ({ sender: st.room.exposureName, reply: true })) : undefined);
+      emit(answers.length ? answers.map(() => ({ sender: st.room.exposureName, reply: true })) : undefined,
+        recovering ? undefined : answers);
+      if (!st.full) recovering = false;
       schedule(availabilityCurrent && !again ? POLL_MS : 0); return;
     }
+    recovering = true;
     if (r.code === "revoked" || r.code === "not-found") { st.closed = true; emit(); return; }
     if (r.code === "denied") { st.accessDenied = true; st.accessEpoch++; }
     st.error = r.code || "failed"; emit();
     schedule(r.code === "backpressure" ? Math.max(POLL_MS, (r.retryAfter || 10) * 1000) : POLL_MS);
   }
-  const onVisible = () => { if (doc && !doc.hidden) schedule(0); };
+  const onVisible = () => { recovering = true; if (doc && !doc.hidden) schedule(0); };
   if (doc) doc.addEventListener("visibilitychange", onVisible);
   poll();
   const newKey = () => {
@@ -157,8 +163,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     messages() {
       const shown = st.entries.flatMap((e) => hubEntryToMessages(e, st.room, { me, reason, progress }));
       // A question just sent shows at once (the next read brings its entry and replaces it).
-      const last = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
-      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: last + 1 + i, askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text, ...(p.files ? { questionFiles: p.files } : {}) }, st.room, { me, reason, progress }));
+      const pend = st.pending.flatMap((p, i) => hubEntryToMessages({ messageId: p.messageId, sequence: pendingSequence(i), askedAt: p.at, receipt: { stage: "queued", at: p.at }, question: p.text, ...(p.files ? { questionFiles: p.files } : {}) }, st.room, { me, reason, progress }));
       return [...shown, ...pend];
     },
     /** The question the agent is working on now (the oldest "consumed" one), with when it started; null when none. */
@@ -180,8 +185,9 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       if (!r.ok) { if (r.code === "denied" && st.live) { st.accessDenied = true; st.accessEpoch++; emit(); } if (r.code === "revoked") { st.closed = true; emit(); } return r; }
       // Prism (#4811): the files go with the pending row (an image alone would otherwise show as an empty row). A history
       // read can bring this message back before the POST's answer arrives: then its row is there already, and no second one.
-      if (!st.entries.some((e) => e.messageId === r.receipt.messageId)) st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now(), ...(Array.isArray(extras.shown) && extras.shown.length ? { files: extras.shown } : {}) });
-      emit();
+      const fresh = !st.entries.some((e) => e.messageId === r.receipt.messageId) && !st.pending.some((p) => p.messageId === r.receipt.messageId);
+      if (fresh) st.pending.push({ messageId: r.receipt.messageId, text: q, at: r.receipt.at || Date.now(), ...(Array.isArray(extras.shown) && extras.shown.length ? { files: extras.shown } : {}) });
+      emit(undefined, fresh ? [{ boot: "hub", id: pendingSequence(st.pending.length - 1) * 2 }] : undefined);
       return r;
     },
     clickButton: actions.clickButton,
