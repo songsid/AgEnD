@@ -128,6 +128,8 @@ import type { RuntimeTranscriptReference } from "./runtime-pane-transcript-proto
 import { checkpointCodexPane } from "./codex-pane-ownership.js";
 import { codexAppliedFromRollout, codexRunningVersion, codexSupportsInlineModel, codexSwitchAnswerCount, codexSwitchFromPane, readFrom } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitchBefore, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
+import { runClaudeEffortSession } from "./claude-effort-session.js";
+import { statuslineEffort } from "./topic-commands.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -1759,6 +1761,8 @@ export class Daemon extends EventEmitter {
    * (if any) is answered. Every delivery is held meanwhile: the dialog's default cursor is Yes, a stray Enter confirms it.
    */
   private ownSwitch: { id: string; kind: "model"; requested: string } | null = null;
+  /** M-4467: the one effort change waiting to be applied to this Claude session (a newer one replaces it). */
+  private claudeEffortSessionPending: { id: string; level: string } | null = null;
   /**
    * The runtime dialog the monitor is answering, and how many of its answers in a row did nothing (the dialog was
    * still on screen right after the keys). Not the on-screen duration: a burst of FRESH prompts, each answered, has a
@@ -7363,6 +7367,8 @@ export class Daemon extends EventEmitter {
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
+    } else if (msg.type === "claude_effort_session") {
+      this.handleClaudeEffortSession(msg);
     } else if (msg.type === "config_update") {
       this.applyConfigUpdate(msg.config);
     } else if (msg.type === "steer") {
@@ -16167,6 +16173,65 @@ export class Daemon extends EventEmitter {
     }
     if (!backend.getReadyPattern().test(pane)) return false;
     return true;
+  }
+
+  /**
+   * M-4467: the fleet asks for this Claude session's effort to change, for this session only (claude-effort-session.ts),
+   * never as the profile's default. Waits for an idle pane (a turn is never interrupted: the change waits for the next
+   * idle), then runs under the paste lock so no delivery types into the picker. A newer request replaces a waiting one.
+   * The answer is a runtime_switch_result with the request's id.
+   */
+  private handleClaudeEffortSession(msg: Record<string, unknown>): void {
+    const id = typeof msg.id === "string" && /^effort-[0-9a-f-]{8,64}$/.test(msg.id) ? msg.id : null;
+    const level = typeof msg.level === "string" && /^[a-z]{2,16}$/.test(msg.level) ? msg.level : null;
+    if (!id) return;
+    if (!level) { this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_sent", reason: "command" }); return; }
+    const before = this.claudeEffortSessionPending;
+    this.claudeEffortSessionPending = { id, level };
+    if (before) this.broadcastFleetMessage({ type: "runtime_switch_result", id: before.id, outcome: "not_sent", reason: "superseded" });
+    void this.applyClaudeEffortSessionWhenIdle(id, level);
+  }
+
+  private async applyClaudeEffortSessionWhenIdle(id: string, level: string): Promise<void> {
+    const tmux = this.tmux, owner = launchIdentity(this.interactionOwner());
+    const mine = () => this.claudeEffortSessionPending?.id === id;
+    const current = () => mine() && !!tmux && this.tmux === tmux && owner === launchIdentity(this.interactionOwner());
+    const gone = () => {
+      if (!mine()) return;                                                 // replaced: that one was answered already
+      this.claudeEffortSessionPending = null;
+      this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_sent", reason: "gone" });
+    };
+    // The next idle, off the paste lock (deliveries go on meanwhile); checked again under it.
+    for (;;) {
+      if (!current()) { gone(); return; }
+      if (await this.isPaneAuthoritativelyIdle().catch(() => false)) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    this.pasteLock = this.pasteLock.then(async () => {
+      if (!current()) { gone(); return; }
+      if (!await this.isPaneAuthoritativelyIdle().catch(() => false)) { void this.applyClaudeEffortSessionWhenIdle(id, level); return; }
+      const statusFile = join(this.instanceDir, "statusline.json"), settingsFile = join(this.claudeConfigDir(), "settings.json");
+      const result = await runClaudeEffortSession(level, {
+        capture: () => tmux!.capturePane(),
+        type: (text) => tmux!.sendKeys(text),
+        key: (key) => tmux!.sendSpecialKey(key),
+        statuslineLevel: () => { try { return statuslineEffort(JSON.parse(readFileSync(statusFile, "utf-8"))); } catch { return null; } },
+        readProfileSettings: () => { try { return readFileSync(settingsFile); } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; throw err; } },
+        // Back as it was read: the same bytes in the same file (its inode and mode kept), or no file when there was none.
+        restoreProfileSettings: (bytes) => { if (bytes === null) unlinkSync(settingsFile); else writeFileSync(settingsFile, bytes); },
+        current,
+        sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => performance.now(),
+        warn: (fields, message) => this.logger.warn({ ...fields, settingsFile }, message),
+      });
+      if (!mine()) return;
+      this.claudeEffortSessionPending = null;
+      this.logger.info({ level, ...result }, "Claude effort change for this session");
+      this.broadcastFleetMessage({ type: "runtime_switch_result", id, ...result });
+    }).catch(err => {
+      this.logger.warn({ err: (err as Error).message }, "Claude effort change failed");
+      if (mine()) { this.claudeEffortSessionPending = null; this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_confirmed", reason: "picker", restored: false }); }
+    });
   }
 
   /**

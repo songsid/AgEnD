@@ -26,6 +26,8 @@
           "CLAUDE_BACKGROUND_WORK_EXIT": "exit", "quitBlockedByDialog": "exit", "CLAUDE_LIVE_TAIL": "idle-busy" },
         "retired": { "COLD_RESUME_SUMMARY_DESCRIPTION": "2.1.330" } },
       { "file": "src/selection-card.ts", "symbols": ["SHELL_TITLE"], "surfaces": { "SHELL_TITLE": "approval" } },
+      { "file": "src/backend/claude-effort-picker.ts", "symbols": ["CLAUDE_EFFORT_PICKER_SESSION_ONLY", "CLAUDE_EFFORT_PICKER_ADJUST"],
+        "surfaces": { "CLAUDE_EFFORT_PICKER_SESSION_ONLY": "dialog", "CLAUDE_EFFORT_PICKER_ADJUST": "dialog" } },
       { "file": "src/claude-model-minimum.ts", "symbols": ["CLAUDE_MINIMUM_ERROR"], "surfaces": { "CLAUDE_MINIMUM_ERROR": "error" } },
       { "file": "src/daemon.ts", "symbols": ["detectMalformedClaudeToolCall"], "surfaces": { "detectMalformedClaudeToolCall": "error" } },
       { "file": "src/login-flows.ts", "symbols": ["claude-code"], "surfaces": { "claude-code": "onboarding" } },
