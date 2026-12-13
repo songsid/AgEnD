@@ -63,6 +63,33 @@ export function contrast(a, b) {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (l1 + 0.05) / (l2 + 0.05);
 }
+// Keep the HSL hue by scaling all three channels about their lightness midpoint.
+// Find the brightest qualifying step after rounding to the actual 8-bit text color.
+function lightName(hex) {
+  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const lo = Math.min(...rgb), hi = Math.max(...rgb);
+  const mid = (lo + hi) / 2, radius = (hi - lo) / 2;
+  const saturation = radius ? Math.min(.8, 1.55 * radius / Math.min(mid, 1 - mid)) : 0;
+  const hue = rgb.map(channel => radius ? (channel - mid) / radius : 0);
+  let start = 0, end = 1000, best = "#000000";
+  while (start <= end) {
+    const step = Math.floor((start + end) / 2);
+    const lightness = mid * step / 1000;
+    const span = saturation * Math.min(lightness, 1 - lightness);
+    const shade = "#" + hue.map(x => Math.round(255 * (lightness + span * x)).toString(16).padStart(2, "0")).join("");
+    if (BG.light.every(bg => contrast(shade, bg) >= 7)) {
+      best = shade;
+      start = step + 1;
+    } else end = step - 1;
+  }
+  return best;
+}
+// Key by palette identity so a custom hex equal to a preset stays untouched.
+const lightNames = new Map([
+  ...IDENTITY_PALETTE.map(p => [`preset:${p.id}`, lightName(p.light)]),
+  ...AUTO_PALETTE.map(p => [`auto:${p.id}`, lightName(p.light)]),
+]);
+
 /**
  * The shade of `hex` name text uses: itself if readable, else the nearest step toward black (light) or white (dark).
  * `page` (#2196): an agent's colours on the page now — names must read on its background and sidebar instead.
@@ -138,14 +165,14 @@ export function identityOf(it, opts = {}) {
   const p = resolvePlaces(it && it.color_show, showThemes, opts.hostDefault ?? defaultPlaces());
   const light = colorValue(c.color, "light"), dark = colorValue(c.color, "dark");
   const page = pageNow("light");
-  // Sidebar text also sits on selected/hovered rows and the strongest fresh-reply tint. Keep the existing dark
-  // shades and non-sidebar consumers unchanged. Mixing toward black changes brightness without changing hue.
+  // Still check the selected, hovered and fresh-reply backgrounds and any agent page theme.
+  const name = lightNames.get(c.color) ?? light;
   const mix = (a, b, amount) => `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - amount) + parseInt(b.slice(i, i + 2), 16) * amount).toString(16).padStart(2, "0")).join("")}`;
   const rowBackgrounds = opts.sidebar ? [page ? mix(page.surface, page.text, .08) : "#ececec",
     mix(page?.sidebar || "#f9f9f9", page?.accent || "#0a62c2", .22)] : [];
   return {
     color: c.color, source: c.source, show: p.show, showSource: p.source, off: opts.off ?? colorsOff(),
-    light, dark, nameLight: readableShade(light, "light", page, rowBackgrounds), nameDark: readableShade(dark, "dark", pageNow("dark")),
+    light, dark, nameLight: readableShade(name, "light", page, rowBackgrounds), nameDark: readableShade(dark, "dark", pageNow("dark")),
   };
 }
 /** The row's classes for its identity colour ("" when colours are off or shown nowhere). */
