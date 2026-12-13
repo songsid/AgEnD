@@ -43,8 +43,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // picker matcher reads the `Update available · a → b` layout Codex has drawn since at least 0.174.
   // 0.177.1: December 11 watch; audited, a precheck false positive (M-4415).
   // 0.177.3: December 12 watch; audited (M-4448): the new rate-limit timeout diagnostic appears only in the CLI's log, no detector change.
-  // Windows x64 installs pin it (M-4449).
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3"]),
+  // 0.177.4: December 13 watch. The extra status_line match is a source path. Windows x64 installs pin this release.
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3", "0.177.4"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).

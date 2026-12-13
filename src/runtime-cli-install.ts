@@ -83,13 +83,13 @@ export const INSTALLABLE_CLIS = Object.freeze({
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
   codex: {
-    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.177.3",
-    // M-4449: 0.177.3, the registry's dist.integrity of @openai/codex@0.177.3 and of its win32-x64 build
-    // (npm:@openai/codex@0.177.3-win32-x64), read 2026-12-12; each equals its downloaded tarball's sha512, and the package still holds
-    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.1 was M-4412.)
+    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.177.4",
+    // 0.177.4, the registry's dist.integrity of @openai/codex@0.177.4 and of its win32-x64 build
+    // (npm:@openai/codex@0.177.4-win32-x64), read 2026-12-13, each equals its downloaded tarball's sha512, and the package still holds
+    // vendor/x86_64-pc-windows-msvc/bin/codex.exe.
     integrity: {
-      "node_modules/@openai/codex": "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
-      "node_modules/@openai/codex-win32-x64": "sha512-g/Z110M+NO7JN0xbQlGmR5WnTWIDSmzReURfSeJ6T7SW96DLQfvYF4GWL8Bh6asHrnAIlUYHugz44W9AFswIfg==",
+      "node_modules/@openai/codex": "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
+      "node_modules/@openai/codex-win32-x64": "sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==",
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
