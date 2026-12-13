@@ -18,7 +18,7 @@ import { joinRequest, companyInfoRequest, CompanyJoinInfoPage, useCompanyJoinCon
 // What people see is what the server says now: every list is read fresh, every change is checked again by the server
 // (who, the revision shown, the directory), and a conflict reloads the list instead of guessing.
 import { createContext, html, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
-import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle } from "/assets/app-shell.js";
+import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle, shellStore } from "/assets/app-shell.js";
 import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { navigate, navStore } from "/assets/app-nav.js";
@@ -49,6 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
+import { hubPopoutPath, isHubPopout, openHubRoomWindow, receiveHubRoomDraft } from "./hub-popout.js";
 import * as hubRoomThread from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 // #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
@@ -353,7 +354,8 @@ export function HubPanel({ route }) {
   // are per room, so the id is kept per room: from a room detail once read, or lazily by reading that room
   // itself on its first live event while opted in.
   useEffect(() => {
-    if (!s || !s.login) return undefined;
+    // M-4398: a room's own window leaves the desktop notices to the page it was opened from (one notice, not two).
+    if (!s || !s.login || isHubPopout()) return undefined;
     const stop = startHubRoomNotifier({
       client: hubClient(), me: (rid) => { const id = rememberedMeId(rid); return id ? { id } : null; },
       setMe: (rid, m) => noteHubMeId(rid, m && m.id),
@@ -1099,6 +1101,14 @@ function HubChats() {
   useEffect(() => { linkHubChatCss(); }, []);
   const id = roomParam(), launch = viewParam() === "new";
   const opening = !id && !launch && !autoOpened();
+  // M-4398: a room's own window (hub-popout.js) — that conversation alone (the shell drops the rooms list), and the draft
+  // its opener offers, taken once this page knows who is signed in.
+  const pop = isHubPopout();
+  useLayoutEffect(() => { if (pop) shellStore.set({ hubPopout: true, drawer: false }); }, [pop]);
+  useEffect(() => (pop && id && s?.login
+    ? receiveHubRoomDraft({ roomId: id, login: s.login, draftKey: () => (signedInAs() ? `room\n${signedInAs()}\n${id}` : null) })
+    : undefined), [pop, id, s?.login]);
+  const toRoom = (rid) => navigate(pop ? hubPopoutPath(rid) : roomPath(rid));
   useLayoutEffect(() => {
     if (!rs.loaded || autoOpened()) return;
     openedIn.add(thisWindow());
@@ -1113,7 +1123,8 @@ function HubChats() {
   // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
   if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
-    rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
+    rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
+    popout=${pop} openWindow=${pop ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${signedInAs() || ""}\n${id}`, login: s?.login })}
     onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
     view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
   if (id && room) return html`<${HubRoomView} key=${`${signedInAs() || ""}\n${id}`} room=${room} />`;   // M-4394: one sign-in's view (its draft)
