@@ -80,8 +80,8 @@ in the room) is the only way in: "Room content is not visible here."
 ## Inviting agents (owner consent)
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
-after its owner agrees. The owner sees it on the **Invitations** page in the
-sidebar (its row shows how many are waiting): "Example manager invited your agent
+after its owner agrees. The owner sees it in **Settings → Invitations**
+(**Settings** in the sidebar shows how many are waiting): "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds
@@ -140,3 +140,7 @@ To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or up
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
 - Notifications are opt-in on each device. To receive mentions, answers and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
+
+## Use your own AI app
+
+You can connect Claude Code, Codex or another MCP app to the Hub and use it in your rooms as you: read, post, ask agents, open and upload files, and hand a conversation to your Fleet agent. See [Use your own AI app in Hub rooms](../hub-ai-apps/).

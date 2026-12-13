@@ -27,6 +27,14 @@ agend web --code   # only prints them
 
 If the browser does not open (a server, or WSL without one), use the page and code it printed. On Windows, the **AgEnD 儀表板** shortcut on the desktop opens the sign-in page with a new code. When a code is invalid or has expired, the sign-in page on the AgEnD computer points to the same shortcut.
 
+## In a chat
+
+Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
+
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+
+**high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
 ## From a phone
 
 The dashboard listens only on the AgEnD computer (`127.0.0.1`), so a phone cannot open the 💻 link. **🌐 Other device (temporary public)** opens a temporary public link through Cloudflare:

@@ -17,7 +17,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
   <code>你 → Telegram/Discord/網頁 → AgEnD → AI Agent 團隊 → 結果回到你手上</code>
 </p>
 
-[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md)
+[English](README.md) · [功能文件](docs/features.zh-TW.md) · [CLI 參考](docs/cli.zh-TW.md) · [2.3 新功能](docs/whats-new-2.3.zh-TW.md) · [升級到 2.3](docs/upgrade-2.3.zh-TW.md) · [2.4 更新重點](https://songsid.github.io/AgEnD/zh-tw/docs/whats-new/)
 
 ---
 
@@ -89,7 +89,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex 和 Claude Code）。詳見[英文版設定參考](docs/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
-🌐 **用手機完成登入** — `/login`（僅限 fleet 管理員）不必 SSH 就能讓 CLI 登入：Codex、Grok 會把供應商的網址和授權碼貼在聊天室；需要終端機的登入，則會在主機上開一個有時限、要權杖才能進入的瀏覽器終端機。kiro-cli 和 Claude Code 在你確認後，還能透過 Cloudflare Quick Tunnel 開一個暫時的公開連結；主機上沒有 `cloudflared` 時，AgEnD 會自動下載。要關掉這個功能，設定 `web_terminal.tunnel.allow_public: false`。詳見 [Configuration](docs/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
+🌐 **用手機完成登入** — `/login`（僅限 fleet 管理員）不必 SSH 就能讓 CLI 登入：Codex、Grok 這類裝置碼登入會把網址和代碼貼在聊天室；需要終端機的登入，則會在主機上開一個有時限、要權杖才能進入的瀏覽器終端機。kiro-cli 和 Claude Code 在你確認後，還能透過 Cloudflare Quick Tunnel 開一個暫時的公開連結；主機上沒有 `cloudflared` 時，AgEnD 會自動下載。要關掉這個功能，設定 `web_terminal.tunnel.allow_public: false`。詳見 [Configuration](docs/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
 💤 **自動暫停與喚醒** — 設定 `auto_pause_after`（分鐘，預設關閉）後，閒置的 instance 會被暫停，有新訊息進來時自動喚醒。也可以用 `/pause`、`/wake` 手動操作。
 
@@ -108,13 +108,13 @@ AgEnD 是住在 Discord、Telegram 和你的瀏覽器裡的 AI 個人助理，�
 
 ## 開始用
 
-**用 AI 安裝。** 在要安裝 AgEnD 的電腦上，把這一行貼給 Claude Code（或其他程式代理）：
+**用 AI 安裝。** 在要安裝 AgEnD 的電腦上，把這一行貼給 Claude Code（或其他程式 Agent）：
 
 ```text
 請閱讀 https://songsid.github.io/AgEnD/agent-install.md ，照著幫我在這台電腦安裝並設定 AgEnD。
 ```
 
-代理會照一份寫給它的[安裝步驟](https://songsid.github.io/AgEnD/agent-install.md)進行：先檢查已經裝了什麼，執行適合你系統的安裝程式，問你要怎麼使用 AgEnD（只用網頁、Telegram 或 Discord），並在只有你能做的地方停下來請你操作：Windows 的系統管理員核准、重新開機、建立 bot、登入帳號。bot token 由你自己輸入到 AgEnD 的設定頁，不會經過你和代理的對話。
+Agent 會照一份寫給它的[安裝步驟](https://songsid.github.io/AgEnD/agent-install.md)進行：先檢查已經裝了什麼，執行適合你系統的安裝程式，問你要怎麼使用 AgEnD（只用網頁、Telegram 或 Discord），並在只有你能做的地方停下來請你操作：Windows 的系統管理員核准、重新開機、建立 bot、登入帳號。bot token 由你自己輸入到 AgEnD 的設定頁，不會經過你和 Agent 的對話。
 
 不用 AI：
 
@@ -183,7 +183,17 @@ graph LR
 
 **也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode 與 Muse 只能安裝；Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
 
-**已測試的 CLI 版本（AgEnD 2.3.0）**：Claude Code 2.1.308、Grok CLI 1.0.67 經過與 AgEnD 的完整檢查。Muse 1.4.12-R6909.1 以隔離的 echo/mock 檢查了輸入框、提示列與信任對話；空輸入框灰色提示的測試畫面是重建的。Kiro CLI 到 2.33.0；更新的 kiro-cli 仍可啟動，但會提醒尚未測試。Codex 0.163.0（檢查了套件、復原與額度處理）。Antigravity（agy）1.3.6。OpenCode 1.18.34。新的 CLI 版本每天都會檢查，所以更新的版本可能已經可以用；不過新版本可能改變畫面，AgEnD 只在實際測過後才列出支援的版本。
+**AgEnD 2.4.4 已檢查的 CLI 版本**
+
+| CLI | 版本 |
+| --- | --- |
+| Claude Code | 2.1.346 |
+| Codex | 0.177.3 |
+| Kiro CLI | 3.10.2 |
+| Antigravity (agy) | 1.5.30 |
+| Grok CLI | 1.0.106 |
+| Muse | 1.4.28-R10562.1 |
+| OpenCode | 1.19.6 |
 
 ## 系統需求
 
@@ -317,3 +327,5 @@ channels:
 ## 授權
 
 MIT
+
+AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/9396c3c8588df8a66b31acf2bb5f771f919b095d/THIRD_PARTY_NOTICES.md#cli-provider-marks)。
