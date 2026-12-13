@@ -1,3 +1,5 @@
+import { bindSecretOperation, consumeSecretOperation, secretEventName } from "./secret-events.js";
+import type { SecretTarget, SecretResult } from "../secret-transfer.js";
 import { retireQuestion, OPEN_DELIVERIES } from "./delivery-state.js";
 import { previewSharePage, type PreviewPage } from "../preview-share-source.js";
 import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
@@ -363,6 +365,10 @@ export class HubGroupRooms {
     }
     let system: RoomSystemEvent | undefined = row.author_kind === "system" && ["room-created", "member-joined", "admin-joined", "poll-closed", "app-rate-limited"].includes(row.author_id)
       ? { kind: row.author_id as "room-created" | "member-joined" | "admin-joined" | "poll-closed" | "app-rate-limited", name: row.author_name } : undefined;
+    if (row.author_kind === "system" && row.author_id === "secret-sent") {
+      const event = read(db => db.prepare("SELECT agent_name FROM hub_room_secret_events WHERE post_id=?").get(row.id)) as { agent_name: string } | undefined;
+      if (event) system = { kind: "secret-sent", name: row.author_name, agent: event.agent_name };
+    }
     if(row.author_kind==="system"&&row.author_id==="purpose-changed"){
       const event=read(db=>db.prepare("SELECT purpose FROM hub_room_purpose_events WHERE post_id=?").get(row.id)) as {purpose:string}|undefined;
       if(event)system={kind:"purpose-changed",name:row.author_name,purpose:event.purpose};
@@ -683,6 +689,37 @@ export class HubGroupRooms {
       VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`).run(row);
     return row;
   }
+  bindSecret(operation: string, target: SecretTarget): void {
+    this.core.atomic(db => bindSecretOperation(db, operation, target, this.core.now()));
+  }
+
+  /** Only a confirmed save or its authenticated status check calls this. No generic post,
+   * mentions, notification delivery or agent input. Neither id is a client idempotency key. */
+  confirmSecret(operation: string, t: SecretTarget, result: SecretResult, eligible: (db: DB) => boolean): void {
+    if (result.state !== "stored") return;
+    const post = this.core.atomic((db, tx) => {
+      if (!eligible(db) || !consumeSecretOperation(db, operation, t) || t.source !== "room") return;
+      const room = t.conversation;
+      const me = personKeyString({ realm: t.realm, objectId: t.person });
+      const e = readExposure(db, t.exposure);
+      if (!e || e.fleet_id !== t.fleet || e.source_kind === "personal" || exposureOf(e).state !== "published" ||
+          this.room(db, room).archived || !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?")
+            .get(room, t.exposure, e.owner)) return;
+      this.member(db, room, me);
+      const name = secretEventName(this.name(db, me)), agent = secretEventName(e.display_name);
+      if (!name || !agent) return;
+      const row = this.insert(db, tx, room, { kind: "system", id: "secret-sent", subject: "system", name },
+        name + " sent a secret to " + agent);
+      this.core.deps.content.bindMessage?.(tx, row.content_ref, row.id);
+      this.core.audit(tx, { requestId: operation, actor: { kind: "person", person: personFromString(me) },
+        action: "room.secret-sent", result: "completed", roomId: room, messageId: row.id, exposureId: t.exposure });
+      db.prepare("INSERT INTO hub_room_secret_events(post_id,operation,agent_name) VALUES(?,?,?)").run(row.id, operation, agent);
+      return row;
+    });
+    if (post) this.emit({ type: "message.added", roomId: post.room_id,
+      data: { roomId: post.room_id, message: this.projection(post) }, sequence: post.sequence });
+  }
+
   private recordPurpose(db:DB,tx:HubTx,id:string,me:string,purpose:string,requestId:string):PostRow{
     const name=this.name(db,me),text=purpose?`${name} set the purpose: ${purpose}`:`${name} cleared the purpose.`;
     const post=this.insert(db,tx,id,{kind:"system",id:"purpose-changed",subject:me,name},text);

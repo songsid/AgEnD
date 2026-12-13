@@ -1,3 +1,4 @@
+import { HUB_SECRET_EVENTS_MIGRATION } from "../rooms/secret-events.js";
 import { HUB_EMAIL_ACTIVITY_MIGRATION } from "../email/schema.js";
 import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
@@ -135,6 +136,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_ROOM_MEMBER_AGENTS_MIGRATION,
   HUB_ROOM_HISTORY_MIGRATION,
   HUB_ROOM_PURPOSE_MIGRATION,
+  HUB_SECRET_EVENTS_MIGRATION,
   HUB_ROOM_AGENTS_MIGRATION,
   HUB_SHARING_WITHDRAWAL_MIGRATION,
   HUB_ROOM_RETRY_MIGRATION,
