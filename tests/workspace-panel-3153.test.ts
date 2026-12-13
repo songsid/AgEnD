@@ -595,3 +595,14 @@ it("switches comparison, separates drafts and sends the selected task and commit
   const { reviewCard } = await import("../src/ui/workspace-review.js");
   expect(reviewCard(sent[0].message, "w", String)).toContain("Since this task started (#M-1)");
 });
+
+it.each([null, { code: "M-2", sha: null }])("explains a missing task baseline (%j) and a missing local fork", async task => {
+  serve({ "changes:": [200, { ...CHANGES, comparison: { base: "head", task, fork: null } }] });
+  const doc = await chat();
+  panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+  await settleAll();
+  const picker = doc.querySelector(".ws-base");
+  expect(picker.querySelectorAll("option[disabled]")).toHaveLength(2);
+  expect(picker.textContent).toContain(task ? "No starting commit" : "hasn’t claimed a task");
+  expect(picker.textContent).toContain("No common starting commit");
+});
