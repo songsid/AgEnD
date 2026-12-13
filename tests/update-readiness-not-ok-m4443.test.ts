@@ -80,13 +80,20 @@ describe("M-4443 preflightNotOkLines", () => {
     expect(preflightNotOkLines(summarize(base, 1), en)).toEqual([]);
   });
 
-  it("cli prints the lines under \"Today's updater runs\" only for a readiness result that isn't self, in English", () => {
+  it("keeps check IDs and translates failures, absent results and unknown reasons", () => {
+    const rows = swap(base, { id: "P9", ok: false, code: "container" }, { id: "P1", ok: false }).filter(c => c.id !== "P2");
+    expect(preflightNotOkLines(summarize(rows, 1), (key, ...args) => tForLocale("zh-TW", key, ...args))).toEqual([
+      "P1 檢查失敗。檢查結果未提供原因。", "P9 檢查失敗。AgEnD 在容器裡執行；請更新映像檔。", "P2 未檢查「是否只有這個 Fleet 使用這份 AgEnD 資料夾和安裝資料夾」。",
+    ]);
+  });
+
+  it("cli uses the fleet language for the fallback and non-self checks", () => {
     const src = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf-8");
-    const at = src.indexOf("Today's updater runs:");
+    const at = src.indexOf('t("update.terminal.fallback"');
+    expect(at).toBeGreaterThan(0);
     const block = src.slice(at, at + 900);
     expect(block).toMatch(/readiness && readiness\.source !== "none" && readiness\.preflight\.class !== "self"/);
-    expect(block).toMatch(/preflightNotOkLines\(readiness\.preflight, \(key, \.\.\.args\) => tForLocale\("en", key, \.\.\.args\)\)/);
-    // Prism #5194 P2: the diagnostic sits in a try whose catch only goes on — nothing in it can stop the hand-off.
-    expect(block).toMatch(/try \{\s*const \[\{ preflightNotOkLines \}[\s\S]*?\} catch \{ \/\* the checks go unnamed; the update goes on \*\/ \}/);
+    expect(block).toContain("preflightNotOkLines(readiness.preflight, t)");
+    expect(block).toMatch(/try \{\s*const \{ preflightNotOkLines \} = await import\("\.\/update-readiness\.js"\);[\s\S]*?\} catch \{ \/\* the checks go unnamed; the update goes on \*\/ \}/);
   });
 });

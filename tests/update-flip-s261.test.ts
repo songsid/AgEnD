@@ -220,7 +220,9 @@ describe("Prism #5177 round 3 / leader: no shared write without the home lock, n
     expect(action.indexOf("The update transaction can't run here")).toBeGreaterThan(stop);
     expect(cli.match(/\.\.\.\(heldHome \? \{ heldHome: \{ installPrefix: heldHome\.installPrefix, retarget: \(prefix: string\) => retargetHome\(prefix\) \} \} : \{\}\),/g)).toHaveLength(2);
     expect(action).toMatch(/updateRecordOutcome\(words\.exitCode \? "failed" : "complete"/);
-    expect(action).toMatch(/the fleet isn't idle — nothing was changed\.`;\s*console\.error\(line\);\s*failUpdateRecord\(line\.trim\(\)\);/);
+    // The terminal is localized, but progress consumers keep the original trimmed English error.
+    expect(action).toContain("failUpdateRecord(`✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`);");
+    expect(action).toMatch(/if \(waited === "timeout"\) \{\s*console\.error\(`  ✗ \$\{t\("update\.terminal\.timeout", targetVersion\)\}`\);\s*failUpdateRecord\(/);
     expect(cli).toMatch(/function updateRecordOutcome\([^)]*\): boolean \{\s*if \(ownRecordStartedAt !== null\) return setRecordOutcome\(DATA_DIR, ownRecordStartedAt, \[process\.pid\], stage, details\);/);
     const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(fm).toMatch(/\.\.\.\(own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\) \} : \{\}\),/);

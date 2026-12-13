@@ -454,7 +454,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
   // A web Go back's record is the fleet's: it is marked waiting, never given a stage here (the fleet writes those).
   const waited = await waitForIdleFleetBeforeUpdate(false);
   if (waited !== "go-on") {
-    console.error(waited === "timeout" ? "  ✗ Not gone back: the fleet isn't idle. Nothing was changed." : "  ✗ Not gone back: a restart or another update took over while it waited. Nothing was changed.");
+    console.error(`  ✗ ${t(waited === "timeout" ? "update.terminal.backBusy" : "update.terminal.backReplaced")}`);
     process.exitCode = 1; return;
   }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
@@ -2158,7 +2158,7 @@ program
           // Fable #4854 R1: with no fleet, P3 judges the unit this update would start the new generation through.
           runLocal: opts => rd.runUpdatePreflight({ ...opts, noFleetUnit: service.kind === "systemd" && service.owned?.kind === "systemd"
             ? { manager: service.system ? "system" : "user", unit: service.owned.unit } : null }, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
-        });
+        }, getLocale());
       }
       const choice = phase.selectUpdatePhase({
         switchedOn,
@@ -2171,16 +2171,17 @@ program
         requestContext: switchedOn ? (await import("./update-request-context.js")).updateRequestContextMode(DATA_DIR) : "off",
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
-      });
+      }, getLocale());
       // With the switch on, say why today's updater runs (a readiness check that had no answer says that too).
       if (switchedOn && "phase" in choice && choice.phase === 1) {
-        console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update that couldn't claim the machine keeps it" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
+        const reason = UPDATE_LAUNCH.chat ? t("update.terminal.chat") : readiness?.source === "none" ? readiness.reason : choice.why;
+        console.log(`  ℹ ${t("update.terminal.fallback", reason)}`);
         // M-4443: the readiness check is why (the first condition after the switch): name the checks that weren't ok.
         if (readiness && readiness.source !== "none" && readiness.preflight.class !== "self") {
           // Prism #5194: a diagnostic only — whatever it meets, it never stops the hand-off to the selected updater.
           try {
-            const [{ preflightNotOkLines }, { tForLocale }] = await Promise.all([import("./update-readiness.js"), import("./locale.js")]);
-            for (const line of preflightNotOkLines(readiness.preflight, (key, ...args) => tForLocale("en", key, ...args))) console.log(`    · ${line}`);
+            const { preflightNotOkLines } = await import("./update-readiness.js");
+            for (const line of preflightNotOkLines(readiness.preflight, t)) console.log(`    · ${line}`);
           } catch { /* the checks go unnamed; the update goes on */ }
         }
       }
@@ -2200,14 +2201,14 @@ program
         // S-312: the wait comes first, so the record isn't "in progress" (alerts held back, its 15 minutes running) for it.
         const waited = await waitForIdleFleetBeforeUpdate(true);
         if (waited === "superseded") {
-          console.error("  ✗ Not updated: a restart or another update took over while it waited. Nothing was changed.");
+          console.error(`  ✗ ${t("update.terminal.replaced")}`);
           process.exitCode = 1;
           return;
         }
+        // The progress record keeps its original English error regardless of the terminal language.
         if (waited === "timeout") {
-          const line = `  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`;
-          console.error(line);
-          failUpdateRecord(line.trim());   // Prism #5177: before any claim — the launch's own record only
+          console.error(`  ✗ ${t("update.terminal.timeout", targetVersion)}`);
+          failUpdateRecord(`✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`);
           process.exitCode = 1;
           return;
         }
