@@ -197,10 +197,10 @@ So a beta never moves `latest`.
     - Close the version's issues.
     - Announce the release.
 
-## Known gaps (as of 2026-10-26)
+## Known gaps
 
-- `docs/release-notes/` has only 2.2.0 (and 2.2.0-alpha.1). The 2.3.0 and
-  2.3.1 notes exist only as GitHub releases.
+The local archive includes 2.2.0-alpha.1, 2.2.0 and 2.4.0 in both languages.
+For 2.3.x and 2.4.1 through 2.4.3, check [GitHub Releases](https://github.com/songsid/AgEnD/releases).
 
 ## Suggested follow-up
 

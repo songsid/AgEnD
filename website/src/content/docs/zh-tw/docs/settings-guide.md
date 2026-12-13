@@ -44,6 +44,8 @@ description: 依照儀表板分頁順序，查找設定的位置、預設值與�
 
 ## Agent
 
+「high（預設）」表示 這個 Agent 沒有指定推理強度，CLI 回報目前使用 high。你指定的強度會優先顯示。支援推理強度的 Agent 在你未指定、CLI 也未回報時會顯示「auto」。
+
 Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 和狀態篩選預設都是「全部」。可搜尋名稱，再用「清除篩選」回到完整清單。
 
 - **新增 Agent** 選擇後端、執行環境、帳號、模型、名稱與工作資料夾。資料夾留空時使用 Agent 自己的工作空間。第一次建立 General 和聊天連線也可使用設定精靈。「啟動」、「停止」、「暫停」與「喚醒」作用於所選 Agent。「刪除」會先列入待儲存變更，並說明受影響的聊天主題。
@@ -74,6 +76,10 @@ Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對�
 - **供應商 API 金鑰**屬於 AgEnD 主機。管理功能預設關閉（`web.provider_secrets`）；啟用後管理員可驗證並套用金鑰，供新程序使用。訂閱帳號的具名設定檔另外管理。[Fleet 維運](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.zh-TW.md)
 
 ![AI 帳號與金鑰分頁](/AgEnD/assets/settings-guide/accounts.zh-TW.png)
+
+## AgEnD 連接器
+
+在執行 AgEnD 的電腦上，開啟儀表板的「設定 → AgEnD 連接器」。新增或匯入 MCP 伺服器，測試連線、檢查工具並選擇能使用它的 Agent。重新啟動這些 Agent 後生效。工具清單有變動時，請再檢查一次。
 
 ## Agent 共用設定
 

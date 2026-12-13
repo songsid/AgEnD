@@ -347,9 +347,11 @@ Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. No
 Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
 managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
 
+The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` that invoke `rm` or `unlink` directly. The variable rule applies to `pushd` too. Even with a literal directory, a later `rm`, `rmdir` or `unlink` in the same command after `cd` or `pushd` is denied. Run the deletion separately with a literal path. The guard also refuses `rmdir .` and `rmdir ./`.
+
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`
-  and `cd` on a variable that may be empty before Claude Code runs them.
+  and `cd` on a variable that may be empty before Claude Code or Codex runs them.
 - Can't: run the command for the agent, or approve it on the person's behalf.
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
   `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`.
