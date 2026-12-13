@@ -70,9 +70,13 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
   A usage read can join or start that check and waits up to four seconds. When status confirms a signed-in account
   but the expiry stays unchanged, the retry delay starts at two minutes and doubles up to one hour.
   Renewal, a manual press or a new sign-in resets the delay. Neither automatic path can send a prompt.
-- **Renew now** is available to an administrator when the usage access token is due or expired. The hint explains
+- In AI subscription usage, the refresh button for a Claude setup-token account shows the possible quota cost
+  in its tooltip and accessible label. An administrator pressing it also requests the manual renewal below
+  when the separate usage sign-in is due. Other accounts and automatic reads only refresh usage.
+- In Settings, **Renew now** is available to an administrator when the usage access token is due or expired. The hint explains
   the possible quota use before the person presses it. The press runs the status check first. If that succeeds
-  with the same due expiry and the grant is still present, AgEnD rechecks the session and account, then runs
+  with an unknown expiry, the check ends there. If the same known expiry is past or within five minutes
+  and the grant is still present, AgEnD rechecks the session and account, then runs
   one bounded Claude Haiku request asking for OK in the usage folder. Tools, MCP servers and session persistence
   are disabled. AgEnD checks the file again and discards the model output.
 - The setup-token and the agents' folders are never used for renewal. Disconnect, code-paste sign-in and manual

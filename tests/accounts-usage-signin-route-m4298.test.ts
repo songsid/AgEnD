@@ -21,7 +21,8 @@ describe("POST /ui/accounts/claude-usage", () => {
     const disconnect = vi.fn(async (_p: string, _by: string) => true);
     const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
-    const ctx = { webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
+    const refresh = vi.fn(async (_id: string, _generation: number, _current: () => boolean, _renewIfDue: boolean) => ({ providers: [], result: null }));
+    const ctx = { refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
@@ -39,8 +40,35 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { sessions, add, keep, disconnect, renew, check, token, origin, session, call };
+    return { sessions, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
   }
+
+  it("requires admin and CSRF, and distinguishes an explicit quota-aware press from an older tab", async () => {
+    const f = await fixture(), path = "/ui/accounts/usage-refresh?keys=1", body = { id: "claude:work" };
+    for (const tier of ["guest", "read"] as const) expect((await f.call("POST", f.session(tier), body, path)).status).toBe(403);
+    const { "x-agend-csrf": _csrf, ...headers } = f.session();
+    expect((await f.call("POST", headers, body, path)).status).toBe(401);
+    expect((await f.call("POST", f.session(), { ...body, renew: true }, path)).status).toBe(400);
+    expect(f.refresh).not.toHaveBeenCalled();
+    expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false);
+    expect((await f.call("POST", f.session(), { ...body, renewIfDue: true }, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
+    expect(f.renew).not.toHaveBeenCalled();
+  });
+  it("withdraws fallback permission and refuses the response when a refresh session is revoked", async () => {
+    const f = await fixture(), headers = f.session();
+    const fallback = vi.fn();
+    f.refresh.mockImplementationOnce(async (_id, _generation, current, renewIfDue) => {
+      expect(current()).toBe(true);
+      f.sessions.revokeAll();
+      if (renewIfDue && current()) fallback();
+      return { providers: [], result: null };
+    });
+    expect(await f.call("POST", headers, { id: "claude:work", renewIfDue: true }, "/ui/accounts/usage-refresh"))
+      .toEqual({ status: 409, body: { error: "accounts_session_changed" } });
+    expect(fallback).not.toHaveBeenCalled();
+  });
 
   it("the admin session sets the switch and disconnects — never + Add account", async () => {
     const f = await fixture();

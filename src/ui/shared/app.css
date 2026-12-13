@@ -2143,6 +2143,11 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-cgroup.is-collapsed > .u-cg-head { padding-bottom: 7px; }
 .u-crow.is-one { flex-direction: row; align-items: center; gap: var(--s-3); }
 .u-crow.is-one > .u-crow-head { flex: 0 0 32%; min-width: 0; }
+/* The rail can be 295px wide. Size the meter tracks in the percent's type
+   size so the name, controls and bar still fit alongside the reset time. */
+.u-crow.is-one:has(.u-account-refresh) { gap: 6px; }
+.u-crow.is-one:has(.u-account-refresh) > .u-cm { font-size: var(--fs-sm); column-gap: 3px; }
+.u-crow.is-one > .u-crow-head:has(.u-account-refresh) { flex-basis: 42%; gap: 3px; }
 .u-crow.is-one > .u-crow-head .u-crow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u-crow.is-one .u-plan { display: none; }   /* one line: the name gets the room; the plan is in the full rows */
 /* M-3288: one line — the cached mark is a clock (its words the tooltip and read aloud), so the name and the ⓘ keep room
@@ -2167,6 +2172,13 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   text-align: left; cursor: pointer; }
 .u-crow-open:focus-visible { outline: none; }
 /* The name never gives way to the plan (#2415); the reset keeps its room on the right. */
+.icon-btn.u-account-refresh { flex: none; width: 26px; height: 26px; padding: 0; color: var(--text-3); }
+.u-account-refresh[aria-busy="true"] { color: var(--accent); cursor: progress; }
+@keyframes usage-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .u-account-refresh[aria-busy="true"] svg { animation: usage-spin 1s linear infinite; }
+}
+.u-account-result { padding: var(--s-2) var(--s-3); }
 .u-crow-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .u-crow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-semibold); color: var(--text); }
 .u-crow .u-plan { flex: 0 100 auto; min-width: 22px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
