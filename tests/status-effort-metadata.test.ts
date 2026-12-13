@@ -316,7 +316,6 @@ describe("FleetManager status composers", () => {
     expect(["effort_observed" in by.inherited, "effort_observed" in by.stopped]).toEqual([false, false]);
     expect([fm.observedEffortFor("claude"), fm.observedEffortFor("claudeset"), fm.observedEffortFor("claudequiet"), fm.observedEffortFor("worker")]).toEqual(["high", null, null, null]);
     assertPure();
-    for (const name of ["claude", "claudeset", "claudequiet", "worker"]) rmSync(join(root, "instances", name, "statusline.json"), { force: true });
   });
   it("M-4466: /api/fleet (Settings) says the observed level beside \"auto\"", () => {
     const fm = fleet(); const token = "a".repeat(48);
@@ -334,7 +333,6 @@ describe("FleetManager status composers", () => {
     expect([by.claude.effort, by.claude.effort_observed]).toEqual(["auto", "xhigh"]);
     expect([by.worker.effort, "effort_observed" in by.worker]).toEqual(["max", false]);
     assertPure();
-    rmSync(join(root, "instances", "claude", "statusline.json"), { force: true });
   });
   it("keeps the running build snapshot across updater replacements and omits it on the public gateway", () => {
     const fm = fleet(), token = "a".repeat(48), running = fm.currentBuild;
