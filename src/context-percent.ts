@@ -49,22 +49,27 @@ export function parseMuseContextPercent(pane: string): number | null {
   const lines = pane.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    // Post-compaction: older lines (a stale high CONTEXT row) must not stick.
-    if (/context\s+compacted/i.test(line)) return null;
-    if (!/context/i.test(line)) continue;
-    const left = line.match(/context\s+(\d+)%\s+left/i);
+    // Post-compaction: the real marker is a system notice line starting with
+    // "Context compacted" (binary-pinned), never a prompt echo ("❯ …?") or a
+    // question about compaction. Everything above it is pre-compaction stale.
+    if (/^[\s│]*context compacted\b/i.test(line)) return null;
+    // All three value forms are anchored to the real status row: the CONTEXT
+    // label at line start (modulo box drawing/padding) with the value in
+    // field position right after it. Prose mentioning context elsewhere
+    // ("context 100% used?", "4 used / 4 slots in context menu") must not read.
+    const left = line.match(/^[\s│]*context\s+(\d+)%\s+left\b/i);
     if (left) {
       const remaining = parseInt(left[1], 10);
       if (remaining >= 0 && remaining <= 100) return 100 - remaining;
       continue;
     }
-    const used = line.match(/context\s+(\d+)%\s+used/i);
+    const used = line.match(/^[\s│]*context\s+(\d+)%\s+used\b/i);
     if (used) {
       const percentage = parseInt(used[1], 10);
       if (percentage >= 0 && percentage <= 100) return percentage;
       continue;
     }
-    const ratio = line.match(/([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)/);
+    const ratio = line.match(/^[\s│]*context\s+([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)/i);
     if (ratio) {
       const usedTokens = tokenCount(ratio[1]);
       const totalTokens = tokenCount(ratio[2]);

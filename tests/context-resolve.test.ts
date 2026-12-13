@@ -224,6 +224,36 @@ describe("muse strict context parser (M-4489)", () => {
     expect(parseMuseContextPercent(pane)).toBeNull();
   });
 
+  // Prism P2 on #5244: the first strict cut still read prose. The row forms
+  // are anchored to the CONTEXT label in field position, and the reset only
+  // fires on the real marker — a system notice line starting with
+  // "Context compacted" ("Context compacted" is binary-pinned in muse 1.4.28).
+  it("ignores a prose question naming a percentage", () => {
+    const pane = ["Context compacted", "❯ why does the dashboard say context 100% used?", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("ignores a tool line with a ratio and the words", () => {
+    const pane = ["Context compacted", "Tool: 4 used / 4 slots in context menu", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("a question about compaction does not reset a valid row", () => {
+    const pane = ["│  CONTEXT        86% left · normal", "❯ when is context compacted?", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(14);
+  });
+
+  it("a fresh status after the real marker reads", () => {
+    const pane = [
+      "│  CONTEXT        0% left · 1008K used / 1008K · normal",
+      "Context compacted",
+      "summary here",
+      "│  CONTEXT        95% left · 50K used / 1008K · normal",
+      MUSE_FOOTER,
+    ].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(5);
+  });
+
   it("a CONTEXT row with no compaction marker still reads", () => {
     expect(parseMuseContextPercent("│  CONTEXT        0% left · 1008K used / 1008K · normal")).toBe(100);
     expect(parseMuseContextPercent("│  CONTEXT        5% used · normal")).toBe(5);
