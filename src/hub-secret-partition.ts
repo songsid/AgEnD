@@ -31,8 +31,8 @@ export class HubSecretPartition {
     if (!parsed.success) throw new AgentSecretError("refused");
     this.display = [...display.replace(/[^\p{L}\p{M}\p{N} .-]/gu, " ").replace(/ +/g, " ").trim()].slice(0, 48).join("");
     this.identity = Object.freeze(parsed.data);
-    const { issuer, realm, person } = this.identity;
-    this.segment = createHash("sha256").update(framed([issuer, realm, person])).digest("hex").slice(0, 32);
+    const { issuer, realm, person, generation } = this.identity;
+    this.segment = createHash("sha256").update(framed([issuer, realm, person, generation])).digest("hex").slice(0, 32);
     this.reference = "hub/" + [realm, person].map(encodeURIComponent).join("/");
     Object.freeze(this);
   }

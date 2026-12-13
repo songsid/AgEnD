@@ -45,3 +45,26 @@ it("covers overlapping values and counts the eight-character threshold in code p
   mask.remember("token", ["abcdefgh", "defghijk", "😀".repeat(8)]);
   expect(mask.delivery().redact("abcdefghijk " + "😀".repeat(8))).toBe("«…» «…»");
 });
+
+it("masks lowercase percent escapes without lowercasing literal text", () => {
+  const mask = new HubSecretMask();
+  mask.remember("A/token", [value]);
+  expect(mask.delivery().redact(encodeURIComponent(value).replace(/%../g, s => s.toLowerCase()))).toBe("«…»");
+});
+
+it("masks values embedded at every Base64 byte alignment in either alphabet", () => {
+  const mask = new HubSecretMask();
+  const token = "fixture-🦊-長い-value";
+  mask.remember("A/token", [token]);
+  const d = mask.delivery();
+  for (const prefix of ["", "a", "u:", "user:", '{"token":"']) {
+    for (const suffix of ["", "\n", '"}', "zz"]) {
+      for (const format of ["base64", "base64url"] as const) {
+        const encoded = Buffer.from(prefix + token + suffix).toString(format);
+        const result = d.redact("Basic " + encoded);
+        expect(result).toContain("«…»");
+        expect(result.length).toBeLessThan(encoded.length);
+      }
+    }
+  }
+});
