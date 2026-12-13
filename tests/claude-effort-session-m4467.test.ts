@@ -241,7 +241,7 @@ describe("applyEffort on a Claude agent: its own effort, never the profile's", (
     vi.useFakeTimers();
     const f = fleet({ outcome: "not_confirmed", reason: "statusline", restored: false });
     f.setState("working");
-    expect(await f.fm.applyEffort("cc", "high")).toMatch(/Saved cc effort as `high`\. It takes effect when cc is next idle\./);
+    expect(await f.fm.applyEffort("cc", "high")).toMatch(/Saved effort `high` for cc\. It takes effect when cc is next idle\./);
     await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 3);
     expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
     f.setState("idle");
@@ -253,14 +253,14 @@ describe("applyEffort on a Claude agent: its own effort, never the profile's", (
     const f = fleet("silent");
     const reply = f.fm.applyEffort("cc", "xhigh");
     await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_REPLY_MS + 10);
-    expect(await reply).toMatch(/Saved cc effort as `xhigh`\. It takes effect when cc is next idle\./);
+    expect(await reply).toMatch(/Saved effort `xhigh` for cc\. It takes effect when cc is next idle\./);
     f.fm.runtimeSwitchWaiters.get(f.sent[0].id)?.({ outcome: "switched", restored: false });
     await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 2);
     expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
   });
   it("a ClassicBot room (its launch does not carry the effort): not confirmed is said, never restarted into the old one", async () => {
     const f = fleet({ outcome: "not_confirmed", reason: "picker", restored: false });
-    expect(await f.fm.applyClaudeEffortInSession("room", "low")).toMatch(/room did not take effort `low` in its running session, so nothing changed/);
+    expect(await f.fm.applyClaudeEffortInSession("room", "low")).toMatch(/room didn't apply effort `low` in its running session, so nothing changed/);
     expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
   });
 });
