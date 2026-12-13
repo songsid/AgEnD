@@ -39,31 +39,38 @@ function readNotes(key) {
 
 export function reviewDrafts(handle, instance, base, branch) {
   const key = handle ? keyOf(handle, instance, base, branch) : null;
-  let notes = new Map(), clientId, discarded = false;
-  try { if (key) ({ notes, clientId } = readNotes(key)); } catch { /* corrupt or blocked storage */ }
-  function write(rows, attempt) {
-    if (rows.size) localStorage.setItem(key, JSON.stringify({ rows: [...rows.values()], clientId: attempt }));
+  let notes = new Map(), attempt, discarded = false;
+  try {
+    if (key) {
+      const saved = readNotes(key);
+      notes = saved.notes;
+      if (saved.clientId) attempt = { clientId: saved.clientId, rows: [...notes.values()] };
+    }
+  } catch { /* corrupt or blocked storage */ }
+  function write(rows, clientId) {
+    if (rows.size) localStorage.setItem(key, JSON.stringify({ rows: [...rows.values()], clientId }));
     else localStorage.removeItem(key);
   }
   return {
     notes,
-    // Save the retry identity with exactly the submitted draft, before starting the
-    // POST. A reload after losing the response must not create a second message.
+    // The first attempt binds a client ID to an ordered batch. Resolve both before
+    // formatting: a second tab may have opened these editors in another order.
     begin(fresh) {
-      if (!key || discarded) return fresh;
-      if (clientId) return clientId;
+      if (attempt) return attempt;
+      const submitted = new Map([...notes].filter(([, note]) => note.text.trim()));
+      attempt = { clientId: fresh, rows: [...submitted.values()] };
+      if (!key || discarded) return attempt;
       try {
         const stored = readNotes(key);
-        // Opening X before typing on Y can give the editors a different order
-        // from storage. Compare by anchor, then save the order the agent receives.
-        const submitted = new Map([...notes].filter(([, note]) => note.text.trim()));
-        if (submitted.size === stored.notes.size && [...submitted].every(([id, note]) =>
-          stored.notes.get(id)?.text === note.text)) {
-          clientId = stored.clientId || fresh;
-          write(submitted, clientId);
+        if (submitted.size !== stored.notes.size || [...submitted].some(([id, note]) =>
+          stored.notes.get(id)?.text !== note.text)) return attempt;
+        if (stored.clientId) {
+          attempt = { clientId: stored.clientId, rows: [...stored.notes.values()] };
+        } else {
+          write(submitted, fresh);
         }
-      } catch { /* the queue still retains the ID in memory */ }
-      return clientId || fresh;
+      } catch { /* keep this attempt in memory */ }
+      return attempt;
     },
     edit(anchor, value) {
       if (discarded) return;
@@ -72,7 +79,7 @@ export function reviewDrafts(handle, instance, base, branch) {
       if (value == null) notes.delete(id);
       else notes.set(id, { ...anchor, text: value });
       if (value === previous) return; // opening an empty editor is local to this tab
-      clientId = null;
+      attempt = null;
       if (!key) return;
       try {
         // Update just this anchor. Another tab may have edited a different file.
@@ -84,8 +91,8 @@ export function reviewDrafts(handle, instance, base, branch) {
       } catch { /* the in-memory editor still works */ }
     },
     sent(submitted) {
-      const sentId = clientId;
-      clientId = null;
+      const sentId = attempt?.clientId;
+      attempt = null;
       notes.clear();
       if (discarded || !key) return;
       try {
@@ -100,6 +107,7 @@ export function reviewDrafts(handle, instance, base, branch) {
     },
     discard() {
       discarded = true;
+      attempt = null;
       notes.clear();
       try { if (key) localStorage.removeItem(key); } catch { /* storage blocked */ }
     },

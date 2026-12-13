@@ -269,7 +269,7 @@ describe("Files & changes (#3153 P1)", () => {
     state.drafts.w = ""; state.pendingFiles.w = []; delete state.replies.w;
   });
 
-  it("retries byte-identically across reload when editor and storage insertion orders differ", async () => {
+  it("retries byte-identically from a pre-opened tab and a reload when insertion orders differ", async () => {
     await chat();
     // @ts-expect-error app JS
     const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
@@ -287,32 +287,35 @@ describe("Files & changes (#3153 P1)", () => {
           throw new TypeError("Failed to fetch");
         },
       });
-      const text = reviewMessage("w", "main", [...drafts.notes.values()]);
-      expect(await queue.sendReview("w", text, drafts)).toBe(false);
+      const format = (rows: unknown[]) => reviewMessage("w", "main", rows);
+      expect(await queue.sendReview("w", drafts, format)).toBe(false);
     };
     const x = { path: "X" }, y = { path: "Y" };
     const first = reload();
     first.edit(x, "");
     first.edit(y, "Second");
     first.edit(x, "First");
-    expect([...reload().notes.values()]).toEqual([{ ...y, text: "Second" }, { ...x, text: "First" }]);
+    const openedBeforeSend = reload();
+    expect([...openedBeforeSend.notes.values()]).toEqual([{ ...y, text: "Second" }, { ...x, text: "First" }]);
     await send(first);
+    await send(openedBeforeSend);
     await send(reload());
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     const original = JSON.parse(requests[0]!);
     expect(original.message).toContain("**1. X · whole file**");
     expect(original.clientId).toBeTruthy();
-    expect(requests[1]).toBe(requests[0]);
+    expect(requests.slice(1)).toEqual([requests[0], requests[0]]);
 
     // A stale tab with the same anchors must not adopt or overwrite a different batch.
+    requests.length = 0;
     const stale = reload(), newer = reload();
     stale.edit(y, "Stale");
     newer.edit(y, "Newer");
     await send(newer);
     await send(stale);
     await send(reload());
-    expect(JSON.parse(requests[3]!).clientId).not.toBe(JSON.parse(requests[2]!).clientId);
-    expect(requests[4]).toBe(requests[2]);
+    expect(JSON.parse(requests[1]!).clientId).not.toBe(JSON.parse(requests[0]!).clientId);
+    expect(requests[2]).toBe(requests[0]);
   });
 
   it("restores edits after reload, clears deleted comments and preserves newer edits from another tab", async () => {
@@ -325,12 +328,12 @@ describe("Files & changes (#3153 P1)", () => {
     before.edit(file, "First");
     const sending = [...before.notes.values()];
     const id = "c" + "a".repeat(24), next = "c" + "b".repeat(24);
-    expect(before.begin(id)).toBe(id);
+    expect(before.begin(id).clientId).toBe(id);
     const after = reload();
-    expect(after.begin(next)).toBe(id);
+    expect(after.begin(next).clientId).toBe(id);
     expect([...after.notes.values()]).toEqual([{ ...file, text: "First" }]);
     after.edit(file, "Edited");
-    expect(after.begin(next)).toBe(next);
+    expect(after.begin(next).clientId).toBe(next);
     before.sent(sending);
     expect([...reload().notes.values()]).toEqual([{ ...file, text: "Edited" }]);
     after.edit(file, null);

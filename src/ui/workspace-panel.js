@@ -460,7 +460,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     const busy = review.busy();
     draw();
     try {
-      await review.send(reviewMessage(instance, c.branch, current), () => {
+      await review.send(rows => reviewMessage(instance, c.branch, rows), () => {
         review.drafts.sent(current);
         review.sent = busy ? "busy" : "sent";
         review.refresh?.();

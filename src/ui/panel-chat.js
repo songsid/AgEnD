@@ -424,7 +424,7 @@ function showChanges(name) {
           const drafts = reviewDrafts(handle, name, "head", branch);
           review.branches.set(branch, {
             drafts, notes: drafts.notes, busy: () => agentBusy(name),
-            send: (text, accepted) => store.sendReview(name, text, drafts, accepted),
+            send: (format, accepted) => store.sendReview(name, drafts, format, accepted),
             forget: () => store.forgetReview(drafts),
           });
         }

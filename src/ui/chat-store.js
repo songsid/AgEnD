@@ -461,11 +461,10 @@ export function createChatStore(deps) {
   // temporary bubble so the next send can use the server's clientId deduplication.
   const reviews = new Map();
   function forgetReview(owner) { reviews.delete(owner); }
-  function sendReview(target, text, owner = target, accepted) {
-    const prior = reviews.get(owner);
-    const retry = prior?.target === target && prior.text === text;
-    const clientId = retry ? prior.clientId : !prior && owner.begin ? owner.begin(newClientId()) : newClientId();
-    const attempt = { target, text, clientId, confirm() {
+  function sendReview(target, owner, format, accepted) {
+    const { clientId, rows } = owner.begin(newClientId());
+    const text = format(rows);
+    const attempt = { target, clientId, confirm() {
       if (reviews.get(owner) !== attempt) return; // edited, discarded or already settled
       reviews.delete(owner);
       accepted?.();
