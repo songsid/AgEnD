@@ -386,12 +386,16 @@ export function UsageBody({ owner }) {
   const [busy, setBusy] = useState(null);
   const active = useMemo(() => ({ current: null }), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
-  const updateRow = (id, value) => setFeedback(old => {
-    const next = new Map(old);
-    if (value.message || value.canRenew) next.set(id, value);
-    else next.delete(id);
-    return next;
-  });
+  const updateRow = (id, message) => {
+    const notice = { message };
+    setFeedback(old => new Map(old).set(id, notice));
+    lease.timeout(() => setFeedback(old => {
+      if (old.get(id) !== notice) return old;
+      const next = new Map(old);
+      next.delete(id);
+      return next;
+    }), 6_000);
+  };
   // Refresh (force) supersedes a read on its way; the minute's tick waits for it.
   const load = async (force) => {
     if (active.current) return;
@@ -406,15 +410,11 @@ export function UsageBody({ owner }) {
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
       if (reads.live(token)) {
         setData(d); setFailed(false);
-        // A stale sign-in can still need renewal. Only fresh meters or a removed row retire its offer.
-        setFeedback(old => {
-          const next = new Map();
-          for (const row of d.providers) {
-            const previous = old.get(row.id);
-            if (previous?.canRenew && (row.via !== "usage-signin" || row.stale)) next.set(row.id, previous);
-          }
-          return next;
-        });
+        setFeedback(old => new Map([...old].filter(([id, notice]) => {
+          const row = d.providers.find(item => item.id === id);
+          return row && notice.message !== "usageRefreshFailed" &&
+            (notice.message !== "usageStillPending" || row.via !== "usage-signin" || row.stale);
+        })));
       }
     } catch {
       if (!reads.live(token)) return;
@@ -432,33 +432,28 @@ export function UsageBody({ owner }) {
     return () => clearTimeout(timer);
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
-  const request = async (p, renew = false) => {
+  const request = async (p, renewIfDue) => {
     if (active.current) return;
     const token = reads.begin(true);
     if (!token) return;
     active.current = p.id;
     setBusy(p.id);
     try {
-      const url = renew ? "/ui/accounts/claude-usage" : `/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`;
-      const r = await lease.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(renew ? { profile: p.profile, renew: true } : { id: p.id }) });
+      const r = await lease.fetch(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: p.id, ...(renewIfDue ? { renewIfDue: true } : {}) }),
+      });
       if (!reads.live(token)) return;
       if (!r.ok) throw new Error("usage");
       const answer = await r.json();
       if (!reads.live(token)) return;
-      if (renew) {
-        const message = { renewed: "usageRenewed", pending: "usageStillPending", ended: "usageEnded" }[answer.result];
-        if (!message) throw new Error("renewal");
-        if (answer.result === "renewed") lease.timeout(() => load(false), 2_000);
-        updateRow(p.id, { message, canRenew: answer.result === "pending" });
-      } else {
-        const row = answer.providers?.[0];
-        if (row?.id !== p.id) throw new Error("usage");
-        setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
-        updateRow(p.id, { canRenew: answer.canRenew === true && !!row.profile });
-      }
+      const row = answer.providers?.[0];
+      if (row?.id !== p.id) throw new Error("usage");
+      setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
+      const message = { renewed: "usageRenewed", pending: "usageStillPending", ended: "usageEnded" }[answer.result];
+      if (message) updateRow(p.id, message);
     } catch {
-      if (reads.live(token)) updateRow(p.id, { message: "usageRefreshFailed", canRenew: renew });
+      if (reads.live(token)) updateRow(p.id, "usageRefreshFailed");
     } finally {
       reads.end(token);
       active.current = null;
@@ -467,20 +462,18 @@ export function UsageBody({ owner }) {
   };
   const refresh = p => {
     if (!showReports || !p.id) return null;
-    const label = busy === p.id ? tn("usageRefreshing") : tn("usageRefreshAccount", { account: p.name });
+    // A tab with an older dictionary must never authorize an undisclosed quota cost.
+    const warning = tn("usageRefreshAndRenew", { account: p.name });
+    const renewIfDue = p.renewOnRefresh === true && warning !== "view.usageRefreshAndRenew";
+    const label = renewIfDue ? warning : tn("usageRefreshAccount", { account: p.name });
     return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
-      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p); }}>
+      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p, renewIfDue); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
     const status = feedback.get(p.id);
     if (!status) return null;
-    return html`<div class="u-account-result note" role="status">
-      ${status.message ? tn(status.message) : null}
-      ${status.canRenew ? html`<button type="button" class="btn btn-sm" title=${tn("usageRenewHint")}
-        disabled=${!!busy} onClick=${() => request(p, true)}>${tn("usageRenew")}</button>
-        <span>${tn("usageRenewCost")}</span>` : null}
-    </div>`;
+    return html`<div class="u-account-result note" role="status">${tn(status.message)}</div>`;
   };
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));

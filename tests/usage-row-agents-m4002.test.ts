@@ -243,33 +243,34 @@ it("each usage row names its CLI from the usage spec's provider id", () => {
     .toEqual(["claude-code", "claude-code", "codex", "grok", "muse", "kiro-cli", "antigravity", null]);
 });
 
-it.each([true, false])("refreshes only this account and requires another press for renewal (compact %s)", async compact => {
-  const p = await mount("en", compact, INSTANCES, [PROVIDERS[1]]);
+it.each([true, false])("refreshes and requests renewal once on the warned account (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1], renewOnRefresh: true };
+  const p = await mount("en", compact, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
-  expect(button.getAttribute("title")).toContain("Han2");
+  expect(button.getAttribute("title")).toContain("may use a little of your quota");
+  expect(button.getAttribute("aria-label")).toBe(button.getAttribute("title"));
   const calls: unknown[] = [];
   let release!: () => void;
   const wait = new Promise<void>(done => { release = done; });
   (globalThis as any).fetch = async (url: string, opts: RequestInit) => {
     calls.push([url, JSON.parse(String(opts.body))]);
     await wait;
-    return { ok: true, json: async () => calls.length === 1 ? { providers: [PROVIDERS[1]], canRenew: true } : { result: "pending" } };
+    return { ok: true, json: async () => ({ providers: [a], result: "pending" }) };
   };
   fire(button, "click"); await settle();
   expect(button.getAttribute("aria-busy")).toBe("true");
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
   release(); await settle(20);
-  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=1", { id: "claude:Han2" }]]);
+  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=1", { id: "claude:Han2", renewIfDue: true }]]);
   expect(!!rowOf(p, "Han2")).toBe(compact);
   const result = p.root.querySelector(".u-account-result")!;
-  expect(result.textContent).toContain("This uses a little of your quota.");
-  fire(result.querySelector("button")!, "click"); await settle(20);
-  expect(calls[1]).toEqual(["/ui/accounts/claude-usage", { profile: "Han2", renew: true }]);
+  expect(result.querySelector("button")).toBeFalsy();
+  expect(p.root.textContent).not.toContain("little of your quota");
   expect(result.textContent).toContain("Renewal is still pending");
 });
 
-it.each([true, false])("keeps renewal on the right account across other presses and stale polls (compact %s)", async compact => {
-  const a = PROVIDERS[1]!, b = PROVIDERS[2]!;
+it.each([true, false])("keeps brief renewal feedback on the right account across other presses and stale polls (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, renewOnRefresh: true }, b = PROVIDERS[2]!;
   const intervals = vi.spyOn(globalThis, "setInterval");
   const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
   const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
@@ -282,33 +283,37 @@ it.each([true, false])("keeps renewal on the right account across other presses 
     const body = JSON.parse(String(opts.body));
     posts.push(body);
     const target = body.id === a.id ? a : b;
-    return { ok: !fail, json: async () => body.renew ? { result: "pending" } : { providers: [target], canRenew: target === a } };
+    return { ok: !fail, json: async () => ({ providers: [target], result: target === a ? "pending" : null }) };
   };
   const refresh = async (index: number) => {
     fire(p.root.querySelectorAll(".u-account-refresh")[index]!, "click"); await settle(20);
   };
-  const offer = () => p.root.querySelector(".u-account-result button");
+  const pending = () => expect(p.root.textContent).toContain("Renewal is still pending");
   await refresh(0);
-  expect(offer()?.textContent).toBe("Renew now");
+  pending();
   await refresh(1);
-  expect(offer()?.textContent).toBe("Renew now");
+  pending();
+  expect(posts).toEqual([{ id: a.id, renewIfDue: true }, { id: b.id }]);
   fail = true;
   await refresh(1);
-  expect(offer()?.textContent).toBe("Renew now");
+  pending();
   fail = false;
   const poll = async (rows: unknown[]) => {
     providers = rows;
     tick(); await settle(20);
   };
   await poll([b, { ...a, via: "usage-signin", stale: true }]);
-  expect(p.root.textContent).toContain("This uses a little of your quota.");
-  fire(offer()!, "click"); await settle(20);
-  expect(posts.at(-1)).toEqual({ profile: a.profile, renew: true });
-  await poll([b, { ...a, via: "usage-signin" }]);
-  expect(offer()).toBeFalsy();
+  pending();
+  const buttons = p.root.querySelectorAll(".u-account-refresh");
+  expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
+  expect(buttons[1]!.getAttribute("title")).toContain("quota");
   await refresh(1);
-  expect(offer()).toBeTruthy();
+  expect(posts.at(-1)).toEqual({ id: a.id, renewIfDue: true });
+  await poll([b, { ...a, via: "usage-signin" }]);
+  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
+  await refresh(1);
+  pending();
   await poll([b]);
   await poll([a, b]);
-  expect(offer()).toBeFalsy();
+  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
 });

@@ -29011,17 +29011,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
   /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
   private readonly usageSigninBusy = new Set<string>();
-  async refreshAccountUsage(id: string, generation: number, current: () => boolean) {
-    const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
-    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed);
-    if (!row || !allowed()) return null;
-    // A setup-token statusline can still show meters while the usage-only login is missing.
-    const canRenew = row.profile && row.id === `claude:${row.profile}` && (row.via !== "usage-signin" || row.stale)
-      && this.usageSigninOffered(row.profile) && usageSigninView(this.dataDir, row.profile).canRenew;
-    return { ...usagePayloadForKeys({ providers: [row] }, generation), canRenew: !!canRenew };
+  private usageRefreshProfile(row: import("./usage/providers.js").ProviderUsage): string | null {
+    return row.profile && row.id === `claude:${row.profile}` && this.usageSigninOffered(row.profile) ? row.profile : null;
   }
 
-  async renewUsageSignin(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null> {
+  /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
+  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
+    const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
+    if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
+    return rows.map(row => this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row);
+  }
+
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
+    const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
+    let result: "renewed" | "pending" | "ended" | null = null;
+    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
+      // Older tabs that never displayed the cost can only request an ordinary usage read.
+      const profile = renewIfDue && this.usageRefreshProfile(target);
+      if (!profile || !live()) return false;
+      const login = usageSigninView(this.dataDir, profile);
+      if (login.ended) result = "ended";
+      if (!login.canRenew) return false;
+      result = await this.renewUsageSignin(profile, live, false);
+      return true;
+    });
+    if (!row || !allowed()) return null;
+    const display = this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row;
+    return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
+  }
+
+  async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
     const key = profile.toLowerCase();
     if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;
     this.usageSigninBusy.add(key);
@@ -29032,7 +29051,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       });
       if (outcome === "needs_sign_in") return "ended";
       if (outcome === "transient") return "pending";
-      this.usageAfterSignIn();
+      if (refreshPanel) this.usageAfterSignIn();
       return "renewed";
     } finally { this.usageSigninBusy.delete(key); }
   }

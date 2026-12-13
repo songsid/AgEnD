@@ -25,6 +25,8 @@ import { claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin } from 
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
+import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { setUsageProvidersForTests } from "../src/usage/providers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { t } from "../src/locale.js";
 import { realRunners as keepAliveRunners } from "../src/signin-keepalive.js";
@@ -236,6 +238,78 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     const fallback = vi.spyOn(keepAliveRunners, "claudeFallback").mockResolvedValue({ code: 0 });
     return { ...h, dir, file, save, status, fallback, renew: (current = () => true) => h.fm.renewUsageSignin("Han2", current) };
   }
+  describe("the usage panel refresh", () => {
+    afterEach(() => {
+      setUsageProvidersForTests(null);
+      setUsageFetcherForTests(null);
+      vi.unstubAllEnvs();
+    });
+    const panel = async (id = "claude:Han2") => {
+      const h = renewable();
+      vi.stubEnv("AGEND_HOME", h.fm.dataDir);
+      const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [] }));
+      setUsageProvidersForTests([{ id, name: "Demo", profile: "Han2", fetch }]);
+      setUsageFetcherForTests(null);
+      await getUsageSnapshot();
+      fetch.mockClear();
+      h.fm.getActiveUsageProviderIds = () => new Set([id]);
+      return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
+    };
+
+    it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
+      const h = await panel();
+      const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));
+      const view = (tier: string) => {
+        const session = h.fm.webSessions.create({ tier, surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+        return h.fm.accountUsageForPanel({ method: "GET", headers: { cookie: "agend_session=" + session.sessionId } },
+          new URL("http://localhost/api/ai-usage"), rows);
+      };
+      expect(view("admin").map((row: any) => row.renewOnRefresh)).toEqual([true, undefined, undefined]);
+      expect(view("read")).toEqual(rows);
+      expect(rows[0]).not.toHaveProperty("renewOnRefresh");
+    });
+
+    it("checks status, attempts one bounded fallback, then reads this row once and floors repeated clicks", async () => {
+      const h = await panel();
+      h.fallback.mockImplementationOnce(async () => { h.save(Date.now() + 3_600_000); return { code: 0 }; });
+      expect(await h.press()).toMatchObject({ result: "renewed" });
+      await h.press();
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fallback.mock.calls[0]![0]).toBe(h.dir);
+      expect(h.status.mock.invocationCallOrder[0]!).toBeLessThan(h.fallback.mock.invocationCallOrder[0]!);
+      expect(h.fallback.mock.invocationCallOrder[0]!).toBeLessThan(h.fetch.mock.invocationCallOrder[0]!);
+      expect(h.fetch).toHaveBeenCalledOnce();
+      expect(h.usageRead).not.toHaveBeenCalled();
+    });
+
+    it.each(["healthy", "unwarned", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
+      const h = await panel(mode === "other CLI" ? "codex:Han2" : "claude:Han2");
+      if (mode === "healthy") h.save(Date.now() + 3_600_000);
+      if (mode === "other mode") h.fm.usageSigninOffered.mockReturnValue(false);
+      if (mode === "missing") rmSync(h.file);
+      if (mode === "ended") h.save(0);
+      expect(await h.press(mode !== "unwarned")).toMatchObject({ result: mode === "ended" ? "ended" : null });
+      expect(h.status).not.toHaveBeenCalled();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["rotated", "revoked", "pending"])("checks the file and session after status (%s)", async mode => {
+      const h = await panel();
+      let live = true;
+      h.status.mockImplementationOnce(async () => {
+        if (mode === "rotated") h.save(Date.now() + 3_600_000);
+        if (mode === "revoked") live = false;
+        return { code: 0, loggedIn: true };
+      });
+      const result = await h.press(true, () => live);
+      if (mode === "revoked") expect(result).toBeNull();
+      else expect(result.result).toBe(mode === "pending" ? "pending" : "renewed");
+      expect(h.fallback).toHaveBeenCalledTimes(mode === "pending" ? 1 : 0);
+    });
+  });
+
   it("backs off only confirmed unchanged status across keeper and reads, capped at one hour", async () => {
     const h = renewable();
     const run = h.fm.usageSigninStatus;

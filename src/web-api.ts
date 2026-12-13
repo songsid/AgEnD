@@ -633,8 +633,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
   /** Manual renewal must recheck the same admin before the optional model call. */
-  refreshAccountUsage?(id: string, generation: number, current: () => boolean): Promise<{
-    providers: import("./usage/providers.js").ProviderUsage[]; canRenew: boolean;
+  refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
+    providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
   } | null>;
   renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
@@ -2346,9 +2346,9 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
       return !res.destroyed && !("error" in session) && session.handle === first.handle;
     };
     if (url.pathname === "/ui/accounts/usage-refresh") {
-      const target = z.strictObject({ id: z.string().min(1).max(192) }).safeParse(body);
+      const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
       if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
-      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current);
+      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
       return;

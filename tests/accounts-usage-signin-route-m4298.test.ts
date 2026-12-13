@@ -21,7 +21,7 @@ describe("POST /ui/accounts/claude-usage", () => {
     const disconnect = vi.fn(async (_p: string, _by: string) => true);
     const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
-    const refresh = vi.fn(async () => ({ providers: [], canRenew: false }));
+    const refresh = vi.fn(async () => ({ providers: [], result: null }));
     const ctx = { refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
@@ -43,7 +43,7 @@ describe("POST /ui/accounts/claude-usage", () => {
     return { sessions, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
   }
 
-  it("requires an admin and CSRF for a free row refresh and rejects any renewal fields", async () => {
+  it("requires admin and CSRF, and distinguishes an explicit quota-aware press from an older tab", async () => {
     const f = await fixture(), path = "/ui/accounts/usage-refresh?keys=1", body = { id: "claude:work" };
     for (const tier of ["guest", "read"] as const) expect((await f.call("POST", f.session(tier), body, path)).status).toBe(403);
     const { "x-agend-csrf": _csrf, ...headers } = f.session();
@@ -51,7 +51,9 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("POST", f.session(), { ...body, renew: true }, path)).status).toBe(400);
     expect(f.refresh).not.toHaveBeenCalled();
     expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
-    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function));
+    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false);
+    expect((await f.call("POST", f.session(), { ...body, renewIfDue: true }, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
     expect(f.renew).not.toHaveBeenCalled();
   });
   it("the admin session sets the switch and disconnects — never + Add account", async () => {

@@ -281,18 +281,18 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
   it.skipIf(process.platform === "darwin")("keeps the vendor cooldown even when a 429 falls back to statusline meters", async () => {
     const r = rig(44); login(r.usageDir);
     stubApi({}, 429);
-    const row = await fetchClaudeUsage(undefined, { profile: "work", forceStatus: true });
+    const row = await fetchClaudeUsage(undefined, { profile: "work", statusChecked: true });
     expect(meters(row)).toContain("Weekly 44");
     expect(row.retryAfterSec).toBe(60);
   });
-  it.skipIf(process.platform === "darwin")("an account press retries free status during backoff without sending the expired grant", async () => {
+  it.skipIf(process.platform === "darwin")("a manual renewal is not repeated by the subsequent usage read", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     const r = rig(); login(r.usageDir, { expiresAt: NOW - 1 });
     const f = stubApi(api(44));
     const run = vi.fn(async (_dir: string) => ({ code: 0, loggedIn: true }));
     setUsageSigninStatusRunnerForTests(run);
-    for (const forceStatus of [false, false, true]) await fetchClaudeUsage(undefined, { profile: "work", forceStatus });
-    expect(run.mock.calls).toEqual([[r.usageDir], [r.usageDir]]);
+    await fetchClaudeUsage(undefined, { profile: "work", statusChecked: true });
+    expect(run).not.toHaveBeenCalled();
     expect(f).not.toHaveBeenCalled();
     expect(usageSigninView(r.home, "work").canRenew).toBe(true);
   });

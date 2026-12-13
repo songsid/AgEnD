@@ -468,7 +468,7 @@ export async function getClaudeOAuthToken(storeHome?: string): Promise<string | 
  * login is cannot be proven from config files (a stale `.claude.json`, an env token), and a hidden quota in use is
  * worse than two rows of one subscription (Prism, #2237 review).
  */
-export interface ClaudeUsageScope { forceStatus?: boolean; profile?: string; besideProfiles?: boolean; hostOnly?: boolean; hasChat?: boolean }
+export interface ClaudeUsageScope { statusChecked?: boolean; profile?: string; besideProfiles?: boolean; hostOnly?: boolean; hasChat?: boolean }
 
 /**
  * Exported for tests — the statusline/API preference order is the subject.
@@ -530,7 +530,7 @@ function usageSigninReadable(profile:string):boolean{
 function renewInBackground(home:string,profile:string):void{
  try{void refreshUsageSignin(home,profile,usageSigninStatus).catch(()=>{});}catch{/* the read still answers */}
 }
-async function usageSigninUsage(profile:string, forceStatus = false, now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
+async function usageSigninUsage(profile:string, statusChecked = false, now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
  if(process.platform==="darwin")return null;
  const home=getAgendHome(),dir=claudeUsageSigninDir(home,profile);
  if(!dir)return null;
@@ -539,11 +539,11 @@ async function usageSigninUsage(profile:string, forceStatus = false, now:number=
  // A fast renewal keeps the first read after expiry out of the five-minute fallback cache.
  // A keeper run may take 60s. Leave the full 10s GET inside the 16s provider deadline (#720).
  const due = usageSigninDue(login, now);
- if (due) {
+ if (due && !statusChecked) {
    let timer: ReturnType<typeof setTimeout> | undefined;
    try {
      await Promise.race([
-       refreshUsageSignin(home, profile, usageSigninStatus, Date.now, undefined, forceStatus),
+       refreshUsageSignin(home, profile, usageSigninStatus),
        new Promise<void>(resolve => { timer = setTimeout(resolve, 4_000); }),
      ]);
    } catch { return null; }
@@ -573,7 +573,7 @@ async function usageSigninUsage(profile:string, forceStatus = false, now:number=
 export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
  if(claudeSubscriptionSuppressed(getAgendHome(),profile)){
-  const viaUsage=profile?await usageSigninUsage(profile, scope.forceStatus):null;
+  const viaUsage=profile?await usageSigninUsage(profile, scope.statusChecked):null;
   if(viaUsage)return viaUsage;
   return redactManagedClaudeUsage({id:"claude"+(profile?":"+profile:""),name:"Claude",...(profile?{profile}:{}),status:"ok",metrics:[]});
  }
@@ -1917,7 +1917,7 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
       ...profileActivity(config, backendName, profile),
       fetch: (_home?: string, scope?: ClaudeUsageScope) => provider.fetch(homes[i], {
         profile, hasChat, ...(!inUse.includes(profile) ? { hostOnly: true } : {}),
-        ...(scope?.forceStatus ? { forceStatus: true } : {}),
+        ...(scope?.statusChecked ? { statusChecked: true } : {}),
       }),
     })),
   ];
@@ -2155,6 +2155,7 @@ async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof
 export async function fetchAllUsage(
   config?: Parameters<typeof listConfiguredProfiles>[0],
   accountId?: string,
+  statusChecked = false,
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
   // up on the next snapshot, not on the next restart. Callers that already hold
@@ -2164,7 +2165,7 @@ export async function fetchAllUsage(
     .filter(p => accountId === undefined || p.id === accountId);
   const results = await Promise.all(providers.map(async (p): Promise<ProviderUsage> => {
     try {
-      const outcome = await withDeadline(accountId ? p.fetch(undefined, { forceStatus: true }) : p.fetch(), providerDeadlineMs);
+      const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.

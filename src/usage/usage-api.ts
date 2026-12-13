@@ -34,6 +34,7 @@ export interface UsageApiContext {
   readonly logger: Logger;
   /** Providers used by running or paused fleet/Classic instances. */
   getActiveUsageProviderIds?(): ReadonlySet<string>;
+  accountUsageForPanel?(req: IncomingMessage, url: URL, rows: ProviderUsage[]): ProviderUsage[];
 }
 
 /**
@@ -547,12 +548,15 @@ function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): U
 
 /** Refresh only a visible login. A partial read cannot advance the snapshot clock or
  * record observations for other accounts. Serialize against the ordinary vendor round. */
-export async function refreshUsageAccount(id: string, active: () => Iterable<string>, current: () => boolean): Promise<ProviderUsage | null> {
+export async function refreshUsageAccount(
+  id: string, active: () => Iterable<string>, current: () => boolean,
+  beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean>,
+): Promise<ProviderUsage | null> {
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   const snapshot = cache;
   const owns = () => {
     configKeyMemo = null;
-    return current() && snapshot && snapshot === cache && sameOwner(snapshot.owner,
+    return current() && !!snapshot && snapshot === cache && sameOwner(snapshot.owner,
       { configKey: usageConfigKey(), museRevision: museUsageRevision() });
   };
   if (!snapshot || !owns()) return null;
@@ -566,7 +570,12 @@ export async function refreshUsageAccount(id: string, active: () => Iterable<str
       || [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > now)) return row;
 
   accountForcedAt.set(vendor, now);
-  const read = fetchAllUsage(undefined, id).then(result => {
+  // Reserve the slot before any asynchronous renewal. No background reader gets this callback.
+  const read = Promise.resolve().then(async () => {
+    if (!owns()) return;
+    const checked = beforeRead ? await beforeRead(row, () => owns() && !!visible()) : false;
+    if (!owns() || !visible()) return;
+    const result = await fetchAllUsage(undefined, id, checked);
     if (!owns()) return;
     const [fresh] = withStaleFallback(result).providers;
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
@@ -871,7 +880,10 @@ export function handleUsageRequest(
   // #1585: the panel opens from the last snapshot at once (refreshing behind it); never a browser or proxy cache — the
   // snapshot lives in this process, behind the same gate as every read, and goes when a request may not see it.
   getUsageSnapshot(usageForce(req, url), ctx.getActiveUsageProviderIds?.(), { allowStale: true })
-    .then(payload => json(res, 200, usagePayloadForKeys(payload, usageKeysGeneration(url))))
+    .then(payload => {
+      const providers = ctx.accountUsageForPanel?.(req, url, payload.providers) ?? payload.providers;
+      json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
+    })
     .catch(err => {
       ctx.logger.debug({ err }, "ai-usage fetch failed");
       json(res, 500, { error: String((err as Error)?.message ?? err) });
