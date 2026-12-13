@@ -49,27 +49,28 @@ export function parseMuseContextPercent(pane: string): number | null {
   const lines = pane.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
-    // Post-compaction: the real marker is a system notice line starting with
-    // "Context compacted" (binary-pinned), never a prompt echo ("❯ …?") or a
-    // question about compaction. Everything above it is pre-compaction stale.
-    if (/^[\s│]*context compacted\b/i.test(line)) return null;
-    // All three value forms are anchored to the real status row: the CONTEXT
-    // label at line start (modulo box drawing/padding) with the value in
-    // field position right after it. Prose mentioning context elsewhere
-    // ("context 100% used?", "4 used / 4 slots in context menu") must not read.
-    const left = line.match(/^[\s│]*context\s+(\d+)%\s+left\b/i);
+    // Post-compaction: the real marker is exactly the system notice
+    // "Context compacted" (binary-pinned in muse 1.4.28), never a prompt echo
+    // ("❯ …?") or a question about it ("Context compacted? No."). Only the
+    // observed bare form resets; everything above it is pre-compaction stale.
+    if (/^[\s│]*context compacted\s*$/i.test(line)) return null;
+    // All three value forms require the captured status field structure: the
+    // │ border plus the CONTEXT label, a complete value in field position,
+    // and a field separator or end of line. A sentence that merely starts
+    // with the words ("Context 100% used? …") has no border and must not read.
+    const left = line.match(/^\s*│\s*context\s+(\d+)%\s+left\b\s*(?:·|$)/i);
     if (left) {
       const remaining = parseInt(left[1], 10);
       if (remaining >= 0 && remaining <= 100) return 100 - remaining;
       continue;
     }
-    const used = line.match(/^[\s│]*context\s+(\d+)%\s+used\b/i);
+    const used = line.match(/^\s*│\s*context\s+(\d+)%\s+used\b\s*(?:·|$)/i);
     if (used) {
       const percentage = parseInt(used[1], 10);
       if (percentage >= 0 && percentage <= 100) return percentage;
       continue;
     }
-    const ratio = line.match(/^[\s│]*context\s+([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)/i);
+    const ratio = line.match(/^\s*│\s*context\s+([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)\s*(?:·|$)/i);
     if (ratio) {
       const usedTokens = tokenCount(ratio[1]);
       const totalTokens = tokenCount(ratio[2]);

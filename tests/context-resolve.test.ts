@@ -244,6 +244,24 @@ describe("muse strict context parser (M-4489)", () => {
     expect(parseMuseContextPercent(pane)).toBe(14);
   });
 
+  // Prism P2 round 2 on #5244: line-leading prose still read, and a bare
+  // question reset a valid row. Value rows now require the │ border plus the
+  // CONTEXT label with a separator, and only the observed bare notice resets.
+  it("ignores a line-leading prose percentage", () => {
+    const pane = ["Context compacted", "Context 100% used? No, that is the bug.", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("ignores a line-leading prose ratio", () => {
+    const pane = ["Context compacted", "Context 4 used / 4 slots in the menu", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("a bare question about compaction does not reset a valid row", () => {
+    const pane = ["│  CONTEXT        86% left · normal", "Context compacted? No.", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(14);
+  });
+
   it("a fresh status after the real marker reads", () => {
     const pane = [
       "│  CONTEXT        0% left · 1008K used / 1008K · normal",
