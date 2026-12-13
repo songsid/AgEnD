@@ -5,7 +5,7 @@
  * (list_instances' account label), matched with the usage row's `backend` and `profile`. A guest's frame keeps neither.
  * /api/ai-usage is a scripted fake: no server, no vendor call.
  */
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { guestStatus } from "../src/web-guest-access.js";
@@ -266,4 +266,49 @@ it.each([true, false])("refreshes only this account and requires another press f
   fire(result.querySelector("button")!, "click"); await settle(20);
   expect(calls[1]).toEqual(["/ui/accounts/claude-usage", { profile: "Han2", renew: true }]);
   expect(result.textContent).toContain("Renewal is still pending");
+});
+
+it.each([true, false])("keeps renewal on the right account across other presses and stale polls (compact %s)", async compact => {
+  const a = PROVIDERS[1]!, b = PROVIDERS[2]!;
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
+  intervals.mockRestore();
+  const posts: unknown[] = [];
+  let fail = false;
+  let providers: unknown[] = [a, b];
+  (globalThis as any).fetch = async (url: string, opts: RequestInit) => {
+    if (url.startsWith("/api/ai-usage")) return { ok: true, json: async () => ({ providers, fetchedAt: new Date().toISOString() }) };
+    const body = JSON.parse(String(opts.body));
+    posts.push(body);
+    const target = body.id === a.id ? a : b;
+    return { ok: !fail, json: async () => body.renew ? { result: "pending" } : { providers: [target], canRenew: target === a } };
+  };
+  const refresh = async (index: number) => {
+    fire(p.root.querySelectorAll(".u-account-refresh")[index]!, "click"); await settle(20);
+  };
+  const offer = () => p.root.querySelector(".u-account-result button");
+  await refresh(0);
+  expect(offer()?.textContent).toBe("Renew now");
+  await refresh(1);
+  expect(offer()?.textContent).toBe("Renew now");
+  fail = true;
+  await refresh(1);
+  expect(offer()?.textContent).toBe("Renew now");
+  fail = false;
+  const poll = async (rows: unknown[]) => {
+    providers = rows;
+    tick(); await settle(20);
+  };
+  await poll([b, { ...a, via: "usage-signin", stale: true }]);
+  expect(p.root.textContent).toContain("This uses a little of your quota.");
+  fire(offer()!, "click"); await settle(20);
+  expect(posts.at(-1)).toEqual({ profile: a.profile, renew: true });
+  await poll([b, { ...a, via: "usage-signin" }]);
+  expect(offer()).toBeFalsy();
+  await refresh(1);
+  expect(offer()).toBeTruthy();
+  await poll([b]);
+  await poll([a, b]);
+  expect(offer()).toBeFalsy();
 });
