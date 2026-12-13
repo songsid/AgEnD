@@ -82,6 +82,18 @@ const hubRow = (id: string, version: string, state: IdleUpdate["state"], at: num
   ({ id, version, createdAt: at, expiresAt: at + 86_400_000, updatedAt: at, state, reason: null });
 
 describe("S-234 one update offer", () => {
+  it("clears only the superseded Hub wait instead of reopening its offer", () => {
+    const h = harness();
+    const wait = hubRow("hub-wait", "2.4.0-beta.17", "waiting", h.now());
+    h.card.observeHub(wait);
+    h.card.observeHub({ ...wait, id: "another", state: "cancelled", reason: "already-current" });
+    expect(h.card.view()?.state).toBe("waiting-idle");
+    h.card.observeHub({ ...wait, state: "cancelled", reason: "already-current" });
+    expect(h.card.view()).toBeNull();
+    h.reopen();
+    expect(h.card.view()).toBeNull();
+  });
+
   it("keeps the newest version, survives a reopen, and drops only a quiet offer", () => {
     const h = harness();
     h.offer("2.4.0-beta.1", { notes: "first" });

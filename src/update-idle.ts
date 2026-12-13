@@ -8,7 +8,7 @@ export const IDLE_UPDATE_MIGRATION = Object.freeze({ component: "fleet-idle-upda
     CREATE UNIQUE INDEX fleet_idle_update_active ON fleet_idle_updates((1)) WHERE state IN ('waiting','starting','updating');`);
 } });
 export type IdleUpdateState = "waiting" | "starting" | "updating" | "done" | "rolled-back" | "expired" | "cancelled" | "failed";
-export type IdleUpdateReason = "permission-revoked" | "expired" | "launch-failed" | "interrupted" | "owner" | "hub" | null;
+export type IdleUpdateReason = "already-current" | "permission-revoked" | "expired" | "launch-failed" | "interrupted" | "owner" | "hub" | null;
 export interface IdleUpdate { id: string; version: string; createdAt: number; expiresAt: number; updatedAt: number; state: IdleUpdateState; reason: IdleUpdateReason }
 interface Row { id: string; version: string; created_at: number; expires_at: number; updated_at: number; state: IdleUpdateState; reason: IdleUpdateReason }
 const view = (r: Row): IdleUpdate => ({ id: r.id, version: r.version, createdAt: r.created_at, expiresAt: r.expires_at, updatedAt: r.updated_at, state: r.state, reason: r.reason });
@@ -23,6 +23,8 @@ export interface IdleUpdateHost {
   now(): number;
   current(): boolean;
   allowed(request: IdleUpdate): boolean;
+  /** An independent upgrade can satisfy a durable request before this process resumes it. */
+  alreadyCurrent?(request: IdleUpdate): boolean;
   /** All agents observed idle; no approval or delivery in flight. Unknown must return false. */
   idle(): boolean;
   /** Return true only after a claimed launch; never spawn unless control.claim() succeeds. */
@@ -87,6 +89,7 @@ export class IdleUpdateQueue {
     let row = this.pending();
     if (!row || row.state !== "waiting") return;
     if (!this.allowed(row)) { this.put(row.id, "cancelled", "permission-revoked"); return; }
+    if (this.host.alreadyCurrent?.(row)) { this.put(row.id, "cancelled", "already-current"); return; }
     if (!this.idle()) return;
     row = this.put(row.id, "starting");
     const id = row.id;
