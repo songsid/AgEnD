@@ -147,7 +147,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["propose_update", schemas.ProposeUpdateArgs,
     "General only. Proposes updating AgEnD to the offered version; a fleet admin confirms the card in General."],
   ["get_effort", schemas.GetEffortArgs,
-    "Get the reasoning-effort setting for an instance: the level in force, the levels its CLI backend accepts, and whether changing it takes effect immediately or needs a restart. Defaults to yourself."],
+    "Get the reasoning-effort setting for an instance: the level in force (with none set, observed_effort is the level its CLI reports using), the levels its CLI backend accepts, and whether changing it takes effect immediately or needs a restart. Defaults to yourself."],
   ["kiro_engine_status", schemas.KiroEngineStatusArgs,
     "Show what each kiro instance runs on and whether the installed kiro-cli can still run it: its kiro_ui, the engine flags the next launch would use (or why kiro-cli refuses it), its recorded launches (kiro-cli and AgEnD versions per change), and its V3 session. Read-only. Use it to explain a kiro incompatibility or the kiro engine move to the user."],
   ["migrate_kiro_instance", schemas.MigrateKiroInstanceArgs,

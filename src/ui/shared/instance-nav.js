@@ -22,6 +22,7 @@ import "./view-strings.js";
 import { themesShown, themesStore } from "./app-themes.js";
 import { machineName } from "./machine-name.js";
 import { contextWindowLines, nearAutocompact } from "./context-window.js";
+import { effortDefault } from "./effort-shown.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
 import { reportingTree } from "./reporting-tree.js";
@@ -172,6 +173,7 @@ export function instanceTooltip(it) {
   // M-4428: the window and tokens in use, and where it last compacted on its own (or that its CLI decides).
   lines.push(...contextWindowLines(it, backendLabel(it.backend)));
   if (it.effort) lines.push(line("tooltipEffort", it.effort + src(it.effort_source)));
+  else if (it.effort_observed) lines.push(line("tooltipEffort", effortDefault(it.effort_observed)));   // M-4466: none set
   if (typeof it.cost === "number" && it.cost > 0) lines.push(line("tooltipCost", `$${it.cost.toFixed(2)}`));
   if (typeof it.description === "string" && it.description.trim()) lines.push("", it.description.trim());
   return lines.join("\n");

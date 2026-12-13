@@ -1,5 +1,6 @@
 // #3637 PR2: the existing panels, router and page services in two bounded hosts. No transport or authority here.
 import { html, render, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { effortShown } from "/assets/effort-shown.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { PaneScope, usePane } from "/assets/app-ctx.js";
 import * as paneState from "/assets/app-ctx.js";
@@ -101,7 +102,7 @@ export function PaneHeader({ title, sub, headingRef, nav, notice, pageControls, 
     && !["splitChat", "split", "pane-backend", "pane-model", "pane-effort"].includes(item.key) && item.label !== tw("split"));
   const appearance = item => /^(identity-color|theme-|page-|widget-|ambient-|fullWidth)/.test(item.key || "");
   const group = (key, actions) => actions.length ? [{ key: `${key}-heading`, heading: true, label: tw(`${key}Group`) }, ...actions.map(item => ({ ...item, icon: item.icon || "settings" }))] : [];
-  const value = inst && [modelLabel(inst.model || modelText(inst) || ""), inst.effort || (inst.effort_supported ? "auto" : "")].filter(Boolean).join(" · ");
+  const value = inst && [modelLabel(inst.model || modelText(inst) || ""), effortShown(inst)].filter(Boolean).join(" · ");   // M-4466: "high (default)" while none is set
   const items = [
     ...group("pane", [
     ...tabs.map(view => ({ key: `tab-${view}`, label: viewLabel(view), icon: view === "details" ? "settings" : view === "log" ? "file" : view, onSelect: () => pane.navigate(routePath({ panel: view, instance: pane.name })) })),
