@@ -385,7 +385,10 @@ export function createChatStore(deps) {
     const ids = new Set((s.msgs[name] || []).map((m) => m.messageId).filter(Boolean)), clients = new Set(clientId ? [clientId] : []);
     const kept = list.filter((e) => !((e.messageId && ids.has(e.messageId)) || clients.has(e.clientId)));
     if (kept.length === list.length) return false;
-    for (const e of list) if (!kept.includes(e)) for (const f of e.files) freeUrl(f.url);
+    for (const e of list) if (!kept.includes(e)) {
+      e.finishReview?.(true); // The stream may beat the HTTP response.
+      for (const f of e.files) freeUrl(f.url);
+    }
     s.outgoing[name] = kept;
     return true;
   }
@@ -448,11 +451,16 @@ export function createChatStore(deps) {
     });
   }
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
-  function send(target) {
-    const txt = (s.drafts[target] || "").trim();
-    const files = (s.pendingFiles[target] || []).slice();
+  // A review uses the same ordered queue, without taking the composer draft, quote or files.
+  function sendReview(target, text) {
+    return new Promise(resolve => enqueue(target, { text, resolve }));
+  }
+  function send(target) { return enqueue(target, null); }
+  function enqueue(target, review) {
+    const txt = review ? review.text : (s.drafts[target] || "").trim();
+    const files = review ? [] : (s.pendingFiles[target] || []).slice();
     if ((!txt && !files.length) || !target) return;
-    const quote = s.replies[target];
+    const quote = review ? null : s.replies[target];
     const e = {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
@@ -461,10 +469,13 @@ export function createChatStore(deps) {
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
-    editDraft(target);
-    s.drafts[target] = "";
-    s.pendingFiles[target] = [];
-    if (quote) delete s.replies[target];
+    if (review) e.finishReview = review.resolve;
+    else {
+      editDraft(target);
+      s.drafts[target] = "";
+      s.pendingFiles[target] = [];
+      if (quote) delete s.replies[target];
+    }
     changed(target, "msgs");
     changed(target);
     changed(target, "sent", { boot: e.boot, id: e.id });          // your own message: the thread goes to the bottom
@@ -512,6 +523,7 @@ export function createChatStore(deps) {
     if (!(s.outgoing[target] || []).includes(e)) return;                // deleted meanwhile
     if (r && !r.error && r.sent !== false) {
       e.outgoing = { state: "sent" };
+      e.finishReview?.(true);
       if (typeof r.messageId === "string") e.messageId = r.messageId;
       settleOutgoing(target);
       changed(target, "msgs"); changed(target);
@@ -531,6 +543,11 @@ export function createChatStore(deps) {
     e.outgoing = { state: "failed", error: localized && localized !== key ? localized : (r && r.error ? r.error : t("chat.disconnected")) };
     changed(target, "msgs"); changed(target);
     deps.toast(e.outgoing.error, false);
+    if (e.finishReview) {
+      // Keep the editable comments instead of also offering a second Retry on the bubble.
+      deleteOutgoing(target, e.clientId);
+      e.finishReview(false);
+    }
   }
   function canResend(target, message) {
     return message?.instance === target && message.role === "user" && message.delivery === "failed"
@@ -952,7 +969,7 @@ export function createChatStore(deps) {
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
-    uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
+    uploadFile, send, sendReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name),

@@ -15,6 +15,8 @@ import { installDom, settle } from "./helpers/mini-dom.js";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 
 let panel: any, pp: any, wsp: any, i18n: any, store: any;
+const sent: any[] = [];
+let refuse = false;
 let current: AppPage | null = null;
 const realFetch = globalThis.fetch;
 beforeAll(async () => {
@@ -31,7 +33,12 @@ beforeAll(async () => {
   wsp = await import("../src/ui/workspace-panel.js");
   i18n = await import("/assets/app-i18n.js");
   store = await import("/assets/app-store.js");
-  panel.boot({ stream: { on() {} }, boot: { dashboardOrigin: "http://127.0.0.1:19280", previewOrigin: "", previewBoot: "", previewReason: "" }, deps: { fetch: () => new Promise(() => {}) } });
+  panel.boot({ stream: { on() {} }, boot: { dashboardOrigin: "http://127.0.0.1:19280", previewOrigin: "", previewBoot: "", previewReason: "" }, deps: { fetch: (url: string, options: any) => {
+    if (url !== "/ui/send") return new Promise(() => {});
+    expect(options.method).toBe("POST");
+    sent.push(JSON.parse(options.body));
+    return Promise.resolve({ json: async () => refuse ? { error: "refused" } : { sent: true } });
+  } } });
   store.appStore.set({ ready: true, instances: [{ name: "w", status: "running" }] });
   base.restore();
 });
@@ -171,6 +178,124 @@ describe("Files & changes (#3153 P1)", () => {
     await new Promise((r) => setTimeout(r, 1700)); await settleAll();
     expect(calls.filter((u) => u.includes("op=changes")).length).toBeGreaterThan(before);
     void doc;
+  });
+
+  it("reviews a removed line, an added line, a file and the overall changes together without touching the composer", async () => {
+    serve();
+    const doc = await chat();
+    const workspace = panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace");
+    const open = async () => { workspace.onSelect(); await settleAll(); };
+    const type = async (editor: any, value: string) => {
+      editor.value = value;
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      await settleAll();
+    };
+    await open();
+    expect(doc.querySelector(".ws-send").disabled).toBe(true);
+    const file = () => doc.querySelector(".ws-change");
+    file().querySelector(".ws-change-head").click(); await settleAll();
+    expect(file().querySelectorAll(".ws-line .ws-comment")).toHaveLength(3);
+    expect([...file().querySelectorAll(".ws-old")].map((x: any) => x.textContent)).toEqual(["", "1", "", "2", ""]);
+    expect([...file().querySelectorAll(".ws-new")].map((x: any) => x.textContent)).toEqual(["", "", "1", "2", "3"]);
+    for (const [i, text] of ["Restore this", "Replace <script>alert(1)</script>"].entries()) {
+      file().querySelectorAll(".ws-line .ws-comment")[i].click(); await settleAll();
+      await type(file().querySelectorAll("textarea")[i], text);
+    }
+    expect(doc.querySelector(".ws-change.st-modified").textContent).toContain("Pending");
+    expect(doc.querySelector(".ws-changes").textContent).toContain("This diff is incomplete");
+    doc.querySelectorAll(".ws-file-head .ws-comment")[4].click(); await settleAll();
+    await type(doc.querySelectorAll(".ws-change textarea")[2], "Cover this file");
+    await type(doc.querySelector(".ws-changes > .ws-editor textarea"), "Overall note");
+    pp.closePanel(); await settleAll(); await open();
+    expect(doc.querySelector(".ws-review-bar").textContent).toContain("2 outside this view");
+    expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (4)");
+    const state = panel.store.state;
+    state.drafts.w = "Unrelated text";
+    state.pendingFiles.w = [{ name: "unrelated.txt" }];
+    state.replies.w = { boot: "b", id: 1 };
+    expect(sent).toHaveLength(0);
+    refuse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent).toHaveLength(1);
+    expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (4)");
+    expect(state.outgoing.w).toHaveLength(0);
+    refuse = false;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent).toHaveLength(2);
+    const { clientId, ...body } = sent[1];
+    expect(clientId).toBeTruthy();
+    expect(body).toEqual({ instance: "w", message: expect.stringContaining("[Review · comments · 4 comments · branch main") });
+    expect(body.message).toContain("app.js · old line 1 (removed)**\n```\nconst a = 1;\n```\nRestore this");
+    expect(body.message).toContain("app.js · line 1 (added)");
+    expect(body.message).toContain("big.txt · whole file");
+    expect(body.message).toContain("Overall**\nOverall note");
+    expect(state.drafts.w).toBe("Unrelated text");
+    expect(state.pendingFiles.w[0].name).toBe("unrelated.txt");
+    expect(state.replies.w.id).toBe(1);
+    expect(doc.querySelector(".ws-send").disabled).toBe(true);
+    expect(doc.querySelector(".ws-review").textContent).toContain("Sent to w");
+    panel.store.ingest({ boot: "b", id: 3, instance: "w", sender: "me", role: "user", text: body.message, clientId, ts: "2026-01-01T00:00:03Z" });
+    await settleAll();
+    const card = doc.querySelector(".ws-review-card");
+    expect(card.textContent).toContain("Review · 4 comments for w");
+    expect(card.textContent).not.toContain("Please address");
+    expect(card.querySelectorAll("section")).toHaveLength(4);
+    expect(card.querySelector("script")).toBeNull();
+    expect(card.textContent).toContain("<script>");
+    pp.closePanel(); await settleAll();
+    card.querySelector("button").click(); await settleAll();
+    expect(doc.querySelector(".ws-send").disabled).toBe(true);
+    state.drafts.w = ""; state.pendingFiles.w = []; delete state.replies.w;
+  });
+
+  it("defers an incoming revision while editing, then keeps an unseen note editable until deleted", async () => {
+    const response: [number, unknown] = [200, CHANGES];
+    serve({ "changes:": response });
+    const doc = await chat();
+    panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+    await settleAll();
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    doc.querySelector(".ws-line .ws-comment").click(); await settleAll();
+    const input = doc.querySelector(".ws-change textarea");
+    input.value = "Check again";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settleAll();
+    response[1] = { ...CHANGES, patch: "", files: [] };
+    panel.store.ingest({ boot: "b", id: 5, instance: "w", sender: "w", role: "agent", text: "Changed.", ts: "2026-01-01T00:00:05Z" });
+    await new Promise(r => setTimeout(r, 1700)); await settleAll();
+    expect(doc.querySelector(".ws-stale").textContent).toContain("The agent changed these files");
+    expect(doc.querySelector(".ws-change textarea")).toBe(input);
+    doc.querySelector(".ws-stale button").click(); await settleAll();
+    expect(doc.querySelector(".ws-stale")).toBeNull();
+    expect(doc.querySelector(".ws-review-bar").textContent).toContain("1 outside this view");
+    expect(doc.querySelector(".ws-editor textarea").value).toBe("Check again");
+    doc.querySelector(".ws-editor button").click(); await settleAll();
+    expect(doc.querySelector(".ws-send")).toBeNull();
+  });
+
+  it("renders fenced source and untrusted names literally, and leaves incomplete reviews alone", async () => {
+    // @ts-expect-error app JS
+    const { reviewMessage, reviewCard } = await import("../src/ui/workspace-review.js");
+    const text = reviewMessage("w", "<branch>", [{ path: "<file>", side: "added", number: 1, code: "```", text: "Hello\nworld" }]);
+    const escape = (s: string) => s.replaceAll("<", "&lt;");
+    expect(text).toContain("````\n```\n````");
+    expect(reviewCard(text, "w", escape)).toContain("Review · 1 comment for w");
+    expect(reviewCard(text, "w", escape)).not.toMatch(/<file>|<branch>/);
+    expect(reviewCard(text, "z", escape)).toBe("");
+    expect(reviewCard(text.slice(0, -1), "w", escape)).toBe("");
+    expect(reviewCard(text.replace("1 comment", "2 comments"), "w", escape)).toBe("");
+    i18n.setLang("zh-TW", { store: false });
+    expect(reviewCard(text, "w", escape)).toContain("第 1 行（新增）");
+  });
+
+  it("preserves hunk coordinates for header-like source lines and detects incomplete hunks", () => {
+    const lines = wsp.sectionsOf("diff --git a/a b/a\n@@ -8 +9 @@\n--- x\n+++ y\n\\ No newline at end of file\n@@ -14,0 +16 @@\n+x\n").get("a");
+    const diff = wsp.numbered(lines);
+    expect(diff.complete).toBe(true);
+    expect(diff.rows[1]).toMatchObject({ text: "-- x", old: 8 });
+    expect(diff.rows[2]).toMatchObject({ text: "++ y", next: 9 });
+    expect(diff.rows.at(-1)).toMatchObject({ next: 16 });
+    expect(wsp.numbered(lines.slice(0, -1)).complete).toBe(false);
   });
 
   it("the patch is split per file into lines (headers dropped), as text", () => {

@@ -169,7 +169,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     // #3153 P1: the folder it works in, read-only — an admin only (M-3278: over the public link too), and not an
     // agent on another machine (the server also refuses General and coordinators: their folder is the fleet's own).
     inst.runtime === "windows" || inst.machine_id || inst.general_topic === true ? null
-      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => openWorkspace({ key: `ws:${name}`, instance: name }) },
+      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => showChanges(name) },
     // M-3271: the pinned list — here too, for a phone (its header shows ← title ⋯ only) and a narrow pane.
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: onPins } : null,
     colorMenuItem(name, inst),
@@ -235,6 +235,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
+import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
@@ -390,6 +391,21 @@ const P = () => globalThis.AgendPreview;
 /** The page's chat store (boot creates it). Exported for the tests. */
 export let store = null;
 
+// Like chat drafts, unsubmitted review excerpts live only in this signed-in page.
+const reviews = new Map();
+function showChanges(name) {
+  if (guestPage()) return;
+  if (typeof store?.sendReview !== "function") {
+    // A long-lived tab may have cached a chat store from before review sends.
+    openWorkspace({ key: `ws:${name}`, instance: name });
+    return;
+  }
+  if (!reviews.has(name)) reviews.set(name, {
+    notes: new Map(), send: text => store.sendReview(name, text), busy: () => agentBusy(name),
+  });
+  openWorkspace({ key: `ws:${name}`, instance: name, review: reviews.get(name) });
+}
+
 /**
  * AGEND-181/197: the thread's rows with the activity block put in — each turn's steps above the reply they produced, the
  * turn in progress at the end — for an admin session, when this browser shows activity. Else the rows. (Which agents have
@@ -456,6 +472,12 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   // M-4159: a guest's @ menu is its granted agents only — the page never asks for people (and the server refuses it).
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
+  // A removed agent's draft must not follow a later agent that takes its name.
+  appStore.subscribe(({ ready, instances }) => {
+    if (ready && reviews.size) for (const name of reviews.keys()) {
+      if (!instances.some(i => i.name === name)) reviews.delete(name);
+    }
+  });
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
   // #1554: its words in the page's language (chat.pv*); a key the dictionary does not have keeps preview.js's English.
@@ -918,6 +940,8 @@ function threadEntry(name, doc) {
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
     answerSecretRequest: guestPage() ? undefined : (id, value) => store.answerSecretRequest(name, id, value),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
+    reviewCard: guestPage() ? undefined : (text, escape) => reviewCard(text, name, escape),
+    openReview: () => showChanges(name),
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
@@ -1882,6 +1906,7 @@ function DeleteDialog({ name, inst, onClose }) {
       toast(res.ok ? outcome(res.body) : error === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink") : error || `HTTP ${res.status}`, res.ok);
       if (lease.current()) { setBusy(false); if (res.ok) onClose(); }
     }
+    if (res.ok) reviews.delete(name);
     if (!res.ok || navStore.get().seq !== requestedFrom.seq
       || requestedFrom.route?.panel !== "chat" || requestedFrom.route.instance !== name) return;
     try { if (localStorage.getItem("agend_last_instance") === name) localStorage.removeItem("agend_last_instance"); } catch { /* storage blocked */ }

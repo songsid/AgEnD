@@ -25,3 +25,22 @@
 /* M-3765 capture check: a folder in the tree opens as its own listing, never expanded in place, so its chevron points right
    (collapsed); the chevron icon itself points down. */
 .ws-entry.t-dir .ws-entry-btn > .icon { transform: rotate(-90deg); }
+
+/* Review the displayed revision. Keep the editor in view when a source line is wide. */
+.ws-change-list { grid-template-columns: minmax(0, 1fr); }
+.ws-file-head, .ws-editor-head, .ws-review-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.ws-file-head .ws-change-head { min-width: 0; }
+.ws-comment { flex: none; }
+.ws-line { display: grid; grid-template-columns: 2rem 5ch 5ch minmax(max-content, 1fr); align-items: center; }
+.ws-line .ws-comment { height: 1.75rem; width: 100%; opacity: .55; }
+.ws-line:hover .ws-comment, .ws-line .ws-comment:focus { opacity: 1; color: var(--accent); }
+.ws-old, .ws-new { text-align: right; padding-right: 1ch; color: var(--text-2); user-select: none; }
+.ws-old { grid-column: 2; }
+.ws-line code { font: inherit; }
+.ws-editor, .ws-review { display: grid; gap: var(--s-2); background: var(--surface-2); padding: var(--s-3); margin: var(--s-2) 0;
+  border-radius: var(--r-md); font: var(--fs-sm)/1.5 var(--font-ui); white-space: normal; overflow-wrap: anywhere; }
+.ws-diff .ws-editor { position: sticky; left: 0; }
+.ws-editor code, .ws-editor textarea { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws-editor textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; }
+.ws-editor small, .ws-review small { font-size: var(--fs-xs); color: var(--text-2); }
+.ws-review-bar { flex-wrap: wrap; }
