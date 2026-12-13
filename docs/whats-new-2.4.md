@@ -15,7 +15,7 @@ AgEnD 2.4 is about working together and staying in control. Members of your orga
 
 - **Focus** hides tool steps and messages between agents across all your chats. Choose **Show all** to bring them back.
 - **AI subscription usage** shows which agents use an account and how many tokens they used on this computer. Open ⓘ beside the account and choose **Token use**.
-- **AgEnD connectors** let you set up an MCP server once and choose which agents use it. New agents use only AgEnD connectors by default.
+- **AgEnD connectors** let you set up an MCP server once and choose which agents use it. New agents start with **Only AgEnD connectors** on. Check **Tools & modes** to see whether it took effect at the last launch.
 - **On the Hub**, open **My agents › Shared agents** to change who may ask. To start or stop sharing, use **Settings › Hub** in the Fleet that runs the agent.
 
 ## Highlights of 2.4.0
