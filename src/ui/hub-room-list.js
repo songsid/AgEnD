@@ -183,7 +183,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
       items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
     return html`<li key=${r.id} class="v-li two-line" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
-        <a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
+        <a data-hub-dock=${r.id} class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
           onClick=${(e) => onGo(e, r)}>
           <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
             ? html`<span class=${`av-dot dot ${v.dot}`} aria-hidden="true"></span>` : null}</span>

@@ -1,10 +1,13 @@
 // M-4400: the workspace owns placement and focus only. HubChats owns the route and the signed-in room list.
 // Keep both room pages mounted in key order, including when the visual order changes.
-import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { isMacLike } from "/assets/app-shell.js";
 import { Dialog } from "/assets/ui-dialog.js";
-import { openBeside, twoPaneFits } from "/assets/chat-workspace-model.js";
+import { useStore } from "/assets/app-store.js";
+import { floatBox, splitSize } from "/assets/pane-geometry.js";
+import { createWorkspaceGestures, geometryText } from "/assets/chat-workspace-gestures.js";
+import { dockWorkspace, openBeside, twoPaneFits } from "/assets/chat-workspace-model.js";
 import { rowView } from "./hub-room-list.js";
 
 register("hubSplit", {
@@ -16,6 +19,46 @@ register("hubSplit", {
 const word = key => t("hubSplit." + key);
 const eligible = r => !r.legacy && !r.hiddenFromList && !r.archived && /^[A-Za-z0-9-]{1,64}$/.test(r.id);
 const other = id => id === "a" ? "b" : "a";
+
+// Only the divider ratio is a device preference. Room identities, membership
+// and the choice of a second conversation stay in this signed-in page.
+const ratioKey = layout => "agend_hub_divider_v1:" + layout;
+function savedRatio(layout) {
+  try {
+    const value = Number(localStorage.getItem(ratioKey(layout)));
+    if (value > 0 && value < 1) return value;
+  } catch { /* storage disabled */ }
+  return .5;
+}
+
+// Both the sidebar and the page use the same document, but have separate
+// component trees. Admit only a drag started on a listed, eligible Hub link.
+function useRoomGestures(root, state) {
+  const live = useRef(state);
+  live.current = state;
+  const gestures = useMemo(() => createWorkspaceGestures({
+    getRoot: () => root.current, focusSelector: ".hub-chat-head",
+    controller: {
+      current: () => live.current.w,
+      stamp: () => live.current.stamp,
+      focus: id => live.current.focus(id),
+      geometry: change => live.current.geometry(change),
+      canDock: (...args) => live.current.canDock(...args),
+      dock: (...args) => live.current.dock(...args),
+    },
+  }), []);
+  useLayoutEffect(() => {
+    const start = event => {
+      const row = event.target.closest?.(".hub-side-rooms a[data-hub-dock]");
+      const name = row?.getAttribute("data-hub-dock");
+      if (name && live.current.sources.has(name)) gestures.dragStart(name, event);
+    };
+    document.addEventListener("dragstart", start);
+    return () => { document.removeEventListener("dragstart", start); gestures.close(); };
+  }, []);
+  useLayoutEffect(() => { gestures.recheck(); });
+  return gestures;
+}
 
 export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const root = useRef(null);
@@ -49,15 +92,63 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
   const layout = w && fits(w.layout) ? w.layout : "right";
   const pickLayout = picker && fits(picker.layout) ? picker.layout : "right";
   const pick = () => setPicker({ room: primary.id, layout: "right" });
-  const focus = (id, move = false) => {
+  const focus = (id, move = false, expose = move) => {
     if (!w) return;
-    if (id !== w.focus) setWorkspace({ ...w, focus: id });
+    const raise = expose && w.layout === "float" && id !== w.floating;
+    if (raise || id !== w.focus) setWorkspace({ ...w, focus: id, ...(raise ? { floating: id } : {}) });
     if (move) {
       const pane = root.current?.querySelector(`[data-hub-pane="${id}"]`);
       (pane?.querySelector(".hub-room-composer textarea") || pane)?.focus();
     }
   };
-  const swap = () => setWorkspace({ ...w, flipped: !w.flipped });
+  const swap = () => layout === "float" ? focus(other(w.floating), true) : setWorkspace({ ...w, flipped: !w.flipped });
+  const arrange = (next, mode) => {
+    if (!fits(mode)) return;
+    setWorkspace({ ...next, layout: mode, ratio: savedRatio(mode) });
+  };
+  const sources = new Set(choices.map(r => r.id));
+  if (w) sources.add(primary.id);
+  const effective = w && w.layout !== layout ? { ...w, layout } : w;
+  const canDock = (name, target, zone) => sources.has(name)
+    && (zone !== "center" || w?.[target].route.instance !== name)
+    && (!["top", "bottom"].includes(zone) || fits("stack"));
+  const dock = (name, target, zone) => {
+    if (!canDock(name, target, zone)) return false;
+    if (!w && zone === "center") { go(name); return true; }
+    const next = w ? dockWorkspace(effective, target, zone, name)
+      : openBeside(null, { panel: "chat", instance: primary.id }, name, ["top", "bottom"].includes(zone) ? "stack" : "right");
+    if (!next || next === effective || !fits(next.layout)) return false;
+    if (!w) next.flipped = ["top", "left"].includes(zone);
+    if (next.a.route.instance !== primary.id) go(next.a.route.instance);
+    if (zone === "center") setWorkspace(next);
+    else arrange(next, next.layout);
+    return true;
+  };
+  // Leave part of the other conversation visible, even after the viewport
+  // shrinks. Use the same bounded box to start the next keyboard operation.
+  const fitBox = rect => {
+    const box = floatBox(size.width, size.height, rect);
+    return { ...box, width: Math.min(box.width, Math.max(0, size.width - 160)) };
+  };
+  const geometry = change => {
+    if (!w) return;
+    if (change.ratio !== undefined) {
+      try { localStorage.setItem(ratioKey(layout), String(change.ratio)); } catch { /* memory only */ }
+    }
+    setWorkspace({ ...w, layout, ...change });
+  };
+  const stamp = [primary.id, second?.id, layout, w?.flipped, w?.floating, enabled].join("/");
+  const gestures = useRoomGestures(root, { w: layout === "float" ? { ...w, rect: fitBox(w.rect) } : effective,
+    focus, stamp, sources, canDock, dock, geometry });
+  const movement = useStore(gestures.store);
+  const chosen = { ...w, ...movement.transient };
+  const split = splitSize(size.width, size.height, layout, chosen.ratio);
+  const box = fitBox(chosen.rect);
+  useLayoutEffect(() => {
+    const el = root.current;
+    el.style.setProperty("--ws-first", split.first + "px");
+    for (const [key, value] of Object.entries(box)) el.style.setProperty("--ws-float-" + key, value + "px");
+  }, [split.first, box.x, box.y, box.width, box.height]);
   const close = id => {
     if (id === "a") go(second.id);
     else { setWorkspace(null); root.current?.querySelector(".hub-room-composer textarea")?.focus(); }
@@ -77,24 +168,48 @@ export function HubChatSplit({ primary, rooms, enabled, go, renderRoom }) {
     return () => document.removeEventListener("keydown", key);
   }, [w, primary.id, choices.length]);
   const item = (key, onSelect) => ({ key, label: word(key), onSelect });
+  const control = (key, onSelect) => ({ key, label: geometryText(key), onSelect });
+  const floating = id => layout === "float" && w.floating === id;
   const menu = id => w ? [
     item("swap", swap), item("other", () => focus(other(id), true)),
-    ...["right", "stack"].filter(k => k !== layout && fits(k)).map(k => item(k, () => setWorkspace({ ...w, layout: k }))),
+    ...["right", "stack"].filter(k => k !== layout && fits(k)).map(k => item(k, () => arrange(w, k))),
+    ...(floating(id) ? ["move", "resize"].map(k => control(k, () => gestures.keyboard(k, id)))
+      : fits("float") ? [control("float", () => arrange({ ...w, floating: id }, "float"))] : []),
+    ...(choices.length > 1 ? [control("center", () => setPicker({ room: primary.id, target: id }))] : []),
     item("close", () => close(id)),
   ] : choices.length ? [item("split", pick)] : [];
-  const pane = (id, room) => html`<section key=${room.id} data-hub-pane=${id} tabindex="-1"
-    aria-label=${w?.focus === id ? word("current") + " · " + rowView(room).title : rowView(room).title} class=${"hub-chat-pane" + (w?.focus === id ? " focused" : "")}
-    onPointerDownCapture=${() => focus(id)} onFocusIn=${() => focus(id)}>
-    ${renderRoom(room, { menu: menu(id), collapse, split: !!w, compact: !!w && layout === "right", secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
+  const interactive = e => e.target.closest?.("button, a, input, textarea, select, [role=button], [role=menu]");
+  const header = (id, room) => !w ? {} : {
+    tabIndex: -1, draggable: !floating(id),
+    onDragStart: e => { if (interactive(e) || !gestures.dragStart(room.id, e, id)) e.preventDefault(); },
+    onDragEnd: gestures.dragEnd,
+    onPointerDown: e => { if (floating(id) && !interactive(e)) gestures.floatDown("move", id, e); },
+  };
+  const pane = (id, room) => html`<section key=${room.id} id=${"hub-pane-" + id} data-pane=${id} data-hub-pane=${id} tabindex="-1"
+    aria-label=${w?.focus === id ? word("current") + " · " + rowView(room).title : rowView(room).title}
+    class=${"hub-chat-pane" + (w?.focus === id ? " focused" : "") + (floating(id) ? " ws-floating" : "")}
+    onPointerDownCapture=${() => focus(id)} onFocusIn=${e => focus(id, false, e.target.matches?.("textarea, input, [contenteditable]"))}>
+    ${renderRoom(room, { menu: menu(id), behindFloat: layout === "float" && !floating(id), header: header(id, room), collapse, split: !!w, compact: !!w && (layout === "right" || floating(id)), secondary: id === "b", focused: !w || w.focus === id, close: () => close(id) })}
+    ${floating(id) ? html`<button type="button" class="ws-float-resize" aria-label=${geometryText("resize")} title=${geometryText("resize")}
+      onPointerDown=${e => gestures.floatDown("resize", id, e)} onClick=${e => { if (!e.detail) gestures.keyboard("resize", id); }}></button>` : null}
   </section>`;
-  return html`<div ref=${root} class=${"hub-chat-pair" + (w ? " paired " + layout + (w.flipped ? " flipped" : "") : "")}>
-    ${pane("a", primary)}${w ? pane("b", second) : null}
+  const flipped = layout !== "float" && w?.flipped;
+  return html`<div ref=${root} class=${"hub-chat-pair" + (w ? " paired ws-geometry ws-" + layout + " " + layout + (flipped ? " flipped" : "") : "")}>
+    ${pane("a", primary)}
+    ${w && layout !== "float" ? html`<div key="sash" class="ws-sash-slot"><div class="ws-sash" role="separator" tabindex="0"
+      aria-controls="hub-pane-a hub-pane-b" aria-label=${geometryText("sash")} title=${geometryText("reset")}
+      aria-orientation=${layout === "stack" ? "horizontal" : "vertical"} aria-valuemin=${Math.round(split.min)} aria-valuemax=${Math.round(split.max)}
+      aria-valuenow=${Math.round(split.first)} onKeyDown=${gestures.sashKey} onPointerDown=${gestures.sashDown} ondblclick=${() => geometry({ ratio: .5 })}></div></div>` : null}
+    ${w ? pane("b", second) : null}
+    <span class="sr-only" role="status" aria-live="polite">${movement.announcement}</span>
+    ${movement.keyboard ? html`<p class="ws-geometry-hint" role="status">${geometryText("help")}</p>` : null}
     ${choosing ? html`<${Dialog} title=${word("choose")} onClose=${() => setPicker(null)} cls="hub-split-picker">
-      <div class="seg">${["right","stack"].filter(fits).map(k => html`<button type="button" class=${"seg-item" + (pickLayout === k ? " active" : "")}
-        aria-pressed=${pickLayout === k} onClick=${() => setPicker({ ...picker, layout: k })}>${word(k)}</button>`)}</div>
-      ${choices.map(r => html`<button type="button" class="btn hub-split-choice" data-choice=${r.id} key=${r.id} onClick=${() => {
+      ${picker.target ? null : html`<div class="seg">${["right","stack"].filter(fits).map(k => html`<button type="button" class=${"seg-item" + (pickLayout === k ? " active" : "")}
+        aria-pressed=${pickLayout === k} onClick=${() => setPicker({ ...picker, layout: k })}>${word(k)}</button>`)}</div>`}
+      ${choices.filter(r => r.id !== second?.id).map(r => html`<button type="button" class="btn hub-split-choice" data-choice=${r.id} key=${r.id} onClick=${() => {
         setPicker(null);
-        setWorkspace(openBeside(null, { panel: "chat", instance: primary.id }, r.id, pickLayout));
+        if (picker.target) dock(r.id, picker.target, "center");
+        else arrange(openBeside(null, { panel: "chat", instance: primary.id }, r.id, pickLayout), pickLayout);
       }}>${rowView(r).title}<small>${rowView(r).line2}</small></button>`)}
     </${Dialog}>` : null}
   </div>`;

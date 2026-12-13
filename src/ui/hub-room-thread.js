@@ -1324,15 +1324,19 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // the room stayed unread (its list badge 1) while the answer was on screen. A hidden tab marks nothing: it stays unread.
   const last = store.raw().at(-1);
   const newest = last ? `${last.id}|${last.sequence ?? ""}|${last.stage ?? ""}` : "";
-  const shown = () => typeof document === "undefined" || !document.hidden;
+  // A floating conversation may cover the newest message behind it. Catch-up
+  // completions must consult the current placement too.
+  const behindFloat = useRef(false);
+  behindFloat.current = !!pane?.behindFloat;
+  const shown = () => !behindFloat.current && (typeof document === "undefined" || !document.hidden);
   // M-4116: once the Hub has it, the list's badge goes at once, not when the stream or the list's next read says so.
   // `onRead(roomId)` is called as the read is sent and answers what to call when the Hub confirms it (panel-hub.js beginRoomRead).
   const markRead = () => { const done = onRead(roomId); return store.markRead().then((r) => { if (r?.ok && typeof done === "function") done(); }, () => {}); };
-  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest]);
+  useEffect(() => { if (store.loaded() && shown()) void markRead(); }, [store.loaded(), newest, pane?.behindFloat]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     // M-4023: back in the foreground, read what the stream may have missed first, then mark the room's real newest row read.
-    const onVisible = () => { if (store.loaded() && shown()) void store.catchUp().then(() => { if (shown()) void markRead(); }); };
+    const onVisible = () => { if (store.loaded() && !document.hidden) void store.catchUp().then(() => { if (alive.current && shown()) void markRead(); }); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [store]);
@@ -1483,7 +1487,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
     <section class="hub-chat-main" ref=${mainRef}>
       ${takesFiles && !inOffice ? html`<${DropOverlay} />` : null}
-      <header class=${`hub-chat-head${room.agent?.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">
+      <header ...${pane?.header || {}} class=${`hub-chat-head${room.agent?.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">
         ${/* Lumen (spec §2): on a phone the header starts with the Fleet chat's back to the list. */ ""}
         <a class="icon-btn hub-back only-narrow" href=${inOffice ? officeHref("chat") : "/ui/hub"} aria-label=${t("hub.back")} title=${t("hub.back")}
           onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); if (inOffice) onView("chat"); else goList(); }}><${Icon} name="back" /></a>
