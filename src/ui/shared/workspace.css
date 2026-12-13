@@ -49,3 +49,6 @@
 .ws-base { padding: var(--s-2) var(--s-3); font-size: var(--fs-sm); }
 .ws-base select { width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface-2); padding: var(--s-2); border-radius: var(--r-md); }
 .ws-base small { font-size: var(--fs-xs); color: var(--text-2); }
+
+.ws-next, .ws-next label { display: grid; gap: var(--s-2); min-width: 0; }
+.ws-next input { min-width: 0; width: 100%; }

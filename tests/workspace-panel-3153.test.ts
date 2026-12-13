@@ -610,3 +610,75 @@ it.each([null, { code: "M-2", sha: null }])("explains a missing task baseline (%
   expect(picker.textContent).toContain(task ? "No starting commit" : "hasn’t claimed a task");
   expect(picker.textContent).toContain("No common starting commit");
 });
+
+describe("review next step and moving lines (M-4480 P3)", () => {
+  async function start() {
+    const comparison = { workspace: "ff11111122222222", folder: "desk", base: "task", head: "12345678abcd", sha: "abcde1234567", task: { code: "S-1" } };
+    const body = { ...CHANGES, comparison, branch: "next-step" };
+    serve({ "changes:": [200, body] });
+    const doc = await chat();
+    panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+    await settleAll();
+    const type = async (field: any, text: string) => {
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await settleAll();
+    };
+    return { doc, body, type };
+  }
+
+  it("sends only a scoped next step and preserves its retry ID, with pending comments taking precedence", async () => {
+    const { doc, type } = await start();
+    const good = () => doc.querySelector(".ws-good");
+    await type(doc.querySelector(".ws-editor textarea"), "Wait");
+    expect(good().disabled).toBe(true);
+    expect(doc.querySelector(".ws-review").textContent).toContain("Send or delete 1 comment first.");
+    doc.querySelector(".ws-editor button").click(); await settleAll();
+    good().click(); await settleAll();
+    expect(sent).toHaveLength(0);
+    expect(doc.querySelector(".ws-next button").disabled).toBe(true);
+    await type(doc.querySelector(".ws-next input"), "Run <checks>");
+    const submit = async () => {
+      doc.querySelector(".ws-next").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settleAll();
+    };
+    loseResponse = true;
+    await submit();
+    loseResponse = false;
+    await submit();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(sent[0].message).toBe("[Review · looks good · branch next-step in w (desk · ff111111) · base #S-1 abcde123 → working folder on 12345678 + uncommitted]\n\nRun <checks>");
+    expect(doc.querySelector(".ws-next")).toBeNull();
+    // @ts-expect-error app JS
+    const { reviewCard } = await import("../src/ui/workspace-review.js");
+    const card = reviewCard(sent[0].message, "w", (s: string) => s.replaceAll("<", "&lt;"));
+    expect(card).toContain("Looks good");
+    expect(card).toContain("Run &lt;checks>");
+    expect(card).not.toContain("[Review");
+  });
+
+  it.each(["unique", "duplicate", "missing"])("resolves a %s changed line on refresh and freezes the location for retries", async mode => {
+    const { doc, body, type } = await start();
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    doc.querySelectorAll(".ws-line .ws-comment")[1].click(); await settleAll();
+    await type(doc.querySelector(".ws-change textarea"), "Check the value");
+    const changed = mode === "missing" ? "+other" : "+const a = 2;";
+    body.patch = "diff --git a/app.js b/app.js\n@@ -0,0 +8,2 @@\n" + changed + "\n" + (mode === "duplicate" ? changed : "+second") + "\n";
+    doc.querySelector(".ws-refresh").click(); await settleAll();
+    const label = doc.querySelector(".ws-editor strong").textContent;
+    if (mode === "unique") expect(label).toContain("Line 8 (added)");
+    else expect(label).toContain("This line may have moved.");
+    loseResponse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[0].message).toContain(mode === "unique" ? "line 8 (added)**" : "line 1 (added) (line may have moved)**");
+    body.patch = CHANGES.patch;
+    doc.querySelector(".ws-refresh").click(); await settleAll();
+    loseResponse = false;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[1]).toEqual(sent[0]);
+    // @ts-expect-error app JS
+    const { reviewCard } = await import("../src/ui/workspace-review.js");
+    expect(reviewCard(sent[0].message, "w", String)).toContain(mode === "unique" ? "Line 8" : "This line may have moved.");
+  });
+});

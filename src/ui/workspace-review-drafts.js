@@ -35,7 +35,8 @@ function readNotes(key) {
   }
   const clientId = typeof saved?.clientId === "string" && /^c[0-9a-f]{24}$/.test(saved.clientId) ? saved.clientId : null;
   const head = typeof saved?.head === "string" && /^[a-f0-9]{8}$/.test(saved.head) ? saved.head : undefined;
-  return { notes, clientId, head };
+  const positions = Array.isArray(saved?.positions) ? saved.positions : [];
+  return { notes, clientId, head, positions };
 }
 
 export function reviewDrafts(handle, instance, base, branch) {
@@ -45,30 +46,33 @@ export function reviewDrafts(handle, instance, base, branch) {
     if (key) {
       const saved = readNotes(key);
       notes = saved.notes;
-      if (saved.clientId) attempt = { clientId: saved.clientId, head: saved.head, rows: [...notes.values()] };
+      if (saved.clientId) attempt = { clientId: saved.clientId, head: saved.head, positions: saved.positions, rows: [...notes.values()] };
     }
   } catch { /* corrupt or blocked storage */ }
-  function write(rows, clientId, head) {
-    if (rows.size) localStorage.setItem(key, JSON.stringify({ rows: [...rows.values()], clientId, head }));
+  function write(rows, clientId, head, positions) {
+    if (rows.size) localStorage.setItem(key, JSON.stringify({ rows: [...rows.values()], clientId, head, positions }));
     else localStorage.removeItem(key);
   }
   return {
     notes,
     // The first attempt binds a client ID to an ordered batch. Resolve both before
     // formatting: a second tab may have opened these editors in another order.
-    begin(fresh, head) {
+    begin(fresh, head, locate) {
       if (attempt) return attempt;
       const submitted = new Map([...notes].filter(([, note]) => note.text.trim()));
-      attempt = { clientId: fresh, head, rows: [...submitted.values()] };
+      const rows = [...submitted.values()];
+      // Freeze line positions with the client ID. A later retry can see a different diff.
+      const positions = locate && rows.map(locate);
+      attempt = { clientId: fresh, head, rows, positions };
       if (!key || discarded) return attempt;
       try {
         const stored = readNotes(key);
         if (submitted.size !== stored.notes.size || [...submitted].some(([id, note]) =>
           stored.notes.get(id)?.text !== note.text)) return attempt;
         if (stored.clientId) {
-          attempt = { clientId: stored.clientId, head: stored.head, rows: [...stored.notes.values()] };
+          attempt = { clientId: stored.clientId, head: stored.head, positions: stored.positions, rows: [...stored.notes.values()] };
         } else {
-          write(submitted, fresh, head);
+          write(submitted, fresh, head, positions);
         }
       } catch { /* keep this attempt in memory */ }
       return attempt;

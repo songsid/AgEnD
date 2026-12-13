@@ -137,7 +137,8 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     if (!alive.current || mine !== changesGen.current) return;
     setChanges(previous => {
       const editor = previous?.review;
-      const editing = automatic && editor && (editor.focused || editor.notes.size);
+      const editing = automatic && editor && (editor.focused || editor.notes.size
+        || previous.body.comparison?.head && editor.step?.(previous.body.comparison.head)?.open);
       if (!r.ok || base !== "head" && r.body.comparison?.base !== base) {
         if ((editing || base !== "head") && previous?.state === "ready" && (!r.status || r.status >= 500 || r.error === "invalid")) {
           selected.current = previous.body.comparison?.base || "head";
@@ -396,6 +397,49 @@ function BasePicker({ info, disabled, choose }) {
   </div>`;
 }
 
+// Keep the original anchor as the storage key. Resolve it against this snapshot
+// even for collapsed files. Prefer an exact location, then a unique same-side match.
+function locateNotes(sections, notes) {
+  const positions = new Map(), originals = new Map(), byFile = new Map();
+  for (const note of notes.values()) {
+    if (!note.side) continue;
+    if (!byFile.has(note.path)) byFile.set(note.path, []);
+    byFile.get(note.path).push(note);
+  }
+  for (const [path, anchors] of byFile) {
+    const diff = numbered(sections.get(path) || []);
+    const matches = new Map();
+    if (diff.complete) for (const row of diff.rows) {
+      if (row.t !== "+" && row.t !== "-") continue;
+      const key = (row.t === "+" ? "added" : "removed") + row.text;
+      if (!matches.has(key)) matches.set(key, new Set());
+      matches.get(key).add(row.next ?? row.old);
+    }
+    const counts = new Map();
+    for (const a of anchors) {
+      const key = a.side + a.code;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const a of anchors) {
+      const key = a.side + a.code, found = matches.get(key);
+      const number = found?.has(a.number) ? a.number
+        : found?.size === 1 && counts.get(key) === 1 ? [...found][0] : 0;
+      positions.set(reviewKey(a), number);
+      if (number) originals.set(reviewKey({ ...a, number }), a);
+    }
+  }
+  return {
+    original: a => originals.get(reviewKey(a)) || a,
+    position: a => positions.get(reviewKey(a)),
+  };
+}
+
+function positioned(note, number) {
+  if (!note.side) return note;
+  if (number === 0) return { ...note, moved: true };
+  return Number.isSafeInteger(number) && number > 0 ? { ...note, number } : note;
+}
+
 function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const [, update] = useState(0);
   const draw = () => update(v => v + 1);
@@ -412,6 +456,11 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const secs = sectionsOf(c.patch);
   const visible = new Set();
   const notes = review ? pendingNotes(review) : [];
+  const anchors = locateNotes(secs, review?.notes || new Map());
+  const step = review && c.comparison?.head && review.step?.(c.comparison.head);
+  const stepText = () => step?.owner.notes.get(reviewKey({}))?.text || "";
+  const canApprove = () => !review.sending && !pendingNotes(review).length && !state.stale
+    && !state.refreshing && !state.refreshError;
   const edit = (a, value) => {
     if (review.sending) return;
     pause();
@@ -427,7 +476,8 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     const key = reviewKey(a), note = review.notes.get(key);
     visible.add(key);
     if (!note && !overall) return null;
-    const label = overall ? t("review.overall") : locationLabel(a);
+    const display = positioned(a, anchors.position(a));
+    const label = overall ? t("review.overall") : locationLabel(display) + (display.moved ? " · " + t("review.moved") : "");
     return html`<div class="ws-editor" key=${key}>
       <div class="ws-editor-head"><strong>${label}</strong>
         ${note ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${review.sending} onClick=${() => edit(a, null)}>${t("review.remove")}</button>` : null}
@@ -445,7 +495,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     return html`<button type="button" class="icon-btn ws-comment" disabled=${review.sending}
       title=${action} aria-label=${action + " · " + locationLabel(a)} onClick=${e => {
         const container = e.currentTarget.parentNode.parentNode;
-        if (!review.notes.has(reviewKey(a))) edit(a, "");
+        if (!review.notes.has(reviewKey(anchors.original(a)))) edit(a, "");
         queueMicrotask(() => container.querySelector(":scope > .ws-editor textarea")?.focus());
       }}><${Icon} name="chat" size=${15} /></button>`;
   };
@@ -473,7 +523,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
           ${anchor ? comment(anchor) : null}
           <span class="ws-old">${l.old}</span><span class="ws-new">${l.next}</span>
           <code class=${l.t === "+" ? "d-add" : l.t === "-" ? "d-del" : l.t === "@" ? "d-hunk" : "d-ctx"}>${l.t === "@" || l.t === "h" ? `${l.text}\n` : `${l.t} ${l.text}\n`}</code>
-        </div>${anchor ? editor(anchor) : null}</div>`;
+        </div>${anchor ? editor(anchors.original(anchor)) : null}</div>`;
       })}</div>` : null}
     </li>`;
   };
@@ -481,19 +531,25 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const overall = editor({}, true);
   const outside = review ? [...review.notes.values()].filter(n => !visible.has(reviewKey(n))) : [];
   const hiddenCount = outside.filter(n => n.text.trim()).length;
-  const send = async () => {
+  const send = async (next = false) => {
     if (review.sending) return;
-    const current = pendingNotes(review);
+    if (next && (!canApprove() || !stepText().trim())) return;
+    const current = next ? [...step.owner.notes.values()] : pendingNotes(review);
     if (!current.length) return;
     review.sending = true;
     const busy = review.busy();
     draw();
     try {
-      await review.send((rows, head) => reviewMessage(instance, c.branch, rows, c.comparison, head), () => {
-        review.drafts.sent(current);
+      const owner = next ? step : review;
+      await owner.send((rows, head, positions) => reviewMessage(instance, c.branch,
+        rows.map((row, i) => positioned(row, positions?.[i])), c.comparison, head, next), () => {
+        if (next) {
+          step.owner.sent(current);
+          step.open = false;
+        } else review.drafts.sent(current);
         review.sent = busy ? "busy" : "sent";
         review.refresh?.();
-      }, c.comparison?.head?.slice(0, 8));
+      }, c.comparison?.head?.slice(0, 8), anchors.position);
     } finally {
       review.sending = false;
       review.refresh?.();
@@ -509,9 +565,18 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
       <div class="ws-review">
         <div class="ws-review-bar">
           <span role="status">${t(notes.length === 1 ? "review.one" : "review.count", notes.length)}${hiddenCount ? " · " + t("review.outside", hiddenCount) : ""}</span>
-          <button type="button" class="btn btn-primary ws-send" disabled=${!notes.length || review.sending} onClick=${send}>${t("review.send", notes.length)}</button>
+          <button type="button" class="btn btn-primary ws-send" disabled=${!notes.length || review.sending} onClick=${() => send()}>${t("review.send", notes.length)}</button>
+          ${step ? html`<button type="button" class="btn ws-good" disabled=${!canApprove()} aria-expanded=${step.open}
+            onClick=${() => { pause(); step.open = !step.open; draw(); }}>${t("review.good")}</button>` : null}
         </div>
-        <small>${t("review.help")}</small>
+        ${step && notes.length ? html`<small>${t(notes.length === 1 ? "review.clearOne" : "review.clearMany", notes.length)}</small>` : null}
+        ${step?.open ? html`<form class="ws-next" onSubmit=${e => { e.preventDefault(); send(true); }}>
+          <label>${t("review.next")}<input type="text" value=${stepText()} disabled=${!canApprove()}
+            onFocus=${() => { pause(); review.focused = true; }} onBlur=${() => { review.focused = false; }}
+            onInput=${e => { step.edit(e.currentTarget.value); review.sent = false; draw(); }} /></label>
+          <small>${t("review.nextHelp")}</small>
+          <button type="submit" class="btn btn-primary" disabled=${!canApprove() || !stepText().trim()}>${t("review.sendNext")}</button>
+        </form>` : html`<small>${t("review.help")}</small>`}
         ${review.sent ? html`<div role="status">${t("review.sent", instance)} · <button type="button" class="btn btn-sm" onClick=${close}>${t("review.view")}</button>
           ${review.sent === "busy" ? t("review.busy", instance) : null}</div>` : null}
       </div>` : null}
