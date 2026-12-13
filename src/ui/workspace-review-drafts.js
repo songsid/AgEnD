@@ -54,12 +54,13 @@ export function reviewDrafts(handle, instance, base, branch) {
       if (clientId) return clientId;
       try {
         const stored = readNotes(key);
-        const submitted = [...notes.values()].filter(n => n.text.trim());
-        const same = submitted.length === stored.notes.size && [...stored.notes.values()].every((n, i) =>
-          reviewKey(n) === reviewKey(submitted[i]) && n.text === submitted[i].text);
-        if (same) {
+        // Opening X before typing on Y can give the editors a different order
+        // from storage. Compare by anchor, then save the order the agent receives.
+        const submitted = new Map([...notes].filter(([, note]) => note.text.trim()));
+        if (submitted.size === stored.notes.size && [...submitted].every(([id, note]) =>
+          stored.notes.get(id)?.text === note.text)) {
           clientId = stored.clientId || fresh;
-          write(stored.notes, clientId);
+          write(submitted, clientId);
         }
       } catch { /* the queue still retains the ID in memory */ }
       return clientId || fresh;
