@@ -43,6 +43,7 @@ beforeAll(async () => {
   base.restore();
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   globalThis.fetch = realFetch;
   pp.closePanel();
   await current?.unmount();
@@ -183,6 +184,11 @@ describe("Files & changes (#3153 P1)", () => {
   it("reviews a removed line, an added line, a file and the overall changes together without touching the composer", async () => {
     serve();
     const doc = await chat();
+    const handle = "abcdef0123456789";
+    vi.stubGlobal("AgendAuth", { sessionHandle: async () => handle });
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const reload = () => reviewDrafts(handle, "w", "head").notes;
     const workspace = panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace");
     const open = async () => { workspace.onSelect(); await settleAll(); };
     const type = async (editor: any, value: string) => {
@@ -206,6 +212,15 @@ describe("Files & changes (#3153 P1)", () => {
     doc.querySelectorAll(".ws-file-head .ws-comment")[4].click(); await settleAll();
     await type(doc.querySelectorAll(".ws-change textarea")[2], "Cover this file");
     await type(doc.querySelector(".ws-changes > .ws-editor textarea"), "Overall note");
+    // A fresh page has no live editor map and must reconstruct every anchor from localStorage.
+    expect([...reload().values()]).toEqual([
+      { path: "app.js", side: "removed", number: 1, code: "const a = 1;", text: "Restore this" },
+      { path: "app.js", side: "added", number: 1, code: "const a = 2;", text: "Replace <script>alert(1)</script>" },
+      { path: "big.txt", text: "Cover this file" }, { text: "Overall note" },
+    ]);
+    expect(reviewDrafts(handle, "w", "task").notes.size).toBe(0);
+    expect(reviewDrafts(handle, "other", "head").notes.size).toBe(0);
+    expect(reviewDrafts("another-admin", "w", "head").notes.size).toBe(0);
     pp.closePanel(); await settleAll(); await open();
     expect(doc.querySelector(".ws-review-bar").textContent).toContain("2 outside this view");
     expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (4)");
@@ -217,11 +232,14 @@ describe("Files & changes (#3153 P1)", () => {
     refuse = true;
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent).toHaveLength(1);
+    expect(reload().size).toBe(4);
     expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (4)");
     expect(state.outgoing.w).toHaveLength(0);
     refuse = false;
     doc.querySelector(".ws-send").click(); await settleAll();
     expect(sent).toHaveLength(2);
+    expect(reload().size).toBe(0);
+    expect([...current!.storage.keys()].some(k => k.startsWith("agend_review_v1:"))).toBe(false);
     const { clientId, ...body } = sent[1];
     expect(clientId).toBeTruthy();
     expect(body).toEqual({ instance: "w", message: expect.stringContaining("[Review · comments · 4 comments · branch main") });
@@ -246,6 +264,29 @@ describe("Files & changes (#3153 P1)", () => {
     card.querySelector("button").click(); await settleAll();
     expect(doc.querySelector(".ws-send").disabled).toBe(true);
     state.drafts.w = ""; state.pendingFiles.w = []; delete state.replies.w;
+  });
+
+  it("restores edits after reload, clears deleted comments and preserves newer edits from another tab", async () => {
+    await chat();
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const reload = () => reviewDrafts("admin", "w", "head");
+    const file = { path: "a.js" };
+    const before = reload();
+    before.edit(file, "First");
+    const sending = [...before.notes.values()];
+    const after = reload();
+    expect([...after.notes.values()]).toEqual([{ ...file, text: "First" }]);
+    after.edit(file, "Edited");
+    before.sent(sending);
+    expect([...reload().notes.values()]).toEqual([{ ...file, text: "Edited" }]);
+    after.edit(file, null);
+    expect(reload().notes.size).toBe(0);
+    expect([...current!.storage.keys()].some(k => k.startsWith("agend_review_v1:"))).toBe(false);
+    const missing = reviewDrafts(null, "w", "head");
+    missing.edit(file, "Page only");
+    expect(missing.notes.size).toBe(1);
+    expect(reviewDrafts(null, "w", "head").notes.size).toBe(0);
   });
 
   it("defers an incoming revision while editing, then keeps an unseen note editable until deleted", async () => {

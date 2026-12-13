@@ -28,7 +28,6 @@ register("review", {
 
 const closing = "Please address these comments, then reply here when you're done.";
 const safeLine = s => String(s).replace(/[\r\n]/g, c => c === "\r" ? "\\r" : "\\n");
-export const reviewKey = a => JSON.stringify([a.path, a.side, a.number, a.code]);
 export function locationLabel(a) {
   if (!a.path) return t("review.all");
   return a.path + " · " + (a.side ? t("review." + a.side, a.number) : t("review.whole"));

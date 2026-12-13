@@ -235,6 +235,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
+import { reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
@@ -391,8 +392,13 @@ const P = () => globalThis.AgendPreview;
 /** The page's chat store (boot creates it). Exported for the tests. */
 export let store = null;
 
-// Like chat drafts, unsubmitted review excerpts live only in this signed-in page.
+// Keep the live editor across panel mounts, and restore the signed-in admin’s drafts before showing Changes.
 const reviews = new Map();
+function discardReview(name) {
+  const review = reviews.get(name);
+  reviews.delete(name);
+  review?.drafts?.discard();
+}
 function showChanges(name) {
   if (guestPage()) return;
   if (typeof store?.sendReview !== "function") {
@@ -400,9 +406,17 @@ function showChanges(name) {
     openWorkspace({ key: `ws:${name}`, instance: name });
     return;
   }
-  if (!reviews.has(name)) reviews.set(name, {
-    notes: new Map(), send: text => store.sendReview(name, text), busy: () => agentBusy(name),
-  });
+  if (!reviews.has(name)) {
+    const review = { send: text => store.sendReview(name, text), busy: () => agentBusy(name) };
+    reviews.set(name, review);
+    review.ready = (async () => {
+      let handle;
+      try { handle = await globalThis.AgendAuth?.sessionHandle?.(); } catch { /* page only */ }
+      if (reviews.get(name) !== review) return;
+      review.drafts = reviewDrafts(handle, name, "head");
+      review.notes = review.drafts.notes;
+    })();
+  }
   openWorkspace({ key: `ws:${name}`, instance: name, review: reviews.get(name) });
 }
 
@@ -475,8 +489,11 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   // A removed agent's draft must not follow a later agent that takes its name.
   appStore.subscribe(({ ready, instances }) => {
     if (ready && reviews.size) for (const name of reviews.keys()) {
-      if (!instances.some(i => i.name === name)) reviews.delete(name);
+      if (!instances.some(i => i.name === name)) discardReview(name);
     }
+  });
+  globalThis.AgendAuth?.onSessionEnd?.(() => {
+    for (const name of reviews.keys()) discardReview(name);
   });
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
@@ -1906,7 +1923,7 @@ function DeleteDialog({ name, inst, onClose }) {
       toast(res.ok ? outcome(res.body) : error === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink") : error || `HTTP ${res.status}`, res.ok);
       if (lease.current()) { setBusy(false); if (res.ok) onClose(); }
     }
-    if (res.ok) reviews.delete(name);
+    if (res.ok) discardReview(name);
     if (!res.ok || navStore.get().seq !== requestedFrom.seq
       || requestedFrom.route?.panel !== "chat" || requestedFrom.route.instance !== name) return;
     try { if (localStorage.getItem("agend_last_instance") === name) localStorage.removeItem("agend_last_instance"); } catch { /* storage blocked */ }

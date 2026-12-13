@@ -10,7 +10,8 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
-import { reviewKey, locationLabel, reviewMessage } from "./workspace-review.js";
+import { reviewKey } from "./workspace-review-drafts.js";
+import { locationLabel, reviewMessage } from "./workspace-review.js";
 import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
@@ -128,7 +129,8 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const loadChanges = async (automatic = false) => {
     const mine = ++changesGen.current;
     setChanges((c) => (c && c.instance === instance && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
-    const r = await read(instance, "changes");
+    const [r] = await Promise.all([read(instance, "changes"), review?.ready]);
+    if (review && !review.drafts) return;
     if (!alive.current || mine !== changesGen.current) return;
     setChanges(previous => {
       if (!r.ok) return { state: "failed", error: r.error };
@@ -383,8 +385,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     pause();
     review.sent = false;
     const key = reviewKey(a), before = review.notes.get(key);
-    if (value == null) review.notes.delete(key);
-    else review.notes.set(key, { ...a, text: value });
+    review.drafts.edit(a, value);
     // Typing in an existing draft doesn't need to redraw the diff.
     if (!before || value == null || !!value.trim() !== !!before.text.trim()) draw();
   };
@@ -456,7 +457,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     draw();
     try {
       if (await review.send(reviewMessage(instance, c.branch, current))) {
-        review.notes.clear();
+        review.drafts.sent(current);
         review.sent = busy ? "busy" : "sent";
       }
     } finally {
