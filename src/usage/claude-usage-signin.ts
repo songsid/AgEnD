@@ -196,7 +196,7 @@ export async function renewUsageSigninNow(dataDir: string, profile: string, run:
 }
 
 /** Renew the usage sign-in once (joined when one already runs for the profile), and record the outcome. */
-export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now, manual?: ManualRenewal): Promise<UsageSigninOutcome> {
+export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now, manual?: ManualRenewal, forceStatus = false): Promise<UsageSigninOutcome> {
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir) return Promise.resolve("needs_sign_in");
   const live = running.get(dir);
@@ -205,7 +205,7 @@ export function refreshUsageSignin(dataDir: string, profile: string, run: UsageS
   const previous = readSettings(dataDir).get(profile);
   let unchangedExpiry: number | undefined;
   const priorDelay = previous?.retryMs ?? 0;
-  if (!manual && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
+  if (!forceStatus && !manual && previous?.lastOutcome === "transient" && previous.lastAt !== undefined) {
     const elapsed = now() - previous.lastAt;
     if (elapsed >= 0 && elapsed < (priorDelay || USAGE_SIGNIN_CHECK_MS)
         && (!priorDelay || (usageFileIdentity(dir) && readUsageSigninLogin(dir).expiresAt === previous.retryExpiry))) {

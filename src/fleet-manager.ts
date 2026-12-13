@@ -467,7 +467,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -29011,6 +29011,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
   /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
   private readonly usageSigninBusy = new Set<string>();
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean) {
+    const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
+    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed);
+    if (!row || !allowed()) return null;
+    // A setup-token statusline can still show meters while the usage-only login is missing.
+    const canRenew = row.profile && row.id === `claude:${row.profile}` && (row.via !== "usage-signin" || row.stale)
+      && this.usageSigninOffered(row.profile) && usageSigninView(this.dataDir, row.profile).canRenew;
+    return { ...usagePayloadForKeys({ providers: [row] }, generation), canRenew: !!canRenew };
+  }
+
   async renewUsageSignin(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null> {
     const key = profile.toLowerCase();
     if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;

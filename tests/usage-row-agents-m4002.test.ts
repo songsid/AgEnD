@@ -118,7 +118,7 @@ describe("the bubble", () => {
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
-    expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip"]);
+    expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip", "icon-btn"]);
     expect((await open(grok)).textContent).toContain(lang === "en" ? "No agents use this account" : "此帳號目前沒有 Agent");
   });
   it("running first, then paused, then stopped, by name in each; twelve names, then \"and N more\"; the title counts the running", async () => {
@@ -241,4 +241,29 @@ describe("an agent whose account the fleet could not work out (Prism on #4659)",
 it("each usage row names its CLI from the usage spec's provider id", () => {
   expect(["claude", "claude:Han2", "codex:wii", "grok", "muse", "kiro", "antigravity:x", "nope"].map(usageRowBackend))
     .toEqual(["claude-code", "claude-code", "codex", "grok", "muse", "kiro-cli", "antigravity", null]);
+});
+
+it.each([true, false])("refreshes only this account and requires another press for renewal (compact %s)", async compact => {
+  const p = await mount("en", compact, INSTANCES, [PROVIDERS[1]]);
+  const button = p.root.querySelector(".u-account-refresh")!;
+  expect(button.getAttribute("title")).toContain("Han2");
+  const calls: unknown[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(done => { release = done; });
+  (globalThis as any).fetch = async (url: string, opts: RequestInit) => {
+    calls.push([url, JSON.parse(String(opts.body))]);
+    await wait;
+    return { ok: true, json: async () => calls.length === 1 ? { providers: [PROVIDERS[1]], canRenew: true } : { result: "pending" } };
+  };
+  fire(button, "click"); await settle();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
+  release(); await settle(20);
+  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=1", { id: "claude:Han2" }]]);
+  expect(!!rowOf(p, "Han2")).toBe(compact);
+  const result = p.root.querySelector(".u-account-result")!;
+  expect(result.textContent).toContain("This uses a little of your quota.");
+  fire(result.querySelector("button")!, "click"); await settle(20);
+  expect(calls[1]).toEqual(["/ui/accounts/claude-usage", { profile: "Han2", renew: true }]);
+  expect(result.textContent).toContain("Renewal is still pending");
 });

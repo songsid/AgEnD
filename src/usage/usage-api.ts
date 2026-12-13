@@ -143,6 +143,8 @@ type UsageOwner = { configKey: string | null; museRevision: number };
 const sameOwner = (a: UsageOwner, b: UsageOwner) =>
   a.configKey !== null && a.configKey === b.configKey && a.museRevision === b.museRevision;
 let inflight: { promise: Promise<UsagePayload>; owner: UsageOwner } | null = null;
+const accountForcedAt = new Map<string, number>();
+let accountRead: Promise<void> | null = null;
 let lastForcedFetchStartedAt: number | null = null;
 /**
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
@@ -164,6 +166,8 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   cache = null;
   configKeyMemo = null;
   inflight = null;
+  accountForcedAt.clear();
+  accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
   lastGoodFile = null;
@@ -349,7 +353,8 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
   const now = Date.now();
   loadLastGood(now);
   let changed = false;
-  const providers = payload.providers.map(p => {
+  const providers = payload.providers.map(({ retryAfterSec, ...p }) => {
+    if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
     if (p.status === "ok" && p.metrics.length > 0) {
       lastGood.set(p.id, { at: now, provider: p });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
@@ -416,6 +421,7 @@ function json(res: ServerResponse, code: number, body: unknown): void {
 }
 
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
+  while (accountRead) await accountRead;
   // A user's first force refresh must work even immediately after an automatic
   // fetch (notably when Kiro refreshed its token just after that fetch). Only
   // repeated force requests are floored to protect vendor endpoints.
@@ -423,7 +429,8 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   // Within a Retry-After window, even a force refresh must use the cache.
   const anyBackoffActive = retryAfterUntil.size > 0
     && [...retryAfterUntil.values()].some(until => until > now);
-  const effectiveForce = !anyBackoffActive && force && (
+  const accountCooling = [...accountForcedAt.values()].some(at => now - at < FORCE_FLOOR_MS);
+  const effectiveForce = !anyBackoffActive && !accountCooling && force && (
     lastForcedFetchStartedAt === null
     || now - lastForcedFetchStartedAt >= FORCE_FLOOR_MS
   );
@@ -509,7 +516,9 @@ export async function refreshUsageAfterSignIn(onFetched?: () => void): Promise<b
     await usage(true, false).catch(() => undefined);
     if (cache !== before) { try { onFetched?.(); } catch { /* the page reads again on its own */ } return true; }   // a new snapshot was stored: a vendor read really ran
     // Not fetched: inside the floor or a Retry-After window. Only the floor ends by itself within seconds.
-    const now = Date.now(), floorLeft = lastForcedFetchStartedAt === null ? 0 : FORCE_FLOOR_MS - (now - lastForcedFetchStartedAt);
+    const now = Date.now();
+    const lastForce = Math.max(lastForcedFetchStartedAt ?? -Infinity, ...accountForcedAt.values());
+    const floorLeft = FORCE_FLOOR_MS - (now - lastForce);
     const backoff = [...retryAfterUntil.values()].some(until => until > now);
     if (floorLeft > 0 && !backoff && !signInRefreshTimer) {
       signInRefreshTimer = setTimeout(() => { signInRefreshTimer = null; void refreshUsageAfterSignIn(onFetched); }, floorLeft + 250);
@@ -528,8 +537,46 @@ export function clearUsageSignInRefreshForTests(): void { if (signInRefreshTimer
  * second entry point that bypassed it would defeat that.
  */
 export async function getUsageSnapshot(force = false, providerIds?: Iterable<string>, opts: { allowStale?: boolean } = {}): Promise<UsagePayload> {
-  const payload=withCapacity(filterUsageProviders(reageStale(await usage(force, opts.allowStale === true), Date.now()), providerIds, { hostLogins: true }));
+  return projectUsage(await usage(force, opts.allowStale === true), providerIds);
+}
+
+function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): UsagePayload {
+  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true }));
   return {...payload,providers:payload.providers.map(redactManagedClaudeUsage)};
+}
+
+/** Refresh only a visible login. A partial read cannot advance the snapshot clock or
+ * record observations for other accounts. Serialize against the ordinary vendor round. */
+export async function refreshUsageAccount(id: string, active: () => Iterable<string>, current: () => boolean): Promise<ProviderUsage | null> {
+  while (accountRead || inflight) await (accountRead ?? inflight!.promise);
+  const snapshot = cache;
+  const owns = () => {
+    configKeyMemo = null;
+    return current() && snapshot && snapshot === cache && sameOwner(snapshot.owner,
+      { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+  };
+  if (!snapshot || !owns()) return null;
+  const visible = () => projectUsage(snapshot.payload, active()).providers.find(p => p.id === id);
+  const row = visible();
+  if (!row) return null;
+  const now = Date.now();
+  const vendor = id.split(":")[0]!;
+  for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
+  if (accountForcedAt.has(vendor) || (lastForcedFetchStartedAt !== null && now - lastForcedFetchStartedAt < FORCE_FLOOR_MS)
+      || [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > now)) return row;
+
+  accountForcedAt.set(vendor, now);
+  const read = fetchAllUsage(undefined, id).then(result => {
+    if (!owns()) return;
+    const [fresh] = withStaleFallback(result).providers;
+    snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
+      p.id !== id ? [p] : fresh ? [fresh] : []) };
+    const until = retryAfterUntil.get(id);
+    if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
+  });
+  accountRead = read.catch(() => {}).finally(() => { accountRead = null; });
+  await read;
+  return owns() ? visible() ?? null : null;
 }
 
 // ── #3066 §1: the measured capacity of each weekly quota, attached when served (never cached or persisted) ──

@@ -1,0 +1,47 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { setUsageProvidersForTests } from "../src/usage/providers.js";
+
+afterEach(() => {
+  setUsageProvidersForTests(null);
+  setUsageFetcherForTests(null);
+  vi.useRealTimers();
+});
+
+async function fixture() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  setUsageFetcherForTests(null);
+  const rows = ["one:a", "one:b", "two:a"].map(id => ({
+    id, name: id, fetch: vi.fn(async () => ({ status: "ok" as const, plan: "old", metrics: [] })),
+  }));
+  setUsageProvidersForTests(rows);
+  const snapshot = await getUsageSnapshot();
+  for (const row of rows) row.fetch.mockClear();
+  return { rows, snapshot, press: (id: string) => refreshUsageAccount(id, () => rows.map(r => r.id), () => true) };
+}
+
+it("updates just the visible account, keeps the full snapshot clock and floors same-vendor clicks", async () => {
+  const { rows, snapshot, press } = await fixture();
+  vi.setSystemTime(Date.now() + 1_000);
+  rows[0]!.fetch.mockResolvedValueOnce({ status: "ok", plan: "new", metrics: [] });
+  await Promise.all([press("one:a"), press("one:a"), press("one:b"), press("two:a")]);
+  expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([1, 0, 1]);
+  const result = await getUsageSnapshot();
+  expect(result.fetchedAt).toBe(snapshot.fetchedAt);
+  expect(result.providers.map(p => p.plan)).toEqual(["new", "old", "old"]);
+  vi.setSystemTime(Date.now() + 30_000);
+  await press("one:b");
+  expect(rows[1]!.fetch).toHaveBeenCalledOnce();
+});
+
+it("honors Retry-After beyond the click floor, rejects hidden or unknown ids and revoked reads", async () => {
+  const { rows, press } = await fixture();
+  expect(await press("other")).toBeNull();
+  expect(await refreshUsageAccount("one:a", () => [], () => true)).toBeNull();
+  expect(await refreshUsageAccount("one:a", () => ["one:a"], () => false)).toBeNull();
+  rows[0]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] } as any);
+  await press("one:a");
+  vi.setSystemTime(Date.now() + 31_000);
+  await press("one:b");
+  expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([1, 0, 0]);
+});

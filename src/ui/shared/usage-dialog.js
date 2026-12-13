@@ -219,7 +219,7 @@ function rowNote(p) {
  * Numbers not current, a failed read or no login: one muted line in place of the bars, what is wrong as its tooltip.
  * Pressed, it opens its full card.
  */
-export function CompactRow({ p, onExpand, one = false, reportFor }) {
+export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
   const title = providerTitle(p), failed = p.status === "error" || p.status === "no-credentials";
   // Last known numbers (stale, e.g. an expired token) show as the others do (the user, 2026-10-23; the full card has since
   // #2386), with a small "cached at 07:47" on the name line; a window that reset since is left out (compactSlots).
@@ -240,7 +240,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor }) {
   return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
-      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />
+      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />${refresh}
       ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : stale.mark}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
@@ -383,8 +383,12 @@ export function UsageBody({ owner }) {
   const [expanded, setExpanded] = useState(() => new Set());
   useEffect(() => { setExpanded(new Set()); }, [compact]);
   const toggleOne = (id) => setExpanded((was) => { const next = new Set(was); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const [busy, setBusy] = useState(null);
+  const active = useMemo(() => ({ current: null }), [lease]);
+  const [feedback, setFeedback] = useState(null);
   // Refresh (force) supersedes a read on its way; the minute's tick waits for it.
   const load = async (force) => {
+    if (active.current) return;
     const token = reads.begin(force);
     if (!token) return;
     try {
@@ -394,7 +398,10 @@ export function UsageBody({ owner }) {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
-      if (reads.live(token)) { setData(d); setFailed(false); }
+      if (reads.live(token)) {
+        setData(d); setFailed(false);
+        setFeedback(old => old?.canRenew && d.providers.some(p => p.id === old.id && p.via !== "usage-signin") ? old : null);
+      }
     } catch {
       if (!reads.live(token)) return;
       setData((had) => (had && Array.isArray(had.providers) ? had : null));   // the last numbers stay; none: the error
@@ -402,7 +409,7 @@ export function UsageBody({ owner }) {
     }
     finally { reads.end(token); }
   };
-  useEffect(() => { load(false); lease.interval(() => load(false), 60_000); }, [lease]);
+  useEffect(() => { setBusy(null); setFeedback(null); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
   // #1585: the server answered with the last snapshot while it fetches a fresh one — read again shortly (the same
   // cache: no vendor call of its own) so the fresh numbers replace it without waiting for the minute's tick.
   useEffect(() => {
@@ -411,6 +418,53 @@ export function UsageBody({ owner }) {
     return () => clearTimeout(timer);
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
+  const request = async (p, renew = false) => {
+    if (active.current) return;
+    const token = reads.begin(true);
+    if (!token) return;
+    active.current = p.id;
+    setBusy(p.id);
+    try {
+      const url = renew ? "/ui/accounts/claude-usage" : `/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`;
+      const r = await lease.fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(renew ? { profile: p.profile, renew: true } : { id: p.id }) });
+      if (!reads.live(token)) return;
+      if (!r.ok) throw new Error("usage");
+      const answer = await r.json();
+      if (!reads.live(token)) return;
+      if (renew) {
+        const message = { renewed: "usageRenewed", pending: "usageStillPending", ended: "usageEnded" }[answer.result];
+        if (!message) throw new Error("renewal");
+        if (answer.result === "renewed") lease.timeout(() => load(false), 2_000);
+        setFeedback({ id: p.id, message, canRenew: answer.result === "pending" });
+      } else {
+        const row = answer.providers?.[0];
+        if (row?.id !== p.id) throw new Error("usage");
+        setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
+        setFeedback({ id: p.id, canRenew: answer.canRenew === true && !!row.profile });
+      }
+    } catch {
+      if (reads.live(token)) setFeedback({ id: p.id, message: "usageRefreshFailed", canRenew: renew });
+    } finally {
+      reads.end(token);
+      active.current = null;
+      if (lease.current()) setBusy(null);
+    }
+  };
+  const refresh = p => {
+    if (!showReports || !p.id) return null;
+    const label = busy === p.id ? tn("usageRefreshing") : tn("usageRefreshAccount", { account: p.name });
+    return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
+      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p); }}>
+      <${Icon} name="refresh" size=${15} /></button>`;
+  };
+  const result = p => feedback?.id === p.id && (feedback.message || feedback.canRenew) ? html`
+    <div class="u-account-result note" role="status">
+      ${feedback.message ? tn(feedback.message) : null}
+      ${feedback.canRenew ? html`<button type="button" class="btn btn-sm" title=${tn("usageRenewHint")}
+        disabled=${!!busy} onClick=${() => request(p, true)}>${tn("usageRenew")}</button>
+        <span>${tn("usageRenewCost")}</span>` : null}
+    </div>` : null;
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));
     return providers.map((p, i) => ({ p, i })).sort((a, b) => {
@@ -431,27 +485,27 @@ export function UsageBody({ owner }) {
   else {
     const providers = ordered(data.providers);
     const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"}>
-        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} />` : null}
+        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} />${refresh(p)}` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
             <button type="button" class="icon-btn" disabled=${i === 0} aria-label=${tn("usageMoveUp")} title=${tn("usageMoveUp")} onClick=${() => move(key(p), -1, data.providers)}><${Icon} name="up" size=${14} /></button>
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
-        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} /></div>` : null}
+        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} />${refresh(p)}</div>` : null}
         ${p.stale ? html`<p class="note u-stale" title=${staleNote(p).detail || null}>${staleNote(p).mark}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${staleNote(p).detail}</p>` : null}` : null}
         ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
           : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
           : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
             ${!p.stale && p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
-      </section>`;
+      ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
-        <button type="button" class="btn btn-sm" onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
+        <button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
   }
   return content;
 }
