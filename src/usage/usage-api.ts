@@ -145,6 +145,7 @@ const sameOwner = (a: UsageOwner, b: UsageOwner) =>
   a.configKey !== null && a.configKey === b.configKey && a.museRevision === b.museRevision;
 let inflight: { promise: Promise<UsagePayload>; owner: UsageOwner } | null = null;
 const accountForcedAt = new Map<string, number>();
+const preparingVendors = new Set<string>();
 let accountRead: Promise<void> | null = null;
 let lastForcedFetchStartedAt: number | null = null;
 /**
@@ -168,6 +169,7 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   configKeyMemo = null;
   inflight = null;
   accountForcedAt.clear();
+  preparingVendors.clear();
   accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
@@ -566,14 +568,26 @@ export async function refreshUsageAccount(
   const now = Date.now();
   const vendor = id.split(":")[0]!;
   for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
-  if (accountForcedAt.has(vendor) || (lastForcedFetchStartedAt !== null && now - lastForcedFetchStartedAt < FORCE_FLOOR_MS)
+  if (preparingVendors.has(vendor) || accountForcedAt.has(vendor) || (lastForcedFetchStartedAt !== null && now - lastForcedFetchStartedAt < FORCE_FLOOR_MS)
       || [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > now)) return row;
 
   accountForcedAt.set(vendor, now);
-  // Reserve the slot before any asynchronous renewal. No background reader gets this callback.
+  // A slow sign-in check reserves only its vendor. Cached reads and other
+  // vendors can proceed until we actually need the shared provider slot.
+  let checked = false;
+  if (beforeRead) {
+    preparingVendors.add(vendor);
+    try {
+      checked = await beforeRead(row, () => owns() && !!visible());
+      // A full round or another account read may have started during renewal.
+      while (accountRead || inflight) await (accountRead ?? inflight!.promise);
+      if (!owns() || !visible()) return null;
+    } finally {
+      preparingVendors.delete(vendor);
+    }
+    accountForcedAt.set(vendor, Date.now());
+  }
   const read = Promise.resolve().then(async () => {
-    if (!owns()) return;
-    const checked = beforeRead ? await beforeRead(row, () => owns() && !!visible()) : false;
     if (!owns() || !visible()) return;
     const result = await fetchAllUsage(undefined, id, checked);
     if (!owns()) return;

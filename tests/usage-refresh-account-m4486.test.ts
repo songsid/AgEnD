@@ -45,3 +45,31 @@ it("honors Retry-After beyond the click floor, rejects hidden or unknown ids and
   await press("one:b");
   expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([1, 0, 0]);
 });
+
+it("serves cached snapshots during renewal and floors the vendor from the actual read", async () => {
+  const { rows, snapshot, press } = await fixture();
+  const active = () => rows.map(r => r.id);
+  let release!: () => void, entered!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const refresh = refreshUsageAccount("one:a", active, () => true, async () => {
+    entered();
+    await held;
+    return true;
+  });
+  await started;
+  try {
+    const cached = Promise.all([getUsageSnapshot(), getUsageSnapshot(false, undefined, { allowStale: true })]);
+    expect(await Promise.race([cached, new Promise(resolve => setImmediate(() => resolve("blocked")))]))
+      .toEqual([snapshot, snapshot]);
+    vi.setSystemTime(Date.now() + 31_000);
+    await press("one:b");
+    await press("two:a");
+    expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([0, 0, 1]);
+  } finally {
+    release();
+    await refresh;
+  }
+  await press("one:b");
+  expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([1, 0, 1]);
+});
