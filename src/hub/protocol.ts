@@ -1,3 +1,6 @@
+import { secretPacket, secretResult } from "./secret-transfer.js";
+import { secretSnapshot } from "./secret-authority.js";
+export const HUB_SECRET_CAPABILITY = "sender-secrets-v1";
 import { questionWithdrawSchema } from "./question-withdraw-model.js";
 import {roomHistorySchema,roomHistoryResultSchema} from "./room-history-model.js";
 import { roomFileCountSchema } from "./room-file-count-model.js";
@@ -219,6 +222,7 @@ const reconcile = z.strictObject({ afterReceiptSequence: epoch, messages: z.arra
 /** The authenticated link is the target. No caller-supplied Fleet ID, owner or credential. */
 export const memberLeavePayloadSchema = z.strictObject({});
 export const memberFrameSchema = z.union([
+  frame("secret.ready", z.strictObject({ generation: z.uuid() })), frame("secret.result", secretResult),
   frame("question.close", questionCloseSchema),
   frame("agent.intro",agentIntroSchema),
   // agent-pictures-v1 (M-3533 R2b): a Fleet's shared agents' pictures, then the chunks the Hub asked for.
@@ -242,6 +246,7 @@ export const memberFrameSchema = z.union([
   frame("owner.request", ownerRequestSchema),
 ]);
 export const serverFrameSchema = z.union([
+  frame("secret.request", secretPacket), frame("secret.sync", secretSnapshot),
   frame("question.close-result", questionCloseResultSchema),
   frame("question.withdraw", questionWithdrawSchema),
   frame("agent.intro-result",agentIntroResultSchema),
