@@ -932,3 +932,33 @@ it("S-376 keeps reception out of agent configuration, defaults, creation, replac
   expect(policy(member).current()).toMatchObject({ mode: "off", version: 1 });
   expect(policy(member).current()?.generation).not.toBe(first.generation);
 });
+
+it("S-376 creates no secret partition for a new agent without delivery proof", async () => {
+  const f = fleet();
+  const child = await f.create("lead");
+  const folder = join(f.dataDir, "agent-secrets", child);
+  expect(existsSync(folder)).toBe(false);
+  // A local-only partition still does not opt this agent into Hub settings.
+  new AgentSecretStore(f.dataDir, child).put("local", "fixture", { savedBy: "owner" });
+  expect((await replace(f, child)).result).toMatchObject({ success: true });
+  expect(existsSync(join(folder, ".hub-reception.json"))).toBe(false);
+});
+
+it("S-376 refuses a replacement policy reset during an update trial", async () => {
+  const { hubReception } = await import("../src/hub-secret-policy.js");
+  const { t } = await import("../src/locale.js");
+  const f = fleet();
+  const proofs = () => ({ directProof: true, roomProof: false });
+  vi.spyOn(f.fm, "hubSecretProofs").mockImplementation(proofs);
+  const child = await f.create("lead");
+  const policy = hubReception(new AgentSecretStore(f.dataDir, child), proofs);
+  const enabled = policy.update({ ...policy.current()!, mode: "direct" }, () => true);
+  (f.fm as any).updateTrial = { attemptId: "trial" };
+  expect(() => f.fm.resetHubReception(child, { ...f.fm.fleetConfig!.instances[child]! })).toThrow(t("secret.updating"));
+  expect(policy.current()).toEqual(enabled);
+  const reset = vi.spyOn(f.fm, "resetHubReception");
+  const result = await replace(f, child);
+  expect(result.error).toBeTruthy();
+  expect(reset.mock.results[0]).toMatchObject({ type: "throw", value: { message: t("secret.updating") } });
+  expect(policy.current()).toEqual(enabled);
+});

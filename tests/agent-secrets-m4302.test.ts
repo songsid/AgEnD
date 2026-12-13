@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { hubReception } from "../src/hub-secret-policy.js";
 import { HubSecretPartition } from "../src/hub-secret-partition.js";
 import { hubSecretManagement } from "../src/hub-secret-store.js";
 import { EventEmitter } from "node:events";
@@ -363,6 +364,51 @@ it("the level route requires verified explicit confirmation, stays revision-boun
 describe("S-376 owner-only Hub reception", () => {
   const path = "/ui/secrets/hub-mode";
   const read = "/ui/secrets?instance=general";
+
+  it("hides a disabled policy and refuses direct reception after proof is lost", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.s.hubSecretProofs = () => ({ directProof: false, roomProof: false });
+    const list = await web(h, "GET", read, owner);
+    expect(list.status).toBe(200);
+    expect(list.body).not.toHaveProperty("hubReception");
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, mode: "direct" } })).status).toBe(403);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    expect((await web(h, "GET", read, owner)).body.hubReception.policy).toEqual(policy);
+  });
+
+  for (const op of ["hub-mode", "hub-delete"]) {
+    it.each(["config", "verification", "person", "update"])("refuses " + op + " when %s changes inside the write lock", async change => {
+      const h = rig(), owner = session(h), instances = h.fm.fleetConfig!.instances;
+      h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+      h.fm.resetHubReception("general", instances.general!);
+      const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+      const scope = new HubSecretPartition({ issuer: "issuer", realm: "r", person: "Alice",
+        generation: policy.generation, membership: 1 }, () => {}, "Alice");
+      const manage = hubSecretManagement(h.dir, instances, "general", scope);
+      const { revision } = manage.save("gh", CANARY, randomUUID())!;
+      const body = op === "hub-mode" ? { policy: { ...policy, mode: "direct" } } : { segment: scope.segment, name: "gh", revision };
+      // Change one fact after admission, once the real root lock has been taken.
+      const proto = AgentSecretStore.prototype as any;
+      const lock = proto.withRootWrite;
+      const changed = vi.fn(() => {
+        if (change === "config") instances.general = { ...instances.general! };
+        if (change === "verification") h.s.webAuthority = () => ({ authority: { kind: "none" }, refusal: "not_session" });
+        if (change === "person") h.s.webPerson = () => ({ key: "other" });
+        if (change === "update") h.s.updateTrial = { attemptId: "trial" };
+      });
+      vi.spyOn(proto, "withRootWrite").mockImplementationOnce(function(this: AgentSecretStore, work: unknown) {
+        return lock.call(this, () => { changed(); return (work as () => unknown)(); });
+      });
+      const res = await web(h, "POST", "/ui/secrets/" + op, owner, { instance: "general", ...body });
+      expect(changed).toHaveBeenCalledOnce();
+      expect(res.status).toBe(403);
+      expect(manage.revision("gh")).toBe(revision);
+      expect(hubReception(new AgentSecretStore(h.dir, "general"), h.s.hubSecretProofs).current()).toEqual(policy);
+    });
+  }
 
   it("checks current owner authorization again inside the write lock", async () => {
     const h = rig(), owner = session(h);
