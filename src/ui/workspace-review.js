@@ -73,7 +73,6 @@ export function reviewCard(text, name, escape) {
     const title = locationLabel({ path: target?.[1], number: target?.[3], side: target?.[4] });
     notes.push(`<section><strong>${escape(title)}</strong>${code}<div>${escape(body)}</div></section>`);
   }
-  return `<div class="ws-review-card"><strong>${escape(t(items.length === 1 ? "review.single" : "review.card", items.length, name))}</strong>
-    <div>${escape(t("review.base"))} · ${escape(match[2].slice(0, -suffix.length))}</div>${notes.join("")}
-    <button type="button" class="btn btn-sm" data-act="openReview">${escape(t("review.open"))}</button></div>`;
+  return `<strong>${escape(t(items.length === 1 ? "review.single" : "review.card", items.length, name))}</strong>
+    <div>${escape(t("review.base"))} · ${escape(match[2].slice(0, -suffix.length))}</div>${notes.join("")}`;
 }
