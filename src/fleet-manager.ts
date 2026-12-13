@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -28980,8 +28980,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
   /**
-   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): about once an hour, a due one not
-   * renewed in the last 23 hours gets `claude auth status` in its own dir — never a runner's dir, never a model request.
+   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): a due one gets `claude auth status` in its own dir — never a runner's dir, never a model request.
    */
   private usageSigninKeeper: ReturnType<typeof setTimeout> | null = null;
   private readonly usageSigninStatus: UsageSigninStatusRunner = dir => keepAliveRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
@@ -28991,11 +28990,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.usageSigninKeeper = setTimeout(() => {
         void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
           .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
-          .finally(() => { if (this.usageSigninKeeper) tick(60 * 60_000); });
+          .finally(() => { if (this.usageSigninKeeper) tick(USAGE_SIGNIN_CHECK_MS); });
       }, delay);
       this.usageSigninKeeper.unref?.();
     };
-    tick(3 * 60_000);
+    tick(USAGE_SIGNIN_CHECK_MS);
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */

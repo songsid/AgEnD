@@ -505,7 +505,7 @@ export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Dat
  * M-4298: how a usage sign-in's `claude auth status --json` is run (keep-alive's own runner: that command only, in the
  * usage dir, with no competing credential in its environment). A test seam.
  */
-// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The hourly keep-alive
+// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The periodic keep-alive
 // (FleetManager's own runner) is outside that deadline and keeps its longer one.
 const readUsageSigninStatus: UsageSigninStatusRunner = async dir => {
  const { realRunners } = await import("../signin-keepalive.js");
@@ -534,15 +534,27 @@ async function usageSigninUsage(profile:string,now:number=Date.now()):Promise<Om
  if(!dir)return null;
  const login=readUsageSigninLogin(dir);
  if(login.state!=="ok")return null;
- // M-4310 (Fable on #5030): a read never waits on a renewal. A due sign-in starts one (single-flight, shared with the
- // keeper) and this read shows the agents' own numbers; the next read uses the renewed token.
- if(usageSigninDue(login,now)){renewInBackground(home,profile);return null;}
- const auth=resolveClaudeAuth(await readClaudeCredentialsFile(dir),{},()=>null);
+ // A fast renewal keeps the first read after expiry out of the five-minute fallback cache.
+ // A keeper run may take 60s. Leave the full 10s GET inside the 16s provider deadline (#720).
+ const due = usageSigninDue(login, now);
+ if (due) {
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   try {
+     await Promise.race([
+       refreshUsageSignin(home, profile, usageSigninStatus),
+       new Promise<void>(resolve => { timer = setTimeout(resolve, 4_000); }),
+     ]);
+   } catch { return null; }
+   finally { clearTimeout(timer); }
+ }
+ const file = await readClaudeCredentialsFile(dir);
+ if (due && (!file?.expiresAt || file.expiresAt <= Date.now())) return null;
+ const auth=resolveClaudeAuth(file,{},()=>null);
  if(!auth||"error" in auth)return null;
  const read=await claudeApiUsage(auth.token,auth.plan,null);
  if(read.status!=="ok"||read.metrics.length===0){
   // Refused: one renewal, which blanks a login the server ended (the card then says sign in again). No second GET.
-  if(read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
+  if(!due && read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
  const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);

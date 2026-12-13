@@ -20,10 +20,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { isCredentialProfileName } from "../backend/credential-profile.js";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-/** The keeper's renewal cadence for one sign-in, as Keep sign-in alive's (signin-keepalive.ts RUN_EVERY_MS). */
-export const USAGE_SIGNIN_RUN_EVERY_MS = 23 * HOUR;
 /** The usage reader refreshes when the access token is this close to its end (the CLI's own window). */
 export const USAGE_SIGNIN_REFRESH_WINDOW_MS = 5 * MIN;
+/** Check twice inside the CLI's renewal window. A failed attempt can retry on a later pass. */
+export const USAGE_SIGNIN_CHECK_MS = 2 * MIN;
 /** "Sign in again" shows this long before the sign-in's stored end (the CLI's own "expires in N days" window). */
 export const USAGE_SIGNIN_ENDS_SOON_MS = 3 * DAY;
 /** The agents' statusline reading counts as fresh this long (statusline-usage.ts STATUSLINE_MAX_AGE_MS). */
@@ -193,15 +193,15 @@ export function usageSigninDue(login: UsageSigninLogin, now: number): boolean {
 }
 
 /**
- * Keep sign-in alive's pass over every usage sign-in (on unless turned off): one whose access token is due and that was
- * not renewed in the last 23 hours is renewed. It never runs in any dir but a usage sign-in's.
+ * The access token can expire several times a day. Its own expiry decides when to renew.
+ * Space attempts out if the CLI or the service is unavailable.
  */
 export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninStatusRunner, now: () => number = Date.now): Promise<void> {
   const settings = readSettings(dataDir);
   for (const profile of claudeUsageSigninProfiles(dataDir)) {
     const s = settings.get(profile);
     if (s?.keepAlive === false) continue;
-    if (s?.lastAt !== undefined && now() - s.lastAt < USAGE_SIGNIN_RUN_EVERY_MS) continue;
+    if (s?.lastAt !== undefined && now() >= s.lastAt && now() - s.lastAt < USAGE_SIGNIN_REFRESH_WINDOW_MS) continue;
     const dir = claudeUsageSigninDir(dataDir, profile)!;
     if (!usageSigninDue(readUsageSigninLogin(dir), now())) continue;
     await refreshUsageSignin(dataDir, profile, run, now);
