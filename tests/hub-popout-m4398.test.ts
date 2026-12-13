@@ -278,6 +278,209 @@ describe("on the Hub page", () => {
     fire(trigger, "click"); await settle(10);
     return [...pg.root.querySelectorAll("[role=menuitem], [role=menuitemcheckbox]")].map((b: any) => b.textContent.trim());
   };
+  describe("M-4400 split conversations", () => {
+    const resize = async (pg: AppPage, width: number) => {
+      (pg.window as any).innerWidth = width;
+      fire(pg.window as any, "resize"); await settle(10);
+    };
+    const action = async (pg: AppPage, label: string, pane = "a") => {
+      const root = pg.root.querySelector(`[data-hub-pane="${pane}"]`)!;
+      fire(root.querySelector(".hub-room-menu button") as any, "click"); await settle(8);
+      const item = [...root.querySelectorAll("[role=menuitem]")].find(el => el.textContent.trim() === label);
+      expect(item, label).toBeTruthy(); fire(item as any, "click"); await settle(10);
+    };
+    const choose = async (pg: AppPage, stack = false) => {
+      const picker = pg.root.querySelector(".hub-split-picker")!;
+      if (stack) { fire(picker.querySelectorAll(".seg-item")[1] as any, "click"); await settle(5); }
+      fire(picker.querySelector('[data-choice="room-helper"]') as any, "click");
+      await until(() => pg.root.querySelector('[data-hub-pane="b"] textarea')); await settle(12);
+    };
+    const shortcut = (pg: AppPage, altKey = false, shiftKey = false) =>
+      fire(pg.document as any, "keydown", { key: "\\", ctrlKey: true, altKey, shiftKey });
+    it("looks up and shares the same message key within its own room only", async () => {
+      const hp = await import("/ui/js/hub-preview.js"), actions = await import("/assets/preview-panel-actions.js");
+      const bind = (id: string) => hp.bindRoomFeedback({
+        panelKey: hp.roomPanelKey(id), findMsg: (key: string) => id + "/" + key,
+        sharePage: (_: unknown, msg: string) => id + ":" + msg,
+      });
+      const a = bind(ROOM), b = bind("room-helper");
+      const share = (id: string) => {
+        const deps = actions.panelFeedback(), instance = hp.roomPanelKey(id);
+        return deps.sharePage({ instance }, deps.findMsg(instance, "same"));
+      };
+      try {
+        expect(share(ROOM)).toBe("room-weekly:room-weekly/same");
+        expect(share("room-helper")).toBe("room-helper:room-helper/same");
+        b();
+        expect(share(ROOM)).toBe("room-weekly:room-weekly/same");
+        expect(share("room-helper")).toBeUndefined();
+      } finally { b(); a(); }
+    });
+
+    it("routes preview feedback to the page's own composer even after the other pane leaves", async () => {
+      const { pg } = await hubAt(`room=${ROOM}`);
+      await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+      const actions = await import("/assets/preview-panel-actions.js");
+      const box = (id: string) => pg.root.querySelector(`[data-hub-pane="${id}"] textarea`) as any;
+      const reply = async (room: string, title: string) => {
+        actions.replyAboutPage({ instance: "hub-room:" + room, msgKey: "missing", code: `<!doctype html><title>${title}</title>` });
+        await settle(10);
+      };
+      await reply(ROOM, "First");
+      expect(box("a").value).toContain("First"); expect(box("b").value).toBe("");
+      expect(pg.document.activeElement === box("a")).toBe(true);
+      await reply("room-helper", "Second");
+      expect(box("b").value).toContain("Second"); expect(box("a").value).not.toContain("Second");
+      expect(pg.document.activeElement === box("b")).toBe(true);
+      await action(pg, "Close this pane", "b");
+      await reply("room-helper", "Stale"); await reply(ROOM, "Third");
+      expect(box("a").value).toContain("Third"); expect(box("a").value).not.toContain("Stale");
+      expect(pg.document.activeElement === box("a")).toBe(true);
+    });
+
+    it.each(["a", "b"])("shows one lightbox for pane %s and keeps it when the other closes", async id => {
+      const { pg } = await hubAt(`room=${ROOM}`);
+      await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+      const lb = await import("/assets/image-lightbox.js");
+      const link = pg.document.createElement("a");
+      link.setAttribute("href", "/hub/v1/rooms/11111111-2222-4333-8444-555555555555/files/aaaaaaaa-0000-4000-8000-0000000000a1/inline");
+      pg.root.querySelector(`[data-hub-pane="${id}"] .hub-room-page`)!.appendChild(link);
+      try {
+        expect(lb.openLightbox([link], link)).toBe(true); await settle(10);
+        expect(pg.root.querySelectorAll("dialog.lb")).toHaveLength(1);
+        await action(pg, "Close this pane", id === "a" ? "b" : "a");
+        expect(pg.root.querySelectorAll("dialog.lb")).toHaveLength(1);
+      } finally { lb.closeLightbox(); }
+    });
+
+    const uploadCases = ["ready", "uploading", "logout", "refused while hidden", "refused after reopening", "refused paste"];
+    it.each(uploadCases)("retains a file-only draft across passive collapse until sign-out (%s)", async mode => {
+      const refuses = mode.startsWith("refused");
+      let uploads = 0;
+      const posts: string[][] = [];
+      const fileId = "aaaaaaaa-0000-4000-8000-0000000000a1";
+      const pasted = "long paste ".repeat(420);
+      const reload = await import("/assets/page-reload.js");
+      let finish!: () => void;
+      const delayed = new Promise<void>(resolve => { finish = resolve; });
+      const { pg } = await hubAt(`room=${ROOM}`, fx => {
+        const original = fx.fetch, path = "/hub/v1/rooms/room-helper";
+        fx.fetch = async (url: string, init?: any) => {
+          if (String(url).endsWith(path + "/files") && init?.method === "POST") {
+            if (mode !== "ready") await delayed;
+            if (++uploads === 1 && refuses) return Response.json({ code: "too-large" }, { status: 413 });
+            return Response.json({ file: { id: fileId, name: "plan.png", size: 1024, mime: "image/png", url: path + "/files/" + fileId } });
+          }
+          if (String(url).endsWith(path + "/messages") && init?.method === "POST") posts.push(JSON.parse(init.body).files);
+          const res = await original(url, init);
+          if (!String(url).endsWith(path)) return res;
+          const body = await res.json();
+          return Response.json({ ...body, room: { ...body.room, features: ["attachments-v1"] } });
+        };
+      });
+      await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+      const box = () => pg.root.querySelector('[data-hub-pane="b"] textarea') as any;
+      if (mode === "refused paste") {
+        fire(box(), "paste", { clipboardData: { files: [], getData: () => pasted } });
+      } else {
+        const input = pg.root.querySelector('[data-hub-pane="b"] input[type="file"]') as any;
+        Object.defineProperty(input, "files", { value: [new File([new Uint8Array(1024)], "plan.png", { type: "image/png" })] });
+        fire(input, "change");
+      }
+      const chip = () => pg.root.querySelector('[data-hub-pane="b"] .hub-pending-files .file-chip')?.getAttribute("data-state");
+      await until(() => chip() === (mode === "ready" ? "ready" : "uploading"));
+      await resize(pg, 390);
+      expect(pg.root.querySelector(".hub-pending-files .file-chip")).toBeFalsy();
+      expect(reload.pageIdle(null)).toBe(false);
+      if (mode === "logout") hubPanel.resetHubSession();
+      const alert = () => pg.root.querySelector('[data-hub-pane="b"] .note[role=alert]')?.textContent;
+      if (mode !== "refused after reopening") { finish(); await settle(12); }
+      if (mode !== "logout") {
+        expect(reload.pageIdle(null)).toBe(false);
+        await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+        if (mode === "refused after reopening") {
+          expect(chip()).toBe("uploading");
+          finish(); await settle(12);
+        }
+        expect(chip()).toBe(refuses ? "failed" : "ready");
+        if (refuses) {
+          expect(alert()).toContain("wasn't attached");
+          expect(reload.pageIdle(null)).toBe(false);
+          if (mode === "refused after reopening") {
+            expect(posts).toHaveLength(0);
+            fire(pg.root.querySelector('[data-hub-pane="b"] .btn-send') as any, "click");
+            await until(() => posts.length === 1);
+            expect(uploads).toBe(2);
+            expect(posts).toEqual([[fileId]]);
+          }
+          if (mode === "refused paste") {
+            fire(pg.root.querySelector('[data-hub-pane="b"] .as-text') as any, "click"); await settle(10);
+            expect(box().value).toBe(pasted);
+            expect(alert()).toBeUndefined();
+            box().value = ""; fire(box(), "input"); await settle(10);
+          }
+        }
+        expect(pg.root.querySelector('[data-hub-pane="a"] .file-chip')).toBeFalsy();
+        hubPanel.resetHubSession();
+      }
+      await settle(10);
+      expect(chip()).toBeUndefined();
+      expect(alert()).toBeUndefined();
+      expect(reload.pageIdle(null)).toBe(true);
+    });
+
+    it("keeps separate live threads, read cursors and send destinations through menu swap and focus", async () => {
+      const { pg, fx } = await hubAt(`room=${ROOM}`);
+      await resize(pg, 1400);
+      const box = (id: string) => pg.root.querySelector(`[data-hub-pane="${id}"] textarea`) as any;
+      const a = box("a"); a.value = "draft for weekly"; fire(a, "input"); await settle(5);
+      await action(pg, "Split chat"); await choose(pg, true);
+      expect(pg.root.querySelector(".hub-chat-pair.stack")).toBeTruthy();
+      const b = box("b"); b.value = "draft for helper"; fire(b, "input"); await settle(5);
+      await action(pg, "Swap positions", "b");
+      expect(pg.root.querySelector(".hub-chat-pair.flipped")).toBeTruthy();
+      expect(box("a")).toBe(a); expect(box("b")).toBe(b);
+      await action(pg, "Focus the other pane", "b");
+      expect(pg.document.activeElement).toBe(a);
+      expect([a.value, b.value]).toEqual(["draft for weekly", "draft for helper"]);
+      const room = (id: string) => fx.rooms.find(r => r.id === id)!;
+      for (const [pane, id, text] of [["a", ROOM, "draft for weekly"], ["b", "room-helper", "draft for helper"]] as const) {
+        fire(pg.root.querySelector(`[data-hub-pane="${pane}"] .btn-send`) as any, "click");
+        await until(() => room(id).messages.some(m => m.text === text));
+        expect(room(id === ROOM ? "room-helper" : ROOM).messages.some(m => m.text === text)).toBe(false);
+        const message = { ...room(id).messages[0]!, id: "live-" + pane, at: Date.now(), text: "arrived in " + id };
+        room(id).messages.push(message);
+        fx.emit("message.added", { roomId: id, message });
+        await until(() => room(id).readUpTo === message.id);
+        expect(pg.root.querySelector(`[data-hub-pane="${pane}"] .thread`)!.textContent).toContain(message.text);
+        expect(pg.root.querySelector(`[data-hub-pane="${pane === "a" ? "b" : "a"}"] .thread`)!.textContent).not.toContain(message.text);
+      }
+      await action(pg, "Close this pane", "a");
+      expect(location.search).toContain("room-helper");
+      expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+    });
+    it("opens, focuses and swaps by keyboard, drops the second pane at phone width and restores its draft", async () => {
+      const { pg } = await hubAt(`room=${ROOM}`); await resize(pg, 1400);
+      expect(shortcut(pg).defaultPrevented).toBe(true); await settle(8); await choose(pg);
+      expect(pg.root.querySelector(".hub-chat-pair.right")).toBeTruthy();
+      const b = pg.root.querySelector("#hubSecondMsg") as any;
+      b.value = "unsent"; fire(b, "input"); await settle(6);
+      shortcut(pg, true); await settle(6);
+      expect(pg.document.activeElement).toBe(pg.root.querySelector("#msgIn"));
+      shortcut(pg, true, true); await settle(6);
+      expect(pg.root.querySelector(".hub-chat-pair.flipped")).toBeTruthy();
+      await resize(pg, 390); expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+      expect(shortcut(pg).defaultPrevented).toBe(false);
+      await resize(pg, 1400); await action(pg, "Split chat"); await choose(pg);
+      expect((pg.root.querySelector("#hubSecondMsg") as any).value).toBe("unsent");
+      await action(pg, "Close this pane", "b"); expect(pg.root.querySelectorAll(".hub-room-page")).toHaveLength(1);
+    });
+    it.each([["", 390], ["&presentation=popout", 1400], ["&view=office", 1400]] as const)("does not offer split at %s / %i", async (suffix, width) => {
+      const { pg } = await hubAt(`room=${ROOM}${suffix}`); await resize(pg, width);
+      expect(shortcut(pg).defaultPrevented).toBe(false);
+      expect(await menuLabels(pg)).not.toContain("Split chat");
+    });
+  });
   it("a room in the page: its ⋯ offers its own window; the list is beside it", async () => {
     const { pg } = await hubAt(`room=${ROOM}`);
     expect(await menuLabels(pg)).toContain("Open in a new window");

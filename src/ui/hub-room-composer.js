@@ -369,7 +369,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
   return true;
 }
-export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
+export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -405,7 +405,7 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
   const [slow, setSlow] = useState(false);
   useEffect(() => { setSlow(false); if (!waiting) return undefined; const timer = setTimeout(() => setSlow(true), SLOW_READ_MS); return () => clearTimeout(timer); }, [waiting]);
   // M-3117: the Fleet chat's box takes the focus when its conversation opens (panel-chat.js Composer): a room's too.
-  useEffect(() => { if (!closed && !waiting) input.current?.focus(); }, [room.id || "", closed, waiting]);
+  useEffect(() => { if (!closed && !waiting && (!pane || pane.focused)) input.current?.focus(); }, [room.id || "", closed, waiting]);
   // 「在這裡 @ 它」 from the members panel or the office card: the mention goes into the box, after what is there, bound to
   // the member it was picked for (`bind`: { name, id }; see boundMentions).
   if (insertRef) insertRef.current = (text, bind = null) => {
@@ -523,7 +523,7 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     ${group && value.includes(hroom("mentionAll")) ? html`<p class="note hub-room-allbar" role="status">${allBar(detail)}</p>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status"><span class="reply-text">${reply.sender ? `${reply.sender} · ` : ""}${String(reply.text || "").slice(0, 80)}</span>
       <button type="button" class="icon-btn reply-cancel" title=${hroom("cancel")} aria-label=${hroom("cancel")} onClick=${() => { onReply(null); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button></div>` : null}
-    <${ComposerInput} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
+    <${ComposerInput} ids=${pane?.secondary ? { msgIn: "hubSecondMsg", sendBtn: "hubSecondSend", attachBtn: "hubSecondAttach" } : undefined} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
       send=${showsWithdraw

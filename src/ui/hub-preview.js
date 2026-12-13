@@ -105,23 +105,25 @@ export function roomPanelOpts(key) {
 /** Whether the panel shows a page of this room now. */
 export const panelOpenFor = (key) => { const s = panelStore.get(); return !!(s && s.open && s.open.instance === key); };
 
-/**
- * The panel's "Reply about this page", "Point at it" and errors put their lines in this room's composer. The Hub has
- * no reply-to (one asker, one conversation), so only the lines are added — each once — for the person to edit and
- * send. deps: { findMsg(key), addLine(line), focus() }. Returns the release (called when the room leaves): it clears
- * only its own deps — a room bound after it keeps its own. The room's page closes with the panel itself (PreviewPanel
- * closes on unmount, as in the fleet: the room view is keyed by the room).
- */
+// The shared panel has one feedback slot per document. Resolve every action by the
+// page's room, including when the original message has left the loaded history.
+const feedbackByRoom = new Map();
 export function bindRoomFeedback(deps) {
+  const room = (key) => feedbackByRoom.get(key)?.deps;
   const mine = {
-    findMsg: (_instance, key) => deps.findMsg(key),
-    sharePage: deps.sharePage,
+    findMsg: (key, msg) => room(key)?.findMsg(msg) ?? null,
+    sharePage: (open, msg) => room(open.instance)?.sharePage?.(open, msg),
     startReply: () => {}, clearReply: () => {},
-    addToDraft: (_instance, line) => deps.addLine(line),
-    focus: () => deps.focus(),
+    addToDraft: (key, line) => room(key)?.addLine(line),
+    focus: (key) => room(key)?.focus(),
   };
+  feedbackByRoom.set(deps.panelKey, { deps, mine });
   setPanelFeedback(mine);
-  return () => { if (panelFeedback() === mine) setPanelFeedback(null); };
+  return () => {
+    if (feedbackByRoom.get(deps.panelKey)?.mine !== mine) return;
+    feedbackByRoom.delete(deps.panelKey);
+    if (panelFeedback() === mine) setPanelFeedback(feedbackByRoom.values().next().value?.mine ?? null);
+  };
 }
 
 export function roomPreviewSharing(client, room, kind, offered) {
