@@ -16,7 +16,7 @@ import { h, page, type AppPage } from "./helpers/app-harness.js";
 
 let panel: any, pp: any, wsp: any, i18n: any, store: any;
 const sent: any[] = [];
-let refuse = false;
+let refuse = false, loseResponse = false;
 let current: AppPage | null = null;
 const realFetch = globalThis.fetch;
 beforeAll(async () => {
@@ -37,12 +37,14 @@ beforeAll(async () => {
     if (url !== "/ui/send") return new Promise(() => {});
     expect(options.method).toBe("POST");
     sent.push(JSON.parse(options.body));
+    if (loseResponse) throw new TypeError("Failed to fetch");
     return Promise.resolve({ json: async () => refuse ? { error: "refused" } : { sent: true } });
   } } });
   store.appStore.set({ ready: true, instances: [{ name: "w", status: "running" }] });
   base.restore();
 });
 afterEach(async () => {
+  sent.length = 0; refuse = false; loseResponse = false;
   vi.unstubAllGlobals();
   globalThis.fetch = realFetch;
   pp.closePanel();
@@ -188,7 +190,7 @@ describe("Files & changes (#3153 P1)", () => {
     vi.stubGlobal("AgendAuth", { sessionHandle: async () => handle });
     // @ts-expect-error app JS
     const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
-    const reload = () => reviewDrafts(handle, "w", "head").notes;
+    const reload = () => reviewDrafts(handle, "w", "head", "main").notes;
     const workspace = panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace");
     const open = async () => { workspace.onSelect(); await settleAll(); };
     const type = async (editor: any, value: string) => {
@@ -218,9 +220,10 @@ describe("Files & changes (#3153 P1)", () => {
       { path: "app.js", side: "added", number: 1, code: "const a = 2;", text: "Replace <script>alert(1)</script>" },
       { path: "big.txt", text: "Cover this file" }, { text: "Overall note" },
     ]);
-    expect(reviewDrafts(handle, "w", "task").notes.size).toBe(0);
-    expect(reviewDrafts(handle, "other", "head").notes.size).toBe(0);
-    expect(reviewDrafts("another-admin", "w", "head").notes.size).toBe(0);
+    expect(reviewDrafts(handle, "w", "task", "main").notes.size).toBe(0);
+    expect(reviewDrafts(handle, "w", "head", "other").notes.size).toBe(0);
+    expect(reviewDrafts(handle, "other", "head", "main").notes.size).toBe(0);
+    expect(reviewDrafts("another-admin", "w", "head", "main").notes.size).toBe(0);
     pp.closePanel(); await settleAll(); await open();
     expect(doc.querySelector(".ws-review-bar").textContent).toContain("2 outside this view");
     expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (4)");
@@ -275,9 +278,13 @@ describe("Files & changes (#3153 P1)", () => {
     const before = reload();
     before.edit(file, "First");
     const sending = [...before.notes.values()];
+    const id = "c" + "a".repeat(24), next = "c" + "b".repeat(24);
+    expect(before.begin(id)).toBe(id);
     const after = reload();
+    expect(after.begin(next)).toBe(id);
     expect([...after.notes.values()]).toEqual([{ ...file, text: "First" }]);
     after.edit(file, "Edited");
+    expect(after.begin(next)).toBe(next);
     before.sent(sending);
     expect([...reload().notes.values()]).toEqual([{ ...file, text: "Edited" }]);
     after.edit(file, null);
@@ -287,6 +294,138 @@ describe("Files & changes (#3153 P1)", () => {
     missing.edit(file, "Page only");
     expect(missing.notes.size).toBe(1);
     expect(reviewDrafts(null, "w", "head").notes.size).toBe(0);
+  });
+
+  it("opening an empty editor and deleting from a stale tab both preserve another tab's newer text", async () => {
+    await chat();
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const reload = () => reviewDrafts("admin", "w", "head", "main");
+    const a = reload(), b = reload(), file = { path: "a.js" };
+    b.edit(file, "First");
+    a.edit(file, "");
+    expect([...reload().notes.values()]).toEqual([{ ...file, text: "First" }]);
+    a.edit(file, null);
+    const stale = reload();
+    b.edit(file, "Newer");
+    stale.edit(file, null);
+    expect([...reload().notes.values()]).toEqual([{ ...file, text: "Newer" }]);
+    stale.edit(file, "Old");
+    b.edit(file, "Newest");
+    stale.edit(file, "");
+    expect([...reload().notes.values()]).toEqual([{ ...file, text: "Newest" }]);
+  });
+
+  it("a roster removal after reload purges unopened branches before the name is reused", async () => {
+    await chat();
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const storage = current!.storage;
+    vi.stubGlobal("localStorage", { ...localStorage, get length() { return storage.size; },
+      key: (i: number) => [...storage.keys()][i] ?? null });
+    const load = (name: string, branch: string) => reviewDrafts("admin", name, "head", branch);
+    const w = { name: "w", status: "running" }, old = { name: "old", status: "running" };
+    store.appStore.set({ instances: [w, old] });
+    load("old", "a").edit({}, "Private A");
+    load("old", "b").edit({ path: "x" }, "Private B");
+    load("other", "a").edit({}, "Keep");
+    // No open panel or live review map for old on this page.
+    store.appStore.set({ instances: [w] });
+    store.appStore.set({ instances: [w, { ...old }] });
+    expect(load("old", "a").notes.size).toBe(0);
+    expect(load("old", "b").notes.size).toBe(0);
+    expect(load("other", "a").notes.size).toBe(1);
+    store.appStore.set({ instances: [w] });
+  });
+
+  it.each(["retry", "late echo", "edit"])("reconciles an accepted POST with a lost response and %s", async mode => {
+    const changes = { ...CHANGES, branch: "topic-" + mode.replace(" ", "-") };
+    serve({ "changes:": [200, changes] });
+    const doc = await chat();
+    panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+    await settleAll();
+    const type = async (value: string) => {
+      const field = doc.querySelector(".ws-editor textarea");
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true })); await settleAll();
+    };
+    const start = sent.length;
+    await type("First");
+    loseResponse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    const first = sent[start];
+    expect(first.clientId).toBeTruthy();
+    expect(doc.querySelector(".ws-editor textarea").value).toBe("First");
+    expect(doc.querySelector(".ws-send").disabled).toBe(false);
+    const echo = async () => {
+      panel.store.ingest({ boot: "b", id: 11, instance: "w", sender: "me", role: "user", text: first.message,
+        clientId: first.clientId, ts: "2026-01-01T00:00:11Z" });
+      await settleAll();
+    };
+    loseResponse = false;
+    if (mode === "edit") await type("Edited");
+    if (mode !== "retry") await echo();
+    if (mode === "late echo") {
+      expect(doc.querySelector(".ws-editor textarea").value).toBe("");
+      expect(doc.querySelector(".ws-send").disabled).toBe(true);
+      doc.querySelector(".ws-send").click(); await settleAll();
+      expect(sent.length).toBe(start + 1);
+      return;
+    }
+    if (mode === "edit") expect(doc.querySelector(".ws-editor textarea").value).toBe("Edited");
+    doc.querySelector(".ws-send").click(); await settleAll();
+    const second = sent[start + 1];
+    if (mode === "edit") {
+      expect(second.clientId).not.toBe(first.clientId);
+      expect(second.message).toContain("Edited");
+    } else {
+      expect(second).toEqual(first);
+      await type("Next review");
+      await echo();
+      expect(doc.querySelector(".ws-editor textarea").value).toBe("Next review");
+    }
+  });
+
+  it("keeps file, line and overall comments with their original branch across refresh and reopen", async () => {
+    const response: [number, unknown] = [200, { ...CHANGES, branch: "topic-a" }];
+    serve({ "changes:": response });
+    const doc = await chat();
+    const workspace = panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace");
+    workspace.onSelect(); await settleAll();
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    doc.querySelector(".ws-line .ws-comment").click(); await settleAll();
+    doc.querySelector(".ws-file-head .ws-comment").click(); await settleAll();
+    const type = async (field: any, text: string) => {
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true })); await settleAll();
+    };
+    for (const [index, field] of [...doc.querySelectorAll(".ws-editor textarea")].entries()) await type(field, "Only A " + index);
+    expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (3)");
+    response[1] = { ...CHANGES, branch: "topic-b", patch: CHANGES.patch.replace("-const a = 1;", "-different") };
+    doc.querySelector(".ws-refresh").click(); await settleAll();
+    expect(doc.querySelector(".ws-send").disabled).toBe(true);
+    expect(doc.querySelectorAll(".ws-editor textarea")).toHaveLength(1);
+    await type(doc.querySelector(".ws-editor textarea"), "Only B");
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent.at(-1).message).toContain("branch topic-b");
+    expect(sent.at(-1).message).not.toContain("Only A");
+    pp.closePanel(); await settleAll();
+    response[1] = { ...CHANGES, branch: "topic-a" };
+    workspace.onSelect(); await settleAll();
+    expect(doc.querySelector(".ws-send").textContent).toBe("Send comments (3)");
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent.at(-1).message).toContain("branch topic-a");
+    expect(sent.at(-1).message.match(/Only A/g)).toHaveLength(3);
+    expect(sent.at(-1).message).not.toContain("Only B");
+  });
+
+  it.each([1, 2, 3])("uses a longer fence for a closing run indented %i spaces", async spaces => {
+    // @ts-expect-error app JS
+    const { reviewMessage, reviewCard } = await import("../src/ui/workspace-review.js");
+    const code = " ".repeat(spaces) + "```  ";
+    const message = reviewMessage("w", "main", [{ path: "a", side: "added", number: 2, code, text: "Fix" }]);
+    expect(message).toContain("````\n" + code + "\n````\nFix");
+    expect(reviewCard(message, "w", String)).toContain("<code>" + code + "</code>");
   });
 
   it("defers an incoming revision while editing, then keeps an unseen note editable until deleted", async () => {
@@ -301,9 +440,18 @@ describe("Files & changes (#3153 P1)", () => {
     input.value = "Check again";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await settleAll();
+    input.focus();
+    response[0] = 503;
+    panel.store.ingest({ boot: "b", id: 4, instance: "w", sender: "w", role: "agent", text: "Updating.", ts: "2026-01-01T00:00:04Z" });
+    await new Promise(r => setTimeout(r, 1700)); await settleAll();
+    expect(doc.querySelector(".ws-refresh-error")).not.toBeNull();
+    expect(doc.querySelector(".ws-change textarea")).toBe(input);
+    expect(input.value).toBe("Check again");
+    response[0] = 200;
     response[1] = { ...CHANGES, patch: "", files: [] };
     panel.store.ingest({ boot: "b", id: 5, instance: "w", sender: "w", role: "agent", text: "Changed.", ts: "2026-01-01T00:00:05Z" });
     await new Promise(r => setTimeout(r, 1700)); await settleAll();
+    expect(doc.querySelector(".ws-refresh-error")).toBeNull();
     expect(doc.querySelector(".ws-stale").textContent).toContain("The agent changed these files");
     expect(doc.querySelector(".ws-change textarea")).toBe(input);
     doc.querySelector(".ws-stale button").click(); await settleAll();

@@ -130,16 +130,18 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     const mine = ++changesGen.current;
     setChanges((c) => (c && c.instance === instance && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
     const [r] = await Promise.all([read(instance, "changes"), review?.ready]);
-    if (review && !review.drafts) return;
+    if (review && !review.forBranch) return;
     if (!alive.current || mine !== changesGen.current) return;
     setChanges(previous => {
-      if (!r.ok) return { state: "failed", error: r.error };
-      if (automatic && review && (review.focused || review.notes.size) && previous?.state === "ready") {
+      const editor = previous?.review;
+      if (automatic && editor && (editor.focused || editor.notes.size) && previous.state === "ready") {
+        if (!r.ok) return { ...previous, refreshError: r.error, refreshing: false };
         const before = previous.body;
         const stale = before.patch !== r.body.patch || before.branch !== r.body.branch || JSON.stringify(before.files) !== JSON.stringify(r.body.files);
-        return { ...previous, stale, refreshing: false };
+        return { ...previous, stale, refreshError: null, refreshing: false };
       }
-      return { state: "ready", instance, body: r.body };
+      if (!r.ok) return { state: "failed", error: r.error };
+      return { state: "ready", instance, body: r.body, review: r.body.repo ? review?.forBranch(r.body.branch) : null };
     });
   };
   const loadDir = async (path, automatic = false) => {
@@ -300,11 +302,12 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     </div>
     ${follow !== "off" ? html`<${FollowStrip} history=${history} current=${current} info=${followInfo} pick=${(s) => { pause(); show(s, false); }} />` : null}
     <div class="pv-note ws-readonly" role="note">${t(review && tab === "changes" ? "review.read" : "chat.wsReadOnly")}</div>
+    ${tab === "changes" && changes?.refreshError ? html`<div class="pv-note ws-refresh-error" role="alert">${errText(changes.refreshError)}</div>` : null}
     ${tab === "changes" && changes?.stale ? html`<div class="pv-note ws-stale" role="status">${t("review.changed")} · <button type="button" class="btn btn-sm" onClick=${refresh}>${t("chat.wsRefresh")}</button></div>` : null}
     <div class="pv-panel-body show-code ws-body" onWheel=${pause} onTouchMove=${pause} onPointerDown=${pause}
       onScroll=${(e) => { const target = e.currentTarget; if (autoScroll.current === target.scrollTop) { autoScroll.current = null; return; } pause(); }}
       onKeyDown=${(e) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) pause(); }}>
-      ${tab === "changes" ? html`<${Changes} key=${instance} instance=${instance} review=${review} close=${close} pause=${pause} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
+      ${tab === "changes" ? html`<${Changes} key=${instance} instance=${instance} review=${changes?.review} close=${close} pause=${pause} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
         : html`<div class="ws-files">
           <nav class="ws-crumbs" aria-label=${t("chat.wsFiles")}>
             <button type="button" class="btn btn-sm btn-ghost" onClick=${() => userDir("")}>${name}</button>
@@ -385,6 +388,7 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     pause();
     review.sent = false;
     const key = reviewKey(a), before = review.notes.get(key);
+    if (value !== (before?.text ?? "")) review.forget();
     review.drafts.edit(a, value);
     // Typing in an existing draft doesn't need to redraw the diff.
     if (!before || value == null || !!value.trim() !== !!before.text.trim()) draw();
@@ -456,10 +460,11 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     const busy = review.busy();
     draw();
     try {
-      if (await review.send(reviewMessage(instance, c.branch, current))) {
+      await review.send(reviewMessage(instance, c.branch, current), () => {
         review.drafts.sent(current);
         review.sent = busy ? "busy" : "sent";
-      }
+        review.refresh?.();
+      });
     } finally {
       review.sending = false;
       review.refresh?.();

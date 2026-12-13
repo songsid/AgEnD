@@ -235,7 +235,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
 import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
-import { reviewDrafts } from "./workspace-review-drafts.js";
+import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
 import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
@@ -394,10 +394,14 @@ export let store = null;
 
 // Keep the live editor across panel mounts, and restore the signed-in admin’s drafts before showing Changes.
 const reviews = new Map();
-function discardReview(name) {
+function discardReview(name, removed = false) {
   const review = reviews.get(name);
   reviews.delete(name);
-  review?.drafts?.discard();
+  if (removed) purgeReviewDrafts(name);
+  for (const batch of review?.branches.values() || []) {
+    batch.forget();
+    batch.drafts.discard();
+  }
 }
 function showChanges(name) {
   if (guestPage()) return;
@@ -407,14 +411,25 @@ function showChanges(name) {
     return;
   }
   if (!reviews.has(name)) {
-    const review = { send: text => store.sendReview(name, text), busy: () => agentBusy(name) };
+    const review = { branches: new Map() };
     reviews.set(name, review);
     review.ready = (async () => {
       let handle;
       try { handle = await globalThis.AgendAuth?.sessionHandle?.(); } catch { /* page only */ }
       if (reviews.get(name) !== review) return;
-      review.drafts = reviewDrafts(handle, name, "head");
-      review.notes = review.drafts.notes;
+      // Pin one editor and its send callbacks to the branch returned with this diff.
+      // A refresh may switch branches while the previous branch's POST is in flight.
+      review.forBranch = branch => {
+        if (!review.branches.has(branch)) {
+          const drafts = reviewDrafts(handle, name, "head", branch);
+          review.branches.set(branch, {
+            drafts, notes: drafts.notes, busy: () => agentBusy(name),
+            send: (text, accepted) => store.sendReview(name, text, drafts, accepted),
+            forget: () => store.forgetReview(drafts),
+          });
+        }
+        return review.branches.get(branch);
+      };
     })();
   }
   openWorkspace({ key: `ws:${name}`, instance: name, review: reviews.get(name) });
@@ -487,10 +502,12 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   peopleIndex = guestPage() ? null : createPeopleIndex((url, opts) => (deps.fetch || fetch)(url, opts));
   store.attach(stream);
   // A removed agent's draft must not follow a later agent that takes its name.
+  let roster = appStore.get().instances;
   appStore.subscribe(({ ready, instances }) => {
-    if (ready && reviews.size) for (const name of reviews.keys()) {
-      if (!instances.some(i => i.name === name)) discardReview(name);
-    }
+    if (!ready || roster === instances || guestPage()) return;
+    const live = new Set(instances.map(i => i.name));
+    for (const { name } of roster) if (!live.has(name)) discardReview(name, true);
+    roster = instances;
   });
   globalThis.AgendAuth?.onSessionEnd?.(() => {
     for (const name of reviews.keys()) discardReview(name);
@@ -1923,7 +1940,7 @@ function DeleteDialog({ name, inst, onClose }) {
       toast(res.ok ? outcome(res.body) : error === "windows_delete_fixed_link_required" ? t("chat.deleteWindowsFixedLink") : error || `HTTP ${res.status}`, res.ok);
       if (lease.current()) { setBusy(false); if (res.ok) onClose(); }
     }
-    if (res.ok) discardReview(name);
+    if (res.ok) discardReview(name, true);
     if (!res.ok || navStore.get().seq !== requestedFrom.seq
       || requestedFrom.route?.panel !== "chat" || requestedFrom.route.instance !== name) return;
     try { if (localStorage.getItem("agend_last_instance") === name) localStorage.removeItem("agend_last_instance"); } catch { /* storage blocked */ }

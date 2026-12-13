@@ -39,7 +39,9 @@ export function reviewMessage(instance, branch, notes) {
     const line = side === "removed" ? `old line ${number} (removed)` : `line ${number} (added)`;
     const target = path ? safeLine(path) + " · " + (side ? line : "whole file") : "Overall";
     // A source line can itself be a Markdown fence.
-    const fence = "`".repeat(Math.max(3, (code?.match(/^`+/)?.[0].length || 0) + 1));
+    let width = 3;
+    for (const run of (code || "").matchAll(/`+/g)) width = Math.max(width, run[0].length + 1);
+    const fence = "`".repeat(width);
     const quote = side ? fence + "\n" + code + "\n" + fence + "\n" : "";
     return `**${i + 1}. ${target}**\n${quote}${text}`;
   });

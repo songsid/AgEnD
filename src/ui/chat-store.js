@@ -156,6 +156,12 @@ export function createChatStore(deps) {
   function ingest(m, extra) {
     if (!m || typeof m.instance !== "string") return;
     liveReplies.message(m, extra);
+    // Even while scrolled back, a late echo proves the server accepted a lost POST.
+    if (m.role === "user" && m.clientId) {
+      for (const attempt of reviews.values()) {
+        if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.confirm();
+      }
+    }
     // M-3272: scrolled back past what was unloaded at the newest end — the live message waits (the next page down, or
     // Jump to latest, brings it) and nothing is drawn below the reader meanwhile.
     const paging = s.paging[m.instance];
@@ -450,11 +456,27 @@ export function createChatStore(deps) {
       xhr.send(file);
     });
   }
-  /** Send what the composer holds: its bubble at once, then out in this chat's order. */
   // A review uses the same ordered queue, without taking the composer draft, quote or files.
-  function sendReview(target, text) {
-    return new Promise(resolve => enqueue(target, { text, resolve }));
+  // A missing response is ambiguous. Keep the batch identity independently of its
+  // temporary bubble so the next send can use the server's clientId deduplication.
+  const reviews = new Map();
+  function forgetReview(owner) { reviews.delete(owner); }
+  function sendReview(target, text, owner = target, accepted) {
+    const prior = reviews.get(owner);
+    const retry = prior?.target === target && prior.text === text;
+    const clientId = retry ? prior.clientId : !prior && owner.begin ? owner.begin(newClientId()) : newClientId();
+    const attempt = { target, text, clientId, confirm() {
+      if (reviews.get(owner) !== attempt) return; // edited, discarded or already settled
+      reviews.delete(owner);
+      accepted?.();
+    } };
+    reviews.set(owner, attempt);
+    return new Promise(resolve => enqueue(target, { text, clientId, resolve(ok) {
+      if (ok) attempt.confirm();
+      resolve(ok);
+    } }));
   }
+  /** Send what the composer holds: its bubble at once, then out in this chat's order. */
   function send(target) { return enqueue(target, null); }
   function enqueue(target, review) {
     const txt = review ? review.text : (s.drafts[target] || "").trim();
@@ -464,7 +486,7 @@ export function createChatStore(deps) {
     const e = {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
-      ts: new Date().toISOString(), clientId: newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
+      ts: new Date().toISOString(), clientId: review?.clientId ?? newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
       quote, outgoing: { state: "queued" },
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
@@ -969,7 +991,7 @@ export function createChatStore(deps) {
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
-    uploadFile, send, sendReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
+    uploadFile, send, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name),
