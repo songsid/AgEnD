@@ -21,7 +21,6 @@ import { join } from "node:path";
  * listed here with why. An entry here that is no longer needed fails too, so the list cannot go stale.
  */
 const SHIPPED_LAG: Readonly<Record<string, string>> = {
-  "grok 1.0.112": "ledger entry lands in #5232 (M-4482) together with codex 0.177.4",
 };
 function auditEvidence(): Array<{ cli: string; version: string; file: string }> {
   const found: Array<{ cli: string; version: string; file: string }> = [];
@@ -52,7 +51,7 @@ describe("the ledger", () => {
   it("the newest audited release is the one an update goes to, compared by number (not as text)", () => {
     expect(Object.fromEntries(CLI_IDS.map(id => [id, auditedVersion(id)]))).toEqual({
       // Current audited targets; Muse 1.4.24-R9131.1 was added with M-3396, 1.4.25-R9361.1 with M-3550, 1.4.28-R10562.1 with M-4287.
-      "claude-code": "2.1.346", "codex": "0.177.3", "kiro-cli": "3.10.2", "antigravity": "1.5.30", "grok": "1.0.106", "muse": "1.4.28-R10562.1", "opencode": "1.19.6",
+      "claude-code": "2.1.346", "codex": "0.177.4", "kiro-cli": "3.10.2", "antigravity": "1.5.30", "grok": "1.0.112", "muse": "1.4.28-R10562.1", "opencode": "1.19.6",
     });
     expect(AUDITED_CLI_VERSIONS.antigravity).toEqual(expect.arrayContaining(["1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30"]));
     expect(compareVersions("2.1.99", "2.1.316")).toBe(-1);
@@ -101,7 +100,8 @@ describe("reading a version", () => {
 
 describe("where an installed CLI stands", () => {
   it("behind the audited release: the button, where the registry has an update for it", () => {
-    expect(cliUpdateView("grok", "grok 1.0.70 (abc)", true)).toEqual({ state: "behind", audited: "1.0.106", installed: "1.0.70", button: true, latest: false });
+    expect(cliUpdateView("codex", "codex-cli 0.177.3", true)).toMatchObject({ state: "behind", audited: "0.177.4", button: true });
+    expect(cliUpdateView("grok", "grok 1.0.70 (abc)", true)).toEqual({ state: "behind", audited: "1.0.112", installed: "1.0.70", button: true, latest: false });
     expect(cliUpdateView("claude-code", "2.1.316 (Claude Code)", true)).toMatchObject({ state: "behind", audited: "2.1.346", button: true });
   });
   it("behind, but the CLI updates itself (no update in the registry): the versions only, no button", () => {
@@ -112,7 +112,7 @@ describe("where an installed CLI stands", () => {
     expect(cliUpdateView("muse", "Muse Code 1.4.28-R10000.1", false)).toEqual({ state: "behind", audited: "1.4.28-R10562.1", installed: "1.4.28-R10000.1", button: false, latest: false });
   });
   it("at the audited release: current, no button", () => {
-    expect(cliUpdateView("codex", "codex-cli 0.177.3", true)).toEqual({ state: "current", audited: "0.177.3", installed: "0.177.3", button: false, latest: false });
+    expect(cliUpdateView("codex", "codex-cli 0.177.4", true)).toEqual({ state: "current", audited: "0.177.4", installed: "0.177.4", button: false, latest: false });
     expect(cliUpdateView("muse", "1.4.28-R10562.1", false)).toEqual({ state: "current", audited: "1.4.28-R10562.1", installed: "1.4.28-R10562.1", button: false, latest: false });
   });
   it("M-3396: the previous build stays audited and is now behind the new target", () => {
@@ -132,7 +132,7 @@ describe("where an installed CLI stands", () => {
     expect(cliUpdateView("muse", "1.4.28-R10600.1", false)).toMatchObject({ state: "newer", button: false });
   });
   it("a version that cannot be read: unknown, no button", () => {
-    expect(cliUpdateView("grok", "who knows", true)).toEqual({ state: "unknown", audited: "1.0.106", installed: null, button: false, latest: false });
+    expect(cliUpdateView("grok", "who knows", true)).toEqual({ state: "unknown", audited: "1.0.112", installed: null, button: false, latest: false });
     expect(cliUpdateView("grok", null, true)).toMatchObject({ state: "unknown", button: false });
   });
   // AGEND-153: the named exception goes to the vendor's newest release, so the audited release does not decide whether it is offered — at, below and above it — but a version nobody could read still is not.
@@ -159,9 +159,9 @@ describe("the update command", () => {
       expect(plan.command, id).toContain(plan.target);
       expect(plan.command, id).not.toMatch(/\{|\}|latest|stable/);
     }
-    expect(hostUpdatePlan("grok")).toEqual({ command: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.106", target: "1.0.106" });
+    expect(hostUpdatePlan("grok")).toEqual({ command: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.112", target: "1.0.112" });
     expect(hostUpdatePlan("claude-code")!.command).toBe("bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.346'");
-    expect(hostUpdatePlan("codex")!.command).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release 0.177.3");
+    expect(hostUpdatePlan("codex")!.command).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release 0.177.4");
     expect(hostUpdatePlan("kiro-cli")!.command).toBe("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.2 --force");
     expect(hostUpdatePlan("opencode")!.command).toBe("curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6");
   });
