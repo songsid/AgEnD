@@ -128,7 +128,7 @@ describe("5. the header menu: Leave room", () => {
     const { pg, restore } = await hubAt("/ui/hub?room=room-rd");
     try {
       const items = await menuItems(pg);
-      expect(items.map((b) => b.textContent.trim())).toEqual(["Leave room"]);
+      expect(items.map((b) => b.textContent.trim())).toEqual(["Leave room", "Open in a new window"]);   // M-4398
       fire(items[0], "click");
       await until(() => !pg.root.querySelector(".hub-room-page"));
       expect(pg.window.location.search).toBe("");

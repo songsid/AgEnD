@@ -159,6 +159,13 @@ describe("the room's own window takes the draft", () => {
   });
 });
 
+describe("the window leaves desktop notices to its opener", () => {
+  it("panel-hub.js starts the rooms notifier only outside a room's own window (one notice, not two)", async () => {
+    const src = (await import("node:fs")).readFileSync("src/ui/panel-hub.js", "utf8");
+    expect(src).toMatch(/if \(!s \|\| !s\.login \|\| isHubPopout\(\)\) return undefined;\n\s+const stop = startHubRoomNotifier\(/);
+  });
+});
+
 describe("on the Hub page", () => {
   const until = async (fn: () => unknown, n = 300) => { for (let i = 0; i < n && !fn(); i++) await settle(5); expect(!!fn()).toBe(true); };
   async function hubAt(query: string, setup?: (fx: any) => void) {

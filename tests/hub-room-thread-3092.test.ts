@@ -559,7 +559,7 @@ describe("a room on the page", () => {
   it("a room manager's header menu: Room settings, Leave room; the members toggle is the team icon", async () => {
     const mgr = await roomPage("room-weekly");
     try {
-      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room"]);
+      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window"]);   // M-4398: its own window, last
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-room-menu > button")!.getAttribute("aria-label")).toBe("Menu");
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-chat-head")!.textContent).not.toContain("\u{1F465}");
     } finally { mgr.restore(); }
@@ -567,7 +567,7 @@ describe("a room on the page", () => {
   it("a room member's header menu has Leave room only (no Room settings)", async () => {
     const member = await roomPage("room-rd");
     try {
-      expect(await headerMenu(member.pg)).toEqual(["Leave room"]);
+      expect(await headerMenu(member.pg)).toEqual(["Leave room", "Open in a new window"]);
     } finally { member.restore(); }
   });
   it("「Show the other N」 opens a question's remaining answers in place (the thread's own click)", async () => {
