@@ -159,7 +159,7 @@ export function createChatStore(deps) {
     // Even while scrolled back, a late echo proves the server accepted a lost POST.
     if (m.role === "user" && m.clientId) {
       for (const attempt of reviews.values()) {
-        if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.confirm();
+        if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.markAccepted();
       }
     }
     // M-3272: scrolled back past what was unloaded at the newest end — the live message waits (the next page down, or
@@ -464,14 +464,14 @@ export function createChatStore(deps) {
   function sendReview(target, owner, format, accepted) {
     const { clientId, rows } = owner.begin(newClientId());
     const text = format(rows);
-    const attempt = { target, clientId, confirm() {
+    const attempt = { target, clientId, markAccepted() {
       if (reviews.get(owner) !== attempt) return; // edited, discarded or already settled
       reviews.delete(owner);
       accepted?.();
     } };
     reviews.set(owner, attempt);
     return new Promise(resolve => enqueue(target, { text, clientId, resolve(ok) {
-      if (ok) attempt.confirm();
+      if (ok) attempt.markAccepted();
       resolve(ok);
     } }));
   }
