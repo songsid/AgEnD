@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bounded, promptAnchor, replyAnchor, replyResult, stepBody, stepInput, stepSubject, TEXT_MAX, type LogStep, type StepCat } from "../../log-steps.js";
 import type { AdapterEvent } from "../types.js";
+import { toolNameOf } from "./translate.js";
 
 /** A thought can be long, and "the full thought" is the point of showing it: more room than an assistant reply. */
 export const THOUGHT_MAX = 32_000;
@@ -27,6 +29,40 @@ const CAT: Record<string, StepCat> = {
   read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "run", fetch: "web",
   think: "other", switch_mode: "other", other: "other",
 };
+
+/**
+ * A step's `tool` when the CLI gives no usable name: a fixed label for the ACP tool kind (`command` for a shell tool, as the codex
+ * transcript parser writes it). Never the call's `title`: that is display text, and a shell tool's title is its whole command line.
+ */
+const KIND_LABEL: Record<string, string> = {
+  read: "read", edit: "edit", delete: "delete", move: "move", search: "search", execute: "command", fetch: "fetch",
+  think: "think", switch_mode: "switch_mode",
+};
+/** What a tool name looks like: one word of letters, digits and `_ . : -`, as the CLIs and MCP servers name their tools. */
+const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+/**
+ * A step's `tool`: the CLI's own name for the tool when it is one word that masking and the bound leave whole (it is the CLI's data too),
+ * else the kind's fixed label, else `tool`. A name is one word, so no command argument, URL or query can be in it.
+ */
+export function toolLabel(name: unknown, toolKind: unknown): string {
+  if (typeof name === "string") {
+    const one = oneLine(name), shown = bounded(one, 80);
+    if (!shown.cut && shown.text === one && TOOL_NAME.test(one)) return one;     // a name, and one that masking or the bound left whole
+  }
+  return (typeof toolKind === "string" ? KIND_LABEL[toolKind] : undefined) ?? "tool";
+}
+/** A short label the CLI supplies (a permission option's name, a stop reason, the chosen answer): one line, masked, at most `max`. */
+function label(text: string, max: number): string {
+  return bounded(oneLine(text), max).text;
+}
+/**
+ * An id the CLI chose (a tool call id, a JSON-RPC request id) as part of a step id: kept as it is when it is a plain, short id that
+ * masking leaves alone, else a digest of it (the same id always gives the same key, so a later update still finds its step).
+ */
+function idKey(id: string): string {
+  return /^[A-Za-z0-9_.:-]{1,80}$/.test(id) && bounded(id, 80).text === id ? id : `h${createHash("sha256").update(id).digest("hex").slice(0, 16)}`;
+}
 
 /** A step's answer slot for a permission request, as the page shows it. */
 export interface PermissionStepInfo {
@@ -212,7 +248,7 @@ export class AcpStepStore {
     this.permissions.delete(stepId);
     if (!step || step.status !== "running") return;
     step.status = note === "cancelled" ? "interrupted" : "done";
-    step.note = note;
+    step.note = label(note, 80);
     delete step.options;
     this.put(step, true);
   }
@@ -223,8 +259,9 @@ export class AcpStepStore {
    * request may come before or after the call's own update, so an id seen first is remembered.
    */
   noteAuto(toolCallId: string): void {
-    const step = this.byId.get(`t-${toolCallId}`);
-    if (!step) { this.autoIds.add(toolCallId); if (this.autoIds.size > 500) this.autoIds.delete(this.autoIds.values().next().value as string); return; }
+    const key = idKey(toolCallId);
+    const step = this.byId.get(`t-${key}`);
+    if (!step) { this.autoIds.add(key); if (this.autoIds.size > 500) this.autoIds.delete(this.autoIds.values().next().value as string); return; }
     if (step.auto) return;
     step.auto = true;
     this.put(step, step.status !== "running");
@@ -316,10 +353,11 @@ export class AcpStepStore {
 
   private tool(e: Extract<AdapterEvent, { kind: "tool" }>): void {
     this.closeOpen();
-    const id = `t-${e.id}`;
+    const key = idKey(e.id);
+    const id = `t-${key}`;
     let step = this.byId.get(id);
     if (!step) { step = { id, turn: this.turn, ts: this.now(), kind: "tool" }; }
-    step.tool = e.title.slice(0, 120);
+    step.tool = toolLabel(e.name, e.toolKind);
     step.cat = CAT[e.toolKind] ?? "other";
     // AgEnD's own `reply` tool, by whatever name the CLI gives it: the chat joins a timeline to its bubbles by this call
     // (log-steps.ts: replyAnchor / replyResult), so it carries the canonical name and the same anchor as a transcript's.
@@ -333,7 +371,7 @@ export class AcpStepStore {
       if (waiting >= 0 && !step.anchor?.messageId) step.anchor = { ...step.anchor, messageId: this.pendingReplies.splice(waiting, 1)[0]!.messageId };
     }
     // The plan and AgEnD's own `reply` are the agent talking, not a tool that would have asked.
-    if (this.autoIds.has(e.id) || (this.skipping() && step.cat !== "plan" && step.cat !== "message")) step.auto = true;
+    if (this.autoIds.has(key) || (this.skipping() && step.cat !== "plan" && step.cat !== "message")) step.auto = true;
     const subject = subjectFromInput(e.rawInput) ?? e.title;
     const s = stepSubject(subject);
     if (s) step.subject = s;
@@ -364,8 +402,8 @@ export class AcpStepStore {
     this.closeOpen();
     const tool = e.tool && typeof e.tool === "object" ? e.tool as Record<string, unknown> : {};
     const title = typeof tool.title === "string" ? tool.title : "tool";
-    const stepId = `perm-${e.requestId}-${this.turn || "x"}-${++this.seq}`;
-    const step: Mutable<LogStep> = { id: stepId, turn: this.turn, ts: this.now(), kind: "permission", status: "running", tool: title.slice(0, 120) };
+    const stepId = `perm-${idKey(e.requestId)}-${this.turn || "x"}-${++this.seq}`;
+    const step: Mutable<LogStep> = { id: stepId, turn: this.turn, ts: this.now(), kind: "permission", status: "running", tool: toolLabel(toolNameOf(tool), tool.kind) };
     const cat = typeof tool.kind === "string" ? CAT[tool.kind] : undefined;
     if (cat) step.cat = cat;
     const subject = stepSubject(subjectFromInput(tool.rawInput) ?? title);
@@ -373,7 +411,7 @@ export class AcpStepStore {
     if (tool.rawInput !== undefined) stepInput(step, tool.rawInput);
     stepBody(step, title, 600);
     // Never offer a choice that changes the CLI's own stored policy: only the one-shot answers reach the page.
-    step.options = e.options.filter(o => o.kind === "allow_once" || o.kind === "reject_once").map(o => ({ id: o.id, name: o.name.slice(0, 80), kind: o.kind as "allow_once" | "reject_once" }));
+    step.options = e.options.filter(o => o.kind === "allow_once" || o.kind === "reject_once").map(o => ({ id: o.id, name: label(o.name, 80) || o.kind, kind: o.kind as "allow_once" | "reject_once" }));
     this.permissions.set(stepId, { requestId: e.requestId, stepId, options: e.options, tool: e.tool, generation });
     this.put(step, false);
   }
@@ -382,7 +420,8 @@ export class AcpStepStore {
     this.closeOpen();
     this.settlePendingReplies();
     this.settleRunning(stopReason === "cancelled" ? "interrupted" : "done");
-    const step: LogStep = { id: `end-${this.turn || "x"}-${++this.seq}`, turn: this.turn, ts: this.now(), kind: "turn_end", note: stopReason };
+    // ACP's stop reasons are single words (end_turn, max_tokens, max_turn_requests, refusal, cancelled); anything else is kept as a label.
+    const step: LogStep = { id: `end-${this.turn || "x"}-${++this.seq}`, turn: this.turn, ts: this.now(), kind: "turn_end", note: label(stopReason, 40) };
     this.put(step, true);
   }
 

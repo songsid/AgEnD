@@ -380,3 +380,146 @@ describe("in the timeline the notice is a line, not something said", () => {
     expect(again.snapshot(undefined, { thoughts: true }).steps.filter((x) => x.kind === "state").map((x) => x.note)).toEqual(["malformed_call"]);
   });
 });
+
+describe("a step's `tool` is a name, never the CLI's display text", () => {
+  // Built from pieces, as tests/log-steps-1218 does, so the secret scan never sees a key shape in the source.
+  const TOKEN = "sk-ant-" + "api03-" + "Q7vX2mLp9RtY4wZ8".repeat(3);
+  const QUERY = "q" + "=needle" + "Kx7Pw2";
+  const CMD = `curl -H "Authorization: Bearer ${TOKEN}" https://api.example.test/v1/items?${QUERY}`;
+  const ARGS = ["-H", "Authorization", "Bearer", "https://", "api.example.test", QUERY];
+  const opts = [{ id: "a", name: "Allow", kind: "allow_once" as const }, { id: "r", name: "Reject", kind: "reject_once" as const }];
+
+  /** A shell tool and a permission request whose titles are the command line, run, answered and ended; then read back from disk. */
+  function run(name?: string) {
+    const d = mkdtempSync(join(tmpdir(), "acp-steps-")); dirs.push(d);
+    let t = 1_000;
+    const s = new AcpStepStore(d, () => (t += 10));
+    s.beginTurn("1", "go", undefined, WIRE);
+    s.apply({ kind: "tool", id: "c9", title: CMD, toolKind: "execute", status: "in_progress", ...(name ? { name } : {}), rawInput: { command: CMD } });
+    s.apply({ kind: "tool", id: "c9", title: CMD, toolKind: "execute", status: "completed", ...(name ? { name } : {}), rawInput: { command: CMD }, rawOutput: "ok" });
+    s.apply({ kind: "permission", requestId: "n5", tool: { toolCallId: "c10", title: CMD, kind: "execute", rawInput: { command: CMD }, ...(name ? { name } : {}) }, options: opts });
+    const permission = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!;
+    const live = s.snapshot(undefined, { thoughts: false }).steps;
+    s.resolvePermission(permission.id, "Allow");
+    s.apply({ kind: "turn_end", stopReason: "end_turn" });
+    const settled = s.snapshot(undefined, { thoughts: false }).steps;
+    const disk = readFileSync(join(d, "acp-steps.jsonl"), "utf8");
+    const reread = new AcpStepStore(d).snapshot(undefined, { thoughts: false }).steps;
+    return { live, settled, disk, reread };
+  }
+  const of = (steps: LogStep[], kind: string) => steps.find(x => x.kind === kind)!;
+
+  it("a shell command with a token as its title: neither the token nor any argument is in the snapshot, the standard chat step, the file, or what is read back", () => {
+    const { live, settled, disk, reread } = run();
+    expect([of(live, "tool").tool, of(live, "permission").tool]).toEqual(["command", "command"]);
+    const places: Record<string, string> = {
+      snapshot: JSON.stringify([...live, ...settled]),
+      chat: JSON.stringify([...live, ...settled].map(x => chatStep(x, "standard"))),
+      disk,
+      reread: JSON.stringify(reread),
+    };
+    for (const [where, text] of Object.entries(places)) expect(text, where).not.toContain(TOKEN.slice(10));
+    for (const step of [...live, ...settled, ...reread, ...[...live, ...settled].map(x => chatStep(x, "standard"))]) {
+      if (step.kind !== "tool" && step.kind !== "permission") continue;
+      for (const a of ARGS) expect(step.tool ?? "", `${step.kind} tool`).not.toContain(a);
+    }
+    expect(disk).toContain('"kind":"permission"');                          // the permission step was written, and read back
+    expect(of(reread, "permission").tool).toBe("command");
+  });
+
+  it("the display text stays in the Log, masked: the tool step's subject and the permission step's body", () => {
+    const { live } = run();
+    expect(of(live, "tool").subject).toMatch(/^curl -H "Authorization: \[REDACTED\]/);
+    expect(of(live, "permission").body).toMatch(/^curl -H "Authorization: \[REDACTED\]/);
+    expect(chatStep(of(live, "tool"), "standard").subject).toBe("curl");   // and the chat keeps only the program, as for every backend
+  });
+
+  it("the CLI's own tool name is used when it gives one; a name that is not one word, or that masking changes, gives the kind's label", () => {
+    expect(of(run("run_terminal_command").live, "tool").tool).toBe("run_terminal_command");
+    for (const bad of [CMD, TOKEN, `run ${TOKEN}`, "x".repeat(200), "", "line\nbreak"]) {
+      const { live, disk } = run(bad);
+      expect([of(live, "tool").tool, of(live, "permission").tool], JSON.stringify(bad.slice(0, 20))).toEqual(["command", "command"]);
+      expect(disk).not.toContain(TOKEN.slice(10));
+    }
+  });
+
+  it("each kind's label when the CLI names nothing, and AgEnD's reply and the plan keep their names", () => {
+    const s = store();
+    s.beginTurn("1", "go", undefined, WIRE);
+    const kinds = ["read", "edit", "delete", "move", "search", "execute", "fetch", "think", "switch_mode", "other", "something_new"];
+    kinds.forEach((k, i) => s.apply({ kind: "tool", id: `k${i}`, title: `title ${i}`, toolKind: k, status: "completed" }));
+    s.apply(replyCall('{"chatId":"web","messageId":"web-r1"}'));
+    s.apply({ kind: "plan", entries: [{ content: "do it", status: "pending" }] });
+    const tools = s.snapshot(undefined, { thoughts: false }).steps.filter(x => x.kind === "tool").map(x => x.tool);
+    expect(tools).toEqual(["read", "edit", "delete", "move", "search", "command", "fetch", "think", "switch_mode", "tool", "tool", "mcp__agend__reply", "plan"]);
+  });
+
+  it("the names the real CLIs send, through the translator: grok's _meta name (and the MCP tool of use_tool), agy's name (and call_mcp_tool's server and tool)", () => {
+    const steps = (updates: Record<string, unknown>[]) => {
+      const s = store(); const t = new UpdateTranslator();
+      s.beginTurn("1", "go", undefined, WIRE);
+      for (const u of updates) for (const e of t.translate(u)) s.apply(e);
+      return s.snapshot(undefined, { thoughts: false }).steps.filter(x => x.kind === "tool").map(x => x.tool);
+    };
+    const grok = (name: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: "tool_call", toolCallId: name, title: CMD, kind: "execute", _meta: { "x.ai/tool": { name, kind: "execute" } }, ...extra });
+    expect(steps([grok("run_terminal_command"), grok("write"), grok("search_tool"), grok("use_tool", { rawInput: { variant: "UseTool", tool_name: "github__create_issue" } })]))
+      .toEqual(["run_terminal_command", "write", "search_tool", "github__create_issue"]);
+    // A later update that does not repeat the MCP tool's name keeps the one seen before.
+    expect(steps([grok("use_tool", { rawInput: { tool_name: "github__create_issue" } }), { sessionUpdate: "tool_call_update", toolCallId: "use_tool", status: "completed", _meta: { "x.ai/tool": { name: "use_tool" } } }]))
+      .toEqual(["github__create_issue"]);
+    const agy = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: "tool_call", toolCallId: id, name, title: CMD, kind: "execute", ...extra });
+    expect(steps([agy("a1", "run_command"), agy("a2", "write_file"), agy("a3", "call_mcp_tool", { args: { ServerName: "github", ToolName: "create_issue" } }), agy("a4", "call_mcp_tool")]))
+      .toEqual(["run_command", "write_file", "github__create_issue", "command"]);
+  });
+});
+
+describe("the other strings the CLI supplies are labels too: one line, masked, bounded", () => {
+  const TOKEN = "sk-ant-" + "api03-" + "Zz9Yy8Xx7Ww6Vv5U".repeat(3);
+
+  it("a permission option's name", () => {
+    const s = store();
+    s.beginTurn("1", "go", undefined, WIRE);
+    s.apply({ kind: "permission", requestId: "n1", tool: { title: "write", kind: "edit" },
+      options: [{ id: "a", name: `Allow\n${TOKEN}`, kind: "allow_once" }, { id: "r", name: "x".repeat(300), kind: "reject_once" }, { id: "e", name: "", kind: "reject_once" }] });
+    const names = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!.options!.map(o => o.name);
+    expect(names).toEqual(["Allow [REDACTED]", "x".repeat(80), "reject_once"]);
+  });
+
+  it("the answer recorded on a permission step", () => {
+    const s = store();
+    s.beginTurn("1", "go", undefined, WIRE);
+    s.apply({ kind: "permission", requestId: "n1", tool: { title: "write", kind: "edit" }, options: [{ id: "a", name: "Allow", kind: "allow_once" }] });
+    const id = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!.id;
+    s.resolvePermission(id, `Allow\n${TOKEN}`);
+    expect(s.snapshot(undefined, { thoughts: false }).steps.find(x => x.id === id)!.note).toBe("Allow [REDACTED]");
+  });
+
+  it("a stop reason", () => {
+    const s = store();
+    s.beginTurn("1", "go", undefined, WIRE);
+    s.apply({ kind: "turn_end", stopReason: `refusal ${TOKEN} ${"y".repeat(100)}` });
+    const note = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "turn_end")!.note!;
+    expect(note).not.toContain(TOKEN.slice(10));
+    expect(note.length).toBeLessThanOrEqual(40);
+    s.apply({ kind: "turn_end", stopReason: "max_tokens" });
+    expect(s.snapshot(undefined, { thoughts: false }).steps.filter(x => x.kind === "turn_end").at(-1)!.note).toBe("max_tokens");
+  });
+
+  it("the ids the CLI chose, as part of a step id: a plain id is kept; any other becomes a digest, still the same for the same id", () => {
+    const s = store();
+    s.beginTurn("1", "go", undefined, WIRE);
+    s.apply({ kind: "tool", id: "call_7898557508174431032", title: "sleep 8", toolKind: "execute", status: "in_progress" });
+    const odd = `id ${TOKEN}\n`;
+    s.noteAuto(odd);                                                     // the policy's answer may come before the call's own update
+    s.apply({ kind: "tool", id: odd, title: "write", toolKind: "edit", status: "in_progress" });
+    s.apply({ kind: "tool", id: odd, title: "write", toolKind: "edit", status: "completed" });
+    s.apply({ kind: "permission", requestId: `s${TOKEN}`, tool: { title: "write", kind: "edit" }, options: [{ id: "a", name: "Allow", kind: "allow_once" }] });
+    const steps = s.snapshot(undefined, { thoughts: false }).steps;
+    expect(steps.some(x => x.id === "t-call_7898557508174431032")).toBe(true);
+    const oddSteps = steps.filter(x => x.kind === "tool" && x.id !== "t-call_7898557508174431032");
+    expect(oddSteps).toHaveLength(1);                                    // both updates of the odd id reached one step
+    expect(oddSteps[0]).toMatchObject({ id: expect.stringMatching(/^t-h[0-9a-f]{16}$/), status: "done", auto: true });
+    expect(JSON.stringify(steps)).not.toContain(TOKEN.slice(10));
+    expect(steps.find(x => x.kind === "permission")!.id).toMatch(/^perm-h[0-9a-f]{16}-1-\d+$/);
+  });
+});

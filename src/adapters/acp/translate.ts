@@ -3,9 +3,32 @@ import type { AdapterEvent } from "../types.js";
 type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
 const RANK: Record<ToolStatus, number> = { pending: 0, in_progress: 1, completed: 2, failed: 2 };
 
-interface ToolState { title: string; toolKind: string; status: ToolStatus; rawInput?: unknown; rawOutput?: unknown }
+interface ToolState { title: string; toolKind: string; status: ToolStatus; name?: string; rawInput?: unknown; rawOutput?: unknown }
 
 const asObject = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
+/**
+ * The tool's name as the CLI itself gives it in a `tool_call` / `tool_call_update` (or a permission request's `toolCall`), never its
+ * `title`: ACP's title is display text, and for a shell tool it is the whole command line. Undefined when the CLI gives none.
+ *  - grok: `_meta["x.ai/tool"].name` (`run_terminal_command`, `write`, `search_tool`); for `use_tool`, the MCP tool it uses
+ *    (`rawInput.tool_name`, e.g. `agend_acp__reply`).
+ *  - agy: `name` (`run_command`, `write_file`, `mcp_agend_acp_reply`); for `call_mcp_tool`, `<ServerName>__<ToolName>` from its arguments.
+ * It is still the CLI's data: the step reducer keeps it only when it reads as a name, masked and bounded (`steps.ts`, `toolLabel`).
+ */
+export function toolNameOf(call: unknown): string | undefined {
+  const u = asObject(call);
+  if (!u) return undefined;
+  const meta = asObject(asObject(u._meta)?.["x.ai/tool"]);
+  const input = asObject(u.rawInput) ?? asObject(u.args);
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+  // The MCP tool a generic "use a tool" call names; an update that does not repeat it gives no name (the one seen before is kept).
+  if (meta) return meta.name === "use_tool" ? str(input?.tool_name) : str(meta.name);
+  if (u.name === "call_mcp_tool") {
+    const server = str(input?.ServerName), tool = str(input?.ToolName);
+    return server && tool ? `${server}__${tool}` : undefined;
+  }
+  return str(u.name);
+}
 
 /**
  * agy (1.5.x) tells the model — and the ACP client, as an `agent_message_chunk` with nothing else on it — that a tool call it wrote was not a call:
@@ -137,7 +160,8 @@ export class UpdateTranslator {
     const toolKind = kindRaw && kindRaw !== "other" ? kindRaw : prev?.toolKind ?? kindRaw ?? "other";
     const rawInput = u.rawInput !== undefined ? u.rawInput : u.args !== undefined ? u.args : prev?.rawInput;
     const rawOutput = u.rawOutput !== undefined ? u.rawOutput : prev?.rawOutput;
-    const next: ToolState = { title, toolKind, status, ...(rawInput !== undefined ? { rawInput } : {}), ...(rawOutput !== undefined ? { rawOutput } : {}) };
+    const name = toolNameOf(u) ?? prev?.name;
+    const next: ToolState = { title, toolKind, status, ...(name !== undefined ? { name } : {}), ...(rawInput !== undefined ? { rawInput } : {}), ...(rawOutput !== undefined ? { rawOutput } : {}) };
     this.tools.set(id, next);
     if (this.tools.size > 500) this.tools.delete(this.tools.keys().next().value as string);
     return [{ kind: "tool", id, ...next }];

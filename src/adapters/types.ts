@@ -69,7 +69,8 @@ export type AdapterEvent =
   | { kind: "notice"; code: "malformed_call"; text: string; more?: boolean }
   /** The user's own message echoed back by the CLI (also how a resumed session replays history). */
   | { kind: "user"; text: string }
-  | { kind: "tool"; id: string; title: string; toolKind: string; status: "pending" | "in_progress" | "completed" | "failed"; rawInput?: unknown; rawOutput?: unknown }
+  /** `title` is the CLI's display text (a shell tool's is its command line); `name` is the tool's own name, when the CLI gives one. */
+  | { kind: "tool"; id: string; title: string; toolKind: string; status: "pending" | "in_progress" | "completed" | "failed"; name?: string; rawInput?: unknown; rawOutput?: unknown }
   | { kind: "plan"; entries: unknown[] }
   | { kind: "permission"; requestId: string; tool: unknown; options: { id: string; name: string; kind: string }[] }
   | { kind: "usage"; used?: number; size?: number }
