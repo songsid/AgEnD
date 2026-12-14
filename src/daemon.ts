@@ -16408,8 +16408,14 @@ export class Daemon extends EventEmitter {
 
     // A compatibility refusal is not a failed resume: no configuration, pin, history or pane may change.
     if (this.backend?.assertLaunchSupported) {
-      this.backend.assertLaunchSupported(backendConfig);
-      this.emit("kiro_compatibility_hold", null);
+      const check = this.backend.assertLaunchSupported(backendConfig);
+      if (check) {
+        await check;
+        admit();
+        this.assertSessionOomAdmission();
+        if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while the launch was being prepared");
+      }
+      if (this.backend.binaryName === "kiro-cli") this.emit("kiro_compatibility_hold", null);
     }
 
     // #1633: decided before prev-instructions is first written — its absence is what says "never launched before".

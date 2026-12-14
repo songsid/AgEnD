@@ -305,17 +305,31 @@ export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
   const known = await staticBackendVersion(backend, path);
   if (known || STATIC_VERSION_FILES[backend]) return known;
+  const line = await offlineVersionLine(path, backend === "opencode2");
+  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
+  return parseVersion(line);
+}
+
+/** Both installers own the same path. Check that exact file before a 1.x launch. */
+export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
+  const known = await staticBackendVersion("opencode", path, true);
+  if (known) return known.startsWith("1.") ? 1 : 2;
+  const line = await offlineVersionLine(path, true);
+  if (!line) return null;
+  if (/^opencode v2\.\d+\.\d+$/.test(line)) return 2;
+  return /^1\.\d+\.\d+$/.test(line) ? 1 : null;
+}
+
+async function offlineVersionLine(path: string, requireScope: boolean) {
   if (!(await canRunNetless())) return null;
   const argv = ["unshare", "-rn", "--", "env", ...Object.entries(NO_UPDATE_ENV).map(([k, v]) => `${k}=${v}`), path, "--version"];
   const scoped = await canScope();
   // OpenCode 2 probes can land on the shared 1.x binary. Never run it uncapped.
-  if (backend === "opencode2" && !scoped) return null;
+  if (requireScope && !scoped) return null;
   const child = scoped
     ? spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", `MemoryMax=${VERSION_PROBE_MEMORY}`, "--", ...argv])
     : spawnProbeCommand(argv[0]!, argv.slice(1));
-  const line = await answer(child, 5000);
-  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
-  return parseVersion(line);
+  return answer(child, 5000);
 }
 
 /**

@@ -74,6 +74,20 @@ describe("OpenCode 2 uses the #2078 version probe", () => {
     ]]);
   });
 
+  it.runIf(process.platform === "linux")("checks the exact shared executable for 1.x launch admission", async () => {
+    const { openCodeLaunchMajor } = await import("../../src/backend-availability.js");
+    const path = "/fixture/.opencode/bin/opencode";
+    for (const [banner, major] of [["opencode v2.5.1", 2], ["1.19.6", 1], ["other 1.19.6", null]] as const) {
+      spawn.mockImplementation((_command, args) => args.includes("--version") ? banner : "ok");
+      expect(await openCodeLaunchMajor(path)).toBe(major);
+      const [command, args] = spawn.mock.calls.at(-1)!;
+      expect(command).toBe("systemd-run");
+      expect(args).toContain("MemoryMax=512M");
+      expect(args).toContain("OPENCODE_DISABLE_AUTOUPDATE=1");
+      expect(args.slice(-2)).toEqual([path, "--version"]);
+    }
+  });
+
   it.each(["unshare", "systemd-run"])("does not execute a CLI without %s", async unavailable => {
     spawn.mockImplementation(command => command === unavailable ? null : "ok");
     expect(await discover("/fixture/.opencode/bin/opencode")).toBeNull();
