@@ -56,6 +56,7 @@ export const CODEX_PROJECT_DOC_MAX_BYTES = 32 * 1024;
 export const INSTRUCTIONS_FILE: Readonly<Record<string, { file: string; embedsFleetInstructions: boolean }>> = Object.freeze({
   "claude-code": { file: "CLAUDE.md", embedsFleetInstructions: false },
   "codex": { file: "AGENTS.md", embedsFleetInstructions: true },
+  "opencode2": { file: "AGENTS.md", embedsFleetInstructions: false },
   "opencode": { file: "AGENTS.md", embedsFleetInstructions: false },
   "kiro-cli": { file: ".kiro/steering/project.md", embedsFleetInstructions: false },
   // Grok reads AGENTS.md project docs; agy reads .agents/AGENTS.md (board 0340ec89: not the lowercase name).

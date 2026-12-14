@@ -19,7 +19,7 @@ import {
 
 /** M-4232: this instance's connector wrapper (0700, in its own directory), as Kiro, Grok and Muse use. */
 export const opencodeWrapperPath = (instanceDir: string, server: string): string => join(instanceDir, `mcp-wrapper-${server}.sh`);
-function writeOpencodeMcpWrapper(config: CliBackendConfig, name: string, entry: CliBackendConfig["mcpServers"][string]): string {
+export function writeOpencodeMcpWrapper(config: CliBackendConfig, name: string, entry: CliBackendConfig["mcpServers"][string]): string {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error("OpenCode MCP: invalid managed server name");
   ensureInstanceDir(config.instanceDir);
   const env = { ...entry.env, AGEND_INSTANCE_NAME: config.instanceName };

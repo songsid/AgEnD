@@ -264,6 +264,10 @@ export async function findExecutableIn(binary: string, dirs: readonly string[]):
 
 /** Found the way the launch finds it (resolveBinary): on PATH, else in a known install directory. */
 export async function resolveBackendBinary(backend: string): Promise<string | null | undefined> {
+  if (backend === "opencode2") {
+    const { discoverOpenCode2 } = await import("./backend/opencode2-probe.js");
+    return (await discoverOpenCode2())?.path ?? null;
+  }
   const selected = backend === "codex" ? codexHostSelection() : null;
   if (selected) return findExecutableIn("codex", [dirname(selected.binary)]);
   const binary = BACKEND_INSTALLATION_INFO[backend]?.binary;

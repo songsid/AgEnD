@@ -9,6 +9,7 @@ describe("ClassicBot backend choices", () => {
       { name: "Kiro CLI", value: "kiro-cli" },
       { name: "Codex", value: "codex" },
       { name: "OpenCode", value: "opencode" },
+      { name: "OpenCode 2", value: "opencode2" },
       { name: "Antigravity", value: "antigravity" },
       { name: "Grok Build", value: "grok" },
       { name: "Meta Muse Code", value: "muse" },
