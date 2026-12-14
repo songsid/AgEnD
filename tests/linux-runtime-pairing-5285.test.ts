@@ -92,6 +92,11 @@ describe("dormant Linux pairing on the existing Runtime transport", () => {
     await vi.waitFor(() => expect(hub.linux!.inventory(id)).toEqual(inventory));
     hub.linux!.inventory(id)!.accounts.pop();
     expect(hub.linux!.inventory(id)).toEqual(inventory);
+    // The close event has not yet removed the session.
+    const closing = vi.spyOn(WebSocket.prototype, "readyState", "get").mockReturnValueOnce(WebSocket.CLOSING);
+    try { expect(hub.linux!.inventory(id)).toBeUndefined(); }
+    finally { closing.mockRestore(); }
+    expect(hub.linux!.inventory(id)).toEqual(inventory);
     const next = await connect(base, auth, id);
     expect(hub.linux!.inventory(id)).toBeUndefined();
     const closed = once(next.ws, "close");

@@ -6,6 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validInventory } from "../src/linux-runtime-inventory.js";
 import { linuxInventory, linuxReadiness, type LinuxPolicy, type LinuxSelection } from "../src/linux-runtime-readiness.js";
 
+const ownership = vi.hoisted(() => ({ foreign: "" }));
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, lstatSync(path: string) {
+    const st = fs.lstatSync(path);
+    if (path === ownership.foreign) st.uid++;
+    return st;
+  } };
+});
+
 describe.runIf(process.platform === "linux")("Linux target preflight", () => {
   let home: string, policy: LinuxPolicy, request: LinuxSelection;
   // This fixture is a shell builtins-only responder. No provider executable is called.
@@ -34,6 +44,7 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     request = { backend: "codex", name: "work", agentId: randomUUID(), workspace: { kind: "private" } };
   });
   afterEach(() => {
+    ownership.foreign = "";
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
@@ -125,8 +136,10 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     chmodSync(join(home, "projects"), 0o777);
     await expect(project("repo")).rejects.toThrow("location-unavailable");
     chmodSync(join(home, "projects"), 0o700);
-    vi.spyOn(process, "getuid").mockReturnValue(12345678);
-    await expect(project("repo")).rejects.toThrow();
+    ownership.foreign = join(home, "projects", "repo");
+    await expect(project("repo")).rejects.toThrow("location-unavailable");
+    ownership.foreign = join(home, "projects");
+    await expect(project("repo")).rejects.toThrow("location-unavailable");
   });
 
   it("rejects duplicate and oversized manifests and unexpected metadata", async () => {
