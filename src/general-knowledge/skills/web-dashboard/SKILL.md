@@ -629,6 +629,10 @@ transparent so the scene supplies the backdrop. Optional fields are `color` (tex
 `radius` (0–24 px) and `inputInset` (0–0.5 of the width reserved on the right for a portrait). Use numbers without units.
 History and Close sit above the box. Leave space there when designing a scene.
 
+In Test Room (#5248), drop a PNG, JPEG, GIF or WebP image on the face dialogue or the dialogue beside the stage,
+or paste it into the message field. Remove a thumbnail before Send to leave it out. Chat attachment limits apply.
+Wait for the character to finish replying. The image goes to that character’s conversation and history marks the attachment.
+
 The Office fills the Fleet panel and moves like the Canvas (#2540): drag to pan, the wheel or a pinch to zoom,
 **+** / **−** / **Fit** / **Fill** at the top right (the zoom shown as a percentage above them; on a phone, outside
 fullscreen, a row along the top of the scene) or the `+ - 0` keys (with the office focused), an overview at the bottom right to jump (not on a phone; hidden while a single office

@@ -1231,6 +1231,91 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     for (const other of ["bread?", "two coins", "halt!", "(pat to Gate guard)"]) expect(text).not.toContain(other);
   });
 
+  const png = () => new File(["pixels"], "art.png", { type: "image/png" });
+  it("an image-only message stays in its character's history after reload", async () => {
+    const bodies: unknown[] = [];
+    const live = TK.createTalk({ fetch: async (path: string, init: RequestInit) => {
+      if (path === "/ui/send") bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ sent: true }) };
+    } });
+    expect(await live.send("atlas", "", R.sceneSendOf("s", "clerk", ["picture"]))).toBe(true);
+    expect(bodies[0]).toMatchObject({ message: "", scene: { session: "s", character: "clerk" }, attachments: ["picture"] });
+    expect(live.thread("atlas").msgs[0].hasImage).toBe(true);
+    const history = TK.createTalk({ fetch: async () => ({ ok: true, json: async () => ({ messages: [
+      { role: "user", boot: "b", id: 1, character: "clerk", text: "", attachments: [{ kind: "photo" }] },
+    ] }) }) });
+    await history.open("atlas");
+    for (const character of ["clerk", "guard"]) {
+      await p.mount(h(R.Dialogue, { members, focus: "atlas", talk: history, log, canWrite: true,
+        draft: "", dialogue: { byCharacter: true, character } }));
+      expect(p.root.querySelector(".tr-log").textContent.includes("Image attached")).toBe(character === "clerk");
+    }
+  });
+
+  it("face drop previews locally, removal cancels, and image-only paste sends upload ids once", async () => {
+    const original = g.fetch, sent: unknown[] = [], uploads: unknown[] = [];
+    g.fetch = async (path: string, init: RequestInit) => {
+      uploads.push([path, init.body]);
+      return { ok: true, json: async () => ({ id: "photo1", kind: "photo" }) };
+    };
+    try {
+      await p.mount(h(SceneDockedDialogue, { talk, onSend: async (...args: unknown[]) => { sent.push(args); return true; }, onClose() {},
+        dialogue: { agent: "atlas", name: "Clerk", token: 10, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2 } } }));
+      const image = png();
+      fire(p.root.querySelector(".tr-dock-face"), "drop", { dataTransfer: { files: [image] } });
+      await settle();
+      expect(p.root.querySelector(".tr-picture img")).toBeTruthy();
+      fire(p.root.querySelector(".tr-picture button"), "click");
+      await settle();
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+      fire(p.root.querySelector("textarea"), "paste", { clipboardData: { files: [image] } });
+      await settle();
+      expect(uploads).toEqual([]);
+      fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+      await settle();
+      expect(uploads).toEqual([["/ui/upload?instance=atlas", image]]);
+      expect(sent).toEqual([["", ["photo1"]]]);
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+    } finally { g.fetch = original; }
+  });
+
+  it("plain composer refuses busy and unsupported drops, checks file limits and discards a late upload on switch", async () => {
+    const sent: unknown[] = [];
+    const mount = (scope: number, state = "idle", supported = true) => p.mount(h(R.Dialogue, {
+      members: [{ id: "atlas", name: "Atlas", state }], focus: "atlas", setFocus() {}, talk, log, scope, supported,
+      canWrite: true, draft: "", setDraft() {}, onSend(ids: unknown) { sent.push(ids); return true; },
+    }));
+    const drop = async (...files: unknown[]) => {
+      fire(p.root.querySelector(".tr-dialogue"), "drop", { dataTransfer: { files } });
+      await settle();
+    };
+    await mount(1, "working");
+    await drop(png());
+    expect(p.root.querySelector(".tr-pictures").textContent).toContain("Wait for the character");
+    await mount(1, "idle", false);
+    await drop(png());
+    expect(p.root.querySelector(".tr-picture")).toBeNull();
+    await mount(1);
+    await drop(new File(["text"], "text.txt", { type: "text/plain" }));
+    expect(p.root.querySelector(".tr-pictures").textContent).toContain("PNG");
+    await drop({ type: "image/png", size: 51 * 1024 * 1024 });
+    expect(p.root.querySelector(".tr-picture")).toBeNull();
+    await drop(...Array.from({ length: 6 }, png));
+    expect(p.root.querySelectorAll(".tr-picture")).toHaveLength(5);
+    const original = g.fetch;
+    let finish!: (value: unknown) => void;
+    g.fetch = () => new Promise(resolve => { finish = resolve; });
+    try {
+      fire(p.root.querySelector(".tr-compose"), "submit");
+      await settle();
+      await mount(2);
+      finish({ ok: true, json: async () => ({ kind: "photo", id: "late" }) });
+      await settle();
+      expect(sent).toEqual([]);
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+    } finally { g.fetch = original; }
+  });
+
   it("removes overrides when a face dock is re-anchored without a style", async () => {
     const mount = (style?: object, left = .015) => p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {},
       dialogue: { agent: "atlas", name: "Shop clerk", token: 1, dock: { mode: "face", left, top: .90, width: .26, height: .10, style } } }));
