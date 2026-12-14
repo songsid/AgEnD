@@ -150,6 +150,25 @@ describe("OpenCode 2 host backend", () => {
       expect(event.messages[0].text).toBe(runtime);
       expect(system[0].text).toBe(c.instructions);
     }
+
+    // A resumed session retains its initial fallback and replays newer
+    // instructions (including MCP updates) as separate system messages.
+    const old = runtime.replace(" (this CLI does not report a default)", "");
+    const updated = "    You are an agent. " + runtime;
+    const messages = ["system", "user", "assistant", "tool"].map(role => ({
+      role, content: [{ type: "text", text: updated }, { type: "text", text: runtime }],
+    }));
+    const resumed = {
+      model: { providerID: "google-ai-plan", id: "gemini-4-hydrogen" },
+      system: [{ text: old }], messages,
+    };
+    hook.mock.calls[0][1](resumed);
+    const active = old.replace("default", "google-ai-plan/gemini-4-hydrogen");
+    expect(resumed.system[0].text).toBe(active);
+    expect(resumed.messages[0].content.map(part => part.text)).toEqual([updated.replace(runtime, active), active]);
+    expect(resumed.messages.slice(1)).toEqual(messages.slice(1));
+    expect(messages[0].content[0].text).toBe(updated);
+    expect(readFileSync(join(c.instanceDir, "fleet-instructions.md"), "utf8")).toBe(c.instructions);
   });
 
   it("uses only an explicit valid instance session and honors manual permissions", async () => {
