@@ -401,6 +401,7 @@ function discardReview(name, removed = false) {
   for (const batch of review?.branches.values() || []) {
     batch.forget();
     batch.drafts.discard();
+    batch.clearSteps?.();
   }
 }
 function showChanges(name) {
@@ -426,9 +427,24 @@ function showChanges(name) {
         const key = JSON.stringify([branch, base]);
         if (!review.branches.has(key)) {
           const drafts = reviewDrafts(handle, name, base, branch);
+          const steps = new Map();
           review.branches.set(key, {
+            step(head) {
+              if (!steps.has(head)) {
+                const owner = reviewDrafts(handle, name, "next:" + base + ":" + head, branch);
+                steps.set(head, {
+                  owner, open: owner.notes.size > 0,
+                  edit(value) { store.forgetReview(owner); owner.edit({}, value); },
+                  send: (format, accepted) => store.sendReview(name, owner, format, accepted, head?.slice(0, 8)),
+                });
+              }
+              return steps.get(head);
+            },
+            clearSteps() {
+              for (const { owner } of steps.values()) { store.forgetReview(owner); owner.discard(); }
+            },
             drafts, notes: drafts.notes, busy: () => agentBusy(name),
-            send: (format, accepted, head) => store.sendReview(name, drafts, format, accepted, head),
+            send: (format, accepted, head, locate) => store.sendReview(name, drafts, format, accepted, head, locate),
             forget: () => store.forgetReview(drafts),
           });
         }

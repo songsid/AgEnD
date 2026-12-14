@@ -610,3 +610,135 @@ it.each([null, { code: "M-2", sha: null }])("explains a missing task baseline (%
   expect(picker.textContent).toContain(task ? "No starting commit" : "hasn’t claimed a task");
   expect(picker.textContent).toContain("No common starting commit");
 });
+
+describe("review next step and moving lines (M-4480 P3)", () => {
+  async function start(branch = "next-step", seed?: () => void) {
+    // This suite shares a booted page. Start with a fresh agent map before seeding storage.
+    store.appStore.set({ instances: [] });
+    store.appStore.set({ instances: [{ name: "w", status: "running" }] });
+    const comparison = { workspace: "ff11111122222222", folder: "desk", base: "task", head: "12345678abcd", sha: "abcde1234567", task: { code: "S-1" } };
+    const body = { ...CHANGES, comparison, branch };
+    serve({ "changes:": [200, body] });
+    const doc = await chat();
+    vi.stubGlobal("AgendAuth", { sessionHandle: async () => "admin" });
+    seed?.();
+    panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+    await settleAll();
+    const type = async (field: any, text: string) => {
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await settleAll();
+    };
+    return { doc, body, type };
+  }
+
+  it("observes another tab’s comments and checks again at submit before the storage event", async () => {
+    const { doc, type } = await start("other-tab");
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const other = reviewDrafts("admin", "w", "ff11111122222222:task:S-1:abcde1234567", "other-tab");
+    const change = async () => { window.dispatchEvent(new Event("storage")); await settleAll(); };
+    doc.querySelector(".ws-good").click(); await settleAll();
+    await type(doc.querySelector(".ws-next input"), "Continue");
+    const submit = async () => {
+      doc.querySelector(".ws-next").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settleAll();
+    };
+    other.edit({}, "Hold on");
+    await submit();
+    expect(sent).toHaveLength(0);
+    expect(doc.querySelector(".ws-good").disabled).toBe(true);
+    other.edit({}, null); await change();
+    expect(doc.querySelector(".ws-next button").disabled).toBe(false);
+    other.edit({}, "Still reviewing"); await change();
+    expect(doc.querySelector(".ws-next button").disabled).toBe(true);
+    await submit();
+    expect(sent).toHaveLength(0);
+    other.edit({}, null); await change();
+    await submit();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("displays the original retry after reload until an edit uses the live position and a fresh ID", async () => {
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const { doc, type } = await start("restored", () => {
+      const saved = reviewDrafts("admin", "w", "ff11111122222222:task:S-1:abcde1234567", "restored");
+      saved.edit({ path: "app.js", side: "added", code: "const a = 2;", number: 1 }, "Old");
+      saved.begin("c" + "a".repeat(24), "abcdef01", () => 8);
+    });
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    expect(doc.querySelector(".ws-editor strong").textContent).toContain("Line 8");
+    expect(doc.querySelector(".ws-retry code").textContent).toContain("abcdef01");
+    loseResponse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[0].clientId).toBe("c" + "a".repeat(24));
+    expect(sent[0].message).toContain("line 8 (added)");
+    expect(sent[0].message).toContain("on abcdef01");
+    loseResponse = false;
+    await type(doc.querySelector(".ws-editor textarea"), "New");
+    expect(doc.querySelector(".ws-editor strong").textContent).toContain("Line 1");
+    expect(doc.querySelector(".ws-retry")).toBeNull();
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[1].message).toContain("line 1 (added)");
+    expect(sent[1].clientId).not.toBe(sent[0].clientId);
+  });
+
+  it("sends only a scoped next step and preserves its retry ID, with pending comments taking precedence", async () => {
+    const { doc, type } = await start();
+    const good = () => doc.querySelector(".ws-good");
+    await type(doc.querySelector(".ws-editor textarea"), "Wait");
+    expect(good().disabled).toBe(true);
+    expect(doc.querySelector(".ws-review").textContent).toContain("Send or delete 1 comment first.");
+    doc.querySelector(".ws-editor button").click(); await settleAll();
+    good().click(); await settleAll();
+    expect(sent).toHaveLength(0);
+    expect(doc.querySelector(".ws-next button").disabled).toBe(true);
+    await type(doc.querySelector(".ws-next input"), "Run <checks>");
+    const submit = async () => {
+      doc.querySelector(".ws-next").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settleAll();
+    };
+    loseResponse = true;
+    await submit();
+    loseResponse = false;
+    await submit();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(sent[0].message).toBe("[Review · looks good · branch next-step in w (desk · ff111111) · base #S-1 abcde123 → working folder on 12345678 + uncommitted]\n\nRun <checks>");
+    expect(doc.querySelector(".ws-next")).toBeNull();
+    // @ts-expect-error app JS
+    const { reviewCard } = await import("../src/ui/workspace-review.js");
+    const card = reviewCard(sent[0].message, "w", (s: string) => s.replaceAll("<", "&lt;"));
+    expect(card).toContain("Looks good");
+    expect(card).toContain("Run &lt;checks>");
+    expect(card).not.toContain("[Review");
+  });
+
+  it.each(["unique", "duplicate", "missing"])("resolves a %s changed line on refresh and freezes the location for retries", async mode => {
+    const { doc, body, type } = await start();
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    doc.querySelectorAll(".ws-line .ws-comment")[1].click(); await settleAll();
+    await type(doc.querySelector(".ws-change textarea"), "Check the value");
+    const changed = mode === "missing" ? "+other" : "+const a = 2;";
+    body.patch = "diff --git a/app.js b/app.js\n@@ -0,0 +8,2 @@\n" + changed + "\n" + (mode === "duplicate" ? changed : "+second") + "\n";
+    doc.querySelector(".ws-refresh").click(); await settleAll();
+    const label = doc.querySelector(".ws-editor strong").textContent;
+    if (mode === "unique") expect(label).toContain("Line 8 (added)");
+    else expect(label).toContain("This line may have moved.");
+    loseResponse = true;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[0].message).toContain(mode === "unique" ? "line 8 (added)**" : "line 1 (added) (line may have moved)**");
+    body.patch = CHANGES.patch;
+    body.comparison.head = "99999999abcd";
+    doc.querySelector(".ws-refresh").click(); await settleAll();
+    expect(doc.querySelector(".ws-editor strong").textContent).toBe(label);
+    expect(doc.querySelector(".ws-retry code").textContent).toContain("12345678");
+    loseResponse = false;
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[1]).toEqual(sent[0]);
+    // @ts-expect-error app JS
+    const { reviewCard } = await import("../src/ui/workspace-review.js");
+    expect(reviewCard(sent[0].message, "w", String)).toContain(mode === "unique" ? "Line 8" : "This line may have moved.");
+  });
+});
