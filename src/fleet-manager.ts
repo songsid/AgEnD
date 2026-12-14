@@ -8568,7 +8568,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Called only with SDK input at the Classic ingress, never agent-supplied routing metadata. */
   private recordClassicContactInput(instance: string, msg: Pick<InboundMessage, "chatId" | "threadId" | "isBotMessage" | "attachments"> & { adapterId?: string; transportThreadId?: string }, adapter: ChannelAdapter): void {
     const room = this.contactRoom(instance);
-    if (room?.restrictedMode !== true || msg.isBotMessage || msg.chatId !== room.channelId
+    // Discord carries the guild in chatId and the channel in threadId. Telegram keeps its room in chatId.
+    const channel = adapter.type === "discord" ? msg.threadId : msg.chatId;
+    if (room?.restrictedMode !== true || msg.isBotMessage || channel !== room.channelId
       || (room.adapterId && room.adapterId !== adapter.id) || msg.adapterId !== adapter.id) return;
     const nativeThread = msg.transportThreadId ?? msg.threadId;
     const thread = nativeThread && nativeThread !== room.channelId && nativeThread.length <= 128
@@ -27311,7 +27313,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** CLI-owned dialogs need the owning adapter's fleet admin; ordinary agent questions follow conversation access. */
   protected mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
     if (entry.remoteCard?.requiresAdmin) return this.isFleetAdmin(userId, entry.adapterId);
-    if (this.classicChannels?.getChannelIdByInstance(entry.instanceName) === entry.chatId) return true;
+    // The nonce records notifyAlert's canonical address, including Discord's guild/channel pair.
+    const channel = entry.adapter.type === "discord" ? entry.threadId : entry.chatId;
+    if (channel && this.classicChannels?.getChannelIdByInstance(entry.instanceName) === channel) return true;
     const am = this.worlds.get(entry.adapterId)?.accessManager ?? this.accessManager;
     return !am || am.isAllowed(userId);
   }
@@ -27380,6 +27384,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // By place, whichever of the fleet's bots received the reply (a sibling's copy can arrive first, #2680 review), on
       // the post's own platform; who may answer is judged by the post's world (mayAnswerRemoteCard), as Needs you does.
       if (entry.chatId !== msg.chatId || entry.messageId !== msg.replyTo || entry.adapter.type !== msg.source) continue;
+      if (msg.source === "discord" && entry.threadId !== msg.threadId) continue;
       if (!msg.userId || !this.mayAnswerRemoteCard(msg.userId, entry)) return false;   // not theirs to answer: it is just a message
       const action = remoteCardAction("text", msg.text ?? "");
       if (!action) return false;
