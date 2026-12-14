@@ -266,7 +266,7 @@ import {
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
 import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
-import { binaryProbe } from "./binary-probe.js";
+import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
 import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
@@ -15057,7 +15057,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async probeInstalledBackends(): Promise<Set<string>> {
     const entries = Object.entries(BACKEND_INSTALLATION_INFO);
     const found = await Promise.all(entries.map(async ([backend, info]) => {
-      if (backend === "opencode2") return this.hostInstallBinaryPresent(backend, info.binary);
+      if (backend === "opencode2") {
+        // The PATH deadline alone doesn't cover private installs or version
+        // checks. Bound the whole chooser lookup, retaining only prior evidence.
+        const result = await runBeforeDeadline(
+          () => this.hostInstallBinaryPresent(backend, info.binary), Date.now() + PROBE_DEADLINE_MS,
+        );
+        return result.status === "fulfilled" ? result.value : !!this.backendAvailability.get(backend)?.path;
+      }
       const result = await binaryProbe.probe(info.binary, { fresh: true });
       return result.known && result.path !== null;
     }));
