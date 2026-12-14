@@ -34990,9 +34990,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
       && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
       const fleet = this.fleetConfig!;
-      const added = Object.keys(fleet.instances).filter(name =>
-        (!oldConfig?.instances[name] || retry?.targets.has(name)) && fleet.instances[name].topic_id == null);
-      if (added.length) {
+      // A pre-bound sibling can be rebound while another agent waits for the platform.
+      // Validate the entire batch, but only ask the adapter for missing topics.
+      const added = Object.keys(fleet.instances).filter(name => !oldConfig?.instances[name] || retry?.targets.has(name));
+      const missing = new Set(added.filter(name => fleet.instances[name].topic_id == null));
+      if (missing.size) {
         // No provisional topic may leak into another save while a later creation is pending.
         const adapter = this.adapter;
         const targets = added.map(name => [name, fleet.instances[name]] as const);
@@ -35001,7 +35003,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
         const expected = structuredClone(bindings(fleet));
         const pending = new Map<string, string | number>();
-        const missing = new Set(added);
         if (retry && retry.adapter === adapter && isDeepStrictEqual(retry.channel, fleet.channel)
           && isDeepStrictEqual(retry.channels, fleet.channels)) {
           for (const [name, saved] of retry.targets) {

@@ -168,3 +168,43 @@ it.each([0, 1])("distinguishes file failure after text and %i delivered files", 
   expect(row.text).not.toContain("Could not deliver this reply");
   expect(row.channel).toBeUndefined();
 });
+
+it.each(["unbound", "bound", "rebound"])("rechecks the entire batch with a third %s agent", async state => {
+  const ids = { first: "110000000000000001", edited: "110000000000000002", third: "110000000000000003" };
+  const manual = "110000000000000004";
+  const before = "110000000000000005";
+  const config = { channels: [channel], instances: {
+    existing,
+    first: { working_directory: "/tmp/first" },
+    edited: { working_directory: "/tmp/edited", topic_id: undefined as string | undefined },
+    third: { working_directory: "/tmp/third", topic_id: state === "unbound" ? undefined : before },
+  } };
+  writeFileSync(path, yaml.dump(config));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  createTopic.mockResolvedValueOnce(ids.first).mockImplementationOnce(async () => {
+    await held;
+    return ids.edited;
+  });
+  if (state === "unbound") createTopic.mockResolvedValueOnce(ids.third);
+  const starts: unknown[] = [];
+  vi.mocked(fm.startInstance).mockImplementation(async (name, cfg) => {
+    if (name !== "existing") starts.push([name, cfg.topic_id, fm.routing.resolve(String(cfg.topic_id))?.name]);
+  });
+  const pending = (fm as any).reconcileInstances();
+  await vi.waitFor(() => expect(createTopic).toHaveBeenCalledWith("edited"));
+  // The rebound control changes only the third (already-bound) agent during the await.
+  if (state === "rebound") config.instances.third.topic_id = ids.third;
+  else config.instances.edited.topic_id = manual;
+  writeFileSync(path, yaml.dump(config));
+  release();
+  await pending;
+  expect(starts).toEqual([]);
+  await (fm as any).reconcileInstances();
+  const expected = { first: ids.first, edited: state === "rebound" ? ids.edited : manual, third: state === "bound" ? before : ids.third };
+  expect(starts).toEqual(Object.entries(expected).map(([name, id]) => [name, id, name]));
+  const saved = (yaml.load(readFileSync(path, "utf8")) as any).instances;
+  for (const [name, id] of Object.entries(expected)) expect(saved[name].topic_id).toBe(id);
+  await (fm as any).reconcileInstances();
+  expect(createTopic.mock.calls.flat()).toEqual(state === "unbound" ? ["first", "edited", "third"] : ["first", "edited"]);
+});
