@@ -242,13 +242,17 @@ describe("the reply path", () => {
     expect(h.rec.sends[0]!.opts.replyButtons).toBeUndefined();
   });
 
-  it("a send that fails leaves no set behind", async () => {
+  it("a failed send keeps the warned web reply without a live button set", async () => {
     const h = fleet();
     let offered: Array<{ id: string }> = [];
     (h.adapter as any).sendText = async (_c: string, _t: string, o: any) => { offered = o.replyButtons; throw new Error("Discord said no"); };
     const answer = await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }] });
     expect(answer.error).toBe("Discord said no");
-    expect(h.sse.some(e => e.event === "message")).toBe(false);
+    const messages = h.sse.filter(e => e.event === "message").map(e => e.data);
+    expect(messages).toMatchObject([{ role: "agent", text: expect.stringMatching(/⚠️ .*\n\nDeploy now\?/) }]);
+    expect(messages[0].buttons).toBeUndefined();
+    expect(messages[0].channel).toBeUndefined();
+    expect(h.fm.webChatHistory.list("w").at(-1)!.buttons).toBeUndefined();
     const setId = offered[0]!.id.split(":")[1]!;
     expect((h.any.replyButtonsStore as ReplyButtonStore).get(setId), "the set was removed").toBeNull();
   });
