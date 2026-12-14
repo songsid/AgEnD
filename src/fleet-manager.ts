@@ -18685,6 +18685,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return connection;
   }
 
+  /**
+   * S-405 (M-4547 P1-1): an external session on `instance`'s socket may take the name `sessionName` only when it is not
+   * a configured instance's — a session claiming stopped instance B's name would otherwise receive what is sent to B.
+   * Its own name (an external session reconnecting) stays free.
+   */
+  private externalSessionNameFree(sessionName: string, instance: string): boolean {
+    if (!Object.prototype.hasOwnProperty.call(this.fleetConfig?.instances ?? {}, sessionName)) return true;
+    this.logger.warn({ sessionName, instanceName: instance }, "Refused an external session claiming a configured instance's name");
+    return false;
+  }
+
   private async connectIpcToInstanceInternal(name: string): Promise<void> {
     // Close existing client to prevent socket leak on reconnect
     const existing = this.instanceIpcClients.get(name);
@@ -18727,13 +18738,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (msg.type === "mcp_ready") {
           // Register external sessions (sessionName differs from instance name)
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && sessionName !== name) {
+          if (sessionName && sessionName !== name && this.externalSessionNameFree(sessionName, name)) {
             this.sessionRegistry.set(sessionName, name);
             this.logger.info({ sessionName, instanceName: name }, "Registered external session");
           }
         } else if (msg.type === "session_disconnected") {
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && this.sessionRegistry.has(sessionName)) {
+          // S-405: a socket ends only the sessions it registered, never another instance's.
+          if (sessionName && this.sessionRegistry.get(sessionName) === name) {
             this.sessionRegistry.delete(sessionName);
             this.logger.info({ sessionName, instanceName: name }, "Unregistered external session");
           }
@@ -18742,7 +18754,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // race where mcp_ready arrived before fleet manager connected and query_sessions
           // fired before the MCP server reconnected.
           const sender = msg.senderSessionName as string | undefined;
-          if (sender && sender !== name && !this.sessionRegistry.has(sender)) {
+          if (sender && sender !== name && !this.sessionRegistry.has(sender) && this.externalSessionNameFree(sender, name)) {
             this.sessionRegistry.set(sender, name);
             this.logger.info({ sessionName: sender, instanceName: name }, "Registered external session");
           }
