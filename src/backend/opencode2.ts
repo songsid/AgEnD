@@ -6,6 +6,7 @@ import { execFile } from "../child-process.js";
 import { atomicWriteFileSync } from "../atomic-write.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { t } from "../locale.js";
+import { analyzeShellCommand } from "./claude-danger-guard.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
 import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RuntimeDialog } from "./types.js";
@@ -18,14 +19,26 @@ function identity(path: string) {
   return null;
 }
 
-// Native --auto respects explicit denials. A prompt still on screen
-// requires a person, even if a transcript above it quotes a previous grant.
+// Native 2.x policies require a fresh decision even when the underlying
+// permission allows access. They cannot turn a permission denial into an ask.
+const policies = ["external_directory:*", "shell:*"].flatMap(resource =>
+  ["experimental.tool.auto", "experimental.permission.save"].map(action => ({ action, resource, effect: "deny" })));
+
 export function openCode2Permission(pane: string): string | null {
   const start = pane.lastIndexOf("△ Permission required");
   if (start < 0) return null;
   const card = pane.slice(start).trimEnd();
   if (!/Allow once\s+(?:Always allow\s+)?Reject\s+[^\n]*⇆\s+select\s+enter\s+confirm$/.test(card)) return null;
   return card;
+}
+
+function dangerousShell(pane: string): boolean {
+  const card = openCode2Permission(pane);
+  // The 2.x shell card prints "$ command" directly under the heading.
+  const command = card?.split("Allow once")[0]?.replace(/^[ ┃│]+/gm, "").trim()
+    .match(/^△ Permission required\s+\$ ([\s\S]+)$/)?.[1];
+  const hit = command && analyzeShellCommand(command);
+  return !!hit && hit.rule !== "too-deep";
 }
 
 export class OpenCode2Backend implements CliBackend {
@@ -60,7 +73,7 @@ export class OpenCode2Backend implements CliBackend {
     if (config.instructions) atomicWriteFileSync(instructions, config.instructions, { mode: 0o600 });
     // The standalone server owns its config. Never edit a shared project file.
     this.content = JSON.stringify({
-      update: "disable", mcp: { servers },
+      update: "disable", policies, mcp: { servers },
       ...(config.instructions ? { instructions: [instructions] } : {}),
       ...(config.model ? { model: validateModel(config.model) } : {}),
     });
@@ -73,8 +86,7 @@ export class OpenCode2Backend implements CliBackend {
     // a sibling agent in this folder can never win a newest-session race.
     this.session = (!config.skipResume && this.savedSession()) || "ses_" + randomBytes(13).toString("hex");
     return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
-      + " " + shellQuote(binary) + " --standalone --session " + this.session
-      + (config.skipPermissions === false ? "" : " --auto");
+      + " " + shellQuote(binary) + " --standalone --session " + this.session;
   }
 
   private savedSession(): string | null {
@@ -94,8 +106,17 @@ export class OpenCode2Backend implements CliBackend {
   getCancelKey() { return "Escape"; }
   getRuntimeDialogs(): RuntimeDialog[] {
     return [{
-      pattern: /△ Permission required/, keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true,
-      description: "OpenCode 2", isActive: pane => openCode2Permission(pane) !== null,
+      interactionKind: "permission", pattern: /△ Permission required/, keys: [],
+      holdOnly: true, inputBlocked: true, blocksDelivery: true,
+      description: "OpenCode 2", isActive: pane => openCode2Permission(pane) !== null && !dangerousShell(pane),
+      requestIdentity: openCode2Permission,
+    }, {
+      // Escape rejects independently of the highlighted choice. Never send
+      // Enter, including when a child session opens a rejection-reason form.
+      interactionKind: "dangerous_command", pattern: /△ Permission required/,
+      keys: ["Escape"], isActive: dangerousShell, description: "OpenCode 2",
+      inputBlocked: true, blocksDelivery: true, verifyAfterKeys: true,
+      autoResolutionKey: "opencode2-dangerous-command", answeredByAgend: true,
       requestIdentity: openCode2Permission,
     }];
   }

@@ -53,11 +53,16 @@ describe("OpenCode 2 host backend", () => {
       backend.writeConfig(c);
       const cmd = backend.buildCommand(c);
       expect(cmd).toContain("--standalone --session ses_");
-      expect(cmd).toContain("--auto");
+      expect(cmd).not.toContain("--auto");
       expect(cmd).not.toMatch(/--model|--continue|local-only/);
       const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
       const wrapper = join(c.instanceDir, "mcp-wrapper-agend.sh");
-      expect(content).toEqual({ model: "local/" + name, update: "disable", instructions: [join(c.instanceDir, "fleet-instructions.md")],
+      for (const resource of ["external_directory:*", "shell:*"]) {
+        for (const action of ["experimental.tool.auto", "experimental.permission.save"]) {
+          expect(content.policies).toContainEqual({ action, resource, effect: "deny" });
+        }
+      }
+      expect(content).toMatchObject({ model: "local/" + name, update: "disable", instructions: [join(c.instanceDir, "fleet-instructions.md")],
         mcp: { servers: { agend: { type: "local", command: [wrapper], codemode: false } } } });
       expect(statSync(wrapper).mode & 0o777).toBe(0o700);
       expect(readFileSync(wrapper, "utf8")).toContain("local-only");
@@ -90,5 +95,17 @@ describe("OpenCode 2 host backend", () => {
     expect(dialog!.isActive!(pane)).toBe(true);
     expect(dialog).toMatchObject({ holdOnly: true, keys: [], blocksDelivery: true, inputBlocked: true });
     expect(dialog!.isActive!(pane + "\nshift+tab agents  ctrl+p commands")).toBe(false);
+  });
+
+  it("rejects guarded shell requests and leaves ordinary decisions to a person", () => {
+    const dialogs = new OpenCode2Backend("/unused").getRuntimeDialogs();
+    const active = (body: string) => dialogs.filter(d =>
+      d.isActive!("△ Permission required\n ┃  " + body + "\n ┃ Allow once   Reject    ctrl+f fullscreen  ⇆ select  enter confirm"));
+    for (const body of ["$ find . -delete", "$ cd $dir", "$ cd test && rm a"]) {
+      expect(active(body)).toMatchObject([{ interactionKind: "dangerous_command", keys: ["Escape"], verifyAfterKeys: true }]);
+    }
+    for (const body of ["$ pwd", "← Access external directory /tmp/outside", "← Access external directory /tmp/$ find . -delete"]) {
+      expect(active(body)).toMatchObject([{ interactionKind: "permission", holdOnly: true, keys: [] }]);
+    }
   });
 });
