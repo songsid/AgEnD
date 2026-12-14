@@ -67,7 +67,7 @@ host command where the dashboard cannot), the web
 temporary public link** where allowed), titled **Connect an AI account: <CLI · account>**, then the provider's link and **authorization code** (授權碼) to finish on the
 provider's official website, or **Open the authorization terminal** + its one-time access code (this browser only, no DM). While it runs every admin page shows
 "Connecting your X account (started on <device>)" with **Open**; another browser sees no code and may **Cancel connecting**. Ends
-when the browser session ends. A missing CLI is not installed here (the dialog says the install command). opencode:
+when the browser session ends. A missing CLI is not installed here (the dialog says the install command). `opencode` (1.x) and `opencode2` (OpenCode 2):
 no dashboard sign-in. Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
 accounts sign in with named browser controls instead (#2599): Kiro's account method, Start URL and region and Claude's
 code are entered in the browser, Codex shows its link and device code. A **named** Claude Code account signs in the same

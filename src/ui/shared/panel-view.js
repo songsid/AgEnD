@@ -318,7 +318,7 @@ export function sameScreen(shown, live) {
 /** M-2262 survey: CLIs that redraw their whole window (no tmux scrollback even outside the alternate screen). */
 const REDRAWS_IN_PLACE = new Set(["grok"]);
 /** M-2262 survey: the full-screen CLIs (the alternate screen, or redrawn in place) — tmux keeps nothing above their screen. */
-const FULL_SCREEN = new Set(["claude-code", "opencode", "grok"]);   // agy: its chat UI unverified — found by the read
+const FULL_SCREEN = new Set(["claude-code", "opencode", "opencode2", "grok"]);   // agy: its chat UI unverified — found by the read
 /** The full-screen CLIs whose earlier output the Log tab shows (it reads their transcript: log-service.ts). */
 const LOG_HAS_HISTORY = new Set(["claude-code"]);
 /**

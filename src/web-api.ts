@@ -291,7 +291,7 @@ const ConfigUpdateSchema = z.object({
     access: z.record(z.string(), z.unknown()).optional(),
   }).strict().optional(),
   defaults: z.object({
-    backend: z.enum(["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"]).optional(),
+    backend: z.enum(["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "antigravity", "grok", "muse"]).optional(),
     model: z.string().max(128).optional(),
   }).strict().optional(),
   project_roots: z.array(z.string().min(1).max(1024)).max(64).optional(),
@@ -641,6 +641,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** Manual renewal must recheck the same admin before the optional model call. */
   refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
+    retryAfterSec?: number; inProgress?: true; updated?: true;
   } | null>;
   renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
@@ -3302,6 +3303,7 @@ export function handleWebRequest(
       { name: "claude-code", binary: "claude" },
       { name: "codex", binary: "codex" },
       { name: "opencode", binary: "opencode" },
+      { name: "opencode2", binary: "opencode2" },
       { name: "kiro-cli", binary: "kiro-cli" },
       { name: "antigravity", binary: "agy" },
       { name: "grok", binary: "grok" },

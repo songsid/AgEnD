@@ -523,7 +523,8 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { cliUpdateView, versionOf } from "./cli-audited.js";
+import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
@@ -5731,6 +5732,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startupComplete = false;
   /** Coalesces one or more SIGHUPs into at most one follow-up reconciliation. */
   private reloadPending = false;
+  // One validated replay only. An unchanged sibling must not lose its already-created topic
+  // because another agent was edited while the platform was answering.
+  private reloadTopics?: {
+    adapter: ChannelAdapter | null;
+    channels: FleetConfig["channels"];
+    channel: FleetConfig["channel"];
+    targets: Map<string, { previous: InstanceConfig; expected: InstanceConfig; id?: string | number }>;
+  };
   /** A running reconciliation; only one may mutate lifecycle/config state at a time. */
   private reconcileInFlight: Promise<void> | null = null;
   /** Topology checks are serialized separately from config reconciliation. */
@@ -20992,6 +21001,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
+      let failedPart: "message" | "file" | undefined;
       const respondAndRecord = (result: unknown, error?: string) => {
         if (secretAsk) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -21022,6 +21032,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // a routed-but-failed reply is not a delivered reply.
         // `statusOnly` is daemon-owned envelope metadata, not an MCP argument:
         // an agent cannot invent it to suppress the normal completion marker.
+        // A failed topic send still belongs in the agent's web history. Never mark it as a
+        // channel post, expose adapter errors or attach a discarded button/secret request.
+        if (failedPart && msg.statusOnly !== true && !classicChannelId && !restrictedRoute
+          && outAdapter !== WEB_ONLY_REPLY_SINK && replyIdentity && this.fleetConfig?.instances[instanceName]
+          && (!originatingCall || originatingCall.current()) && (!ownedReplyRoute || ownedReplyRoute.current())) {
+          const platform = outAdapter.type === "discord" ? "Discord" : "Telegram";
+          const warning = failedPart === "file" ? t("fleet.reply_files_incomplete", platform) : t("fleet.reply_not_delivered", platform);
+          const text = warning + "\n\n" + String(args.text ?? "");
+          void this.showWebReply(instanceName, { ...args, text }, senderSessionName, replyIdentity)
+            .catch(err => this.logger.warn({ err, instanceName }, "Failed to keep the reply in web chat"));
+          return;
+        }
         if (!error && result != null && msg.statusOnly !== true) {
           try {
             // #1920 §5.2: shown to the instance's guests only when it landed in the instance's own topic or room.
@@ -21053,7 +21075,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, replySendFailed: part => { failedPart = part; }, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
         ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
@@ -21140,20 +21162,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private afterReplyRouted(instanceName: string, args: Record<string, unknown>, senderSessionName?: string, buttons: ReplyButtonsView | null = null, inChannel = false, sentAs?: { adapterId: string; result: unknown }, identity: WebChatIdentity = this.webChatIdentity(instanceName), replyResult: unknown = sentAs?.result): Promise<void> {
-    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
-    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
-    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
-    // there. A reply elsewhere (another chat, the web-only sink) records none.
-    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
-    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
-      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
-    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
-    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
-      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
-    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
-    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
-    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
-    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // A reply is NOT proof the turn is over (#410) — but it is not proof of
     // more work either. Split the difference: an instance that is clearly
     // idle loses the button now; one that looks busy keeps it (re-posted
@@ -21174,6 +21182,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (isClassic) {
       ClassicChannelManager.logMessage(instanceName, "bot", args.text as string ?? "", new Date());
     }
+    return this.showWebReply(instanceName, args, senderSessionName, identity, { buttons, inChannel, sentAs, replyResult });
+  }
+
+  private async showWebReply(instanceName: string, args: Record<string, unknown>, senderSessionName: string | undefined,
+    identity: WebChatIdentity, delivery?: { buttons: ReplyButtonsView | null; inChannel: boolean;
+      sentAs?: { adapterId: string; result: unknown }; replyResult?: unknown }): Promise<void> {
+    const { buttons, inChannel, sentAs, replyResult } = delivery ?? {};
+    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
+    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
+    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
+    // there. A reply elsewhere (another chat, the web-only sink) records none.
+    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
+    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
+      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
+    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
+    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
+      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
+    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
+    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
+    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
+    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // Files the agent attached are shown in the web chat too, fetched by id, never by path. #1770: each is copied
     // first (web-reply-files.ts), and the copy is what the chat serves and keeps — so the message is shown once the
     // copies are done, and an instance's replies wait for the one before them: they reach the chat in order.
@@ -21190,7 +21219,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const current = () => this.webChatIdentityCurrent(instanceName, identity);
     const show = (attachments: WebChatAttachment[], reserved?: number) => {
       if (!current()) { this.webFiles.dropServed(attachments.map(a => a.id)); return; }
-      // The one place a delivered agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
+      // The one place an agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
       // role that may get HTML preview cards. Never inferred from the sender name or the text.
       this.emitSseEvent("message", {
         instance: instanceName, sender: senderSessionName ?? instanceName, role: "agent",
@@ -25270,7 +25299,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend === "codex") return "unrecorded";
     if (backend === "kiro-cli") return this.credentialProfileOf(name, "kiro-cli") ?? "default";
     if (backend === "antigravity") return this.credentialProfileOf(name, backend) ?? "default";
-    if (backend === "grok" || backend === "muse" || backend === "opencode") return "default";
+    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "opencode2") return "default";
     return undefined;
   }
   /** #2122 §10: a Kiro instance with a credential profile writes its classic store in that profile's home. */
@@ -29490,7 +29519,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
-    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
+    const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
       const profile = target.profile;
       if (!profile || !live()) return false;
       const action = this.usageRefreshAction(target);
@@ -29509,9 +29538,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       return result === "renewed" ? "renewed" : true;
     });
-    if (!row || !allowed()) return null;
+    if (!refresh || !allowed()) return null;
+    const { row, ...feedback } = refresh;
     const display = this.usagePanelRow(row);
-    return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
+    return { ...usagePayloadForKeys({ providers: [display] }, generation), result, ...feedback };
   }
 
   private async withUsageSigninReservation<T>(profile: string, run: () => Promise<T>): Promise<T | null> {
@@ -30506,7 +30536,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ): Promise<boolean> {
     const claimed = this.consumeNonceCallback(
       LOGIN_CALLBACK_PREFIX,
-      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z-]*)$/),
+      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z0-9-]*)$/),
       data,
       callbackAdapterId,
       receivingAdapter,
@@ -30663,7 +30693,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // fresh login shell sees that, the fleet process's PATH may not.
         // #3009 (leader, cid-3017-3029-overlap): both lookups off the fleet's main thread — the login shell's own check,
         // then the installer's own directories through backend-availability's check (a killable child tests each one).
-        const installedAt = await this.locateInstalledCli(backend, info.binary);
+        const installedAt = backend === "opencode2"
+          ? (await this.verifiedOpenCode2Install())?.path
+          : await this.locateInstalledCli(backend, info.binary);
         if (handoff.cancelled || this.installHandoff !== handoff) return;
         if (!installedAt) {
           this.installHandoff = null;
@@ -30887,7 +30919,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok && updateCodex) {
+        if (ok && backend === "opencode2") {
+          // Never add this prefix to PATH. npm also puts a shared "opencode" there.
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.verifiedOpenCode2Install();
+          if (fresh) {
+            verified = true;
+            version = fresh.version;
+          }
+        } else if (ok && updateCodex) {
           await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
           const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
           if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
@@ -31006,6 +31046,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** A fresh login shell's answer for `binary`, else the installer's own directories (see locateBinaryOnLoginShell / locateInstalledBackend). */
   private async locateInstalledCli(backend: string, binary: string): Promise<string | null> {
+    if (backend === "opencode2") return await resolveBackendBinary(backend) ?? null;
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
@@ -31025,7 +31066,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
   }
 
+  private async verifiedOpenCode2Install() {
+    const fresh = await this.backendAvailability.freshVersion("opencode2").catch(() => null);
+    return fresh?.path === managedOpenCode2Path() && fresh.version === auditedVersion("opencode2") ? fresh : null;
+  }
+
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
@@ -31071,6 +31118,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Put an installed binary's directory on the fleet's PATH (#1059), once. */
   private adoptBinaryDirectory(binaryPath: string, backend: string): void {
+    if (backend === "opencode2") return;
     const dir = dirname(binaryPath);
     const entries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     if (entries.includes(dir)) return;
@@ -31677,6 +31725,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Live-verified: OpenCode and Antigravity scan .agents/skills; Grok's
     // vendor-canonical location is .grok/skills.
     "opencode": [".agents", "skills"],
+    "opencode2": [".agents", "skills"],
     "grok": [".grok", "skills"],
     // Live-verified on muse 1.3.0: `muse skills list --source project` sees
     // .agents/skills and ignores .muse/skills.
@@ -35405,6 +35454,66 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       }
       if (this.classicChannels.checkReload()) { this.observeHubAgentIncarnations(); this.reportClassicUnrecoverableIds(); }
+    }
+
+    // Bind hand-added agents before publishing routes or starting their daemons. A changed
+    // primary connection awaiting restart must never create topics through the previous bot.
+    const retry = this.reloadTopics;
+    this.reloadTopics = undefined;
+    const primary = this.fleetConfig!.channel;
+    const running = (this.startupFleetConfig ?? oldConfig)?.channel;
+    if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
+      && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
+      const fleet = this.fleetConfig!;
+      // A pre-bound sibling can be rebound while another agent waits for the platform.
+      // Validate the entire batch, but only ask the adapter for missing topics.
+      const added = Object.keys(fleet.instances).filter(name => !oldConfig?.instances[name] || retry?.targets.has(name));
+      const missing = new Set(added.filter(name => fleet.instances[name].topic_id == null));
+      if (missing.size) {
+        // No provisional topic may leak into another save while a later creation is pending.
+        const adapter = this.adapter;
+        const targets = added.map(name => [name, fleet.instances[name]] as const);
+        const bindings = (cfg: FleetConfig) => ({
+          channel: cfg.channel, channels: cfg.channels, instances: added.map(name => cfg.instances[name]),
+        });
+        const expected = structuredClone(bindings(fleet));
+        const pending = new Map<string, string | number>();
+        if (retry && retry.adapter === adapter && isDeepStrictEqual(retry.channel, fleet.channel)
+          && isDeepStrictEqual(retry.channels, fleet.channels)) {
+          for (const [name, saved] of retry.targets) {
+            if (saved.id != null && missing.has(name) && saved.previous === oldConfig?.instances[name]
+              && isDeepStrictEqual(saved.expected, saved.previous)
+              && isDeepStrictEqual(saved.expected, fleet.instances[name])) {
+              pending.set(name, saved.id);
+              missing.delete(name);
+            }
+          }
+        }
+        if (missing.size) {
+          for (const [name, id] of await this.topicCommands.createMissingTopics(missing)) pending.set(name, id);
+        }
+        const live = this.fleetConfig === fleet && this.adapter === adapter
+          && targets.every(([name, instance]) => fleet.instances[name] === instance)
+          && isDeepStrictEqual(expected, bindings(fleet));
+        const disk = live && bindings(loadFleetConfig(this.configPath));
+        if (!disk || !isDeepStrictEqual(expected, disk)) {
+          this.logger.warn({ added }, "Topic bindings changed during reload — deferring the batch");
+          // Only unchanged targets can carry an ID. A replacement is new work even if the name matches.
+          if (disk) {
+            this.reloadTopics = {
+              adapter, channel: expected.channel, channels: expected.channels,
+              targets: new Map(targets.map(([name, previous], i) => [name, {
+                previous, expected: expected.instances[i],
+                id: isDeepStrictEqual(expected.instances[i], disk.instances[i]) ? pending.get(name) : undefined,
+              }])),
+            };
+            this.reloadPending = true;
+          }
+          return {};
+        }
+        for (const [name, id] of pending) fleet.instances[name].topic_id = id;
+        if (pending.size) this.saveFleetConfig();
+      }
     }
 
     this.routing.rebuild(this.fleetConfig!);

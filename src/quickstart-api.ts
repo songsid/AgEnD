@@ -50,6 +50,7 @@ export const WIZARD_BACKENDS = [
   { name: "claude-code", binary: "claude" },
   { name: "codex", binary: "codex" },
   { name: "opencode", binary: "opencode" },
+  { name: "opencode2", binary: "opencode2" },
   { name: "kiro-cli", binary: "kiro-cli" },
   { name: "antigravity", binary: "agy" },
   { name: "grok", binary: "grok" },
@@ -409,7 +410,8 @@ export function detectWizardBackends(ctx?: Pick<QuickstartApiContext, "backendAv
     const rows = new Map(ctx.backendAvailabilityRows().map(r => [r.backend, r]));
     return WIZARD_BACKENDS.map(b => b.name).filter(n => { const r = rows.get(n); return !!r && r.state !== "not_installed" && r.state !== "unknown"; });
   }
-  return detectInstalledBackends(WIZARD_BACKENDS);
+  // The setup host has only a PATH lookup. An alias alone cannot verify v2.
+  return detectInstalledBackends(WIZARD_BACKENDS.filter(b => b.name !== "opencode2"));
 }
 
 

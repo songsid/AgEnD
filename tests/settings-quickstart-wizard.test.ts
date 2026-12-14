@@ -363,6 +363,21 @@ describe("POST /api/settings/quickstart/commit", () => {
     group_id: "-100123", admin_user_id: "42", token: "123456:ABC",
   };
 
+  it.each([false, true])("offers verified OpenCode 2 and plans without a missing-backend warning (also Codex: %s)", async alsoCodex => {
+    const { ctx } = context(tempDir());
+    const fleet = { ...ctx, backendAvailabilityRows: () => [
+      { backend: "opencode", state: "not_installed" },
+      { backend: "opencode2", state: "usable" },
+      ...(alsoCodex ? [{ backend: "codex", state: "usable" }] : []),
+    ] };
+    const env = await request("/api/settings/quickstart/environment", fleet, "GET");
+    expect(env.body.backends).toEqual(alsoCodex ? ["codex", "opencode2"] : ["opencode2"]);
+    const plan = await request("/api/settings/quickstart/plan", fleet, "POST", { ...valid, backend: "opencode2" });
+    expect(plan.status).toBe(200);
+    expect(plan.body.instance).toMatchObject({ backend: "opencode2" });
+    expect(plan.body.warnings).not.toContainEqual(expect.stringContaining("not found"));
+  });
+
   it("writes the config and the token, and applies nothing", async () => {
     const dir = tempDir();
     const { ctx, saveFleetConfig } = context(dir);

@@ -19,7 +19,7 @@ describe("M-2716: /login backend words resolve own keys only", () => {
 
   it("the real aliases and flows are unchanged", () => {
     expect({ ...LOGIN_BACKEND_ALIASES }).toEqual({ claude: "claude-code", "claude-code": "claude-code", codex: "codex", grok: "grok",
-      kiro: "kiro-cli", "kiro-cli": "kiro-cli", agy: "antigravity", antigravity: "antigravity", opencode: "opencode" });
+      kiro: "kiro-cli", "kiro-cli": "kiro-cli", agy: "antigravity", antigravity: "antigravity", opencode: "opencode", opencode2: "opencode2" });
     for (const name of ["claude-code", "codex", "kiro-cli", "antigravity"]) expect(LOGIN_FLOWS[name]?.backend ?? name, name).toBe(name);
   });
 

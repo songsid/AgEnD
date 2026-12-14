@@ -87,6 +87,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.4.28-R10562.1: December 9 watch; isolated live audit against 1.4.25-R9361.1, structured questions held and answerable from the chat (M-4287, #5017).
   muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
+  // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
+  opencode2: Object.freeze(["2.5.1"]),
   opencode: Object.freeze(["1.18.34", "1.19.5", "1.19.6"]),
 });
 

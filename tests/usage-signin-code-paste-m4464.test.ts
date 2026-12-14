@@ -258,6 +258,21 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
     };
 
+    it("reports a healthy login's full-round cooldown without renewing or reading twice", async () => {
+      const h = await panel();
+      h.save(Date.now() + 3_600_000);
+      await getUsageSnapshot(true);
+      h.fetch.mockClear();
+      await vi.advanceTimersByTimeAsync(13_000);
+      expect(await h.press(false)).toMatchObject({ result: null, retryAfterSec: 17 });
+      expect(h.fetch).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(17_000);
+      expect(await h.press(false)).not.toHaveProperty("retryAfterSec");
+      expect(h.fetch).toHaveBeenCalledOnce();
+      expect(h.status).not.toHaveBeenCalled();
+      expect(h.fallback).not.toHaveBeenCalled();
+    });
+
     it("stops before the fallback and provider read if the usage panel is disabled during status", async () => {
       const h = await panel();
       h.status.mockImplementationOnce(async () => {

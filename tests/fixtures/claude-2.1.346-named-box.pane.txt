@@ -1,0 +1,36 @@
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   ~/w/w
+
+
+❯ [hid:hmsg-e1281767-2639-401a-bfd2-c0817f8545c5]
+  [user:web-user@web#web-user] M4515-FIRST
+  (message_id: web-mxn50b2k-27dfe211)
+  (Answer with the reply tool; terminal text does not reach them.)
+
+● mock reply 3
+
+✻ Cooked for 0s · done 10:36 AM
+
+───────── 這是一個很長的中文顯示名稱用來測試對話標題在訊息框上緣會不會被截斷然後收據還能不能確認送達再多幾個字讓它更長 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ok                                                                          ✘ Auto-update failed · Run claude doctor
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

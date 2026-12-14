@@ -261,6 +261,7 @@ const TRANSIENT_ERROR_PATTERNS = [
 ];
 
 function isTransientFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return p.status === "error"
     && TRANSIENT_ERROR_PATTERNS.some(re => re.test(p.error ?? ""));
 }
@@ -275,6 +276,7 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
 function isExpiredFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
     || /expired|unauthori[sz]ed|\b401\b|\b403\b|invalid api key|token (?:was )?(?:rejected|revoked)/i.test(p.error ?? "");
 }
@@ -375,7 +377,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
-    if (p.status === "error" && /rate.?limit/i.test(p.error ?? "")) {
+    if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
       const retryAfterMatch = p.hint?.match(/^retry-after:(\d+)$/);
       if (retryAfterMatch) {
@@ -557,7 +559,8 @@ function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): U
 export async function refreshUsageAccount(
   id: string, active: () => Iterable<string>, current: () => boolean,
   beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
-): Promise<ProviderUsage | null> {
+): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true } | null> {
+  const pressedAt = Date.now();
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
   let snapshot = cache;
@@ -573,14 +576,22 @@ export async function refreshUsageAccount(
   const now = Date.now();
   const vendor = id.split(":")[0]!;
   for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
-  const retryLimited = (at: number) =>
-    [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > at);
+  const retryEnd = () => {
+    let end = -Infinity;
+    for (const [key, until] of retryAfterUntil) if (key.split(":")[0] === vendor) end = Math.max(end, until);
+    return end;
+  };
   const floorEnd = () => (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS;
+  const limited = (row: ProviderUsage) => {
+    const end = Math.max(floorEnd(), (accountForcedAt.get(vendor) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
+    return { row, retryAfterSec: Math.max(1, Math.ceil((end - Date.now()) / 1000)) };
+  };
   const waitUntil = floorEnd();
-  if (preparingVendors.has(vendor) || accountForcedAt.has(vendor) || retryLimited(now)) return row;
+  if (preparingVendors.has(vendor)) return { row, inProgress: true };
+  if (accountForcedAt.has(vendor) || retryEnd() > now) return limited(row);
   // A forced full read throttles meter GETs. It didn't perform the user's
   // explicit renewal, so allow that step and wait out the floor outside the slot.
-  if (now < waitUntil && !beforeRead) return row;
+  if (now < waitUntil && !beforeRead) return limited(row);
   if (now >= waitUntil) accountForcedAt.set(vendor, now);
   // A slow sign-in check reserves only its vendor. Cached reads and other
   // vendors can proceed until we actually need the shared provider slot.
@@ -608,7 +619,7 @@ export async function refreshUsageAccount(
       if (!owns()) return null;
       const latest = visible();
       if (!latest) return null;
-      if ((now < waitUntil && outcome !== "renewed") || Date.now() < floorEnd() || retryLimited(Date.now())) return latest;
+      if ((now < waitUntil && outcome !== "renewed") || Date.now() < floorEnd() || retryEnd() > Date.now()) return limited(latest);
     } finally {
       preparingVendors.delete(vendor);
     }
@@ -626,7 +637,16 @@ export async function refreshUsageAccount(
   });
   accountRead = read.catch(() => {}).finally(() => { accountRead = null; });
   await read;
-  return owns() ? visible() ?? null : null;
+  const final = owns() && visible();
+  if (!final) return null;
+  const completedAt = Date.now();
+  if (retryEnd() > completedAt) return limited(final);
+  // A statusline can be served again on a successful read. Its own observation
+  // clock wins. Only a direct meter response can use the fetch completion time.
+  const observed = final.observedAt === undefined ? completedAt : Date.parse(final.observedAt);
+  const updated = final.status === "ok" && final.metrics.length > 0 && !final.stale && !final.transient
+    && observed > pressedAt && observed <= completedAt;
+  return updated ? { row: final, updated: true } : { row: final };
 }
 
 // ── #3066 §1: the measured capacity of each weekly quota, attached when served (never cached or persisted) ──
