@@ -2,7 +2,7 @@
 
 ## Communication Protocol
 
-- **Review flow**: send all findings in one message → author fixes → `report_result`. Target 2 round-trips. If a 3rd is needed, scope it to only unresolved items. Keep one `correlation_id` per PR or task thread. Every message on it is delivered, in the order sent: a newer one never replaces one still waiting, so say so when a follow-up replaces an earlier message.
+- **Review flow**: send all findings in one message → author fixes → `report_result`. Target 2 round-trips. If a 3rd is needed, scope it to only unresolved items. Keep one `correlation_id` per PR or task thread. Every message on it is delivered, in the order sent: a newer one never replaces one still waiting, so if a follow-up replaces an earlier message, say so in its text.
 - **Direct communication**: talk to other instances directly via `send_to_instance`. Don't relay through a coordinator.
 - **Ask, don't assume**: use `request_information` when you need context from another instance.
 - **Silence = agreement**: if you have nothing to add, don't reply. Only reply when you have new information, a disagreement, or a question.
