@@ -64,13 +64,28 @@
 .tr-dock-compose { flex: 0 0 auto; gap: 4px; }
 .tr-dock-compose .tr-input { width: 100%; min-height: 36px; resize: none; }
 .tr-dock-compose .btn { min-height: 36px; flex: 0 0 auto; }
-.tr-dock-face { color: var(--text); background: var(--surface); border-radius: 8px; padding-inline: 6px; }
-.tr-face-tools { position: absolute; right: 6px; top: 0; display: flex; gap: 4px; z-index: 1; }
-.tr-face-page { position: relative; display: flex; flex: 1; min-height: 0; }
-.tr-face-advance { display: flex; width: 100%; min-width: 0; overflow: hidden; color: inherit; text-align: start; background: none; border: 0; padding: 0 100px 0 0; cursor: pointer; }
-.tr-face-line { display: block; line-height: 1.26; max-height: 2.52em; overflow: hidden; font-size: clamp(var(--fs-md), 2.2vw, var(--fs-xl)); overflow-wrap: anywhere; }
-.tr-face-measure { position: absolute; inset: 0 100px auto 0; max-height: none; visibility: hidden; pointer-events: none; }
-.tr-face-next { position: absolute; right: 90px; bottom: 0; color: var(--accent); }
+/* A short stage can leave less than one line after the input. Keep the bottom edge inside the stage. */
+.tr-dock-face {
+  min-height: 60px; top: min(var(--tr-dock-top), 100% - 60px);
+  color: var(--tr-face-color, var(--text)); padding-inline: 6px;
+}
+.tr-face-tools { position: absolute; right: 6px; bottom: 100%; display: flex; gap: 4px; z-index: 1; }
+.tr-face-page { position: relative; display: flex; flex: 1; min-height: 0; container-type: size; --tr-marker: 1.25rem; }
+.tr-face-advance { display: block; width: 100%; min-width: 0; overflow: hidden; color: inherit; text-align: start; background: none; border: 0; padding: 0 var(--tr-marker) 0 0; cursor: pointer; }
+.tr-face-line {
+  display: block; line-height: var(--tr-leading, 1.2); font-family: var(--tr-face-font, inherit);
+  font-size: min(83cqh, max(var(--fs-md), 2.2vw), var(--tr-face-maxSize, var(--fs-xl)));
+  overflow-wrap: anywhere; white-space: normal;
+}
+.tr-face-measure { position: absolute; inset: 0 var(--tr-marker) auto 0; visibility: hidden; pointer-events: none; }
+.tr-face-next { position: absolute; right: 0; bottom: 0; color: var(--tr-face-color, var(--accent)); }
+.tr-dock-face .tr-compose { margin-right: min(var(--tr-face-inputInset, 0%), max(0px, 100% - 8rem)); }
+.tr-dock-face[data-face-style~="font"] :is(.tr-face-tools, .tr-compose) { font-family: var(--tr-face-font); }
+.tr-dock-face[data-face-style~="color"] :is(.tr-face-tools .btn, .tr-input) { color: var(--tr-face-color); }
+.tr-dock-face[data-face-style~="background"] :is(.tr-face-tools .btn, .tr-input) { background: var(--tr-face-background); }
+.tr-dock-face[data-face-style~="edge"] :is(.tr-face-tools .btn, .tr-compose .btn, .tr-input) { border: 1px solid var(--tr-face-edge); }
+.tr-dock-face[data-face-style~="radius"] :is(.tr-face-tools .btn, .tr-compose .btn, .tr-input) { border-radius: var(--tr-face-radius); }
+.tr-dock-face[data-face-style~="primary"] .tr-compose .btn-primary:enabled { background: var(--tr-face-primary); }
 .tr-dock-history { max-width: min(36rem, 90vw); max-height: 80dvh; color: var(--text); background: var(--surface); border: 1px solid var(--text-3); }
 .tr-dock-history[open] { display: flex; flex-direction: column; }
 .tr-dock-history header, .tr-phone-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
@@ -107,8 +122,6 @@
   /* A phone held sideways: never taller than the scrolling area under the page's header (--tr-fit, fitStage). */
   .tr-frame .scene-frame { max-height: var(--tr-fit, none); }
   .tr-dock-compose .tr-input, .tr-dock-compose .btn { min-height: 34px; }
-  .tr-face-advance { padding-inline-end: 82px; }
-  .tr-face-measure { inset-inline-end: 82px; }
 }
 
 /* The three views (fleet-test-room.js viewClass). Only classes change between them, never the tree, so the scene's

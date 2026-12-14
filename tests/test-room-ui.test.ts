@@ -741,6 +741,20 @@ describe("scene dialogue compatibility messages", () => {
     card: { key: "invite", kind: "invitation", title: "Invitation", lines: ["Meet me"], accept: true, reply: "" },
     report: { key: "work-10", ref: "turn.1", pending: true, unread: true } };
 
+  it("accepts bounded face styles on open and anchor only, with no styles added by default", () => {
+    const style = { color: "#302219", font: "serif", maxSize: 18, background: "#fff", edge: "#abc", radius: 0, primary: "#351", inputInset: .15 };
+    const read = (dock: object, type = "talk.open") => R.parseSceneMessage({ v: 1, type, id: "atlas", dock },
+      { talkDock: true, talkAnchor: true, talkPhone: true });
+    expect(read(face).dock).toEqual(face);
+    for (const type of ["talk.open", "talk.anchor"]) expect(read({ ...face, style }, type).dock.style).toEqual(style);
+    expect(read({ ...phone, style }).invalidDock).toBe(true);
+    for (const bad of [{ font: "url(https://example.org)" }, { color: "transparent" }, { background: "var(--x)" },
+      { primary: "#0000" }, { radius: -1 }, { inputInset: .8 }, { maxSize: Infinity }, { maxSize: 1 }, { position: "fixed" }, []]) {
+      expect(read({ ...face, style: bad }).invalidDock).toBe(true);
+      expect(read({ ...face, style: bad }, "talk.anchor")).toBeNull();
+    }
+  });
+
   it("keeps the old receipt shape and gates each new command", () => {
     const open = { v: 1, type: "talk.open", id: "atlas", req: "r1", dock: face };
     expect(R.parseSceneMessage(open)).toBeNull();
@@ -814,9 +828,30 @@ describe("plain dialogue compatibility", () => {
     expect(messages).toEqual(["First", "Second"]);
   });
 
-  it("pages at a sentence or a fitting break and always advances", () => {
+  it("packs whole phrases, keeping punctuation and closing quotes on the preceding page", () => {
+    const pages = (text: string, limit: number) => {
+      const result = [], chars = Array.from(text);
+      let start = 0;
+      while (start < chars.length) {
+        const end = pageEnd(chars, start, (line: string) => Array.from(line).length <= limit);
+        expect(end).toBeGreaterThan(start);
+        result.push(chars.slice(start, end).join(""));
+        start = end;
+      }
+      expect(result.join("")).toBe(text);
+      return result;
+    };
+    expect(pages("甲，乙。丙丁，戊己。", 6)).toEqual(["甲，乙。", "丙丁，戊己。"]);
+    expect(pages("Yes,no,maybe!", 8)).toEqual(["Yes,no,", "maybe!"]);
+    expect(pages("「好了！」接下來。", 6)).toEqual(["「好了！」", "接下來。"]);
+    expect(pages("a,12345678.", 5)).toEqual(["a,", "12345", "678."]);
+    expect(pages("0.1234", 4)).toEqual(["0.12", "34"]);
+    expect(pages("中🙂", 0)).toEqual(["中", "🙂"]);
+  });
+
+  it("fits more than one sentence and always advances", () => {
     const words = Array.from("先等等，還有下一句。再試一次。");
-    expect(pageEnd(words, 0, () => true)).toBe(10);
+    expect(pageEnd(words, 0, () => true)).toBe(words.length);
     expect(pageEnd(words, 0, (line: string) => line.length <= 7)).toBe(4);
     expect(pageEnd(words, 4, () => false)).toBe(5);
   });
@@ -1165,7 +1200,7 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
   const saved = { getComputedStyle: g.getComputedStyle, matchMedia: g.matchMedia };
   beforeAll(() => {
     p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
-    g.getComputedStyle = () => ({ lineHeight: "20" });
+    g.getComputedStyle = () => ({ fontSize: "16px", lineHeight: "20px" });
     g.matchMedia = () => ({ matches: true });   // reduced motion: a face reply is shown whole at once
   });
   afterAll(async () => { await p.unmount(); p.restore(); Object.assign(g, saved); });
@@ -1193,6 +1228,21 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     for (const other of ["bread?", "two coins", "halt!", "(pat to Gate guard)"]) expect(text).not.toContain(other);
   });
 
+  it("removes overrides when a face dock is re-anchored without a style", async () => {
+    const mount = (style?: object) => p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {},
+      dialogue: { agent: "atlas", name: "Shop clerk", token: 1, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2, style } } }));
+    await mount({ color: "#234", radius: 0, inputInset: .25, maxSize: 16 });
+    const box = p.root.querySelector(".tr-dock-face");
+    expect(box.style["--tr-face-color"]).toBe("#234");
+    expect(box.style["--tr-face-radius"]).toBe("0px");
+    expect(box.style["--tr-face-inputInset"]).toBe("25%");
+    expect(box.style["--tr-face-maxSize"]).toBe("16px");
+    await mount();
+    expect(p.root.querySelector(".tr-dock-face") === box).toBe(true);
+    expect(box.style["--tr-face-color"]).toBeUndefined();
+    expect(box.style["--tr-face-inputInset"]).toBeUndefined();
+  });
+
   it("a face dialogue shows a live reply only from its own character's conversation", async () => {
     let latest: any = null;
     const subscribers = new Set<(agent: string) => void>();
@@ -1202,6 +1252,7 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     await p.mount(h(SceneDockedDialogue, { talk: live, onSend: async () => true, onClose() {},
       dialogue: { agent: "atlas", name: "Shop clerk", byCharacter: true, character: "clerk", token: 1,
         dock: { mode: "face", left: .2, top: .7, width: .49, height: .2 } } }));
+    p.root.querySelector(".tr-face-page").getBoundingClientRect = () => ({ height: 72 });
     await say({ key: "g", role: "agent", text: "Halt, who goes there?", character: "guard" });
     expect(p.root.textContent).not.toContain("Halt, who goes there?");
     await say({ key: "c", role: "agent", text: "Fresh bread today.", character: "clerk" });

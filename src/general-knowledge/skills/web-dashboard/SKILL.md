@@ -622,6 +622,13 @@ it hear when the agents in its room messaged each other (`traffic`) and when one
 `answered`): names and times only, never what was said, and never a hidden agent. Each action is in the Log (agent, scene sha256, action, arguments — never the state). Removing a person
 from a connection's allowed users or their guest grant deletes their scenes and saved state.
 
+Test Room face dialogue (#5247) shows as many lines as fit, paging at punctuation unless a phrase alone is too long.
+With `talkDock`, a face dock in `talk.open` or `talk.anchor` may include `style`. Omit it for theme defaults. The box is
+transparent so the scene supplies the backdrop. Optional fields are `color` (text), `background` (controls), `edge` and
+`primary` (Send), all #RGB or #RRGGBB, `font` (serif, sans-serif, system-ui, monospace or cursive), `maxSize` (12–40 px),
+`radius` (0–24 px) and `inputInset` (0–0.5 of the width reserved on the right for a portrait). Use numbers without units.
+History and Close sit above the box. Leave space there when designing a scene.
+
 The Office fills the Fleet panel and moves like the Canvas (#2540): drag to pan, the wheel or a pinch to zoom,
 **+** / **−** / **Fit** / **Fill** at the top right (the zoom shown as a percentage above them; on a phone, outside
 fullscreen, a row along the top of the scene) or the `+ - 0` keys (with the office focused), an overview at the bottom right to jump (not on a phone; hidden while a single office
