@@ -758,12 +758,15 @@ export function refreshRooms() {
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
     if (refused && groupsOn) { roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
-    // Prism on #5287: a room this list held that the Hub's list no longer has (a removal event missed) releases its draft too.
-    if (r.ok) {
-      const now = new Set((r.rooms || []).map((x) => x && x.id)), who = signedInAs();
+    // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
+    const rooms = r.ok ? keepNewer(r.rooms || [], since) : null;
+    // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
+    // draft too — judged on that same reconciled list, so a room added while the read was out keeps its draft.
+    if (rooms) {
+      const now = new Set(rooms.map((x) => x && x.id)), who = signedInAs();
       for (const was of roomsStore.get().rooms || []) if (was && !now.has(was.id) && was.id !== roomParam()) releaseRoomDraft(was.id, who);
     }
-    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+    roomsStore.set(r.ok ? { loaded: true, rooms, hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
   }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
     .finally(() => { if (roomsReading === read) roomsReading = null; });
   roomsReading = read;

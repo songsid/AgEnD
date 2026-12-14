@@ -355,6 +355,26 @@ describe("M-4523, Prism on #5287", () => {
     expect(idle()).toBe(true);
   });
 
+  it("a room the stream added while a list read was out keeps its draft when that older read lands without it", async () => {
+    composer.forgetHubDrafts();
+    let holding = false, release: ((r: unknown) => void) | null = null;
+    const { pg, fx } = await hubAt("room-rd", { hold: (path, init) => holding && /^\/hub\/v1\/rooms(\?|$)/.test(path) && (!init?.method || init.method === "GET")
+      ? new Promise((r) => { release = r; }) : null });
+    await until(() => row(pg, "room-weekly"));
+    const all = (fx.handle({ method: "GET", path: "/hub/v1/rooms" })!.body as any);
+    holding = true;
+    const reading = hubPanel.refreshRooms();                             // the read starts (its list will lack the room)
+    await until(() => release !== null);
+    holding = false;
+    fx.emit("room.changed", { roomId: "room-weekly", room: all.rooms.find((r: any) => r.id === "room-weekly") });   // newer than the read
+    await settle(5);
+    composer.keepHubDraft(weekly, { text: "new draft", bindings: [] });
+    release!(json(200, { ...all, rooms: all.rooms.filter((r: any) => r.id !== "room-weekly") }));
+    await reading; await settle(10);
+    expect(row(pg, "room-weekly"), "the list keeps the newer row").toBeTruthy();
+    expect(composer.hubDraft(weekly)?.text).toBe("new draft");
+  });
+
   it("Remove from list answered after the session was renewed (same login, new CSRF) leaves the new session's draft and its files note alone", async () => {
     composer.forgetHubDrafts();
     let release: ((r: unknown) => void) | null = null;
