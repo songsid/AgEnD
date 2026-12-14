@@ -6118,3 +6118,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .agend-connector-steps li.next { color: var(--text); font-weight: 600; }
 .agend-connector-steps li.next::before { background: var(--text); color: var(--bg); border-color: var(--text); }
 .agend-connector-steps .agend-connector-next { margin: 0; }
+
+.ws-review-card { display: grid; gap: var(--s-2); overflow-wrap: anywhere; }
+.ws-review-card section { padding-block: var(--s-2); border-top: 1px solid currentColor; }
+.ws-review-card section div, .ws-review-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws-review-card pre { margin: var(--s-1) 0; padding: var(--s-2); background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); }
+.ws-review-card button { justify-self: start; }

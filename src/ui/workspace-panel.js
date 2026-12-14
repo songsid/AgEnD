@@ -10,6 +10,8 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
+import { reviewKey } from "./workspace-review-drafts.js";
+import { locationLabel, reviewMessage } from "./workspace-review.js";
 import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
@@ -61,7 +63,7 @@ export function sectionsOf(patch) {
     if (path === null) continue;
     const lines = [];
     for (const l of sec.split("\n")) {
-      if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
+      if (!lines.length && /^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
       if (l.startsWith("@@")) lines.push({ t: "@", text: l });
       else if (l.startsWith("+")) lines.push({ t: "+", text: l.slice(1) });
       else if (l.startsWith("-")) lines.push({ t: "-", text: l.slice(1) });
@@ -123,12 +125,24 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   followRef.current = follow;
   const visible = () => !(typeof document !== "undefined" && document.hidden);
   const valid = (mine, automatic) => alive.current && mine === gen.current && (!automatic || followRef.current === "on" && visible());
-  const loadChanges = async () => {
+  const review = open.review;
+  const loadChanges = async (automatic = false) => {
     const mine = ++changesGen.current;
-    setChanges((c) => (c && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
-    const r = await read(instance, "changes");
+    setChanges((c) => (c && c.instance === instance && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
+    const [r] = await Promise.all([read(instance, "changes"), review?.ready]);
+    if (review && !review.forBranch) return;
     if (!alive.current || mine !== changesGen.current) return;
-    setChanges(r.ok ? { state: "ready", body: r.body } : { state: "failed", error: r.error });
+    setChanges(previous => {
+      const editor = previous?.review;
+      if (automatic && editor && (editor.focused || editor.notes.size) && previous.state === "ready") {
+        if (!r.ok) return { ...previous, refreshError: r.error, refreshing: false };
+        const before = previous.body;
+        const stale = before.patch !== r.body.patch || before.branch !== r.body.branch || JSON.stringify(before.files) !== JSON.stringify(r.body.files);
+        return { ...previous, stale, refreshError: null, refreshing: false };
+      }
+      if (!r.ok) return { state: "failed", error: r.error };
+      return { state: "ready", instance, body: r.body, review: r.body.repo ? review?.forBranch(r.body.branch) : null };
+    });
   };
   const loadDir = async (path, automatic = false) => {
     const mine = ++gen.current;
@@ -178,7 +192,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     else { setHlEntry(p.path); loadDir(parentOf(p.path), automatic); }
     if (step.kind === "edit") {                                                     // Changes is current when you look
       clearTimeout(changesTimer.current);
-      changesTimer.current = setTimeout(() => { if (alive.current && followRef.current === "on" && visible()) loadChanges(); }, FOLLOW_TIMING.changesMs);
+      changesTimer.current = setTimeout(() => { if (alive.current && followRef.current === "on" && visible()) loadChanges(true); }, FOLLOW_TIMING.changesMs);
     }
   };
   // The crumbs follow the file without dropping the viewer (loadDir would close it).
@@ -210,7 +224,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     const off = subscribe((inst, kind) => {
       if (inst !== instance || kind !== "msgs") return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (!(typeof document !== "undefined" && document.hidden) && tab === "changes") loadChanges(); }, 1500);
+      timer = setTimeout(() => { if (!(typeof document !== "undefined" && document.hidden) && tab === "changes") loadChanges(true); }, 1500);
     });
     return () => { clearTimeout(timer); if (typeof off === "function") off(); };
   }, [instance, tab]);
@@ -287,11 +301,13 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
         onClick=${() => (fs ? leaveFs() : enterFs())}><${Icon} name=${fs ? "fullscreenexit" : "fullscreen"} size=${14} /></button>
     </div>
     ${follow !== "off" ? html`<${FollowStrip} history=${history} current=${current} info=${followInfo} pick=${(s) => { pause(); show(s, false); }} />` : null}
-    <div class="pv-note ws-readonly" role="note">${t("chat.wsReadOnly")}</div>
+    <div class="pv-note ws-readonly" role="note">${t(review && tab === "changes" ? "review.read" : "chat.wsReadOnly")}</div>
+    ${tab === "changes" && changes?.refreshError ? html`<div class="pv-note ws-refresh-error" role="alert">${errText(changes.refreshError)}</div>` : null}
+    ${tab === "changes" && changes?.stale ? html`<div class="pv-note ws-stale" role="status">${t("review.changed")} · <button type="button" class="btn btn-sm" onClick=${refresh}>${t("chat.wsRefresh")}</button></div>` : null}
     <div class="pv-panel-body show-code ws-body" onWheel=${pause} onTouchMove=${pause} onPointerDown=${pause}
       onScroll=${(e) => { const target = e.currentTarget; if (autoScroll.current === target.scrollTop) { autoScroll.current = null; return; } pause(); }}
       onKeyDown=${(e) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) pause(); }}>
-      ${tab === "changes" ? html`<${Changes} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
+      ${tab === "changes" ? html`<${Changes} key=${instance} instance=${instance} review=${changes?.review} close=${close} pause=${pause} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
         : html`<div class="ws-files">
           <nav class="ws-crumbs" aria-label=${t("chat.wsFiles")}>
             <button type="button" class="btn btn-sm btn-ghost" onClick=${() => userDir("")}>${name}</button>
@@ -328,29 +344,148 @@ function FollowStrip({ history, current, info, pick }) {
   </div>`;
 }
 
-function Changes({ state, openFiles, toggle }) {
+// Hunk ranges include empty sides (e.g. an untracked file). Never number a partial
+// hunk as if it were complete, or consume a line for Git's no-newline annotation.
+export function numbered(lines) {
+  let old, next, removed = 0, added = 0, complete = true;
+  const rows = lines.map(l => {
+    if (l.t === "@") {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l.text);
+      if (!m || removed || added) complete = false;
+      if (m) {
+        old = Number(m[1]); removed = Number(m[2] ?? 1);
+        next = Number(m[3]); added = Number(m[4] ?? 1);
+      }
+    }
+    const row = { ...l };
+    if (l.t === "-" || l.t === " ") { row.old = old++; removed--; }
+    if (l.t === "+" || l.t === " ") { row.next = next++; added--; }
+    return row;
+  });
+  return { rows, complete: complete && !removed && !added };
+}
+
+const pendingNotes = review => [...review.notes.values()].filter(n => n.text.trim());
+
+function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
+  const [, update] = useState(0);
+  const draw = () => update(v => v + 1);
+  useEffect(() => {
+    if (!review) return;
+    review.refresh = draw;
+    return () => { if (review.refresh === draw) { delete review.refresh; review.focused = false; } };
+  }, [review]);
   if (!state || state.state === "loading") return html`<${Skeleton} variant="rows" lines=${4} label=${t("chat.pvLoading")} />`;
   if (state.state === "failed") return html`<div class="pv-note" role="alert">${errText(state.error)}</div>`;
   const c = state.body;
+  if (state.instance !== instance) return null;
   if (!c.repo) return html`<div class="pv-note">${t("chat.wsNoRepo")}</div>`;
-  if (!c.files.length) return html`<div class="pv-note">${t("chat.wsClean", c.branch || "HEAD")}</div>`;
   const secs = sectionsOf(c.patch);
-  return html`<div class="ws-changes">
-    <div class="ws-summary">${t("chat.wsSummary", c.files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
-    ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
-    <ul class="ws-change-list">${c.files.map((f) => {
-      const lines = secs.get(f.path), why = f.hidden ? t("chat.wsHiddenFile") : f.binary ? t("chat.wsBinary") : f.tooLarge ? t("chat.wsTooLarge") : null;
-      const shown = openFiles.has(f.path);
-      return html`<li key=${f.path} class=${`ws-change st-${f.status}`}>
+  const visible = new Set();
+  const notes = review ? pendingNotes(review) : [];
+  const edit = (a, value) => {
+    if (review.sending) return;
+    pause();
+    review.sent = false;
+    const key = reviewKey(a), before = review.notes.get(key);
+    if (value !== (before?.text ?? "")) review.forget();
+    review.drafts.edit(a, value);
+    // Typing in an existing draft doesn't need to redraw the diff.
+    if (!before || value == null || !!value.trim() !== !!before.text.trim()) draw();
+  };
+  const editor = (a, overall = false) => {
+    if (!review) return null;
+    const key = reviewKey(a), note = review.notes.get(key);
+    visible.add(key);
+    if (!note && !overall) return null;
+    const label = overall ? t("review.overall") : locationLabel(a);
+    return html`<div class="ws-editor" key=${key}>
+      <div class="ws-editor-head"><strong>${label}</strong>
+        ${note ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${review.sending} onClick=${() => edit(a, null)}>${t("review.remove")}</button>` : null}
+      </div>
+      ${a.side ? html`<code>${a.code}</code>` : null}
+      <textarea aria-label=${label} rows="2" disabled=${review.sending} value=${note?.text || ""}
+        onFocus=${() => { pause(); review.focused = true; }} onBlur=${() => { review.focused = false; }}
+        onInput=${e => edit(a, e.currentTarget.value)}></textarea>
+      ${note ? html`<small>${t("review.pending")}</small>` : null}
+    </div>`;
+  };
+  const comment = a => {
+    if (!review) return null;
+    const action = t(a.side ? "review.line" : "review.file");
+    return html`<button type="button" class="icon-btn ws-comment" disabled=${review.sending}
+      title=${action} aria-label=${action + " · " + locationLabel(a)} onClick=${e => {
+        const container = e.currentTarget.parentNode.parentNode;
+        if (!review.notes.has(reviewKey(a))) edit(a, "");
+        queueMicrotask(() => container.querySelector(":scope > .ws-editor textarea")?.focus());
+      }}><${Icon} name="chat" size=${15} /></button>`;
+  };
+  const file = f => {
+    const lines = secs.get(f.path), why = f.hidden ? t("chat.wsHiddenFile") : f.binary ? t("chat.wsBinary") : f.tooLarge ? t("chat.wsTooLarge") : null;
+    const shown = openFiles.has(f.path);
+    const diff = lines && shown ? numbered(lines) : null;
+    const whole = { path: f.path };
+    return html`<li key=${f.path} class=${`ws-change st-${f.status}`}>
+      <div class="ws-file-head">
         <button type="button" class="ws-change-head" aria-expanded=${lines ? (shown ? "true" : "false") : undefined} disabled=${!lines} onClick=${() => toggle(f.path)}>
           <span class=${`ws-st st-${f.status}`}>${t(`chat.wsSt_${f.status}`)}</span>
           <span class="ws-path">${f.path}</span>
           ${f.adds != null || f.dels != null ? html`<span class="ws-count"><span class="d-add">+${f.adds ?? 0}</span> <span class="d-del">−${f.dels ?? 0}</span></span>` : null}
           ${why ? html`<span class="ws-why">${why}</span>` : null}
         </button>
-        ${lines && shown ? html`<pre class="pv-code pv-diff ws-diff"><code>${lines.map((l) => html`<span class=${l.t === "+" ? "d-add" : l.t === "-" ? "d-del" : l.t === "@" ? "d-hunk" : "d-ctx"}>${l.t === "@" || l.t === "h" ? `${l.text}\n` : `${l.t} ${l.text}\n`}</span>`)}</code></pre>` : null}
-      </li>`;
-    })}</ul>
+        ${comment(whole)}
+      </div>
+      ${editor(whole)}
+      ${review && (f.tooLarge || diff?.complete === false || (!lines && !why && c.cut?.files)) ? html`<div class="pv-note">${t("review.incomplete")}</div>` : null}
+      ${diff ? html`<div class="pv-code pv-diff ws-diff">${diff.rows.map(l => {
+        const side = l.t === "+" ? "added" : l.t === "-" ? "removed" : null;
+        const anchor = side && diff.complete && !why ? { path: f.path, side, number: l.next ?? l.old, code: l.text } : null;
+        return html`<div><div class="ws-line">
+          ${anchor ? comment(anchor) : null}
+          <span class="ws-old">${l.old}</span><span class="ws-new">${l.next}</span>
+          <code class=${l.t === "+" ? "d-add" : l.t === "-" ? "d-del" : l.t === "@" ? "d-hunk" : "d-ctx"}>${l.t === "@" || l.t === "h" ? `${l.text}\n` : `${l.t} ${l.text}\n`}</code>
+        </div>${anchor ? editor(anchor) : null}</div>`;
+      })}</div>` : null}
+    </li>`;
+  };
+  const files = c.files.map(file);
+  const overall = editor({}, true);
+  const outside = review ? [...review.notes.values()].filter(n => !visible.has(reviewKey(n))) : [];
+  const hiddenCount = outside.filter(n => n.text.trim()).length;
+  const send = async () => {
+    if (review.sending) return;
+    const current = pendingNotes(review);
+    if (!current.length) return;
+    review.sending = true;
+    const busy = review.busy();
+    draw();
+    try {
+      await review.send(rows => reviewMessage(instance, c.branch, rows), () => {
+        review.drafts.sent(current);
+        review.sent = busy ? "busy" : "sent";
+        review.refresh?.();
+      });
+    } finally {
+      review.sending = false;
+      review.refresh?.();
+    }
+  };
+  return html`<div class="ws-changes">
+    <div class="ws-summary">${!files.length ? t("chat.wsClean", c.branch || "HEAD") : t("chat.wsSummary", files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
+    ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
+    <ul class="ws-change-list">${files}</ul>
+    ${review && (files.length || review.notes.size || review.sent) ? html`
+      ${outside.map(a => editor(a))}
+      ${overall}
+      <div class="ws-review">
+        <div class="ws-review-bar">
+          <span role="status">${t(notes.length === 1 ? "review.one" : "review.count", notes.length)}${hiddenCount ? " · " + t("review.outside", hiddenCount) : ""}</span>
+          <button type="button" class="btn btn-primary ws-send" disabled=${!notes.length || review.sending} onClick=${send}>${t("review.send", notes.length)}</button>
+        </div>
+        <small>${t("review.help")}</small>
+        ${review.sent ? html`<div role="status">${t("review.sent", instance)} · <button type="button" class="btn btn-sm" onClick=${close}>${t("review.view")}</button>
+          ${review.sent === "busy" ? t("review.busy", instance) : null}</div>` : null}
+      </div>` : null}
   </div>`;
 }
 
