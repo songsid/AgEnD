@@ -8,7 +8,7 @@ import { unshareParsed } from "./yaml-shared-nodes.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
-import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
+import { windowsAdapterProblem } from "./adapters/config.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
 import { updatesFromRaw } from "./update-settings.js";
 import { connectorServersFromRaw } from "./connector-registry.js";
@@ -256,12 +256,9 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
   }
 
   normalizeOfficeStorage(parsed);
-  // #3731: an adapter that does not exist yet is refused at load, with the key named, rather than at launch.
-  for (const [where, value, backend] of [["defaults", parsed.defaults?.cli_adapter, undefined] as const,
-    ...Object.entries(parsed.instances ?? {}).map(([n, i]) => [`instances.${n}`, i?.cli_adapter, i?.backend ?? parsed.defaults?.backend ?? "claude-code"] as const)]) {
-    const problem = cliAdapterProblem(value, backend);
-    if (problem) throw new Error(`${where}.cli_adapter: ${problem}`);
-  }
+  // #3731: a `cli_adapter` this build does not have (written by a newer AgEnD before a rollback, or a typo) does not stop the fleet from
+  // loading. It is kept as written, the validator reports it, and only the instance it applies to is refused when it starts
+  // (`adapterRefusal`): that instance stays stopped with the reason, every other instance starts.
   // …and a Windows runtime agent takes no adapter key (its native_adapter is how it runs).
   for (const [n, i] of Object.entries(parsed.instances ?? {})) {
     const windows = i?.runtime === "windows" ? windowsAdapterProblem(i) : null;

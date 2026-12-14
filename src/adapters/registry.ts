@@ -38,13 +38,24 @@ export function processStatusOf(runner: InstanceRunner): AdapterHealth["process"
 }
 
 /**
- * The tmux runner behind `runner`, for the request-context code that owns a tmux launch (activation, relaunch, retirement, Hub reply
- * inputs). A runner another adapter built is never one: it throws instead of letting a Daemon-only call reach it. Those paths are
+ * The tmux runner behind `runner`, for request-context code aimed at that one instance (its start, its retirement, a Hub reply input
+ * to it). A runner another adapter built is never one: it throws instead of letting a Daemon-only call reach it. Those paths are
  * unreachable for such a runner in practice (its `captureRequestContextIdle` is null, so activation refuses while one runs, and a start
  * with request context installed is refused); this is the backstop that keeps it a refusal rather than a TypeError.
+ *
+ * A loop over every instance uses `requestContextTmuxRunnerOrSkip` instead: one instance on another adapter must not fail it.
  */
 export function requestContextTmuxRunner<T extends InstanceRunner | undefined>(runner: T): T extends undefined ? TmuxRunner | undefined : TmuxRunner {
   const bound = runner ? adapters.get(runner) : undefined;
   if (bound && bound.id !== "tmux") throw new Error(`Request context is not available for an instance that runs over ${bound.id}`);
   return runner as unknown as T extends undefined ? TmuxRunner | undefined : TmuxRunner;
+}
+
+/**
+ * The tmux runner behind `runner`, or undefined when another adapter built it (or there is none): for a loop over every instance, which
+ * skips that runner. Only a call aimed at that one instance gets the refusal (`requestContextTmuxRunner`).
+ */
+export function requestContextTmuxRunnerOrSkip(runner: InstanceRunner | undefined): TmuxRunner | undefined {
+  const bound = runner ? adapters.get(runner) : undefined;
+  return bound && bound.id !== "tmux" ? undefined : runner as unknown as TmuxRunner | undefined;
 }

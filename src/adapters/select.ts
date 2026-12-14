@@ -1,4 +1,4 @@
-import type { CliBackend } from "../backend/types.js";
+import { UnsupportedCliError, type CliBackend } from "../backend/types.js";
 import { bindAdapter } from "./registry.js";
 import { TmuxAdapter, tmuxCapabilities } from "./tmux-adapter.js";
 import { cliAdapterProblem } from "./config.js";
@@ -10,13 +10,31 @@ export interface AdapterBuilders {
 }
 
 /**
+ * An instance whose `cli_adapter` this build cannot run (a value written by a newer AgEnD, then rolled back; or a typo). Only that
+ * instance is refused: it stays stopped with this message, which names the field and the value, and the rest of the fleet loads and
+ * starts. It is an `UnsupportedCliError`, so an unattended start is not retried: nothing changes until the configuration does.
+ */
+export class UnsupportedAdapterError extends UnsupportedCliError {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedAdapterError";
+  }
+}
+
+/** The refusal for an instance whose configured `cli_adapter` is not supported for its backend, or null when it can start. */
+export function adapterRefusal(name: string, backendName: string, config: { cli_adapter?: unknown }): UnsupportedAdapterError | null {
+  const problem = cliAdapterProblem(config.cli_adapter, backendName);
+  return problem ? new UnsupportedAdapterError(`instances.${name}.cli_adapter: ${problem}`) : null;
+}
+
+/**
  * The one place that chooses how an instance runs. `tmux` is the only adapter so far, so every instance gets it; a
- * value that is not supported for the backend throws. It is refused at config load first, so this is the backstop for a
- * config that never went through it. There is no fallback from one adapter to another.
+ * value that is not supported for the backend throws. The fleet refuses such an instance before it starts it, so this is
+ * the backstop for a caller that did not ask first. There is no fallback from one adapter to another.
  */
 export function selectAdapter(backendName: string, config: { cli_adapter?: unknown }, build: AdapterBuilders): TmuxAdapter {
   const problem = cliAdapterProblem(config.cli_adapter, backendName);
-  if (problem) throw new Error(`cli_adapter ${problem}`);
+  if (problem) throw new UnsupportedAdapterError(`cli_adapter ${problem}`);
   const { runner, backend } = build.tmux();
   const adapter = new TmuxAdapter(runner, backend, backendName);
   bindAdapter(adapter);

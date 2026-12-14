@@ -94,9 +94,10 @@ describe("cli_adapter validation", () => {
     expect(result.errors).toContainEqual(expect.objectContaining({ path: "defaults.cli_adapter" }));
     expect(result.errors).toContainEqual(expect.objectContaining({ path: "instances.a.cli_adapter" }));
   });
-  it("is refused when the config loads, naming the key", () => {
-    expect(() => loadFleetConfigSource("instances:\n  a:\n    working_directory: /tmp/a\n    cli_adapter: acp\n")).toThrow(/instances\.a\.cli_adapter: "acp" is not supported yet/);
-    expect(() => loadFleetConfigSource("defaults:\n  cli_adapter: acp\ninstances: {}\n")).toThrow(/defaults\.cli_adapter/);
+  it("does not stop the config from loading: it is kept as written, and only the instance it applies to is refused at start", () => {
+    // Was: refused when the config loads (the whole fleet). Now per instance (tests/cli-adapter-per-instance-3731.test.ts).
+    expect(loadFleetConfigSource("instances:\n  a:\n    working_directory: /tmp/a\n    cli_adapter: acp\n").instances.a.cli_adapter).toBe("acp");
+    expect(loadFleetConfigSource("defaults:\n  cli_adapter: acp\ninstances: {}\n").defaults.cli_adapter).toBe("acp");
     expect(loadFleetConfigSource("instances:\n  a:\n    working_directory: /tmp/a\n    cli_adapter: tmux\n").instances.a.cli_adapter).toBe("tmux");
     expect(loadFleetConfigSource("instances:\n  a:\n    working_directory: /tmp/a\n").instances.a.cli_adapter).toBeUndefined();
   });
