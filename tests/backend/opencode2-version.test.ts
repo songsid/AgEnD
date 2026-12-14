@@ -88,6 +88,13 @@ describe("OpenCode 2 uses the #2078 version probe", () => {
     }
   });
 
+  it("leaves legacy admission unknown when network isolation is unavailable", async () => {
+    const { openCodeLaunchMajor } = await import("../../src/backend-availability.js");
+    spawn.mockReturnValue(null);
+    expect(await openCodeLaunchMajor("/fixture/.opencode/bin/opencode")).toBeNull();
+    expect(spawn.mock.calls.some(([, args]) => args.includes("--version"))).toBe(false);
+  });
+
   it.each(["unshare", "systemd-run"])("does not execute a CLI without %s", async unavailable => {
     spawn.mockImplementation(command => command === unavailable ? null : "ok");
     expect(await discover("/fixture/.opencode/bin/opencode")).toBeNull();

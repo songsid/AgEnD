@@ -325,30 +325,36 @@ async function openCodeFile(path: string): Promise<string | null> {
  * 3. else unknown — never a networked `--version`. No version is no "too old" claim: the backend stays selectable.
  */
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
-  const legacy = backend === "opencode";
-  const known = await staticBackendVersion(backend, path, legacy);
+  if (backend === "opencode") return legacyOpenCodeVersion(path);
+  const known = await staticBackendVersion(backend, path);
   if (known || STATIC_VERSION_FILES[backend]) return known;
-  // Legacy availability can already obtain a netless banner without a
-  // user scope. Launch must not repeat that probe without the memory cap.
-  const file = legacy ? await openCodeFile(path) : null;
   const line = await offlineVersionLine(path, backend === "opencode2");
-  if (file && /^opencode v2\.\d+\.\d+$/.test(line ?? "") && file === await openCodeFile(path)) {
-    observedOpenCode2.add(file);
-  }
   if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
   return parseVersion(line);
 }
 
+// Fleet startup can race the first refresh. Both callers use the same
+// netless, deadline-bound probe, with a memory scope whenever available.
+// Only the separate OpenCode 2 discovery path requires a scope.
+async function legacyOpenCodeVersion(path: string): Promise<string | null> {
+  const file = await openCodeFile(path);
+  const known = await staticBackendVersion("opencode", path, true);
+  const line = known ? null : await offlineVersionLine(path, false);
+  const version = known ?? line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1]
+    ?? line?.match(/^1\.\d+\.\d+$/)?.[0] ?? null;
+  if (file && version?.startsWith("2.") && file === await openCodeFile(path)) {
+    observedOpenCode2.add(file);
+  }
+  return version;
+}
+
 /** Both installers own the same path. Check that exact file before a 1.x launch. */
 export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
-  const known = await staticBackendVersion("opencode", path, true);
-  if (known) return known.startsWith("1.") ? 1 : 2;
   const file = await openCodeFile(path);
   if (file && observedOpenCode2.has(file)) return 2;
-  const line = await offlineVersionLine(path, true);
-  if (!line) return null;
-  if (/^opencode v2\.\d+\.\d+$/.test(line)) return 2;
-  return /^1\.\d+\.\d+$/.test(line) ? 1 : null;
+  const version = await legacyOpenCodeVersion(path);
+  if (file && observedOpenCode2.has(file)) return 2;
+  return version ? (version.startsWith("1.") ? 1 : 2) : null;
 }
 
 async function offlineVersionLine(path: string, requireScope: boolean) {
