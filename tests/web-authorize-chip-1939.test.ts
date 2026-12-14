@@ -4,9 +4,25 @@
  * browser", every reason it can't be authorized here (the switch off links to Settings → Web), the refusals an ask can get,
  * and the temporary public link (says why, never asks). A guest's page has none.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+
+async function flush(turns = 8) {
+  if (!vi.isFakeTimers()) { await settle(turns); return; }
+  for (let i = 0; i < turns; i++) await vi.advanceTimersByTimeAsync(1);
+}
+async function drain<T>(promise: Promise<T>): Promise<T> {
+  if (!vi.isFakeTimers()) return promise;
+  let done = false;
+  promise.finally(() => { done = true; });
+  for (let i = 0; i < 64 && !done; i++) await vi.advanceTimersByTimeAsync(1);
+  return promise;
+}
+function useFakeClock(iso = "2026-12-14T23:59:59.950Z") {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  vi.setSystemTime(Date.parse(iso));
+}
 
 let p: AppPage, state: any, askAnswer: any, signedOut = false;
 let sent: Array<{ method: string; path: string }> = [];
@@ -21,15 +37,21 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
 beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/ui/chat/alpha" }); (globalThis as any).fetch = fakeFetch; });
 afterAll(() => { p.restore(); (globalThis as any).fetch = realFetch; });
 beforeEach(() => { sent = []; signedOut = false; askAnswer = { ok: true, expiresInMs: 300_000 }; });
-afterEach(async () => { await p.unmount(); p.document.body.removeAttribute("data-public-link"); p.document.body.removeAttribute("data-tier"); });
+afterEach(async () => {
+  await drain(p.unmount());
+  if (vi.isFakeTimers()) await flush(2);
+  vi.useRealTimers();
+  p.document.body.removeAttribute("data-public-link");
+  p.document.body.removeAttribute("data-tier");
+});
 
 async function chip(st: any) {
   state = st;
   const { AuthorizeChip, resetWebAuthorization } = await import("/assets/web-authorize.js");
   resetWebAuthorization();                                                               // each case is its own page load
-  await p.unmount();
-  await p.mount(h(AuthorizeChip, {}));
-  await settle(8);
+  await drain(p.unmount());
+  await drain(p.mount(h(AuthorizeChip, {})));
+  await flush(8);
   return p.root.querySelector(".webauth-chip") as any;
 }
 
@@ -52,34 +74,50 @@ describe("this browser's authorization line", () => {
     expect(after.textContent).toMatch(/Waiting for your Confirm in Discord or Telegram \(\d:\d\d\)/);
   });
   it("an end that isn't today says the day too (an authorization lasts up to 48 h)", async () => {
+    useFakeClock("2026-12-14T23:59:59.950Z");
     const later = new Date(Date.now() + 2 * 86_400_000);
     const c = await chip({ state: "verified", until: later.getTime() });
     expect(c.textContent).toContain(later.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
   });
   it("once the card is decided, 'Sent —' goes with it (the next poll's answer is verified)", async () => {
+    useFakeClock();
     const c = await chip({ state: "none", reason: "not_authorized" });
-    fire(c.querySelector("button"), "click"); await settle(8);
+    fire(c.querySelector("button"), "click");
+    await flush(4);
     expect(p.root.querySelector(".webauth-chip").textContent).toContain("Sent —");
     state = { state: "verified", until: Date.now() + 3_600_000 };
-    await new Promise((r) => setTimeout(r, 3_100)); await settle(8);
+    // The 3 000 ms interval was armed during flush above, so 2 900 ms is strictly before its first tick.
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("pending");
+    await vi.advanceTimersByTimeAsync(100); await flush(4);
     const after = p.root.querySelector(".webauth-chip") as any;
     expect(after.dataset.state).toBe("verified");
     expect(after.textContent).not.toContain("Sent —");
   });
   it("#2126 P3: 'Verified · until X' is read again at X: a page left open says Not verified after it ends", async () => {
-    await chip({ state: "verified", until: Date.now() + 1_500 });
+    useFakeClock();
+    const until = Date.now() + 1_500;
+    await chip({ state: "verified", until });
     expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("verified");
     state = { state: "none", reason: "authorization_expired" };
     const reads = sent.filter((s) => s.path === "/ui/authorization").length;
-    await new Promise((r) => setTimeout(r, 2_800)); await settle(8);
+    // web-authorize schedules the re-read at until + 1 000 ms.
+    const beforeFire = until + 1_000 - Date.now() - 1;
+    expect(beforeFire).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(beforeFire);
+    expect(sent.filter((s) => s.path === "/ui/authorization").length).toBe(reads);
+    await vi.advanceTimersByTimeAsync(1); await flush(4);
     expect(sent.filter((s) => s.path === "/ui/authorization").length).toBe(reads + 1);
     expect(p.root.querySelector(".webauth-chip").dataset.state).toBe("none");
     expect(p.root.querySelector(".webauth-chip button").textContent).toBe("Authorize this browser");
   });
   it("signed out while a card waits (Not me): the next poll answers 401 and the line goes", async () => {
+    useFakeClock();
     await chip({ state: "pending", expiresInMs: 200_000 });
     signedOut = true;
-    await new Promise((r) => setTimeout(r, 3_100)); await settle(8);
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(p.root.querySelector(".webauth-chip")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(100); await flush(4);
     expect(p.root.querySelector(".webauth-chip")).toBeNull();
   });
   it("an authorization that ran out offers the button again", async () => {

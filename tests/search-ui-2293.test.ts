@@ -3,14 +3,37 @@
  * each, ↑↓ / Enter / Esc / a click outside, folded filters, recent searches, the index's copy for what the chat no longer
  * has) and how it is opened (the sidebar row, Ctrl+K / ⌘K, Ctrl+F in a chat narrowed to it).
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
 type Served = any;
 const load = async () => (await import("/ui/js/search-dialog.js" as string)) as Served;
 let p: AppPage | null = null;
-afterEach(async () => { if (p) { await p.unmount(); p.restore(); p = null; } vi.useRealTimers(); vi.unstubAllGlobals(); });
+async function flush(turns = 4) {
+  if (!vi.isFakeTimers()) { await settle(turns); return; }
+  for (let i = 0; i < turns; i++) await vi.advanceTimersByTimeAsync(1);
+}
+async function drain<T>(promise: Promise<T>): Promise<T> {
+  if (!vi.isFakeTimers()) return promise;
+  let done = false;
+  promise.finally(() => { done = true; });
+  for (let i = 0; i < 64 && !done; i++) await vi.advanceTimersByTimeAsync(1);
+  return promise;
+}
+async function advanceDebounce(ms: number) {
+  if (vi.isFakeTimers()) { await vi.advanceTimersByTimeAsync(ms + 1); await flush(); return; }
+  await new Promise(r => setTimeout(r, ms + 20));
+  await settle();
+}
+afterEach(async () => {
+  if (p) {
+    try { await drain(p.unmount()); } finally { p.restore(); p = null; }
+  }
+  if (vi.isFakeTimers()) await flush(2);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const T = Date.UTC(2026, 9, 21, 6, 0);
 const hits = [
@@ -37,10 +60,10 @@ async function open(preset: Record<string, string> = {}, answer: Answer = (url) 
   const m = await load();
   ((await import("/assets/app-nav.js" as string)) as Served).startRouter(window);
   const onClose = vi.fn();
-  await p.mount(h(m.SearchDialog, { preset, onClose }));
+  await drain(p.mount(h(m.SearchDialog, { preset, onClose })));
   const input: any = p.document.querySelector(".search-input");
-  const type = async (text: string) => { input.value = text; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20)); await settle(); };
-  const key = async (k: string, init: Record<string, unknown> = {}) => { fire(input, "keydown", { key: k, ...init }); await settle(); };
+  const type = async (text: string) => { input.value = text; fire(input, "input"); await advanceDebounce(m.DEBOUNCE_MS); };
+  const key = async (k: string, init: Record<string, unknown> = {}) => { fire(input, "keydown", { key: k, ...init }); await flush(); };
   return { m, calls, onClose, input, type, key, doc: p.document as any, searches: () => calls.filter(u => u.startsWith("/ui/search?")) };
 }
 
@@ -91,6 +114,10 @@ describe("helpers", () => {
 });
 
 describe("the dialog", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(T);
+  });
   it("opens modal with the query box focused; empty: the hint (and recent searches)", async () => {
     const d = await open();
     const dlg = d.doc.querySelector("dialog.search-dlg");
@@ -99,10 +126,19 @@ describe("the dialog", () => {
     expect(d.doc.querySelector(".search-hint")).not.toBeNull();
     expect(d.searches()).toEqual([]);
   });
-  it("searches DEBOUNCE_MS after the last keystroke — one request for a burst of typing", async () => {
+  it.each([50, 198])("searches DEBOUNCE_MS after the last keystroke — one request for a burst of typing (%i ms between keys)", async gap => {
     const d = await open();
-    for (const s of ["n", "ng", "ngi", "nginx"]) { d.input.value = s; fire(d.input, "input"); await new Promise(r => setTimeout(r, 50)); }
-    await new Promise(r => setTimeout(r, d.m.DEBOUNCE_MS + 30)); await settle();
+    const step = Math.min(gap, d.m.DEBOUNCE_MS - 2);
+    for (const s of ["n", "ng", "ngi", "nginx"]) {
+      d.input.value = s;
+      fire(d.input, "input");
+      // 1 ms lets Preact's effect arm the DEBOUNCE_MS timer (at t+0) and advances 1 ms into it.
+      await vi.advanceTimersByTimeAsync(1);
+      if (s !== "nginx") await vi.advanceTimersByTimeAsync(step - 1);
+    }
+    await vi.advanceTimersByTimeAsync(d.m.DEBOUNCE_MS - 2);
+    expect(d.searches()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1); await flush();
     expect(d.searches()).toEqual(["/ui/search?q=nginx&limit=60"]);
   });
   it("results grouped by agent, each with its badge and marked words; ↑↓ moves the active option", async () => {
@@ -122,7 +158,7 @@ describe("the dialog", () => {
     const d = await open({ instance: "dev" });
     await d.type("nginx");
     const select = d.doc.querySelector(".search-filters select");
-    fire(select, "keydown", { key: "ArrowDown" }); fire(select, "keydown", { key: "Enter" }); await settle();
+    fire(select, "keydown", { key: "ArrowDown" }); fire(select, "keydown", { key: "Enter" }); await flush();
     expect([d.input.getAttribute("aria-activedescendant"), d.onClose.mock.calls.length, location.hash]).toEqual(["search-opt-0", 0, ""]);
   });
   it("Enter on a chat row still in the history: closes and opens that chat at the message (#m=), remembered", async () => {
@@ -140,14 +176,14 @@ describe("the dialog", () => {
     const d = await open({}, (url) => (url.startsWith("/ui/search/context") ? { body: ctx } : { body: { hits, limited: false, building: false } }));
     await d.type("nginx");
     await d.key("ArrowDown"); await d.key("ArrowDown");
-    await d.key("Enter"); await settle();
+    await d.key("Enter"); await flush();
     expect(d.calls.some(u => u === "/ui/search/context?key=xmsg%3Axmsg-1%3Adev")).toBe(true);
     expect(d.onClose).not.toHaveBeenCalled();
     expect(d.doc.querySelector(".search-ctx-line.here .search-ctx-text").textContent).toBe("nginx\nplease fix nginx");
     expect(d.doc.querySelectorAll(".search-ctx-line.here mark").map((x: any) => x.textContent)).toEqual(["nginx", "nginx"]);
     const buttons = d.doc.querySelectorAll(".search-detail-actions .btn");
     expect(buttons.map((b: any) => b.textContent)).toEqual(["Open lead's chat", "Open dev's chat"]);
-    fire(buttons[1], "click"); await settle();
+    fire(buttons[1], "click"); await flush();
     expect([d.onClose.mock.calls.length, location.pathname]).toEqual([1, "/ui/chat/dev"]);
   });
   it("a chat row no longer in the history: the index's copy with its neighbours, said so", async () => {
@@ -155,11 +191,11 @@ describe("the dialog", () => {
       before: [{ key: "b", sender: "han", ts: T - 1, text: "restart it" }], after: [{ key: "a", sender: "han", ts: T + 1, text: "thanks" }] };
     const d = await open({}, (url) => (url.startsWith("/ui/search/context") ? { body: ctx } : { body: { hits, limited: false, building: false } }));
     await d.type("nginx");
-    fire(d.doc.querySelectorAll(".search-row")[1], "click"); await settle();
+    fire(d.doc.querySelectorAll(".search-row")[1], "click"); await flush();
     expect(d.doc.querySelectorAll(".search-ctx-text").map((x: any) => x.textContent)).toEqual(["restart it", "nginx restarted", "thanks"]);
     expect(d.doc.querySelector(".search-detail .search-note")).not.toBeNull();
     // Back to the results, the query kept.
-    fire(d.doc.querySelector(".search-detail-head .chip-btn"), "click"); await settle();
+    fire(d.doc.querySelector(".search-detail-head .chip-btn"), "click"); await flush();
     expect([d.doc.querySelectorAll(".search-row").length, d.input.value]).toEqual([4, "nginx"]);
   });
   it("a copy whose answer is not JSON ends as an error, not \"Loading…\" for good (#2298 review)", async () => {
@@ -172,10 +208,10 @@ describe("the dialog", () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown) => unhandled.push(e);
     process.on("unhandledRejection", onUnhandled);
-    await p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} }));
+    await drain(p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} })));
     const input: any = (p.document as any).querySelector(".search-input");
-    input.value = "nginx"; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20)); await settle();
-    fire((p.document as any).querySelectorAll(".search-row")[2], "click"); await settle(); await settle();
+    input.value = "nginx"; fire(input, "input"); await advanceDebounce(m.DEBOUNCE_MS);
+    fire((p.document as any).querySelectorAll(".search-row")[2], "click"); await flush(); await flush();
     process.off("unhandledRejection", onUnhandled);
     expect((p.document as any).querySelector(".search-detail .search-status.bad").textContent).toBe("Search failed — try again.");
     expect(unhandled).toEqual([]);
@@ -196,7 +232,7 @@ describe("the dialog", () => {
     await d.type("nginx");
     expect(new URL(d.searches()[0]!, "http://h").searchParams.get("instance")).toBe("dev");
     const chip = d.doc.querySelectorAll(".search-chips .chip-btn").find((b: any) => b.textContent === "Tasks");
-    fire(chip, "click"); await new Promise(r => setTimeout(r, d.m.DEBOUNCE_MS + 20)); await settle();
+    fire(chip, "click"); await advanceDebounce(d.m.DEBOUNCE_MS);
     expect(new URL(d.searches().pop()!, "http://h").searchParams.getAll("source")).toEqual(["chat", "xmsg"]);
   });
   it("answers the server gives: unavailable, busy, still building, limited; nothing found", async () => {
@@ -204,7 +240,7 @@ describe("the dialog", () => {
       const d = await open({}, () => ({ status, body: { error: "x" } }));
       await d.type("nginx");
       expect(d.doc.querySelector(".search-status.bad").textContent).toContain(text);
-      await p!.unmount(); p!.restore(); p = null;
+      await drain(p!.unmount()); p!.restore(); p = null;
     }
     const d = await open({}, () => ({ body: { hits: [], limited: true, building: true } }));
     await d.type("改");
@@ -220,11 +256,11 @@ describe("the dialog", () => {
       const body = { hits: url.includes("q=old") ? [hits[3]] : [hits[0]], limited: false, building: false };
       return { ok: true, status: 200, json: () => (url.includes("q=old") ? new Promise(r => { release = () => r(body); }) : Promise.resolve(body)) };
     }));
-    await p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} }));
+    await drain(p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} })));
     const input: any = p.document.querySelector(".search-input");
-    input.value = "old"; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20));
-    input.value = "new"; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20)); await settle();
-    release!(); await settle();
+    input.value = "old"; fire(input, "input"); await vi.advanceTimersByTimeAsync(m.DEBOUNCE_MS + 2);
+    input.value = "new"; fire(input, "input"); await advanceDebounce(m.DEBOUNCE_MS);
+    release!(); await flush();
     expect((p.document as any).querySelector(".search-group:not(.search-settings) .search-badge").textContent).toBe("Chat");
     expect((p.document as any).querySelectorAll(".search-group:not(.search-settings) .search-row").length).toBe(1);
   });
@@ -232,9 +268,9 @@ describe("the dialog", () => {
     const d = await open({ instance: "dev" });
     await d.type("nginx");
     const chip = (name: string) => d.doc.querySelectorAll(".search-chips .chip-btn").find((b: any) => b.textContent === name);
-    for (const name of ["Chats", "Agent messages", "Tasks"]) { fire(chip(name), "click"); await settle(); }
+    for (const name of ["Chats", "Agent messages", "Tasks"]) { fire(chip(name), "click"); await flush(); }
     expect(["Chats", "Agent messages", "Tasks"].map(n => chip(n).getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
-    await new Promise(r => setTimeout(r, d.m.DEBOUNCE_MS + 20)); await settle();
+    await advanceDebounce(d.m.DEBOUNCE_MS);
     expect(new URL(d.searches().pop()!, "http://h").searchParams.getAll("source")).toEqual(["task"]);
   });
   it("an older query's late answer (an error) never replaces a newer one", async () => {
@@ -247,11 +283,11 @@ describe("the dialog", () => {
       if (url.includes("q=old")) release = () => r({ ok: false, status: 503, json: async () => ({}) });
       else r({ ok: true, status: 200, json: async () => body });
     })));
-    await p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} }));
+    await drain(p.mount(h(m.SearchDialog, { preset: {}, onClose: () => {} })));
     const input: any = p.document.querySelector(".search-input");
-    input.value = "old"; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20));
-    input.value = "new"; fire(input, "input"); await new Promise(r => setTimeout(r, m.DEBOUNCE_MS + 20)); await settle();
-    release!(); await settle();
+    input.value = "old"; fire(input, "input"); await vi.advanceTimersByTimeAsync(m.DEBOUNCE_MS + 2);
+    input.value = "new"; fire(input, "input"); await advanceDebounce(m.DEBOUNCE_MS);
+    release!(); await flush();
     expect((p.document as any).querySelectorAll(".search-group:not(.search-settings) .search-row").length).toBe(1);
     expect((p.document as any).querySelector(".search-group:not(.search-settings) .search-badge").textContent).toBe("Chat");
   });

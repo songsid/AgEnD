@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announcePostLoginRecovery, POST_LOGIN_RECOVERY_DEADLINE_MS } from "../src/login-controller.js";
 import { runBeforeDeadline } from "../src/deadline.js";
 import { t } from "../src/locale.js";
@@ -112,6 +112,12 @@ describe("post-login recovery always reports an outcome", () => {
 });
 
 describe("runBeforeDeadline", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00Z"));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
   it("returns the value when the work finishes in time", async () => {
     const r = await runBeforeDeadline(async () => "done", Date.now() + 1_000);
     expect(r).toEqual({ status: "fulfilled", value: "done" });
@@ -119,25 +125,29 @@ describe("runBeforeDeadline", () => {
 
   it("gives up waiting on work that overruns, without cancelling it", async () => {
     let finished = false;
-    const r = await runBeforeDeadline(
+    const pending = runBeforeDeadline(
       () => new Promise<void>(resolve => setTimeout(() => { finished = true; resolve(); }, 50)),
       Date.now() + 5,
     );
-    expect(r).toEqual({ status: "timeout" });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await pending).toEqual({ status: "timeout" });
     // The work is still running — that is the contract: stop waiting, not stop working.
     expect(finished).toBe(false);
-    await new Promise(r2 => setTimeout(r2, 80));
+    await vi.advanceTimersByTimeAsync(44);
+    expect(finished).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(finished).toBe(true);
   });
 
   // Node clamps a setTimeout delay above 2^31-1 to 1ms, so a deadline far in
   // the future would fire at once and report everything as timed out.
   it("does not time out immediately when the deadline is very far away", async () => {
-    const r = await runBeforeDeadline(
+    const pending = runBeforeDeadline(
       () => new Promise<string>(resolve => setTimeout(() => resolve("done"), 10)),
       Date.now() + Number.MAX_SAFE_INTEGER,
     );
-    expect(r).toEqual({ status: "fulfilled", value: "done" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await pending).toEqual({ status: "fulfilled", value: "done" });
   });
 
   it("reports a rejection instead of throwing, and leaves no unhandled rejection", async () => {
@@ -149,12 +159,13 @@ describe("runBeforeDeadline", () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     try {
-      const r = await runBeforeDeadline(
+      const pending = runBeforeDeadline(
         () => new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 20)),
         Date.now() + 5,
       );
-      expect(r).toEqual({ status: "timeout" });
-      await new Promise(res => setTimeout(res, 60));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(await pending).toEqual({ status: "timeout" });
+      await vi.advanceTimersByTimeAsync(20);
       expect(unhandled, "an abandoned promise must still be observed").not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", unhandled);

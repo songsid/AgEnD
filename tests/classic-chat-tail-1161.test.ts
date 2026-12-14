@@ -18,12 +18,14 @@ import { FleetManager } from "../src/fleet-manager.js";
 /** #1161 (D4): the Classic ingress context read is bounded, whatever size the day's log has grown to. */
 let home: string;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-10-04T23:59:59.950Z"));
   home = mkdtempSync(join(tmpdir(), "agend-chat-tail-"));
   vi.stubEnv("AGEND_HOME", home);
   vi.stubEnv("TZ", "UTC");
   reads.bytes = 0; reads.calls = 0;
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
 function todaysLog(instance: string, text: string): void {
   const dir = join(home, "workspaces", instance, "chat-logs");
@@ -45,12 +47,16 @@ describe("getRecentChatLog", () => {
     expect(reads.calls).toBeLessThanOrEqual(2);
   });
 
-  it("a small log is still read whole and answers the same", () => {
-    const entries = Array.from({ length: 8 }, (_, i) => entry(i));
-    todaysLog("classic-small", entries.join("\n") + "\n");
-    const fm = new FleetManager(home) as any;
-    expect((fm.getRecentChatLog("classic-small", 10) as string).split("\n")).toEqual(entries.slice(0, -1));
-  });
+  it.each(["2026-10-04T23:59:59.950Z", "2026-10-05T00:00:00.000Z", "2026-10-05T12:00:00.000Z"])(
+    "a small log is still read whole and answers the same at %s",
+    iso => {
+      vi.setSystemTime(Date.parse(iso));
+      const entries = Array.from({ length: 8 }, (_, i) => entry(i));
+      todaysLog("classic-small", entries.join("\n") + "\n");
+      const fm = new FleetManager(home) as any;
+      expect((fm.getRecentChatLog("classic-small", 10) as string).split("\n")).toEqual(entries.slice(0, -1));
+    },
+  );
 
   it("a multi-line trigger message is excluded in full", () => {
     const entries = Array.from({ length: 200 }, (_, i) => entry(i));
