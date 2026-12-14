@@ -34,6 +34,7 @@
     "prepublishOnly": "npm run build",
     "preinstall": "node scripts/preinstall-guard.cjs",
     "postinstall": "node launcher/postinstall.cjs",
+    "build:runtime:linux": "node scripts/build-linux-runtime.mjs",
     "build:runtime": "node scripts/build-runtime.mjs"
   },
   "engines": {
