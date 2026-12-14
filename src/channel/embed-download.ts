@@ -108,8 +108,20 @@ export async function downloadEmbedImage(url: string, dest: string, opts: EmbedD
   const reader = response.body?.getReader();
   if (!reader) throw new Error("No response body");
   const out = createWriteStream(dest, { mode: 0o600 });
-  const done = new Promise<void>((resolve, reject) => { out.once("finish", resolve); out.once("error", reject); });
-  done.catch(() => {});   // a write error (ENOSPC) is handled where it is awaited; never an unhandled rejection meanwhile
+  // Neon Review #5308: the stream's own state, kept from the start — an open or write error (ENOSPC, EACCES, a missing
+  // folder) auto-closes it at once, so nothing below may wait for an event that already fired.
+  let closed = false, failure: Error | null = null;
+  out.once("close", () => { closed = true; });
+  out.on("error", (err) => { failure ??= err; });
+  /** One wait (drain, or the end's finish), its listeners detached whichever way it settles; settled at once if it can't. */
+  const until = (event: "drain" | "finish") => new Promise<void>((resolve, reject) => {
+    if (failure || closed) { reject(failure ?? new Error("stream closed")); return; }
+    const off = () => { out.off(event, onEvent); out.off("error", onError); out.off("close", onClose); };
+    const onEvent = () => { off(); resolve(); };
+    const onError = (err: Error) => { off(); reject(err); };
+    const onClose = () => { off(); if (event === "finish" && !failure) resolve(); else reject(failure ?? new Error("stream closed")); };
+    out.once(event, onEvent); out.once("error", onError); out.once("close", onClose);
+  });
   let size = 0;
   try {
     for (;;) {
@@ -117,13 +129,17 @@ export async function downloadEmbedImage(url: string, dest: string, opts: EmbedD
       if (end) break;
       size += value.byteLength;
       if (size > maxBytes) throw new Error("image too large");
-      if (!out.write(value)) await new Promise<void>((resolve, reject) => { out.once("drain", resolve); out.once("error", reject); });
+      if (failure) throw failure;
+      if (!out.write(value)) await until("drain");
     }
-    out.end(); await done;
+    const finished = until("finish");
+    out.end();
+    await finished;
+    if (failure) throw failure;
   } catch (err) {
     await reader.cancel().catch(() => {});
     out.destroy();
-    await new Promise((resolve) => out.once("close", resolve)).catch(() => {});
+    if (!closed) await new Promise<void>((resolve) => { if (closed) resolve(); else out.once("close", () => resolve()); });
     try { unlinkSync(dest); } catch { /* never created */ }
     if (err instanceof Error && err.message === "image too large") throw err;
     throw new Error(`image download failed (${(err as Error)?.name ?? "error"})`);

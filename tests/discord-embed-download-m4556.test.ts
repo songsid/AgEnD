@@ -95,6 +95,31 @@ describe("downloadEmbedImage", () => {
   });
 });
 
+describe("the file stream (Neon Review #5308)", () => {
+  it("a destination that can't be written (a missing folder) rejects promptly and leaves nothing — never hangs", { timeout: 3000 }, async () => {
+    const d = dir(), dest = join(d, "missing", "x.png");
+    await expect(downloadEmbedImage("https://img.example/a.png", dest, { fetchImpl: (async () => image(new Uint8Array([1, 2, 3]))) as never,
+      lookup: lookupOf({ "img.example": [PUBLIC] }) })).rejects.toThrow(/image download failed/);
+    expect(readdirSync(d)).toEqual([]);
+  });
+  it("a large download through many backpressure waits leaks no listeners (no MaxListenersExceededWarning)", async () => {
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => { warnings.push(w.name); };
+    process.on("warning", onWarning);
+    try {
+      let sent = 0;
+      const chunk = new Uint8Array(64 * 1024);
+      const stream = new ReadableStream({ pull(c) { if (sent >= 200) { c.close(); return; } sent++; c.enqueue(chunk); } });   // 12.5 MiB
+      const dest = join(dir(), "big.png");
+      await downloadEmbedImage("https://img.example/big.png", dest, { fetchImpl: (async () => new Response(stream, { status: 200 })) as never,
+        lookup: lookupOf({ "img.example": [PUBLIC] }) });
+      expect(readFileSync(dest).byteLength).toBe(200 * 64 * 1024);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(warnings).not.toContain("MaxListenersExceededWarning");
+    } finally { process.off("warning", onWarning); }
+  });
+});
+
 describe("DNS rebinding (Fable #5308): the connection is pinned to public addresses", () => {
   it("a host that answers the check with a public address and the connection with 127.0.0.1 is refused; nothing reaches the local server", async () => {
     let hits = 0;
