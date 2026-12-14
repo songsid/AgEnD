@@ -287,8 +287,8 @@ describe("Files & changes (#3153 P1)", () => {
           throw new TypeError("Failed to fetch");
         },
       });
-      const format = (rows: unknown[]) => reviewMessage("w", "main", rows);
-      expect(await queue.sendReview("w", drafts, format)).toBe(false);
+      const format = (rows: unknown[], head: string) => reviewMessage("w", "main", rows, undefined, head);
+      expect(await queue.sendReview("w", drafts, format, undefined, requests.length ? "22222222" : "11111111")).toBe(false);
     };
     const x = { path: "X" }, y = { path: "Y" };
     const first = reload();
@@ -303,6 +303,7 @@ describe("Files & changes (#3153 P1)", () => {
     expect(requests).toHaveLength(3);
     const original = JSON.parse(requests[0]!);
     expect(original.message).toContain("**1. X · whole file**");
+    expect(original.message).toContain("working folder on 11111111");
     expect(original.clientId).toBeTruthy();
     expect(requests.slice(1)).toEqual([requests[0], requests[0]]);
 
@@ -560,4 +561,52 @@ describe("Files & changes (#3153 P1)", () => {
     expect([...doc.querySelectorAll(".ws-panel .seg-inline button")].map((b: any) => b.textContent)).toEqual(["變更", "檔案"]);
     expect(doc.querySelector(".ws-summary").textContent).toBe("5 個檔案有變更（main） · 1 個已隱藏");
   });
+});
+
+it("switches comparison, separates drafts and sends the selected task and commit in the review", async () => {
+  const comparison = { workspace: "f123456789abcdef", folder: "work", base: "head", sha: "abcd1234", head: "abcd1234", fork: "11111111", task: { code: "M-1", sha: "22222222" } };
+  const response: Record<string, [number, unknown]> = { "changes:": [200, { ...CHANGES, comparison }] };
+  serve(response);
+  const doc = await chat();
+  panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+  await settleAll();
+  const field = () => doc.querySelector(".ws-changes > .ws-editor textarea");
+  const pick = async (base: string, sha: string, workspace = comparison.workspace) => {
+    response["changes:"] = [200, { ...CHANGES, comparison: { ...comparison, base, sha, workspace } }];
+    const select = doc.querySelector(".ws-base select");
+    select.value = base;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await settleAll();
+    expect(calls.at(-1)).toContain("&base=" + encodeURIComponent(base));
+  };
+  expect(doc.querySelector(".ws-base").textContent).toContain("origin/main");
+  await pick("task", "22222222");
+  field().value = "Task note";
+  field().dispatchEvent(new Event("input", { bubbles: true }));
+  await settleAll();
+  // Same folder name, branch, task and commit in a different worktree.
+  await pick("task", "22222222", "abcdef1234567890");
+  expect(field().value).toBe("");
+  await pick("ref:origin/main", "11111111");
+  expect(field().value).toBe("");
+  await pick("task", "22222222");
+  expect(field().value).toBe("Task note");
+  doc.querySelector(".ws-send").click();
+  await settleAll();
+  expect(sent[0].message).toContain("branch main in w (work · f1234567)");
+  expect(sent[0].message).toContain("base #M-1 22222222 → working folder on abcd1234");
+  // @ts-expect-error app JS
+  const { reviewCard } = await import("../src/ui/workspace-review.js");
+  expect(reviewCard(sent[0].message, "w", String)).toContain("Since this task started (#M-1)");
+});
+
+it.each([null, { code: "M-2", sha: null }])("explains a missing task baseline (%j) and a missing local fork", async task => {
+  serve({ "changes:": [200, { ...CHANGES, comparison: { base: "head", task, fork: null } }] });
+  const doc = await chat();
+  panel.chatAgentMenuItems({ name: "w", inst: { name: "w" }, wide: true }).find((m: any) => m?.key === "workspace").onSelect();
+  await settleAll();
+  const picker = doc.querySelector(".ws-base");
+  expect(picker.querySelectorAll("option[disabled]")).toHaveLength(2);
+  expect(picker.textContent).toContain(task ? "No starting commit" : "hasn’t claimed a task");
+  expect(picker.textContent).toContain("No common starting commit");
 });

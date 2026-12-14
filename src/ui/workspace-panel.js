@@ -120,6 +120,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const pos = useRef({ scope: null, turn: null, last: 0 });
   const pending = useRef(null);
   const lastApply = useRef(0);
+  const selected = useRef("head");
   const changesTimer = useRef(0);
   const instance = open.instance;
   followRef.current = follow;
@@ -129,19 +130,28 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const loadChanges = async (automatic = false) => {
     const mine = ++changesGen.current;
     setChanges((c) => (c && c.instance === instance && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
-    const [r] = await Promise.all([read(instance, "changes"), review?.ready]);
+    const base = selected.current;
+    const extra = base === "head" ? "" : "&base=" + encodeURIComponent(base);
+    const [r] = await Promise.all([read(instance, "changes", undefined, extra), review?.ready]);
     if (review && !review.forBranch) return;
     if (!alive.current || mine !== changesGen.current) return;
     setChanges(previous => {
       const editor = previous?.review;
-      if (automatic && editor && (editor.focused || editor.notes.size) && previous.state === "ready") {
-        if (!r.ok) return { ...previous, refreshError: r.error, refreshing: false };
+      const editing = automatic && editor && (editor.focused || editor.notes.size);
+      if (!r.ok || base !== "head" && r.body.comparison?.base !== base) {
+        if ((editing || base !== "head") && previous?.state === "ready" && (!r.status || r.status >= 500 || r.error === "invalid")) {
+          selected.current = previous.body.comparison?.base || "head";
+          return { ...previous, refreshError: r.error || "failed", refreshing: false };
+        }
+        selected.current = "head";
+        return { state: "failed", error: r.error || "failed" };
+      }
+      if (editing && previous.state === "ready") {
         const before = previous.body;
-        const stale = before.patch !== r.body.patch || before.branch !== r.body.branch || JSON.stringify(before.files) !== JSON.stringify(r.body.files);
+        const stale = JSON.stringify(before.comparison) !== JSON.stringify(r.body.comparison) || before.patch !== r.body.patch || before.branch !== r.body.branch || JSON.stringify(before.files) !== JSON.stringify(r.body.files);
         return { ...previous, stale, refreshError: null, refreshing: false };
       }
-      if (!r.ok) return { state: "failed", error: r.error };
-      return { state: "ready", instance, body: r.body, review: r.body.repo ? review?.forBranch(r.body.branch) : null };
+      return { state: "ready", instance, body: r.body, review: r.body.repo ? review?.forBranch(r.body.branch, r.body.comparison) : null };
     });
   };
   const loadDir = async (path, automatic = false) => {
@@ -210,6 +220,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   useEffect(() => {
     alive.current = true; gen.current++; dirGen.current++; changesGen.current++;
     followRef.current = "off"; setFollow("off"); setHistory([]); setCurrent(null); setFile(null); setListing(null); setTab("changes");
+    selected.current = "head";
     ignoredRef.current = false; setShowIgnored(false);
     pos.current = { scope: null, turn: null, last: 0 }; pending.current = null;
     loadChanges();
@@ -302,6 +313,8 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     </div>
     ${follow !== "off" ? html`<${FollowStrip} history=${history} current=${current} info=${followInfo} pick=${(s) => { pause(); show(s, false); }} />` : null}
     <div class="pv-note ws-readonly" role="note">${t(review && tab === "changes" ? "review.read" : "chat.wsReadOnly")}</div>
+    ${tab === "changes" && review && changes?.body?.comparison ? html`<${BasePicker} info=${changes.body.comparison}
+      disabled=${changes.refreshing} choose=${value => { pause(); selected.current = value; loadChanges(); }} />` : null}
     ${tab === "changes" && changes?.refreshError ? html`<div class="pv-note ws-refresh-error" role="alert">${errText(changes.refreshError)}</div>` : null}
     ${tab === "changes" && changes?.stale ? html`<div class="pv-note ws-stale" role="status">${t("review.changed")} · <button type="button" class="btn btn-sm" onClick=${refresh}>${t("chat.wsRefresh")}</button></div>` : null}
     <div class="pv-panel-body show-code ws-body" onWheel=${pause} onTouchMove=${pause} onPointerDown=${pause}
@@ -366,6 +379,22 @@ export function numbered(lines) {
 }
 
 const pendingNotes = review => [...review.notes.values()].filter(n => n.text.trim());
+
+function BasePicker({ info, disabled, choose }) {
+  const { base, task, fork } = info;
+  const main = "origin/main";
+  return html`<div class="ws-base">
+    <label>${t("review.compare")}
+      <select value=${base} disabled=${!!disabled} onChange=${e => choose(e.currentTarget.value)}>
+        <option value="head">${t("review.base")}</option>
+        <option value="task" disabled=${!task?.sha}>${task ? t("review.task", "#" + task.code) : t("review.taskMissing")}</option>
+        <option value="ref:origin/main" disabled=${!fork}>${t("review.branch", main)}</option>
+      </select>
+    </label>
+    ${!task?.sha ? html`<small>${t(task ? "review.noStart" : "review.noTask")}</small>` : null}
+    <small>${t(fork ? "review.local" : "review.noFork", main)}</small>
+  </div>`;
+}
 
 function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
   const [, update] = useState(0);
@@ -460,18 +489,18 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     const busy = review.busy();
     draw();
     try {
-      await review.send(rows => reviewMessage(instance, c.branch, rows), () => {
+      await review.send((rows, head) => reviewMessage(instance, c.branch, rows, c.comparison, head), () => {
         review.drafts.sent(current);
         review.sent = busy ? "busy" : "sent";
         review.refresh?.();
-      });
+      }, c.comparison?.head?.slice(0, 8));
     } finally {
       review.sending = false;
       review.refresh?.();
     }
   };
   return html`<div class="ws-changes">
-    <div class="ws-summary">${!files.length ? t("chat.wsClean", c.branch || "HEAD") : t("chat.wsSummary", files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
+    <div class="ws-summary">${!files.length && (!c.comparison || c.comparison.base === "head") ? t("chat.wsClean", c.branch || "HEAD") : t("chat.wsSummary", files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
     ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
     <ul class="ws-change-list">${files}</ul>
     ${review && (files.length || review.notes.size || review.sent) ? html`

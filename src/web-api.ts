@@ -3667,7 +3667,19 @@ export function handleWebRequest(
         const ws = await workspaceRoot(workDir, getAgendHome());
         // The session must still be the same one when the answer goes out (it may have ended while git ran).
         const answer = async () => {
-          if (op === "changes") return { kind: "json" as const, body: await workspaceChanges(ws) };
+          if (op === "changes") {
+            const task = () => {
+              const board = ctx.scheduler?.db.board;
+              if (!board || taskBoardOffIn(ctx.fleetConfig, instance)) return null;
+              const { hidden } = boardHiding(ctx, linkRestricted(req, url, ctx));
+              const card = board.inProgress(instance).find(c => !hidden(c));
+              return card ? { code: card.code, sha: board.reviewBase(card.uuid, instance, ws.root) } : null;
+            };
+            const start = task();
+            const body = await workspaceChanges(ws, p.get("base") ?? "head", start);
+            if (JSON.stringify(start) !== JSON.stringify(task())) throw new WorkspaceError("invalid");
+            return { kind: "json" as const, body };
+          }
           // M-3765: `ignored=1` lists what git ignores too (each marked); soul.md at the top is listed either way.
           if (op === "list") return { kind: "json" as const, body: await workspaceList(ws, p.get("path") ?? "", { showIgnored: p.get("ignored") === "1" }) };
           if (op === "file") return { kind: "json" as const, body: await workspaceFile(ws, p.get("path")) };

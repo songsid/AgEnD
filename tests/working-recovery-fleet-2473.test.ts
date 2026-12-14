@@ -57,6 +57,9 @@ function fixture() {
   // A published General owner, so a regression that posts to General has somewhere to post. No General handler is driven.
   fm.daemons.set("general", { bootId: "general-fixture" }); fm.lifecycle.daemons.set("worker", d);
   const board = fm.scheduler.db.board, actor = { kind: "instance", name: "worker" } as const;
+  // This scratch folder has no repository. Keep the setup claim's Git lookup out of
+  // the recovery I/O assertion. workspace-route-3153 exercises the real reader.
+  board.setReviewHeadReader(async () => null);
   const created = board.createCards(actor, { cards: [{ title: "private task text", assignee: "worker" }] }).cards[0];
   board.moveCard(actor, created.code, "claimed"); const card = board.findCard(created.uuid);
   const old: any = { version: 1, managerBootId: "previous-manager", observedAt: 1, reason: "before_stop", lastActivityAt: 1,

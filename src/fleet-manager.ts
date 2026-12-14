@@ -196,7 +196,7 @@ import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
 import { lstat as lstatAsync } from "node:fs/promises";
-import { workspaceRoot } from "./agent-workspace.js";
+import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
 import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
 import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
@@ -30841,6 +30841,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private attachTaskBoard(db: SchedulerDb): void {
     this.taskBoardWaker?.stop();
     // #2303: each instance's cards at once, read at every claim (a fleet.yaml edit applies to the next one).
+    db.board.setReviewHeadReader(async name => {
+      const cfg = this.fleetConfig?.instances?.[name];
+      if (!cfg?.working_directory || cfg.runtime === "windows" || cfg.machine_id
+        || isGeneralInstance(this.fleetConfig, name) || resolveToolSet(cfg, name) === "coordinator") return null;
+      const root = cfg.working_directory.replace(/^~(?=$|\/)/, process.env.HOME ?? "~");
+      const ws = await workspaceRoot(root, getAgendHome());
+      const sha = await workspaceHead(ws.root);
+      return sha ? { root: ws.root, sha } : null;
+    });
     db.board.setCardLimit((name) => boardCardLimit(this.fleetConfig, name));
     // An instance with the task board switched off is handed no cards and sent no notices (read at each write and wake).
     db.board.setBoardOff((name) => taskBoardOffIn(this.fleetConfig, name));
