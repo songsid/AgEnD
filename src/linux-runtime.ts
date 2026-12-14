@@ -10,7 +10,7 @@ import { RUNTIME_PROTOCOL_VERSION, parseRuntimeInfo, runtimeInfoCompatible } fro
 export const LINUX_RUNTIME = "linux";
 // #5285 limits both launch modes to the first two Linux adapters, independently
 // of which providers can be installed or signed in on a Windows Runtime.
-const linuxAdapters = ["codex", "claude-code"] as const satisfies readonly CliId[];
+export const linuxAdapters = ["codex", "claude-code"] as const satisfies readonly CliId[];
 export type LinuxRuntimeTarget = {
   runtime: typeof LINUX_RUNTIME;
   machine_id: string;
