@@ -791,6 +791,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1218: an instance's Log steps, read on demand (null: no such instance; `{ enabled: false }`: the Log is off). */
   subagentRuns?(name: string): Promise<import("./subagent-service.js").SubagentAnswer>;
   logSteps?(name: string, q: import("./log-service.js").LogQuery): Promise<unknown>;
+  /** #3731: a fleet admin's answer to an ACP instance's waiting permission request, named by its step id; an error text, or null when applied. */
+  answerAcpPermission?(instance: string, stepId: string, decision: "allow" | "deny" | "cancel"): string | null;
   /** #1468: the prompt-cache expiry analysis for a window ("24h" | "7d" | "30d"); absent: not offered. */
   cacheReport?(window: string): Promise<unknown>;
   /** #2661: every instance's Office level (office-levels.ts), reused for a minute; null: web.office_levels is off. Absent: not offered. */
@@ -3784,6 +3786,34 @@ export function handleWebRequest(
       ctx.logger.error({ err: (err as Error).message, instance }, "Log steps read failed");
       json(res, 500, { error: "could not read the steps" });
     });
+    return true;
+  }
+
+  // ── #3731: answer an ACP instance's permission request, by the step id AgEnD gave it ──
+  // A fleet admin's only: never a guest, never over the public link (a Hub gateway request). The runner accepts only a step that still waits and
+  // was asked by the agent process running now (review must-fix 2); the agent's own JSON-RPC request id is never accepted here.
+
+  if (method === "POST" && path === "/ui/permission") {
+    (async () => {
+      try {
+        const body = await parseBody(req);
+        if (!permitWebContinuation(req, res, ctx)) return;
+        if (adminAdmissionOf(req, url, ctx) === null || gatewayRequestContext(req) || guestRequestOf(req)) { json(res, 403, { error: "admin_only" }); return; }
+        const instance = typeof body.instance === "string" ? body.instance : "";
+        const stepId = typeof body.step_id === "string" ? body.step_id : "";
+        const decision = body.decision;
+        if (!instance || instance.length > 128 || !stepId || stepId.length > 64 || (decision !== "allow" && decision !== "deny" && decision !== "cancel")) {
+          json(res, 400, { error: "instance, step_id and decision (allow | deny | cancel) are required" });
+          return;
+        }
+        if (!ctx.answerAcpPermission) { json(res, 404, { error: "not available" }); return; }
+        const problem = ctx.answerAcpPermission(instance, stepId, decision);
+        if (problem) { json(res, 409, { error: problem }); return; }
+        json(res, 200, { ok: true });
+      } catch (err) {
+        json(res, 400, { error: (err as Error).message });
+      }
+    })();
     return true;
   }
 
