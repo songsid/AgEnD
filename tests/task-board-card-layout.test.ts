@@ -8,7 +8,7 @@
  *  - the properties are three groups; "needs my confirmation" is a switch; the "Now" row is gone; Mark blocked is in the header;
  *  - nothing changes in what can be seen or edited, nor over a read-only link; both languages say it.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
@@ -64,6 +64,8 @@ beforeAll(async () => {
 afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 15, 12, 0, 0, 0));
   await p.unmount();
   i18n.setLang("en", { store: false });
   const ls = (globalThis as any).localStorage;
@@ -89,6 +91,7 @@ beforeEach(async () => {
   };
   app.applyStatus({ uptime: 1, instances: ["alpha", "beta", "gamma"].map((name) => ({ name, status: "running", state: "idle", execution_state: "idle" })) });
 });
+afterEach(() => { vi.useRealTimers(); });
 
 let mounts = 0;
 async function mount(display: Record<string, unknown> | null = null) {
@@ -417,7 +420,7 @@ describe("one invisible grid: label column, value column", () => {
 });
 
 describe("the timeline: what is said and done leads, the history is quiet", () => {
-  const at = (days: number, h = 10) => { const d = new Date(Date.now() - days * 86_400_000); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+  const at = (days: number, h = 10) => { const d = new Date(); d.setDate(d.getDate() - days); d.setHours(h, 0, 0, 0); return d.toISOString(); };
   const detailWith = (over: Record<string, unknown>) => {
     const base = handler;
     handler = (path, method, body) => {
@@ -509,7 +512,12 @@ describe("the timeline: what is said and done leads, the history is quiet", () =
     expect(els.filter((e) => e.localName === "a" && !e.hasAttribute("href")).length).toBe(0);
   });
 
-  it("a day change is a separator (Today / Yesterday / a date) only when the list spans days", async () => {
+  it.each([
+    ["just before midnight", new Date(2026, 10, 15, 23, 59, 59, 950)],
+    ["just after midnight", new Date(2026, 10, 16, 0, 0, 5, 0)],
+    ["midday", new Date(2026, 10, 15, 12, 0, 0, 0)],
+  ])("a day change is a separator (Today / Yesterday / a date) only when the list spans days (%s)", async (_label, now) => {
+    vi.setSystemTime(now);
     detailWith({ comments: [{ id: 1, author: "Ann", authorKind: "person", kind: "comment", text: "first", at: at(3) }, { id: 2, author: "Ann", authorKind: "person", kind: "comment", text: "second", at: at(1) }, { id: 3, author: "Ann", authorKind: "person", kind: "comment", text: "third", at: at(0) }], logs: [], history: [] });
     await mount(); await openCard("M-1");
     const labels = qa(".tl-day").map((d) => text(d));

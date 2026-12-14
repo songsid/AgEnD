@@ -725,10 +725,28 @@ describe("remote machine UI",()=>{
     });
     it("does not make a new pairing code on its own when the shown one expires; the card offers one on request",async()=>{
       pairingTtl=120;machines=[machine(idA,"Desktop")];await p.mount(h(Panel,{navKey:"runtime-zip-expiry"}));await settle(8);
-      button("Download Runtime for another PC (ZIP)").click();await settle(10);expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
-      await new Promise(done=>setTimeout(done,400));await settle(10);
-      expect(p.root.querySelector(".runtime-pair-code")).toBeNull();expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(1);   // not re-made behind the administrator's back
-      pairingTtl=60000;button("New code").click();await settle(10);expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(2);
+      vi.useFakeTimers({toFake:["Date","performance","setTimeout","clearTimeout","setInterval","clearInterval"]});
+      vi.setSystemTime(Date.parse("2026-12-14T12:00:00Z"));
+      const flush=async(n=6)=>{for(let i=0;i<n;i++)await vi.advanceTimersByTimeAsync(1);};
+      try{
+        const issuedAt=Date.now();
+        button("Download Runtime for another PC (ZIP)").click();await flush();
+        expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
+        const beforeExpiry=issuedAt+pairingTtl-Date.now()-1;
+        expect(beforeExpiry).toBeGreaterThan(0);
+        await vi.advanceTimersByTimeAsync(beforeExpiry);
+        expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
+        await vi.advanceTimersByTimeAsync(1);await flush();
+        expect(p.root.querySelector(".runtime-pair-code")).toBeNull();expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(1);   // not re-made behind the administrator's back
+        pairingTtl=60000;button("New code").click();await flush();
+        expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(2);
+      }finally{
+        const unmount=p.unmount();let done=false;const markDone=()=>{done=true;};unmount.then(markDone,markDone);
+        for(let i=0;i<64&&!done;i++)await vi.advanceTimersByTimeAsync(1);
+        await unmount;
+        await flush(2);
+        vi.useRealTimers();
+      }
     });
     it("measures a token's life from when the answer arrived, not by comparing the server's clock with the browser's (a skewed clock does not hide a valid command)",async()=>{
       enrollSkew=3_600_000;machines=[machine(idA,"Desktop")];await open("runtime-enroll-skew");      // the server's clock is an hour ahead of this browser's
