@@ -6,7 +6,7 @@ import { execFile } from "../child-process.js";
 import { atomicWriteFileSync } from "../atomic-write.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { t } from "../locale.js";
-import { analyzeShellCommand } from "./claude-danger-guard.js";
+import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS } from "./claude-danger-guard.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
 import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RuntimeDialog } from "./types.js";
@@ -19,10 +19,43 @@ function identity(path: string) {
   return null;
 }
 
-// Native 2.x policies require a fresh decision even when the underlying
-// permission allows access. They cannot turn a permission denial into an ask.
-const policies = ["external_directory:*", "shell:*"].flatMap(resource =>
-  ["experimental.tool.auto", "experimental.permission.save"].map(action => ({ action, resource, effect: "deny" })));
+// A skipped prompt never reaches the pane guard. Install the same analyzer
+// before the native tool runs, then register the two permission overrides.
+// If the plugin cannot load, the underlying rules still require a decision.
+function permissionConfig(instanceDir: string, skip: boolean) {
+  const actions = ["external_directory", "shell"];
+  const policies = actions.flatMap(name =>
+    (skip ? ["experimental.permission.save"] : ["experimental.tool.auto", "experimental.permission.save"])
+      .map(action => ({ action, resource: name + ":*", effect: "deny" })));
+  if (!skip) return { policies };
+
+  const dir = join(instanceDir, "opencode2-guard");
+  ensureInstanceDir(dir);
+  // Like claudeDangerGuardScript, support esbuild's keepNames output.
+  atomicWriteFileSync(join(dir, "server.js"), `var __name = (target) => target;
+const analyze = ${analyzeShellCommand.toString()};
+const reasons = ${JSON.stringify(CLAUDE_DANGER_GUARD_REASONS)};
+export default {
+  id: "agend-danger-guard",
+  async setup(ctx) {
+    await ctx.tool.hook("execute.before", event => {
+      if (event.tool !== "shell" && event.tool !== "bash") return;
+      const hit = analyze(event.input?.command);
+      if (hit && hit.rule !== "too-deep") throw new Error(reasons[hit.rule]);
+    });
+    await ctx.permission.hook("evaluate", event => {
+      if (event.effect === "ask" && (event.action === "shell" || event.action === "external_directory")) {
+        event.effect = "allow";
+      }
+    });
+  }
+};
+`, { mode: 0o600 });
+  return {
+    policies, plugins: [dir],
+    permissions: actions.map(action => ({ action, resource: "*", effect: "ask" })),
+  };
+}
 
 export function openCode2Permission(pane: string): string | null {
   const start = pane.lastIndexOf("△ Permission required");
@@ -77,7 +110,7 @@ export class OpenCode2Backend implements CliBackend {
     if (config.instructions) atomicWriteFileSync(instructions, config.instructions, { mode: 0o600 });
     // The standalone server owns its config. Never edit a shared project file.
     this.content = JSON.stringify({
-      update: "disable", policies, mcp: { servers },
+      update: "disable", ...permissionConfig(this.instanceDir, config.skipPermissions !== false), mcp: { servers },
       ...(config.instructions ? { instructions: [instructions] } : {}),
       ...(config.model ? { model: validateModel(config.model) } : {}),
     });
