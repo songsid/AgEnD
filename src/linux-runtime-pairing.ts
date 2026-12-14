@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { WebSocket } from "ws";
 import { LinuxMachineStore, type StoredLinuxMachine } from "./linux-runtime-store.js";
+import { validInventory, type LinuxInventory } from "./linux-runtime-inventory.js";
 import { validLinuxHello, type LinuxMachine } from "./linux-runtime.js";
 import { runtimeFingerprintFromHash, RUNTIME_PROTOCOL_VERSION } from "./runtime-protocol.js";
 
@@ -24,6 +25,7 @@ interface Request {
 interface Session {
   socket: WebSocket;
   alive: boolean;
+  inventory?: LinuxInventory;
   timer: NodeJS.Timeout;
 }
 
@@ -200,7 +202,15 @@ export class LinuxPairings {
       socket.on("pong", () => { session.alive = true; });
       socket.on("message", (data, binary) => {
         if (this.sessions.get(id) === session) {
-          // No post-hello client frames are supported until inventory lands.
+          try {
+            if (binary || !Buffer.isBuffer(data) || data.length > 8192) throw refused();
+            const frame = JSON.parse(data.toString());
+            if (fields(frame, ["v", "type", "inventory"]) && frame.v === RUNTIME_PROTOCOL_VERSION &&
+                frame.type === "inventory" && validInventory(frame.inventory)) {
+              session.inventory = frame.inventory;
+              return;
+            }
+          } catch { /* malformed updates end this session */ }
           this.remove(this.sessions, id, 1008);
           return;
         }
@@ -222,6 +232,14 @@ export class LinuxPairings {
         }
       });
     };
+  }
+
+  /** A disconnected machine never advertises cached readiness. */
+  inventory(id: string) {
+    const session = this.sessions.get(id);
+    if (session?.inventory && session.socket.readyState === session.socket.OPEN)
+      return structuredClone(session.inventory);
+    return undefined;
   }
 
   heartbeat() {

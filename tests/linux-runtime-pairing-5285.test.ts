@@ -82,6 +82,24 @@ function register(hub: RuntimeCoordinator, environment = "native") {
 }
 
 describe("dormant Linux pairing on the existing Runtime transport", () => {
+  it("keeps inventory on the active connection only and rejects private fields", async () => {
+    const hub = make(true), base = await listen(hub);
+    const { auth, id } = register(hub);
+    const first = await connect(base, auth, id);
+    const inventory = { accounts: [{ backend: "codex", name: "work", status: "ready", writable: false }], roots: [] };
+    const frame = { v: 1, type: "inventory", inventory };
+    first.ws.send(JSON.stringify(frame));
+    await vi.waitFor(() => expect(hub.linux!.inventory(id)).toEqual(inventory));
+    hub.linux!.inventory(id)!.accounts.pop();
+    expect(hub.linux!.inventory(id)).toEqual(inventory);
+    const next = await connect(base, auth, id);
+    expect(hub.linux!.inventory(id)).toBeUndefined();
+    const closed = once(next.ws, "close");
+    next.ws.send(JSON.stringify({ ...frame, inventory: { ...inventory, path: "/private" } }));
+    expect((await closed)[0]).toBe(1008);
+    expect(hub.linux!.inventory(id)).toBeUndefined();
+  });
+
   it("opens no listener and rejects Linux pairing by default without consuming Windows codes", async () => {
     const spy = vi.spyOn(NetServer.prototype, "listen");
     const hub = make(false);
