@@ -1,11 +1,11 @@
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, statSync, readFileSync, existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sceneAssetSuite, sceneLibraryPackLimit, SCENE_LIBRARY_PACKS } from "../src/scene-asset-suite.js";
 import { SceneAssetLibrary, SCENE_LIBRARY_LIMITS } from "../src/web-scene-asset-library.js";
-import { officeSkinPackLimit } from "../src/web-office-skins.js";
+import { checkSkinUpload, officeSkinPackLimit } from "../src/web-office-skins.js";
 import { createSceneStore } from "../src/web-scenes.js";
 
 vi.mock("node:fs", async load => {
@@ -213,6 +213,47 @@ describe("private dialogue fonts", () => {
   const upload = (data = bytes, file = fontFile) => ({
     ...assetPack(), fontFile: file, files: { ...assetPack().files, [file]: data.toString("base64") },
   });
+
+  it("charges both images and font against the per-pack byte limit", () => {
+    const { library, add } = setup();
+    const scene = add("alice");
+    const images = checkSkinUpload(assetPack(), "alice", Date.now());
+    if (!images.ok) throw new Error(images.error);
+    const total = images.record.bytes + bytes.length;
+    const original = SCENE_LIBRARY_LIMITS.packBytes;
+    try {
+      SCENE_LIBRARY_LIMITS.packBytes = total - 1;
+      expect(library.put("alice", scene, upload())).toMatchObject({ ok: false, status: 413, error: "skin_too_large" });
+      expect(library.list("alice", scene.id)).toEqual([]);
+      SCENE_LIBRARY_LIMITS.packBytes = total;
+      expect(library.put("alice", scene, upload()).ok).toBe(true);
+    } finally { SCENE_LIBRARY_LIMITS.packBytes = original; }
+  });
+
+  it("counts the stored font in the persisted library quota alongside the manifest and unique pictures", () => {
+    const { library, add, dir } = setup();
+    const scene = add("alice");
+    const put = library.put("alice", scene, upload());
+    if (!put.ok) throw new Error(put.error);
+    const folder = join(dir, "web-scene-assets", ownerDir("alice"), scene.id, put.id, put.sha);
+    const stored = readdirSync(folder);
+    expect(stored.filter(file => file.endsWith(".woff2"))).toHaveLength(1);
+    const total = stored.reduce((sum, file) => sum + statSync(join(folder, file)).size, 0);
+    expect(new SceneAssetLibrary(dir).list("alice", scene.id)).toEqual([{ id: put.id, sha: put.sha, bytes: total }]);
+  });
+
+  it("rejects noncanonical base64 even when the decoder recovers a valid WOFF2", () => {
+    const { library, add } = setup();
+    const scene = add("alice");
+    const pack = upload();
+    const encoded = bytes.toString("base64");
+    const malformed = encoded.slice(0, 8) + "!!!!" + encoded.slice(8);
+    expect(Buffer.from(malformed, "base64").equals(bytes)).toBe(true);
+    expect(library.put("alice", scene, { ...pack, files: { ...pack.files, [fontFile]: malformed } }))
+      .toMatchObject({ ok: false, status: 400, error: "skin_invalid" });
+    expect(library.list("alice", scene.id)).toEqual([]);
+  });
+
   it("pins the font to one owner, scene, complete member and version, separate from pictures", () => {
     const { library, add, dir } = setup();
     const a = add("alice"), b = add("alice");
