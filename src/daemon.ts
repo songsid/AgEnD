@@ -14,6 +14,7 @@ import type { ClaudeRequestObservation } from "./claude-request-observation.js";
 import { managedClaudeBinding } from "./claude-credential-launch.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { hasIdleSessionCheckpoint } from "./cli-registry.js";
 import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-conversation.js";
 import { checkpointGrokDelivery, type GrokDeliveryProof } from "./grok-delivery-proof.js";
 import { nativePaneToolRefusal } from "./native-pane-tools.js";
@@ -7808,7 +7809,7 @@ export class Daemon extends EventEmitter {
     // The discovery behind it is a CLI listing (1.x only; 2.x has no refreshSessionId):
     // it runs in the background (single-flight, at most once per
     // SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
-    if (snapshot.state === "idle" && (this.backend?.binaryName === "opencode" || this.backend?.binaryName === "opencode2")) {
+    if (snapshot.state === "idle" && hasIdleSessionCheckpoint(this.backend?.binaryName)) {
       this.checkpointSessionIdInBackground();
     }
 

@@ -29,8 +29,7 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
   } },
   { why: "delivery, turn resume, transcripts and usage reports: which CLIs write which kind of transcript or report", files: {
     // #3810 also nests the existing Claude/Codex transcript family under the Grok-owned idle alternative.
-    // M-4535 adds the OpenCode 1.x/2.x idle session-id checkpoint check.
-    "src/daemon.ts": 10, "src/delivery-reconciliation.ts": 2, "src/turn-resume.ts": 2, "src/backend/session-signals.ts": 1, "src/cache-ledger.ts": 1, "src/cache-service.ts": 5,
+    "src/daemon.ts": 9, "src/delivery-reconciliation.ts": 2, "src/turn-resume.ts": 2, "src/backend/session-signals.ts": 1, "src/cache-ledger.ts": 1, "src/cache-service.ts": 5,
     "src/transcript-sources.ts": 1, "src/usage-report.ts": 2, "src/usage-rollup.ts": 1,
     // AGEND-181: where agy's and grok's own records lie for the Log (one table keyed by CLI id).
     "src/log-transcript-paths.ts": 1,
