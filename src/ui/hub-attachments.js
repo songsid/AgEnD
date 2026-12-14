@@ -56,8 +56,12 @@ export function uploadRefusal(r) {
 }
 
 const uploadControllers = new Map();
-/** M-4524: abort an in-flight upload (removed from the composer or cancelled on its sending bubble). */
+const pendingUploads = new Set();
+const discardedUploads = new Set();
+/** M-4524: abort an in-flight upload (removed from the composer, stalled, or cancelled on its sending bubble)
+ *  and mark queued files discarded so later iterations in uploadChosen never start them. */
 export function abortUpload(key) {
+  if (pendingUploads.has(key)) discardedUploads.add(key);
   const ac = uploadControllers.get(key);
   if (!ac) return;
   uploadControllers.delete(key);
@@ -88,23 +92,29 @@ export async function uploadChosen(client, roomId, fileList, { current, set, ali
   const admitted = chosen.slice(0, room).map((file) => ({ file, key: `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
   // M-3311 (3): a long paste's chip keeps its text, for the Fleet chat's 「改為文字」 (PendingFiles' onAsText).
   if (admitted.length) set([...current(), ...admitted.map(({ file, key }) => ({ key, name: file.name, size: file.size, state: "uploading", file, loaded: 0, total: file.size || 0, ...(pastedTexts.has(file) ? { text: pastedTexts.get(file) } : {}) }))]);
-  for (const { file, key } of admitted) {
-    if (!going(key)) continue;
-    if (!wanted(key)) continue;
-    let r, last = 0;
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
-    if (ac) uploadControllers.set(key, ac);
-    const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (going(key) && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
-    try { r = await client.upload(roomId, file, { onProgress, ...(ac ? { signal: ac.signal } : {}) }); }
-    catch { r = { ok: false, status: 0, code: ac?.signal.aborted ? "aborted" : "unreachable" }; }
-    finally { if (ac && uploadControllers.get(key) === ac) uploadControllers.delete(key); }
-    if (r?.code === "aborted" || ac?.signal.aborted) continue;
-    if (!going(key)) continue;
-    if (r && r.ok && r.file) put(key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || file.size || 0, total: r.file.size || file.size || 0 });
-    else {
-      const text = hf("failed", file.name, uploadRefusal(r));
-      if (!(failed && failed(key, text))) { set(current().filter((f) => f.key !== key)); refusals.push(text); }
+  for (const { key } of admitted) pendingUploads.add(key);
+  try {
+    for (const { file, key } of admitted) {
+      if (discardedUploads.has(key)) { discardedUploads.delete(key); continue; }
+      if (!going(key)) continue;
+      if (!wanted(key)) continue;
+      let r, last = 0;
+      const ac = typeof AbortController === "function" ? new AbortController() : null;
+      if (ac) uploadControllers.set(key, ac);
+      const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (going(key) && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
+      try { r = await client.upload(roomId, file, { onProgress, ...(ac ? { signal: ac.signal } : {}) }); }
+      catch { r = { ok: false, status: 0, code: ac?.signal.aborted ? "aborted" : "unreachable" }; }
+      finally { if (ac && uploadControllers.get(key) === ac) uploadControllers.delete(key); }
+      if (ac?.signal.aborted) { discardedUploads.delete(key); continue; }
+      if (!going(key)) continue;
+      if (r && r.ok && r.file) put(key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || file.size || 0, total: r.file.size || file.size || 0 });
+      else {
+        const text = hf("failed", file.name, uploadRefusal(r));
+        if (!(failed && failed(key, text))) { set(current().filter((f) => f.key !== key)); refusals.push(text); }
+      }
     }
+  } finally {
+    for (const { key } of admitted) { pendingUploads.delete(key); discardedUploads.delete(key); }
   }
   return refusals;
 }

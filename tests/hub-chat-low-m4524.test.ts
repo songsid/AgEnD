@@ -314,7 +314,7 @@ describe("M-4524 item 17: upload progress real bar and Cancel", () => {
     expect(pg.root.querySelector(".hub-pending-files .file-chip")).toBeNull();
   });
 
-  it("hub-client upload XHR aborts cleanly and returns code 'aborted' when signal fires", async () => {
+  it("hub-client upload XHR returns 'aborted' on caller signal abort, and 'unreachable' on unsolicited XHR onabort", async () => {
     let xhrAborted = false;
     class FakeXhr {
       upload: Record<string, any> = {};
@@ -337,6 +337,130 @@ describe("M-4524 item 17: upload progress real bar and Cancel", () => {
     const r = await p;
     expect(xhrAborted).toBe(true);
     expect(r).toEqual({ ok: false, status: 0, code: "aborted" });
+
+    // Unsolicited transport abort (signal.aborted === false) must route as unreachable failure, not caller abort.
+    let rawXhr: any = null;
+    class UnsolicitedAbortXhr {
+      upload: Record<string, any> = {};
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      constructor() { rawXhr = this; }
+      open() {}
+      setRequestHeader() {}
+      send() { queueMicrotask(() => this.onabort?.()); }
+      abort() {}
+    }
+    const ac2 = new AbortController();
+    const r2 = await c.upload("room-weekly", new File([new Uint8Array(100)], "b.bin"), {
+      onProgress: () => {},
+      xhr: UnsolicitedAbortXhr as any,
+      signal: ac2.signal,
+    });
+    expect(ac2.signal.aborted).toBe(false);
+    expect(rawXhr).not.toBeNull();
+    expect(r2).toEqual({ ok: false, status: 0, code: "unreachable" });
+  });
+
+  it("unsolicited transport abort fails initial upload (chip removed + refusal) and retry upload (bubble failed)", async () => {
+    const att = await import("/ui/js/hub-attachments.js") as any;
+    let chips: any[] = [];
+    const fakeClient = {
+      upload: async (_r: string, _f: any, { signal }: any) => {
+        expect(signal.aborted).toBe(false);
+        return { ok: false, status: 0, code: "aborted" };
+      },
+    };
+    const refusals = await att.uploadChosen(fakeClient, "room-weekly", [new File([new Uint8Array(16)], "drop.png", { type: "image/png" })], {
+      current: () => chips,
+      set: (next: any[]) => { chips = next; },
+    });
+    expect(chips).toEqual([]);
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toContain("drop.png");
+
+    // Retry upload hitting unsolicited abort also transitions the bubble to out-failed.
+    const { pg, uploads } = await mountHubRoom("room-weekly", { lang: "en", holdUploads: true });
+    chooseFile(pg, "retry-abort.png");
+    await until(() => uploads.length === 1);
+    await type(msgIn(pg), "retry abort check");
+    sendBtn(pg);
+    await until(() => bubble(pg)?.querySelector('[data-act="cancelOut"]'));
+    uploads[0]!.finish("fail");
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+
+    // Next upload (Retry) rejects with AbortError without caller aborting signal.
+    const origFetch = g.fetch;
+    g.fetch = async (url: string, init?: any) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+      if (path === "/hub/v1/rooms/room-weekly/files" && init?.method === "POST") {
+        expect(init?.signal?.aborted).toBe(false);
+        const err = new Error("transport reset"); err.name = "AbortError";
+        throw err;
+      }
+      return origFetch(url, init);
+    };
+    fire(bubble(pg).querySelector('[data-act="retryOut"]'), "click");
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    expect(bubble(pg).querySelector(".out-file")!.dataset.state).toBe("failed");
+  });
+
+  it("stall aborts superseded initial and retry uploads before a new attempt starts; Cancel aborts latest and never posts", async () => {
+    const threadMod = await import("/ui/js/hub-room-thread.js") as any;
+    const prevStall = threadMod.hubOutboxTiming.stallMs;
+    threadMod.hubOutboxTiming.stallMs = 40;
+    try {
+      const { pg, posts, uploads } = await mountHubRoom("room-weekly", { lang: "en", holdUploads: true });
+      chooseFile(pg, "stalled.png");
+      await until(() => uploads.length === 1);
+      await type(msgIn(pg), "stall check");
+      sendBtn(pg);
+      // Wait for initial upload (attempt 0) to stall and mark the bubble failed.
+      await until(() => bubble(pg)?.classList.contains("out-failed"));
+      expect(uploads[0]!.aborted).toBe(true);
+
+      // Retry #1 (attempt 1): holds until stall, which must abort attempt 1 too.
+      fire(bubble(pg).querySelector('[data-act="retryOut"]'), "click");
+      await until(() => uploads.length === 2);
+      await until(() => bubble(pg)?.classList.contains("out-failed"));
+      expect(uploads[1]!.aborted).toBe(true);
+
+      // Retry #2 (attempt 2): now click Cancel while attempt 2 is active.
+      fire(bubble(pg).querySelector('[data-act="retryOut"]'), "click");
+      await until(() => uploads.length === 3 && bubble(pg)?.querySelector('[data-act="cancelOut"]'));
+      fire(bubble(pg).querySelector('[data-act="cancelOut"]'), "click");
+      await settle(25);
+
+      expect(uploads.map((u) => u.aborted)).toEqual([true, true, true]);
+      expect(bubble(pg)).toBeNull();
+      expect(posts).toHaveLength(0);
+    } finally {
+      threadMod.hubOutboxTiming.stallMs = prevStall;
+    }
+  });
+
+  it("cancelling a multi-file upload aborts the active file and prevents queued files from starting", async () => {
+    const { pg, posts, uploads } = await mountHubRoom("room-weekly", { lang: "en", holdUploads: true });
+    const input = pg.root.querySelector('.hub-room-page input[type="file"]') as any;
+    Object.defineProperty(input, "files", {
+      value: [
+        new File([new Uint8Array(1024)], "first.png", { type: "image/png" }),
+        new File([new Uint8Array(1024)], "second.png", { type: "image/png" }),
+      ],
+      configurable: true,
+    });
+    fire(input, "change");
+    await until(() => uploads.length === 1);
+    await type(msgIn(pg), "two files");
+    sendBtn(pg);
+    await until(() => bubble(pg)?.querySelector('[data-act="cancelOut"]'));
+
+    fire(bubble(pg).querySelector('[data-act="cancelOut"]'), "click");
+    await settle(30);
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.aborted).toBe(true);
+    expect(bubble(pg)).toBeNull();
+    expect(posts).toHaveLength(0);
   });
 
   it("Fleet chat-store: cancelOutgoing aborts XHR, drops bubble without posting or error toast, and lets next queued send proceed", async () => {

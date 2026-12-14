@@ -985,18 +985,35 @@ function outPatchFileIn(box, key, fields, attempt) {
   return true;
 }
 const reuploadControllers = new Map();
+function abortFileUploads(key) {
+  abortUpload(key);
+  const set = reuploadControllers.get(key);
+  if (!set) return;
+  reuploadControllers.delete(key);
+  for (const ac of set) { try { ac.abort(); } catch { /* already aborted */ } }
+}
 async function reuploadOut(box, client, roomId, f) {
   const was = f.attempt || 0, n = was + 1;
+  abortFileUploads(f.key);
   if (!f.file) { outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, ""), attempt: n }, was); return; }
   if (!outPatchFileIn(box, f.key, { state: "uploading", loaded: 0, id: null, attempt: n }, was)) return;
   const ac = typeof AbortController === "function" ? new AbortController() : null;
-  if (ac) reuploadControllers.set(f.key, ac);
+  if (ac) {
+    let set = reuploadControllers.get(f.key);
+    if (!set) { set = new Set(); reuploadControllers.set(f.key, set); }
+    set.add(ac);
+  }
   let r, last = 0;
   try {
     r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }, n); }, ...(ac ? { signal: ac.signal } : {}) });
   } catch { r = { ok: false, status: 0, code: ac?.signal.aborted ? "aborted" : "unreachable" }; }
-  finally { if (ac && reuploadControllers.get(f.key) === ac) reuploadControllers.delete(f.key); }
-  if (r?.code === "aborted" || ac?.signal.aborted) return;
+  finally {
+    if (ac) {
+      const set = reuploadControllers.get(f.key);
+      if (set) { set.delete(ac); if (!set.size) reuploadControllers.delete(f.key); }
+    }
+  }
+  if (ac?.signal.aborted) return;
   if (r && r.ok && r.file) outPatchFileIn(box, f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size }, n);
   else outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") }, n);
 }
@@ -1021,13 +1038,18 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
       const now = e.files.map((f) => `${f.key}:${f.state}:${f.loaded || 0}`).join("|");
       if (now !== seen) { seen = now; movedAt = Date.now(); }
       else if (Date.now() - movedAt > hubOutboxTiming.stallMs) {
-        // An upload with no progress: its file fails (cut off), so the bubble does, and the room's queue goes on.
+        // An upload with no progress: abort its in-flight request(s) before marking failed so superseded attempts stop.
+        for (const f of e.files) if (f.state !== "done") abortFileUploads(f.key);
         const why = t("chat.uploadNoConnection");                // the Fleet chat's own words for a cut-off upload
         box.patch(clientId, (x) => ({ ...x, files: x.files.map((f) => (f.state === "done" ? f : { ...f, state: "failed", error: hf("failed", f.name, why), attempt: (f.attempt || 0) + 1 })) }));
         continue;
       }
       const bad = e.files.find((f) => f.state === "failed");
-      if (bad) { box.patch(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
+      if (bad) {
+        for (const f of e.files) if (f.state !== "done") abortFileUploads(f.key);
+        box.patch(clientId, (x) => ({ ...x, files: x.files.map((f) => (f.state === "uploading" ? { ...f, state: "waiting", loaded: 0 } : f)), outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } }));
+        return;
+      }
       if (!e.files.some((f) => f.state !== "done")) break;
       await new Promise((res) => setTimeout(res, 150));
     }
@@ -1266,11 +1288,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const e = outTake(clientId);
     if (!e || e.bound || (e.outgoing.state !== "queued" && e.outgoing.state !== "sending")) return;
     if (!e.files.some((f) => f.state !== "done")) return;
-    for (const f of e.files) {
-      abortUpload(f.key);
-      const ac = reuploadControllers.get(f.key);
-      if (ac) { reuploadControllers.delete(f.key); try { ac.abort(); } catch { /* already aborted */ } }
-    }
+    for (const f of e.files) abortFileUploads(f.key);
     outbox.retire(clientId);
   };
   // The thread keeps its options from its first render: its buttons reach this render's handlers through here.

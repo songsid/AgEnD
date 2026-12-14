@@ -506,13 +506,13 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
             if (x.upload && typeof onProgress === "function") x.upload.onprogress = (e) => { try { onProgress(e.loaded || 0, e.lengthComputable ? e.total : (file?.size || 0)); } catch { /* the page's own */ } };
             x.onload = () => { clean(); let body = null; try { body = JSON.parse(x.responseText || "null"); } catch { body = null; } resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => body }); };
             x.onerror = () => { clean(); reject(new Error("network")); };
-            x.onabort = () => { clean(); const err = new Error("aborted"); err.name = "AbortError"; reject(err); };
+            x.onabort = () => { clean(); reject(new Error("aborted")); };
             x.send(file);
           });
-        } catch (err) { return { ok: false, status: 0, code: err?.name === "AbortError" || signal?.aborted ? "aborted" : "unreachable" }; }
+        } catch { return { ok: false, status: 0, code: signal?.aborted ? "aborted" : "unreachable" }; }
       } else {
         try { r = await fetchImpl(url, { method: "POST", headers, credentials: "same-origin", cache: "no-store", body: file, ...(signal ? { signal } : {}) }); }
-        catch (err) { return { ok: false, status: 0, code: err?.name === "AbortError" || signal?.aborted ? "aborted" : "unreachable" }; }
+        catch { return { ok: false, status: 0, code: signal?.aborted ? "aborted" : "unreachable" }; }
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
