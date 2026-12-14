@@ -629,11 +629,14 @@ it hear when the agents in its room messaged each other (`traffic`) and when one
 from a connection's allowed users or their guest grant deletes their scenes and saved state.
 
 Test Room face dialogue (#5247) shows as many lines as fit, paging at punctuation unless a phrase alone is too long.
-With `talkDock`, a face dock in `talk.open` or `talk.anchor` may include `style`. Omit it for theme defaults. The box is
-transparent so the scene supplies the backdrop. Optional fields are `color` (text), `background` (controls), `edge` and
-`primary` (Send), all #RGB or #RRGGBB, `font` (serif, sans-serif, system-ui, monospace or cursive), `maxSize` (12–40 px),
-`radius` (0–24 px) and `inputInset` (0–0.5 of the width reserved on the right for a portrait). Use numbers without units.
-History and Close sit above the box. Leave space there when designing a scene.
+With `talkDock`, a face dock in `talk.open` or `talk.anchor` may include `style`. Omit it for theme defaults. The scene
+supplies the backdrop. Use #RGB or #RRGGBB for `color` (text). For `background` (controls), `edge`, `primary` (Send),
+`hover` (control background), `disabled` (an object with `background` and/or `color`), `marker` (next page) and
+`historyBackground`, you can also use #RGBA or #RRGGBBAA with an alpha of at least 4 in #RGBA or 40 in #RRGGBBAA. History uses the dock's
+text, font, background, edge and radius unless you override its background. Choose `font` from serif, sans-serif,
+system-ui, monospace or cursive. Use unitless numbers for `maxSize` (12–40 px), `leading` (1.2–2.0 times the font
+size, a ceiling on automatic line spacing), `radius` (0–24 px), `edgeWidth` (0–3 px) and `inputInset` (0–0.5 of the
+width reserved on the right for a portrait). History and Close sit above the box. Leave space there in the scene.
 
 In Test Room (#5248), drop a PNG, JPEG, GIF or WebP image on the face dialogue or the dialogue beside the stage,
 or paste it into the message field. Remove a thumbnail before Send to leave it out. Chat attachment limits apply.
