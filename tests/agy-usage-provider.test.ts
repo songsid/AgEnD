@@ -1,3 +1,4 @@
+import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -245,6 +246,48 @@ describe("fetchAntigravityUsage asks for the models' quotas beside the summary (
   it("uses a working alternate quota endpoint after a denial", async () => {
     summaries(n => n === 1 ? denied("SUBSCRIPTION_REQUIRED") : json(summary142));
     expect((await fetchAntigravityUsage()).metrics).toHaveLength(2);
+  });
+  it("keeps the ordinary empty quota hint without a prior denial", async () => {
+    summaries(() => json({}));
+    expect(await fetchAntigravityUsage()).toMatchObject({ status: "ok", metrics: [], hintI18n: { key: "usage.hint.no_quota" } });
+  });
+  describe.each([false, true])("quota fallback with cached usage = %s", cached => {
+    afterEach(() => { vi.useRealTimers(); setUsageFetcherForTests(null); });
+    async function snapshot(failure: () => ReturnType<typeof fetchAntigravityUsage>) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let read = failure;
+      setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
+        providers: [{ id: "antigravity", name: "Antigravity", ...await read() }] }));
+      if (cached) {
+        summaries(() => json(summary142));
+        read = () => fetchAntigravityUsage();
+        expect((await getUsageSnapshot()).providers[0]!.metrics).toHaveLength(2);
+        vi.setSystemTime(Date.now() + 600_000);
+        read = failure;
+      }
+      return (await getUsageSnapshot()).providers[0]!;
+    }
+    it.each([
+      ["SUBSCRIPTION_REQUIRED", "usage.error.agy_subscription_required"],
+      ["RATE_LIMIT_POLICY_DENIED", "usage.error.agy_access_denied"],
+    ])("preserves %s when the alternate supplies no metrics", async (reason, key) => {
+      const row = await snapshot(() => {
+        summaries(n => n === 1 ? denied(reason) : reason === "SUBSCRIPTION_REQUIRED" ? json({}) : new Response(null, { status: 503 }));
+        return fetchAntigravityUsage();
+      });
+      if (cached) {
+        expect(row).toMatchObject({ status: "ok", staleCause: "error", hintI18n: { key } });
+        expect(row.metrics).toHaveLength(2);
+      } else {
+        expect(row).toMatchObject({ status: "error", errorI18n: { key } });
+        expect(row.transient).not.toBe(true);
+      }
+    });
+    it("keeps a real rate limit transient", async () => {
+      const row = await snapshot(async () => ({ status: "error", metrics: [], error: "Rate limited", hint: "retry-after:60" }));
+      if (cached) expect(row.staleCause).toBe("transient");
+      else expect(row).toMatchObject({ transient: true, errorI18n: { key: "usage.error.rate_limited_transient" } });
+    });
   });
   it.each(["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "NETWORK_RESTRICTED", "private reason", "X".repeat(100), ""])(
     "only exposes a bounded reason code for 403 (%s)", async reason => {

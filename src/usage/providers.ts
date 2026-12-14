@@ -1242,6 +1242,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
       const budgetMs = providerDeadlineMs - (performance.now() - startedAt) - AGY_MODELS_DEADLINE_MARGIN_MS;
       const [modelList, assist] = await Promise.all([models.within(budgetMs), codeAssist.within(budgetMs)]);
       const metrics = agyPoolMetrics(agyUsageBuckets(body ?? {}, modelList));
+      if (denied && !metrics.length) continue; // An empty summary cannot resolve a previous permission denial.
       const plan = agyPlan(assist);
       return metrics.length
         ? { status: "ok", plan, metrics }

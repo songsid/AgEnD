@@ -377,7 +377,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
-    if (p.status === "error" && /rate.?limit/i.test(p.error ?? "")) {
+    if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
       const retryAfterMatch = p.hint?.match(/^retry-after:(\d+)$/);
       if (retryAfterMatch) {
