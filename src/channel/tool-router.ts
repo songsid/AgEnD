@@ -1,5 +1,5 @@
 import { replyPreviews, replyPreviewText } from "../reply-preview-spec.js";
-import { resolve, sep, join } from "node:path";
+import { basename, resolve, sep, join } from "node:path";
 import { realpathSync, existsSync, readFileSync } from "node:fs";
 import yaml from "js-yaml";
 import type { ChannelAdapter } from "./types.js";
@@ -61,6 +61,8 @@ export function routeToolCall(
     /** M-4302 P3: a Telegram secret ask's link button (the fleet's, like replyButtons). */
     urlButtons?: Array<{ label: string; url: string }>;
     prepareFiles?(paths: readonly string[]): Promise<import("../contact-auth-files.js").ContactFileLease | undefined>;
+    /** Only an adapter send failure, never a validation or beforeSend refusal. */
+    replySendFailed?(part: "message" | "file"): void;
     replyFinished?(): Promise<void>;
     downloadAttachment?(fileId: string): Promise<string>;
     beforeSend?(): void;
@@ -99,9 +101,21 @@ export function routeToolCall(
       void (async () => {
         const lease = extra.prepareFiles ? await extra.prepareFiles(files) : undefined;
         if (lease) args.files = lease.paths;
+        const post = async <T>(send: () => Promise<T>, fileIndex?: number): Promise<T> => {
+          extra.beforeSend?.();
+          try { return await send(); }
+          catch (error) {
+            extra.replySendFailed?.(fileIndex === undefined ? "message" : "file");
+            if (fileIndex === undefined) throw error;
+            // The text and all earlier files are confirmed. Use the caller's names, never lease paths.
+            const names = files.slice(fileIndex).map(path => JSON.stringify(basename(path)));
+            const skipped = names.length > 1 ? ` Not attempted: ${names.slice(1).join(", ")}.` : "";
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new Error(`Reply text delivered. File delivery failed for ${names[0]}.${skipped} Retry only missing files, do not resend the text. Details: ${detail}`);
+          }
+        };
         try {
-        extra.beforeSend?.();
-        const sent = await (stickers.length
+        const sent = await post(() => stickers.length
           ? adapter.sendStickers!(chatId, stickers, { ...sendOpts, text })
           : adapter.sendText(chatId, text, sendOpts));
         // Text and attachments are separate platform messages, so `messageId`
@@ -110,9 +124,8 @@ export function routeToolCall(
         // and cannot tell that from a dropped attachment. The ids already come
         // back from sendFile; they were being thrown away.
         const attachmentMessageIds: string[] = [];
-        for (const filePath of lease?.paths ?? files) {
-          extra.beforeSend?.();
-          const file = await adapter.sendFile(chatId, filePath, { threadId: replyThreadId });
+        for (const [index, filePath] of (lease?.paths ?? files).entries()) {
+          const file = await post(() => adapter.sendFile(chatId, filePath, { threadId: replyThreadId }), index);
           if (file?.messageId) attachmentMessageIds.push(file.messageId);
         }
         // Omitted entirely for a reply with no files, so the ordinary result

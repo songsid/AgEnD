@@ -1933,15 +1933,23 @@ export class TopicCommands {
     return instanceName;
   }
 
-  /** Create Telegram topics for instances that don't have topic_id */
   async autoCreateTopics(): Promise<void> {
-    if (!this.ctx.fleetConfig?.channel?.group_id) return;
-    const botToken = process.env[this.ctx.fleetConfig.channel.bot_token_env];
-    if (!botToken) return;
+    const pending = await this.createMissingTopics();
+    if (!pending.size) return;
+    for (const [name, id] of pending) this.ctx.fleetConfig!.instances[name].topic_id = id;
+    this.ctx.saveFleetConfig();
+  }
 
-    let configChanged = false;
+  /** Resolve missing bindings without mutating live config. Reload checks the batch after the last platform call. */
+  async createMissingTopics(only?: ReadonlySet<string>): Promise<Map<string, number | string>> {
+    const pending = new Map<string, number | string>();
+    if (!this.ctx.fleetConfig?.channel?.group_id) return pending;
+    const botToken = process.env[this.ctx.fleetConfig.channel.bot_token_env];
+    if (!botToken) return pending;
+
     const channels = this.ctx.fleetConfig?.channels ?? (this.ctx.fleetConfig?.channel ? [this.ctx.fleetConfig.channel] : []);
     for (const [name, config] of Object.entries(this.ctx.fleetConfig.instances)) {
+      if (only && !only.has(name)) continue;
       // Native headless runtimes currently publish through shared web chat, not an external channel binding.
       if (config.runtime === "windows") continue;
       if (config.topic_id != null) continue;
@@ -1967,12 +1975,11 @@ export class TopicCommands {
             this.ctx.logger.warn({ name }, "Discord general has no valid general_channel_id — skipping topic bind (set channel.options.general_channel_id)");
             continue;
           }
-          config.topic_id = gcid;
+          pending.set(name, gcid);
         } else {
-          config.topic_id = 1;
+          pending.set(name, 1);
         }
-        configChanged = true;
-        this.ctx.logger.info({ name, topicId: config.topic_id, platformType: owner.type }, "Bound to General topic");
+        this.ctx.logger.info({ name, topicId: pending.get(name), platformType: owner.type }, "Resolved General topic");
         continue;
       }
 
@@ -1986,17 +1993,14 @@ export class TopicCommands {
       try {
         const topicName = basename(config.working_directory);
         const threadId = await this.ctx.createForumTopic(topicName);
-        config.topic_id = threadId;
-        configChanged = true;
-        this.ctx.logger.info({ name, topicId: config.topic_id, topicName }, "Auto-created Telegram topic");
+        pending.set(name, threadId);
+        this.ctx.logger.info({ name, topicId: threadId, topicName }, "Auto-created topic");
       } catch (err) {
         this.ctx.logger.warn({ name, err }, "Failed to auto-create topic");
       }
     }
 
-    if (configChanged) {
-      this.ctx.saveFleetConfig();
-    }
+    return pending;
   }
 
   /**
