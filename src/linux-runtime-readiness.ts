@@ -1,6 +1,6 @@
 /** Target side only. The local operator supplies this allowlist. Never populate
  * it from a Fleet request. A workspace is a launch location, not a sandbox. */
-import { execFile } from "node:child_process";
+import { execFile } from "./child-process.js";
 import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { nativeProvider, parseNativeAuthResult, type NativeSandbox } from "./windows-cli-providers.js";
