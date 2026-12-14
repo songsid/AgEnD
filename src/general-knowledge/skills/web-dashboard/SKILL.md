@@ -301,6 +301,7 @@ Access & security → **Shared pages** lists the live ones.
 then its model and effort, and confirm. Nothing changes before confirmation. Each backend's saved account settings
 are kept; a stopped room stays stopped. For a restricted room, the confirmation explains guard coverage: an uncovered
 backend or version runs with its normal permissions; contact approval still applies.
+In a ClassicBot room, `/effort` saves the level for that room before any restart.
 At 70% context, quick actions **Compact** and **Clear…** appear. `/raw <text>` (an admin session, the public link's too since M-3278; never a guest there) passes text to the CLI
 unwrapped.
 

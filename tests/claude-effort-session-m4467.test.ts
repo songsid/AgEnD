@@ -378,7 +378,7 @@ describe("applyEffort on a Claude agent: its own effort, never the profile's", (
     await vi.advanceTimersByTimeAsync(CLAUDE_EFFORT_IDLE_POLL_MS * 3);
     expect(f.fm.restartSingleInstance).toHaveBeenCalledTimes(1);
   });
-  it("a ClassicBot room (its launch does not carry the effort): not confirmed is said, never restarted into the old one", async () => {
+  it("a session without a saved configuration reports an unconfirmed change and does not restart", async () => {
     const f = fleet({ outcome: "not_confirmed", reason: "picker", restored: false });
     expect(await f.fm.applyClaudeEffortInSession("room", "low")).toMatch(/room didn't apply effort `low` in its running session, so nothing changed/);
     expect(f.fm.restartSingleInstance).not.toHaveBeenCalled();
