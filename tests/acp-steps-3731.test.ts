@@ -480,9 +480,11 @@ describe("the other strings the CLI supplies are labels too: one line, masked, b
     const s = store();
     s.beginTurn("1", "go", undefined, WIRE);
     s.apply({ kind: "permission", requestId: "n1", tool: { title: "write", kind: "edit" },
-      options: [{ id: "a", name: `Allow\n${TOKEN}`, kind: "allow_once" }, { id: "r", name: "x".repeat(300), kind: "reject_once" }, { id: "e", name: "", kind: "reject_once" }] });
-    const names = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!.options!.map(o => o.name);
-    expect(names).toEqual(["Allow [REDACTED]", "x".repeat(80), "reject_once"]);
+      options: [{ id: "a", name: `Allow\n${TOKEN}`, kind: "allow_once" }, { id: "r", name: "x".repeat(300), kind: "reject_once" }, { id: `e ${TOKEN}`, name: "", kind: "reject_once" }] });
+    const options = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!.options!;
+    expect(options.map(o => o.name)).toEqual(["Allow [REDACTED]", "x".repeat(80), "reject_once"]);
+    expect(options.map(o => o.id)).toEqual(["a", "r", expect.stringMatching(/^h[0-9a-f]{16}$/)]);   // an option id that is not a plain id is a digest on the step
+    expect(s.pendingPermissions()[0]!.options.map(o => o.id)).toEqual(["a", "r", `e ${TOKEN}`]); // the answer still names the CLI's own id
   });
 
   it("the answer recorded on a permission step", () => {
