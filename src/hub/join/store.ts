@@ -61,10 +61,19 @@ export class CompanyJoinRecords {
   }
   insert(record: JoinRecord): void {
     if (!this.db.inTransaction) throw new HubProtocolError("uncertain");
-    this.db.prepare("DELETE FROM hub_company_join_requests WHERE retain_until<=?").run(this.now());
-    const count = (this.db.prepare("SELECT COUNT(*) n FROM hub_company_join_requests").get() as { n: number }).n;
+    const now = this.now(), total = () => (this.db.prepare("SELECT COUNT(*) n FROM hub_company_join_requests").get() as { n: number }).n;
+    this.db.prepare("DELETE FROM hub_company_join_requests WHERE retain_until<=?").run(now);
+    let count = total();
+    // S-394: only when the cap would refuse, make room from requests nobody took up — no person bound, nothing issued — whose
+    // ten-minute outer deadline has passed, oldest first. Unauthenticated push (and cancel) rows otherwise held the table for
+    // the audit days and refused real redemptions. Without cap pressure they stay readable as before; a bound row never goes.
+    if (count >= 1024) {
+      this.db.prepare(`DELETE FROM hub_company_join_requests WHERE id IN (SELECT id FROM hub_company_join_requests
+        WHERE person IS NULL AND json_extract(body,'$.issuedHash') IS NULL AND outer_deadline<=? ORDER BY outer_deadline, rowid LIMIT ?)`).run(now, count - 1023);
+      count = total();
+    }
     if (count >= 1024) throw new HubProtocolError("backpressure");
-    const pending = (this.db.prepare("SELECT COUNT(*) n FROM hub_company_join_requests WHERE stage='pending' AND outer_deadline>?").get(this.now()) as { n: number }).n;
+    const pending = (this.db.prepare("SELECT COUNT(*) n FROM hub_company_join_requests WHERE stage='pending' AND outer_deadline>?").get(now) as { n: number }).n;
     if (pending >= 256) throw new HubProtocolError("backpressure");
     this.db.prepare("INSERT INTO hub_company_join_requests VALUES(?,?,?,?,?,?)").run(record.binding.requestId, null, record.stage,
       record.outerDeadline, record.retainUntil, canonicalArguments(record));
