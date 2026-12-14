@@ -1,0 +1,144 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, readdirSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validInventory } from "../src/linux-runtime-inventory.js";
+import { linuxInventory, linuxReadiness, type LinuxPolicy, type LinuxSelection } from "../src/linux-runtime-readiness.js";
+
+describe.runIf(process.platform === "linux")("Linux target preflight", () => {
+  let home: string, policy: LinuxPolicy, request: LinuxSelection;
+  // This fixture is a shell builtins-only responder. No provider executable is called.
+  function script(body: string) {
+    writeFileSync(join(home, "fixture-status-only"), "#!/bin/sh\n" + body, { mode: 0o700 });
+  }
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "linux-location-"));
+    vi.stubEnv("AGEND_HOME", home);
+    vi.stubEnv("CODEX_API_KEY", "fixture");
+    for (const name of ["default", "work", "projects", "projects/repo"]) mkdirSync(join(home, name), { mode: 0o700 });
+    const executable = join(home, "fixture-status-only");
+    script(`
+      test -z "$CODEX_API_KEY" || exit 2
+      case "$*" in
+        "login status") test "$CODEX_HOME" = "$HOME/work" || exit 2
+          echo "Logged in using ChatGPT" >&2 ;;
+        "auth status") test "$CLAUDE_CONFIG_DIR" = "$HOME/default" || exit 2
+          echo '{"loggedIn":true,"email":"private@example.com"}' ;;
+        *) exit 2 ;;
+      esac`);
+    policy = { machineId: randomUUID(), home, roots: [{ id: "src", path: join(home, "projects") }], accounts: [
+      { backend: "codex", name: "work", executable, profile: join(home, "work") },
+      { backend: "claude-code", name: "default", executable, profile: join(home, "default") },
+    ] };
+    request = { backend: "codex", name: "work", agentId: randomUUID(), workspace: { kind: "private" } };
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("uses the exact profile for each adapter and projects only public aliases", async () => {
+    expect(await linuxInventory(policy)).toEqual({
+      accounts: [
+        { backend: "codex", name: "work", status: "ready", writable: false },
+        { backend: "claude-code", name: "default", status: "ready", writable: false },
+      ], roots: [{ id: "src", writable: false }],
+    });
+    expect((await linuxReadiness(policy, request)).env).toEqual({ HOME: home, CODEX_HOME: join(home, "work") });
+    await expect(linuxReadiness(policy, { ...request, name: "default" })).rejects.toThrow("unknown-account");
+    policy.accounts.pop();
+    await expect(linuxReadiness(policy, { ...request, backend: "claude-code", name: "default" })).rejects.toThrow("unknown-account");
+  });
+
+  it("checks again after sign-out, malformed status, removed profile and missing executable", async () => {
+    await linuxReadiness(policy, request);
+    script('echo "Not logged in" >&2; exit 1');
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("signed-out");
+    script('echo "private@example.com"');
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unknown");
+    script('echo "Logged in"; exit 1');
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unknown");
+    script('echo "Logged in"');
+    rmSync(join(home, "work"), { recursive: true });
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unknown");
+    rmSync(join(home, "fixture-status-only"));
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("missing");
+  });
+
+  it("keeps private workspaces separate, owner-only and read-only by default", async () => {
+    const first = await linuxReadiness(policy, request);
+    expect(first.permission).toBe("read-only");
+    expect((await linuxReadiness({ ...policy, machineId: randomUUID() }, request)).cwd).not.toBe(first.cwd);
+    expect(statSync(first.cwd).mode & 0o777).toBe(0o700);
+    expect((await linuxReadiness(policy, request)).cwd).toBe(first.cwd);
+    expect((await linuxReadiness(policy, { ...request, agentId: randomUUID() })).cwd).not.toBe(first.cwd);
+    chmodSync(first.cwd, 0o755);
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("location-unavailable");
+    await expect(linuxReadiness(policy, { ...request, agentId: ".." })).rejects.toThrow("invalid-agent");
+  });
+
+  it("leaves no files or directories behind when permission is refused", async () => {
+    const before = readdirSync(home, { recursive: true });
+    request.permission = "workspace-write";
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unsupported-permission");
+    policy.accounts[0].writable = true;
+    request.workspace = { kind: "project", root: "src", relative: "repo" };
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unsupported-permission");
+    expect(readdirSync(home, { recursive: true })).toEqual(before);
+  });
+
+  it("requires both local write grants and refuses unsupported access", async () => {
+    request.workspace = { kind: "project", root: "src", relative: "repo" };
+    request.permission = "workspace-write";
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unsupported-permission");
+    policy.accounts[0].writable = true;
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("unsupported-permission");
+    policy.roots[0].writable = true;
+    expect(await linuxReadiness(policy, request)).toMatchObject({ cwd: join(home, "projects/repo"), permission: "workspace-write" });
+    await expect(linuxReadiness(policy, { ...request, permission: "full" as never })).rejects.toThrow("unsupported-permission");
+  });
+
+  it("refuses a policy root below a symlinked parent even when the leaf is a real directory", async () => {
+    symlinkSync(join(home, "projects"), join(home, "alias"));
+    policy.roots[0].path = join(home, "alias", "repo");
+    request.workspace = { kind: "project", root: "src", relative: "" };
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("location-unavailable");
+    policy.roots[0].path = join(home, "projects", "repo");
+    expect((await linuxReadiness(policy, request)).cwd).toBe(policy.roots[0].path);
+  });
+
+  it("reports a group-writable CLI binary as missing", async () => {
+    chmodSync(policy.accounts[0].executable, 0o775);
+    expect((await linuxInventory(policy)).accounts[0].status).toBe("missing");
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("missing");
+  });
+
+  it("rejects unknown roots, missing folders, traversal, links and mutable components", async () => {
+    const project = (relative: string, root = "src") =>
+      linuxReadiness(policy, { ...request, workspace: { kind: "project", relative, root } });
+    await expect(project("repo", "missing")).rejects.toThrow("location-unavailable");
+    symlinkSync(home, join(home, "projects/link"));
+    for (const rel of ["missing", "../work", "/repo", "repo/.", "link/work", "repo\\folder", "repo//file"])
+      await expect(project(rel)).rejects.toThrow("location-unavailable");
+    chmodSync(join(home, "projects"), 0o777);
+    await expect(project("repo")).rejects.toThrow("location-unavailable");
+    chmodSync(join(home, "projects"), 0o700);
+    vi.spyOn(process, "getuid").mockReturnValue(12345678);
+    await expect(project("repo")).rejects.toThrow();
+  });
+
+  it("rejects duplicate and oversized manifests and unexpected metadata", async () => {
+    const inv = await linuxInventory(policy);
+    expect(validInventory(inv)).toBe(true);
+    for (const patch of [
+      { roots: Array(17).fill(0).map((_, i) => ({ id: String(i), writable: false })) },
+      { roots: [...inv.roots, ...inv.roots] }, { accounts: [...inv.accounts, ...inv.accounts] },
+      { roots: policy.roots }, { accounts: [{ ...inv.accounts[0], name: "../secret" }] },
+      { accounts: [{ ...inv.accounts[0], backend: "other" }] }, { output: "private" },
+    ]) expect(validInventory({ ...inv, ...patch })).toBe(false);
+    policy.accounts.push(policy.accounts[0]);
+    await expect(linuxInventory(policy)).rejects.toThrow("invalid-policy");
+  });
+});

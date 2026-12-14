@@ -177,6 +177,17 @@ export class AgentSecretStore {
     return protect(() => secretDirectory(this.root, false) && this.openDirectory(false) ? work(this.directory) : null);
   }
 
+  /**
+   * M-4539: throws when removePartition would refuse now (a Hub store, writes held, the write lock not to be had), so a
+   * removal asks before it stops, cleans up or discards anything. removePartition still asks again at the commit.
+   */
+  assertRemovable(assertWritable: () => void): void {
+    if (this.hub) throw new AgentSecretError("refused");
+    if (!secretDirectory(this.root, false) || !secretDirectory(this.directory, false)) return;
+    assertWritable();
+    this.withRootWrite(() => undefined);
+  }
+
   /** Detach the partition before publishing the removal, and restore it if that save fails. */
   removePartition(persist: () => void, assertWritable: () => void): boolean {
     if (this.hub) throw new AgentSecretError("refused");
