@@ -101,10 +101,10 @@ describe("OpenCode 2 host backend", () => {
     const dialogs = new OpenCode2Backend("/unused").getRuntimeDialogs();
     const active = (body: string) => dialogs.filter(d =>
       d.isActive!("△ Permission required\n ┃  " + body + "\n ┃ Allow once   Reject    ctrl+f fullscreen  ⇆ select  enter confirm"));
-    for (const body of ["$ find . -delete", "$ cd $dir", "$ cd test && rm a"]) {
+    for (const body of ['$ echo "Allow once" && cd $dir', "$ find . -delete", "$ cd $dir", "$ cd test && rm a"]) {
       expect(active(body)).toMatchObject([{ interactionKind: "dangerous_command", keys: ["Escape"], verifyAfterKeys: true }]);
     }
-    for (const body of ["$ pwd", "← Access external directory /tmp/outside", "← Access external directory /tmp/$ find . -delete"]) {
+    for (const body of ['$ echo "Allow once"', "$ pwd", "← Access external directory /tmp/outside", "← Access external directory /tmp/$ find . -delete"]) {
       expect(active(body)).toMatchObject([{ interactionKind: "permission", holdOnly: true, keys: [] }]);
     }
   });

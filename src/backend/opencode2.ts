@@ -37,7 +37,9 @@ export function openCode2Permission(pane: string): string | null {
 function dangerousShell(pane: string): boolean {
   const card = openCode2Permission(pane);
   // The 2.x shell card prints "$ command" directly under the heading.
-  const command = card?.split("Allow once")[0]?.replace(/^[ ┃│]+/gm, "").trim()
+  if (!card) return false;
+  // The validated footer is last. A command may itself quote the option.
+  const command = card.slice(0, card.lastIndexOf("Allow once")).replace(/^[ ┃│]+/gm, "").trim()
     .match(/^△ Permission required\s+\$ ([\s\S]+)$/)?.[1];
   const hit = command && analyzeShellCommand(command);
   return !!hit && hit.rule !== "too-deep";

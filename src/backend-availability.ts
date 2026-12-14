@@ -206,7 +206,14 @@ export class BackendAvailabilityStore {
     let version: string | null = null, auth: AuthState = "unknown";
     if (path) {
       version = await this.probes.version(backend, path).catch(() => null);
-      auth = await this.probes.auth(backend).catch(() => "unknown" as const);
+      // Both majors install "opencode". A confirmed v2 binary cannot launch
+      // legacy agents. Keep the signature so a restored v1 is picked up.
+      if (backend === "opencode" && version?.startsWith("2.")) {
+        path = null;
+        version = null;
+      } else {
+        auth = await this.probes.auth(backend).catch(() => "unknown" as const);
+      }
     }
     // A version probe that failed keeps the version we knew for the same binary.
     if (path && version === null && previous.path === path) version = previous.version;
