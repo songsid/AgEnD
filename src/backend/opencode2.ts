@@ -7,6 +7,7 @@ import { atomicWriteFileSync } from "../atomic-write.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { t } from "../locale.js";
 import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS } from "./claude-danger-guard.js";
+import { openCode2Efforts } from "./effort-metadata.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
 import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RuntimeDialog } from "./types.js";
@@ -55,6 +56,25 @@ export default {
     policies, plugins: [dir],
     permissions: actions.map(action => ({ action, resource: "*", effect: "ask" })),
   };
+}
+
+// The TUI can prefer a saved variant over the launch default. The resolver
+// compares the returned ref to its input, so never mutate that input in place.
+function effortPlugin(instanceDir: string, selection: { providerID: string; model: string; variant: string }): string {
+  const dir = join(instanceDir, "opencode2-effort");
+  ensureInstanceDir(dir);
+  atomicWriteFileSync(join(dir, "server.js"), `const selected = ${JSON.stringify(selection)};
+export default {
+  id: "agend-effort",
+  async setup(ctx) {
+    await ctx.session.hook("experimental.model.resolve", event => {
+      if (event.kind !== "primary" || event.model.providerID !== selected.providerID || event.model.id !== selected.model) return;
+      event.model = { ...event.model, variant: selected.variant };
+    });
+  }
+};
+`, { mode: 0o600 });
+  return dir;
 }
 
 // The CLI resolves provider defaults and session switches after launch.
@@ -140,11 +160,18 @@ export class OpenCode2Backend implements CliBackend {
     // The standalone server owns its config. Never edit a shared project file.
     const permissions = permissionConfig(this.instanceDir, config.skipPermissions !== false);
     const runtime = modelPlugin(config);
+    const plugins = [...(permissions.plugins ?? [])];
+    if (runtime) plugins.push(runtime);
+    const model = config.model ? validateModel(config.model) : undefined;
+    const selection = model && config.effort && openCode2Efforts(model).includes(config.effort)
+      ? { providerID: "google-ai-plan", model: model.slice(model.indexOf("/") + 1), variant: config.effort }
+      : undefined;
+    if (selection) plugins.push(effortPlugin(config.instanceDir, selection));
     this.content = JSON.stringify({
       update: "disable", ...permissions, mcp: { servers },
-      ...(runtime ? { plugins: [...(permissions.plugins ?? []), runtime] } : {}),
+      ...(plugins.length ? { plugins } : {}),
       ...(config.instructions ? { instructions: [instructions] } : {}),
-      ...(config.model ? { model: validateModel(config.model) } : {}),
+      model: selection ?? model,
     });
   }
 

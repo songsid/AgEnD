@@ -33297,9 +33297,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let strategy: "runtime" | "restart" | "unsupported" = "unsupported";
     let supported: string[] = [];
     try {
-      const backend = createBackend(backendName, this.getInstanceDir(instanceName));
-      strategy = backend.getEffortStrategy?.() ?? "unsupported";
-      supported = backend.getEffortLevels?.() ?? [];
+      if (backendName === "opencode2") {
+        // Apply against the same model-specific list shown by Settings.
+        ({ strategy, levels: supported } = this.instanceEffortMetadata(instanceName));
+      } else {
+        const backend = createBackend(backendName, this.getInstanceDir(instanceName));
+        strategy = backend.getEffortStrategy?.() ?? "unsupported";
+        supported = backend.getEffortLevels?.() ?? [];
+      }
     } catch { /* treated as unsupported below */ }
 
     if (strategy === "unsupported" || supported.length === 0) {

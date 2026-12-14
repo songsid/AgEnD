@@ -246,3 +246,45 @@ it("uses only the newest marker and requires a human receipt ID", () => {
   const invalid = "[hid:quoted]";
   expect(backend.confirmsHumanSubmission([...bubble(invalid, "new"), ...footer].join("\n"), invalid + "\nnew")).toBe(false);
 });
+
+describe("OpenCode 2 model variants", () => {
+  const model = "google-ai-plan/gemini-4-neon";
+  it.each(["low", "medium", "high", "xhigh"])("sets %s for fresh and resumed primary requests", async effort => {
+    const c = { ...fixture().config("one"), model, effort };
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+    expect(content.model).toEqual({ providerID: "google-ai-plan", model: "gemini-4-neon", variant: effort });
+    const dir = join(c.instanceDir, "opencode2-effort");
+    expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard"), dir]);
+    const hook = vi.fn();
+    const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
+    await (await import(/* @vite-ignore */ url)).default.setup({ session: { hook } });
+    expect(hook).toHaveBeenCalledWith("experimental.model.resolve", expect.any(Function));
+    const resolve = hook.mock.calls[0][1];
+    const ref = Object.freeze({ providerID: "google-ai-plan", id: "gemini-4-neon", variant: "default" });
+    const event = { kind: "primary", model: ref };
+    resolve(event);
+    expect(event.model).toEqual({ ...ref, variant: effort });
+    for (const other of [{ kind: "title", model: ref }, { kind: "primary", model: { ...ref, providerID: "google" } },
+      { kind: "primary", model: { ...ref, id: "gemini-4-carbon" } }]) {
+      const before = other.model;
+      resolve(other);
+      expect(other.model).toBe(before);
+    }
+    backend.writeConfig({ ...c, effort: undefined });
+    expect(backend.buildCommand(c)).not.toContain("opencode2-effort");
+  });
+  it.each([[model, undefined], [model, "max"], ["google/gemini-4-neon", "high"], [undefined, "high"]])(
+    "leaves %s alone with effort %s", async (id, effort) => {
+      const c = { ...fixture().config("one"), model: id, effort };
+      const backend = new OpenCode2Backend(c.instanceDir);
+      await backend.assertLaunchSupported();
+      backend.writeConfig(c);
+      const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+      expect(content.model).toBe(id);
+      expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
+    },
+  );
+});
