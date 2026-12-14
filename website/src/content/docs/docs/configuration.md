@@ -145,7 +145,7 @@ instances:
 | Field | Type | Default | What it does |
 |---|---|---|---|
 | `working_directory` | string | auto-created | Absolute path to the project |
-| `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `kiro-cli`, `antigravity`, `grok`, `muse` |
+| `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
 | `model` | string | — | Model override; format follows the backend |
 | `model_failover` | string[] | — | Models to fall back to, in order, on a rate limit |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts. Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |
