@@ -431,7 +431,7 @@ export function characterThread(thread, dialogue) {
   return { ...thread, msgs: thread.msgs.filter(m => (m.character || "") === want) };
 }
 
-export function SceneDockedDialogue({ dialogue, talk, working, supported, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
+export function SceneDockedDialogue({ dialogue, talk, exec, supported, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
   useEffect(() => {
@@ -454,7 +454,7 @@ export function SceneDockedDialogue({ dialogue, talk, working, supported, readPi
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}
           onSend=${onSend} onAction=${onAction} readPicture=${readPicture} canAct=${canAct} sceneCloses=${sceneCloses} />`
-      : html`<${FaceDialogue} working=${working} supported=${supported} talk=${talk} dialogue=${dialogue} messages=${thread.msgs} input=${input}
+      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${dialogue} messages=${thread.msgs} input=${input}
           onClose=${onClose} onSend=${onSend} />`}
   </section>`;
 }
