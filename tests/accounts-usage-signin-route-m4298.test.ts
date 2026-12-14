@@ -19,8 +19,10 @@ describe("POST /ui/accounts/claude-usage", () => {
     const add = vi.fn(() => ({ ok: true } as any));
     const keep = vi.fn((_p: string, _e: boolean, _by: string) => true);
     const disconnect = vi.fn(async (_p: string, _by: string) => true);
+    const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
-    const ctx = { webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect,
+    const refresh = vi.fn(async (_id: string, _generation: number, _current: () => boolean, _renewIfDue: boolean) => ({ providers: [], result: null }));
+    const ctx = { refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
@@ -38,8 +40,35 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { add, keep, disconnect, check, token, origin, session, call };
+    return { sessions, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
   }
+
+  it("requires admin and CSRF, and distinguishes an explicit quota-aware press from an older tab", async () => {
+    const f = await fixture(), path = "/ui/accounts/usage-refresh?keys=1", body = { id: "claude:work" };
+    for (const tier of ["guest", "read"] as const) expect((await f.call("POST", f.session(tier), body, path)).status).toBe(403);
+    const { "x-agend-csrf": _csrf, ...headers } = f.session();
+    expect((await f.call("POST", headers, body, path)).status).toBe(401);
+    expect((await f.call("POST", f.session(), { ...body, renew: true }, path)).status).toBe(400);
+    expect(f.refresh).not.toHaveBeenCalled();
+    expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false);
+    expect((await f.call("POST", f.session(), { ...body, renewIfDue: true }, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
+    expect(f.renew).not.toHaveBeenCalled();
+  });
+  it("withdraws fallback permission and refuses the response when a refresh session is revoked", async () => {
+    const f = await fixture(), headers = f.session();
+    const fallback = vi.fn();
+    f.refresh.mockImplementationOnce(async (_id, _generation, current, renewIfDue) => {
+      expect(current()).toBe(true);
+      f.sessions.revokeAll();
+      if (renewIfDue && current()) fallback();
+      return { providers: [], result: null };
+    });
+    expect(await f.call("POST", headers, { id: "claude:work", renewIfDue: true }, "/ui/accounts/usage-refresh"))
+      .toEqual({ status: 409, body: { error: "accounts_session_changed" } });
+    expect(fallback).not.toHaveBeenCalled();
+  });
 
   it("the admin session sets the switch and disconnects — never + Add account", async () => {
     const f = await fixture();
@@ -61,9 +90,35 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("GET", f.session())).status).toBe(405);
     expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length, f.add.mock.calls.length]).toEqual([0, 0, 0]);
   });
+  it.each(["revoked", "replaced"])("refuses the result when the original admin is %s during renewal", async mode => {
+    const f = await fixture(), headers = f.session();
+    const other = f.sessions.create({ tier: "admin", surface: "local", label: "Other admin", tokenEpoch: tokenEpoch(f.token) });
+    let stillCurrent: boolean | undefined;
+    f.renew.mockImplementationOnce(async (_profile, current) => {
+      vi.spyOn(f.sessions, "authenticate").mockReturnValue(mode === "revoked" ? null : other.record);
+      stillCurrent = current();
+      return "renewed";
+    });
+    expect(await f.call("POST", headers, { profile: "work", renew: true })).toEqual({
+      status: 409, body: { error: "accounts_session_changed" },
+    });
+    expect(stillCurrent).toBe(false);
+  });
+  it("only an admin session with CSRF can request a manual renewal", async () => {
+    const f = await fixture(), body = { profile: "work", renew: true };
+    const { "x-agend-csrf": _csrf, ...noCsrf } = f.session();
+    for (const headers of [noCsrf, f.session("read"), f.session("guest"), { "x-agend-token": f.token, origin: f.origin, "content-type": "application/json" }]) {
+      expect((await f.call("POST", headers, body)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(f.renew).not.toHaveBeenCalled();
+    expect(await f.call("POST", f.session(), body)).toEqual({ status: 200, body: { ok: true, result: "renewed" } });
+    expect(f.renew).toHaveBeenCalledWith("work", expect.any(Function));
+    expect(f.keep).not.toHaveBeenCalled();
+    expect(f.disconnect).not.toHaveBeenCalled();
+  });
   it("a strict body", async () => {
     const f = await fixture(), a = f.session();
-    for (const bad of [{ profile: "work" }, { profile: "work", keepAlive: "no" }, { profile: "work", disconnect: false }, { profile: "work", keepAlive: true, disconnect: true }, { keepAlive: true }, { profile: "", keepAlive: true }]) {
+    for (const bad of [{ profile: "work", renew: false }, { profile: "work", renew: true, disconnect: true }, { profile: "work", renew: true, prompt: "x" }, { profile: "work" }, { profile: "work", keepAlive: "no" }, { profile: "work", disconnect: false }, { profile: "work", keepAlive: true, disconnect: true }, { keepAlive: true }, { profile: "", keepAlive: true }]) {
       expect((await f.call("POST", a, bad)).status, JSON.stringify(bad)).toBe(400);
     }
     expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length]).toEqual([0, 0]);

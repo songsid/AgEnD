@@ -10,6 +10,8 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
+import { reviewKey } from "./workspace-review-drafts.js";
+import { locationLabel, reviewMessage } from "./workspace-review.js";
 import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
@@ -61,7 +63,7 @@ export function sectionsOf(patch) {
     if (path === null) continue;
     const lines = [];
     for (const l of sec.split("\n")) {
-      if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
+      if (!lines.length && /^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
       if (l.startsWith("@@")) lines.push({ t: "@", text: l });
       else if (l.startsWith("+")) lines.push({ t: "+", text: l.slice(1) });
       else if (l.startsWith("-")) lines.push({ t: "-", text: l.slice(1) });
@@ -118,17 +120,40 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   const pos = useRef({ scope: null, turn: null, last: 0 });
   const pending = useRef(null);
   const lastApply = useRef(0);
+  const selected = useRef("head");
   const changesTimer = useRef(0);
   const instance = open.instance;
   followRef.current = follow;
   const visible = () => !(typeof document !== "undefined" && document.hidden);
   const valid = (mine, automatic) => alive.current && mine === gen.current && (!automatic || followRef.current === "on" && visible());
-  const loadChanges = async () => {
+  const review = open.review;
+  const loadChanges = async (automatic = false) => {
     const mine = ++changesGen.current;
-    setChanges((c) => (c && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
-    const r = await read(instance, "changes");
+    setChanges((c) => (c && c.instance === instance && c.state === "ready" ? { ...c, refreshing: true } : { state: "loading" }));
+    const base = selected.current;
+    const extra = base === "head" ? "" : "&base=" + encodeURIComponent(base);
+    const [r] = await Promise.all([read(instance, "changes", undefined, extra), review?.ready]);
+    if (review && !review.forBranch) return;
     if (!alive.current || mine !== changesGen.current) return;
-    setChanges(r.ok ? { state: "ready", body: r.body } : { state: "failed", error: r.error });
+    setChanges(previous => {
+      const editor = previous?.review;
+      const editing = automatic && editor && (editor.focused || editor.notes.size
+        || previous.body.comparison?.head && editor.step?.(previous.body.comparison.head)?.open);
+      if (!r.ok || base !== "head" && r.body.comparison?.base !== base) {
+        if ((editing || base !== "head") && previous?.state === "ready" && (!r.status || r.status >= 500 || r.error === "invalid")) {
+          selected.current = previous.body.comparison?.base || "head";
+          return { ...previous, refreshError: r.error || "failed", refreshing: false };
+        }
+        selected.current = "head";
+        return { state: "failed", error: r.error || "failed" };
+      }
+      if (editing && previous.state === "ready") {
+        const before = previous.body;
+        const stale = JSON.stringify(before.comparison) !== JSON.stringify(r.body.comparison) || before.patch !== r.body.patch || before.branch !== r.body.branch || JSON.stringify(before.files) !== JSON.stringify(r.body.files);
+        return { ...previous, stale, refreshError: null, refreshing: false };
+      }
+      return { state: "ready", instance, body: r.body, review: r.body.repo ? review?.forBranch(r.body.branch, r.body.comparison) : null };
+    });
   };
   const loadDir = async (path, automatic = false) => {
     const mine = ++gen.current;
@@ -178,7 +203,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     else { setHlEntry(p.path); loadDir(parentOf(p.path), automatic); }
     if (step.kind === "edit") {                                                     // Changes is current when you look
       clearTimeout(changesTimer.current);
-      changesTimer.current = setTimeout(() => { if (alive.current && followRef.current === "on" && visible()) loadChanges(); }, FOLLOW_TIMING.changesMs);
+      changesTimer.current = setTimeout(() => { if (alive.current && followRef.current === "on" && visible()) loadChanges(true); }, FOLLOW_TIMING.changesMs);
     }
   };
   // The crumbs follow the file without dropping the viewer (loadDir would close it).
@@ -196,6 +221,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
   useEffect(() => {
     alive.current = true; gen.current++; dirGen.current++; changesGen.current++;
     followRef.current = "off"; setFollow("off"); setHistory([]); setCurrent(null); setFile(null); setListing(null); setTab("changes");
+    selected.current = "head";
     ignoredRef.current = false; setShowIgnored(false);
     pos.current = { scope: null, turn: null, last: 0 }; pending.current = null;
     loadChanges();
@@ -210,7 +236,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     const off = subscribe((inst, kind) => {
       if (inst !== instance || kind !== "msgs") return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (!(typeof document !== "undefined" && document.hidden) && tab === "changes") loadChanges(); }, 1500);
+      timer = setTimeout(() => { if (!(typeof document !== "undefined" && document.hidden) && tab === "changes") loadChanges(true); }, 1500);
     });
     return () => { clearTimeout(timer); if (typeof off === "function") off(); };
   }, [instance, tab]);
@@ -287,11 +313,15 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
         onClick=${() => (fs ? leaveFs() : enterFs())}><${Icon} name=${fs ? "fullscreenexit" : "fullscreen"} size=${14} /></button>
     </div>
     ${follow !== "off" ? html`<${FollowStrip} history=${history} current=${current} info=${followInfo} pick=${(s) => { pause(); show(s, false); }} />` : null}
-    <div class="pv-note ws-readonly" role="note">${t("chat.wsReadOnly")}</div>
+    <div class="pv-note ws-readonly" role="note">${t(review && tab === "changes" ? "review.read" : "chat.wsReadOnly")}</div>
+    ${tab === "changes" && review && changes?.body?.comparison ? html`<${BasePicker} info=${changes.body.comparison}
+      disabled=${changes.refreshing} choose=${value => { pause(); selected.current = value; loadChanges(); }} />` : null}
+    ${tab === "changes" && changes?.refreshError ? html`<div class="pv-note ws-refresh-error" role="alert">${errText(changes.refreshError)}</div>` : null}
+    ${tab === "changes" && changes?.stale ? html`<div class="pv-note ws-stale" role="status">${t("review.changed")} · <button type="button" class="btn btn-sm" onClick=${refresh}>${t("chat.wsRefresh")}</button></div>` : null}
     <div class="pv-panel-body show-code ws-body" onWheel=${pause} onTouchMove=${pause} onPointerDown=${pause}
       onScroll=${(e) => { const target = e.currentTarget; if (autoScroll.current === target.scrollTop) { autoScroll.current = null; return; } pause(); }}
       onKeyDown=${(e) => { if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) pause(); }}>
-      ${tab === "changes" ? html`<${Changes} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
+      ${tab === "changes" ? html`<${Changes} key=${instance} instance=${instance} review=${changes?.review} close=${close} pause=${pause} state=${changes} openFiles=${openFiles} toggle=${(p) => { pause(); setOpenFiles((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; }); }} />`
         : html`<div class="ws-files">
           <nav class="ws-crumbs" aria-label=${t("chat.wsFiles")}>
             <button type="button" class="btn btn-sm btn-ghost" onClick=${() => userDir("")}>${name}</button>
@@ -328,29 +358,298 @@ function FollowStrip({ history, current, info, pick }) {
   </div>`;
 }
 
-function Changes({ state, openFiles, toggle }) {
+// Hunk ranges include empty sides (e.g. an untracked file). Never number a partial
+// hunk as if it were complete, or consume a line for Git's no-newline annotation.
+export function numbered(lines) {
+  let old, next, removed = 0, added = 0, complete = true;
+  const rows = lines.map(l => {
+    if (l.t === "@") {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l.text);
+      if (!m || removed || added) complete = false;
+      if (m) {
+        old = Number(m[1]); removed = Number(m[2] ?? 1);
+        next = Number(m[3]); added = Number(m[4] ?? 1);
+      }
+    }
+    const row = { ...l };
+    if (l.t === "-" || l.t === " ") { row.old = old++; removed--; }
+    if (l.t === "+" || l.t === " ") { row.next = next++; added--; }
+    return row;
+  });
+  return { rows, complete: complete && !removed && !added };
+}
+
+const pendingNotes = review => [...review.notes.values()].filter(n => n.text.trim());
+
+function BasePicker({ info, disabled, choose }) {
+  const { base, task, fork } = info;
+  const main = "origin/main";
+  return html`<div class="ws-base">
+    <label>${t("review.compare")}
+      <select value=${base} disabled=${!!disabled} onChange=${e => choose(e.currentTarget.value)}>
+        <option value="head">${t("review.base")}</option>
+        <option value="task" disabled=${!task?.sha}>${task ? t("review.task", "#" + task.code) : t("review.taskMissing")}</option>
+        <option value="ref:origin/main" disabled=${!fork}>${t("review.branch", main)}</option>
+      </select>
+    </label>
+    ${!task?.sha ? html`<small>${t(task ? "review.noStart" : "review.noTask")}</small>` : null}
+    <small>${t(fork ? "review.local" : "review.noFork", main)}</small>
+  </div>`;
+}
+
+// Keep the original anchor as the storage key. Resolve it against this snapshot
+// even for collapsed files. Prefer an exact location, then a unique same-side match.
+function locateNotes(sections, notes) {
+  const positions = new Map(), originals = new Map(), byFile = new Map();
+  for (const note of notes.values()) {
+    if (!note.side) continue;
+    if (!byFile.has(note.path)) byFile.set(note.path, []);
+    byFile.get(note.path).push(note);
+  }
+  for (const [path, anchors] of byFile) {
+    const diff = numbered(sections.get(path) || []);
+    const matches = new Map();
+    if (diff.complete) for (const row of diff.rows) {
+      if (row.t !== "+" && row.t !== "-") continue;
+      const key = (row.t === "+" ? "added" : "removed") + row.text;
+      if (!matches.has(key)) matches.set(key, new Set());
+      matches.get(key).add(row.next ?? row.old);
+    }
+    const counts = new Map();
+    for (const a of anchors) {
+      const key = a.side + a.code;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const a of anchors) {
+      const key = a.side + a.code, found = matches.get(key);
+      const number = found?.has(a.number) ? a.number
+        : found?.size === 1 && counts.get(key) === 1 ? [...found][0] : 0;
+      positions.set(reviewKey(a), number);
+      if (number) originals.set(reviewKey({ ...a, number }), a);
+    }
+  }
+  return {
+    original: a => originals.get(reviewKey(a)) || a,
+    position: a => positions.get(reviewKey(a)),
+  };
+}
+
+function positioned(note, number) {
+  if (!note.side) return note;
+  if (number === 0) return { ...note, moved: true };
+  return Number.isSafeInteger(number) && number > 0 ? { ...note, number } : note;
+}
+
+// The native top layer lives outside the shell's keyboard sizing. Keep the sheet in
+// the visible viewport even when iOS pans the page while the keyboard is coming up.
+function fitSheet(dialog) {
+  const view = window.visualViewport;
+  if (!view) return;
+  const fit = () => {
+    dialog.style.setProperty("--ws-view", view.height + "px");
+    dialog.style.setProperty("--ws-bottom", Math.max(0, window.innerHeight - view.height - view.offsetTop) + "px");
+  };
+  fit();
+  view.addEventListener("resize", fit);
+  view.addEventListener("scroll", fit);
+  return () => {
+    view.removeEventListener("resize", fit);
+    view.removeEventListener("scroll", fit);
+  };
+}
+
+function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
+  const sheet = useRef(null), activeLine = useRef(null), stopFit = useRef(null);
+  const closeSheet = () => {
+    stopFit.current?.();
+    stopFit.current = null;
+    activeLine.current = null;
+    if (sheet.current?.open) sheet.current.close();
+  };
+  useEffect(() => closeSheet, [review]);
+  const [, update] = useState(0);
+  const draw = () => update(v => v + 1);
+  const dismiss = () => {
+    if (!activeLine.current) return;
+    closeSheet();
+    // Sync the inline control once, including edits that never crossed the empty threshold.
+    draw();
+  };
+  useEffect(() => {
+    if (!review) return;
+    review.refresh = draw;
+    const unsubscribe = review.drafts.watch?.(draw);
+    return () => { unsubscribe?.(); if (review.refresh === draw) { delete review.refresh; review.focused = false; } };
+  }, [review]);
   if (!state || state.state === "loading") return html`<${Skeleton} variant="rows" lines=${4} label=${t("chat.pvLoading")} />`;
   if (state.state === "failed") return html`<div class="pv-note" role="alert">${errText(state.error)}</div>`;
   const c = state.body;
+  if (state.instance !== instance) return null;
   if (!c.repo) return html`<div class="pv-note">${t("chat.wsNoRepo")}</div>`;
-  if (!c.files.length) return html`<div class="pv-note">${t("chat.wsClean", c.branch || "HEAD")}</div>`;
   const secs = sectionsOf(c.patch);
-  return html`<div class="ws-changes">
-    <div class="ws-summary">${t("chat.wsSummary", c.files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
-    ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
-    <ul class="ws-change-list">${c.files.map((f) => {
-      const lines = secs.get(f.path), why = f.hidden ? t("chat.wsHiddenFile") : f.binary ? t("chat.wsBinary") : f.tooLarge ? t("chat.wsTooLarge") : null;
-      const shown = openFiles.has(f.path);
-      return html`<li key=${f.path} class=${`ws-change st-${f.status}`}>
+  const visible = new Set();
+  const notes = review ? pendingNotes(review) : [];
+  const anchors = locateNotes(secs, review?.notes || new Map());
+  const step = review && c.comparison?.head && review.step?.(c.comparison.head);
+  const stepText = () => step?.owner.notes.get(reviewKey({}))?.text || "";
+  const snapshot = () => review?.drafts.snapshot?.() || { count: notes.length };
+  const { count, retry } = snapshot();
+  const [retryBefore, retryAfter] = t("review.retry").split("{0}");
+  const bound = new Map(retry?.rows.map((row, i) => [reviewKey(row), retry.positions?.[i]]));
+  const canApprove = (pending = count) => !review.sending && !pending && !state.stale
+    && !state.refreshing && !state.refreshError;
+  const edit = (a, value) => {
+    if (review.sending) return;
+    pause();
+    review.sent = false;
+    const key = reviewKey(a), before = review.notes.get(key);
+    if (value !== (before?.text ?? "")) review.forget();
+    review.drafts.edit(a, value);
+    // Typing in an existing draft doesn't need to redraw the diff.
+    if (retry || !before || value == null || !!value.trim() !== !!before.text.trim()) draw();
+  };
+  const lineLabel = a => {
+    const key = reviewKey(a);
+    const display = positioned(a, bound.has(key) ? bound.get(key) : anchors.position(a));
+    return locationLabel(display) + (display.moved ? " · " + t("review.moved") : "");
+  };
+  const sheetLabel = activeLine.current ? lineLabel(activeLine.current) : "";
+  const editor = (a, overall = false) => {
+    if (!review) return null;
+    const key = reviewKey(a), note = review.notes.get(key);
+    visible.add(key);
+    if (!note && !overall) return null;
+    const label = overall ? t("review.overall") : lineLabel(a);
+    return html`<div class="ws-editor" key=${key}>
+      <div class="ws-editor-head"><strong>${label}</strong>
+        ${note ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${review.sending} onClick=${() => edit(a, null)}>${t("review.remove")}</button>` : null}
+      </div>
+      ${a.side ? html`<code>${a.code}</code>` : null}
+      <textarea aria-label=${label} rows="2" disabled=${review.sending} value=${note?.text || ""}
+        onFocus=${() => { pause(); review.focused = true; }} onBlur=${() => { review.focused = false; }}
+        onInput=${e => edit(a, e.currentTarget.value)}></textarea>
+      ${note ? html`<small>${t("review.pending")}</small>` : null}
+    </div>`;
+  };
+  const comment = a => {
+    if (!review) return null;
+    const action = t(a.side ? "review.line" : "review.file");
+    return html`<button type="button" class="icon-btn ws-comment" disabled=${review.sending}
+      title=${action} aria-label=${action + " · " + locationLabel(a)} onClick=${e => {
+        const container = e.currentTarget.parentNode.parentNode;
+        const anchor = anchors.original(a);
+        if (!review.notes.has(reviewKey(anchor))) edit(a, "");
+        const dialog = sheet.current;
+        if (a.side && dialog?.showModal && typeof matchMedia === "function" &&
+          matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches) {
+          // Keep focus inside the tap gesture for Safari. The same owner backs the inline editor.
+          pause();
+          activeLine.current = anchor;
+          const field = dialog.querySelector("textarea");
+          field.value = review.notes.get(reviewKey(anchor))?.text || "";
+          dialog.querySelector("code").textContent = a.code;
+          field.setAttribute("aria-label", lineLabel(anchor)); // Name the field before synchronous focus.
+          draw();
+          stopFit.current = fitSheet(dialog);
+          dialog.showModal();
+          field.focus();
+          return;
+        }
+        queueMicrotask(() => container.querySelector(":scope > .ws-editor textarea")?.focus());
+      }}><${Icon} name="chat" size=${15} /></button>`;
+  };
+  const file = f => {
+    const lines = secs.get(f.path), why = f.hidden ? t("chat.wsHiddenFile") : f.binary ? t("chat.wsBinary") : f.tooLarge ? t("chat.wsTooLarge") : null;
+    const shown = openFiles.has(f.path);
+    const diff = lines && shown ? numbered(lines) : null;
+    const whole = { path: f.path };
+    return html`<li key=${f.path} class=${`ws-change st-${f.status}`}>
+      <div class="ws-file-head">
         <button type="button" class="ws-change-head" aria-expanded=${lines ? (shown ? "true" : "false") : undefined} disabled=${!lines} onClick=${() => toggle(f.path)}>
           <span class=${`ws-st st-${f.status}`}>${t(`chat.wsSt_${f.status}`)}</span>
           <span class="ws-path">${f.path}</span>
           ${f.adds != null || f.dels != null ? html`<span class="ws-count"><span class="d-add">+${f.adds ?? 0}</span> <span class="d-del">−${f.dels ?? 0}</span></span>` : null}
           ${why ? html`<span class="ws-why">${why}</span>` : null}
         </button>
-        ${lines && shown ? html`<pre class="pv-code pv-diff ws-diff"><code>${lines.map((l) => html`<span class=${l.t === "+" ? "d-add" : l.t === "-" ? "d-del" : l.t === "@" ? "d-hunk" : "d-ctx"}>${l.t === "@" || l.t === "h" ? `${l.text}\n` : `${l.t} ${l.text}\n`}</span>`)}</code></pre>` : null}
-      </li>`;
-    })}</ul>
+        ${comment(whole)}
+      </div>
+      ${editor(whole)}
+      ${review && (f.tooLarge || diff?.complete === false || (!lines && !why && c.cut?.files)) ? html`<div class="pv-note">${t("review.incomplete")}</div>` : null}
+      ${diff ? html`<div class="pv-code pv-diff ws-diff">${diff.rows.map(l => {
+        const side = l.t === "+" ? "added" : l.t === "-" ? "removed" : null;
+        const anchor = side && diff.complete && !why ? { path: f.path, side, number: l.next ?? l.old, code: l.text } : null;
+        return html`<div><div class="ws-line">
+          ${anchor ? comment(anchor) : null}
+          <span class="ws-old">${l.old}</span><span class="ws-new">${l.next}</span>
+          <code class=${l.t === "+" ? "d-add" : l.t === "-" ? "d-del" : l.t === "@" ? "d-hunk" : "d-ctx"}>${l.t === "@" || l.t === "h" ? `${l.text}\n` : `${l.t} ${l.text}\n`}</code>
+        </div>${anchor ? editor(anchors.original(anchor)) : null}</div>`;
+      })}</div>` : null}
+    </li>`;
+  };
+  const files = c.files.map(file);
+  const overall = editor({}, true);
+  const outside = review ? [...review.notes.values()].filter(n => !visible.has(reviewKey(n))) : [];
+  const hiddenCount = outside.filter(n => n.text.trim()).length;
+  const send = async (next = false) => {
+    if (review.sending) return;
+    if (next && (!canApprove(snapshot().count) || !stepText().trim())) { draw(); return; }
+    const current = next ? [...step.owner.notes.values()] : pendingNotes(review);
+    if (!current.length) return;
+    review.sending = true;
+    const busy = review.busy();
+    draw();
+    try {
+      const owner = next ? step : review;
+      await owner.send((rows, head, positions) => reviewMessage(instance, c.branch,
+        rows.map((row, i) => positioned(row, positions?.[i])), c.comparison, head, next), () => {
+        if (next) {
+          step.owner.sent(current);
+          step.open = false;
+        } else review.drafts.sent(current);
+        review.sent = busy ? "busy" : "sent";
+        review.refresh?.();
+      }, c.comparison?.head?.slice(0, 8), anchors.position);
+    } finally {
+      review.sending = false;
+      review.refresh?.();
+    }
+  };
+  return html`<div class="ws-changes">
+    <div class="ws-summary">${!files.length && (!c.comparison || c.comparison.base === "head") ? t("chat.wsClean", c.branch || "HEAD") : t("chat.wsSummary", files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
+    ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
+    <ul class="ws-change-list">${files}</ul>
+    ${review ? html`<dialog ref=${sheet} class="ws-sheet" aria-label=${t("review.line")} onKeyDown=${e => e.stopPropagation()}
+      onCancel=${dismiss} onClose=${() => { if (!sheet.current?.open) dismiss(); }}>
+      <div class="ws-editor-head"><strong>${sheetLabel}</strong>
+        <button type="button" class="btn" onClick=${dismiss}>${t("chat.pvClose")}</button>
+      </div>
+      <code></code>
+      <textarea rows="3" aria-label=${sheetLabel} onFocus=${() => { review.focused = true; }} onBlur=${() => { review.focused = false; }}
+        onInput=${e => { if (activeLine.current) edit(activeLine.current, e.currentTarget.value); }}></textarea>
+      <small>${t("review.pending")}</small>
+    </dialog>` : null}
+    ${review && (files.length || review.notes.size || review.sent) ? html`
+      ${outside.map(a => editor(a))}
+      ${overall}
+      <div class="ws-review">
+        <div class="ws-review-bar">
+          <span role="status">${t(notes.length === 1 ? "review.one" : "review.count", notes.length)}${hiddenCount ? " · " + t("review.outside", hiddenCount) : ""}</span>
+          <button type="button" class="btn btn-primary ws-send" disabled=${!notes.length || review.sending} onClick=${() => send()}>${t("review.send", notes.length)}</button>
+          ${step ? html`<button type="button" class="btn ws-good" disabled=${!canApprove()} aria-expanded=${step.open}
+            onClick=${() => { pause(); step.open = !step.open; draw(); }}>${t("review.good")}</button>` : null}
+        </div>
+        ${retry?.head ? html`<small class="ws-retry">${retryBefore}<code>${retry.head}</code>${retryAfter}</small>` : null}
+        ${step && count ? html`<small>${t(count === 1 ? "review.clearOne" : "review.clearMany", count)}</small>` : null}
+        ${step?.open ? html`<form class="ws-next" onSubmit=${e => { e.preventDefault(); send(true); }}>
+          <label>${t("review.next")}<input type="text" value=${stepText()} disabled=${!canApprove()}
+            onFocus=${() => { pause(); review.focused = true; }} onBlur=${() => { review.focused = false; }}
+            onInput=${e => { step.edit(e.currentTarget.value); review.sent = false; draw(); }} /></label>
+          <small>${t("review.nextHelp")}</small>
+          <button type="submit" class="btn btn-primary" disabled=${!canApprove() || !stepText().trim()}>${t("review.sendNext")}</button>
+        </form>` : html`<small>${t("review.help")}</small>`}
+        ${review.sent ? html`<div role="status">${t("review.sent", instance)} · <button type="button" class="btn btn-sm" onClick=${close}>${t("review.view")}</button>
+          ${review.sent === "busy" ? t("review.busy", instance) : null}</div>` : null}
+      </div>` : null}
   </div>`;
 }
 

@@ -20,6 +20,16 @@ Instances run in tmux, so closing your terminal changes nothing.
 
 ## The web dashboard
 
+Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
+
+For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
+
+**high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
+On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+
+Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
+
 The fleet serves a dashboard on `127.0.0.1`, on `health_port` (default 19280). It is one app with a sidebar:
 
 - **Chat** (`/ui`) — talk to any instance from the browser. It is the same conversation as its Telegram or Discord topic: what you send is echoed there as `🌐 <your name>: …`, and the agent's replies show in both. Files and images, **Stop**, and ticks showing how far each message got all work. Reply to a message with ↩ or R; a reply sent from the web is a native reply on Discord and Telegram too. A fleet with no chat platform at all can be run from the dashboard alone.
@@ -89,6 +99,8 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 **After an upgrade**, each existing instance gets one short what's-new notice before its next message, listing the agent-facing changes, so a resumed session knows about tools that changed under it.
 
 ## Backends, models and logins
+
+On Claude Code and Codex with the shell guard active, run directory changes separately from deletions. Use literal paths for deletion. The guard blocks `find -delete`, `find -exec rm` and `cd "$DIR"` when the variable could be empty.
 
 - `/model` and `/effort` change an instance's model and reasoning effort from a menu.
 - `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends.

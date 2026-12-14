@@ -40,6 +40,24 @@
 .s-account-default-tag { background: var(--accent-dim); color: var(--accent); font-weight: var(--fw-semibold); }
 .s-account-row .s-actions:empty { display: none; }
 
+/* The usage login shares the account title, chip and action rows. Keep each help target with its label. */
+.s-account-usage-signin { padding-block-start: var(--s-2); gap: var(--s-3); }
+.s-usage-signin-label, .s-usage-signin-cost, .s-usage-signin-keep { display: inline-flex; align-items: center; gap: var(--s-2); }
+.s-account-usage-signin small { color: var(--text-2); font-size: var(--fs-sm); }
+.s-usage-signin-label .info-tip-body > span { display: block; }
+.s-usage-signin-label .info-tip-body > span + span { margin-block-start: var(--s-2); }
+.s-usage-signin-keep { align-self: flex-start; gap: var(--s-3); }
+@media (pointer: coarse) {
+  .s-usage-signin-label, .s-usage-signin-cost, .s-usage-signin-keep { min-height: var(--tap); gap: var(--s-4); }
+  .s-usage-signin-label, .s-usage-signin-cost { padding-inline-end: var(--s-3); }
+}
+
+@media (max-width: 479px) {
+  .s-account-usage-signin > .s-actions { column-gap: var(--s-1); }
+  .s-account-usage-signin > .s-actions > .btn-sm { padding-inline: var(--s-2); }
+  .s-usage-signin-cost { flex-basis: 100%; }
+}
+
 /* Layer 2: the meta bar — who it is, who uses it (`.tag` pills). */
 .s-account-meta-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; margin-top: var(--s-3); }
 /* The shared `.tag` is nowrap; a whole address can be long, so the identity pill wraps inside the row (`.tag.` keeps it above `.tag` whichever sheet loads last). */

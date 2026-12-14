@@ -638,7 +638,11 @@ export interface WebApiContext extends ClaudeCredentialApi {
   setAccountKeepAlive?(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): { ok: true } | { ok: false; error: string };
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
-  /** M-4298: a usage-only Claude sign-in's Disconnect (false: there was none). */
+  /** Manual renewal must recheck the same admin before the optional model call. */
+  refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
+    providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
+  } | null>;
+  renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
@@ -2347,9 +2351,27 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
     const now = who(); if ("error" in now) { json(res, now.status, { error: now.error }); return; }
     if (now.handle !== first.handle) { json(res, 409, { error: "accounts_session_changed" }); return; }
     let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "accounts_json" }); return; }
+    const current = () => {
+      const session = who();
+      return !res.destroyed && !("error" in session) && session.handle === first.handle;
+    };
+    if (url.pathname === "/ui/accounts/usage-refresh") {
+      const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
+      if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
+      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
+      return;
+    }
     const profile = z.string().min(1).max(64);
-    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) })]).safeParse(body);
+    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) }), z.strictObject({ profile, renew: z.literal(true) })]).safeParse(body);
     if (!parsed.success) { json(res, 400, { error: "accounts_args" }); return; }
+    if ("renew" in parsed.data) {
+      const result = await ctx.renewUsageSignin?.(parsed.data.profile, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, result ? 200 : 409, result ? { ok: true, result } : { error: "usage_signin_unavailable" });
+      return;
+    }
     const ok = "disconnect" in parsed.data
       ? await ctx.disconnectUsageSignin!(parsed.data.profile, now.label)
       : ctx.setUsageSigninKeepAlive!(parsed.data.profile, parsed.data.keepAlive, now.label);
@@ -3669,7 +3691,19 @@ export function handleWebRequest(
         const ws = await workspaceRoot(workDir, getAgendHome());
         // The session must still be the same one when the answer goes out (it may have ended while git ran).
         const answer = async () => {
-          if (op === "changes") return { kind: "json" as const, body: await workspaceChanges(ws) };
+          if (op === "changes") {
+            const task = () => {
+              const board = ctx.scheduler?.db.board;
+              if (!board || taskBoardOffIn(ctx.fleetConfig, instance)) return null;
+              const { hidden } = boardHiding(ctx, linkRestricted(req, url, ctx));
+              const card = board.inProgress(instance).find(c => !hidden(c));
+              return card ? { code: card.code, sha: board.reviewBase(card.uuid, instance, ws.root) } : null;
+            };
+            const start = task();
+            const body = await workspaceChanges(ws, p.get("base") ?? "head", start);
+            if (JSON.stringify(start) !== JSON.stringify(task())) throw new WorkspaceError("invalid");
+            return { kind: "json" as const, body };
+          }
           // M-3765: `ignored=1` lists what git ignores too (each marked); soul.md at the top is listed either way.
           if (op === "list") return { kind: "json" as const, body: await workspaceList(ws, p.get("path") ?? "", { showIgnored: p.get("ignored") === "1" }) };
           if (op === "file") return { kind: "json" as const, body: await workspaceFile(ws, p.get("path")) };
@@ -4395,7 +4429,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
-  if (path === "/ui/accounts/claude-usage") return handleAccountUsageSignin(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 

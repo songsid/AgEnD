@@ -465,9 +465,11 @@
     }
     (existing || []).forEach(add);
     (incoming || []).forEach(add);
-    // Within one boot the id is the order; across boots (a restart) the time is.
+    // Within one boot the id is the order; across boots (a restart) the time is. M-4428 PR3 (Prism on #5179): a compaction
+    // line told late names the row it stands before (`before`, an earlier id of its boot) and is placed right before it.
+    function place(m) { return typeof m.before === "number" && m.before > 0 && m.before < m.id ? m.before - 0.5 : m.id; }
     out.sort(function (a, b) {
-      if ((a.boot || "") === (b.boot || "")) return a.id - b.id;
+      if ((a.boot || "") === (b.boot || "")) return place(a) - place(b) || a.id - b.id;
       var ta = String(a.ts || ""), tb = String(b.ts || "");
       return ta < tb ? -1 : ta > tb ? 1 : 0;
     });

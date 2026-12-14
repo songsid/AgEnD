@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { changelogEntry } from "./helpers/changelog-entry.js";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 
 let panel: any, clients: any, words: any;
@@ -152,10 +153,14 @@ describe("S-297 leader copy fixes (pins)", () => {
     ["src/ui/hub-admin-rooms-strings.js", "角色權限請到「權限」分頁管理。", "角色權限請至「角色」管理。"],
     ["src/ui/hub-people-index.js", "名單只保存姓名、帳號、Email、部門和目錄 ID", "索引只保存"],
     ["src/ui/hub-owner-strings.js", "Manage who may connect a Fleet, and the Fleets that are connected.", "Manage who may connect and see connected Fleets."],
-    ["changes/4821-hub-admin-six-tabs.zh-TW.md", "登入多久有效", "登入可以維持多久"],
   ])("%s says %s", (path, now, before) => {
     const text = read(path);
     expect(text).toContain(now);
     expect(text).not.toContain(before);
+  });
+  it("keeps the six-tab wording in the 2.4.2 release notes", () => {
+    const entry = changelogEntry("2.4.2", "「管理」分成六個分頁", "docs/CHANGELOG.zh-TW.md");
+    expect(entry).toContain("登入多久有效");
+    expect(entry).not.toContain("登入可以維持多久");
   });
 });

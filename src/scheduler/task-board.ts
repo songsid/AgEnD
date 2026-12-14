@@ -1042,6 +1042,11 @@ export class TaskBoard {
         data        TEXT NOT NULL DEFAULT '{}'
       );
       CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, id);
+      CREATE TABLE IF NOT EXISTS task_review_bases (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL, claim INTEGER, root TEXT, sha TEXT,
+        PRIMARY KEY(task_id, owner)
+      );
       CREATE TABLE IF NOT EXISTS task_counters (prefix TEXT PRIMARY KEY, next INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS task_watchers (
         task_id     TEXT NOT NULL,
@@ -3560,6 +3565,7 @@ export class TaskBoard {
    */
   private tx<T>(fn: () => T): T {
     if (this.db.inTransaction) return fn();
+    this.captures = [];
     this.pending = [];
     this.projectsChanged = false;
     this.notes = [];
@@ -3584,6 +3590,7 @@ export class TaskBoard {
       // Committed: the rows are there for good, so what undoes the file moves is forgotten — a failure from here on (a listener's
       // work, reading the revision) must not move files back from under rows that stay.
       this.undo = [];
+      for (const capture of this.captures.splice(0)) void this.captureBase(capture);
       this.lastNotes = this.notes.map((n) => n.text);
       const touched = this.pending;
       const projects = this.projectsChanged;
@@ -4054,9 +4061,40 @@ export class TaskBoard {
     return turns;
   }
 
+  // Reserve the event id in the claim transaction, but run git only after commit.
+  // A slow read from a previous assignment cannot overwrite a newer claim.
+  private readHead?: (name: string) => Promise<{ root: string; sha: string } | null>;
+  setReviewHeadReader(reader: NonNullable<TaskBoard["readHead"]>): void { this.readHead = reader; }
+  reviewBase(uuid: string, owner: string, root: string): string | null {
+    const row = this.db.prepare("SELECT sha FROM task_review_bases WHERE task_id=? AND owner=? AND root=?")
+      .get(uuid, owner, root) as { sha: string } | undefined;
+    return row?.sha ?? null;
+  }
+  private captures: Array<{ uuid: string; owner: string; claim: number }> = [];
+  private async captureBase({ uuid, owner, claim }: TaskBoard["captures"][number]): Promise<void> {
+    try {
+      const head = await this.readHead?.(owner);
+      if (head && this.db.open) this.db.prepare("UPDATE task_review_bases SET root=?, sha=? WHERE task_id=? AND owner=? AND claim=?")
+        .run(head.root, head.sha, uuid, owner, claim);
+    } catch { /* A missing repo, inaccessible workspace or closing database never blocks a claim. */ }
+  }
+
   private event(actor: Actor, card: Card, type: CardEventType, data: Record<string, unknown>): void {
-    this.db.prepare("INSERT INTO task_events (at, actor, actor_kind, task_id, type, data) VALUES (?, ?, ?, ?, ?, ?)")
+    const event = this.db.prepare("INSERT INTO task_events (at, actor, actor_kind, task_id, type, data) VALUES (?, ?, ?, ?, ?, ?)")
       .run(this.nowIso(), actor.name, actor.kind, card.uuid, type, JSON.stringify(data));
+    const owner = card.assignee;
+    const claimed = type === "moved" && data.to === "claimed";
+    // Reassignment starts another owner's record. For an open card wait for the claim.
+    if (owner && (type === "assigned" || claimed && data.from === "open" || type === "created" && card.status === "claimed")) {
+      this.db.prepare("INSERT OR REPLACE INTO task_review_bases(task_id,owner) VALUES (?,?)").run(card.uuid, owner);
+    }
+    if (owner && card.status === "claimed" && (type === "assigned" || type === "created" || claimed)) {
+      const claim = Number(event.lastInsertRowid);
+      // A pause or review return preserves the start, including a missing pre-upgrade record.
+      const saved = this.db.prepare("UPDATE task_review_bases SET claim=? WHERE task_id=? AND owner=? AND claim IS NULL")
+        .run(claim, card.uuid, owner);
+      if (saved.changes) this.captures.push({ uuid: card.uuid, owner, claim });
+    }
     this.pending.push({ code: card.code, uuid: card.uuid, actor, type, data });
   }
 
