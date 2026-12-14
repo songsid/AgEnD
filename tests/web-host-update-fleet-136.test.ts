@@ -407,3 +407,42 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
     expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("user profile\n");
   });
 });
+
+describe("OpenCode 2 private host install (#5265)", () => {
+  function put(version: string, stub = false) {
+    const modules = join(home, ".opencode/agend-v2/node_modules");
+    const pkg = join(modules, "@opencode/cli");
+    mkdirSync(pkg, { recursive: true });
+    mkdirSync(join(modules, ".bin"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version }));
+    const binary = join(pkg, "opencode.exe");
+    writeFileSync(binary, "#!/bin/sh\necho opencode v" + version + "\n#" + (stub ? "" : "x".repeat(5000)), { mode: 0o755 });
+    const alias = join(modules, ".bin/opencode2");
+    if (!existsSync(alias)) symlinkSync(binary, alias);
+  }
+
+  it.each(["install", "update"] as const)("verifies the pinned %s without exposing the other npm alias on PATH", async mode => {
+    if (mode === "update") put("2.4.0");
+    const { fm, reporter } = fleet();
+    const r = reporter(), path = process.env.PATH;
+    expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
+    const command = fakeSessions[0]!.flow.command;
+    expect(command).toContain('--prefix "$HOME/.opencode/agend-v2"');
+    expect(command).toContain("@opencode/cli@2.5.1");
+    put("2.5.1");
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.5.1", signIn: false });
+    expect(process.env.PATH).toBe(path);
+    expect(await fm.isCliInstalledOffLoop("opencode2")).toBe(true);
+    expect(await fm.startWebInstall("opencode2", r, undefined, "update")).toEqual({ refused: "up_to_date" });
+  });
+
+  it.each(["stub", "old"])("does not report success for a %s after npm exits", async kind => {
+    const { fm, reporter } = fleet();
+    const r = reporter();
+    expect(await fm.startWebInstall("opencode2", r)).toEqual({ started: true });
+    put(kind === "stub" ? "2.5.1" : "2.4.0", kind === "stub");
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(r.done.mock.calls[0]![0].verified).toBe(false);
+  });
+});
