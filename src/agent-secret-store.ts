@@ -98,19 +98,40 @@ export class AgentSecretStore {
     }
   }
 
+  /**
+   * The Fleet's key; `create` (a write, under the root's write lock): made when there is none yet. M-4540 (Neon audit
+   * #3): "none yet" is read from the key itself, not from its folder — a first write that died after making the folder
+   * (or its marker) but before the key is finished by the next write, never a store bricked for good. A key missing while
+   * sealed records are kept stays an error: a new key would only hide them (a restored key brings them back).
+   */
   private key(create: boolean): Buffer {
-    const exists = secretDirectory(this.keyDirectory, false);
-    if (!exists && create) {
+    let key: Buffer | null = null;
+    try { key = secretDirectory(this.keyDirectory, false) ? readAgentSecretKey(this.keyDirectory) : null; }
+    catch (error) { if (!create) throw error; }
+    if (!key && create) {
+      if (this.holdsRecords()) throw new AgentSecretError("folder");
       secretDirectory(this.keyDirectory, true);
       const generated = randomBytes(32);
       try { writeSecretBytes(this.keyPath, generated, false); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       finally { generated.fill(0); }
+      key = readAgentSecretKey(this.keyDirectory);
     }
-    const key = readAgentSecretKey(this.keyDirectory);
     if (key?.length === 32) return key;
     key?.fill(0);
     throw new AgentSecretError("folder");
+  }
+
+  /** Any sealed record under the store's root (every agent's partition and Hub senders; retired partitions aside). */
+  private holdsRecords(): boolean {
+    const walk = (dir: string, depth: number): boolean => {
+      let entries;
+      try { entries = readdirSync(dir, { withFileTypes: true }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+      return entries.some(e => (e.isFile() && e.name.endsWith(".enc")) ||
+        (e.isDirectory() && depth < 3 && !e.name.startsWith(".removed-") && walk(join(dir, e.name), depth + 1)));
+    };
+    return walk(this.root, 0);
   }
 
   private recordPath(name: string): string { return join(this.directory, `${name}.enc`); }
@@ -138,11 +159,10 @@ export class AgentSecretStore {
 
   private withWrite<T>(create: boolean, work: () => T): T {
     return protect(() => {
-      const rootExists = secretDirectory(this.root, false);
-      if (!rootExists && !create) throw new AgentSecretError("not_found");
-      this.key(!rootExists && create).fill(0);
-      if (!rootExists) secretDirectory(this.root, true);
+      // M-4540: the root first, so its write lock covers making the key (two first writes never race for it).
+      if (!secretDirectory(this.root, create)) throw new AgentSecretError("not_found");
       return this.withRootWrite(() => {
+        this.key(create).fill(0);
         if (!this.openDirectory(create)) throw new AgentSecretError("not_found");
         return work();
       });
@@ -284,11 +304,15 @@ export class AgentSecretStore {
 
   // Separate metadata so older builds can still read the sealed record.
   private usagePath(name: string): string { return join(this.directory, name + ".usage.json"); }
+  // M-4540 (Neon audit #4): only a hint — one that can't be read (cut short, corrupt, too long, another build's shape)
+  // is none, never a reason the list or a use fails; the next use writes it again.
   private usage(name: string, record: RecordData) {
-    const bytes = readSecretBytes(this.usagePath(name), 2048);
-    if (!bytes) return undefined;
-    const usage = usageSchema.parse(JSON.parse(bytes.toString("utf8")));
-    return usage.savedAt === record.savedAt ? usage : undefined;
+    try {
+      const bytes = readSecretBytes(this.usagePath(name), 2048);
+      if (!bytes) return undefined;
+      const usage = usageSchema.safeParse(JSON.parse(bytes.toString("utf8")));
+      return usage.success && usage.data.savedAt === record.savedAt ? usage.data : undefined;
+    } catch { return undefined; }
   }
 
   /** Count admitted uses once per selected name, without arguments or output. */
