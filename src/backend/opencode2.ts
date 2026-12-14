@@ -171,7 +171,9 @@ export class OpenCode2Backend implements CliBackend {
   // 2.5.1 shows the last submitted user bubble immediately above three
   // empty composer rows. Stop at that bubble: never search older messages.
   confirmsHumanSubmission(pane: string, wire: string): boolean {
-    const lines = pane.trimEnd().split(/\r?\n/);
+    // A short transcript leaves unused terminal rows above the composer.
+    // Keep all framed rows, including the empty ones that prove its shape.
+    const lines = pane.trimEnd().split(/\r?\n/).filter(row => !/^ *$/.test(row));
     if (!/^ +[⬝■]{8} esc (?:again to )?interrupt +.*ctrl\+p commands$/.test(lines.pop() ?? "")
       || !/^  ╹▀+$/.test(lines.pop() ?? "")
       || !/^  ┃  \S.* · \S/.test(lines.pop() ?? "")) return false;

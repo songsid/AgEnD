@@ -332,9 +332,9 @@ describe("human receipt settlement and ACL", () => {
 
 
 // OpenCode 2.5.1, 120×40 tmux capture. Substitute only the synthetic user bubble.
-function oc2Busy(wire: string) {
+function oc2Busy(wire: string, gap: string[] = []) {
   return [" ⠙ Local", "  ┃", ...wire.split("\n").map(line => line ? "  ┃  " + line : "  ┃"),
-    "  ┃", "  ┃", "  ┃", "  ┃", "  ┃  Build · Probe Local", "  ╹" + "▀".repeat(115),
+    "  ┃", ...gap, "  ┃", "  ┃", "  ┃", "  ┃  Build · Probe Local", "  ╹" + "▀".repeat(115),
     "   ⬝⬝⬝⬝⬝■■■ esc interrupt                    shift+tab agents  ctrl+p commands"].join("\n");
 }
 function oc2Harness(render = oc2Busy) {
@@ -346,6 +346,13 @@ function oc2Harness(render = oc2Busy) {
   return h;
 }
 describe("OpenCode 2 human receipts (M-4519)", () => {
+  it("accepts an empty viewport gap between a wrapped submission and the composer", async () => {
+    const h = oc2Harness(wire => oc2Busy(wire, Array(17).fill(""))
+      .replace("Human headers", "Human\n  ┃  headers"));
+    const { row } = await deliver(h);
+    expect(row?.proof_tag).toBe("unique-id-pane");
+  });
+
   it("retires compatibility after the first proof and reminds after ten proofs and reset", async () => {
     const h = oc2Harness();
     for (let i = 1; i <= 12; i++) {
@@ -361,6 +368,7 @@ describe("OpenCode 2 human receipts (M-4519)", () => {
 
   it.each([
     ["quoted output", (wire: string) => wire + "\n" + oc2Busy("other")],
+    ["intervening output", (wire: string) => oc2Busy(wire, ["", "  assistant output", ""])],
     ["older bubble", (wire: string) => oc2Busy(wire) + "\n" + oc2Busy("other")],
     ["draft", (wire: string) => oc2Busy(wire).replace("  ┃\n  ┃  Build", "  ┃  draft\n  ┃  Build")],
     ["no spinner", (wire: string) => oc2Busy(wire).replace("⬝⬝⬝⬝⬝■■■ esc interrupt", "/tmp/work")],
