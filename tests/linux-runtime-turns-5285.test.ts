@@ -64,6 +64,25 @@ describe.runIf(process.platform === "linux")("Linux Runtime turn receipts", () =
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses recovery while the runner is unsettled and leaves the turn running", async () => {
+    const worker = open(1), id = turn(), replacement = vi.fn<LinuxRunner>();
+    worker.reconcile(1, []);
+    let finish!: () => void;
+    const pending = worker.start(1, id, () => new Promise(resolve => {
+      finish = () => resolve("completed");
+    }));
+    try {
+      expect(() => worker.recover(1, id, true)).toThrow("invalid-turn");
+      expect(worker.reconcile(1, [])).toEqual([{ ...id, state: "running" }]);
+      expect(() => worker.start(1, { ...id, requestId: randomUUID() }, replacement)).toThrow("invalid-turn");
+      expect(replacement).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await pending;
+    }
+    expect(open(2).reconcile(2, [id])).toEqual([{ ...id, state: "completed" }]);
+  });
+
   it.each(["completed", "cancelled"] as const)("cancel racing %s records only the confirmed result", async result => {
     const worker = open(1), id = turn();
     worker.reconcile(1, []);
