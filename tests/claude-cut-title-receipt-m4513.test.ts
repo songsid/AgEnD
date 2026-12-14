@@ -5,8 +5,10 @@
  * before a title, so it found no box: every person's message to that agent, from Discord and the web alike, was
  * post-submit proof "unverifiable", its receipt stayed "uncertain" with no proof_kind, and `forwards` refused it.
  *
- * TITLED is the captured row's shape at its captured width (120 columns, wide characters counted as two), with the
- * receipt id, the person and the title words made up.
+ * tests/fixtures/claude-2.1.346-cut-title-box.pane.txt is that agent's screen at one of those receipts, replayed from its
+ * pane log through a 120x40 terminal: the person's message echoed, the spinner, the cut-title rule, the empty box and
+ * its footer. Receipt ids, the person, the message words and the title words are made up; the title row keeps its
+ * captured width (120 columns, wide characters counted as two).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,31 +20,33 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { ClaudeCodeBackend, ClaudePaneDetectors, claudeAccountCopiedNow, readClaudeInputBox } from "../src/backend/claude-code.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 
-const live = readFileSync(join(__dirname, "fixtures", "claude-2.1.341-titled-box.pane.txt"), "utf8");
-const rows = live.split("\n");
-const top = rows.findIndex(r => / my-title ─\s*$/.test(r));
-const CUT = " [hid:hmsg-00000000-0000-4000-8000-000000000000] [user:rig-perso@web:v#100000000000000001] 這是測試用的標題文 ( (Bran… ─";
-const columns = (s: string) => [...s].reduce((n, c) => n + (/[　-鿿＀-￯]/.test(c) ? 2 : 1), 0);
+const REPLAYED = readFileSync(join(__dirname, "fixtures", "claude-2.1.346-cut-title-box.pane.txt"), "utf8");
+const FIXTURE_ID = "hmsg-11111111-2222-4333-8444-555555555555";
+const rows = REPLAYED.split("\n");
+const top = rows.findIndex(r => r.endsWith("… ─"));
+const CUT = rows[top]!;
+const columns = (s: string) => [...s].reduce((n, c) => n + (/[\u3000-\u9fff\uff00-\uffef]/.test(c) ? 2 : 1), 0);
 const withTop = (row: string, typed?: string) => {
   const r = [...rows]; r[top] = row;
   if (typed !== undefined) r[top + 1] = `❯ ${typed}`;
   return r.join("\n");
 };
 const EMPTY = { text: "", collapsedPastes: 0 };
+const UNCUT = CUT.replace(/… ─$/, " ─");
 
-describe("a box whose title was cut with no dash before it (live 2.1.346 row)", () => {
-  it("the row fills the 120-column pane and starts with the title, not a dash", () => {
+describe("the replayed 2.1.346 screen: a box whose title was cut with no dash before it", () => {
+  it("the title row fills the 120-column pane and starts with the title, not a dash", () => {
     expect([columns(CUT), CUT.startsWith(" [hid:"), CUT.endsWith("… ─")]).toEqual([120, true, true]);
   });
-  it("is read: the empty box, and with what is typed in it", () => {
-    expect(readClaudeInputBox(withTop(CUT))).toEqual(EMPTY);
+  it("is read: the empty box as replayed, and with what is typed in it", () => {
+    expect(readClaudeInputBox(REPLAYED)).toEqual(EMPTY);
     expect(readClaudeInputBox(withTop(CUT, "hello there"))).toEqual({ text: "hello there", collapsedPastes: 0 });
   });
   it("one to three dashes before a cut title make the rule too", () => {
     for (const n of [1, 2, 3]) expect(readClaudeInputBox(withTop("─".repeat(n) + CUT)), String(n)).toEqual(EMPTY);
   });
   it("the account-copy check finds the same box", () => {
-    const r = [...rows]; r[top] = CUT;
+    const r = [...rows];
     r.splice(top, 0, "∷ Copied to work. The original stays with personal.", "");
     expect(claudeAccountCopiedNow(r.join("\n"), "work")).toBe(true);
   });
@@ -56,15 +60,23 @@ describe("a box whose title was cut with no dash before it (live 2.1.346 row)", 
 });
 
 describe("still no false box", () => {
-  it("a title row with fewer than four dashes and no cut mark is not the rule", () => {
-    expect(readClaudeInputBox(withTop(CUT.replace("… ─", " ─")))).toBeNull();
-    expect(readClaudeInputBox(withTop("─" + CUT.replace("… ─", " ─")))).toBeNull();
+  it("a titled rule with zero to three dashes and no cut mark is not the rule", () => {
+    for (const n of [0, 1, 2, 3]) expect(readClaudeInputBox(withTop("─".repeat(n) + UNCUT)), String(n)).toBeNull();
+  });
+  it("rows that end in … but are not a rule do not start a box", () => {
+    for (const row of ["· Osmosing…", " Osmosing…", " The deploy is waiting on the sign-off…", CUT.slice(0, -2),
+      " a reply that ends in … and a dash ─ then more", "─── … ─ ─", "Waiting on the sign-off… ─", CUT.slice(1)])
+      expect(readClaudeInputBox(withTop(row)), row).toBeNull();
   });
   it("the cut row quoted in the transcript (indented) does not start a box", () => {
     expect(readClaudeInputBox(withTop(`  ${CUT}`))).toBeNull();
+    expect(readClaudeInputBox(withTop(`\t${CUT}`))).toBeNull();
   });
-  it("a cut title with no rule after it is not a title", () => {
-    expect(readClaudeInputBox(withTop(CUT.slice(0, -2)))).toBeNull();
+  it("a quoted cut row with an echo under it, higher in the transcript, is not taken for the live box", () => {
+    const r = [...rows]; r.splice(1, 0, CUT, "❯ an older message", "");
+    expect(readClaudeInputBox(r.join("\n"))).toEqual(EMPTY);
+    r[top + 4] = "❯ typed now";
+    expect(readClaudeInputBox(r.join("\n"))).toEqual({ text: "typed now", collapsedPastes: 0 });
   });
 });
 
@@ -83,10 +95,10 @@ afterEach(() => {
 const log: any = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), child() { return this; } };
 const person = nativeHumanOrigin("discord", "bot-one", "42", "person", false, "900")!;
 const boxWith = (text: string) => withTop(CUT, text.split("\n").join("\n  "));
-const echoed = (wire: string) => {
-  const r = [...rows]; r[top] = CUT;
-  r.splice(top, 0, ...wire.split("\n").map((line, i) => (i === 0 ? `❯ ${line}` : `  ${line}`)), "");
-  return r.join("\n");
+/** After Enter the screen is the replayed one, its echo carrying this delivery's receipt id. */
+const replayedFor = (wire: string) => {
+  const id = /hmsg-[a-f0-9-]{36}/.exec(wire)![0];
+  return REPLAYED.split(FIXTURE_ID).join(id);
 };
 
 function claudeHarness() {
@@ -108,7 +120,7 @@ function claudeHarness() {
     getWindowId: () => "@private", capturePane: vi.fn(async () => state.pane), getPaneInputMode: async () => "raw",
     isWindowAlive: async () => true,
     pasteBuffer: vi.fn(async (wire: string) => { state.wire = wire; state.pane = boxWith(wire); return true; }),
-    sendSpecialKey: vi.fn(async () => { state.pane = echoed(state.wire); return true; }),
+    sendSpecialKey: vi.fn(async () => { state.pane = replayedFor(state.wire); return true; }),
     getLastPasteError: () => null, isLastPasteFailureRecoverable: () => false, getLastSendSpecialKeyError: () => null,
   };
   daemon.controlClient = {
@@ -137,7 +149,7 @@ function claudeHarness() {
 }
 
 describe("a Discord person's message to a Claude pane with the cut title (M-4513)", () => {
-  it("is delivered with unique-id-pane and can be forwarded", async () => {
+  it("reaches the replayed screen and is delivered with unique-id-pane, and can be forwarded", async () => {
     const h = claudeHarness();
     const body = "Deploy the tag";
     await h.fm.deliverHumanToInstance("cc", {
@@ -148,6 +160,7 @@ describe("a Discord person's message to a Claude pane with the cut title (M-4513
     const sent = h.fm.instanceIpcClients.get("cc").send.mock.calls[0][0];
     const row = h.outbox.getHumanReceipt(sent.meta.human_receipt_id)!;
     expect(h.state.wire).toContain(row.message_id);
+    expect(h.state.pane).toBe(REPLAYED.split(FIXTURE_ID).join(row.message_id));
     expect(readClaudeInputBox(h.state.pane)).toEqual(EMPTY);
     expect(row).toMatchObject({ state: "delivered", proof_tag: "unique-id-pane", proof_mode: "idle_submit" });
     expect(h.outbox.queryStatusForInstance("cc", { messageId: row.message_id }).items[0])
