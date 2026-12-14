@@ -228,3 +228,16 @@ it("recognizes the two interrupt frames, never the pre-spinner frame (2.5.1)", (
     )).toEqual([false, true, true]);
   }
 });
+
+it("uses only the newest marker and requires a human receipt ID", () => {
+  const backend = new OpenCode2Backend(fixture().dir);
+  const marker = "[hid:hmsg-11111111-1111-4111-8111-111111111111]";
+  const bubble = (id: string, text: string) => ["  ┃", "  ┃  " + id, "  ┃  " + text, "  ┃"];
+  const footer = ["  ┃", "  ┃", "  ┃", "  ┃  Build · Probe Local", "  ╹▀▀▀", "   ⬝⬝⬝⬝⬝■■■ esc interrupt  ctrl+p commands"];
+  const two = [...bubble(marker, "old"), ...bubble(marker, "new"), ...footer].join("\n");
+  expect(backend.confirmsHumanSubmission(two, marker + "\nnew")).toBe(true);
+  // Starting at the first marker would combine two bubbles into this exact wire.
+  expect(backend.confirmsHumanSubmission(two, [marker, "old", marker, "new"].join("\n"))).toBe(false);
+  const invalid = "[hid:quoted]";
+  expect(backend.confirmsHumanSubmission([...bubble(invalid, "new"), ...footer].join("\n"), invalid + "\nnew")).toBe(false);
+});

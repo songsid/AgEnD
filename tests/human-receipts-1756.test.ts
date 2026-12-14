@@ -366,7 +366,47 @@ describe("OpenCode 2 human receipts (M-4519)", () => {
     }
   });
 
+  it.each(["stale baseline", "different attempt marker", "durable retry"])(
+    "leaves a matching busy bubble uncertain for a %s", async reason => {
+      const h = oc2Harness();
+      const reader = vi.spyOn(h.daemon.backend, "confirmsHumanSubmission");
+      if (reason === "durable retry") {
+        // Exercise the shared write boundary with a retried outbox attempt.
+        // Stub its write-ahead permits only. Keep the human receipt in SQLite.
+        const write = h.daemon.writeMessageToPane.bind(h.daemon);
+        h.daemon.writeMessageToPane = (...args: unknown[]) => {
+          args[6] = { deliveryId: randomUUID(), attemptNo: 2, submissionMode: "idle_submit" };
+          return write(...args);
+        };
+        h.daemon.beginDurableDelivery = vi.fn(() => true);
+        h.daemon.deliveryOutbox = { markEnterStarted: vi.fn(() => true) };
+      } else {
+        const attempt = h.daemon.humanReceiptAttempt.bind(h.daemon);
+        h.daemon.humanReceiptAttempt = (...args: unknown[]) => {
+          const current = attempt(...args);
+          if (current) {
+            if (reason === "stale baseline") h.state.pane = oc2Busy(args[1] as string);
+            else current.marker = "[agend-human-id:hmsg-" + randomUUID() + "]";
+          }
+          return current;
+        };
+      }
+      const { row } = await deliver(h);
+      expect(h.tmux.sendSpecialKey).toHaveBeenCalledOnce();
+      expect(OpenCode2Backend.prototype.confirmsHumanSubmission(h.state.pane, h.state.wire)).toBe(true);
+      expect(reader).not.toHaveBeenCalled();
+      expect(row).toMatchObject({ state: "uncertain", proof_tag: null });
+      expect(h.daemon.inboundCompatibilityPending).toBe(true);
+    },
+  );
+
   it.each([
+    ["clipped echo", (wire: string) => oc2Busy(wire.slice(0, -8))],
+    ["missing padding", (wire: string) => oc2Busy(wire).replace("  ┃\n", "")],
+    ["three bare rows", (wire: string) => oc2Busy(wire).replace("  ┃\n  ┃  Build", "  ┃  Build")],
+    // Leave the text after column five intact so equality alone cannot reject the quote.
+    ["quoted marker followed by unframed text", (wire: string) =>
+      oc2Busy(wire).replace("  ┃  [system:headers]", "     [system:headers]")],
     ["quoted output", (wire: string) => wire + "\n" + oc2Busy("other")],
     ["older bubble above a gap without a spinner", (wire: string) =>
       oc2Busy(wire, Array(17).fill("")).replace("⬝⬝⬝⬝⬝■■■ esc interrupt", "/tmp/work")],
@@ -380,7 +420,7 @@ describe("OpenCode 2 human receipts (M-4519)", () => {
   ] as const)("keeps %s unproven and preserves the reminder", async (_, render) => {
     const h = oc2Harness(render);
     const { row } = await deliver(h);
-    expect(row?.state).not.toBe("delivered");
+    expect(row).toMatchObject({ state: "uncertain", proof_tag: null });
     expect(h.daemon.inboundCompatibilityPending).toBe(true);
     expect(h.daemon.humanReminders.prepare("next").replyHint).toBe(true);
   });
