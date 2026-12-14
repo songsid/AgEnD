@@ -33368,7 +33368,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * M-4467: one Claude agent's effort, for its running session only — never the profile's default. The daemon changes it
    * through the CLI's picker when the pane is idle (a turn is never interrupted) and says whether the CLI's statusline
-   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort (fleet.yaml holds it). A
+   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort saved in fleet.yaml or classicBot.yaml. A
    * reply waits CLAUDE_EFFORT_REPLY_MS: an agent busy longer is told it takes effect at its next idle, and the change (or
    * its restart) finishes then.
    */
@@ -33376,7 +33376,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return t("effort.not_running", instanceName);
     const pin = opts?.current ?? this.lifecyclePin(instanceName);
-    const saved = !!this.fleetConfig?.instances[instanceName];            // the launch carries it (a ClassicBot room's does not)
+    const saved = !!this.fleetConfig?.instances[instanceName]
+      || this.classicChannels?.getAll().some(room => room.instanceName === instanceName && room.effort === level);
     const id = `effort-${randomUUID()}`;
     const outcome = new Promise<Record<string, unknown>>(resolve => {
       this.runtimeSwitchWaiters.set(id, r => resolve(r as unknown as Record<string, unknown>));

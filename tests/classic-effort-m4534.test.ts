@@ -65,3 +65,21 @@ it("does not restart a target that neither configuration owns", async () => {
   expect(restart).not.toHaveBeenCalled();
   expect(saved()).toBe("low");
 });
+
+it("restarts an idle Claude room with the saved effort when the session switch is unconfirmed", async () => {
+  const { fm, saved, restart, launch } = roomFixture("claude-code", "sonnet");
+  fm.getInstanceExecutionState = () => "idle";
+  fm.instanceIpcClients.set("room", {
+    connected: true,
+    send(message: { type: string; id: string }) {
+      expect(message.type).toBe("claude_effort_session");
+      queueMicrotask(() => fm.runtimeSwitchWaiters.get(message.id)?.({ outcome: "not_confirmed" }));
+      return true;
+    },
+  });
+  const reply = await fm.applyEffort("room", "high");
+  expect(reply).toBe(t("effort.codex_restarted", "room", "high", t("cli_switch.unconfirmed", "Claude Code")));
+  expect(restart).toHaveBeenCalledTimes(1);
+  expect(launch.mock.calls[0][1]).toMatchObject({ backend: "claude-code", effort: "high" });
+  expect(saved()).toBe("high");
+});
