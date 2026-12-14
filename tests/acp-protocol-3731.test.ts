@@ -25,7 +25,16 @@ const clients: AcpClient[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "acp-3731-")); dirs.push(d); return d; };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (cond: () => boolean, ms = 5000, what = "condition") => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(15); } };
-const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/**
+ * Whether `pid` still runs. A process that was killed but not yet reaped (a zombie: in a container with no init, nothing reaps an orphan) has
+ * ended: on Linux its state in /proc/<pid>/stat says so. Elsewhere, whether a signal can reach it.
+ */
+const alive = (pid: number): boolean => {
+  if (process.platform === "linux") {
+    try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); return !/^[ZX]$/.test(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] ?? ""); } catch { return false; }
+  }
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
 afterEach(async () => {
   await Promise.all(clients.splice(0).map(c => c.close(200).catch(() => undefined)));
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -371,6 +380,81 @@ describe("the client against the fake agent", () => {
     }
   });
 
+  it("a permission request id repeated while the first waits is answered cancelled on the wire; the caller sees one request, and the first can still be answered", async () => {
+    const h = fake();
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    const turn = prompt(h.client, sessionId, "#dupperm");
+    await until(() => { try { return h.calls().some(c => c.answer?.id === 7); } catch { return false; } }, 5000, "the answer to the repeated id");
+    expect(h.calls().filter(c => c.answer).map(c => c.answer)).toEqual([{ id: 7, result: { outcome: { outcome: "cancelled" } } }]);
+    expect(h.permissions.map(p => p.key)).toEqual(["n7"]);
+    expect(h.warnings).toContain("refused a permission request: too many waiting, or a repeated id");
+    expect(h.client.answerPermission("n7", { optionId: "allow-once" })).toBe(true);
+    expect((await turn).stopReason).toBe("end_turn");
+    expect(h.calls().filter(c => c.answer).map(c => c.answer)).toEqual([
+      { id: 7, result: { outcome: { outcome: "cancelled" } } },
+      { id: 7, result: { outcome: { outcome: "selected", optionId: "allow-once" } } },
+    ]);
+    expect(h.permissions).toHaveLength(1);
+  });
+
+  it("a permission request with nothing to choose (no options, or none with both an optionId and a kind) is refused with -32602 and never reaches the caller", async () => {
+    const h = fake();
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    expect((await prompt(h.client, sessionId, "#noopts")).stopReason).toBe("end_turn");
+    const answers = h.calls().filter(c => c.answer).map(c => [c.answer.id, c.answer.error?.code, c.answer.result]);
+    expect(answers).toEqual([[21, -32602, undefined], [22, -32602, undefined]]);
+    expect(h.permissions).toEqual([]);
+    expect(h.client.pendingPermissionKeys).toEqual([]);
+  });
+
+  it("an agent that ends by itself takes what it left running in its process group with it", async () => {
+    const h = fake();
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    const turn = prompt(h.client, sessionId, "#exitleave").catch((e: unknown) => e);
+    await until(() => { try { return h.calls().some(c => c.toolPid); } catch { return false; } }, 5000, "the tool");
+    const { toolPid, agentPid } = h.calls().find(c => c.toolPid);
+    expect(await turn).toBeInstanceOf(AcpTransportError);           // the agent exited on its own; close() was never called
+    await until(() => !alive(agentPid), 5000, "the agent to be gone");
+    let gone = false;
+    for (let i = 0; i < 100 && !gone; i++) { gone = !alive(toolPid); if (!gone) await sleep(30); }
+    expect(gone, `the tool (pid ${toolPid}) the agent left in its group is still running`).toBe(true);
+  });
+
+  it("close escalates to SIGKILL: an agent that ignores SIGTERM and the end of its input is gone after the grace period", async () => {
+    const h = fake({ FAKE_ACP_IGNORE_TERM: "1" });
+    await h.client.start();
+    await opened(h.client);
+    const pid = h.client.pid!;
+    const closed = await Promise.race([h.client.close(300).then(() => "closed"), sleep(4000).then(() => "still waiting")]);
+    expect(closed).toBe("closed");
+    expect(h.calls().some(c => c.sigterm === "ignored")).toBe(true);   // it did get the SIGTERM first
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("once the agent has exited, a permission request it left waiting can no longer be answered", async () => {
+    const h = fake();
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    const turn = prompt(h.client, sessionId, "#permcrash").catch((e: unknown) => e);
+    await until(() => h.permissions.length === 1, 5000, "the permission request");
+    expect(await turn).toBeInstanceOf(AcpTransportError);
+    expect(h.client.isRunning).toBe(false);
+    expect(h.client.pendingPermissionKeys).toEqual([]);
+    expect(h.client.answerPermission(h.permissions[0]!.key, { optionId: "allow-once" })).toBe(false);
+  });
+
+  it("a request whose deadline passed no longer counts against the requests allowed in flight", async () => {
+    const h = fake({}, { maxPending: 1 });
+    await h.client.start();
+    const { sessionId } = await opened(h.client);
+    const err = await h.client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "#slow" }] }, { timeoutMs: 100 }).then(() => null, (e: unknown) => e as Error);
+    expect(err?.message).toMatch(/no answer within 100 ms/);
+    await expect(h.client.request("initialize", { protocolVersion: 1, clientCapabilities: {} })).resolves.toMatchObject({ protocolVersion: 1 });
+  });
+
   it("without a process group of its own (a platform or double that has none), close signals the lone child and no group", async () => {
     const signals: string[] = [];
     const ports: ProcessPorts = { startTicks: () => null, bootId: () => null, alive: () => false, groupAlive: () => false, killGroup: (g, s) => { signals.push(`${g}:${s}`); }, descendantGroups: () => [], sleep: async () => undefined };
@@ -408,7 +492,7 @@ describe("the child is started without a shell, with exactly the environment it 
       PATH: "/bin", HOME: "/h", USER: "u", LOGNAME: "u", SHELL: "/bin/sh", LANG: "C.UTF-8", LC_ALL: "C", TMPDIR: "/t", TZ: "UTC", XDG_CONFIG_HOME: "/c",
       SSL_CERT_FILE: "/s", SSL_CERT_DIR: "/d", NODE_EXTRA_CA_CERTS: "/n", https_proxy: "p", HTTP_PROXY: "p", no_proxy: "x", WSL_DISTRO_NAME: "w", WSL_INTEROP: "i",
       XAI_API_KEY: "k", GROK_HOME: "/g", GEMINI_API_KEY: "g", GOOGLE_CLOUD_PROJECT: "p", ANTIGRAVITY_X: "a",
-      AGEND_TOKEN: "s", AGEND_WEB_SECRET: "s", AGEND_HOME: "/a", TELEGRAM_BOT_TOKEN: "t", DISCORD_TOKEN: "d", OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "a", NODE_OPTIONS: "--x", npm_config_x: "1",
+      AGEND_TOKEN: "s", AGEND_WEB_SECRET: "s", AGEND_HOME: "/a", TELEGRAM_BOT_TOKEN: "t", PROXY_AUTH_TOKEN: "p", HTTPS_PROXY_PASSWORD: "p", DISCORD_TOKEN: "d", OPENAI_API_KEY: "o", ANTHROPIC_API_KEY: "a", NODE_OPTIONS: "--x", npm_config_x: "1",
     };
     const common = ["HOME", "HTTP_PROXY", "LANG", "LC_ALL", "LOGNAME", "NODE_EXTRA_CA_CERTS", "PATH", "SHELL", "SSL_CERT_DIR", "SSL_CERT_FILE", "TERM", "TMPDIR", "TZ", "USER", "WSL_DISTRO_NAME", "WSL_INTEROP", "XDG_CONFIG_HOME", "https_proxy", "no_proxy"];
     const keys = (env: Record<string, string>) => Object.keys(env).sort();

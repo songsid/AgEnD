@@ -1,7 +1,9 @@
 // A small ACP agent for tests: speaks the protocol on stdio, driven by keywords in the prompt text.
-// Keywords in the prompt text (written with a leading #: #bgsleep #crash #split #ordering #fsprobe #tool #onlyalways #owntool #spoof #slow #linger #malformed) pick the behaviour.
+// Keywords in the prompt text (written with a leading #: #bgsleep #crash #split #ordering #fsprobe #tool #onlyalways #owntool #spoof #slow #linger #malformed
+// #dupperm #noopts #exitleave #permcrash) pick the behaviour.
 // Environment: FAKE_ACP_VERSION (agentInfo.version), FAKE_ACP_STATE (a directory: known sessions + a call log),
 // FAKE_ACP_GROK_CONTEXT=<a grok-1.0.77-context.json>: session/new also answers grok's `models`, and each turn ends its model call with grok's `response_completed` notification (the real one, for the session).
+// FAKE_ACP_IGNORE_TERM=1: SIGTERM is ignored and the end of stdin does not end the process (only SIGKILL does).
 // FAKE_ACP_AUTH=1 (session/new answers -32000), FAKE_ACP_CONFIG=1 (session/new and session/load list `configOptions`: a `model` and a
 // `thought_level` select, as grok and agy do (FAKE_ACP_MODELS=a,b lists those models instead of m1,m2: agy offers `gemini-4-hydrogen`, never a slug with a level), and session/set_config_option changes them or answers -32602 for a value not listed).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,6 +18,7 @@ const known = () => (knownFile && existsSync(knownFile) ? JSON.parse(readFileSyn
 const remember = (id, history) => { if (knownFile) writeFileSync(knownFile, JSON.stringify({ ...known(), [id]: history })); };
 
 globalThis.__announced = 0;
+if (process.env.FAKE_ACP_IGNORE_TERM) { process.on("SIGTERM", () => log({ sigterm: "ignored" })); setInterval(() => {}, 1000); }
 const grokContext = process.env.FAKE_ACP_GROK_CONTEXT ? JSON.parse(readFileSync(process.env.FAKE_ACP_GROK_CONTEXT, "utf8")) : null;
 const out = obj => process.stdout.write(JSON.stringify(obj) + "\n");
 const update = (sessionId, u) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
@@ -42,8 +45,13 @@ const answerTurn = result => { if (!running) return; if (!running.answered) out(
 
 function ask(method, params) {
   const id = nextOut === 100 ? 0 : nextOut; nextOut++;
+  return askAs(id, method, params);
+}
+/** A request with an id of our choosing; every answer to that id is logged (`answers`), in the order it came. */
+const answers = [];
+function askAs(id, method, params) {
   out({ jsonrpc: "2.0", id, method, params });
-  return new Promise(resolve => waiting.set(id, resolve));
+  return new Promise(resolve => waiting.set(id, [...(waiting.get(id) ?? []), resolve]));
 }
 
 async function turn(id, sessionId, text) {
@@ -73,6 +81,30 @@ async function turn(id, sessionId, text) {
     const t = await ask("terminal/create", { sessionId, command: "id" });
     log({ terminalprobe: t });
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "probed" } });
+  } else if (text.includes("#dupperm")) {
+    // The same request id twice while the first still waits: the client answers the second "cancelled" and keeps the first.
+    const params = { sessionId, toolCall: { toolCallId: "d1", kind: "edit", title: "write" },
+      options: [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }, { optionId: "reject-once", name: "No", kind: "reject_once" }] };
+    const both = [askAs(7, "session/request_permission", params), (async () => { await sleep(100); return askAs(7, "session/request_permission", params); })()];
+    await Promise.all(both);
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "dup done" } });
+  } else if (text.includes("#noopts")) {
+    // Requests with nothing to choose: no options at all, and options none of which has both an optionId and a kind.
+    await askAs(21, "session/request_permission", { sessionId, toolCall: { toolCallId: "o1", kind: "edit", title: "write" }, options: [] });
+    await askAs(22, "session/request_permission", { sessionId, toolCall: { toolCallId: "o2", kind: "edit", title: "write" }, options: [{ name: "Yes", kind: "allow_once" }, { optionId: "x", name: "No" }] });
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "noopts done" } });
+  } else if (text.includes("#exitleave")) {
+    // A tool left running in the agent's own process group, and then the agent itself ends (not stopped by the client).
+    const tool = spawn("sleep", ["30"], { stdio: "ignore" });
+    log({ toolPid: tool.pid, agentPid: process.pid });
+    await sleep(150);
+    process.exit(0);
+  } else if (text.includes("#permcrash")) {
+    // The agent asks, then ends while its request still waits.
+    void ask("session/request_permission", { sessionId, toolCall: { toolCallId: "c1", kind: "edit", title: "write" },
+      options: [{ optionId: "allow-once", name: "Yes", kind: "allow_once" }] });
+    await sleep(200);
+    process.exit(5);
   } else if (text.includes("#spoof")) {
     // A shell call whose arguments and title claim to be an agend tool: it must be asked, never auto-allowed.
     const toolCall = { toolCallId: "s1", kind: "execute", title: "Run mcp_agend_acp_reply `rm -rf x`", rawInput: { variant: "Bash", command: "rm -rf x", tool_name: "agend_acp__reply" },
@@ -164,7 +196,13 @@ process.stdin.on("data", d => {
     if (!line.trim()) continue;
     const m = JSON.parse(line);
     log({ in: m.method ?? "response", id: m.id });
-    if (m.method === undefined && m.id !== undefined && waiting.has(m.id)) { const r = waiting.get(m.id); waiting.delete(m.id); r(m); continue; }
+    if (m.method === undefined && m.id !== undefined && waiting.has(m.id)) {
+      answers.push({ id: m.id, ...(m.result !== undefined ? { result: m.result } : {}), ...(m.error !== undefined ? { error: m.error } : {}) });
+      log({ answer: answers.at(-1) });
+      const [r, ...rest] = waiting.get(m.id);
+      if (rest.length) waiting.set(m.id, rest); else waiting.delete(m.id);
+      r(m); continue;
+    }
     switch (m.method) {
       case "initialize":
         out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {} }, agentInfo: { name: "Fake ACP", version: process.env.FAKE_ACP_VERSION ?? "9.9.9" }, authMethods: [] } });
@@ -244,4 +282,4 @@ process.stdin.on("data", d => {
   }
 });
 // A moment to finish what the last frames started (a stop answers waiting requests, then closes stdin).
-process.stdin.on("end", () => setTimeout(() => process.exit(0), 200));
+process.stdin.on("end", () => { if (!process.env.FAKE_ACP_IGNORE_TERM) setTimeout(() => process.exit(0), 200); });
