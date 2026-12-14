@@ -45,4 +45,7 @@ export async function discoverOpenCode2(
 // callers only use ready, so exclude the interrupt hint there as well.
 // Match the last nonblank footer to ignore earlier turns and quoted output.
 export const openCode2Busy = /\besc (?:again to )?interrupt[^\n]*ctrl\+p commands\s*$/;
-export const openCode2Ready = /^(?![^\n]*\besc (?:again to )?interrupt)[^\n]*shift\+tab agents +ctrl\+p commands\s*(?:2\.\d+\.\d+\s*)?(?![\s\S])/m;
+// Once the session reports usage, the prompt replaces "shift+tab agents"
+// with a token count and percentage, optionally followed by the USD cost.
+// Keep the shortcut and interrupt checks on that same final line.
+export const openCode2Ready = /^(?![^\n]*\besc (?:again to )?interrupt)[^\n]*(?:shift\+tab agents|\b\d{1,3}(?:\.\d[KM])? \(\d+%\)(?: · \$[\d,]+\.\d{2})?) +ctrl\+p commands\s*(?:2\.\d+\.\d+\s*)?(?![\s\S])/m;

@@ -175,8 +175,13 @@ describe("OpenCode 2 host backend", () => {
   ┃   Allow once   Reject                                                ctrl+f fullscreen  ⇆ select  enter confirm
   ┃
 `;
-    const dialogs = new OpenCode2Backend("/unused").getRuntimeDialogs();
+    const backend = new OpenCode2Backend("/unused");
+    const idle = readFileSync(join(__dirname, "../fixtures/opencode2-2.5.1-idle-context.pane.txt"), "utf8");
+    const dialogs = backend.getRuntimeDialogs();
     const active = (text: string) => dialogs.filter(d => d.isActive!(text));
+    expect(backend.getReadyPattern().test(idle + pane)).toBe(false);
+    expect(active(idle + pane)).toMatchObject([{ interactionKind: "permission", blocksDelivery: true }]);
+    expect(active(pane + idle)).toEqual([]);
     expect(active(pane)).toMatchObject([{ interactionKind: "permission", keys: [], holdOnly: true,
       blocksDelivery: true, inputBlocked: true }]);
     expect(active(pane + "  ┃  Build · Probe Local")).toEqual([]);

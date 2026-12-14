@@ -47,7 +47,14 @@ describe("OpenCode 2 settled panes", () => {
   const keys = "shift+tab agents  ctrl+p commands";
   const busy = "⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt    " + keys;
   const idle = "/tmp/work    " + keys;
+  const usage = "/tmp/work:master   30.3K (3%)  ctrl+p commands";
   it.each([
+    [usage, true],
+    [usage.replace("30.3K (3%)", "987 (0%)"), true],
+    [usage.replace("30.3K (3%)", "1.2M (100%) · $1.23"), true],
+    ["esc interrupt  " + usage, false],
+    ["esc again to interrupt  " + usage, false],
+    [usage + "\n" + busy, false],
     ['┃ Ask anything… "Fix a TODO in the codebase"\n┃ Build · Probe Local\n' + idle + "\n    2.5.1\n", true],
     ["AUDIT_OK\nBuild · Probe · 3.5s\n" + idle, true],
     [busy + "\n\n", false],
@@ -62,7 +69,7 @@ describe("OpenCode 2 settled panes", () => {
     expect(machine.observe(pane, 10_000, { settled: true }).state).toBe(ready ? "idle" : "working");
   });
   it("does not accept quoted shortcuts or a stale footer above a dialog", () => {
-    for (const pane of ["Ask anything", "ctrl+p commands", idle + "\nPermission required"]) {
+    for (const pane of ["Ask anything", "ctrl+p commands", "3% ctrl+p commands", usage + "\n△ Permission required", idle + "\nPermission required"]) {
       expect(openCode2Ready.test(pane)).toBe(false);
     }
   });
