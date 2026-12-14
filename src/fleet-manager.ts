@@ -29036,7 +29036,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return result === "renewed" ? "renewed" : true;
     });
     if (!row || !allowed()) return null;
-    const display = this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row;
+    const display: import("./usage/providers.js").ProviderUsage & { renewOnRefresh?: boolean } =
+      this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row;
     return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
   }
 
