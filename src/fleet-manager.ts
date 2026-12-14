@@ -5658,6 +5658,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startupComplete = false;
   /** Coalesces one or more SIGHUPs into at most one follow-up reconciliation. */
   private reloadPending = false;
+  // One validated replay only. An unchanged sibling must not lose its already-created topic
+  // because another agent was edited while the platform was answering.
+  private reloadTopics?: {
+    adapter: ChannelAdapter | null;
+    channels: FleetConfig["channels"];
+    channel: FleetConfig["channel"];
+    targets: Map<string, { previous: InstanceConfig; expected: InstanceConfig; id?: string | number }>;
+  };
   /** A running reconciliation; only one may mutate lifecycle/config state at a time. */
   private reconcileInFlight: Promise<void> | null = null;
   /** Topology checks are serialized separately from config reconciliation. */
@@ -34974,12 +34982,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // Bind hand-added agents before publishing routes or starting their daemons. A changed
     // primary connection awaiting restart must never create topics through the previous bot.
+    const retry = this.reloadTopics;
+    this.reloadTopics = undefined;
     const primary = this.fleetConfig!.channel;
     const running = (this.startupFleetConfig ?? oldConfig)?.channel;
     if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
       && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
       const fleet = this.fleetConfig!;
-      const added = Object.keys(fleet.instances).filter(name => !oldConfig?.instances[name] && fleet.instances[name].topic_id == null);
+      const added = Object.keys(fleet.instances).filter(name =>
+        (!oldConfig?.instances[name] || retry?.targets.has(name)) && fleet.instances[name].topic_id == null);
       if (added.length) {
         // No provisional topic may leak into another save while a later creation is pending.
         const adapter = this.adapter;
@@ -34988,14 +34999,39 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           channel: cfg.channel, channels: cfg.channels, instances: added.map(name => cfg.instances[name]),
         });
         const expected = structuredClone(bindings(fleet));
-        const pending = await this.topicCommands.createMissingTopics(new Set(added));
+        const pending = new Map<string, string | number>();
+        const missing = new Set(added);
+        if (retry && retry.adapter === adapter && isDeepStrictEqual(retry.channel, fleet.channel)
+          && isDeepStrictEqual(retry.channels, fleet.channels)) {
+          for (const [name, saved] of retry.targets) {
+            if (saved.id != null && missing.has(name) && saved.previous === oldConfig?.instances[name]
+              && isDeepStrictEqual(saved.expected, saved.previous)
+              && isDeepStrictEqual(saved.expected, fleet.instances[name])) {
+              pending.set(name, saved.id);
+              missing.delete(name);
+            }
+          }
+        }
+        if (missing.size) {
+          for (const [name, id] of await this.topicCommands.createMissingTopics(missing)) pending.set(name, id);
+        }
         const live = this.fleetConfig === fleet && this.adapter === adapter
           && targets.every(([name, instance]) => fleet.instances[name] === instance)
           && isDeepStrictEqual(expected, bindings(fleet));
-        if (!live || !isDeepStrictEqual(expected, bindings(loadFleetConfig(this.configPath)))) {
-          this.logger.warn({ added }, "Topic bindings changed during reload — discarding pending topics");
-          // A new file gets a fresh validated pass. Never replace a concurrent in-memory edit from disk.
-          if (live) this.reloadPending = true;
+        const disk = live && bindings(loadFleetConfig(this.configPath));
+        if (!disk || !isDeepStrictEqual(expected, disk)) {
+          this.logger.warn({ added }, "Topic bindings changed during reload — deferring the batch");
+          // Only unchanged targets can carry an ID. A replacement is new work even if the name matches.
+          if (disk) {
+            this.reloadTopics = {
+              adapter, channel: expected.channel, channels: expected.channels,
+              targets: new Map(targets.map(([name, previous], i) => [name, {
+                previous, expected: expected.instances[i],
+                id: isDeepStrictEqual(expected.instances[i], disk.instances[i]) ? pending.get(name) : undefined,
+              }])),
+            };
+            this.reloadPending = true;
+          }
           return {};
         }
         for (const [name, id] of pending) fleet.instances[name].topic_id = id;

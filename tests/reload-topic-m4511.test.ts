@@ -131,10 +131,20 @@ it.each(["manual binding", "replacement", "connection", "live binding", "live re
     expect(fm.fleetConfig!.instances.added.topic_id).toBe(change === "live binding" ? manual : undefined);
     expect(fm.routing.resolve(topic)).toBeUndefined();
     expect(fm.startInstance).not.toHaveBeenCalled();
-    if (change === "manual binding") {
+    if (change === "manual binding" || change === "replacement") {
+      const replacement = "876543210123456789";
+      if (change === "replacement") createTopic.mockResolvedValueOnce(replacement);
       expect((fm as any).reloadPending).toBe(true);
+      const starts = new Map<string, unknown>();
+      vi.mocked(fm.startInstance).mockImplementation(async (name, config) => {
+        starts.set(name, [config.topic_id, fm.routing.resolve(String(config.topic_id))?.name]);
+      });
       await (fm as any).reconcileInstances();
-      expect(fm.routing.resolve(manual)?.name).toBe("added");
+      expect(starts.get("first")).toEqual(["123456789012345670", "first"]);
+      expect(starts.get("added")).toEqual([change === "replacement" ? replacement : manual, "added"]);
+      expect(createTopic).toHaveBeenCalledTimes(change === "replacement" ? 3 : 2);
+      expect(fm.routing.resolve(topic)).toBeUndefined();
+      expect((yaml.load(readFileSync(path, "utf8")) as any).instances.first.topic_id).toBe("123456789012345670");
     }
   },
 );
