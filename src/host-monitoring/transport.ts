@@ -57,24 +57,41 @@ export interface NativeMonitorOptions {
   wslDrive?: string;
 }
 
+interface MountNode { path:string; mountId:string; parentId:string; drive?:string }
+
+/** Walk the mount tree from the visible root. A child of an older ancestor can
+ * still appear in mountinfo below a covering mount. Its device ID is not its
+ * mount ID. Refuse conflicting paths rather than trusting inventory order. */
+export function mountLookup<T extends MountNode>(mounts: T[]) {
+  const paths = new Map<string,T|null>();
+  for (const mount of mounts) paths.set(mount.path, paths.has(mount.path) ? null : mount);
+  return (path: string): T|null => {
+    let visible = paths.get('/');
+    if (!visible || !path.startsWith('/')) return null;
+    for (let i = 1; i <= path.length; i++) {
+      if (i !== path.length && path[i] !== '/') continue;
+      if (path[i-1] === '/') continue;
+      const next = paths.get(path.slice(0,i));
+      if (next === undefined) continue;
+      if (!next || next.parentId !== visible.mountId) return null;
+      visible = next;
+    }
+    return visible;
+  };
+}
+
 /** Stream complete records. Never return a prefix: a later mount can make a path non-local.
- * Keep only target ancestors and drive candidates, not unrelated container mounts. */
-export async function discoverMounts<T extends {path:string; drive?:string}>(
+ * Keep the bounded metadata until drive ancestors are known, then cache only relevant records. */
+export async function discoverMounts<T extends MountNode>(
   options: NativeMonitorOptions, parse: (line:string) => T[], cancelled: () => boolean,
 ): Promise<T[]> {
   const mounts: T[] = [];
-  // A drive can arrive after its covering mount, even outside the state path.
-  // Count paths before filtering so the WSL collector never probes a hidden drive.
-  const paths = new Set<string>(), stacked = new Set<string>();
   let rows = 0;
   function accept(line: string): boolean {
     if (++rows > MAX_MOUNT_ROWS || Buffer.byteLength(line) > MONITOR_MOUNT_BYTES) return false;
     const [mount] = parse(line);
     if (!mount) return false;
-    const {path, drive} = mount;
-    if (paths.has(path)) stacked.add(path);
-    paths.add(path);
-    if (drive || path === '/' || path === options.statePath || options.statePath.startsWith(path + '/')) mounts.push(mount);
+    mounts.push(mount);
     return true;
   }
   try {
@@ -89,12 +106,14 @@ export async function discoverMounts<T extends {path:string; drive?:string}>(
       if (Buffer.byteLength(tail) > MONITOR_MOUNT_BYTES || !lines.every(accept)) return [];
     }
     if (cancelled() || (tail && !accept(tail))) return [];
-    // Keep ambiguous state candidates for monitorMountFor to refuse. Removing
-    // those records would silently fall back to a less specific local mount.
-    for (const mount of mounts) {
-      if (mount.drive && stacked.has(mount.path)) delete mount.drive;
-    }
-    return mounts;
+    const visible = mountLookup(mounts);
+    return mounts.filter(mount => {
+      // WSL uses drives directly for registry discovery and df. Never offer
+      // a hidden one, even if it is outside the Fleet state path.
+      if (mount.drive && visible(mount.path) !== mount) delete mount.drive;
+      const {path, drive} = mount;
+      return drive || path === '/' || path === options.statePath || options.statePath.startsWith(path + '/');
+    });
   } catch { return []; }
 }
 

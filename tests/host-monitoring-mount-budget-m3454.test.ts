@@ -76,6 +76,34 @@ describe('bounded large kernel mount inventories',()=>{
  async function stacked(platform:'linux'|'wsl',reverse:boolean,wslDrive?:string,drives=false){
   const local=drives?[mount(2,'/mnt/c','9p','C:\\'),mount(3,'/mnt/e','9p','E:\\')]:[mount(2,'/state')];
   const network=(drives?['/mnt/c','/mnt/e']:['/state']).map((path,i)=>`${704+i} ${2+i} 0:70 / ${path} rw - nfs server:/data rw`);
+  return scan(platform,reverse,local,network,wslDrive);
+ }
+ for(const platform of ['linux','wsl'] as const){
+  it.each([false,true])(`checks ${platform} mount parent IDs before using nested state and drives (reverse=%s)`,async reverse=>{
+   for(const nested of [false,true]){
+    const parents=['/state','/mnt'].map((path,i)=>`${704+i} 1 0:70 / ${path} rw - nfs server:/data rw`);
+    const children=[
+     `2 ${nested?704:1} 8:2 / /state/db rw - ext4 /dev/sdb rw`,
+     `3 ${nested?705:1} 0:3 / /mnt/c rw - 9p C: rw`,
+     `706 ${nested?705:1} 0:4 / /mnt/e rw - 9p E: rw`,
+    ];
+    const {calls,reading}=await scan(platform,reverse,children,parents);
+    expect(reading?.volumes[0]).toMatchObject({roles:['root'],availableBytes:81920000});
+    if(!nested){
+     expect(calls).toEqual(['/']);
+     expect(reading?.volumes[1].sampledAt).toBeNull();
+     if(platform==='wsl'){
+      expect(reading?.availableDrives).toEqual([]);
+      expect((await scan(platform,reverse,children,parents,'E')).calls).toEqual(['/']);
+     }
+    }else{
+     expect(reading?.volumes[1].availableBytes).toBe(81920000);
+     expect(calls).toEqual(platform==='wsl'?[expect.stringContaining('powershell.exe'),'/','/state/db','/mnt/e']:['/','/state/db']);
+    }
+   }
+  });
+ }
+ async function scan(platform:'linux'|'wsl',reverse:boolean,local:string[],network:string[],wslDrive?:string){
   async function* readMounts(){
    yield mount(1,'/')+'\n';
    yield (reverse?network:local).join('\n')+'\n';
