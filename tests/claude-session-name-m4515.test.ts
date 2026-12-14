@@ -196,3 +196,18 @@ describe("the box with the name as its title (live 2.1.346, rig rh-m4515)", () =
     }
   });
 });
+
+describe("the daemon hands the display name to the launch", () => {
+  it("as displayName when the agent has one; none otherwise", async () => {
+    const { Daemon } = await import("../src/daemon.js");
+    const logger: any = { info() {}, warn() {}, error() {}, debug() {}, child() { return logger; } };
+    const make = (instance: Record<string, unknown>) => {
+      const dir = join(root, "instances", "rep"); mkdirSync(dir, { recursive: true });
+      return new Daemon("rep", { working_directory: root, backend: "codex", log_level: "silent",
+        restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, ...instance } as any,
+        dir, false, {} as any, {} as any, logger) as any;
+    };
+    expect(make({ display_name: "織頁" }).buildBackendConfig(true)).toMatchObject({ instanceName: "rep", displayName: "織頁" });
+    expect(make({}).buildBackendConfig(true).displayName).toBeUndefined();
+  });
+});
