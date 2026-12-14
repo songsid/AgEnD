@@ -273,7 +273,7 @@ export class OpenCode2Backend implements CliBackend {
       const { stdout } = await promisify(execFile)(path, ["models"], {
         timeout: 10000, encoding: "utf8", env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: "1" },
       });
-      return [...new Set(stdout.split(/\r?\n/).map(s => s.trim()).filter(id => /^[\w.-]+\/[\w./-]+$/.test(id)))]
+      return [...new Set(stdout.split(/\r?\n/).map(s => s.trim()).filter(id => /^[\w.-]+\/[\w.:/-]+$/.test(id)))]
         .map(id => ({ id, label: id }));
     } catch { return []; }
   }

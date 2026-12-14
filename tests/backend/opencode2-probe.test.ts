@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "../../src/backend/opencode2-probe.js";
 import { PaneStateMachine } from "../../src/daemon.js";
@@ -22,7 +25,12 @@ describe("OpenCode 2 host discovery", () => {
     expect(version).toHaveBeenCalledWith("/npm/opencode2");
   });
 
-  it("skips a stale alias and finds the installer even with 1.x on PATH", async () => {
+  it("skips a stale alias and finds the installer even with 1.x on PATH", async ({ onTestFinished }) => {
+    const home = mkdtempSync(join(tmpdir(), "oc2-native-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const native = join(home, ".opencode/bin/opencode");
+    mkdirSync(join(home, ".opencode/bin"), { recursive: true });
+    writeFileSync(native, "fixture", { mode: 0o755 });
     const paths = probe({ opencode2: "/stale", opencode: "/bin/opencode" });
     const version = versions({ "/stale": "1.19.6", [native]: "2.5.1" });
     expect((await discoverOpenCode2({ home, paths, version }))?.path).toBe(native);

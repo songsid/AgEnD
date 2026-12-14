@@ -266,7 +266,7 @@ import {
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
 import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
-import { binaryProbe } from "./binary-probe.js";
+import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
 import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
@@ -514,7 +514,7 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { managedOpenCode2Installed, managedOpenCode2Path } from "./backend/opencode2-probe.js";
 import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
@@ -15056,12 +15056,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * `/login` must see it without requiring a restart or an explicit cache
    * invalidation call. The fresh answers also refresh the shared cache that
    * `/ui/backends` reads. #1490: async and bounded, never `which` on the event loop; a probe with no answer in time
-   * counts as not installed, as the old timeout did.
+   * counts as not installed, except that OpenCode 2 keeps its last verified result.
    */
   private async probeInstalledBackends(): Promise<Set<string>> {
     const entries = Object.entries(BACKEND_INSTALLATION_INFO);
-    const found = await Promise.all(entries.map(([, info]) => binaryProbe.probe(info.binary, { fresh: true })));
-    return new Set(entries.filter((_, i) => { const r = found[i]; return r.known && r.path !== null; }).map(([backend]) => backend));
+    const found = await Promise.all(entries.map(async ([backend, info]) => {
+      if (backend === "opencode2") {
+        // The PATH deadline alone doesn't cover private installs or version
+        // checks. Bound the whole chooser lookup, retaining only prior evidence.
+        const result = await runBeforeDeadline(
+          () => this.hostInstallBinaryPresent(backend, info.binary), Date.now() + PROBE_DEADLINE_MS,
+        );
+        return result.status === "fulfilled" ? result.value : !!this.backendAvailability.get(backend)?.path;
+      }
+      const result = await binaryProbe.probe(info.binary, { fresh: true });
+      return result.known && result.path !== null;
+    }));
+    return new Set(entries.filter((_, i) => found[i]).map(([backend]) => backend));
   }
 
   /**
@@ -30613,8 +30624,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
-  /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
+  /** Whether the fleet can find this CLI, including a managed installation outside PATH. */
   isCliInstalled(backend: string): boolean {
+    if (backend === "opencode2") {
+      const verified = this.backendAvailability.get(backend)?.path;
+      if (managedOpenCode2Installed()) return true;
+      if (!verified || verified === managedOpenCode2Path()) return false;
+      try { accessSync(verified, fsConstants.X_OK); return statSync(verified).isFile(); } catch { return false; }
+    }
     const info = BACKEND_INSTALLATION_INFO[backend];
     const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
     if (selected) {
@@ -30635,7 +30652,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
-    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
+    if (backend === "opencode2") {
+      const path = await resolveBackendBinary(backend);
+      return path === undefined ? !!this.backendAvailability.get(backend)?.path : path !== null;
+    }
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
