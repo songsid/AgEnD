@@ -122,6 +122,36 @@ describe("OpenCode 2 host backend", () => {
     }
   });
 
+  it.each([false, true])("uses the current session model and only skips Claude skills (skip=%s)", async skipPermissions => {
+    const runtime = "Runtime: kind=fleet-topic, backend=opencode2, model=default (this CLI does not report a default).";
+    const c = { ...fixture().config("one"), skipPermissions, instructions: "# AgEnD Fleet Context\n" + runtime };
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    const cmd = backend.buildCommand(c);
+    expect(cmd).toContain("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 ");
+    expect(cmd).not.toMatch(/OPENCODE_DISABLE_(?:CLAUDE_CODE|PROJECT_CONFIG)=/);
+    const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+    const dir = join(c.instanceDir, "opencode2-runtime");
+    expect(content.plugins).toEqual(skipPermissions ? [join(c.instanceDir, "opencode2-guard"), dir] : [dir]);
+    const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
+    const plugin = (await import(/* @vite-ignore */ url)).default;
+    const hook = vi.fn();
+    await plugin.setup({ session: { hook } });
+    expect(hook).toHaveBeenCalledWith("context", expect.any(Function));
+    const system = [{ text: c.instructions }, { text: "unrelated" }];
+    for (const id of ["probe", "other", "invalid\ntext", undefined]) {
+      const event = { model: { providerID: "local", id }, system, messages: [{ text: runtime }] };
+      hook.mock.calls[0][1](event);
+      expect(event.system[0].text).toBe(id === "probe" || id === "other"
+        ? "# AgEnD Fleet Context\nRuntime: kind=fleet-topic, backend=opencode2, model=local/" + id + "."
+        : c.instructions);
+      expect(event.system[1].text).toBe("unrelated");
+      expect(event.messages[0].text).toBe(runtime);
+      expect(system[0].text).toBe(c.instructions);
+    }
+  });
+
   it("uses only an explicit valid instance session and honors manual permissions", async () => {
     const c = fixture().config("one");
     const backend = new OpenCode2Backend(c.instanceDir);
@@ -187,4 +217,32 @@ describe("OpenCode 2 host backend", () => {
     expect(active(pane + "  ┃  Build · Probe Local")).toEqual([]);
     expect(active(pane + "  shift+tab agents   ctrl+p commands")).toEqual([]);
   });
+});
+
+it("recognizes the two interrupt frames, never the pre-spinner frame (2.5.1)", () => {
+  // All three synthetic-session captures share the same wrapped text. The
+  // logger elided blank rows, so also replay with unused viewport space.
+  const { wire, body, frames } = JSON.parse(readFileSync(
+    new URL("../fixtures/opencode2-submission-4519.json", import.meta.url), "utf8",
+  )) as { wire: string[]; body: string[]; frames: [string, string][] };
+  const backend = new OpenCode2Backend(fixture().dir);
+  for (const gap of [0, 17]) {
+    const rows = [...body.slice(0, -5), ...Array(gap).fill(""), ...body.slice(-5)];
+    expect(frames.map(([top, footer]) =>
+      backend.confirmsHumanSubmission([top, ...rows, footer].join("\n"), wire.join("\n")),
+    )).toEqual([false, true, true]);
+  }
+});
+
+it("uses only the newest marker and requires a human receipt ID", () => {
+  const backend = new OpenCode2Backend(fixture().dir);
+  const marker = "[hid:hmsg-11111111-1111-4111-8111-111111111111]";
+  const bubble = (id: string, text: string) => ["  ┃", "  ┃  " + id, "  ┃  " + text, "  ┃"];
+  const footer = ["  ┃", "  ┃", "  ┃", "  ┃  Build · Probe Local", "  ╹▀▀▀", "   ⬝⬝⬝⬝⬝■■■ esc interrupt  ctrl+p commands"];
+  const two = [...bubble(marker, "old"), ...bubble(marker, "new"), ...footer].join("\n");
+  expect(backend.confirmsHumanSubmission(two, marker + "\nnew")).toBe(true);
+  // Starting at the first marker would combine two bubbles into this exact wire.
+  expect(backend.confirmsHumanSubmission(two, [marker, "old", marker, "new"].join("\n"))).toBe(false);
+  const invalid = "[hid:quoted]";
+  expect(backend.confirmsHumanSubmission([...bubble(invalid, "new"), ...footer].join("\n"), invalid + "\nnew")).toBe(false);
 });

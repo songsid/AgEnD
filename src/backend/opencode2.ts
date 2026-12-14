@@ -57,6 +57,35 @@ export default {
   };
 }
 
+// The CLI resolves provider defaults and session switches after launch.
+// Change only AgEnD's runtime lines in this request, never the shared
+// instructions on disk or the person's messages.
+function modelPlugin(config: CliBackendConfig): string | undefined {
+  const runtime = config.instructions?.match(/^Runtime: kind=(?:classic|fleet-topic), backend=opencode2, model=.+\.$/m)?.[0];
+  if (!runtime) return;
+  const dir = join(config.instanceDir, "opencode2-runtime");
+  ensureInstanceDir(dir);
+  const prefix = runtime.slice(0, runtime.indexOf("model=") + 6);
+  atomicWriteFileSync(join(dir, "server.js"), `const original = ${JSON.stringify(runtime)};
+const prefix = ${JSON.stringify(prefix)};
+export default {
+  id: "agend-runtime",
+  async setup(ctx) {
+    await ctx.session.hook("context", event => {
+      const { providerID, id } = event.model ?? {};
+      if (![providerID, id].every(value => typeof value === "string" && /^[a-zA-Z0-9._:/-]{1,256}$/.test(value))) return;
+      const runtime = prefix + providerID + "/" + id + ".";
+      event.system = event.system.map(part => {
+        if (typeof part.text !== "string" || !part.text.includes(original)) return part;
+        return { ...part, text: part.text.replaceAll(original, runtime) };
+      });
+    });
+  }
+};
+`, { mode: 0o600 });
+  return dir;
+}
+
 export function openCode2Permission(pane: string): string | null {
   const start = pane.lastIndexOf("△ Permission required");
   if (start < 0) return null;
@@ -109,8 +138,11 @@ export class OpenCode2Backend implements CliBackend {
     const instructions = join(this.instanceDir, "fleet-instructions.md");
     if (config.instructions) atomicWriteFileSync(instructions, config.instructions, { mode: 0o600 });
     // The standalone server owns its config. Never edit a shared project file.
+    const permissions = permissionConfig(this.instanceDir, config.skipPermissions !== false);
+    const runtime = modelPlugin(config);
     this.content = JSON.stringify({
-      update: "disable", ...permissionConfig(this.instanceDir, config.skipPermissions !== false), mcp: { servers },
+      update: "disable", ...permissions, mcp: { servers },
+      ...(runtime ? { plugins: [...(permissions.plugins ?? []), runtime] } : {}),
       ...(config.instructions ? { instructions: [instructions] } : {}),
       ...(config.model ? { model: validateModel(config.model) } : {}),
     });
@@ -122,7 +154,8 @@ export class OpenCode2Backend implements CliBackend {
     // 2.x creates the requested ID on first submission. Allocate before launch so
     // a sibling agent in this folder can never win a newest-session race.
     this.session = (!config.skipResume && this.savedSession()) || "ses_" + randomBytes(13).toString("hex");
-    return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
+    // Disable .claude skill discovery only. AgEnD publishes to .agents/skills.
+    return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
       + " " + shellQuote(binary) + " --standalone --session " + this.session;
   }
 
@@ -135,6 +168,27 @@ export class OpenCode2Backend implements CliBackend {
 
   getSessionId() { return this.session ?? this.savedSession(); }
   getContextUsage() { return null; }
+  // 2.5.1 shows the last submitted user bubble immediately above three
+  // empty composer rows. Stop at that bubble: never search older messages.
+  confirmsHumanSubmission(pane: string, wire: string): boolean {
+    // A short transcript leaves unused terminal rows above the composer.
+    // Keep all framed rows, including the empty ones that prove its shape.
+    const lines = pane.trimEnd().split(/\r?\n/).filter(row => !/^ *$/.test(row));
+    if (!/^ +[⬝■]{8} esc (?:again to )?interrupt +.*ctrl\+p commands$/.test(lines.pop() ?? "")
+      || !/^  ╹▀+$/.test(lines.pop() ?? "")
+      || !/^  ┃  \S.* · \S/.test(lines.pop() ?? "")) return false;
+    // Three blank composer rows plus the submitted bubble's bottom padding.
+    for (let i = 0; i < 4; i++) if (lines.pop() !== "  ┃") return false;
+    const marker = wire.split("\n", 1)[0] ?? "";
+    if (!/^\[(?:hid|agend-human-id):hmsg-[\da-f-]+\]$/.test(marker)) return false;
+    const first = lines.lastIndexOf("  ┃  " + marker);
+    if (first < 1 || lines[first - 1] !== "  ┃") return false;
+    const rows = lines.slice(first);
+    if (rows.some(row => !/^  ┃(?:  .*|)$/.test(row))) return false;
+    // tmux drops trailing padding and the TUI wraps the long header.
+    return rows.map(row => row.slice(5)).join("").replace(/\s/g, "") === wire.replace(/\s/g, "");
+  }
+
   getReadyPattern() { return openCode2Ready; }
   getBusyPattern() { return openCode2Busy; }
   getQuitCommand() { return "/quit"; }

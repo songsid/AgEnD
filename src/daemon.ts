@@ -13630,7 +13630,24 @@ export class Daemon extends EventEmitter {
           // redraw that wiped the paste also satisfies (#758). The outbox must not call that a submission proof.
           // A steer keeps its pre-#758 settlement (steer-accepted / positive submission proof): routing it into the
           // transcript-proof wait would hold a steer to `uncertain` whenever the CLI files no transcript marker (#1207 P2).
-          if (!rawPaste && !steer && !this.canProveSubmission()) verdict.proof = "output-edge";
+          if (!rawPaste && !steer && !this.canProveSubmission()) {
+            verdict.proof = "output-edge";
+            // M-4519: an output edge alone still proves nothing. Only the current
+            // human attempt may upgrade it, never an outbox write or a retry.
+            if (tmuxAtWrite && humanAttempt && signature.humanPositive && !durableAttempt && pasteBaseline?.payload === 0
+              && formatted.startsWith(humanAttempt.marker + "\n") && this.backend?.confirmsHumanSubmission) {
+              for (let poll = 0; poll < 4 && steerCurrent(); poll++) {
+                if (poll) await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
+                if (!steerCurrent()) break;
+                const pane = await tmuxAtWrite.capturePane().catch(() => null);
+                if (!steerCurrent() || pane === null) break;
+                if (!this.backend.confirmsHumanSubmission(pane, formatted)) continue;
+                signature.humanPositive("unique-id-pane");
+                if (humanAttempt.proof) verdict.proof = "submitted";
+                break;
+              }
+            }
+          }
         } else if (!owned()) {
           // The window this delivery was pasted into was replaced while it was being confirmed: whether its CLI took
           // the message is unknown, and the new window's pane says nothing about it. Uncertain, never ✅ or ❌.
