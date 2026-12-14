@@ -61,7 +61,7 @@ Active Directory account they use at work).
   person or an AD security group.
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
-- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** where available),
+- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** and **Shared pages** where available),
   **Administration** (administrator only) and **Settings** (設定). Share agents in Fleet **Settings → Hub**. Who may ask
   a shared agent can be changed there or on the Hub under **My agents → Shared agents**.
 
@@ -906,11 +906,12 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Tabs**: Administration opens on **Overview** (總覽) where the Hub serves it. The six tabs are **Overview**,
   **People and Fleets** (成員與 Fleet: who can sign in, Let members connect Fleets with join codes and invitations, checking a
   person, People search, the recommended version, Connected Fleets and manual pairing), **Teams** (團隊), **Permissions**
-  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, AI apps) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
+  (權限: Who can do what, then Roles and assignments and Allowed list), **Features** (功能: Rooms, Room assistant, AI apps, Preview page sharing) and **This Hub** (這個 Hub: its name, the AD connection, How long a sign-in lasts, Email); a tab with nothing
   to show isn't shown. Older addresses (`?view=manage`, `groups`, `roles`, `allowed-list`, `email`) open the tab that now
   holds that card. The page title is **Administration** (管理) on every tab. Overview has **Today** / **7 days**, refreshes every minute, and its line under the
   range says it shows counts only. On a Hub nobody has signed in to yet it shows **Let members connect Fleets** instead of numbers.
   **See Connected Fleets** opens People and Fleets at that card.
+- **Preview page sharing** (預覽頁面分享, under **Administration → Features**, off by default): toggle **Let people share preview pages** (允許成員分享預覽頁面) and choose **Everyone who can sign in** or **Only these groups, teams or people**. Turning it off or narrowing who can share ends all current links. Admins see the **Preview address** and every active link under **Shared pages** (分享中的頁面) with **Stop sharing** (停止分享). Members who may share see **Share page** (分享頁面) in a preview of an agent's answer to them (inline ` ```html ` block or attached `.html` file, in 1:1 chats or group rooms — not another person's answer or an uploaded file), choose 15 minutes, 1 hour, 8 hours or 24 hours, and copy the link shown once; they manage their own links under **My agents → Shared pages**. Links serve a frozen snapshot without CDN loading, end on stop, expiry, Hub restart or revoked access, and explain refusals in the dialog (e.g. limit reached, over 8 MB, no permission, expired or Hub unreachable).
 
 ## Fleet versions
 
@@ -983,6 +984,7 @@ The Hub and membership keys default off; Hub-page sharing defaults on. Prefer th
 | Allow someone to ask | 1, 7, 30 or 90 days |
 | Your unanswered questions to one shared agent | 3 (an answer, a cancel or the 24-hour expiry frees one) |
 | Your room messages that reach agents (an @agent, or @all with agents in the room) | 5 a minute, from the page and your AI apps together |
+| Shared preview pages | 10 active links at once, 8 MB max per page |
 
 ## Not available yet
 

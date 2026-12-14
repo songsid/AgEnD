@@ -325,7 +325,7 @@ well. Forms that work: move the files to the trash or recycle bin (on Linux `tra
 from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Recycle
 Bin), or ask the person to run the command themselves.
 
-AgEnD also scans the command text a Claude Code or Codex agent hands to its shell tool
+AgEnD also scans the command text a Claude Code, Codex or OpenCode 2 agent hands to its shell tool
 before it runs, because Claude Code's own check covers `rm` only and Codex's own check
 covers forced `rm` only. The scan denies `find` with a
 `-delete` or `-exec rm` action, and `cd` on a variable that may be empty (`cd $DIR`,
@@ -340,7 +340,11 @@ AgEnD's guard denied the command, not the person. For Claude Code the check is i
 instance's own Claude settings file, so the person's `~/.claude` and project settings stay
 untouched and their own hooks still run. For Codex it is in the instance's own
 `config.toml`, with a trust record for that one hook, so the person's `~/.codex` stays
-untouched and no other hook is trusted by it. If the scan fails, or the command is nested deeper than it
+untouched and no other hook is trusted by it. For OpenCode 2, when `skipPermissions` is
+on (default), AgEnD loads a private plugin that runs this same shell analyzer before
+execution (`tool.execute.before`) and allows ordinary shell commands and external
+directory access without prompting; with `skipPermissions: false`, OpenCode 2 prompts for
+approval and AgEnD still rejects detected dangerous shell prompts with Escape. If the scan fails, or the command is nested deeper than it
 reads, the command goes through and the instance's `danger-guard.log` says so. If the
 check can't start at all, the command runs, and Claude Code also reports a hook error.
 Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
@@ -351,11 +355,12 @@ The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` tha
 
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`
-  and `cd` on a variable that may be empty before Claude Code or Codex runs them.
+  and `cd` on a variable that may be empty before Claude Code, Codex or OpenCode 2 runs them.
 - Can't: run the command for the agent, or approve it on the person's behalf.
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
-  `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`.
-- Refs: #4780, #4781, #4878, #4988.
+  `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`;
+  `src/backend/opencode2.ts`.
+- Refs: #4780, #4781, #4878, #4988, #5278.
 
 ## request-based contact approvals (Settings → Access & security)
 

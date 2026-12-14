@@ -276,12 +276,9 @@ the reply. **⋯ → Show activity** turns it on or off for you; **Show thinking
 rollout file, one step per action; its own reasoning is encrypted and never shown, so **Show thinking** has something only when the
 model wrote a summary.
 
-**Files & changes (#3153, #3160, alpha).** An agent's **⋯ → Files & changes** opens the folder it works in, read-only
-(secret-looking files such as `.env` and keys are hidden): tabs **Changes** and **Files**, **Refresh**. **Follow
-agent** shows the file a local Claude Code or Codex agent is reading, editing or searching as it works; scrolling or
-choosing a file pauses it (**Paused · Resume**). **Files** leaves out what git ignores, except the agent's `soul.md` at the
-folder's top (marked "ignored by git"). **Show git-ignored files** lists the rest too (`node_modules`, build output…), each
-marked; secret-looking files stay hidden.
+**Files & changes (#3153, #3160, #5230, #5235, #5236, #5240).** An agent's **⋯ → Files & changes** opens its working folder read-only (secret-looking files such as `.env` and keys stay hidden): **Changes** and **Files** tabs, **Refresh**, **Follow agent** (tracks local Claude Code or Codex reads/edits/searches; **Paused · Resume**), and **Show git-ignored files** (keeps `soul.md` visible at the top and secret-looking files hidden). In **Changes**, **Compare from** chooses **Uncommitted changes** (`HEAD`), **Since this task started** (commit recorded on task claim), or **All changes on this branch (against `origin/main`)** (local `origin/main`, no auto-fetch). Comment on added/removed lines, whole files (including incomplete/large diffs) or overall; pending drafts stay on this device. **Send comments (N)** sends one chat message (not GitHub), shown as a review card with **Open in Files & changes**; **Looks good** sends a next step in chat once no pending comments remain. Refresh re-matches moved lines and flags uncertain ones (*This line may have moved.*). On phones, long lines wrap, tapping a changed line opens a bottom comment sheet with the code in view, and the review bar stays at the bottom.
+
+**Replies that fail to reach Discord or Telegram (#5271).** If an agent's reply cannot reach its Discord/Telegram topic (or some attachments fail), web chat still keeps the reply with a warning banner and no live buttons.
 
 **Buttons and polls.** A reply can carry up to 10 buttons ("Choices"); a press shows a 🔘 chip and the agent gets
 `[button] <label>` (with `(value: …)` if different). Buttons expire after 24 h ("Expired — reply in text"); a late
@@ -736,7 +733,7 @@ chat; View, Log and Settings are the switch under the header.
 View, Log, Settings and Fleet), otherwise a dialog — **AI Subscription Usage**. One row per provider in use (Claude,
 Codex, Muse, Grok, Kiro, Antigravity; every Claude login on the host, used or not — `Claude (default)` and each profile, #2236): Claude's **Session** (5-hour window) and **Weekly** (7-day), per-model weekly
 rows, "binding" on the window that will stop you, **Extra usage** in dollars. "high" at 70%, "near limit" at 90%.
-Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); **Move up / Move down** reorders rows.
+Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); **Move up / Move down** reorders rows. Refreshing an individual account shows `Updating…`, then displays the outcome for 6 seconds (`Usage updated.`, remaining seconds on the 30 s cooldown, `Another refresh is in progress.`, or `Showing the reading from <time>.`, plus usage sign-in renewal status where relevant). For Antigravity, HTTP 403 subscription or permission denials explain that a subscription or account permission is needed rather than asking to sign in again, keeping last-known numbers as a stale error when available.
 `web.usage_panel: false` hides the rail and dialog (the `/usage` chat command and `get_usage` still work).
 **A failed read keeps the last numbers** (#2236 follow-up): an expired token, a rate limit, a network blip or any other
 error shows the numbers from the last good read (up to a week old), greyed, with "expired · cached at 14:05" (or "not
@@ -807,7 +804,7 @@ stopped agent's last work too, where it is still there; a ClassicBot room on the
 so nothing to read). kiro shows fleet events only; other backends, or an agent whose transcript can't be found, say there
 is no readable transcript. (Codex's steps are in the chat's activity block too.) Secrets are masked.
 A dialog or prompt the agent stopped at is a row with its text folded: **Show what was on screen** / **Hide what was on
-screen** (「顯示當時的畫面」, #2966).
+screen** (「顯示當時的畫面」, #2966). Confirmed Claude account conversation copies are recorded here without posting a chat notice (#5263).
 
 ## Settings
 

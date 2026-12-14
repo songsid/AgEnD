@@ -891,7 +891,7 @@ Sign in with a one-time code: send `/web` (fleet admin) or run `agend web` on th
 
 - **Device code** — `codex` and `grok`: the URL and code are posted in the chat.
 - **Browser terminal** — `claude-code` and `kiro-cli`: AgEnD opens a one-time web terminal on the login command where you finish the sign-in (and paste a code back). The link works on this machine by default (SSH forwarding, tailscale, your own proxy).
-- **Install only** — `opencode` and `muse` have no sign-in flow here. Remote sign-in for `antigravity` is declined, because `agy` has no separate login command.
+- **Install only** — `opencode`, `opencode2` and `muse` have no sign-in flow here (`opencode2` installs into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x). Remote sign-in for `antigravity` is declined, because `agy` has no separate login command.
 
 **Installing first (#2980).** The installer runs with no terminal to ask on (stdin from `/dev/null`, and `setsid` where it exists), at low CPU and disk priority, with your account's login shell as `$SHELL` so its PATH line lands in the rc file your terminals read. A question it would ask (sudo's password, "replace it?") fails at once, and its last lines are reported. The chat that asked gets one message, edited every few seconds, with the installer's last 15 lines (ANSI removed, secrets masked), and its final state at the end: finished, failed, or stopped after 10 minutes. Cancelling, the timeout and a fleet stop end the whole install. A successful install is on the fleet's PATH at once, without a restart.
 
@@ -1301,7 +1301,7 @@ In headless environments (SSH, Docker), the URL must be opened manually on anoth
 
 ## OpenCode backend
 
-OpenCode (`backend: opencode`) is configured like any other backend.
+OpenCode 1.x (`backend: opencode`) is configured like any other backend.
 
 ```yaml
 instances:
@@ -1310,11 +1310,20 @@ instances:
     model: provider/model   # as `opencode models` lists them
 ```
 
-- **Config and instructions.** OpenCode reads `opencode.json` from the working directory. AgEnD merges into that file rather than replacing it: it adds this instance's MCP server under its own key (`<server>-<instance>`, so several instances can share a directory) and appends `fleet-instructions.md` from the instance directory to the `instructions` list. Your own entries stay.
-- **Permissions.** With `skipPermissions` (the default), OpenCode is launched with `--auto` when its `--help` lists the flag; explicit `deny` rules in your config still apply. An older OpenCode gets no launch switch, and its "Permission required" prompts are answered "Allow once" at runtime.
+- **Config and instructions.** OpenCode 1.x reads `opencode.json` from the working directory. AgEnD merges into that file rather than replacing it: it adds this instance's MCP server under its own key (`<server>-<instance>`, so several instances can share a directory) and appends `fleet-instructions.md` from the instance directory to the `instructions` list. Your own entries stay.
+- **Permissions.** With `skipPermissions` (the default), OpenCode 1.x is launched with `--auto` when its `--help` lists the flag; explicit `deny` rules in your config still apply. An older OpenCode gets no launch switch, and its "Permission required" prompts are answered "Allow once" at runtime.
 - **Session resume.** Only the session AgEnD recorded for this instance is resumed (`--session <id>`). OpenCode's `--continue` is never used: it is global and could pick up another directory's session.
 - **Controls.** Cancel is Escape (Ctrl+C would exit OpenCode); `/compact` and `/clear` are passed through. Reasoning effort is not supported. `list_models` reads `opencode models`.
 - **Sign-in.** `/login opencode` installs the CLI if it is missing but has no sign-in flow: sign in on the host with OpenCode itself (AgEnD checks the result with `opencode auth list`).
+
+### OpenCode 2
+
+OpenCode 2 (`backend: opencode2`) runs as a separate Fleet host backend alongside OpenCode 1.x. Existing `opencode` agents keep their 1.x backend.
+
+- **Install and update.** Install or update the checked version from **Settings → AI accounts & keys** or `/login opencode2`. AgEnD installs into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x. OpenCode 2 is host-only (not offered on Windows Runtime) and has no dashboard sign-in; configure your provider inside OpenCode 2.
+- **Config, instructions and skills.** AgEnD launches standalone via `OPENCODE_CONFIG_CONTENT` without editing `opencode.json`, skips `~/.claude/skills` and `.claude/skills` (loading AgEnD skills from `.agents/skills`), refreshes the active model in initial and resumed session instructions, and confirms submitted human messages from the pane.
+- **Permissions.** With `skipPermissions` omitted or `true`, shell commands and access outside the project proceed without approval prompts while AgEnD's shell analyzer rejects detected dangerous commands; `skipPermissions: false` prompts for both and still rejects dangerous prompts with Escape.
+- **Controls and effort.** Cancel is Escape, `/compact` and `/clear` pass through, and `list_models` reads the OpenCode 2 model catalog (`provider/model`). For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort` (takes effect on restart; OpenCode 2's footer may still show its saved preference even when requests use the effort set in AgEnD).
 
 ## Auto-Pause & Wake
 
