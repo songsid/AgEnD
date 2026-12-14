@@ -7680,6 +7680,9 @@ export class Daemon extends EventEmitter {
         // Discard any recovery gate retained while monitors were frozen.
         this.clearErrorRecoveryGate();
         clearPausedMarker(this.instanceDir);
+        if (this.backend?.binaryName === "opencode2") {
+          this.saveSessionId();
+        }
         this.resumeRuntimeMonitors();
         this.publishWorkingState("execution");
         const durationMs = Math.round(performance.now() - startedAt);
@@ -7796,14 +7799,16 @@ export class Daemon extends EventEmitter {
       } catch { /* Observational parsing cannot change accepted execution state. */ }
     }
 
-    // OpenCode creates its session lazily on the first submitted message.
-    // Waiting until stop/pause to persist that id loses resume state when the
-    // fleet is SIGKILLed or the host reboots.
+    // OpenCode creates its session lazily on the first submitted message, and
+    // OpenCode 2 allocates its --session id in memory before launch. Waiting
+    // until stop/pause to persist that id loses resume state when the fleet is
+    // SIGKILLed or the host reboots.
     // Idle observations are safe checkpoints; the 60s safety sweep also gives
     // us a bounded retry if session creation produced no visible state edge.
-    // The discovery behind it is a CLI listing: it runs in the background (single-flight, at most
-    // once per SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
-    if (snapshot.state === "idle" && this.backend?.binaryName === "opencode") {
+    // The discovery behind it is a CLI listing (1.x only; 2.x has no refreshSessionId):
+    // it runs in the background (single-flight, at most once per
+    // SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
+    if (snapshot.state === "idle" && (this.backend?.binaryName === "opencode" || this.backend?.binaryName === "opencode2")) {
       this.checkpointSessionIdInBackground();
     }
 
@@ -15625,6 +15630,12 @@ export class Daemon extends EventEmitter {
     // #1217: whatever session this CLI writes from here on is this backend's.
     this.recordSessionOwner();
     this.skipResume = false; // CLI started successfully — reset for next spawn
+    // OpenCode 2 allocates its --session id in memory before launch; persist it
+    // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
+    // idle never orphans the conversation (M-4535).
+    if (this.backend?.binaryName === "opencode2") {
+      this.saveSessionId();
+    }
     this.backgroundSessionRecoveryAttempted = false;
     } finally {
       this.endSpawn();
