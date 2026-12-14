@@ -147,7 +147,7 @@ describe("a hand-off that never reached the agent (Prism #4400 P2)", () => {
     expect([room.agent.presence, room.agent.reported, row.stage, row.startedAt]).toEqual(["idle", true, "working", first]);
     const agent = { name: "Notes", presence: room.agent.presence, reported: room.agent.reported };
     expect(directStatus([row], agent, first + 5_000)!.kind).toBe("working");                     // within the grace: still its turn
-    expect(directStatus([row], agent, first + HANDOFF_GRACE_MS + 1)).toEqual({ kind: "awaiting", text: "Sent to Notes; waiting for it to start" });
+    expect(directStatus([row], agent, first + HANDOFF_GRACE_MS + 1)).toMatchObject({ kind: "awaiting", text: "Sent to Notes; waiting for it to start" });
     // A later attempt (after the hold): its own lease restarts "working" from then.
     w.advance(120_000); const second = w.now(); expect((await begin(w.link, q1)).payload.ok).toBe(true);
     expect(pending(await page(w.a, w.ra), q1).startedAt).toBe(second);
@@ -166,14 +166,17 @@ describe("a hand-off with no reported agent state (an older member; Prism #4400 
     const room = (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.ra}`)).json.room, row = pending(await page(w.a, w.ra), q1);
     expect([room.agent.presence, room.agent.reported, row.stage, row.startedAt]).toEqual(["idle", undefined, "working", first]);
     expect(directStatus([row], { name: "Notes", presence: room.agent.presence, reported: room.agent.reported === true }, w.now()))
-      .toEqual({ kind: "awaiting", text: "Handed to Notes; waiting for its answer" });
+      .toMatchObject({ kind: "awaiting", text: "Handed to Notes; waiting for its answer" });
   });
 });
 
 describe("directStatus: the 1:1 status line's words", () => {
   const row = (over: object = {}) => ({ id: "q:answer", answerTo: "q", text: "", author: { kind: "agent", name: "Notes" }, at: 1000, ...over });
   it("working (with when it started), or waiting and why; nothing open: none", () => {
-    expect(directStatus([row({ stage: "working", startedAt: 5000 })], { name: "Notes", presence: "working", reported: true })).toEqual({ kind: "working", text: "Notes is working on it", since: 5000 });
+    expect(directStatus([row({ stage: "working", startedAt: 5000 })], { name: "Notes", presence: "working", reported: true })).toMatchObject({ kind: "working", text: "Notes is working on it", since: 5000 });
+    // M-4522: the line names the question it is about (its Withdraw takes back that one).
+    expect(directStatus([row({ stage: "working", startedAt: 5000 })], { name: "Notes", presence: "working", reported: true })!.question).toBe("q");
+    expect(directStatus([row({ stage: "queued", ahead: 0 })], { name: "Notes", presence: "idle" })!.question).toBe("q");
     const why = (over: object, presence?: string) => directStatus([row({ stage: "queued", ...over })], { name: "Notes", presence })!.text;
     expect(why({ ahead: 1 }, "working")).toBe("Waiting: Notes is answering another question first");
     expect(why({ ahead: 3 }, "idle")).toBe("Waiting: Notes has 3 questions to answer first");
@@ -186,14 +189,14 @@ describe("directStatus: the 1:1 status line's words", () => {
   });
   it("working, then the agent pauses or goes offline: that wins over the timer; resumed, working again (Prism #4400 P2)", () => {
     const w = row({ stage: "working", startedAt: 1000 });
-    expect(directStatus([w], { name: "Notes", presence: "paused", reported: true }, 2000)).toEqual({ kind: "awaiting", text: "Paused: Notes continues with your question when it resumes" });
-    expect(directStatus([w], { name: "Notes", presence: "offline" }, 2000)).toEqual({ kind: "awaiting", text: "Offline: Notes continues with your question when it's back" });
-    expect(directStatus([w], { name: "Notes", presence: "working", reported: true }, 2000)).toEqual({ kind: "working", text: "Notes is working on it", since: 1000 });
+    expect(directStatus([w], { name: "Notes", presence: "paused", reported: true }, 2000)).toMatchObject({ kind: "awaiting", text: "Paused: Notes continues with your question when it resumes" });
+    expect(directStatus([w], { name: "Notes", presence: "offline" }, 2000)).toMatchObject({ kind: "awaiting", text: "Offline: Notes continues with your question when it's back" });
+    expect(directStatus([w], { name: "Notes", presence: "working", reported: true }, 2000)).toMatchObject({ kind: "working", text: "Notes is working on it", since: 1000 });
     // Idle long after the hand-off (reported): not started. Long work while it reports working: still working, an hour on.
     expect(directStatus([w], { name: "Notes", presence: "idle", reported: true }, 1000 + HANDOFF_GRACE_MS + 1)!.kind).toBe("awaiting");
     expect(directStatus([w], { name: "Notes", presence: "working", reported: true }, 1000 + 3_600_000)!.kind).toBe("working");
     // No state reported (an older member): only that a hand-off was tried, at once and an hour on — never "working" (Prism R1).
-    for (const at of [1500, 1000 + 3_600_000]) expect(directStatus([w], { name: "Notes", presence: "idle" }, at)).toEqual({ kind: "awaiting", text: "Handed to Notes; waiting for its answer" });
+    for (const at of [1500, 1000 + 3_600_000]) expect(directStatus([w], { name: "Notes", presence: "idle" }, at)).toMatchObject({ kind: "awaiting", text: "Handed to Notes; waiting for its answer" });
   });
   it("zh-TW", () => {
     setLang("zh-TW", { store: false });

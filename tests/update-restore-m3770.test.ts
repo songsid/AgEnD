@@ -235,6 +235,23 @@ describe("M-3770 §5.5: the states the table doesn't cover go to manual-recovery
     expect(restoreHome(s.home, s.attempt, gone)).toMatchObject({ ok: false, manual: true, reason: expect.stringMatching(/fleet\.yaml is in a state/) });
   });
 
+  it.each(["units", "containers"])("#5285: refuse an older restore plan touching Linux pairing state in %s", part => {
+    const s = scenario();
+    const file = "runtime-linux-machines.json";
+    writeFileSync(join(s.home, file), "revoked");
+    expect(() => restoreHome(s.home, s.attempt, { ...gone, io: { step: name => {
+      if (name === "header") throw Error("interrupt");
+    } } })).toThrow("interrupt");
+    const path = join(s.attempt, RESTORE_LOG);
+    const header = JSON.parse(readFileSync(path, "utf8"));
+    header[part].push(part === "units" ? { rel: file } : file);
+    writeFileSync(path, JSON.stringify(header) + "\n");
+    expect(restoreHome(s.home, s.attempt, gone)).toMatchObject({
+      ok: false, manual: true, reason: expect.stringContaining("paired Linux"),
+    });
+    expect(readFileSync(join(s.home, file), "utf8")).toBe("revoked");
+  });
+
   it("a unit replaced (another identity) between the plan and its move: manual — never moved aside as if it were the planned one", () => {
     const s = scenario();
     expect(() => restoreHome(s.home, s.attempt, { ...gone, io: { step: name => { if (name === "header") throw new Error("crash after the plan"); } } })).toThrow();

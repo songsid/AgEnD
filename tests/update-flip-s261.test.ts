@@ -206,10 +206,10 @@ describe("Prism #5177 round 3 / leader: no shared write without the home lock, n
     expect(take).toMatch(/if \(!holdsHomeUpdateLock\(DATA_DIR, process\.pid, homeLockDeps\(\)\)\) return "this update no longer holds the home update lock";[\s\S]*?return unresolvedAttemptSync\(\);/);
     expect(take).toMatch(/unresolved: unresolvedAttemptSync,/);
     expect(action.indexOf("const held = takeHome(`restart onto @songsid/agend@${pkgVersion}`")).toBeLessThan(action.indexOf("markOwnUpdate();\n        await activateVerified(verified, false);"));
-    const installer = action.indexOf("const held = takeHome(pkg, installerPrefix);");
+    const installer = action.indexOf("const held = takeHome(pkg, installerPrefix) ?? checkLinux();");
     expect(installer).toBeGreaterThan(action.indexOf("if (viaInstaller) {"));
     expect(action.indexOf('const installer = spawnSync("npm", ["exec", "--yes", "--package", pkg, "--", "agend-install", "--upgrade"')).toBeGreaterThan(installer);
-    expect(action).toMatch(/const homeRefused = takeHome\(pkg, installPrefix\);\s*if \(homeRefused\) return \{ ok: false as const, path: DATA_DIR, reason: homeRefused \};\s*markOwnUpdate\(\);/);
+    expect(action).toMatch(/const homeRefused = takeHome\(pkg, installPrefix\) \?\? checkLinux\(\);\s*if \(homeRefused\) return \{ ok: false as const, path: DATA_DIR, reason: homeRefused \};\s*markOwnUpdate\(\);/);
     const goBack = cli.slice(cli.indexOf("async function goBackFromCli"), cli.indexOf("async function resolveOrRecover"));
     expect(goBack.indexOf('const homeRefused = takeHome("go back"')).toBeLessThan(goBack.indexOf("await waitForIdleFleetBeforeUpdate(false)"));
   });

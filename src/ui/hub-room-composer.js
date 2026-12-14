@@ -160,7 +160,9 @@ export function allBar(detail) {
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
 // M-4399: Withdraw — my open question taken back (the Fleet chat's Stop, in a Hub chat).
-register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your question (Esc)" }, "zh-TW": { label: "撤回", title: "撤回你的問題（Esc）" } });
+// M-4522 (Lumen #4, #16): it takes back the newest of my waiting questions, and says so; Esc only where there is a keyboard.
+register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your latest question (Esc)", titleTouch: "Withdraw your latest question" },
+  "zh-TW": { label: "撤回", title: "撤回你最新的問題（Esc）", titleTouch: "撤回你最新的問題" } });
 // M-4523 (M-4431 item 5): a draft brought back by a reload, whose files could not come with it.
 register("hubDraftFiles", { en: { lost: "Attachments weren't kept. Attach them again." }, "zh-TW": { lost: "附件沒有保留，請重新附加。" } });
 // M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
@@ -609,7 +611,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
       send=${showsWithdraw
-        ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t("hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
+        ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t(touchScreen() ? "hubWithdrawButton.titleTouch" : "hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
         : { hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
   ${filesLost && !waiting ? html`<p class="note hub-draft-files-lost" role="status">${t("hubDraftFiles.lost")}</p>` : null}

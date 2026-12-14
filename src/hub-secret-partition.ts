@@ -50,17 +50,18 @@ export class HubSecretPartition {
     if (create && !readSecretBytes(ignore, 8)) writeSecretBytes(ignore, Buffer.from("*\n"), false);
     if (readSecretBytes(ignore, 8)?.toString() !== "*\n") throw new AgentSecretError("folder");
     const dir = join(hub, this.segment);
-    const exists = secretDirectory(dir, false);
-    if (!exists && !create) return false;
+    if (!secretDirectory(dir, create)) return false;
     const { issuer, realm, person, generation } = this.identity;
     const expected = { issuer, realm, person, generation };
     const path = join(dir, ".sender.json");
-    if (!exists) {
-      secretDirectory(dir, true);
-      writeSecretBytes(path, Buffer.from(JSON.stringify({ ...expected, display: this.display })), false);
+    // M-4540 (Neon audit #3): a create that died before `.sender.json` is finished by the next write (it names only this
+    // identity, which the folder's name is derived from); a read finds no sender there yet.
+    if (create && !readSecretBytes(path, 16384)) {
+      try { writeSecretBytes(path, Buffer.from(JSON.stringify({ ...expected, display: this.display })), false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
     const bytes = readSecretBytes(path, 16384);
-    if (!bytes) throw new AgentSecretError("folder");
+    if (!bytes) { if (!create) return false; throw new AgentSecretError("folder"); }
     const stored = JSON.parse(bytes.toString());
     if (Object.entries(expected).some(([key, value]) => stored?.[key] !== value)) throw new AgentSecretError("folder");
     return true;
