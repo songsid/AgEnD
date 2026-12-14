@@ -21,7 +21,7 @@ import { supportsInstanceFeature } from "/assets/instance-nav.js";
 import { characterThread, gestureOf, SceneDockedDialogue, useSceneImages } from "./fleet-test-room-dialogue.js";
 import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
-import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
+import { SCENE_FONT_BYTES, hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
 
 register("testroom", {
   en: {
@@ -965,6 +965,19 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
           dialogue.closeRequested || !isVisible() || !phoneActionAllowed(dialogue.dock, action, key) || !allowPhoneAction()) return;
       post({ type: "talk.phone-action", id: dialogue.agent, action, key });
     },
+    dialogueFont: async (token, name, signal) => {
+      const dialogue = activeDialogue;
+      if (!dialogue || features.assetCatalog !== true || dialogue.token !== token ||
+          dialogue.dock?.mode !== "face" || dialogue.dock.style?.fontFile !== name || !allowAsset()) return null;
+      const r = await f(assetPath(name) + "&kind=font", {
+        credentials: "same-origin", mode: "same-origin", redirect: "error", signal,
+      });
+      if (!r.ok || r.headers.get("content-type") !== "font/woff2" ||
+          Number(r.headers.get("content-length")) > SCENE_FONT_BYTES) return null;
+      const bytes = await r.arrayBuffer();
+      return !stopped && activeDialogue === dialogue && dialogue.dock.style?.fontFile === name &&
+        bytes.byteLength <= SCENE_FONT_BYTES ? bytes : null;
+    },
     dialoguePicture: async (token, name) => {
       const dialogue = activeDialogue;
       if (!dialogue || dialogue.token !== token || dialogue.dock?.avatar?.name !== name || !allowAsset()) return null;
@@ -1535,6 +1548,7 @@ export function TestRoomView({ org, app }) {
           onToggleAgent=${(name) => setRoom((r) => (r.includes(name) ? r.filter((x) => x !== name) : [...r, name]))}
           members=${members} overlay=${docked?.dock ? html`<${SceneDockedDialogue} key=${docked.token} dialogue=${docked} talk=${talk}
             exec=${app.exec} supported=${supportsImages(docked.agent)}
+            readFont=${(name, signal) => runRef.current?.dialogueFont(docked.token, name, signal)}
             readPicture=${name => runRef.current?.dialoguePicture(docked.token, name)}
             canAct=${sc.features?.talkPhoneActions === true} sceneCloses=${sc.features?.talkClose === true} onSend=${sendDocked}
             onClose=${() => runRef.current?.closeDialogue(docked.token)}

@@ -8,3 +8,5 @@ export const SCENE_FEATURE_KEYS: readonly SceneFeature[];
 export function parseSceneFeaturePatch(value: unknown): SceneFeatures | null;
 export function enabledSceneFeatures(previous?: SceneFeatures | null, patch?: SceneFeatures): SceneFeatures;
 export function hasEnhancedDialogue(features?: SceneFeatures | null): boolean;
+export const SCENE_FONT_BYTES: number;
+export function sceneFontName(name: unknown): name is string;

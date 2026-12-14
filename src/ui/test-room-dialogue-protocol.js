@@ -1,3 +1,4 @@
+import { sceneFontName } from "./test-room-features.js";
 // The uploaded scene chooses a position and bounded presentation data. Only the dashboard owns chat and its input.
 const TOKEN = /^[a-z0-9_-]{1,64}$/i;
 const FILE = /^(?:[a-z0-9][a-z0-9-]*\/){0,3}[a-z0-9][a-z0-9-]*\.(?:png|webp)$/;
@@ -16,13 +17,15 @@ function faceColor(value, translucent = true) {
 function faceStyle(style) {
   const colors = ["color", "background", "edge", "primary", "hover", "marker", "historyBackground"];
   const ranges = { maxSize: [12, 40], radius: [0, 24], inputInset: [0, .5], leading: [1.2, 2], edgeWidth: [0, 3] };
-  if (!fields(style, [...colors, ...Object.keys(ranges), "font", "disabled"])) return null;
+  if (!fields(style, [...colors, ...Object.keys(ranges), "fontFile", "font", "disabled"])) return null;
   for (const [key, value] of Object.entries(style)) {
     if (colors.includes(key)) {
       if (!faceColor(value, key !== "color")) return null;
     } else if (key === "disabled") {
       if (!fields(value, ["background", "color"]) || !Object.keys(value).length ||
           !Object.values(value).every(v => faceColor(v))) return null;
+    } else if (key === "fontFile") {
+      if (!sceneFontName(value)) return null;
     } else if (key === "font") {
       if (!["serif", "sans-serif", "monospace", "system-ui", "cursive"].includes(value)) return null;
     } else {

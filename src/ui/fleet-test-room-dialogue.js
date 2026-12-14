@@ -433,9 +433,45 @@ export function characterThread(thread, dialogue) {
   return { ...thread, msgs: thread.msgs.filter(m => (m.character || "") === want) };
 }
 
-export function SceneDockedDialogue({ dialogue, talk, exec, supported, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
+let fontSerial = 0;
+
+// Only the host chooses a family identifier. The scene supplies neither CSS nor a font URL.
+function useSceneFont(token, file, readFont) {
+  const [loaded, setLoaded] = useState(null);
+  useLayoutEffect(() => {
+    setLoaded(null);
+    if (!file || !readFont || !document.fonts || typeof FontFace !== "function") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let registered;
+    async function load() {
+      const bytes = await readFont(file, signal);
+      if (!bytes || signal.aborted) return;
+      const family = "AgendSceneFont" + ++fontSerial;
+      const face = await new FontFace(family, bytes).load();
+      if (signal.aborted) return;
+      document.fonts.add(face);
+      registered = face;
+      setLoaded({ token, file, family });
+    }
+    void load().catch(() => {}); // Keep the generic fallback on rejection, cancellation or missing assets.
+    return () => {
+      controller.abort();
+      if (registered) document.fonts.delete(registered);
+    };
+  }, [token, file]);
+  return loaded && loaded.token === token && loaded.file === file ? loaded.family : null;
+}
+
+export function SceneDockedDialogue({ dialogue, talk, exec, supported, readFont, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
+  const family = useSceneFont(dialogue.token, dock.style?.fontFile, readFont);
+  const styled = useMemo(() => {
+    if (!family) return dialogue;
+    const font = dock.style.font ? family + ", " + dock.style.font : family;
+    return { ...dialogue, dock: { ...dock, style: { ...dock.style, font } } };
+  }, [family, dialogue]);
   useEffect(() => {
     const off = talk.subscribe(id => { if (id === agent) render(i => i + 1); });
     void talk.open(agent);
@@ -451,13 +487,13 @@ export function SceneDockedDialogue({ dialogue, talk, exec, supported, readPictu
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };
-  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(dock.style).join(" ") : null}
+  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(styled.dock.style).join(" ") : null}
     data-face-disabled=${dock.style?.disabled ? Object.keys(dock.style.disabled).join(" ") : null} ref=${box} role="dialog"
     aria-label=${label(phone ? "phone" : "face", dialogue.name)} onKeyDown=${onKey}>
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}
           onSend=${onSend} onAction=${onAction} readPicture=${readPicture} canAct=${canAct} sceneCloses=${sceneCloses} />`
-      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${dialogue} messages=${thread.msgs} input=${input}
+      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${styled} messages=${thread.msgs} input=${input}
           onClose=${onClose} onSend=${onSend} />`}
   </section>`;
 }

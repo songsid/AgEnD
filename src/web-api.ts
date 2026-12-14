@@ -1576,10 +1576,14 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
         json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true;
       }
       if (!name || name.length > 200) { json(res, 404, { error: "unavailable", message: "Ask for a file by its exact name." }); return true; }
+      const font = url.searchParams.get("kind") === "font";
       let bytes: Buffer | null = null;
       try {
         const suite = optedIn ? ctx.sceneAssetSuites?.get(store, first.person, meta) : undefined;
-        if (suite) {
+        if (font) {
+          const member = suite?.catalog && suite.byName.get(name);
+          if (member) bytes = ctx.sceneAssetLibrary?.font(first.person, meta.id, member, name) ?? null;
+        } else if (suite) {
           const member = suite.byName.get(name);
           if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.picture(first.person, meta.id, member, name) ?? null;
           else if (member) {
@@ -1596,7 +1600,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
         json(res, 503, { error: "unavailable" }); return true;
       }
       if (!bytes) { json(res, 404, { error: "unavailable" }); return true; }
-      res.setHeader("Content-Type", skinPictureType(bytes));
+      res.setHeader("Content-Type", font ? "font/woff2" : skinPictureType(bytes));
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
       res.writeHead(200);

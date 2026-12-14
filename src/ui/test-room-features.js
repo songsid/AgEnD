@@ -28,3 +28,9 @@ export function hasEnhancedDialogue(features) {
   return features?.talkDock === true || features?.talkPhone === true ||
     features?.dialoguePhases === true || features?.talkResult === true;
 }
+
+export const SCENE_FONT_BYTES = 2 * 1024 * 1024;
+export function sceneFontName(name) {
+  return typeof name === "string" && name.length <= 200 &&
+    /^(?:[a-zA-Z0-9][a-zA-Z0-9_-]*\/){0,3}[a-zA-Z0-9][a-zA-Z0-9_-]*\.woff2$/.test(name);
+}

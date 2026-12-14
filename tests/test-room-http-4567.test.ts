@@ -5,7 +5,7 @@
  * the host page's gesture header for an in-game interaction.
  */
 import { request, type IncomingHttpHeaders, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -492,12 +492,51 @@ describe("scene split assets and private catalog", () => {
     stand: { src: marker, frames: 1, w: 1, h: 1, row: 0, col: 0, fps: 0 },
   } } }, files: { [asset]: pixel, [marker]: pixel } };
 
-  function markup(sha: string, catalog = false) {
-    const files = [asset, marker];
+  function markup(sha: string, catalog = false, files = [asset, marker]) {
     return `<script id="content" type="application/json">${JSON.stringify({ artwork: { packId: "example-common",
       atlas: asset, versionTag: marker, files, packageSet: { ...(catalog ? { version: 2 } : {}), legacyId: "example",
         members: [{ id: "example-common", label: "Shared", sha, versionTag: marker, files }] } } })}</script>`;
   }
+
+  it("serves a private font only on the owner’s current pinned scene and only as a font", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const invoke = (method: string, path: string, data?: unknown, who = alice) =>
+        raw(f.port, method, path, method === "GET" ? who.read : who.write, data === undefined ? undefined : JSON.stringify(data));
+      const fontFile = "fonts/title.woff2";
+      const files = { ...bundle.files, [fontFile]: readFileSync("src/ui/shared/fonts/inter.woff2").toString("base64") };
+      const upload = { ...bundle, files, fontFile };
+      expect(f.fm.officeSkins.add(upload, "test").ok).toBe(false);
+      const create = async (sha: string) => {
+        const html = markup(sha, true, Object.keys(files));
+        const path = "/ui/scenes/" + body(await invoke("POST", "/ui/scenes", { html, manifest: {}, name: "Room" })).id;
+        await invoke("PUT", path + "/settings", { features: { assetCatalog: true } });
+        return path;
+      };
+      const put = (path: string) => invoke("POST", path + "/asset-library", upload);
+      const seed = await create("0".repeat(32));
+      const sha = body(await put(seed)).sha;
+      expect(sha).toMatch(/^[0-9a-f]{32}$/);
+      const path = await create(sha);
+      const version = body(await invoke("GET", path)).sha256;
+      const base = path + "/asset?name=" + encodeURIComponent(fontFile);
+      const url = base + "&kind=font&v=" + version;
+      expect((await invoke("GET", url)).status).toBe(404);
+      expect((await put(path)).status).toBe(200);
+      expect((await invoke("GET", base + "&kind=font")).status).toBe(409);
+      expect((await invoke("GET", base + "&v=" + version)).status).toBe(404);
+      expect((await invoke("GET", url, undefined, bob)).status).toBe(404);
+      const served = await invoke("GET", url);
+      expect(served.status).toBe(200);
+      expect(served.headers["content-type"]).toBe("font/woff2");
+      expect(served.headers["x-content-type-options"]).toBe("nosniff");
+      expect(served.body.startsWith("wOF2")).toBe(true);
+      await invoke("PUT", path + "/settings", { features: { assetCatalog: false } });
+      expect((await invoke("GET", url)).status).toBe(404);
+    } finally { await f.stop(); }
+  });
 
   it("separates all-off, fleet suite and owner-only catalog while preserving pinned bytes", async () => {
     const f = await fleet();

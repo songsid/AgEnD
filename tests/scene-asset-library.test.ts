@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -204,5 +204,57 @@ describe("private immutable scene asset library", () => {
       vi.mocked(rmSync).mockImplementation(originalRemove);
       warn.mockRestore();
     }
+  });
+});
+
+describe("private dialogue fonts", () => {
+  const fontFile = "fonts/body.woff2";
+  const bytes = readFileSync("src/ui/shared/fonts/inter.woff2");
+  const upload = (data = bytes, file = fontFile) => ({
+    ...assetPack(), fontFile: file, files: { ...assetPack().files, [file]: data.toString("base64") },
+  });
+  it("pins the font to one owner, scene, complete member and version, separate from pictures", () => {
+    const { library, add, dir } = setup();
+    const a = add("alice"), b = add("alice");
+    const put = library.put("alice", a, upload());
+    if (!put.ok) throw new Error(put.error);
+    const plain = library.put("alice", a, assetPack());
+    if (!plain.ok) throw new Error(plain.error);
+    expect(put.sha).not.toBe(plain.sha);
+    const files = [name, versionTag, fontFile];
+    const html = markup(2, files, [{ ...put, files, versionTag }]);
+    const member = sceneAssetSuite(html, true, false)!.shared;
+    expect(sceneAssetSuite(markup(1, files, [member]), false, true)).toBeNull();
+    expect(library.font("alice", a.id, member, fontFile)).toEqual(bytes);
+    expect(library.picture("alice", a.id, member, fontFile)).toBeNull();
+    expect(library.font("alice", a.id, member, name)).toBeNull();
+    expect(library.font("alice", b.id, member, fontFile)).toBeNull();
+    expect(library.font("bob", a.id, member, fontFile)).toBeNull();
+    expect(library.font("alice", a.id, { ...member, sha: plain.sha }, fontFile)).toBeNull();
+    expect(library.font("alice", a.id, { ...member, files: [fontFile] }, fontFile)).toBeNull();
+    const id = createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+    const modified = Buffer.from(bytes);
+    modified[42] = 1;
+    writeFileSync(join(dir, "web-scene-assets", ownerDir("alice"), a.id, member.id, member.sha, id + ".woff2"), modified);
+    expect(library.font("alice", a.id, member, fontFile)).toBeNull();
+    expect(library.picture("alice", a.id, member, name)).toBeTruthy();
+  });
+  it("rejects URLs, traversal, extra files, bad containers and over-budget lengths before publication", () => {
+    const { library, add } = setup();
+    const a = add("alice");
+    for (const file of ["../body.woff2", "https://host/font.woff2", "/font.woff2", "a%2fb.woff2", "body.ttf", "body.woff2?x"]) {
+      expect(library.put("alice", a, upload(bytes, file)).ok).toBe(false);
+    }
+    const large = Buffer.alloc(2 * 1024 * 1024 + 1);
+    bytes.copy(large); large.writeUInt32BE(large.length, 8);
+    const inflated = Buffer.from(bytes); inflated.writeUInt32BE(17000000, 16);
+    const badMagic = Buffer.from(bytes); badMagic.write("wOFF");
+    const badLength = Buffer.from(bytes); badLength.writeUInt32BE(0, 8);
+    const compressed = Buffer.from(bytes); compressed.writeUInt32BE(bytes.length, 20);
+    for (const data of [large, inflated, badMagic, badLength, compressed, bytes.subarray(0, 50), Buffer.from(pixel, "base64")]) {
+      expect(library.put("alice", a, upload(data)).ok).toBe(false);
+    }
+    expect(library.put("alice", a, { ...upload(), files: { ...upload().files, "another.woff2": pixel } }).ok).toBe(false);
+    expect(library.list("alice", a.id)).toEqual([]);
   });
 });
