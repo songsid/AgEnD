@@ -10,6 +10,7 @@
  *   5. releases the state lease and the locks in reverse.
  * Every effect is injected, so the whole sequence runs against a scratch home with stand-in fleets.
  */
+import { linuxInstallRefusal } from "./linux-runtime-downgrade.js";
 import { updateRequestContextMode, type UpdateRequestContextMode } from "./update-request-context.js";
 import { unresolvedAttemptRefusal } from "./update-phase.js";
 import { t } from "./locale.js";
@@ -159,6 +160,10 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
       barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
+      beforeInstall: () => {
+        const reason = linuxInstallRefusal(i.home, old.version, i.target.version);
+        return reason ? { ok: false, reason } : { ok: true };
+      },
       install: () => {
         x.progress?.("downloading");
         const done = installHand({ name: i.target.name, version: i.target.version, packagePath: ownership.packagePath, prefixToken: prefix.token },

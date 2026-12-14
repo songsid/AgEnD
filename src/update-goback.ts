@@ -23,6 +23,7 @@ import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { REPLACED_DIR, restoreHome } from "./update-restore.js";
 import { isAgentSecretUserState } from "./update-snapshot-scope.js";
 import { carrySchedulerRuns } from "./update-goback-scheduler.js";
+import { linuxAssignmentRefusal } from "./linux-runtime-downgrade.js";
 import { accessPlanRefusal, keepWithdrawnFleetAccess } from "./update-goback-fleet-access.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
@@ -105,6 +106,9 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
   const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
   if (hubRefusal) return hubRefusal;
+  const tree = join(e.snapshotDir, SNAPSHOT_DIR);
+  const linux = linuxAssignmentRefusal(home, tree);
+  if (linux) return accessPlanRefusal(tree, home) ?? linux;
   const pre = readAttemptPreimage(e.preimage.dir, e.preimage.manifestSha256);
   if (!pre.ok) return `the package from before the update doesn't verify: ${pre.reason}`;
   if (e.unitPreimage !== null && !existsSync(e.unitPreimage)) return "the service definition from before the update is missing";
@@ -337,7 +341,8 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
     // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
-      const reason = localPaneGoBackRefusal(home, kept.preimage.dir) ?? hubGoBackRefusal(home, kept.snapshotDir);
+      const reason = localPaneGoBackRefusal(home, kept.preimage.dir) ?? hubGoBackRefusal(home, kept.snapshotDir)
+        ?? linuxAssignmentRefusal(home, join(kept.snapshotDir, SNAPSHOT_DIR));
       if (reason) return { ok: false, reason };
       if (hasLocalPaneLayoutFloor(home)) {
         const packageProof = readAttemptPreimage(kept.preimage.dir, kept.preimage.manifestSha256);

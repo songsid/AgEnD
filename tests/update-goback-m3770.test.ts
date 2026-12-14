@@ -213,6 +213,38 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(runs).toEqual([pending]);
   });
 
+  const paired = "instances: {worker: {runtime: linux}}\n";
+  it.each(["live", "retained"])("#5285: a Linux assignment in the %s Fleet refuses before opening Go back", side => {
+    const w = committed({}, undefined, home => {
+      if (side === "retained") writeFileSync(join(home, "fleet.yaml"), paired);
+    });
+    if (side === "live") writeFileSync(join(w.home, "fleet.yaml"), paired);
+    const before = treeHash(w.home);
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([]).guard });
+    expect(r).toMatchObject({ ok: false, outcome: "refused", reason: expect.stringContaining("paired Linux") });
+    expect(treeHash(w.home)).toEqual(before);
+  });
+
+  it("#5285: an unassigned pairing does not block Go back or lose a later revocation", () => {
+    const record = (status: string) => JSON.stringify({ version: 1, machines: [{
+      id, name: "Build", platform: "linux", environment: "wsl2", generation: 1, status,
+    }] });
+    const id = randomUUID(), file = "runtime-linux-machines.json";
+    const w = committed({}, undefined, home => writeFileSync(join(home, file), record("approved")));
+    writeFileSync(join(w.home, file), record("revoked"));
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard });
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(readFileSync(join(w.home, file), "utf8")).toBe(record("revoked"));
+  });
+
+  it("#5285: rechecks a Linux assignment made after the initial check under the stop fence", () => {
+    const w = committed();
+    const guard: GoBackGuard = () => { writeFileSync(join(w.home, "fleet.yaml"), paired); return true; };
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
+    expect(r).toMatchObject({ ok: false, outcome: "rolled-back", reason: expect.stringContaining("paired Linux") });
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe(paired);
+  });
+
   it("S-368: an admin removed from fleet.yaml after the update stays removed after Go back; the rest of fleet.yaml is the old one", () => {
     const w = committed({}, undefined, home => {
       writeFileSync(join(home, "fleet.yaml"), "version: old\nchannel:\n  type: telegram\n  access:\n    mode: open\n    allowed_users: [owner, lost-laptop]\n");

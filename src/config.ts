@@ -280,6 +280,10 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
       overrides,
     ) as Partial<InstanceConfig>;
 
+    // #5285: until dispatch is enabled, a hand-written paired Linux
+    // assignment must never fall through to a workspace on the Fleet host.
+    if ((merged.runtime as unknown) === "linux") throw new Error(`instances.${name}.runtime: must be wsl or windows`);
+
     // A model name belongs to the backend whose defaults declare it. An explicit
     // agent model remains authoritative; a blank/null override follows the default.
     const model = overrides?.model?.trim() || (merged.runtime === "windows" ? undefined
