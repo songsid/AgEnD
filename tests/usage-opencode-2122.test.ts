@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { opencodeTurn, scanOpencodeUsage } from "../src/opencode-usage-scan.js";
 import { runOpencodeUsageScan } from "../src/kiro-usage-run.js";
 import { CacheService, type CacheInstance } from "../src/cache-service.js";
+import { ratesFor } from "../src/cache-prices.js";
 import { buildUsageReport } from "../src/usage-report.js";
 
 const NOW = Date.UTC(2026, 9, 18, 12), T = (h: number) => Date.UTC(2026, 9, 17, h);
@@ -184,6 +185,22 @@ describe("OpenCode 2 Fleet Usage (M-4530)", () => {
       } }), start + 5000);
       const report = (await snapshot(service(s)))("today");
       expect(report.rows[0]).toMatchObject({ requests: 1, cacheWrite: 7, total: 21, amount: 0.015, flags: ["cost_reported"] });
+    } finally { s.db.close(); }
+  });
+
+  it("uses only reported charges for a listed OpenCode 2 model, even on a subscription", async () => {
+    const s = store();
+    try {
+      const model = "claude-opus-4-6";
+      expect(ratesFor(model)).not.toBeNull();
+      s.v2("subscription", "s1", msg(T(9), { model, cost: 0 }), T(9));
+      s.v2("metered", "s2", msg(T(9), { model, provider: "custom", cost: 0.05 }), T(9));
+      const report = (await snapshot(service(s)))("7d");
+      for (const [instance, amount, flag] of [["agent-0", null, "not_priced"], ["agent-1", 0.05, "cost_reported"]] as const) {
+        const expected = { amount, flags: [flag], requests: 1 };
+        expect(report.rows.find(row => row.key === instance)).toMatchObject(expected);
+        expect(report.daily.find(row => row.instance === instance)).toMatchObject(expected);
+      }
     } finally { s.db.close(); }
   });
 
