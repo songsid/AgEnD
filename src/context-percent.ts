@@ -37,9 +37,58 @@ export function parseTokenContextRatio(pane: string): TokenContextRatio | null {
 }
 
 /**
+ * Extract context USED percentage from a captured Muse pane. Muse shows no
+ * persistent percentage (idle/busy screens carry none), only the `/status`
+ * CONTEXT row ("CONTEXT 98% left · 23.2K used / 1008K"). The generic parser
+ * below misreads conversation and tool text ("(100%)", "4/4 ✓", "100% >")
+ * as usage and keeps stale pre-compaction lines after "Context compacted",
+ * so Muse panes must only trust their own CONTEXT row. A compaction marker
+ * resets the read: everything above it is pre-compaction and stale.
+ */
+export function parseMuseContextPercent(pane: string): number | null {
+  const lines = pane.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    // Post-compaction: the real marker is exactly the system notice
+    // "Context compacted" (binary-pinned in muse 1.4.28), never a prompt echo
+    // ("❯ …?") or a question about it ("Context compacted? No."). Only the
+    // observed bare form resets; everything above it is pre-compaction stale.
+    if (/^[\s│]*context compacted\s*$/i.test(line)) return null;
+    // All three value forms require the captured status field structure: the
+    // │ border plus the CONTEXT label, a complete value in field position,
+    // and a field separator or end of line. A sentence that merely starts
+    // with the words ("Context 100% used? …") has no border and must not read.
+    const left = line.match(/^\s*│\s*context\s+(\d+)%\s+left\b\s*(?:·|$)/i);
+    if (left) {
+      const remaining = parseInt(left[1], 10);
+      if (remaining >= 0 && remaining <= 100) return 100 - remaining;
+      continue;
+    }
+    const used = line.match(/^\s*│\s*context\s+(\d+)%\s+used\b\s*(?:·|$)/i);
+    if (used) {
+      const percentage = parseInt(used[1], 10);
+      if (percentage >= 0 && percentage <= 100) return percentage;
+      continue;
+    }
+    const ratio = line.match(/^\s*│\s*context\s+([\d.]+[KMkm]?)\s+used\s*\/\s*([\d.]+[KMkm]?)\s*(?:·|$)/i);
+    if (ratio) {
+      const usedTokens = tokenCount(ratio[1]);
+      const totalTokens = tokenCount(ratio[2]);
+      if (Number.isFinite(usedTokens) && Number.isFinite(totalTokens)
+        && totalTokens > 0 && usedTokens >= 0 && usedTokens <= totalTokens) {
+        return usedTokens / totalTokens * 100;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Extract context USED percentage from a captured CLI pane. Invalid candidates
  * are ignored rather than clamped so an unrelated line cannot hide a valid
- * status line earlier in the capture.
+ * status line earlier in the capture. Muse panes must use
+ * parseMuseContextPercent instead: this generic parser misreads their
+ * conversation text as usage.
  */
 export function parseContextPercent(pane: string): number | null {
   const lines = pane.split("\n");

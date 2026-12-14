@@ -2,7 +2,7 @@ import { execFile } from "./child-process.js";
 import { tmuxBinary, tmuxConfArgs, tmuxEnvOption } from "./tmux-binary.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { clampContextPercent, parseContextPercent } from "./context-percent.js";
+import { clampContextPercent, parseContextPercent, parseMuseContextPercent } from "./context-percent.js";
 import { readClassicLastActivityAt } from "./classic-channel-manager.js";
 import { getTreeRssKb } from "./process-memory.js";
 
@@ -230,9 +230,12 @@ export async function collectLsRow(input: LsRowInput, env: LsRowEnv): Promise<Ls
 
     // Fallback: parse context from the tmux pane. Every backend gets the
     // universal parser, so codex/agy/opencode resolve too — not just kiro.
+    // Muse gets its strict parser: the universal one misreads conversation
+    // text as usage and never resets after "Context compacted".
     if (context == null) {
       try {
-        context = parseContextPercent(await env.capturePane(name));
+        const pane = await env.capturePane(name);
+        context = input.backend === "muse" ? parseMuseContextPercent(pane) : parseContextPercent(pane);
       } catch { /* tmux capture failed */ }
     }
 

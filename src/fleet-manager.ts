@@ -467,7 +467,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -28364,7 +28364,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
       // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
-      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageSigninBusy.has(profile.toLowerCase()),
       allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
@@ -28397,7 +28397,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
         // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
         if (event.usage === true) {
-          if (event.phase === "done") this.usageAfterSignIn();
+          if (event.phase === "done") {
+            resetUsageSigninRetry(this.dataDir, event.profile);
+            this.usageAfterSignIn();
+          }
           this.needsYou?.poke();
           // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
           if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
@@ -28980,8 +28983,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
   /**
-   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): about once an hour, a due one not
-   * renewed in the last 23 hours gets `claude auth status` in its own dir — never a runner's dir, never a model request.
+   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): a due one gets `claude auth status` in its own dir — never a runner's dir, never a model request.
    */
   private usageSigninKeeper: ReturnType<typeof setTimeout> | null = null;
   private readonly usageSigninStatus: UsageSigninStatusRunner = dir => keepAliveRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
@@ -28991,11 +28993,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.usageSigninKeeper = setTimeout(() => {
         void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
           .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
-          .finally(() => { if (this.usageSigninKeeper) tick(60 * 60_000); });
+          .finally(() => { if (this.usageSigninKeeper) tick(USAGE_SIGNIN_CHECK_MS); });
       }, delay);
       this.usageSigninKeeper.unref?.();
     };
-    tick(3 * 60_000);
+    tick(USAGE_SIGNIN_CHECK_MS);
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */
@@ -29007,17 +29009,88 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
-  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
-  private readonly usageDisconnecting = new Set<string>();
+  /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
+  private readonly usageSigninBusy = new Set<string>();
+  private usageRefreshAction(row: import("./usage/providers.js").ProviderUsage) {
+    if (!row.profile || row.id !== `claude:${row.profile}` || process.platform === "darwin") return "read";
+    try { return usagePanelAction(this.dataDir, row.profile, this.claudeCredentialMetadata(row.profile)); }
+    catch { return "read"; }
+  }
+
+  private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
+    renewOnRefresh?: boolean; needsUsageSignin?: boolean;
+  } {
+    switch (this.usageRefreshAction(row)) {
+      case "renew": return { ...row, renewOnRefresh: true };
+      case "missing": return { ...row, needsUsageSignin: true };
+      default: return row;
+    }
+  }
+
+  /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
+  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
+    const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
+    if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
+    return rows.map(row => this.usagePanelRow(row));
+  }
+
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
+    const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
+    let result: "renewed" | "pending" | "ended" | null = null;
+    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
+      const profile = target.profile;
+      if (!profile || !live()) return false;
+      const action = this.usageRefreshAction(target);
+      if (action === "status") {
+        // No known expiry, so never arm a model fallback, even with a stale opt-in.
+        const outcome = await this.withUsageSigninReservation(profile,
+          () => refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus));
+        if (!outcome) return "skip-status";
+        result = outcome === "refreshed" ? "renewed" : outcome === "needs_sign_in" ? "ended" : "pending";
+      } else {
+        // Older tabs that never displayed the cost can only request an ordinary usage read.
+        if (action === "ended" && renewIfDue) result = "ended";
+        // Suppress the provider's automatic status run for an ineligible profile.
+        if (action !== "renew" || !renewIfDue) return target.id === `claude:${profile}` ? "skip-status" : false;
+        result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
+      }
+      return result === "renewed" ? "renewed" : true;
+    });
+    if (!row || !allowed()) return null;
+    const display = this.usagePanelRow(row);
+    return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
+  }
+
+  private async withUsageSigninReservation<T>(profile: string, run: () => Promise<T>): Promise<T | null> {
+    const key = profile.toLowerCase();
+    if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;
+    this.usageSigninBusy.add(key);
+    try { return await run(); }
+    finally { this.usageSigninBusy.delete(key); }
+  }
+
+  async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
+    return this.withUsageSigninReservation(profile, async () => {
+      const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
+        current: () => current() && this.usageSigninOffered(profile),
+        fallback: dir => keepAliveRunners.claudeFallback(dir, dir, AbortSignal.timeout(30_000)),
+      });
+      if (outcome === "needs_sign_in") return "ended";
+      if (outcome === "transient") return "pending";
+      if (refreshPanel) this.usageAfterSignIn();
+      return "renewed";
+    });
+  }
+
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
     // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
     // usage sign-in cannot start in the meantime and have its folder removed from under it.
     const key = profile.toLowerCase();
-    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
-    this.usageDisconnecting.add(key);
+    if (this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageSigninBusy.add(key);
     let done: boolean;
     try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
-    finally { this.usageDisconnecting.delete(key); }
+    finally { this.usageSigninBusy.delete(key); }
     if (done) {
       this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
       // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.

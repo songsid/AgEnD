@@ -30,6 +30,7 @@ import type { ChannelConfig } from "./types.js";
 import {
   clampContextPercent,
   parseContextPercent,
+  parseMuseContextPercent,
   parseTokenContextRatio,
   type TokenContextRatio,
 } from "./context-percent.js";
@@ -44,7 +45,7 @@ import { GENERAL_POINTING_REFUSALS, placeSuffix } from "./topic-link.js";
 /** Where `/dashboard` points a phone user, until the public link (#1367) gives them a menu option. */
 export const WEB_REMOTE_DOCS_URL = "https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.md#reaching-it-from-elsewhere";
 
-export { parseContextPercent, parseTokenContextRatio } from "./context-percent.js";
+export { parseContextPercent, parseMuseContextPercent, parseTokenContextRatio } from "./context-percent.js";
 export type { TokenContextRatio } from "./context-percent.js";
 
 /** Longest one setMyCommands call may take. */
@@ -458,6 +459,7 @@ export function scrapePaneContext(
       timeout: 2000,
       stdio: ["pipe", "pipe", "pipe"],
     }));
+    if (backend === "muse") return { context: parseMuseContextPercent(pane), tokenRatio: null };
     const tokenRatio = backend === "grok" ? parseTokenContextRatio(pane) : null;
     const context = tokenRatio?.percentage ?? parseContextPercent(pane);
     return { context, tokenRatio };
