@@ -12,6 +12,10 @@
     "`embedded` marks text the CLI keeps where the stdlib-only precheck cannot read (kiro's zstd-framed tui.js and engine):",
     "its plain copy going is listed (EMBEDDED ONLY), not a finding. Same keys and forms as `retired`."
   ],
+  "channels": {
+    "opencode": { "package": "opencode-ai", "backend": "opencode" },
+    "opencode2": { "package": "@opencode/cli", "backend": "opencode" }
+  },
   "backends": {
     "claude": [
       { "file": "src/backend/claude-code.ts",

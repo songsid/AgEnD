@@ -1,6 +1,16 @@
 {
  "format": 1,
  "source": "scripts/manual/cli-upstream-precheck/sources.json",
+ "channels": {
+  "opencode": {
+   "package": "opencode-ai",
+   "backend": "opencode"
+  },
+  "opencode2": {
+   "package": "@opencode/cli",
+   "backend": "opencode"
+  }
+ },
  "backends": {
   "claude": {
    "literals": [
