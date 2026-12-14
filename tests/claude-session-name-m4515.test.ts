@@ -43,6 +43,9 @@ describe("the name", () => {
     expect(claudeSessionName({ instanceName: "x", displayName: "a".repeat(100) })).toBe("a".repeat(60));
     expect(claudeSessionName({ instanceName: "x", displayName: "a" + "長".repeat(30) })).toBe("a" + "長".repeat(29));
     expect(claudeSessionName({ instanceName: "x", displayName: "e\u0301".repeat(70) })).toBe("e\u0301".repeat(60));
+    // Prism #5277: ⭐ (U+2B50) and ✅ (U+2705) are East Asian Wide, 2 columns each: 4 + 28 × 2 = 60.
+    expect(claudeSessionName({ instanceName: "x", displayName: "⭐✅" + "長".repeat(29) })).toBe("⭐✅" + "長".repeat(28));
+    expect(claudeSessionName({ instanceName: "x", displayName: "🚀".repeat(40) })).toBe("🚀".repeat(30));
   });
 });
 
@@ -67,6 +70,16 @@ describe("--continue resumes the newest conversation", () => {
     utimesSync(join(dir, `${a}.jsonl`), new Date(), new Date(Date.now() + 60_000));
     expect(newestClaudeSession(dir)).toBe(a);
     expect(newestClaudeSession(join(root, "none"))).toBeNull();
+  });
+  it("two conversations written within 2 s of each other: no clear newest", () => {
+    const dir = join(root, "proj2"); mkdirSync(dir);
+    const a = "11111111-2222-4333-8444-555555555555", b = "66666666-7777-4888-8999-aaaaaaaaaaaa", now = Date.now();
+    writeFileSync(join(dir, `${a}.jsonl`), "{}\n"); writeFileSync(join(dir, `${b}.jsonl`), "{}\n");
+    utimesSync(join(dir, `${a}.jsonl`), new Date(now), new Date(now + 1_000));
+    utimesSync(join(dir, `${b}.jsonl`), new Date(now), new Date(now));
+    expect(newestClaudeSession(dir)).toBeNull();
+    utimesSync(join(dir, `${a}.jsonl`), new Date(now), new Date(now + 2_000));
+    expect(newestClaudeSession(dir)).toBe(a);
   });
 });
 
@@ -146,30 +159,60 @@ describe("the real builder", () => {
     expect(b.buildCommand(config(d))).not.toContain("--name");
   });
 
-  it("on --continue, names the newest conversation only when its title is AgEnD's", () => {
-    const home = join(root, "home"); mkdirSync(home, { recursive: true });
+  /** An agent with a conversation to continue, its transcripts under CLAUDE_CONFIG_DIR (restored after). */
+  const continuing = (fn: (h: { b: ClaudeCodeBackend; d: string; ws: string; folder: string }) => void) => {
     const d = join(root, "agend", "instances", "rd-web"); mkdirSync(d, { recursive: true });
     const ws = join(root, "ws"); mkdirSync(ws, { recursive: true });
     const b = new ClaudeCodeBackend(d);
     (b as any).binaryPath = fakeBinary("claude", HELP);
     writeFileSync(join(d, "session-id"), "abc");
-    const projects = join(root, "cfg", "projects");
     (b as any).hasProjectSession = () => true;
     const prev = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = join(root, "cfg");
-    try {
-      const key = claudeProjectKey(ws);
-      mkdirSync(join(projects, key), { recursive: true });
-      const file = join(projects, key, "11111111-2222-4333-8444-555555555555.jsonl");
-      writeFileSync(file, JSON.stringify(title(HEADERS_TITLE)) + "\n");
+    const folder = join(root, "cfg", "projects", claudeProjectKey(ws)); mkdirSync(folder, { recursive: true });
+    try { fn({ b, d, ws, folder }); }
+    finally { if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev; }
+  };
+  const A = "11111111-2222-4333-8444-555555555555", B = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+  const write = (folder: string, id: string, entry: object, at: number) => {
+    const file = join(folder, `${id}.jsonl`); writeFileSync(file, JSON.stringify(entry) + "\n"); utimesSync(file, new Date(at), new Date(at)); return file;
+  };
+
+  it("an AgEnD-titled newest conversation is named bound to it: --resume <its id> --name, never a bare --continue", () => {
+    continuing(({ b, d, ws, folder }) => {
+      write(folder, A, title(HEADERS_TITLE), Date.now());
       const cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
-      expect(cmd).toContain(" --continue");
+      expect(cmd).toContain(` --resume '${A}'`);
       expect(cmd).toContain(" --name '織頁'");
-      writeFileSync(file, JSON.stringify(title("a person's own title")) + "\n");
-      expect(b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }))).not.toContain("--name");
-    } finally {
-      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
-    }
+      expect(cmd).not.toContain("--continue");
+    });
+  });
+  it("A is read and bound; B with a person's /rename made newest before claude starts keeps its title (Prism #5277)", () => {
+    continuing(({ b, d, ws, folder }) => {
+      const now = Date.now();
+      write(folder, A, title(HEADERS_TITLE), now - 10_000);
+      const cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
+      const bFile = write(folder, B, title("a person's own title"), now);      // newest from here on
+      // The name goes with --resume A: claude names A, whatever is newest by the time it starts. B is not touched.
+      expect(cmd).toMatch(new RegExp(` --resume '${A}'.* --name '織頁'`));
+      expect(cmd).not.toContain("--continue");
+      expect(claudeSessionTitle(bFile)).toBe("a person's own title");
+    });
+  });
+  it("the ordinary --continue, without a name, when the newest keeps its title or is not clear", () => {
+    continuing(({ b, d, ws, folder }) => {
+      const now = Date.now();
+      write(folder, A, title("a person's own title"), now);
+      let cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
+      expect(cmd).toContain(" --continue");
+      expect(cmd).not.toMatch(/--name|--resume/);
+      // Two conversations within 2 s of each other, one AgEnD-titled: which one --continue takes is not known.
+      write(folder, A, title(HEADERS_TITLE), now);
+      write(folder, B, title("a person's own title"), now - 1_000);
+      cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
+      expect(cmd).toContain(" --continue");
+      expect(cmd).not.toMatch(/--name|--resume/);
+    });
   });
 });
 
@@ -187,12 +230,17 @@ describe("the box with the name as its title (live 2.1.346, rig rh-m4515)", () =
     expect(rows[top]).toBe(rule("這是一個很長的中文顯示名稱用來測試對話標題在訊息框上緣會不會被截斷然後收據還能不能確認送達再多幾個字讓它更長", 120));
     expect(readClaudeInputBox(live)).toEqual({ text: "", collapsedPastes: 0 });
   });
-  it("the widest name AgEnD gives, branched, still leaves a full frame on a 120- and an 80-column pane", () => {
-    const name = claudeSessionName({ instanceName: "w", displayName: "長".repeat(100) });
-    for (const width of [120, 80]) {
-      const r = [...rows]; r[top] = rule(`${name} (Branch 12)`, width);
-      expect(/^(─+) /.exec(r[top]!)![1]!.length, String(width)).toBeGreaterThanOrEqual(4);
-      expect(readClaudeInputBox(r.join("\n")), String(width)).toEqual({ text: "", collapsedPastes: 0 });
+  it("the widest names AgEnD gives, branched, still leave a full frame on a 120- and an 80-column pane", () => {
+    // Widths written out, not computed by the code under test: 長 / ⭐ / ✅ / 🚀 are 2 columns, ASCII 1.
+    for (const [display, kept, columns] of [["長".repeat(100), "長".repeat(30), 60], ["⭐✅" + "長".repeat(29), "⭐✅" + "長".repeat(28), 60],
+      ["🚀".repeat(40), "🚀".repeat(30), 60], ["a".repeat(90), "a".repeat(60), 60]] as const) {
+      expect(claudeSessionName({ instanceName: "w", displayName: display })).toBe(kept);
+      for (const width of [120, 80]) {
+        const dashes = width - (columns + " (Branch 12)".length) - 3;    // `<dashes> <title> ─`
+        const r = [...rows]; r[top] = `${"─".repeat(dashes)} ${kept} (Branch 12) ─`;
+        expect(dashes, `${kept} @${width}`).toBeGreaterThanOrEqual(4);
+        expect(readClaudeInputBox(r.join("\n")), `${kept} @${width}`).toEqual({ text: "", collapsedPastes: 0 });
+      }
     }
   });
 });

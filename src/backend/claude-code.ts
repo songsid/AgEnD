@@ -663,15 +663,17 @@ const CLAUDE_SESSION_NAME_FILE = "claude-session-name";
  * At most this many terminal columns. Claude paints the title in the box's upper rule and appends ` (Branch N)` to a
  * branched session's; a title too wide for the rule is cut and loses the dashes before it (M-4513), which a reader
  * without #5274 cannot read. 60 columns plus ` (Branch 12)` keeps a full frame on any pane 80 columns wide or wider.
+ * Counted on the safe side: a combining mark is 0, a character below U+0500 (Latin, Greek, Cyrillic) is 1, and every
+ * other one is 2 — wide CJK and emoji such as ⭐ ✅ are 2 (Prism #5277), and a narrow script past U+0500 only gets a
+ * shorter name.
  */
 const CLAUDE_SESSION_NAME_COLUMNS = 60;
-const WIDE_CHAR = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
 /** The name an agent's session gets: its display name, else its instance name; one line, at most 60 columns. */
 export function claudeSessionName(config: Pick<CliBackendConfig, "instanceName" | "displayName">): string {
   const clean = (s: string | undefined) => {
     let out = "", width = 0;
     for (const ch of (s ?? "").replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()) {
-      const w = /\p{M}/u.test(ch) ? 0 : WIDE_CHAR.test(ch) ? 2 : 1;
+      const w = /\p{M}/u.test(ch) ? 0 : ch.codePointAt(0)! < 0x500 ? 1 : 2;
       if (width + w > CLAUDE_SESSION_NAME_COLUMNS) break;
       out += ch; width += w;
     }
@@ -681,18 +683,24 @@ export function claudeSessionName(config: Pick<CliBackendConfig, "instanceName" 
 }
 /** A title Claude Code took from one of AgEnD's own messages: it opens with one of AgEnD's markers. */
 const AGEND_FIRST_MESSAGE_TITLE = /^\[(?:agend-[a-z-]+:|hid:|from:|user:|system:|STEERING\b|BTW\b|SENT AGAIN\b|App origin:)/;
-/** The newest conversation in a Claude project folder (what `--continue` resumes), by its id; null: none. */
+/** Two conversations written within this long of each other: which is newest is not known for sure. */
+const CLAUDE_NEWEST_MARGIN_MS = 2000;
+/**
+ * The newest conversation in a Claude project folder (what `--continue` resumes), by its id. null: none, or no clear
+ * newest — another conversation was written within CLAUDE_NEWEST_MARGIN_MS of it.
+ */
 export function newestClaudeSession(projectDir: string): string | null {
-  let best: { id: string; at: number } | null = null;
+  let best: { id: string; at: number } | null = null, second = -Infinity;
   try {
     for (const entry of readdirSync(projectDir, { withFileTypes: true })) {
       const m = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i.exec(entry.name);
       if (!m || !entry.isFile()) continue;
       const at = statSync(join(projectDir, entry.name)).mtimeMs;
-      if (!best || at > best.at) best = { id: m[1]!, at };
+      if (!best || at > best.at) { if (best) second = best.at; best = { id: m[1]!, at }; }
+      else if (at > second) second = at;
     }
   } catch { return null; }
-  return best?.id ?? null;
+  return best && best.at - second >= CLAUDE_NEWEST_MARGIN_MS ? best.id : null;
 }
 /**
  * The session's current title: the last `custom-title` entry in its transcript; null when it has none. Read from the end
@@ -2828,15 +2836,30 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (repairSession && retainedGeneral && repairSession !== retainedGeneral) {
       throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
     }
+    // M-4515: the session's title is the agent's name, not its first message (AgEnD's headers). See claudeSessionNameArg.
+    const projects = join(claudeConfigDirFor(profileDir), "projects", claudeProjectKey(config.workingDirectory));
+    const named = (transcript: string | null) => claudeSessionNameArg(config, this.instanceDir, this.binaryPath, transcript);
+    let sessionName: string | null;
     if (retainedGeneral) {
-      const path = join(claudeConfigDirFor(profileDir), "projects", claudeProjectKey(config.workingDirectory), `${retainedGeneral}.jsonl`);
+      const path = join(projects, `${retainedGeneral}.jsonl`);
       try { if (!lstatSync(path).isFile()) throw Error("not regular"); }
       catch { throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed")); }
       cmd += ` --resume ${shellQuote(retainedGeneral)}`; args.push("--resume", retainedGeneral);
+      sessionName = named(path);
     } else if (repairSession) {
       cmd += ` --resume ${shellQuote(repairSession)}`; args.push("--resume", repairSession);
+      sessionName = named(join(projects, `${repairSession}.jsonl`));
     } else if (!config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
-      cmd += " --continue"; args.push("--continue");
+      // `--continue` picks the newest conversation when claude starts, not when its title was read here: another one
+      // made newest in between would get the name over a title a person gave it (Prism #5277). A name is therefore
+      // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
+      // now. No unambiguous newest, or a title that is kept: the plain `--continue`, without a name.
+      const newest = newestClaudeSession(projects);
+      sessionName = newest ? named(join(projects, `${newest}.jsonl`)) : null;
+      if (sessionName && newest) { cmd += ` --resume ${shellQuote(newest)}`; args.push("--resume", newest); }
+      else { cmd += " --continue"; args.push("--continue"); }
+    } else {
+      sessionName = named(null);
     }
 
     if (config.model) {
@@ -2849,11 +2872,6 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (effort.arg) { cmd += effort.arg; args.push("--effort", effort.level!); }
     this.quietLaunchNotes = effort.note ? [effort.note] : [];
 
-    // M-4515: the session's title is the agent's name, not its first message (AgEnD's headers). See claudeSessionNameArg.
-    const projects = join(claudeConfigDirFor(profileDir), "projects", claudeProjectKey(config.workingDirectory));
-    const resumedId = retainedGeneral ?? repairSession ?? (args.includes("--continue") ? newestClaudeSession(projects) : undefined);
-    const sessionName = claudeSessionNameArg(config, this.instanceDir, this.binaryPath,
-      resumedId === undefined ? null : resumedId ? join(projects, `${resumedId}.jsonl`) : "unknown");
     if (sessionName) { cmd += ` --name ${shellQuote(sessionName)}`; args.push("--name", sessionName); }
 
     // Additive system prompt: append fleet instructions without overriding Claude's built-in prompt
