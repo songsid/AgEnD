@@ -19,7 +19,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDisplay } from "./helpers/office-display.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -41,10 +41,15 @@ let p: AppPage;
 let PK: any, Z: any, K: any, LY: any, app: any, nav: any, fleet: any;
 let offices: any = { rev: 0, offices: [] }, skins: any = { rev: "", packs: [] }, manifestAnswer: any = null;
 const puts: any[] = [];
+const uploads: unknown[] = [];
 let holdPut: Promise<void> | null = null;                                                   // a save pending until it settles
 beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
   (globalThis as any).fetch = async (url: string, o: any = {}) => {
+    if (url === "/ui/office-skins" && o.method === "POST") {
+      uploads.push(JSON.parse(o.body));
+      return { ok: true, status: 200, json: async () => ({ pack: { id: "sample", name: "Sample" } }) };
+    }
     if (url === "/ui/offices" && o.method === "PUT") {
       const b = JSON.parse(o.body); puts.push(b);
       if (holdPut) await holdPut;
@@ -68,7 +73,7 @@ afterAll(() => { p.restore(); delete (globalThis as any).fetch; });
 beforeEach(async () => {
   await p.unmount();
   p.storage.clear();
-  offices = { rev: 0, offices: [] }; skins = { rev: "", packs: [] }; manifestAnswer = null; puts.length = 0; holdPut = null;
+  offices = { rev: 0, offices: [] }; skins = { rev: "", packs: [] }; manifestAnswer = null; puts.length = 0; uploads.length = 0; holdPut = null;
   nav.navigate("/ui/fleet/org");
   app.appStore.set(STORE);
 });
@@ -283,6 +288,32 @@ describe("the Office view with packs", () => {
     expect(puts[1].rev).toBe(4);
     expect(puts[1].offices[0]).not.toHaveProperty("overrides");
   });
+  it("shows app.loadFailed without uploading until the font rules load", async () => {
+    auth(true); await office();
+    p.root.querySelector(".oo-edit").click(); await settle(4);
+    const input = p.root.querySelector(".oe-upload-files");
+    const read = vi.fn(async () => new Uint8Array([1, 2, 3]).buffer);
+    const files = [{ name: "manifest.json", text: async () => "{}" }, { name: "title.woff2", size: 3, arrayBuffer: read }];
+    input.files = files;
+    const { t } = await import("/assets/app-i18n.js");
+    const unavailable = vi.fn(() => { throw new Error("offline"); });
+    vi.doMock("../src/ui/test-room-features.js", unavailable);
+    try {
+      fire(input, "change");
+      await expect.poll(() => p.root.querySelector(".oe-pack-msg")?.textContent)
+        .toBe(t("orge.uploadFailed", t("app.loadFailed")));
+      expect(unavailable).toHaveBeenCalledOnce();
+      expect(read).not.toHaveBeenCalled();
+      expect(uploads).toEqual([]);
+    } finally {
+      vi.doUnmock("../src/ui/test-room-features.js");
+    }
+    input.files = files;
+    fire(input, "change");
+    await expect.poll(() => uploads).toEqual([{ manifest: {}, fontFile: "title.woff2", files: { "title.woff2": "AQID" } }]);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it("the offices' editor keeps an office's overrides, lists the packs as styles, and offers the packs' upload and delete", async () => {
     withPack();
     const ov = { pack: "clinic-sample", door: [600, 700] };
