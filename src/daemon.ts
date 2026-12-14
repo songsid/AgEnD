@@ -15158,6 +15158,7 @@ export class Daemon extends EventEmitter {
       workingDirectory: this.config.working_directory,
       instanceDir: this.instanceDir,
       instanceName: this.name,
+      ...(this.config.display_name ? { displayName: this.config.display_name } : {}),
       mcpServers: isCliMode ? {} : {
         "agend": {
           // The Node this daemon runs on (#1450 C5): the CLIs start the MCP server with it, not a `node` from PATH.

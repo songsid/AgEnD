@@ -5,7 +5,7 @@ import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
 import { EFFORT_CAPABILITIES, parseClaudeEffortCapability } from "./effort-metadata.js";
 import { SELECTION_REQUEST_MAX, SHELL_TITLE, selectionCard } from "../selection-card.js";
-import { flagEffort } from "./launch-effort.js";
+import { cliHelp, flagEffort, helpOption } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
 import { basename, dirname, join, resolve } from "node:path";
@@ -650,6 +650,116 @@ export function claudeSwitchTargetMatches(requested: string, shown: string): boo
   return false;
 }
 const switchDialogActive = (pane: string) => claudeSwitchDialog(pane) !== null;
+
+/**
+ * M-4515: Claude Code titles a session from its first message unless it is given a name. An agent's first message is
+ * AgEnD's (`[agend-human-id:…] [system:headers] …`), so that is what its box rule, the /resume picker and the terminal
+ * title showed — and a branched session kept it, plus `(Branch)`. Since 2.1.76, `-n, --name <name>` sets the title
+ * ("shown in the prompt box, /resume picker, and terminal title"); a session title is a `custom-title` entry in its
+ * transcript.
+ */
+const CLAUDE_SESSION_NAME_FILE = "claude-session-name";
+const CLAUDE_SESSION_NAME_MAX = 80;
+/** The name an agent's session gets: its display name, else its instance name; one line, at most 80 characters. */
+export function claudeSessionName(config: Pick<CliBackendConfig, "instanceName" | "displayName">): string {
+  const clean = (s: string | undefined) => [...(s ?? "").replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()]
+    .slice(0, CLAUDE_SESSION_NAME_MAX).join("").trim();
+  return clean(config.displayName) || clean(config.instanceName);
+}
+/** A title Claude Code took from one of AgEnD's own messages: it opens with one of AgEnD's markers. */
+const AGEND_FIRST_MESSAGE_TITLE = /^\[(?:agend-[a-z-]+:|hid:|from:|user:|system:|STEERING\b|BTW\b|SENT AGAIN\b|App origin:)/;
+/** The newest conversation in a Claude project folder (what `--continue` resumes), by its id; null: none. */
+export function newestClaudeSession(projectDir: string): string | null {
+  let best: { id: string; at: number } | null = null;
+  try {
+    for (const entry of readdirSync(projectDir, { withFileTypes: true })) {
+      const m = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jsonl$/i.exec(entry.name);
+      if (!m || !entry.isFile()) continue;
+      const at = statSync(join(projectDir, entry.name)).mtimeMs;
+      if (!best || at > best.at) best = { id: m[1]!, at };
+    }
+  } catch { return null; }
+  return best?.id ?? null;
+}
+/**
+ * The session's current title: the last `custom-title` entry in its transcript; null when it has none. Read from the end
+ * in 1 MiB chunks (the CLI writes the entry again as the session goes on, so it is near the end). "unreadable": the
+ * file could not be read, or no whole line was found within 64 MiB from the end.
+ */
+export function claudeSessionTitle(transcript: string): string | null | "unreadable" {
+  const CHUNK = 1 << 20, LIMIT = 64 << 20;
+  let fd: number;
+  try { fd = openSync(transcript, "r"); } catch { return "unreadable"; }
+  try {
+    const size = fstatSync(fd).size;
+    let end = size, carry = Buffer.alloc(0);
+    while (end > 0) {
+      if (size - end >= LIMIT) return "unreadable";
+      const start = Math.max(0, end - CHUNK), buf = Buffer.alloc(end - start);
+      readSync(fd, buf, 0, buf.length, start);
+      const data = Buffer.concat([buf, carry]);
+      // Whole lines only: the first piece may be cut (a UTF-8 sequence too), unless this chunk starts the file.
+      const cut = start === 0 ? -1 : data.indexOf(0x0a);
+      const lines = data.subarray(cut + 1).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]!;
+        if (!line.includes('"custom-title"')) continue;
+        try {
+          const entry = JSON.parse(line) as { type?: unknown; customTitle?: unknown };
+          if (entry.type === "custom-title" && typeof entry.customTitle === "string") return entry.customTitle;
+        } catch { /* not a whole entry */ }
+      }
+      carry = cut < 0 ? Buffer.alloc(0) : data.subarray(0, cut);
+      end = start;
+    }
+    return null;
+  } catch { return "unreadable"; } finally { closeSync(fd); }
+}
+/** The release that added `-n, --name` (2.1.75's cli.js has no such option; 2.1.76's has it). */
+const CLAUDE_NAME_SINCE = [2, 1, 76] as const;
+/**
+ * Whether this claude takes `--name`, without starting it where the version is on disk: the native install's
+ * `…/versions/<x.y.z>` (what `~/.local/bin/claude` links to) or the npm package's package.json. Otherwise its `--help`.
+ */
+export function claudeTakesName(binaryPath: string, help: (binary: string) => string | null = binary => cliHelp(binary)): boolean {
+  let version: string | null = null;
+  try {
+    const real = realpathSync(binaryPath);
+    version = /\/versions\/(\d+\.\d+\.\d+)$/.exec(real)?.[1] ?? null;
+    const nm = /^(.*\/node_modules\/@anthropic-ai\/claude-code)\//.exec(real)?.[1];
+    if (!version && nm) {
+      const pkg = JSON.parse(readFileSync(join(nm, "package.json"), "utf8")) as { version?: unknown };
+      version = typeof pkg.version === "string" ? /^(\d+\.\d+\.\d+)/.exec(pkg.version)?.[1] ?? null : null;
+    }
+  } catch { version = null; }
+  if (version) {
+    const v = version.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if (v[i] !== CLAUDE_NAME_SINCE[i]) return v[i]! > CLAUDE_NAME_SINCE[i]!;
+    return true;
+  }
+  const text = help(binaryPath);
+  return text !== null && helpOption(text, "--name").listed;
+}
+/**
+ * The `--name` for this launch, or null. Only on a claude that takes `--name` (claudeTakesName: 2.1.76+; an older CLI
+ * exits on an unknown option). A resumed session (`transcript`: its file; "unknown": resumed, file not known) keeps a title a
+ * person gave it (/rename): it is named only when its title is none, AgEnD's first message, or the name AgEnD last gave
+ * this agent (kept in the instance folder, so a renamed agent's session follows the new name).
+ */
+export function claudeSessionNameArg(config: Pick<CliBackendConfig, "instanceName" | "displayName">, instanceDir: string,
+  binaryPath: string, transcript: string | null, takesName: (binary: string) => boolean = binary => claudeTakesName(binary)): string | null {
+  const name = claudeSessionName(config);
+  if (!name || !takesName(binaryPath)) return null;
+  if (transcript !== null) {
+    const title = transcript === "unknown" ? "unreadable" : claudeSessionTitle(transcript);
+    if (title === "unreadable") return null;
+    let given: string | null = null;
+    try { given = readFileSync(join(instanceDir, CLAUDE_SESSION_NAME_FILE), "utf8").trim() || null; } catch { /* none yet */ }
+    if (title !== null && title !== name && title !== given && !AGEND_FIRST_MESSAGE_TITLE.test(title)) return null;
+  }
+  try { writeFileSync(join(instanceDir, CLAUDE_SESSION_NAME_FILE), name + "\n"); } catch { /* a missing record only means a later rename is kept */ }
+  return name;
+}
 
 export function readClaudeInputBox(pane: string): InputBox | null {
   const all = claudeRows(pane).map(row => row.trimEnd());
@@ -2725,6 +2835,13 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     const effort = flagEffort("claude-code", config.effort, this.binaryPath);
     if (effort.arg) { cmd += effort.arg; args.push("--effort", effort.level!); }
     this.quietLaunchNotes = effort.note ? [effort.note] : [];
+
+    // M-4515: the session's title is the agent's name, not its first message (AgEnD's headers). See claudeSessionNameArg.
+    const projects = join(claudeConfigDirFor(profileDir), "projects", claudeProjectKey(config.workingDirectory));
+    const resumedId = retainedGeneral ?? repairSession ?? (args.includes("--continue") ? newestClaudeSession(projects) : undefined);
+    const sessionName = claudeSessionNameArg(config, this.instanceDir, this.binaryPath,
+      resumedId === undefined ? null : resumedId ? join(projects, `${resumedId}.jsonl`) : "unknown");
+    if (sessionName) { cmd += ` --name ${shellQuote(sessionName)}`; args.push("--name", sessionName); }
 
     // Additive system prompt: append fleet instructions without overriding Claude's built-in prompt
     const instrFile = join(this.instanceDir, "fleet-instructions.md");
