@@ -1600,6 +1600,8 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       // M-3340: Pin / Unpin where the page keeps pins (a room of a Hub with room-pins-v1: extra.pin), mine only.
       ...(typeof ex.pin === "function" ? { pin: (x) => ex.pin(x), pinned: (x) => ex.pinned?.(x) === true, canPin: (x) => ex.canPin?.(x) !== false } : {}),
       ...(typeof ex.deleteMessage === "function" ? { deleteMessage: ex.deleteMessage, canDelete: ex.canDelete, deleteLabel: ex.deleteLabel } : {}),
+      // M-4522: 「撤回這個問題」 on a question of mine that still waits (a Hub room or one-to-one chat: extra.withdraw).
+      ...(typeof ex.withdraw === "function" ? { withdraw: (x) => ex.withdraw(x), canWithdraw: (x) => ex.canWithdraw?.(x) === true, withdrawLabel: ex.withdrawLabel } : {}),
     });
     // M-3311 (2): the Fleet chat's 「引用」 — a passage selected in one message goes into this conversation's composer as a quote
     // at the caret (chat-quote.js; panel-chat.js's own install), through the box's typing path. `extra.quote.field()`: the box.

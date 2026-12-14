@@ -59,10 +59,12 @@ register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Wai
 register("hubWithdraw", {
   en: { line: "Withdrawn by the person who asked", prog: "Withdrawn {0}", reason: "The person who asked withdrew this question",
     lineMine: "You withdrew this question", reasonMine: "Withdrawn",
-    refused: "This question can't be withdrawn anymore.", failed: "Couldn't withdraw the question. Try again." },
+    refused: "This question can't be withdrawn anymore.", failed: "Couldn't withdraw the question. Try again.",
+    menu: "Withdraw this question" },
   "zh-TW": { line: "提問的人已撤回", prog: "已撤回 {0}", reason: "提問的人撤回了這個問題",
     lineMine: "你已撤回這個問題", reasonMine: "已撤回",
-    refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。" },
+    refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。",
+    menu: "撤回這個問題" },
 });
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });
 
@@ -300,6 +302,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       continue;
     }
     if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true }); continue; }
+    // M-4522 (Lumen #6): an answer that ended because its question was withdrawn is not a message of the agent's — the
+    // question says it, once (its ⊘ and the one line under it, below), never an agent-style card quoting it again.
+    if (kind !== "person" && m.answerTo && !m.text && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn") continue;
     // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
     // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
     const quotedId = m.replyTo || m.answerTo || "";
@@ -351,7 +356,16 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     // Spec §10: once an @所有 Agent has answers, under the last one shown, 「請房間助理整理」 (it sends 「@房間助理 整理上面的回答」).
     if (summarise && lastShown && byId.get(m.answerTo)?.mentions?.includes("all"))
       out.push({ boot: BOOT, id: num(`summarise:${m.answerTo}`), role: "status", sender: "", text: "", bare: true, action: { label: hroom("askSummarise"), arg: `summarise:${m.answerTo}` } });
-    const line = policyLine || deliveredLine || state?.line, why = !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason, true) : "";
+    // M-4522 (Lumen #6): a question withdrawn (its only answer ended so) says it in one line — the asker's 「你已撤回這個問題」,
+    // everyone else's 「提問的人已撤回」 — unless a 1:1's own withdrawn line (above) already said it.
+    // Its answers' own end counts too: right after a withdraw here, before the Hub's next read brings the question's `ask`.
+    const answersWithdrawn = kind === "person" && messages.some((x) => x && x.answerTo === m.id && x.author?.kind !== "person"
+      && x.stage === "not-answered" && x.reasonCode === "asker-withdrawn" && !x.text);
+    const withdrawnLine = (state?.reason === "withdrawn" || (answersWithdrawn && !state?.line))
+      && !(kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
+      ? t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line") : "";
+    const line = policyLine || deliveredLine || state?.line, why = !line && withdrawnLine ? withdrawnLine
+      : !line && mine && !(neutralNoReply&&messages.some(x=>x.answerTo===m.id&&x.reasonCode==="finished-without-answer")) ? askReason(state?.reason, true) : "";
     // Its status, not an event: under it, without a time of its own.
     if (line) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: line, progressOf: m.id, bare: true });
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
@@ -767,9 +781,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
      * M-4399: my newest question that still has an open answer (queued or being worked on), as the composer's Withdraw
      * offers it; null when none. Mine: a person's own words (not an app's on my behalf), not one still being sent.
      */
-    myOpenQuestion() {
-      if (closedNow()) return null;
-      const me = st.detail?.me?.id || meId, direct = agentDirect();
+    /** M-4522: every question of mine that can still be withdrawn, newest first (myOpenQuestion is the first). */
+    openQuestions() {
+      if (closedNow()) return [];
+      const me = st.detail?.me?.id || meId, direct = agentDirect(), out = [];
       const pending = new Set(this.pendingAnswers().map((x) => x.answerTo));
       // One pass, newest first, over both ways a question of mine shows it is open: an answer row still queued or being
       // worked on; or (a 1:1 with an agent) the question itself still working with no answer row yet — one that came in
@@ -777,13 +792,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
       for (let i = st.messages.length - 1; i >= 0; i--) {
         const q = st.messages[i];
         if (!q || q.answerTo || q.removed || q.id.startsWith("local:") || q.author?.kind !== "person" || q.author.via || q.author.id !== me) continue;
-        if (pending.has(q.id)) return q.id;
-        if (direct && q.receiptStage === "uncertain" && q.stage === "not-answered"
-          && !st.messages.some((x) => x.id === `${q.id}:answer` && !x.removed)) return q.id;
-        if (direct && q.stage === "working" && !st.messages.some((x) => x.id === `${q.id}:answer`)) return q.id;
+        if (pending.has(q.id)
+          || (direct && q.receiptStage === "uncertain" && q.stage === "not-answered" && !st.messages.some((x) => x.id === `${q.id}:answer` && !x.removed))
+          || (direct && q.stage === "working" && !st.messages.some((x) => x.id === `${q.id}:answer`))) out.push(q.id);
       }
-      return null;
+      return out;
     },
+    myOpenQuestion() { return this.openQuestions()[0] ?? null; },
     /** M-4399: withdraw my open question; its open answers end as withdrawn here at once (the stream brings the same). */
     async withdraw(messageId) {
       if (typeof client.withdrawRoomQuestion !== "function") return { ok: false, code: "closed" };
@@ -1142,8 +1157,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-4399: Withdraw my open question (the composer's Send turns into it; Esc too). One at a time; a refusal or a failure
   // says which (refused: answered meanwhile, or not mine; failed: the Hub did not answer — try again).
   const [withdrawing, setWithdrawing] = useState(false);
-  const withdrawQuestion = async () => {
-    const id = store.myOpenQuestion?.();
+  // M-4522: `which` — the question the press was about (the status line's, a message's menu); none: my newest open one.
+  const withdrawQuestion = async (which) => {
+    const id = which || store.myOpenQuestion?.();
     if (!id || withdrawing) return;
     setWithdrawing(true);
     const r = await store.withdraw(id).catch(() => null);
@@ -1377,6 +1393,10 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     retryOutgoing: (clientId) => retryRef.current.retry(clientId), putBackOutgoing: (clientId) => retryRef.current.putBack(clientId),
     deleteOutgoing: (clientId) => retryRef.current.remove(clientId),
     findQuoted: (key) => store.findQuoted(key),
+    // M-4522: 「撤回這個問題」 in a waiting question's own menu — that question, not the newest (read when the menu opens).
+    withdraw: (x) => { void withdrawQuestion(x.roomMessage); },
+    canWithdraw: (x) => !!x?.mine && !!x.roomMessage && !x.pending && (store.openQuestions?.() || []).includes(x.roomMessage),
+    withdrawLabel: t("hubWithdraw.menu"),
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
     react: (x, emoji, on) => { void store.react(x.roomMessage, emoji, on).then((r) => { if (!r?.ok && r?.code !== "closed") toast(hroom("reactFailed"), false); }); },
@@ -1532,7 +1552,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
          M-3533 R1: the office shows none (design §2.1: no message box under it; to ask, back to Chat). It stays mounted, hidden,
          so a draft and the mentions picked into it are still there when Chat comes back. */ ""}
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
-        ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf} />` : null)
+        ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
+            withdraw=${(q) => (store.openQuestions?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
@@ -1554,7 +1575,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */
-function DirectStatusBar({ statusOf }) {
+export function DirectStatusBar({ statusOf, withdraw = () => null }) {
   // Worked out again on every tick (its elapsed time; a hand-off the agent never took turns back to waiting after the grace).
   const [, tick] = useState(0);
   const status = statusOf(Date.now());
@@ -1565,8 +1586,11 @@ function DirectStatusBar({ statusOf }) {
     return () => clearInterval(h);
   }, [kind]);
   if (!status) return null;
-  if (status.kind !== "working") return html`<${WorkBarView} kind="awaiting" label=${status.text} note="" noteTitle="" />`;
+  // M-4522: 「撤回」 at the end of the line, in words — it takes back the question this line is about.
+  const w = status.question ? withdraw(status.question) : null;
+  const stop = w ? { label: t("hubWithdrawButton.label"), title: t("hubWithdraw.menu"), disabled: !!w.busy, onClick: w.onClick } : null;
+  if (status.kind !== "working") return html`<${WorkBarView} kind="awaiting" label=${status.text} note="" noteTitle="" stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
   const R = globalThis.AgendChatRender;
   const elapsed = R && typeof status.since === "number" ? R.formatElapsed(Math.max(0, Date.now() - status.since)) : "";
-  return html`<${WorkBarView} kind="working" label=${status.text} elapsed=${elapsed} elapsedTitle=${hroom("elapsedTitle")} />`;
+  return html`<${WorkBarView} kind="working" label=${status.text} elapsed=${elapsed} elapsedTitle=${hroom("elapsedTitle")} stop=${stop} ids=${{ stopBtn: "hubWithdrawBtn" }} />`;
 }

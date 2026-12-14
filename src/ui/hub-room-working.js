@@ -39,6 +39,7 @@ export const HANDOFF_GRACE_MS = 60_000;
  * agent still reports idle after HANDOFF_GRACE_MS never reached it (held before input) and reads as not started. With no
  * reported state at all the Hub knows only that a hand-off was tried (a hold before input never reaches it): it says so,
  * never "working" (Prism #4400). Words from hroom, never copied. → { kind: "working", text, since } | { kind: "awaiting", text } | null (nothing open).
+ * M-4522: `question` — the id of the question the line is about (its Withdraw takes back that one).
  */
 export function directStatus(messages, agent, now = Date.now()) {
   const rows = Array.isArray(messages) ? messages.filter((m) => m && m.answerTo && !m.text && m.author && m.author.kind === "agent"
@@ -47,13 +48,14 @@ export function directStatus(messages, agent, now = Date.now()) {
   const presence = agent && agent.presence, reported = !!(agent && agent.reported);
   const working = rows.find((m) => m.stage === "working");
   if (working) {
-    if (presence === "paused") return { kind: "awaiting", text: hroom("workPaused", name) };
-    if (presence === "offline" || presence === "later") return { kind: "awaiting", text: hroom("workOffline", name) };
+    const question = working.answerTo;
+    if (presence === "paused") return { kind: "awaiting", text: hroom("workPaused", name), question };
+    if (presence === "offline" || presence === "later") return { kind: "awaiting", text: hroom("workOffline", name), question };
     // No state from its fleet: a hand-off was tried, nothing more is known (it may have been held before input).
-    if (!reported) return { kind: "awaiting", text: hroom("handedUnknown", name) };
+    if (!reported) return { kind: "awaiting", text: hroom("handedUnknown", name), question };
     const since = typeof working.startedAt === "number" ? working.startedAt : working.at;
-    if (!(presence === "idle" && now - since > HANDOFF_GRACE_MS)) return { kind: "working", text: hroom("workingOne", name), since };
-    return { kind: "awaiting", text: hroom("waitStart", name) };
+    if (!(presence === "idle" && now - since > HANDOFF_GRACE_MS)) return { kind: "working", text: hroom("workingOne", name), since, question };
+    return { kind: "awaiting", text: hroom("waitStart", name), question };
   }
   const queued = rows.find((m) => m.stage === "queued");
   if (!queued) return null;
@@ -62,5 +64,5 @@ export function directStatus(messages, agent, now = Date.now()) {
     : presence === "offline" || presence === "later" ? hroom("waitOffline", name)
     : ahead > 1 ? hroom("waitBehindMany", name, ahead) : ahead === 1 ? hroom("waitBehindOne", name)
     : presence === "working" ? hroom("waitBusy", name) : hroom("waitStart", name);
-  return { kind: "awaiting", text };
+  return { kind: "awaiting", text, question: queued.answerTo };
 }

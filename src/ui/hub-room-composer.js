@@ -160,7 +160,9 @@ export function allBar(detail) {
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
 // M-4399: Withdraw — my open question taken back (the Fleet chat's Stop, in a Hub chat).
-register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your question (Esc)" }, "zh-TW": { label: "撤回", title: "撤回你的問題（Esc）" } });
+// M-4522 (Lumen #4, #16): it takes back the newest of my waiting questions, and says so; Esc only where there is a keyboard.
+register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your latest question (Esc)", titleTouch: "Withdraw your latest question" },
+  "zh-TW": { label: "撤回", title: "撤回你最新的問題（Esc）", titleTouch: "撤回你最新的問題" } });
 // M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
 register("hubRoomPace", {
   en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
@@ -527,7 +529,7 @@ export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", sto
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
       send=${showsWithdraw
-        ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t("hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
+        ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t(touchScreen() ? "hubWithdrawButton.titleTouch" : "hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
         : { hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
