@@ -9,7 +9,7 @@
  *    CLOCK_SKEW_MS, and its replay window still ends ttl after the earlier clock.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -85,6 +85,35 @@ it("#3: the key is made under the store's write lock — a write that can't take
   } finally { held.prepare("ROLLBACK").run(); held.close(); }
   new AgentSecretStore(h, "other").put("token", sample, owner);
   expect(readFileSync(join(h, "secret-keys", "agent-secrets.key"))).toHaveLength(32);
+});
+
+it("#3 (Fable on #5296): a key gone while the only record sits in a Hub sender's partition (deepest level) stays an error", () => {
+  const h = home();
+  const scope = new HubSecretPartition({ issuer: "issuer", realm: "realm", person: "a", membership: 1, generation: randomUUID() }, () => {}, "A");
+  hubSecretManagement(h, { atlas: {} }, "atlas", scope).save("token", sample, randomUUID());
+  expect(new AgentSecretStore(h, "atlas").list()).toEqual([]);                  // the owner's own partition holds none
+  unlinkSync(join(h, "secret-keys", "agent-secrets.key"));
+  expect(() => new AgentSecretStore(h, "other").put("next", sample, owner)).toThrow("folder");
+  expect(() => readFileSync(join(h, "secret-keys", "agent-secrets.key"))).toThrow();
+});
+
+it("#3 (Fable on #5296): records only in a retired partition (.removed-*) don't hold the key back — the next write makes one", () => {
+  const h = home();
+  new AgentSecretStore(h, "atlas").put("token", sample, owner);
+  renameSync(join(h, "agent-secrets", "atlas"), join(h, "agent-secrets", `.removed-${randomUUID()}`));   // as removePartition leaves one it couldn't reclaim
+  unlinkSync(join(h, "secret-keys", "agent-secrets.key"));
+  const store = new AgentSecretStore(h, "other");
+  store.put("next", sample, owner);
+  expect(store.use("next").fields.raw).toBe(sample);
+});
+
+it("#3 (Fable on #5296): a read never adopts a leftover folder — only a write gives it its marker", () => {
+  const h = home();
+  leftover(join(h, "agent-secrets"), false);
+  expect(new AgentSecretStore(h, "atlas").list()).toEqual([]);
+  expect(() => readFileSync(join(h, "agent-secrets", ".agend-folder"))).toThrow();
+  new AgentSecretStore(h, "atlas").put("token", sample, owner);
+  expect(readFileSync(join(h, "agent-secrets", ".agend-folder"))).toHaveLength(0);
 });
 
 it("#3: a marker-less folder holding anything else is never adopted", () => {
