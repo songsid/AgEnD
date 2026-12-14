@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetCliHelpCache } from "../src/backend/launch-effort.js";
-import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionResumable, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
 import { registerExecutableFixture } from "./support/process-guard.js";
 
 /** The option's row as 2.1.346 prints it (`claude --help`). */
@@ -59,6 +59,18 @@ describe("a session's title in its transcript", () => {
     const filler = turn("字".repeat(400_000));                        // ~1.2 MB of three-byte characters
     const path = transcript("c.jsonl", [title("早先的標題"), filler, filler, turn("end")]);
     expect(claudeSessionTitle(path)).toBe("早先的標題");
+  });
+});
+
+describe("a transcript --resume can carry on", () => {
+  it("has a main-thread person turn; empty, metadata only, a subagent's turns only, or missing: not one", () => {
+    expect(claudeSessionResumable(transcript("r1.jsonl", [turn("hi"), title("t")]))).toBe(true);
+    writeFileSync(join(root, "r2.jsonl"), "");
+    expect(claudeSessionResumable(join(root, "r2.jsonl"))).toBe(false);
+    expect(claudeSessionResumable(transcript("r3.jsonl", [title("t"), { type: "mode", mode: "default" }, { type: "agent-name", agentName: "t" }]))).toBe(false);
+    expect(claudeSessionResumable(transcript("r4.jsonl", [{ ...turn("sub"), isSidechain: true }]))).toBe(false);
+    expect(claudeSessionResumable(transcript("r5.jsonl", [{ type: "user" }]))).toBe(false);
+    expect(claudeSessionResumable(join(root, "none.jsonl"))).toBe(false);
   });
 });
 
@@ -174,13 +186,17 @@ describe("the real builder", () => {
     finally { if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev; }
   };
   const A = "11111111-2222-4333-8444-555555555555", B = "66666666-7777-4888-8999-aaaaaaaaaaaa";
-  const write = (folder: string, id: string, entry: object, at: number) => {
-    const file = join(folder, `${id}.jsonl`); writeFileSync(file, JSON.stringify(entry) + "\n"); utimesSync(file, new Date(at), new Date(at)); return file;
+  /** A transcript with these entries (a conversation: a person's turn, then its title), dated `at`. */
+  const write = (folder: string, id: string, entries: object[], at: number) => {
+    const file = join(folder, `${id}.jsonl`);
+    writeFileSync(file, entries.map(e => JSON.stringify(e)).join("\n") + (entries.length ? "\n" : ""));
+    utimesSync(file, new Date(at), new Date(at)); return file;
   };
+  const talk = (customTitle: string) => [turn("hello"), title(customTitle)];
 
   it("an AgEnD-titled newest conversation is named bound to it: --resume <its id> --name, never a bare --continue", () => {
     continuing(({ b, d, ws, folder }) => {
-      write(folder, A, title(HEADERS_TITLE), Date.now());
+      write(folder, A, talk(HEADERS_TITLE), Date.now());
       const cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
       expect(cmd).toContain(` --resume '${A}'`);
       expect(cmd).toContain(" --name '織頁'");
@@ -190,25 +206,38 @@ describe("the real builder", () => {
   it("A is read and bound; B with a person's /rename made newest before claude starts keeps its title (Prism #5277)", () => {
     continuing(({ b, d, ws, folder }) => {
       const now = Date.now();
-      write(folder, A, title(HEADERS_TITLE), now - 10_000);
+      write(folder, A, talk(HEADERS_TITLE), now - 10_000);
       const cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
-      const bFile = write(folder, B, title("a person's own title"), now);      // newest from here on
+      const bFile = write(folder, B, talk("a person's own title"), now);      // newest from here on
       // The name goes with --resume A: claude names A, whatever is newest by the time it starts. B is not touched.
       expect(cmd).toMatch(new RegExp(` --resume '${A}'.* --name '織頁'`));
       expect(cmd).not.toContain("--continue");
       expect(claudeSessionTitle(bFile)).toBe("a person's own title");
     });
   });
+  it("a newest file that is no conversation (empty, metadata only, a subagent's turns only) keeps the plain --continue (Prism #5277)", () => {
+    for (const [label, entries] of [["empty", []], ["metadata only", [title(HEADERS_TITLE), { type: "mode", mode: "default" }]],
+      ["sidechain only", [{ ...turn("sub"), isSidechain: true }, title(HEADERS_TITLE)]]] as const) {
+      continuing(({ b, d, ws, folder }) => {
+        const now = Date.now();
+        write(folder, A, talk(HEADERS_TITLE), now - 9_000);               // a real, older conversation --continue may take
+        write(folder, B, [...entries], now);
+        const cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
+        expect(cmd, label).toContain(" --continue");
+        expect(cmd, label).not.toMatch(/--name|--resume/);
+      });
+    }
+  });
   it("the ordinary --continue, without a name, when the newest keeps its title or is not clear", () => {
     continuing(({ b, d, ws, folder }) => {
       const now = Date.now();
-      write(folder, A, title("a person's own title"), now);
+      write(folder, A, talk("a person's own title"), now);
       let cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
       expect(cmd).toContain(" --continue");
       expect(cmd).not.toMatch(/--name|--resume/);
       // Two conversations within 2 s of each other, one AgEnD-titled: which one --continue takes is not known.
-      write(folder, A, title(HEADERS_TITLE), now);
-      write(folder, B, title("a person's own title"), now - 1_000);
+      write(folder, A, talk(HEADERS_TITLE), now);
+      write(folder, B, talk("a person's own title"), now - 1_000);
       cmd = b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }));
       expect(cmd).toContain(" --continue");
       expect(cmd).not.toMatch(/--name|--resume/);

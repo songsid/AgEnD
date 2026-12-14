@@ -703,11 +703,11 @@ export function newestClaudeSession(projectDir: string): string | null {
   return best && best.at - second >= CLAUDE_NEWEST_MARGIN_MS ? best.id : null;
 }
 /**
- * The session's current title: the last `custom-title` entry in its transcript; null when it has none. Read from the end
- * in 1 MiB chunks (the CLI writes the entry again as the session goes on, so it is near the end). "unreadable": the
- * file could not be read, or no whole line was found within 64 MiB from the end.
+ * The last entry in a transcript that `pick` takes (its value), read from the end in 1 MiB chunks. null: none.
+ * "unreadable": the file could not be read, or nothing was found within 64 MiB from the end. `hint` skips lines that
+ * cannot be one without parsing them.
  */
-export function claudeSessionTitle(transcript: string): string | null | "unreadable" {
+function lastTranscriptEntry<T>(transcript: string, hint: string, pick: (entry: Record<string, unknown>) => T | undefined): T | null | "unreadable" {
   const CHUNK = 1 << 20, LIMIT = 64 << 20;
   let fd: number;
   try { fd = openSync(transcript, "r"); } catch { return "unreadable"; }
@@ -724,10 +724,12 @@ export function claudeSessionTitle(transcript: string): string | null | "unreada
       const lines = data.subarray(cut + 1).toString("utf8").split("\n");
       for (let i = lines.length - 1; i >= 0; i--) {
         const line = lines[i]!;
-        if (!line.includes('"custom-title"')) continue;
+        if (!line.includes(hint)) continue;
         try {
-          const entry = JSON.parse(line) as { type?: unknown; customTitle?: unknown };
-          if (entry.type === "custom-title" && typeof entry.customTitle === "string") return entry.customTitle;
+          const entry = JSON.parse(line) as unknown;
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+          const value = pick(entry as Record<string, unknown>);
+          if (value !== undefined) return value;
         } catch { /* not a whole entry */ }
       }
       carry = cut < 0 ? Buffer.alloc(0) : data.subarray(0, cut);
@@ -735,6 +737,23 @@ export function claudeSessionTitle(transcript: string): string | null | "unreada
     }
     return null;
   } catch { return "unreadable"; } finally { closeSync(fd); }
+}
+/**
+ * The session's current title: the last `custom-title` entry in its transcript (the CLI writes it again as the session
+ * goes on, so it is near the end); null when it has none; "unreadable" as lastTranscriptEntry.
+ */
+export function claudeSessionTitle(transcript: string): string | null | "unreadable" {
+  return lastTranscriptEntry(transcript, '"custom-title"',
+    e => e.type === "custom-title" && typeof e.customTitle === "string" ? e.customTitle : undefined);
+}
+/**
+ * Whether a transcript is a conversation `--resume` can carry on: it holds a main-thread person turn (`type: "user"`,
+ * not a subagent's sidechain, with a message). An empty file, or one with only metadata (a title, a mode), is not one
+ * (Prism #5277).
+ */
+export function claudeSessionResumable(transcript: string): boolean {
+  return lastTranscriptEntry(transcript, '"user"', e => e.type === "user" && e.isSidechain !== true
+    && !!e.message && typeof e.message === "object" ? true : undefined) === true;
 }
 /** The release that added `-n, --name` (2.1.75's cli.js has no such option; 2.1.76's has it). */
 const CLAUDE_NAME_SINCE = [2, 1, 76] as const;
@@ -2853,9 +2872,12 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       // `--continue` picks the newest conversation when claude starts, not when its title was read here: another one
       // made newest in between would get the name over a title a person gave it (Prism #5277). A name is therefore
       // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
-      // now. No unambiguous newest, or a title that is kept: the plain `--continue`, without a name.
+      // now. No unambiguous newest, a newest that is no conversation, or a title that is kept: the plain `--continue`,
+      // without a name.
       const newest = newestClaudeSession(projects);
-      sessionName = newest ? named(join(projects, `${newest}.jsonl`)) : null;
+      const transcript = newest ? join(projects, `${newest}.jsonl`) : null;
+      // Only a real conversation is resumed by id; an empty or metadata-only newest file keeps the plain --continue.
+      sessionName = transcript && claudeSessionResumable(transcript) ? named(transcript) : null;
       if (sessionName && newest) { cmd += ` --resume ${shellQuote(newest)}`; args.push("--resume", newest); }
       else { cmd += " --continue"; args.push("--continue"); }
     } else {
