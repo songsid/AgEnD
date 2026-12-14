@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -133,6 +133,46 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.())("Linux user
     await expect(run("install")).rejects.toThrow();
     expect(readFileSync(unitPath(home), "utf8")).toBe("foreign");
   });
+  it.each(["stop", "disconnect", "uninstall"])("clears a failed unit before %s completes", async command => {
+    const { home, run, manage, worker } = setup();
+    await run("install");
+    manage.mockClear();
+    manage.mockImplementation((...args) => {
+      if (args[1] === "--property=FragmentPath") return unitPath(home);
+      if (args[1] === "--property=ActiveState") return "failed";
+      return "";
+    });
+    expect(await run(command)).toMatchObject({ ok: true });
+    expect(manage.mock.calls.slice(1, 5)).toEqual([
+      ["stop", unitName], ["show", "--property=ActiveState", "--value", unitName],
+      ["reset-failed", unitName], ["disable", unitName],
+    ]);
+    expect(worker.disconnect).toHaveBeenCalledTimes(command === "stop" ? 0 : 1);
+    expect(existsSync(unitPath(home))).toBe(command !== "uninstall");
+  });
+  it("preserves the installation and pairing if reset-failed fails", async () => {
+    const { home, run, manage, worker } = setup();
+    await run("install");
+    manage.mockImplementation((...args) => {
+      if (args[0] === "reset-failed") throw Error("manager unavailable");
+      return args[1] === "--property=FragmentPath" ? unitPath(home) : "failed";
+    });
+    await expect(run("uninstall")).rejects.toThrow("manager unavailable");
+    expect(manage).not.toHaveBeenCalledWith("disable", unitName);
+    expect(worker.disconnect).not.toHaveBeenCalled();
+    expect(existsSync(unitPath(home))).toBe(true);
+  });
+  it.each(["hard link", "different owner"])("refuses a profile with a %s before contacting the manager", async kind => {
+    const { home, run, manage, env } = setup();
+    await run("install");
+    manage.mockClear();
+    const entry = join(folder(home), "agend-runtime.mjs");
+    if (kind === "hard link") linkSync(entry, join(home, "alias"));
+    else env.host.uid = statSync(home).uid + 1;
+    await expect(run("uninstall")).rejects.toThrow("unsafe-path");
+    expect(manage).not.toHaveBeenCalled();
+    expect(existsSync(entry)).toBe(true);
+  });
   it("does not start, disconnect or remove a different service, or continue on uncertain stop", async () => {
     const { home, run, manage, worker } = setup();
     await run("install");
@@ -188,7 +228,7 @@ child.execFileSync = (exe, args) => {
   fs.appendFileSync("calls", args.join(" ") + "\\n");
   if (args[2] === "--property=Version") return "255";
   if (args[2] === "--property=FragmentPath") return home + "/.config/systemd/user/" + args.at(-1);
-  if (args[2] === "--property=ActiveState") return "inactive";
+  if (args[2] === "--property=ActiveState") return wsl ? "failed" : "inactive";
   return "";
 };
 syncBuiltinESMExports();
@@ -227,6 +267,9 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       expect(existsSync(unitPath(home))).toBe(false);
       const calls = readFileSync(join(home, "calls"), "utf8");
       expect(calls).toContain("--user daemon-reload");
+      // Exercise each cleanup command independently with failed vs inactive units.
+      expect(calls.split("\n").filter(line => line === "--user reset-failed " + unitName))
+        .toHaveLength(distro === "debian" ? 3 : 0);
       expect(calls).not.toMatch(/--user (start|enable)/);
     }
   }, 30000);

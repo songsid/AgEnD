@@ -111,7 +111,10 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
       return { ok: true, active: true };
     }
     manage("stop", unit);
-    if (state() !== "inactive") throw Error("stop-unconfirmed");
+    // A non-zero worker exit can leave the stopped unit failed, including exit 78.
+    const stopped = state();
+    if (stopped === "failed") manage("reset-failed", unit);
+    else if (stopped !== "inactive") throw Error("stop-unconfirmed");
     manage("disable", unit);
     if (command === "stop") return { ok: true, active: false };
     worker?.disconnect(folder);
