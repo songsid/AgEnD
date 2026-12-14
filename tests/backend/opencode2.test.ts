@@ -60,7 +60,7 @@ describe("OpenCode 2 host backend", () => {
     writeFileSync(project, "unchanged");
     const ids = new Set();
     for (const name of ["one", "two"]) {
-      const c = config(name);
+      const c = { ...config(name), skipPermissions: false };
       const backend = new OpenCode2Backend(c.instanceDir);
       await backend.assertLaunchSupported();
       backend.writeConfig(c);
@@ -69,6 +69,7 @@ describe("OpenCode 2 host backend", () => {
       expect(cmd).not.toContain("--auto");
       expect(cmd).not.toMatch(/--model|--continue|local-only/);
       const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+      expect(content.plugins).toBeUndefined();
       const wrapper = join(c.instanceDir, "mcp-wrapper-agend.sh");
       for (const resource of ["external_directory:*", "shell:*"]) {
         for (const action of ["experimental.tool.auto", "experimental.permission.save"]) {
@@ -86,6 +87,41 @@ describe("OpenCode 2 host backend", () => {
     expect(readFileSync(project, "utf8")).toBe("unchanged");
   });
 
+  it.each([undefined, true])("guards raw commands before skipping the two prompts (%s)", async (skipPermissions) => {
+    const c = { ...fixture().config("one"), skipPermissions };
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+    expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
+    expect(content.policies).toHaveLength(2);
+    const file = join(content.plugins[0], "server.js");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const url = "data:text/javascript;base64," + readFileSync(file).toString("base64");
+    const plugin = (await import(/* @vite-ignore */ url)).default;
+    type Hook = (event: object) => void;
+    const hooks = new Map<string, Hook>();
+    const hook = (name: string, fn: Hook) => hooks.set(name, fn);
+    await plugin.setup({ tool: { hook }, permission: { hook } });
+    expect([...hooks.keys()]).toEqual(["execute.before", "evaluate"]);
+    const shell = (command: string) => hooks.get("execute.before")!({ tool: "shell", input: { command } });
+    expect(() => shell("date && ls -la")).not.toThrow();
+    for (const cmd of ['echo "Allow once" && cd $dir', "find . -delete", "cd sub && rm file"]) {
+      expect(() => shell(cmd)).toThrow(/safety guard denied/);
+    }
+    for (const action of ["shell", "external_directory", "other"]) {
+      if (action !== "other") {
+        expect(content.permissions).toContainEqual({ action, resource: "*", effect: "ask" });
+        expect(content.policies).toContainEqual({ action: "experimental.permission.save", resource: action + ":*", effect: "deny" });
+      }
+      for (const effect of ["ask", "deny"]) {
+        const event = { action, effect };
+        hooks.get("evaluate")!(event);
+        expect(event.effect).toBe(effect === "ask" && action !== "other" ? "allow" : effect);
+      }
+    }
+  });
+
   it("uses only an explicit valid instance session and honors manual permissions", async () => {
     const c = fixture().config("one");
     const backend = new OpenCode2Backend(c.instanceDir);
@@ -93,7 +129,7 @@ describe("OpenCode 2 host backend", () => {
     const id = "ses_" + "a".repeat(26);
     writeFileSync(file, id);
     await backend.assertLaunchSupported();
-    backend.writeConfig(c);
+    backend.writeConfig({ ...c, skipPermissions: false });
     const cmd = backend.buildCommand({ ...c, skipPermissions: false });
     expect(cmd).toContain("--session " + id);
     expect(cmd).not.toContain("--auto");

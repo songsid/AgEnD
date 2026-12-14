@@ -47,6 +47,8 @@ AgEnD 防範的對象：
 
 ## 繞過權限 (`skipPermissions`)
 
+OpenCode 2 預設會直接執行 Shell 指令和存取專案外的檔案。把 `skipPermissions` 設為 `false` 後，這兩種操作都會先要求確認。兩種模式下，AgEnD 都會拒絕偵測到的危險指令。
+
 對 Claude Code，**預設會繞過權限提示**：除非明確設定 `skipPermissions: false`，AgEnD 都會傳入 `--dangerously-skip-permissions`。這個旗標會繞過 Claude 的工具權限提示，因此獲准進入的聊天請求可能直接觸發主機動作，不再逐項詢問。
 
 設定 `skipPermissions: false` 可移除這個旗標，改用 Claude Code 自己的權限設定。AgEnD **不會**生成 shell 允許名單或危險指令拒絕名單。請在 CLI 支援的使用者／專案設定中配置限制；若需要主機層級的邊界，請使用作業系統隔離。
