@@ -94,7 +94,10 @@ export class OpenCodeBackend implements CliBackend {
     const { openCodeLaunchMajor } = await import("../backend-availability.js");
     const major = identity && await openCodeLaunchMajor(this.binaryPath).catch(() => null);
     if (major === 2) throw new UnsupportedCliError(t("opencode.installed2"));
-    if (!identity || major !== 1 || identity !== this.binaryIdentity()) throw new UnsupportedCliError(t("opencode.unverified"));
+    // Non-npm installations on macOS and Linux without a user scope
+    // can have no safe version probe. Preserve legacy launches in that
+    // case, still pinning the same file across preparation.
+    if (!identity || identity !== this.binaryIdentity()) throw new UnsupportedCliError(t("opencode.unverified"));
     this.admittedBinary = identity;
   }
 

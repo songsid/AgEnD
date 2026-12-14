@@ -6,6 +6,7 @@ import { Daemon } from "../../src/daemon.js";
 import { OpenCodeBackend } from "../../src/backend/opencode.js";
 import { discoverOpenCode2 } from "../../src/backend/opencode2-probe.js";
 import * as types from "../../src/backend/types.js";
+import * as probes from "../../src/binary-probe.js";
 import * as availability from "../../src/backend-availability.js";
 import { setLocale, t } from "../../src/locale.js";
 
@@ -76,9 +77,24 @@ describe("OpenCode major at admission", () => {
     expect(() => backend.buildCommand(config)).toThrow(types.UnsupportedCliError);
   });
 
-  it("refuses a failed major check", async () => {
-    const { backend } = fixture();
+  it("retains non-npm 1.x launches without a systemd user scope", async () => {
+    const { backend, path, dir } = fixture();
+    const spawn = vi.spyOn(probes, "spawnProbeCommand").mockImplementation(command => ({
+      answer: Promise.resolve(command === "systemd-run" ? null : "ok"), exited: Promise.resolve(), kill() {},
+    }));
+    await backend.assertLaunchSupported();
+    expect(spawn.mock.calls.some(([, args]) => args.includes("--version"))).toBe(false);
+    const config = { workingDirectory: dir, instanceDir: dir, skipResume: true } as types.CliBackendConfig;
+    expect(backend.buildCommand(config)).toBe(path);
+    writeFileSync(path, "replaced");
+    expect(() => backend.buildCommand(config)).toThrow(types.UnsupportedCliError);
+  });
+
+  it("allows an unknown major after a probe error, but still rejects a missing executable", async () => {
+    const { backend, path } = fixture();
     vi.spyOn(availability, "openCodeLaunchMajor").mockRejectedValue(Error("unavailable"));
+    await backend.assertLaunchSupported();
+    renameSync(path, path + ".old");
     await expect(backend.assertLaunchSupported()).rejects.toThrow(t("opencode.unverified"));
   });
 });

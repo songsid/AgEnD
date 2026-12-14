@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createBackend } from "../../src/backend/factory.js";
@@ -39,6 +39,19 @@ describe("OpenCode 2 host backend", () => {
     vi.mocked(discovery.discoverOpenCode2).mockResolvedValue(null);
     await expect(backend.assertLaunchSupported()).rejects.toThrow(UnsupportedCliError);
     expect(() => backend.buildCommand(config("a"))).toThrow(UnsupportedCliError);
+  });
+
+  it("refuses a replacement at the verified path before launch or another config write", async () => {
+    const { path, config } = fixture();
+    const c = config("one");
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    expect(backend.buildCommand(c)).toContain(path);
+    renameSync(path, path + ".old");
+    writeFileSync(path, "", { mode: 0o755 });
+    expect(() => backend.buildCommand(c)).toThrow(UnsupportedCliError);
+    expect(() => backend.writeConfig(c)).toThrow(UnsupportedCliError);
   });
 
   it("isolates settings, connectors and sessions for agents with a common project", async () => {
