@@ -307,10 +307,15 @@ export async function probeBackendVersion(backend: string, path: string): Promis
   if (known || STATIC_VERSION_FILES[backend]) return known;
   if (!(await canRunNetless())) return null;
   const argv = ["unshare", "-rn", "--", "env", ...Object.entries(NO_UPDATE_ENV).map(([k, v]) => `${k}=${v}`), path, "--version"];
-  const child = (await canScope())
+  const scoped = await canScope();
+  // OpenCode 2 probes can land on the shared 1.x binary. Never run it uncapped.
+  if (backend === "opencode2" && !scoped) return null;
+  const child = scoped
     ? spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", `MemoryMax=${VERSION_PROBE_MEMORY}`, "--", ...argv])
     : spawnProbeCommand(argv[0]!, argv.slice(1));
-  return parseVersion(await answer(child, 5000));
+  const line = await answer(child, 5000);
+  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
+  return parseVersion(line);
 }
 
 /**

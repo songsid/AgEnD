@@ -1,0 +1,58 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { discoverOpenCode2 } from "../../src/backend/opencode2-probe.js";
+
+const spawn = vi.hoisted(() => vi.fn<(command: string, args: string[]) => string | null>());
+vi.mock("../../src/binary-probe.js", async original => ({
+  ...await original<typeof import("../../src/binary-probe.js")>(),
+  spawnProbeCommand(command: string, args: string[]) {
+    return { answer: Promise.resolve(spawn(command, args)), exited: Promise.resolve(), kill() {} };
+  },
+}));
+
+function discover(path: string) {
+  const paths = { probe: async () => ({ known: true as const, path }) };
+  return discoverOpenCode2({ paths, home: "/fixture" });
+}
+afterEach(() => {
+  spawn.mockReset();
+  vi.resetModules(); // discard cached namespace and scope capability answers
+});
+
+describe("OpenCode 2 uses the #2078 version probe", () => {
+  it("reads the npm package version without starting any child", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oc2-version-"));
+    try {
+      const pkg = join(root, "node_modules", "@opencode", "cli");
+      mkdirSync(join(pkg, "bin"), { recursive: true });
+      const path = join(pkg, "bin", "opencode.exe");
+      writeFileSync(path, "", { mode: 0o755 });
+      writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version: "2.5.1" }));
+      expect(await discover(path)).toEqual({ path, version: "2.5.1" });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it.runIf(process.platform === "linux")("requires a capped, netless exact-banner probe even for the shared name", async () => {
+    const path = "/fixture/.opencode/bin/opencode";
+    for (const banner of ["opencode v2.5.1", "opencode v1.19.6", "other v2.5.1", "2.5.1"]) {
+      spawn.mockImplementation((_command, args) => args.includes("--version") ? banner : "ok");
+      const result = await discover(path);
+      expect(result).toEqual(banner === "opencode v2.5.1" ? { path, version: "2.5.1" } : null);
+    }
+    const probes = spawn.mock.calls.filter(([, args]) => args.includes("--version"));
+    expect(probes).toHaveLength(4);
+    for (const call of probes) expect(call).toEqual(["systemd-run", [
+      "--user", "--scope", "-q", "-p", "MemoryMax=512M", "--", "unshare", "-rn", "--", "env",
+      "DISABLE_AUTOUPDATER=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "NO_UPDATE_NOTIFIER=1", "CI=1", path, "--version",
+    ]]);
+  });
+
+  it.each(["unshare", "systemd-run"])("does not execute a CLI without %s", async unavailable => {
+    spawn.mockImplementation(command => command === unavailable ? null : "ok");
+    expect(await discover("/fixture/.opencode/bin/opencode")).toBeNull();
+    expect(spawn.mock.calls.some(([, args]) => args.includes("--version"))).toBe(false);
+  });
+});
