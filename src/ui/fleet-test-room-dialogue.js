@@ -53,22 +53,38 @@ const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(unde
 const segment = value => graphemes ? Array.from(graphemes.segment(value), item => item.segment) : Array.from(value);
 
 export function pageEnd(chars, start, fits) {
-  let end = chars.length;
-  for (let i = start; i < chars.length; i++) {
-    if (!/[。！？!?…]/u.test(chars[i]) && (chars[i] !== "." || (chars[i + 1] && chars[i + 1] !== " "))) continue;
-    end = i + 1;
-    while (/[。！？!?….」』”’）)]/u.test(chars[end] || "")) end++;
-    break;
+  // Find the longest fitting prefix first, then keep the last complete phrase in it.
+  // Exponential probing bounds the work for a long reply in a small box.
+  let low = start, high = start + 1;
+  const fitsTo = end => fits(chars.slice(start, end).join(""));
+  while (high < chars.length && fitsTo(high)) {
+    low = high;
+    high = start + (high - start) * 2;
   }
-  if (fits(chars.slice(start, end).join(""))) return end;
-  let low = start + 1, high = end;
+  high = Math.min(high, chars.length);
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (fits(chars.slice(start, middle).join(""))) low = middle;
+    if (fitsTo(middle)) low = middle;
     else high = middle - 1;
   }
-  for (let i = low - 1; i > start; i--) if (/[，、,；;：:]/u.test(chars[i])) return i + 1;
-  return low;
+  if (low === chars.length) return low;
+  for (let i = low - 1; i >= start; i--) {
+    if (!/[。！？!?…，、,；;：:.]/u.test(chars[i])) continue;
+    if (/[.,]/.test(chars[i]) && /[0-9]/.test(chars[i - 1]) && /[0-9]/.test(chars[i + 1])) continue;
+    let end = i + 1;
+    while (end <= low && /[。！？!?….」』”’）)]/u.test(chars[end] || "")) end++;
+    if (end > low) { while (i > start && /[。！？!?….]/u.test(chars[i - 1])) i--; }
+    if (end <= low) return end;
+  }
+  // An oversized phrase may end just beyond the hard break. Keep its last
+  // grapheme with the terminator and any closing quotes on the following page.
+  const tail = /[。！？!?…，、,；;：:.」』”’）)]/u;
+  if (tail.test(chars[low])) {
+    let cut = low;
+    while (cut > start && tail.test(chars[cut - 1])) cut--;
+    if (cut > start + 1 && fits(chars.slice(cut - 1, low + 1).join(""))) return cut - 1;
+  }
+  return Math.max(start + 1, low);
 }
 
 // The sentence web-api.ts writes for the agent when the person makes a gesture in a scene. The person never reads it:
@@ -101,6 +117,18 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
   const panel = useRef(null), probe = useRef(null), history = useRef(null), opener = useRef(null);
   const read = useRef(false);
   const reply = replies[0];
+  const style = dialogue.dock.style;
+  // Apply only protocol-checked values, before measuring text on open or re-anchor.
+  useLayoutEffect(() => {
+    const box = panel.current.parentNode;
+    for (const key of ["color", "font", "background", "edge", "primary", "radius", "maxSize", "inputInset"]) {
+      const value = style?.[key];
+      const prop = "--tr-face-" + key;
+      if (value === undefined) box.style.removeProperty(prop);
+      else box.style.setProperty(prop, key === "inputInset" ? value * 100 + "%" :
+        typeof value === "number" ? value + "px" : value);
+    }
+  }, [style]);
   const chars = useMemo(() => reply ? segment(reply.text.replace(/\s+/gu, " ").trim()) : [], [reply]);
   useEffect(() => {
     let last = talk.recent(dialogue.agent);
@@ -121,18 +149,28 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
     const ruler = probe.current, area = panel.current;
     if (!ruler || !area || !chars.length) return;
     const measure = () => {
-      const lineHeight = parseFloat(getComputedStyle(ruler).lineHeight);
+      const height = area.getBoundingClientRect().height;
+      if (!height) return;
+      const size = parseFloat(getComputedStyle(ruler).fontSize);
+      const lines = Math.max(1, Math.floor(height / (size * 1.2)));
+      const lineHeight = Math.min(size * 2, height / lines);
+      area.style.setProperty("--tr-leading", Math.floor(lineHeight * 64) / 64 + "px");
       setEnd(pageEnd(chars, offset, text => {
         ruler.textContent = text.trim();
-        return ruler.getBoundingClientRect().height <= 2 * lineHeight + 0.5;
+        return ruler.getBoundingClientRect().height <= height + 0.01;
       }));
     };
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    return () => observer.disconnect();
-  }, [chars, offset]);
+    document.fonts?.addEventListener("loadingdone", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(area);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      document.fonts?.removeEventListener("loadingdone", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [chars, offset, style]);
 
   const complete = end > offset && shown >= end;
   const ready = !reply || (complete && end === chars.length && replies.length === 1);
@@ -312,13 +350,15 @@ export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, scene
   }, [talk, agent]);
   useLayoutEffect(() => {
     if (!box.current) return;
+    // Width remaining from the declared left edge, relative to the stage rather than the dock.
+    if (dock.mode === "face") box.current.style.setProperty("--tr-face-space", (1 - dock.left) * 100 + "cqw");
     for (const field of ["left", "top", "width", "height"]) box.current.style.setProperty(`--tr-dock-${field}`, `${dock[field] * 100}%`);
-  }, [dock.left, dock.top, dock.width, dock.height]);
+  }, [dock.mode, dock.left, dock.top, dock.width, dock.height]);
   const phone = dock.mode === "phone", thread = characterThread(talk.thread(agent), dialogue);
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };
-  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} ref=${box} role="dialog"
+  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(dock.style).join(" ") : null} ref=${box} role="dialog"
     aria-label=${label(phone ? "phone" : "face", dialogue.name)} onKeyDown=${onKey}>
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}

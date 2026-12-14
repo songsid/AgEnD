@@ -304,6 +304,15 @@ describe("the stylesheet and the strings", () => {
     expect(css).toContain(".tr-talk-docked .tr-dialogue");
     expect(css).toContain(".tr-view-full .tr-reset");
   });
+  it("keeps face controls usable at the minimum dock width without widening the text", () => {
+    expect(css).toContain("--tr-controls: min(100cqw, max(100%, 12rem))");
+    expect(css).toContain("--tr-shift: min(0px, var(--tr-face-space) - var(--tr-controls))");
+    for (const selector of [".tr-face-tools", ".tr-dock-face .tr-compose"]) {
+      const block = css.split(selector + " {")[1]!.split("}")[0];
+      expect(block).toContain("left: var(--tr-shift)");
+      expect(block).toContain("width: var(--tr-controls)");
+    }
+  });
   it("the stage's bar, its actions and the view switch may wrap, so Stop and Normal stay on a narrow screen", () => {
     const viewRules = css.slice(css.indexOf("/* The three views"));
     expect(viewRules).not.toMatch(/flex-wrap: nowrap/);
