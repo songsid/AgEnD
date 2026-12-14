@@ -27709,7 +27709,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
-        ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}) } },
+        ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
+        ...(card.kind === "question" && card.acpPermission ? { acpPermission: true as const } : {}) } },
     });
     if (nonce) this.remoteCardPosts.set(instanceName, nonce);
   }

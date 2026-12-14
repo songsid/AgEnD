@@ -142,6 +142,8 @@ export interface PromptInput {
   instance: string;
   text: string;
   policyRecourse?: true;
+  /** #3731: an ACP agent's permission request (its chat card): the item is a permission, answered with its buttons by the request's step id. */
+  acpPermission?: true;
   actions: Array<{ id: string; label: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; input?: true; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>;
   /** M-3757: the card's compact form. */
   view?: import("./backend/types.js").RemoteCardView;
@@ -293,7 +295,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     const reason = PROMPT_REASON[p.prefix];
     if (!reason) continue;
     items.push({
-      id: `prompt:${p.nonce}`, type: "prompt", instance: p.instance, reason: p.policyRecourse ? "codex_policy_recourse" : reason,
+      id: `prompt:${p.nonce}`, type: "prompt", instance: p.instance, reason: p.policyRecourse ? "codex_policy_recourse" : p.acpPermission ? "permission" : reason,
       ...(p.view ? { view: p.view } : {}),
       ...(p.policyRecourse ? { policyHandoff: inputs.instances.find(i => i.name === p.instance)?.policyHandoff,
         policyOptionCount: policyRecourseChoices(p.actions.filter(a => /^opt-/.test(a.id)).map(a => a.label)).count,
