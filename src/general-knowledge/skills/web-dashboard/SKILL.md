@@ -813,8 +813,6 @@ screen** (「顯示當時的畫面」, #2966).
 
 **OpenCode 2** (`opencode2`) runs separately from **OpenCode** (`opencode`, 1.x). Choose it in Settings or with `/backend`. Existing agents keep their backend. In **AI accounts & keys**, Install and Update put the checked version in `~/.opencode/agend-v2`. AgEnD prefers this copy for OpenCode 2 and leaves your terminal commands alone. Choose your provider in OpenCode 2. Fleet usage shows **Not measured** for this backend. OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode.
 
-For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort`. The change applies when the agent restarts. OpenCode 2’s footer may still show its saved preference even when requests use the effort set in AgEnD.
-
 Load `web-dashboard-settings` for Settings tabs, controls, and configuration keys.
 
 ## Updating AgEnD
