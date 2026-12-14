@@ -29037,7 +29037,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
-    const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
+    const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
       const profile = target.profile;
       if (!profile || !live()) return false;
       const action = this.usageRefreshAction(target);
@@ -29056,9 +29056,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       return result === "renewed" ? "renewed" : true;
     });
-    if (!row || !allowed()) return null;
+    if (!refresh || !allowed()) return null;
+    const { row, ...feedback } = refresh;
     const display = this.usagePanelRow(row);
-    return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
+    return { ...usagePayloadForKeys({ providers: [display] }, generation), result, ...feedback };
   }
 
   private async withUsageSigninReservation<T>(profile: string, run: () => Promise<T>): Promise<T | null> {

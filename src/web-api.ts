@@ -635,6 +635,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** Manual renewal must recheck the same admin before the optional model call. */
   refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
+    retryAfterSec?: number; inProgress?: true; updated?: true;
   } | null>;
   renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
