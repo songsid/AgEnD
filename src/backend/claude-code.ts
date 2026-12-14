@@ -534,10 +534,12 @@ const CLAUDE_BOX_RULE = /^─{10,}$/;
  * bare (CLAUDE_BOX_RULE): the box is still found from the bottom up, so a quoted or dialog rule with words in it never
  * starts one. M-4442: a long title is cut to fit, leaving only `────── ` before it (2.1.346, a branched session's
  * first-message title ending `(Branch 2)`: 6 dashes on a 120-column pane), so a titled rule needs 4; a bare one still 10.
+ * M-4513: a title too wide for the row is cut with `…` and keeps no dash before it at all — ` <title>… ─` from column 0
+ * (2.1.346, a 120-column pane; the title held wide CJK characters). With fewer than 4 dashes, that cut mark is required.
  */
-const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+)$/;
+const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+|─{0,3} \S.*… ─+)$/;
 /** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
-const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+)";
+const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+|─{0,3} \\S[^\\n]*… ─+)";
 /**
  * Rows Claude paints under the box: the statusLine, the permission-mode line, a hint ("paste again to expand"). More
  * than this many non-blank rows below the lower rule and that rule is not the live box's (a quoted capture, a dialog).
@@ -1072,7 +1074,7 @@ export function claudeAccountCopiedNow(pane: string, account: string): boolean {
   if (claudeAccountOwnerDialogActive(pane)) return false;
   const rows = claudeRows(pane);
   let box = -1;
-  for (let i = rows.length - 1; i >= 1; i--) if (/^[ \t]*❯/.test(rows[i]!) && (/^─{10,}/.test(rows[i - 1]!.trim()) || CLAUDE_BOX_TOP_RULE.test(rows[i - 1]!.trim()))) { box = i - 1; break; }
+  for (let i = rows.length - 1; i >= 1; i--) if (/^[ \t]*❯/.test(rows[i]!) && (/^─{10,}/.test(rows[i - 1]!.trim()) || CLAUDE_BOX_TOP_RULE.test(rows[i - 1]!.trim()) || CLAUDE_BOX_TOP_RULE.test(rows[i - 1]!.trimEnd()))) { box = i - 1; break; }
   if (box < 1) return false;
   let i = box - 1;
   while (i >= 0 && rows[i]!.trim() === "") i--;
