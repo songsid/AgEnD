@@ -213,10 +213,28 @@ function nextAfterMine(m, messages, meId) {
   const active = (p) => (p.receiptStage === "delivered" || p.receiptStage === "consumed") && p.stage !== "not-answered";
   return messages.some((p, i) => i < at && p && !p.answerTo && p.author?.kind === "person" && !p.author.via && p.author.id === meId && active(p) && rowOf(p)?.stage === "working");
 }
-/** When the server has not yet named failed/blocked, a stored `not-answered` child is failed. */
+/** M-4522: an answer that ended because its asker withdrew the question (an agent's or the assistant's; no text). */
+function withdrawnAnswer(m) {
+  return !!m && !!m.answerTo && m.author?.kind !== "person" && !m.text && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn";
+}
+/**
+ * When the server has not yet named failed/blocked, a stored `not-answered` child is failed.
+ * M-4522 (Prism #5297): answers this page already holds as withdrawn (a withdraw here, before the Hub's next event for the
+ * question) count as withdrawn: taken from the open ones (working, then later), never from settled ones; worked out on
+ * every draw, so a page read that brings the question's older counts is reconciled the same way.
+ */
 function askOf(m, messages) {
-  const ask = m && m.ask;
+  let ask = m && m.ask;
   if (!ask) return ask;
+  const ended = messages.filter((x) => x && x.answerTo === m.id && withdrawnAnswer(x)).length;
+  if (ended > count(ask.withdrawn)) {
+    let extra = ended - count(ask.withdrawn);
+    const fromWorking = Math.min(extra, count(ask.working)); extra -= fromWorking;
+    const fromLater = Math.min(extra, count(ask.later));
+    const withdrawn = count(ask.withdrawn) + fromWorking + fromLater;
+    ask = { ...ask, working: count(ask.working) - fromWorking, later: count(ask.later) - fromLater, withdrawn,
+      ...(ask.total === 1 && withdrawn === 1 ? { reason: "withdrawn" } : {}) };
+  }
   if (Number.isSafeInteger(ask.failed) || Number.isSafeInteger(ask.blocked) || Number.isSafeInteger(ask.withdrawn)) return ask;
   const notAns = messages.filter((x) => x.answerTo === m.id && x.stage === "not-answered").length;
   return notAns ? { ...ask, failed: notAns } : ask;
@@ -267,7 +285,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
   const out = [], byId = new Map(messages.map((m) => [m.id, m]));
   // Each question's answers that have text, in arrival order: past ANSWERS_SHOWN they wait behind one 「展開其餘 N 則」.
   const answersOf = new Map();
-  const drawn = (m) => !!m.text || (Array.isArray(m.files) && m.files.length > 0) || m.stage === "not-answered";   // its text or files (M-3125), or that none came (Ridge)
+  const drawn = (m) => !withdrawnAnswer(m) && (!!m.text || (Array.isArray(m.files) && m.files.length > 0) || m.stage === "not-answered");   // its text or files (M-3125), or that none came (Ridge); M-4522: never a withdrawn one (not drawn)
   for (const m of messages) if (m && m.answerTo && drawn(m)) answersOf.set(m.answerTo, [...(answersOf.get(m.answerTo) || []), m.id]);
   const num = (id) => { if (!ids.has(id)) ids.set(id, ids.size * 2 + 2); return ids.get(id); };
   for (const m of ordered) {
@@ -281,6 +299,10 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     }
     // An answer still to come (queued, or being worked on: the working bar says who) is never an empty bubble.
     if (m.answerTo && !m.text && (m.stage === "queued" || m.stage === "working")) continue;
+    // M-4522 (Lumen #6): an answer that ended because its question was withdrawn is not a message of the agent's — the
+    // question says it, once (its ⊘ and the one line under it, below), never an agent-style card quoting it again. Before
+    // the fold (Prism #5297): it is not among the answers counted, shown or folded either.
+    if (withdrawnAnswer(m)) continue;
     // A question with FOLD_FROM answers or more shows its first ANSWERS_SHOWN; the rest wait behind one link right under the
     // last one shown (until it is opened). Fewer than FOLD_FROM: every answer shows.
     let foldAfter = null, lastShown = false;
@@ -302,9 +324,6 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       continue;
     }
     if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true }); continue; }
-    // M-4522 (Lumen #6): an answer that ended because its question was withdrawn is not a message of the agent's — the
-    // question says it, once (its ⊘ and the one line under it, below), never an agent-style card quoting it again.
-    if (kind !== "person" && m.answerTo && !m.text && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn") continue;
     // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
     // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
     const quotedId = m.replyTo || m.answerTo || "";
@@ -359,8 +378,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     // M-4522 (Lumen #6): a question withdrawn (its only answer ended so) says it in one line — the asker's 「你已撤回這個問題」,
     // everyone else's 「提問的人已撤回」 — unless a 1:1's own withdrawn line (above) already said it.
     // Its answers' own end counts too: right after a withdraw here, before the Hub's next read brings the question's `ask`.
-    const answersWithdrawn = kind === "person" && messages.some((x) => x && x.answerTo === m.id && x.author?.kind !== "person"
-      && x.stage === "not-answered" && x.reasonCode === "asker-withdrawn" && !x.text);
+    const answersWithdrawn = kind === "person" && messages.some((x) => x && x.answerTo === m.id && withdrawnAnswer(x));
     const withdrawnLine = (state?.reason === "withdrawn" || (answersWithdrawn && !state?.line))
       && !(kind === "person" && m.stage === "not-answered" && m.reasonCode === "asker-withdrawn")
       ? t(mine ? "hubWithdraw.lineMine" : "hubWithdraw.line") : "";
@@ -1158,16 +1176,21 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // says which (refused: answered meanwhile, or not mine; failed: the Hub did not answer — try again).
   const [withdrawing, setWithdrawing] = useState(false);
   // M-4522: `which` — the question the press was about (the status line's, a message's menu); none: my newest open one.
+  // Neon Review #5297: the message menu keeps the handler it was installed with (first render), so the in-flight guard is a
+  // ref (a second press, from any control, while one withdraw is out does nothing) and the menu calls the latest handler.
+  const withdrawInFlight = useRef(false), withdrawRef = useRef(null);
   const withdrawQuestion = async (which) => {
     const id = which || store.myOpenQuestion?.();
-    if (!id || withdrawing) return;
-    setWithdrawing(true);
+    if (!id || withdrawInFlight.current) return;
+    withdrawInFlight.current = true; setWithdrawing(true);
     const r = await store.withdraw(id).catch(() => null);
+    withdrawInFlight.current = false;
     if (alive.current) setWithdrawing(false);
     if (r?.ok || r?.code === "closed") return;
     const refused = [403, 404, 409].includes(Number(r?.status)) || ["not-open", "denied", "not-found"].includes(r?.code);
     toast(t(refused ? "hubWithdraw.refused" : "hubWithdraw.failed"), false);
   };
+  withdrawRef.current = withdrawQuestion;
   // dev-claude2's room settings (hub-room-settings.js), opened from the header or the members panel.
   const [settings, setSettings] = useState(null);
   const [ownAgents, setOwnAgents] = useState(null);
@@ -1394,9 +1417,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     deleteOutgoing: (clientId) => retryRef.current.remove(clientId),
     findQuoted: (key) => store.findQuoted(key),
     // M-4522: 「撤回這個問題」 in a waiting question's own menu — that question, not the newest (read when the menu opens).
-    withdraw: (x) => { void withdrawQuestion(x.roomMessage); },
+    withdraw: (x) => { void withdrawRef.current?.(x.roomMessage); },
     canWithdraw: (x) => !!x?.mine && !!x.roomMessage && !x.pending && (store.openQuestions?.() || []).includes(x.roomMessage),
-    withdrawLabel: t("hubWithdraw.menu"),
+    withdrawLabel: () => t("hubWithdraw.menu"),   // in the language of the moment the menu opens
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
     react: (x, emoji, on) => { void store.react(x.roomMessage, emoji, on).then((r) => { if (!r?.ok && r?.code !== "closed") toast(hroom("reactFailed"), false); }); },

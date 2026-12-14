@@ -75,7 +75,7 @@ function keepsNativeMenu(e, doc) {
  *   M-4350 PR 2 (optional — the Fleet chat's): subTopic(row) opens the sub-topic form from that message; canSubTopic(row)
  *   → boolean (true: offered); subTopicLabel, its words (the Fleet's strings, so this shared module has none of its own).
  *   M-4522 (optional — a Hub chat's): withdraw(row) takes back that question of mine; canWithdraw(row) → boolean (true: it
- *   still waits for an answer); withdrawLabel, its words.
+ *   still waits for an answer); withdrawLabel, its words (or a function giving them when the menu opens).
  * Returns a function that removes everything (and closes an open menu).
  */
 export function installMessageActions(list, deps) {
@@ -106,7 +106,8 @@ export function installMessageActions(list, deps) {
     const items = [];
     if (deps.canReply?.(row) !== false) items.push(["reply", deps.t("chat.reply"), () => deps.reply(row)]);
     // M-4522 (optional — a Hub chat's): take back this question of mine while it still waits; withdrawLabel, its words.
-    if (typeof deps.withdraw === "function" && deps.canWithdraw?.(row) === true) items.push(["withdraw", deps.withdrawLabel, () => deps.withdraw(row)]);
+    if (typeof deps.withdraw === "function" && deps.canWithdraw?.(row) === true)
+      items.push(["withdraw", typeof deps.withdrawLabel === "function" ? deps.withdrawLabel(row) : deps.withdrawLabel, () => deps.withdraw(row)]);
     if (typeof deps.pin === "function" && deps.canPin?.(row) !== false) {
       const on = deps.pinned?.(row) === true;
       items.push([on ? "unpin" : "pin", deps.t(on ? "chat.unpin" : "chat.pin"), () => deps.pin(row)]);

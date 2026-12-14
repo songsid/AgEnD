@@ -126,3 +126,64 @@ it("item 4: the waiting line's 撤回 is drawn as a word at every width (hub-cha
   expect(css).toMatch(/\.hub-dock \.work-bar \.btn-stop \.icon \{ display: none; \}/);
   expect(css).toMatch(/\.hub-dock \.work-bar \.btn-stop \.stop-label \{ position: static;/);
 });
+
+// Prism #5297 P2-1: a withdrawn answer is not counted among the answers shown, folded or summarised.
+it("fold: a withdrawn answer is not one of the answers — five replies all show; six still fold, and Expand shows them", async () => {
+  const { thread } = await load();
+  const agentN = (i: number) => ({ kind: "agent", id: `ag${i}`, name: `Agent ${i}`, owner: { name: "Owner" } });
+  const q = { id: "q", roomId: "r", at: 1, author: me, text: "Everyone?", mentions: ["all"], ask: { total: 6, answered: 5, working: 0, later: 0, withdrawn: 1 } };
+  const answer = (i: number, withdrawn = false) => ({ id: `a${i}`, roomId: "r", at: 1 + i, author: agentN(i), mentions: [], answerTo: "q",
+    ...(withdrawn ? { text: "", stage: "not-answered", reasonCode: "asker-withdrawn" } : { text: `Reply ${i}`, stage: "answered" }) });
+  const five = [q, ...[1, 2, 3, 4, 5, 6].map((i) => answer(i, i === 3))];
+  const view = thread.toThreadMessages(five, { meId: "me", ids: new Map(), summarise: true });
+  expect(view.filter((m: any) => m.isAnswer).map((m: any) => m.text)).toEqual(["Reply 1", "Reply 2", "Reply 4", "Reply 5", "Reply 6"]);
+  expect(view.some((m: any) => m.fold)).toBe(false);
+  // The summarise action sits under the last reply shown (Reply 6), not lost with the hidden row.
+  const at = view.findIndex((m: any) => m.text === "Reply 6");
+  expect(view[at + 1]?.action?.arg).toBe("summarise:q");
+  // Six real replies and the withdrawn one: three show, Expand names the other three and opens them.
+  const six = [q, ...[1, 2, 3, 4, 5, 6, 7].map((i) => answer(i, i === 3))];
+  const folded = thread.toThreadMessages(six, { meId: "me", ids: new Map(), summarise: true });
+  expect(folded.filter((m: any) => m.isAnswer).map((m: any) => m.text)).toEqual(["Reply 1", "Reply 2", "Reply 4"]);
+  const fold = folded.find((m: any) => m.fold);
+  expect(fold?.action).toMatchObject({ label: "Show 3 more", arg: "q" });
+  const opened = thread.toThreadMessages(six, { meId: "me", ids: new Map(), summarise: true, expanded: new Set(["q"]) });
+  expect(opened.filter((m: any) => m.isAnswer).map((m: any) => m.text)).toEqual(["Reply 1", "Reply 2", "Reply 4", "Reply 5", "Reply 6", "Reply 7"]);
+});
+
+// Prism #5297 P2-2: after a withdraw here, before the Hub's event for the question, its counts are reconciled from its answers.
+function groupClient(messages: any[]) {
+  return { room: async () => ({ ok: true, room: { id: "r", kind: "group", name: "Weekly" }, me: { id: "me", role: "member" }, members: [] }),
+    roomMessages: async () => ({ ok: true, messages, more: false }), subscribeRooms: () => () => {}, markRoomRead: async () => ({ ok: true }),
+    withdrawRoomQuestion: async () => ({ ok: true, withdrawn: 1 }) };
+}
+it.each([["working", { working: 1, later: 0 }], ["later", { working: 0, later: 1 }]] as const)(
+  "a single-target question withdrawn while %s reads cancelled and one line, with the question's own event held back", async (_label, open) => {
+    const { thread } = await load();
+    const q = { id: "q", roomId: "r", at: 1, sequence: 1, author: me, text: "Status?", mentions: ["notes"], ask: { total: 1, answered: 0, ...open } };
+    const a = { id: "a", roomId: "r", at: 2, sequence: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: open.working ? "working" : "queued" };
+    const st = thread.createRoomStore("r", { client: groupClient([q, a]), meId: "me" });
+    try {
+      await until(() => st.loaded());
+      expect((await st.withdraw("q")).ok).toBe(true);
+      const view = st.messages();
+      expect(view.find((m: any) => m.roomMessage === "q")).toMatchObject({ delivery: "cancelled" });
+      expect(view.filter((m: any) => m.role === "status").map((m: any) => m.text)).toEqual(["You withdrew this question"]);
+    } finally { st.stop(); }
+  });
+it("a mixed question: the withdrawn open answers count as withdrawn, a settled answer stays answered", async () => {
+  const { thread } = await load();
+  const q = { id: "q", roomId: "r", at: 1, sequence: 1, author: me, text: "Everyone?", mentions: ["all"], ask: { total: 3, answered: 1, working: 1, later: 1 } };
+  const rows = [q,
+    { id: "a1", roomId: "r", at: 2, sequence: 2, author: agent, text: "Done", mentions: [], answerTo: "q", stage: "answered" },
+    { id: "a2", roomId: "r", at: 3, sequence: 3, author: { ...agent, id: "b", name: "Bot" }, text: "", mentions: [], answerTo: "q", stage: "working" },
+    { id: "a3", roomId: "r", at: 4, sequence: 4, author: { ...agent, id: "c", name: "Cat" }, text: "", mentions: [], answerTo: "q", stage: "queued" }];
+  const st = thread.createRoomStore("r", { client: groupClient(rows), meId: "me" });
+  try {
+    await until(() => st.loaded());
+    await st.withdraw("q");
+    const view = st.messages();
+    expect(view.find((m: any) => m.progressOf === "q")?.text).toBe("Answered 1 · Withdrawn 2");
+    expect(view.filter((m: any) => m.isAnswer).map((m: any) => m.text)).toEqual(["Done"]);
+  } finally { st.stop(); }
+});
