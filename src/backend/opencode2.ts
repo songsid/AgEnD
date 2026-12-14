@@ -75,10 +75,28 @@ export default {
       const { providerID, id } = event.model ?? {};
       if (![providerID, id].every(value => typeof value === "string" && /^[a-zA-Z0-9._:/-]{1,256}$/.test(value))) return;
       const runtime = prefix + providerID + "/" + id + ".";
-      event.system = event.system.map(part => {
-        if (typeof part.text !== "string" || !part.text.includes(original)) return part;
-        return { ...part, text: part.text.replaceAll(original, runtime) };
-      });
+      // OpenCode keeps the original instructions for the session, even
+      // when a later launch changes AgEnD's description of the default.
+      const known = [original, prefix + "default.", prefix + "default (this CLI does not report a default).",
+        prefix + "default (detected when it starts)."];
+      const refresh = part => {
+        if (typeof part.text !== "string" || !part.text.includes(prefix)) return part;
+        const text = part.text.split("\\n").map(line => {
+          const previous = known.find(value => line.endsWith(value));
+          if (previous) return line.slice(0, -previous.length) + runtime;
+          // A prior explicit selection can differ from this launch too.
+          // Bound it to the same provider and model lengths plus the slash.
+          const at = line.lastIndexOf(prefix);
+          if (at < 0 || !line.endsWith(".")) return line;
+          const prior = line.slice(at + prefix.length, -1);
+          return /^[a-zA-Z0-9._:/-]{1,513}$/.test(prior) ? line.slice(0, at) + runtime : line;
+        }).join("\\n");
+        return text === part.text ? part : { ...part, text };
+      };
+      event.system = event.system.map(refresh);
+      // On resume, instruction updates arrive as separate system messages.
+      event.messages = event.messages.map(message => message.role === "system"
+        ? { ...message, content: message.content.map(refresh) } : message);
     });
   }
 };
