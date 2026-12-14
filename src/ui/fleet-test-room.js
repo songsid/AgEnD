@@ -17,7 +17,8 @@ import { safeMode } from "/assets/owner-css.js";
 import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
-import { characterThread, gestureOf, SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
+import { supportsInstanceFeature } from "/assets/instance-nav.js";
+import { characterThread, gestureOf, SceneDockedDialogue, useSceneImages } from "./fleet-test-room-dialogue.js";
 import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
 import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
@@ -1195,43 +1196,46 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
   </section>`;
 }
 
-export function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend, dialogue }) {
+export function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend, dialogue, scope, supported }) {
+  const images = useSceneImages(focus, scope, !focus || !canWrite, members.find(m => m.id === focus)?.state === "working", supported);
+  const submit = () => images.send(onSend);
   // talkCharacter: the open dialogue's character's conversation only (dialogue: its view when it is with `focus`).
   const msgs = focus ? characterThread(talk.thread(focus), dialogue).msgs : [];
   // The name shown for them: the character the dialogue is with (talkCharacter), else the agent's.
   const who = focus ? (dialogue?.character && dialogue.name ? dialogue.name : NAME_OF(members, focus)) : "";
   const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, who), dialogue) : [];
-  const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onSend(); } };
-  return html`<section class="card tr-dialogue" aria-label=${tr("dialogue")}>
+  const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); } };
+  return html`<section class="card tr-dialogue" onDragOver=${images.over} onDrop=${images.add} aria-label=${tr("dialogue")}>
     <div class="s-group-head"><h3>${tr("dialogue")}</h3></div>
     ${members.length ? html`<div class="seg-inline tr-pick" role="group" aria-label=${tr("pickAgent")}>${members.map((m) => html`<button type="button" key=${m.id}
       class=${`btn btn-sm${focus === m.id ? " btn-primary" : ""}`} aria-pressed=${focus === m.id ? "true" : "false"} onClick=${() => setFocus(m.id)}>${m.name}</button>`)}</div>`
       : html`<p class="tr-hint">${tr("startFirst")}</p>`}
     <div class="tr-log" role="log" aria-live="polite">${rows.map((r, i) => (r.kind === "msg"
       ? html`<div key=${`m${i}`} class=${`tr-msg ${r.m.role === "user" ? "me" : "them"}${r.m.failed ? " failed" : ""}`}>
-          <span class="tr-who">${r.m.role === "user" ? tr("you") : who}</span> <span class="tr-text">${r.m.text}</span>${r.m.failed && r.m.reason === "character_busy" ? html` <small>(${tr("err_character_busy")})</small>` : null}</div>`
+          <span class="tr-who">${r.m.role === "user" ? tr("you") : who}</span> <span class="tr-text">${r.m.text}</span>${r.m.hasImage && html` <small>${t("sceneDialogue.image")}</small>`}${r.m.failed && r.m.reason === "character_busy" ? html` <small>(${tr("err_character_busy")})</small>` : null}</div>`
       : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note">${r.it.text}</div>`
       : r.it.kind === "read" ? html`<details key=${`r${i}`} class="tr-read"><summary>${tr("readChip")}</summary><pre>${r.it.text}</pre></details>`
       : null))}</div>
-    <form class="tr-compose" onSubmit=${(e) => { e.preventDefault(); onSend(); }}>
-      <textarea rows="1" class="tr-input" value=${draft} disabled=${!focus || !canWrite} aria-label=${focus ? tr("composer", who) : tr("pickAgent")}
+    ${images.tray}
+    <form class="tr-compose" onSubmit=${(e) => { e.preventDefault(); submit(); }}>
+      <textarea rows="1" class="tr-input" value=${draft} onPaste=${images.add} disabled=${!focus || !canWrite || images.pending} aria-label=${focus ? tr("composer", who) : tr("pickAgent")}
         placeholder=${focus ? tr("composer", who) : tr("pickAgent")} onInput=${(e) => setDraft(e.target.value)} onKeyDown=${onKey}></textarea>
-      <button type="submit" class="btn btn-primary btn-sm" disabled=${!focus || !canWrite || !draft.trim()}>${tr("send")}</button>
+      <button type="submit" class="btn btn-primary btn-sm" disabled=${!focus || !canWrite || images.pending || (!draft.trim() && !images.attached)}>${tr("send")}</button>
     </form>
   </section>`;
 }
 
 /** The scene part of a send from the Test Room: its session, and (talkCharacter) the character the dialogue is with. */
-export const sceneSendOf = (session, character) => ({ scene: { session, ...(character ? { character } : {}) } });
+export const sceneSendOf = (session, character, attachments) => ({ ...(attachments?.length ? { attachments } : {}), scene: { session, ...(character ? { character } : {}) } });
 
 /** The plain composer keeps its draft when the enhanced dialogue is still waiting for an earlier send. */
-export async function sendPlainSceneDraft({ talk, agent, draft, session, setDraft, begin, character }) {
+export async function sendPlainSceneDraft({ talk, agent, draft, session, setDraft, begin, character, attachments }) {
   const complete = begin();
   if (!complete) return false;
   let ok = false;
   setDraft("");
   try {
-    ok = await talk.send(agent, draft.trim(), sceneSendOf(session, character));
+    ok = await talk.send(agent, draft.trim(), sceneSendOf(session, character, attachments));
     return ok;
   } catch { return false; }
   finally {
@@ -1411,24 +1415,28 @@ export function TestRoomView({ org, app }) {
   };
   const stop = () => { runRef.current?.stop(); runRef.current = null; };
   const cancel = (agent) => runRef.current?.cancel(agent);
-  const send = () => {
+  const supportsImages = name => supportsInstanceFeature(nodes.find(n => n.name === name)?.i, "attachments");
+  const send = (attachments = []) => {
     const text = draft.trim(), sid = sessionRef.current;
-    if (!text || !focus || !sid || !running || docked?.dock) return;
+    if ((!text && !attachments.length) || !focus || !sid || !running || docked?.dock) return;
     if (docked?.agent === focus) {
-      void sendPlainSceneDraft({ talk, agent: focus, draft, session: sid, setDraft, character: docked.character,
+      return sendPlainSceneDraft({ talk, attachments, agent: focus, draft, session: sid, setDraft, character: docked.character,
         begin: () => runRef.current?.beginDialogueSend(docked.token) });
     } else {
       setDraft("");
-      void talk.send(focus, text, { scene: { session: sid } });
+      return talk.send(focus, text, sceneSendOf(sid, undefined, attachments)).then(ok => {
+        if (!ok && sessionRef.current === sid) setDraft(current => current || text);
+        return ok;
+      });
     }
   };
 
-  const sendDocked = async (text) => {
+  const sendDocked = async (text, attachments) => {
     if (!docked?.dock || !running || !sessionRef.current) return false;
     const complete = runRef.current?.beginDialogueSend(docked.token);
     if (!complete) return false;
     let ok = false;
-    try { ok = await talk.send(docked.agent, text, sceneSendOf(sessionRef.current, docked.character)); return ok; }
+    try { ok = await talk.send(docked.agent, text, sceneSendOf(sessionRef.current, docked.character, attachments)); return ok; }
     finally { complete(ok); }
   };
   const pickDialogue = (agent) => {
@@ -1531,11 +1539,12 @@ export function TestRoomView({ org, app }) {
           view=${view} onView=${pickView} full=${fullScreenAvailable()}
           onToggleAgent=${(name) => setRoom((r) => (r.includes(name) ? r.filter((x) => x !== name) : [...r, name]))}
           members=${members} overlay=${docked?.dock ? html`<${SceneDockedDialogue} key=${docked.token} dialogue=${docked} talk=${talk}
+            working=${stateOf(docked.agent) === "working"} supported=${supportsImages(docked.agent)}
             readPicture=${name => runRef.current?.dialoguePicture(docked.token, name)}
             canAct=${sc.features?.talkPhoneActions === true} sceneCloses=${sc.features?.talkClose === true} onSend=${sendDocked}
             onClose=${() => runRef.current?.closeDialogue(docked.token)}
             onAction=${(action, key, trusted) => runRef.current?.phoneAction(docked.token, action, key, trusted)} />` : null} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
-        <${Dialogue} members=${members} focus=${focus} setFocus=${pickDialogue} talk=${talk} log=${log} canWrite=${running && !docked?.dock}
+        <${Dialogue} scope=${JSON.stringify([sessionRef.current, docked?.token])} supported=${supportsImages(focus)} members=${members} focus=${focus} setFocus=${pickDialogue} talk=${talk} log=${log} canWrite=${running && !docked?.dock}
           draft=${draft} setDraft=${setDraft} onSend=${send} dialogue=${docked?.agent === focus ? docked
             : sc?.features?.talkCharacter === true ? { byCharacter: true, character: null } : null} />
         <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} onRepin=${repinSet} />

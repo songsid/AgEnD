@@ -188,3 +188,11 @@
   .tr-view-full .tr-dialogue { max-height: none; }
 }
 .tr-views { flex-wrap: wrap; }
+
+.tr-pictures { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 4px; }
+.tr-picture { display: flex; align-items: center; gap: 2px; }
+.tr-picture img { width: 40px; height: 40px; object-fit: contain; }
+.tr-dock-face .tr-pictures {
+  position: absolute; bottom: calc(100% + 40px); left: var(--tr-shift); width: var(--tr-controls);
+  background: var(--surface); color: var(--text); border-radius: 6px;
+}
