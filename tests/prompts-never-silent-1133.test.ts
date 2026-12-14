@@ -98,7 +98,7 @@ describe("Discord lays buttons out in rows of five", () => {
     expect(() => buttonRows(choices(26))).toThrow(/at most 25 buttons/);
   });
 
-  it("/login's chooser of every installable backend (more than five) is posted and its last button works", async () => {
+  it("/login's chooser of every installable backend (more than five) is posted and its OpenCode 2 button works", async () => {
     const { adapter, fm, posted, startLogin, click, slash } = discordFleet();
     const data = slash("ops");
     await (fm as any).handleLoginSlash(data, "discord", adapter);
@@ -107,8 +107,9 @@ describe("Discord lays buttons out in rows of five", () => {
     expect(posted[0]!.rows.every(r => r.length <= 5)).toBe(true);
     expect(data.respond).toHaveBeenCalledWith(t("login.chooser_posted"));
     const last = posted[0]!.rows.flat().at(-1)!;
+    expect(last).toMatch(/:opencode2$/);
     await click(last, { channelId: "ops", messageId: "msg-1" });
-    expect(startLogin).toHaveBeenCalledWith(last.split(":")[2], expect.anything());
+    expect(startLogin).toHaveBeenCalledWith("opencode2", expect.anything());
   });
 });
 

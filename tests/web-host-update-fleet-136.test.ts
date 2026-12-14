@@ -31,6 +31,7 @@ vi.mock("../src/tmux-manager.js", async (importOriginal) => {
   return { ...real, TmuxManager: Object.assign(FakeTmux, { ensureSession: async () => {} }) };
 });
 
+import { t } from "../src/locale.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { checkBinaryInstalled, BACKEND_INSTALLATION_INFO } from "../src/instance-lifecycle.js";
 import type { HostInstallReporter } from "../src/web-host-install.js";
@@ -405,5 +406,74 @@ describe.skipIf(process.platform === "win32")("M-4436 standalone Codex", () => {
     expect(invocation[5]).not.toBe(home);
     expect(() => readFileSync(join(invocation[5]!, ".bashrc"))).toThrow();
     expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("user profile\n");
+  });
+});
+
+describe("OpenCode 2 private host install (#5265)", () => {
+  function put(version: string, stub = false) {
+    const modules = join(home, ".opencode/agend-v2/node_modules");
+    const pkg = join(modules, "@opencode/cli");
+    mkdirSync(pkg, { recursive: true });
+    mkdirSync(join(modules, ".bin"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version }));
+    const binary = join(pkg, "opencode.exe");
+    writeFileSync(binary, "#!/bin/sh\necho opencode v" + version + "\n#" + (stub ? "" : "x".repeat(5000)), { mode: 0o755 });
+    const alias = join(modules, ".bin/opencode2");
+    if (!existsSync(alias)) symlinkSync(binary, alias);
+  }
+
+  it.each(["install", "update"] as const)("verifies the pinned %s without exposing the other npm alias on PATH", async mode => {
+    if (mode === "update") put("2.4.0");
+    const { fm, reporter } = fleet();
+    const r = reporter(), path = process.env.PATH;
+    expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
+    const command = fakeSessions[0]!.flow.command;
+    expect(command).toContain('--prefix "$HOME/.opencode/agend-v2"');
+    expect(command).toContain("@opencode/cli@2.5.1");
+    put("2.5.1");
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ verified: true, version: "2.5.1", signIn: false });
+    expect(process.env.PATH).toBe(path);
+    expect(await fm.isCliInstalledOffLoop("opencode2")).toBe(true);
+    expect(await fm.startWebInstall("opencode2", r, undefined, "update")).toEqual({ refused: "up_to_date" });
+  });
+
+  it("chat handoff leaves the legacy command first even when npm installs both aliases", async () => {
+    const legacy = join(profileBin, "opencode");
+    writeFileSync(legacy, "#!/bin/sh\necho 1.19.6\n", { mode: 0o755 });
+    onPath();
+    const path = process.env.PATH;
+    const { fm } = fleet();
+    const sendText = vi.fn(async (_chatId: string, _text: string, _options?: unknown) => "message");
+    const adapter = { type: "telegram", sendText, editMessage: vi.fn(async () => {}) };
+    await fm.startInstallSession("opencode2", { adapter: adapter as any, adapterId: "test", chatId: "test" });
+    put("2.5.1");
+    symlinkSync("opencode2", join(home, ".opencode/agend-v2/node_modules/.bin/opencode"));
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(sendText).toHaveBeenCalledWith("test", t("install.success_no_login", "opencode2"), expect.anything());
+    expect(process.env.PATH).toBe(path);
+    expect(execFileSync("which", ["opencode"], { encoding: "utf8" }).trim()).toBe(legacy);
+  });
+
+  it.each(["install", "update"] as const)("rejects a matching version from an unrelated path after %s", async mode => {
+    if (mode === "update") put("2.4.0");
+    const { fm, reporter } = fleet();
+    const r = reporter();
+    expect(await fm.startWebInstall("opencode2", r, undefined, mode)).toEqual({ started: true });
+    const read = vi.spyOn(fm.backendAvailability, "freshVersion").mockResolvedValue({
+      version: "2.5.1", path: join(home, ".opencode/bin/opencode"),
+    });
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(read).toHaveBeenCalledWith("opencode2");
+    expect(r.done.mock.calls[0]![0]).toMatchObject({ ok: true, verified: false, version: null });
+  });
+
+  it.each(["stub", "old"])("does not report success for a %s after npm exits", async kind => {
+    const { fm, reporter } = fleet();
+    const r = reporter();
+    expect(await fm.startWebInstall("opencode2", r)).toEqual({ started: true });
+    put(kind === "stub" ? "2.5.1" : "2.4.0", kind === "stub");
+    await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
+    expect(r.done.mock.calls[0]![0].verified).toBe(false);
   });
 });

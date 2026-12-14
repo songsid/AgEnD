@@ -112,6 +112,7 @@ const BIN_DIRS: Readonly<Record<string, NonNullable<BackendInstallationInfo["bin
   // install.sh: BIN_DIR="${CODEX_INSTALL_DIR:-$HOME/.local/bin}"; codex there is
   // a symlink into ~/.codex/packages/standalone/current/bin (#1092).
   codex: (env, home) => [env.CODEX_INSTALL_DIR, localBin(home)].filter((d): d is string => !!d),
+  opencode2: (_env, home) => [join(home, ".opencode", "agend-v2", "node_modules", ".bin")],
   opencode: (_env, home) => [join(home, ".opencode", "bin")],
   antigravity: (_env, home) => [localBin(home)],
   grok: (env, home) => [env.GROK_BIN_DIR, join(home, ".grok", "bin")].filter((d): d is string => !!d),

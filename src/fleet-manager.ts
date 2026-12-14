@@ -514,7 +514,8 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { cliUpdateView, versionOf } from "./cli-audited.js";
+import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
@@ -30082,7 +30083,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ): Promise<boolean> {
     const claimed = this.consumeNonceCallback(
       LOGIN_CALLBACK_PREFIX,
-      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z-]*)$/),
+      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z0-9-]*)$/),
       data,
       callbackAdapterId,
       receivingAdapter,
@@ -30239,7 +30240,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // fresh login shell sees that, the fleet process's PATH may not.
         // #3009 (leader, cid-3017-3029-overlap): both lookups off the fleet's main thread — the login shell's own check,
         // then the installer's own directories through backend-availability's check (a killable child tests each one).
-        const installedAt = await this.locateInstalledCli(backend, info.binary);
+        const installedAt = backend === "opencode2"
+          ? (await this.verifiedOpenCode2Install())?.path
+          : await this.locateInstalledCli(backend, info.binary);
         if (handoff.cancelled || this.installHandoff !== handoff) return;
         if (!installedAt) {
           this.installHandoff = null;
@@ -30463,7 +30466,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok && updateCodex) {
+        if (ok && backend === "opencode2") {
+          // Never add this prefix to PATH. npm also puts a shared "opencode" there.
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.verifiedOpenCode2Install();
+          if (fresh) {
+            verified = true;
+            version = fresh.version;
+          }
+        } else if (ok && updateCodex) {
           await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
           const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
           if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
@@ -30582,6 +30593,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** A fresh login shell's answer for `binary`, else the installer's own directories (see locateBinaryOnLoginShell / locateInstalledBackend). */
   private async locateInstalledCli(backend: string, binary: string): Promise<string | null> {
+    if (backend === "opencode2") return await resolveBackendBinary(backend) ?? null;
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
@@ -30601,7 +30613,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
   }
 
+  private async verifiedOpenCode2Install() {
+    const fresh = await this.backendAvailability.freshVersion("opencode2").catch(() => null);
+    return fresh?.path === managedOpenCode2Path() && fresh.version === auditedVersion("opencode2") ? fresh : null;
+  }
+
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
@@ -30647,6 +30665,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Put an installed binary's directory on the fleet's PATH (#1059), once. */
   private adoptBinaryDirectory(binaryPath: string, backend: string): void {
+    if (backend === "opencode2") return;
     const dir = dirname(binaryPath);
     const entries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     if (entries.includes(dir)) return;
@@ -33783,7 +33802,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private availabilityTimer: NodeJS.Timeout | null = null;
   get backendAvailability(): BackendAvailabilityStore {
     return this.availabilityStore ??= new BackendAvailabilityStore(
-      KNOWN_BACKENDS.filter(b => b === "opencode2" || (b !== "mock" && !!BACKEND_INSTALLATION_INFO[b])), this.availabilityProbes,
+      KNOWN_BACKENDS.filter(b => b !== "mock" && !!BACKEND_INSTALLATION_INFO[b]), this.availabilityProbes,
       { onChange: () => this.noteAvailabilityPaths() });
   }
   /** A launch need not look the binary up again (a synchronous `which` on the loop) when the snapshot found it. */

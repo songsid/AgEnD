@@ -7,8 +7,8 @@ import { TelegramAdapter } from "../src/channel/adapters/telegram.js";
 import { buttonRows } from "../src/channel/adapters/discord.js";
 import { setLocale, t } from "../src/locale.js";
 
-const names = ["Antigravity", "Claude", "Codex", "Grok", "Kiro", "Muse", "OpenCode"];
-const backends = ["antigravity", "claude-code", "codex", "grok", "kiro-cli", "muse", "opencode"];
+const names = ["Antigravity", "Claude", "Codex", "Grok", "Kiro", "Muse", "OpenCode", "OpenCode 2"];
+const backends = ["antigravity", "claude-code", "codex", "grok", "kiro-cli", "muse", "opencode", "opencode2"];
 type Keyboard = { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };
 const roots: string[] = [], adapters: TelegramAdapter[] = [];
 afterEach(() => {
@@ -33,7 +33,7 @@ async function picker(lang: "en" | "zh-TW") {
 }
 it.each(["en", "zh-TW"] as const)("wraps the real Telegram login payload two per row without changing callback data (%s)", async lang => {
   const { rows, chatId } = await picker(lang);
-  expect(rows.map(row => row.length)).toEqual([2, 2, 2, 1]);
+  expect(rows.map(row => row.length)).toEqual([2, 2, 2, 2]);
   expect(chatId).toBe(-100123);
   const ids = rows.flat().map(button => button.callback_data);
   expect(ids.map(id => id.split(":").at(-1))).toEqual(backends);
@@ -48,11 +48,12 @@ it.each(["en", "zh-TW"] as const)("uses readable names on buttons and retains st
   for (const name of names) expect(text).toContain(`${name} · ${t("login.status_not_installed")}`);
   expect(text).toContain(t("login.status_install_then_auth"));
   expect(text).toContain(`OpenCode · ${t("login.status_not_installed")} · ${t("login.status_install")}`);
+  expect(text).toContain(`OpenCode 2 · ${t("login.status_not_installed")} · ${t("login.status_install")}`);
 });
 it.each(["en", "zh-TW"] as const)("keeps Discord at five per row with the same full labels and callback values (%s)", async lang => {
   const { rows } = await picker(lang), choices = rows.flat().map(button => ({ id: button.callback_data, label: button.text }));
   const discord = buttonRows(choices).map(row => row.toJSON());
-  expect(discord.map(row => row.components.length)).toEqual([5, 2]);
+  expect(discord.map(row => row.components.length)).toEqual([5, 3]);
   expect(discord.flatMap(row => row.components).map(value => {
     const button = value as { custom_id: string; label: string };
     return { id: button.custom_id, label: button.label };
