@@ -27,7 +27,9 @@ const policies = ["external_directory:*", "shell:*"].flatMap(resource =>
 export function openCode2Permission(pane: string): string | null {
   const start = pane.lastIndexOf("△ Permission required");
   if (start < 0) return null;
-  const card = pane.slice(start).trimEnd();
+  // tmux retains the left border on the empty padding row below the
+  // options. Strip only border-only rows, never a later nonempty footer.
+  const card = pane.slice(start).trimEnd().replace(/(?:\n[ \t]*┃)+$/, "").trimEnd();
   if (!/Allow once\s+(?:Always allow\s+)?Reject\s+[^\n]*⇆\s+select\s+enter\s+confirm$/.test(card)) return null;
   return card;
 }

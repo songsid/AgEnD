@@ -108,4 +108,29 @@ describe("OpenCode 2 host backend", () => {
       expect(active(body)).toMatchObject([{ interactionKind: "permission", holdOnly: true, keys: [] }]);
     }
   });
+  it("holds the 2.5.1 external-directory pane with the final border but ignores old cards", () => {
+    const pane = ` ! AUDIT_OK                      +
+  ┃
+  ┃  Read /tmp/outside/probe.txt for this synthetic test
+  ┃
+     ⠧ Read /tmp/outside/probe.txt
+  ┃
+  ┃  △ Permission required
+  ┃    ← Access external directory /tmp/outside
+  ┃
+  ┃  Patterns
+  ┃
+  ┃  - /tmp/outside/*
+  ┃
+  ┃
+  ┃   Allow once   Reject                                                ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
+`;
+    const dialogs = new OpenCode2Backend("/unused").getRuntimeDialogs();
+    const active = (text: string) => dialogs.filter(d => d.isActive!(text));
+    expect(active(pane)).toMatchObject([{ interactionKind: "permission", keys: [], holdOnly: true,
+      blocksDelivery: true, inputBlocked: true }]);
+    expect(active(pane + "  ┃  Build · Probe Local")).toEqual([]);
+    expect(active(pane + "  shift+tab agents   ctrl+p commands")).toEqual([]);
+  });
 });
