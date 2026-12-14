@@ -44,6 +44,8 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 
 ## Agents
 
+**high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
 Find an agent to change its settings or lifecycle. Fleet administrators can create and manage agents. Runtime and Status filters start at **All**. Search narrows the list and **Clear filters** restores it.
 
 - **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
@@ -74,6 +76,10 @@ Fleet administrators use the host's account cards and the separate rows for pair
 - **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
 
 ![AI accounts & keys tab in the example Fleet](/AgEnD/assets/settings-guide/accounts.en.png)
+
+## AgEnD connectors
+
+On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
 ## Shared agent settings
 
@@ -135,6 +141,7 @@ Review who can sign in and how they may act. The overview distinguishes a verifi
 - **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
 - **Public & sharing**: offering temporary links starts on; no link opens until requested. A quick link defaults to 120 minutes using HTTP/2. Fixed hostname, preview address and connector credential start unset; fixed-address origin port defaults to 19282. Auto-open after restart starts off. Set or clear the connector credential and test the preview address where offered. Office links and shared preview pages are read-only; stop an active share to revoke it.
 - **Request-based contact approvals** cannot be enabled in 2.4.0. [Dashboard access](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.md)
+- **Personal assistant**: no token exists until you create one in **Personal assistant**. A token is bound to the administrator who created it, and its messages show in that agent's chat as sent by you via Muse. The address is this dashboard's origin plus `/mcp/fleet`; in Muse, add the address and token as a custom connector (Muse's owner-registered `api_hosts`; moving the address means registering a new connection). Tokens work only on this computer's local dashboard or your named link. Short replies come straight back; longer work is handed off and read back later. Revoking stops a token at once; removing the connector in Muse leaves the token valid, so revoke it here too.
 
 ![Access & security tab in the example Fleet](/AgEnD/assets/settings-guide/access.en.png)
 

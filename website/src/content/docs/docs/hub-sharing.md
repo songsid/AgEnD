@@ -12,7 +12,11 @@ AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with
 4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. Each Apply takes at most one AD group that includes nested groups; the others stay in the bar for the next Apply. If only part of a change applies, the list shows what's in place now; apply the rest again.
 5. **Details** shows who may ask and until when, with **Extend** and **Remove**. It also shows **Recent questions** (who asked, when, and whether it was answered), the agent's **Intro** and the **Rooms** it's in.
 
-Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. The Hub's old sharing page now points here and lists which of your Fleets need an AgEnD update first. If the Hub runs an older AgEnD, ask its administrator to update it; until then, **Allow someone to ask…** opens the Hub's own page.
+Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. If the Hub runs an older AgEnD, ask its administrator to update it. Until then, **Allow someone to ask…** opens the Hub's own page.
+
+## Change who may ask on the Hub
+
+You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.
 
 ## Add several people
 
@@ -30,13 +34,17 @@ When you pause a share, an existing chat keeps its history and tells the member 
 
 Turning **Share** off stops sharing: nobody can ask, and the list of who may ask is cleared. Pause keeps who may ask. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again**. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
 
+## Hand work to its team
+
+While it answers a Hub question, a shared agent can give a task to agents on its own Fleet team. The teammate works under the same limits: it can't create or change task cards, schedules, agents, teams or rules, can't pass on your approvals and can't broadcast. It reports back to the shared agent, and only the shared agent answers the person who asked. Agents outside the team still can't be given tasks. A Hub question is never your approval: anything that needs your go-ahead still waits for you. Team membership is checked on every task, so an agent you remove from the team stops receiving them at once.
+
 ## Administer access
 
 In **Administration → Let members connect Fleets → Edit the allowed list**, check the people, teams and AD groups allowed to chat, share or connect a Fleet. Review **What this change does** before saving. A person's applicable permissions combine; their highest applicable Fleet limit wins. An exclusion takes precedence. Owners still choose who may ask each agent.
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 
-Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Notices** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
+Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
 
 ![People picker for the allowed list, with the candidate matches shown before anyone is added.](/AgEnD/assets/hub-sharing/allowed.en.png)
 

@@ -925,12 +925,12 @@ function Invoke-LoginStage($backends) {
                     Write-Warn "  沒有 AWS Builder ID？先到 https://profile.aws.amazon.com/ 註冊"
                 }
                 "claude" {
-                    Write-Warn "  瀏覽器會打開 Anthropic 的登入頁；登入並授權後，網頁會給你一段代碼。"
-                    Write-Warn "  把代碼複製下來，回到這個視窗按一下右鍵貼上，再按 Enter。完成後這裡會自動繼續。"
+                    Write-Warn "  瀏覽器會打開 Anthropic 的登入頁。登入並授權後，網頁會給你一組授權碼。"
+                    Write-Warn "  把授權碼複製下來，回到這個視窗按一下右鍵貼上，再按 Enter。完成後這裡會自動繼續。"
                 }
                 "codex" { Write-Warn "  瀏覽器會打開 ChatGPT 的登入頁；登入後這裡會自動繼續。" }
                 "antigravity" {
-                    Write-Warn "  畫面會顯示 Google 的登入網址和一組代碼：在瀏覽器打開網址、輸入代碼並登入。"
+                    Write-Warn "  畫面會顯示 Google 的登入網址和一組授權碼。在瀏覽器打開網址、輸入授權碼並登入。"
                     Write-Warn "  登入完成、Antigravity 準備好之後，安裝程式會自動幫你結束它，不用按任何鍵。"
                 }
             }
@@ -2882,7 +2882,7 @@ $browserLogin = Test-BrowserSignInCapability $UBUNTU_DISTRO $AGEND_USER
 $skippedLogins = @()
 if ($browserLogin) {
     $browserSignins = Get-BrowserSignInSelection $selected
-    Write-Info "Kiro、Claude、Codex 會在接下來的設定頁登入；不用在此視窗選方法或貼代碼。"
+    Write-Info "Kiro、Claude、Codex 會在接下來的設定頁登入，不用在這個視窗選方法或貼授權碼。"
     Write-Info "可以在網頁選「Sign in later」，之後從儀表板的 Needs you 繼續。"
     if (@($selected | Where-Object { $_.Key -eq 'antigravity' }).Count) {
         Write-Warn "Antigravity 目前只提供明確的主控台備援，可稍後執行：$(Get-LoginFollowUpCommand 'antigravity')"

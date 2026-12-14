@@ -51,7 +51,7 @@
 <body>
   <nav><div class="nav-inner"><a class="brand" href="./">AgEnD</a><div class="nav-actions"><a href="./">Home</a><a href="./tips-zh.html" hreflang="zh-TW">繁體中文</a></div></div></nav>
   <main>
-    <header class="hero"><span class="kicker">Knowledge library</span><h1>AgEnD Tips</h1><p>304 practical notes, grouped from everyday use to advanced fleet operations.</p><div class="jump-links"><a href="#beginner">Beginner</a><a href="#intermediate">Intermediate</a><a href="#advanced">Advanced</a></div></header>
+    <header class="hero"><span class="kicker">Knowledge library</span><h1>AgEnD Tips</h1><p>310 practical notes, grouped from everyday use to advanced fleet operations.</p><div class="jump-links"><a href="#beginner">Beginner</a><a href="#intermediate">Intermediate</a><a href="#advanced">Advanced</a></div></header>
     <section class="tips-section" id="beginner">
       <div class="section-heading">
         <div>
@@ -59,7 +59,7 @@
           <h2>Beginner</h2>
           <p>Everyday chat and core concepts</p>
         </div>
-        <span class="level-count">104 tips</span>
+        <span class="level-count">110 tips</span>
       </div>
       <div class="tips-grid">
         <article class="tip-card" id="tip-001" data-tip-id="tip-001" data-level="beginner">
@@ -260,7 +260,7 @@
           </article>
         <article class="tip-card" id="tip-049" data-tip-id="tip-049" data-level="beginner">
             <a class="tip-id" href="#tip-049">tip-049</a>
-            <p>An interactive prompt = the AI CLI is waiting for a password, permission, Y/N, or Enter; AgEnD will notify General instead of guessing.</p>
+            <p>An interactive prompt means the AI CLI is waiting for input. AgEnD can alert General. When AgEnD recognizes a dangerous shell command prompt in Claude Code, it automatically answers No.</p>
           </article>
         <article class="tip-card" id="tip-050" data-tip-id="tip-050" data-level="beginner">
             <a class="tip-id" href="#tip-050">tip-050</a>
@@ -268,7 +268,7 @@
           </article>
         <article class="tip-card" id="tip-051" data-tip-id="tip-051" data-level="beginner">
             <a class="tip-id" href="#tip-051">tip-051</a>
-            <p>`/web` = a sign-in link and a one-time code for the web dashboard (web chat, View, Settings); it is an admin command because the code signs a browser in.</p>
+            <p>Send `/web` to get a private sign-in link and a one-time code for the dashboard. Guests with chat access can use it too when guest sign-in is on.</p>
           </article>
         <article class="tip-card" id="tip-052" data-tip-id="tip-052" data-level="beginner">
             <a class="tip-id" href="#tip-052">tip-052</a>
@@ -334,7 +334,7 @@
           </article>
         <article class="tip-card" id="tip-067" data-tip-id="tip-067" data-level="beginner">
             <a class="tip-id" href="#tip-067">tip-067</a>
-            <p>The model list is probed when AgEnD starts; if a new model is missing, restart AgEnD, or use Discord&#39;s `/model refresh` to refresh it directly.</p>
+            <p>Missing a new model? In Settings, choose Refresh models beside the model list, or restart AgEnD.</p>
           </article>
         <article class="tip-card" id="tip-068" data-tip-id="tip-068" data-level="beginner">
             <a class="tip-id" href="#tip-068">tip-068</a>
@@ -434,7 +434,7 @@
           </article>
         <article class="tip-card" id="tip-091" data-tip-id="tip-091" data-level="beginner">
             <a class="tip-id" href="#tip-091">tip-091</a>
-            <p>A password or Y/N prompt that sits still will trigger a General notification; AgEnD will not answer it automatically.</p>
+            <p>If the AI CLI pauses for a password or a Yes/No answer, check General for a notice. AgEnD automatically answers No when it recognizes a dangerous shell command prompt in Claude Code.</p>
           </article>
         <article class="tip-card" id="tip-092" data-tip-id="tip-092" data-level="beginner">
             <a class="tip-id" href="#tip-092">tip-092</a>
@@ -442,7 +442,7 @@
           </article>
         <article class="tip-card" id="tip-093" data-tip-id="tip-093" data-level="beginner">
             <a class="tip-id" href="#tip-093">tip-093</a>
-            <p>A screenshot from the View page shows the live Agent screen; check it for project names, paths, or secrets before sharing.</p>
+            <p>A screenshot from the View page shows the live Agent screen. Check it for project names, paths, or secrets before sharing.</p>
           </article>
         <article class="tip-card" id="tip-094" data-tip-id="tip-094" data-level="beginner">
             <a class="tip-id" href="#tip-094">tip-094</a>
@@ -458,7 +458,7 @@
           </article>
         <article class="tip-card" id="tip-097" data-tip-id="tip-097" data-level="beginner">
             <a class="tip-id" href="#tip-097">tip-097</a>
-            <p>✅ I know this = keep the Tip text but remove its buttons and stop showing that Tip again.</p>
+            <p>Choose ✅ Got it to keep the tip in chat, remove its buttons and stop seeing that tip again.</p>
           </article>
         <article class="tip-card" id="tip-098" data-tip-id="tip-098" data-level="beginner">
             <a class="tip-id" href="#tip-098">tip-098</a>
@@ -478,15 +478,40 @@
           </article>
         <article class="tip-card" id="tip-302" data-tip-id="tip-302" data-level="beginner">
             <a class="tip-id" href="#tip-302">tip-302</a>
-            <p>Opening web chat = an admin sends `/web`, opens the sign-in link and types the one-time code; that browser then stays signed in, so you do not repeat this every time.</p>
+            <p>To open web chat, send `/web`, open the sign-in link and enter the one-time code. With guest sign-in on, guests can open the chats they have access to this way too.</p>
           </article>
         <article class="tip-card" id="tip-303" data-tip-id="tip-303" data-level="beginner">
             <a class="tip-id" href="#tip-303">tip-303</a>
-            <p>Files in web chat = attach with 📎, paste, or drop them on the chat; the Agent receives them exactly like files sent from Telegram (up to 5 files, 10 MB each).</p>
+            <p>In web chat, use 📎, paste or drag in up to 5 files per message. The default limits are 50 MB per file and 100 MB per message.</p>
           </article>
         <article class="tip-card" id="tip-304" data-tip-id="tip-304" data-level="beginner">
             <a class="tip-id" href="#tip-304">tip-304</a>
             <p>Stop in web chat = interrupt the Agent&#39;s current reply, like the cancel button in Telegram; messages still waiting are dropped, but the Agent itself keeps running.</p>
+          </article>
+        <article class="tip-card" id="tip-305" data-tip-id="tip-305" data-level="beginner">
+            <a class="tip-id" href="#tip-305">tip-305</a>
+            <p>Turn on Focus below the chat box to see only messages for you. Choose Show all to bring the hidden messages back.</p>
+          </article>
+        <article class="tip-card" id="tip-306" data-tip-id="tip-306" data-level="beginner">
+            <a class="tip-id" href="#tip-306">tip-306</a>
+            <p>Verified administrators can use 📎 → Send a secret in web chat with a local Agent that isn&#39;t on Windows. AgEnD saves the value in a private file and tells the Agent where to find it.</p>
+          </article>
+        <article class="tip-card" id="tip-307" data-tip-id="tip-307" data-level="beginner">
+            <a class="tip-id" href="#tip-307">tip-307</a>
+            <p>On the computer running AgEnD, open Settings → AgEnD connectors. Set up a connector once, choose which Agents can use it, then restart those Agents.</p>
+          </article>
+        <article class="tip-card" id="tip-308" data-tip-id="tip-308" data-level="beginner">
+            <a class="tip-id" href="#tip-308">tip-308</a>
+            <p>If you see high (default) next to the model, no effort is set for this Agent and its AI CLI reports using high. To use another level, set one in the model menu.</p>
+          </article>
+        <article class="tip-card" id="tip-309" data-tip-id="tip-309" data-level="beginner">
+            <a class="tip-id" href="#tip-309">tip-309</a>
+            <p>In Usage, open ⓘ next to an account and choose Token use to see how many tokens AgEnD recorded and which Agents used the most.</p>
+          </article>
+        <article class="tip-card" id="tip-310" data-tip-id="tip-310" data-level="beginner">
+            <a class="tip-id" href="#tip-310">tip-310</a>
+            <p>On Linux or Windows, if AgEnD manages a Claude account&#39;s setup-token, choose Connect under Usage sign-in. Sign in on the page that opens, then paste the authorization code back into AgEnD.</p>
+            <div class="tags" aria-label="Backend tags"><span class="tag">claude-code</span></div>
           </article>
       </div>
     </section>
@@ -626,7 +651,7 @@
           </article>
         <article class="tip-card" id="tip-132" data-tip-id="tip-132" data-level="intermediate">
             <a class="tip-id" href="#tip-132">tip-132</a>
-            <p>Use `/update` after active work reaches a safe point. Updating installs the selected AgEnD release and then restarts the fleet.</p>
+            <p>When an AgEnD update is ready, choose Update when idle on its card (in General&#39;s chat or on the web): AgEnD waits until no agent is working, then restarts for a few minutes and your agents carry on. `/update now` updates at once.</p>
           </article>
         <article class="tip-card" id="tip-133" data-tip-id="tip-133" data-level="intermediate">
             <a class="tip-id" href="#tip-133">tip-133</a>
