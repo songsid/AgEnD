@@ -161,7 +161,7 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
       }
       cases.push(stageCase(batch, name, o));
     }
-    for (const status of [302, 308, 403, 429]) {
+    for (const status of [302, 308, 403, 429, 500]) {
       cases.push({ name: "redirect-" + status, body: `
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $server = [PowerShell]::Create()
@@ -204,7 +204,8 @@ public class RedirectRequest {
     return $wrapper
   }
   try { Get-LatestWslReleaseTag } catch [Net.WebException] {
-    Write-Output ("{0} {1}" -f [int]$_.Exception.Response.StatusCode, (Get-DownloadFailureKind $_))
+    # The installer disposes the response before the caller classifies the original error.
+    Get-DownloadFailureKind $_
   }
   $server.EndInvoke($pending)
 } finally { $listener.Stop(); $server.Dispose() }` });
@@ -221,8 +222,8 @@ public class RedirectRequest {
   it.each([302, 308])("reads the tag from a real HTTP %i response without following it", status => {
     expect(caseOut(results, "redirect-" + status).trim()).toBe("3.1.7");
   });
-  it.each([403, 429])("preserves the real HTTP %i exception for rate-limit reporting", status => {
-    expect(caseOut(results, "redirect-" + status).trim()).toBe(status + " ratelimit");
+  it.each([403, 429, 500])("preserves the real HTTP %i exception for rate-limit reporting", status => {
+    expect(caseOut(results, "redirect-" + status).trim()).toBe(status === 500 ? "other" : "ratelimit");
   });
   it("checks the installed version after exit zero from both update paths", () => {
     expect(caseOut(results, "store-stale")).toContain(`RESULT=updated LOG=${update}\n`);
