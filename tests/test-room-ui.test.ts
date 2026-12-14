@@ -755,6 +755,27 @@ describe("scene dialogue compatibility messages", () => {
     }
   });
 
+  it("bounds face control alpha, states, line height and edge width on both commands", () => {
+    const read = (style: object, type: string) => R.parseSceneMessage({ v: 1, type, id: "atlas", dock: { ...face, style } },
+      { talkDock: true, talkAnchor: true });
+    const valid = { background: "#fff4", edge: "#01234540", primary: "#ABCd", hover: "#fdc", marker: "#aaBBcc88",
+      disabled: { background: "#eeea", color: "#020204ff" }, historyBackground: "#0008", leading: 1.2, edgeWidth: 0 };
+    for (const type of ["talk.open", "talk.anchor"]) {
+      for (const style of [valid, { leading: 2, edgeWidth: 3 }, { disabled: { color: "#fff" } }, { disabled: { background: "#abc4" } }])
+        expect(read(style, type).dock.style).toEqual(style);
+      for (const style of [
+        ...["background", "edge", "primary", "hover", "marker", "historyBackground"].flatMap(key =>
+          ["#fff3", "#ffffff3F", "#fff00", "url(x)", 3].map(value => ({ [key]: value }))),
+        { color: "#fffa" }, { disabled: "#333" }, { disabled: null }, { disabled: [] }, { disabled: {} },
+        { disabled: { background: "#eee", opacity: 1 } }, { disabled: { color: "#0000" } }, { disabled: { background: "red" } },
+        { leading: 1.19 }, { leading: 2.01 }, { leading: "1.5" }, { leading: NaN }, { edgeWidth: -1 }, { edgeWidth: 3.1 }, { edgeWidth: "2" }
+      ]) {
+        if (type === "talk.open") expect(read(style, type).invalidDock).toBe(true);
+        else expect(read(style, type)).toBeNull();
+      }
+    }
+  });
+
   it("keeps the old receipt shape and gates each new command", () => {
     const open = { v: 1, type: "talk.open", id: "atlas", req: "r1", dock: face };
     expect(R.parseSceneMessage(open)).toBeNull();
@@ -1401,18 +1422,46 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
   it("removes overrides when a face dock is re-anchored without a style", async () => {
     const mount = (style?: object, left = .015) => p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {},
       dialogue: { agent: "atlas", name: "Shop clerk", token: 1, dock: { mode: "face", left, top: .90, width: .26, height: .10, style } } }));
-    await mount({ color: "#234", radius: 0, inputInset: .25, maxSize: 16 });
+    await mount({ color: "#234", radius: 0, inputInset: .25, maxSize: 16, edgeWidth: 0, hover: "#fff9",
+      marker: "#ff0", historyBackground: "#453a", disabled: { background: "#123", color: "#aaa" } });
     const box = p.root.querySelector(".tr-dock-face");
     expect(box.style["--tr-face-color"]).toBe("#234");
     expect(box.style["--tr-face-radius"]).toBe("0px");
     expect(box.style["--tr-face-inputInset"]).toBe("25%");
     expect(box.style["--tr-face-maxSize"]).toBe("16px");
     expect(box.style["--tr-face-space"]).toBe("98.5cqw");
+    const extra = { edgeWidth: "0px", hover: "#fff9", marker: "#ff0", historyBackground: "#453a", disabledBackground: "#123", disabledColor: "#aaa" };
+    for (const [key, value] of Object.entries(extra)) expect(box.style["--tr-face-" + key]).toBe(value);
+    await mount({ disabled: { color: "#333" } });
+    expect(box.style["--tr-face-disabledBackground"]).toBeUndefined();
+    expect(box.style["--tr-face-disabledColor"]).toBe("#333");
     await mount(undefined, .74);
+    for (const key of Object.keys(extra)) expect(box.style["--tr-face-" + key]).toBeUndefined();
     expect(box.style["--tr-face-space"]).toBe("26cqw");
     expect(p.root.querySelector(".tr-dock-face") === box).toBe(true);
     expect(box.style["--tr-face-color"]).toBeUndefined();
     expect(box.style["--tr-face-inputInset"]).toBeUndefined();
+  });
+
+  it("caps automatic leading on the live page and remeasures on anchor changes", async () => {
+    let latest: any = null;
+    const listeners = new Set<(agent: string) => void>();
+    const live = { ...talk, recent: () => latest, subscribe: (fn: (agent: string) => void) => { listeners.add(fn); return () => listeners.delete(fn); } };
+    const mount = (style?: object) => p.mount(h(SceneDockedDialogue, { talk: live, onSend: async () => true, onClose() {},
+      dialogue: { agent: "atlas", name: "Atlas", token: 1, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2, style } } }));
+    await p.unmount();
+    await mount({ leading: 1.25 });
+    const area = p.root.querySelector(".tr-face-page");
+    area.getBoundingClientRect = () => ({ height: 50 });
+    latest = { text: "One line." };
+    for (const fn of listeners) fn("atlas");
+    await settle(30);
+    expect(area.style["--tr-leading"]).toBe("20px");
+    await mount({ leading: 1.9 });
+    expect(area.style["--tr-leading"]).toBe("25px");
+    await mount({ leading: 1.25 });
+    await mount();
+    expect(area.style["--tr-leading"]).toBe("25px");
   });
 
   it("a face dialogue shows a live reply only from its own character's conversation", async () => {

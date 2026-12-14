@@ -201,8 +201,10 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose, workin
   // Apply only protocol-checked values, before measuring text on open or re-anchor.
   useLayoutEffect(() => {
     const box = panel.current.parentNode;
-    for (const key of ["color", "font", "background", "edge", "primary", "radius", "maxSize", "inputInset"]) {
-      const value = style?.[key];
+    const values = { ...style, disabledBackground: style?.disabled?.background, disabledColor: style?.disabled?.color };
+    for (const key of ["color", "font", "background", "edge", "primary", "radius", "maxSize", "inputInset",
+      "hover", "marker", "historyBackground", "edgeWidth", "disabledBackground", "disabledColor"]) {
+      const value = values[key];
       const prop = "--tr-face-" + key;
       if (value === undefined) box.style.removeProperty(prop);
       else box.style.setProperty(prop, key === "inputInset" ? value * 100 + "%" :
@@ -233,7 +235,7 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose, workin
       if (!height) return;
       const size = parseFloat(getComputedStyle(ruler).fontSize);
       const lines = Math.max(1, Math.floor(height / (size * 1.2)));
-      const lineHeight = Math.min(size * 2, height / lines);
+      const lineHeight = Math.min(size * (style?.leading ?? 2), height / lines);
       area.style.setProperty("--tr-leading", Math.floor(lineHeight * 64) / 64 + "px");
       setEnd(pageEnd(chars, offset, text => {
         ruler.textContent = text.trim();
@@ -449,7 +451,8 @@ export function SceneDockedDialogue({ dialogue, talk, exec, supported, readPictu
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };
-  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(dock.style).join(" ") : null} ref=${box} role="dialog"
+  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(dock.style).join(" ") : null}
+    data-face-disabled=${dock.style?.disabled ? Object.keys(dock.style.disabled).join(" ") : null} ref=${box} role="dialog"
     aria-label=${label(phone ? "phone" : "face", dialogue.name)} onKeyDown=${onKey}>
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}
