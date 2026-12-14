@@ -7,33 +7,37 @@ function probe(table: Record<string, string>) {
     ({ known: true as const, path: table[name] ?? null })) };
 }
 
+function versions(table: Record<string, string>) {
+  return vi.fn(async (path: string) => table[path] ?? null);
+}
+
 describe("OpenCode 2 host discovery", () => {
   const native = "/home/test/.opencode/bin/opencode";
   const home = "/home/test";
   it("prefers the separate npm alias and rechecks the selected binary before launch", async () => {
     const paths = probe({ opencode2: "/npm/opencode2", opencode: "/bin/opencode" });
-    const version = probe({ "/npm/opencode2": "opencode v2.5.1", [native]: "opencode v2.4.0" });
+    const version = versions({ "/npm/opencode2": "2.5.1", [native]: "2.4.0" });
     expect(await discoverOpenCode2({ home, paths, version, fresh: true })).toEqual({ path: "/npm/opencode2", version: "2.5.1" });
     expect(paths.probe).toHaveBeenCalledWith("opencode2", { fresh: true });
-    expect(version.probe).toHaveBeenCalledWith("/npm/opencode2", { fresh: true });
+    expect(version).toHaveBeenCalledWith("/npm/opencode2");
   });
 
   it("skips a stale alias and finds the installer even with 1.x on PATH", async () => {
     const paths = probe({ opencode2: "/stale", opencode: "/bin/opencode" });
-    const version = probe({ "/stale": "1.19.6", [native]: "opencode v2.5.1" });
+    const version = versions({ "/stale": "1.19.6", [native]: "2.5.1" });
     expect((await discoverOpenCode2({ home, paths, version }))?.path).toBe(native);
   });
 
   it("checks the shared name once and rejects a wrong major or unrelated output", async () => {
     const paths = probe({ opencode: native, opencode2: "./untrusted" });
     for (const output of ["1.19.6", "opencode v1.19.6", "opencode v3.0.0", "other v2.5.1", ""]) {
-      const version = probe({ [native]: output });
+      const version = versions({ [native]: output });
       expect(await discoverOpenCode2({ home, paths, version })).toBeNull();
-      expect(version.probe).toHaveBeenCalledTimes(1);
-      expect(version.probe.mock.calls[0][0]).toBe(native);
+      expect(version).toHaveBeenCalledTimes(1);
+      expect(version.mock.calls[0][0]).toBe(native);
     }
     expect((await discoverOpenCode2({ home, paths: probe({ opencode: "/bin/opencode" }),
-      version: probe({ "/bin/opencode": "opencode v2.5.1" }) }))?.path).toBe("/bin/opencode");
+      version: versions({ "/bin/opencode": "2.5.1" }) }))?.path).toBe("/bin/opencode");
   });
 });
 

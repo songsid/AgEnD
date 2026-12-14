@@ -60,11 +60,18 @@ export async function staticBackendVersion(backend: string, path: string): Promi
   if (nm >= 0 && parts[nm + 1]) {
     const pkgDir = parts.slice(0, nm + (parts[nm + 1]!.startsWith("@") ? 3 : 2)).join("/");
     try {
-      const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as { version?: unknown };
+      const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+      // A shared executable name or a generic releases/<version> directory
+      // cannot establish OpenCode 2 identity. Only trust its npm package.
+      if (backend === "opencode2") {
+        return pkg.name === "@opencode/cli" && typeof pkg.version === "string" && /^2\.\d+\.\d+$/.test(pkg.version)
+          ? pkg.version : null;
+      }
       if (typeof pkg.version === "string") return parseVersion(pkg.version);
     } catch { /* no package.json there */ }
     return null;
   }
+  if (backend === "opencode2") return null;
   // The versioned layouts we know: claude's …/versions/<v>, codex's …/releases/<v>-<target>/…. Only a segment whose
   // parent is one of those names — never any version-looking directory on the way.
   for (let i = parts.length - 1; i > 0; i--) {
