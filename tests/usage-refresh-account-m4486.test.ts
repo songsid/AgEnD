@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { setUsageProvidersForTests } from "../src/usage/providers.js";
@@ -121,4 +124,45 @@ it("serializes a forced snapshot behind an account read and respects its vendor 
   await refresh;
   expect((await full).providers[0]?.plan).toBe("updated");
   expect(rows.map(row => row.fetch.mock.calls.length)).toEqual([1, 0, 0]);
+});
+
+it.each(["revoked", "hidden", "vendor cooldown", "force floor"])(
+  "rechecks %s after renewal and a concurrent full round", async mode => {
+    const { rows } = await fixture();
+    let live = true, shown = true;
+    const result = await refreshUsageAccount("one:a", () => shown ? ["one:a"] : [], () => live, async (_row, current) => {
+      vi.setSystemTime(Date.now() + 301_000);
+      if (mode === "vendor cooldown") {
+        rows[1]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] } as any);
+      }
+      await getUsageSnapshot(mode === "force floor");
+      live = mode !== "revoked";
+      shown = mode !== "hidden";
+      expect(current()).toBe(live && shown);
+      return "renewed" as const;
+    });
+    if (live && shown) expect(result?.plan).toBe("old");
+    else expect(result).toBeNull();
+    expect(rows[0]!.fetch).toHaveBeenCalledOnce(); // Full round only.
+  },
+);
+
+it("does not carry a renewal across a change of fleet configuration", async () => {
+  const home = mkdtempSync(join(tmpdir(), "usage-owner-"));
+  vi.stubEnv("AGEND_HOME", home);
+  try {
+    const { rows } = await fixture();
+    const result = await refreshUsageAccount("one:a", () => ["one:a"], () => true, async (_row, current) => {
+      writeFileSync(join(home, "fleet.yaml"), "instances: {}\n");
+      vi.setSystemTime(Date.now() + 301_000);
+      await getUsageSnapshot();
+      expect(current()).toBe(false);
+      return "renewed" as const;
+    });
+    expect(result).toBeNull();
+    expect(rows[0]!.fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

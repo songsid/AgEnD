@@ -5,12 +5,12 @@
  * mismatch falls back to the agents' own numbers. Keep sign-in alive is on by default. Scratch AGEND_HOME; no CLI runs.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentUsage } from "../src/usage/agent-output.js";
-import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, keepUsageSigninsAlive,
@@ -278,6 +278,86 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
   });
+
+  it.each(["empty", "statusline"])("keeps the admin renewal flag after final GET redaction (%s)", async mode => {
+    const r = rig();
+    if (mode === "empty") rmSync(join(r.home, "instances", "agent1", "statusline.json"));
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [], plan: "old private plan" },
+    ] }));
+    const get = (admin: boolean) => new Promise<ProviderUsage & { renewOnRefresh?: boolean }>((resolve, reject) => {
+      const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
+      handleUsageRequest({ method: "GET" } as import("node:http").IncomingMessage,
+        res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1"), {
+          fleetConfig: null, logger: { debug: reject } as unknown as import("pino").Logger,
+          accountUsageForPanel: (_req, _url, rows) => admin ? rows.map(row => ({ ...row, renewOnRefresh: true })) : rows,
+        });
+    });
+    const row = await get(true);
+    expect(row.plan ?? null).toBeNull();
+    expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_managed_source" : "usage.hint.statusline_token_minutes");
+    expect(row.renewOnRefresh).toBe(true);
+    expect(await get(false)).not.toHaveProperty("renewOnRefresh");
+    expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("renewOnRefresh");
+  });
+
+  it.skipIf(process.platform === "darwin").each(["symlink", "hardlink"])("never reuses stale meters from a %s", async kind => {
+    const r = rig();
+    rmSync(join(r.home, "instances", "agent1", "statusline.json"));
+    login(r.usageDir);
+    const file = join(r.usageDir, ".credentials.json");
+    if (kind === "symlink") {
+      const target = scratch();
+      login(target);
+      rmSync(file);
+      symlinkSync(join(target, ".credentials.json"), file);
+    } else linkSync(file, join(r.usageDir, "alias"));
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id: "claude:work", name: "Claude", profile: "work", ...await fetchClaudeUsage(undefined, { profile: "work" }) },
+    ] }));
+    stubApi(api(44));
+    expect((await getUsageSnapshot()).providers[0]?.via).toBe("usage-signin");
+    const failed = stubApi({}, 503);
+    const row = (await getUsageSnapshot(true)).providers[0]!;
+    expect(failed).toHaveBeenCalledOnce();
+    expect(row.stale).toBeFalsy();
+    expect(row.metrics).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "darwin").each([429, 503, 0])("keeps the same login's meters marked stale during a failed read (%i) without a statusline", async status => {
+    const r = rig();
+    rmSync(join(r.home, "instances", "agent1", "statusline.json"));
+    login(r.usageDir);
+    vi.useFakeTimers({ now: Date.now() + 1000, toFake: ["Date"] });
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id: "claude:work", name: "Claude", profile: "work", ...await fetchClaudeUsage(undefined, { profile: "work" }) },
+    ] }));
+    stubApi(api(44));
+    const first = (await getUsageSnapshot()).providers[0]!;
+    expect(first.via).toBe("usage-signin");
+    const rejected = stubApi({}, status);
+    if (!status) rejected.mockRejectedValue(new Error("offline"));
+    const cached = (await getUsageSnapshot(true)).providers[0]!;
+    expect(cached).toMatchObject({ stale: true, staleCause: "transient", via: "usage-signin", plan: first.plan });
+    expect(meters(cached)).toContain("Fable (weekly) 7");
+    expect(rejected).toHaveBeenCalledOnce();
+    rememberSeat("work", "different");
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    rememberSeat("work", "unknown");
+    rmSync(join(r.usageDir, ".credentials.json"));
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    login(r.usageDir, { access: "other-login" });
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    const observed: number[] = [];
+    const stop = onUsageSnapshot(snapshot => observed.push(snapshot.providers[0]!.metrics.length));
+    try {
+      vi.setSystemTime(Date.now() + 301_000);
+      await getUsageSnapshot(true);
+      expect(observed).toEqual([0]);
+    } finally { stop(); }
+  });
+
   it.skipIf(process.platform === "darwin")("keeps the vendor cooldown even when a 429 falls back to statusline meters", async () => {
     const r = rig(44); login(r.usageDir);
     stubApi({}, 429);

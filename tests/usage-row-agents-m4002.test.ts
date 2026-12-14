@@ -327,3 +327,34 @@ it.each([true, false])("keeps brief renewal feedback on the right account across
   await poll([a, b]);
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
 });
+
+it.each([true, false])("replaces the no-meters hint from the renewal response without a poll (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, renewOnRefresh: true, metrics: [], hint: "Saved credentials have no subscription meters." };
+  const p = await mount("en", compact, INSTANCES, [a]);
+  expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
+    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed",
+  }) }));
+  (globalThis as any).fetch = post;
+  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  await settle(20);
+  expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
+  expect(p.root.textContent).not.toContain("no subscription meters");
+  expect(p.root.textContent).toContain("60%");
+});
+
+it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {
+  const p = await mount("en", compact, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("add a usage sign-in in Settings");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
+});
+
+it("renders the local usage hint with the retained view dictionary", async () => {
+  // A tab opened before this feature has the shared dictionary but no new hint.
+  expect(i18n.t("view.usageAddSignin")).toBe("view.usageAddSignin");
+  const p = await mount("zh-TW", false, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("新增用量登入");
+  expect(p.root.textContent).not.toContain("usageAddSignin");
+});

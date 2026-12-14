@@ -8,7 +8,7 @@
  * - **Where:** `<AGEND_HOME>/credential-profiles/claude-code-usage/<profile>/` (0700). Never the runner's dir, never the
  *   credential vault. No agent's launch ever names it.
  * - **What runs in it:** `claude auth login` (the dashboard's sign-in window), `claude auth status --json` (the refresh)
- *   and `claude auth logout` (Disconnect), plus the usage GET. Only an explicit Renew now can also run one fixed
+ *   and `claude auth logout` (Disconnect), plus the usage GET. Only an explicit Renew now or warned account refresh can also run one fixed
  *   Haiku request if status did not renew it. The keeper and usage reader never supply that callback.
  * - **Refresh never beside a runner:** only in this dir; it rotates this grant's own tokens. A setup-token
  *   has no refresh, so the two never meet.
@@ -178,6 +178,21 @@ function usageFileIdentity(dir: string): string | null {
     if (parents.some(s => !s.isDirectory()) || !file.isFile() || file.nlink !== 1) return null;
     return [...parents, file].map(s => [s.dev, s.ino].join(":")).join("/");
   } catch { return null; }
+}
+
+/** The panel may offer a quota-using press only for this profile's dual login.
+ * An unknown seat (no recent agent reading) is not evidence of a mismatch. */
+export function usagePanelAction(dataDir: string, profile: string, credential: import("../claude-credential-vault.js").ClaudeCredentialMetadata | null) {
+  if (!credential || credential.profile !== profile || credential.source !== "managed" || credential.kind !== "setup-token"
+      || credential.state === "not-connected" || credential.state === "needs-replacement") return "read";
+  const dir = claudeUsageSigninDir(dataDir, profile);
+  if (!dir || !usageFileIdentity(dir)) return "missing";
+  const login = readUsageSigninLogin(dir);
+  if (login.state === "missing") return "missing";
+  if (login.state === "ended" || (login.endsAt !== undefined && login.endsAt <= Date.now())) return "ended";
+  if (lastSeat(profile) === "different") return "read";
+  if (login.expiresAt === undefined) return "status";
+  return usageSigninDue(login, Date.now()) ? "renew" : "read";
 }
 
 type ManualRenewal = { current: () => boolean; fallback: UsageSigninStatusRunner };
