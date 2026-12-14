@@ -350,3 +350,11 @@ it.each([true, false])("points to adding a missing usage sign-in without a quota
   expect(p.root.textContent).toContain("add a usage sign-in in Settings");
   expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
 });
+
+it("renders the local usage hint with the retained view dictionary", async () => {
+  // A tab opened before this feature has the shared dictionary but no new hint.
+  expect(i18n.t("view.usageAddSignin")).toBe("view.usageAddSignin");
+  const p = await mount("zh-TW", false, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("新增用量登入");
+  expect(p.root.textContent).not.toContain("usageAddSignin");
+});

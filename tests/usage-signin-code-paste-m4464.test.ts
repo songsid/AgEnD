@@ -377,6 +377,46 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(result.providers[0]).not.toHaveProperty("renewOnRefresh");
     });
 
+    it.each(["success", "error"])("reserves the profile during a free status check and releases it after %s", async mode => {
+      const h = await panel();
+      h.save(undefined);
+      const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+      let release!: () => void;
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      h.status.mockImplementationOnce(async () => {
+        await wait;
+        if (mode === "error") throw new Error("offline");
+        h.save(Date.now() + 3_600_000);
+        return { code: 0, loggedIn: true };
+      });
+      const press = h.press(false);
+      await vi.advanceTimersByTimeAsync(0);
+      try {
+        expect(h.status).toHaveBeenCalledOnce();
+        expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(false);
+        expect(logout).not.toHaveBeenCalled();
+        await expect(h.service.begin(h.owner, USAGE)).rejects.toThrow("signin_busy");
+      } finally { release(); await press; }
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(true);
+      expect(logout).toHaveBeenCalledOnce();
+    });
+
+    it.each(["connect", "disconnect"])("skips free status while %s owns the profile", async mode => {
+      const h = await panel();
+      h.save(undefined);
+      let release!: () => void;
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      vi.spyOn(keepAliveRunners, "claudeLogout").mockImplementation(async () => { await wait; return { code: 0 }; });
+      vi.spyOn(h.service, "signingIn").mockReturnValue(mode === "connect");
+      const disconnect = mode === "disconnect" ? h.fm.disconnectUsageSignin("Han2", "tab") : null;
+      try {
+        await h.press(false);
+        expect(h.status).not.toHaveBeenCalled();
+        expect(h.fallback).not.toHaveBeenCalled();
+      } finally { release(); await disconnect; }
+    });
+
     it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
       const h = await panel();
       const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));

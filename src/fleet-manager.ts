@@ -29043,7 +29043,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const action = this.usageRefreshAction(target);
       if (action === "status") {
         // No known expiry, so never arm a model fallback, even with a stale opt-in.
-        const outcome = await refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus);
+        const outcome = await this.withUsageSigninReservation(profile,
+          () => refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus));
+        if (!outcome) return "skip-status";
         result = outcome === "refreshed" ? "renewed" : outcome === "needs_sign_in" ? "ended" : "pending";
       } else {
         // Older tabs that never displayed the cost can only request an ordinary usage read.
@@ -29059,11 +29061,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
   }
 
-  async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
+  private async withUsageSigninReservation<T>(profile: string, run: () => Promise<T>): Promise<T | null> {
     const key = profile.toLowerCase();
     if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;
     this.usageSigninBusy.add(key);
-    try {
+    try { return await run(); }
+    finally { this.usageSigninBusy.delete(key); }
+  }
+
+  async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
+    return this.withUsageSigninReservation(profile, async () => {
       const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
         current: () => current() && this.usageSigninOffered(profile),
         fallback: dir => keepAliveRunners.claudeFallback(dir, dir, AbortSignal.timeout(30_000)),
@@ -29072,7 +29079,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (outcome === "transient") return "pending";
       if (refreshPanel) this.usageAfterSignIn();
       return "renewed";
-    } finally { this.usageSigninBusy.delete(key); }
+    });
   }
 
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
