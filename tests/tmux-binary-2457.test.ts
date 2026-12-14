@@ -6,8 +6,9 @@
  *    terminfo first, true colour, AGEND_TMUX for panes, never a caller's $TMUX; AgEnD's own -f config.
  * Isolation: temp dirs; no tmux runs.
  */
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -115,6 +116,87 @@ describe("on: the bundled tmux", () => {
     const dir = join(p.agendHome, "tmux");
     expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);   // neither the destination nor a .tmp
   });
+
+  it("S-404: concurrent first copy does not delete dest — on EEXIST/ENOTEMPTY it re-verifies dest and uses it", () => {
+    const p = pkg();
+    const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
+    const dest = join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`);
+    let raced = false, winnerBinIno = 0, winnerTerminfoIno = 0;
+    const r = resolveTmux({
+      env: {},
+      packageDir: p.dir,
+      hostId: "linux-x64",
+      agendHome: p.agendHome,
+      renameSync: (from, to) => {
+        if (!raced && String(to) === dest) {
+          raced = true;
+          // Simulate another process publishing a valid copy at dest right before our rename.
+          mkdirSync(join(dest, "bin"), { recursive: true });
+          mkdirSync(join(dest, "share", "terminfo", "t"), { recursive: true });
+          cpSync(p.bin, join(dest, "bin", "tmux"));
+          chmodSync(join(dest, "bin", "tmux"), 0o755);
+          writeFileSync(join(dest, "share", "terminfo", "t", "tmux-256color"), "terminfo");
+          winnerBinIno = statSync(join(dest, "bin", "tmux")).ino;
+          winnerTerminfoIno = statSync(join(dest, "share", "terminfo", "t", "tmux-256color")).ino;
+        }
+        renameSync(from, to);
+      },
+    });
+    expect(raced).toBe(true);
+    expect(r.binary).toBe(join(dest, "bin", "tmux"));
+    // The winning process's files were never removed or replaced.
+    expect(statSync(r.binary).ino).toBe(winnerBinIno);
+    expect(statSync(join(r.terminfo!, "t", "tmux-256color")).ino).toBe(winnerTerminfoIno);
+    expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
+  });
+
+  it("S-404: when a corrupt dest appears before rename, it is moved aside and replaced with the verified copy", () => {
+    const p = pkg();
+    const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
+    const dest = join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`);
+    let injected = false;
+    const r = resolveTmux({
+      env: {},
+      packageDir: p.dir,
+      hostId: "linux-x64",
+      agendHome: p.agendHome,
+      renameSync: (from, to) => {
+        if (!injected && String(to) === dest) {
+          injected = true;
+          mkdirSync(join(dest, "bin"), { recursive: true });
+          writeFileSync(join(dest, "bin", "tmux"), "#!/bin/sh\necho corrupt\n");
+        }
+        renameSync(from, to);
+      },
+    });
+    expect(injected).toBe(true);
+    expect(createHash("sha256").update(readFileSync(r.binary)).digest("hex")).toBe(sha);
+    expect(readFileSync(join(r.terminfo!, "t", "tmux-256color"), "utf8")).toBe("terminfo");
+    expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
+  });
+
+  it("S-404: 6 parallel processes resolving the same cold agendHome all succeed with zero leftover staging dirs", async () => {
+    const p = pkg();
+    const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
+    const modUrl = new URL("../src/tmux-binary.ts", import.meta.url).href;
+    const script = `import { resolveTmux } from ${JSON.stringify(modUrl)}; const r = resolveTmux({ env: {}, packageDir: ${JSON.stringify(p.dir)}, hostId: "linux-x64", agendHome: ${JSON.stringify(p.agendHome)} }); console.log(JSON.stringify(r));`;
+    const tsxBin = join(process.cwd(), "node_modules", ".bin", "tsx");
+    const runOne = () => new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+      const child = spawn(tsxBin, ["--eval", script], { env: { ...process.env, AGEND_TMUX_BIN: undefined } });
+      let out = "", err = "";
+      child.stdout.on("data", c => { out += c; });
+      child.stderr.on("data", c => { err += c; });
+      child.on("close", code => resolve({ code, out, err }));
+    });
+    const results = await Promise.all(Array.from({ length: 6 }, runOne));
+    for (const r of results) {
+      expect(r.code, r.err).toBe(0);
+      const parsed = JSON.parse(r.out.trim());
+      expect(parsed.binary).toBe(join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`, "bin", "tmux"));
+    }
+    expect(createHash("sha256").update(readFileSync(join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`, "bin", "tmux"))).digest("hex")).toBe(sha);
+    expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
+  }, 30_000);
 });
 
 describe("on: socket, environment, config, attach", () => {
