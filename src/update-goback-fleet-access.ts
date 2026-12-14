@@ -19,7 +19,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from "yaml";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
 const FLEET_YAML = "fleet.yaml";
@@ -86,11 +86,189 @@ function keptMode(restored: Mode | undefined, current: Mode | undefined): Mode |
   return (restored ?? current) === "locked" ? "locked" : undefined;
 }
 
+interface ParsedWebGrant { node: YAMLMap; instances: string[]; level?: "chat" | "trusted" }
+interface ParsedWebAccess {
+  guests?: {
+    node: YAMLMap;
+    enabled?: boolean;
+    chat?: boolean;
+    openInstances?: Map<string, { node: YAMLSeq; items: string[] }>;
+    grants?: Map<string, ParsedWebGrant>;
+    grantsNode?: YAMLMap;
+  };
+  verifiedAuthority?: {
+    node: YAMLMap;
+    enabled?: boolean;
+    named_link?: boolean;
+    quick_link?: boolean;
+    loopback_only?: boolean;
+  };
+  publicLink?: {
+    node: YAMLMap;
+    allow_public?: boolean;
+  };
+}
+
+function readBoolField(map: YAMLMap, key: string, where: string): boolean | undefined {
+  const v = map.get(key);
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "boolean") throw new Unsure(`${where}.${key} isn't a boolean`);
+  return v;
+}
+
+function readStringSeq(v: unknown, where: string): { node: YAMLSeq; items: string[] } {
+  if (!isSeq(v) || v.items.some(i => !isScalar(i) || typeof i.value !== "string")) throw new Unsure(`${where} isn't a list of strings`);
+  return { node: v, items: v.items.map(i => (i as { value: string }).value) };
+}
+
+function webAccessOf(doc: Document, label: string): ParsedWebAccess {
+  const out: ParsedWebAccess = {};
+  const root = doc.contents;
+  if (root === null || root === undefined) return out;
+  if (!isMap(root)) throw new Unsure(`${label} has an unknown shape`);
+  const web = root.get("web", true);
+  if (web === undefined || web === null) return out;
+  if (!isMap(web)) throw new Unsure(`${label}'s web isn't a map`);
+
+  const guests = web.get("guests", true);
+  if (guests !== undefined && guests !== null) {
+    if (!isMap(guests)) throw new Unsure(`${label}'s web.guests isn't a map`);
+    const enabled = readBoolField(guests, "enabled", `${label}'s web.guests`);
+    const chat = readBoolField(guests, "chat", `${label}'s web.guests`);
+    let openInstances: Map<string, { node: YAMLSeq; items: string[] }> | undefined;
+    const oi = guests.get("open_instances", true);
+    if (oi !== undefined && oi !== null) {
+      if (!isMap(oi)) throw new Unsure(`${label}'s web.guests.open_instances isn't a map`);
+      openInstances = new Map();
+      for (const pair of oi.items) {
+        if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.open_instances has a non-string key`);
+        openInstances.set(pair.key.value, readStringSeq(pair.value, `${label}'s web.guests.open_instances.${pair.key.value}`));
+      }
+    }
+    let grants: Map<string, ParsedWebGrant> | undefined;
+    const gr = guests.get("grants", true);
+    if (gr !== undefined && gr !== null) {
+      if (!isMap(gr)) throw new Unsure(`${label}'s web.guests.grants isn't a map`);
+      grants = new Map();
+      for (const pair of gr.items) {
+        if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.grants has a non-string key`);
+        if (!isMap(pair.value)) throw new Unsure(`${label}'s web.guests.grants.${pair.key.value} isn't a map`);
+        const inst = readStringSeq(pair.value.get("instances", true), `${label}'s web.guests.grants.${pair.key.value}.instances`);
+        const level = pair.value.get("level");
+        if (level !== undefined && level !== null && level !== "chat" && level !== "trusted") {
+          throw new Unsure(`${label}'s web.guests.grants.${pair.key.value}.level is unknown`);
+        }
+        grants.set(pair.key.value, { node: pair.value, instances: inst.items, ...(level === "chat" || level === "trusted" ? { level } : {}) });
+      }
+    }
+    out.guests = { node: guests, ...(enabled !== undefined ? { enabled } : {}), ...(chat !== undefined ? { chat } : {}), ...(openInstances ? { openInstances } : {}), ...(grants ? { grants, grantsNode: gr as YAMLMap } : {}) };
+  }
+
+  const va = web.get("verified_authority", true);
+  if (va !== undefined && va !== null) {
+    if (!isMap(va)) throw new Unsure(`${label}'s web.verified_authority isn't a map`);
+    out.verifiedAuthority = {
+      node: va,
+      enabled: readBoolField(va, "enabled", `${label}'s web.verified_authority`),
+      named_link: readBoolField(va, "named_link", `${label}'s web.verified_authority`),
+      quick_link: readBoolField(va, "quick_link", `${label}'s web.verified_authority`),
+      loopback_only: readBoolField(va, "loopback_only", `${label}'s web.verified_authority`),
+    };
+  }
+
+  const pub = web.get("public_link", true);
+  if (pub !== undefined && pub !== null) {
+    if (!isMap(pub)) throw new Unsure(`${label}'s web.public_link isn't a map`);
+    out.publicLink = { node: pub, allow_public: readBoolField(pub, "allow_public", `${label}'s web.public_link`) };
+  }
+  return out;
+}
+
+function ensureMap(doc: Document, path: readonly string[]): YAMLMap {
+  if (doc.contents === null || doc.contents === undefined) doc.contents = doc.createNode({}) as unknown as YAMLMap;
+  let cur = doc.contents as unknown as YAMLMap;
+  for (const key of path) {
+    let next: unknown = cur.get(key, true);
+    if (next === undefined || next === null) {
+      next = doc.createNode({});
+      cur.set(key, next);
+    }
+    cur = next as YAMLMap;
+  }
+  return cur;
+}
+
+function applyWebWithdrawals(doc: Document, restored: ParsedWebAccess, current: ParsedWebAccess, changed: string[]): void {
+  const pushOnce = (k: string) => { if (!changed.includes(k)) changed.push(k); };
+  // web.guests: default enabled=false, chat=true
+  if (restored.guests?.enabled === true && current.guests?.enabled !== true) {
+    restored.guests.node.set("enabled", false);
+    pushOnce("web.guests.enabled");
+  }
+  if (current.guests?.chat === false && restored.guests?.chat !== false) {
+    const g = restored.guests?.node ?? ensureMap(doc, ["web", "guests"]);
+    g.set("chat", false);
+    pushOnce("web.guests.chat");
+  }
+  if (restored.guests?.openInstances) {
+    for (const [conn, rSeq] of restored.guests.openInstances) {
+      const allowed = new Set(current.guests?.openInstances?.get(conn)?.items ?? []);
+      const before = rSeq.node.items.length;
+      rSeq.node.items = rSeq.node.items.filter(i => allowed.has((i as { value: string }).value));
+      if (rSeq.node.items.length !== before) pushOnce(`web.guests.open_instances.${conn}`);
+    }
+  }
+  if (restored.guests?.grants && restored.guests.grantsNode) {
+    for (const [person, rGrant] of restored.guests.grants) {
+      const cGrant = current.guests?.grants?.get(person);
+      if (!cGrant) {
+        restored.guests.grantsNode.delete(person);
+        pushOnce("web.guests.grants");
+        continue;
+      }
+      const allowed = new Set(cGrant.instances);
+      const instSeq = rGrant.node.get("instances", true) as unknown as YAMLSeq;
+      const before = instSeq.items.length;
+      instSeq.items = instSeq.items.filter(i => allowed.has((i as { value: string }).value));
+      if (instSeq.items.length !== before) pushOnce("web.guests.grants");
+      if (rGrant.level === "trusted" && cGrant.level !== "trusted") {
+        if (cGrant.level === "chat") rGrant.node.set("level", "chat");
+        else rGrant.node.delete("level");
+        pushOnce("web.guests.grants");
+      }
+    }
+  }
+
+  // web.verified_authority: defaults enabled=true, named_link=true, quick_link=true, loopback_only=false
+  for (const key of ["enabled", "named_link", "quick_link"] as const) {
+    if (current.verifiedAuthority?.[key] === false && restored.verifiedAuthority?.[key] !== false) {
+      const va = restored.verifiedAuthority?.node ?? ensureMap(doc, ["web", "verified_authority"]);
+      va.set(key, false);
+      pushOnce(`web.verified_authority.${key}`);
+    }
+  }
+  if (current.verifiedAuthority?.loopback_only === true && restored.verifiedAuthority?.loopback_only !== true) {
+    const va = restored.verifiedAuthority?.node ?? ensureMap(doc, ["web", "verified_authority"]);
+    va.set("loopback_only", true);
+    pushOnce("web.verified_authority.loopback_only");
+  }
+
+  // web.public_link.allow_public: default true
+  if (current.publicLink?.allow_public === false && restored.publicLink?.allow_public !== false) {
+    const pub = restored.publicLink?.node ?? ensureMap(doc, ["web", "public_link"]);
+    pub.set("allow_public", false);
+    pushOnce("web.public_link.allow_public");
+  }
+}
+
 /** The restored document with the withdrawals applied, or null when nothing changes. Throws Unsure. */
 function plan(restoredPath: string, currentPath: string): { doc: Document; changed: string[] } | null {
   const doc = readDoc(restoredPath, `the ${FLEET_YAML} from before the update`);
+  const curDoc = readDoc(currentPath, `the current ${FLEET_YAML}`);
   const restored = accessOf(doc, `the ${FLEET_YAML} from before the update`);
-  const current = accessOf(readDoc(currentPath, `the current ${FLEET_YAML}`), `the current ${FLEET_YAML}`);
+  const current = accessOf(curDoc, `the current ${FLEET_YAML}`);
+  const restoredWeb = webAccessOf(doc, `the ${FLEET_YAML} from before the update`);
+  const currentWeb = webAccessOf(curDoc, `the current ${FLEET_YAML}`);
   const changed: string[] = [];
   for (const [key, r] of restored) {
     const c = current.get(key);
@@ -107,6 +285,7 @@ function plan(restoredPath: string, currentPath: string): { doc: Document; chang
       changed.push(`${key}.mode`);
     }
   }
+  applyWebWithdrawals(doc, restoredWeb, currentWeb, changed);
   return changed.length ? { doc, changed } : null;
 }
 

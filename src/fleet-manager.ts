@@ -2331,10 +2331,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On). Request-context isn't on this
-   * line yet (#4519), so nothing can be On; #4519's wiring replaces this with its installation state (S-261's gate).
+   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On).
+   * Reads live publication/boot state and falls back to durable DB inspection, failing closed on error.
    */
-  private updateRequestContextOn(): boolean { return false; }
+  private updateRequestContextOn(): boolean {
+    try {
+      const mode = this.requestContextPolicy?.installedMode?.();
+      if (mode !== undefined && mode !== null) return mode !== "off";
+      if (this.requestContextBoot) {
+        const initial = this.requestContextBoot.initial;
+        if (!initial || initial.mode !== "off") return true;
+      }
+      const persisted = readRequestContextBootState(this.dataDir);
+      return persisted !== null && persisted.mode !== "off";
+    } catch {
+      return true;
+    }
+  }
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;

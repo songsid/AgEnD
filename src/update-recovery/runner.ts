@@ -20,7 +20,7 @@
 import { join } from "node:path";
 import { acquireInstallLock, holderState, type InstallLock, type InstallLockDeps } from "../install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "../home-update-lock.js";
-import { identityOf } from "../install-ownership.js";
+import { identityOf, systemdIsUser } from "../install-ownership.js";
 import { finishClosing, readCurrent, readRunnerRecord, recoveryPlan, updaterState, writeRunnerRecord, type AttemptRecord, type JournalIo,
   type JournalRead, type LivenessDeps } from "../update-journal.js";
 import { kitDir, operatorCommand } from "./pre-start.js";
@@ -198,7 +198,7 @@ export function runnerLaunchCommand(home: string, attempt: AttemptRecord, uid: n
   const kit = kitDir(home, attempt.id);
   const runner = [join(kit, "node"), join(kit, "recover.cjs"), "--home", home, "--attempt", attempt.id, "--run"];
   if (service.kind === "systemd") {
-    return { command: "systemd-run", args: [...(uid !== 0 ? ["--user"] : []), `--unit=agend-update-recovery-${attempt.id}`, "--collect", "--property=KillMode=process", ...runner] };
+    return { command: "systemd-run", args: [...(systemdIsUser(service, uid) ? ["--user"] : []), `--unit=agend-update-recovery-${attempt.id}`, "--collect", "--property=KillMode=process", ...runner] };
   }
   return { command: "launchctl", args: ["submit", "-l", `com.agend.update-recovery.${attempt.id}`, "--", ...runner] };
 }
