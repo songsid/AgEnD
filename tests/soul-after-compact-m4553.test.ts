@@ -23,7 +23,7 @@ const dir = () => { const d = mkdtempSync(join(tmpdir(), "m4553-")); dirs.push(d
 function fleet(inst: Record<string, unknown>) {
   const root = dir(), outbox = new DeliveryOutbox(join(root, "outbox.db")); boxes.push(outbox);
   const self: any = Object.assign(Object.create(FleetManager.prototype), {
-    compactionsTold: new Map<string, number>(), webChatHistory: new WebChatHistory({ boot: "b1" }), deliveryOutbox: outbox,
+    compactionsTold: new Map<string, number>(), soulCompactPending: new Map(), webChatHistory: new WebChatHistory({ boot: "b1" }), deliveryOutbox: outbox,
     fleetConfig: { defaults: {}, instances: { lead: inst } }, emitSseEvent: vi.fn(), scheduleDeliveryOutboxPump: vi.fn(),
     logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() },
   });
@@ -58,26 +58,62 @@ describe("the reminder after a compaction the transcript recorded", () => {
   });
 });
 
-describe("after an AgEnD /compact", () => {
-  it("a backend whose compactions are not seen gets the reminder from the /compact; Claude Code and Codex from the compaction only", () => {
+describe("after an AgEnD /compact (Prism #5313: only once the daemon reports it written)", () => {
+  const followed = (backend: string) => {
     const f = fleet({ working_directory: workspace(), reread_soul_after_compact: true });
-    f.self.onCompactSent("lead", "kiro-cli");
-    expect(f.notices()).toHaveLength(1);
-    f.self.onCompactSent("lead", "claude-code");
-    f.self.onCompactSent("lead", "codex");
-    expect(f.notices()).toHaveLength(1);
+    const ipc = { connected: true };
+    f.self.instanceIpcClients = new Map([["lead", ipc]]);
+    const id = f.self.compactFollowId("lead", backend);
+    f.self.onCompactSent("lead", backend, id);
+    const report = (outcome: "written" | "not_written", from: unknown = ipc) => (FleetManager.prototype as any).soulCompactWritten.call(f.self, "lead", id, outcome === "written", from);
+    return { f, id, report, ipc };
+  };
+  it("accepted, then not written (cancelled, no pane): no notice", () => {
+    const { f, id, report } = followed("grok");
+    expect(id).toMatch(/^soul-compact:/);
+    expect(f.notices()).toEqual([]);                                   // the send alone tells nothing
+    report("not_written");
+    expect(f.notices()).toEqual([]);
+  });
+  it("written: one notice; the same report twice is still one; a report from another daemon is not taken", () => {
+    const { f, id, report } = followed("kiro-cli");
+    report("written", { other: true });                                // a daemon it was not sent to
+    expect(f.notices()).toEqual([]);
+    report("written"); report("written");
+    expect(f.notices().map((n: any) => n.key)).toEqual([`soul-after-compact:lead:compact-command:${id}`]);
+  });
+  it("Claude Code and Codex: no follow-up of the /compact at all (their compaction event sends it)", () => {
+    for (const backend of ["claude-code", "codex"]) {
+      const { f, id } = followed(backend);
+      expect(id).toBeNull();
+      expect(f.self.soulCompactPending.size).toBe(0);
+      expect(f.notices()).toEqual([]);
+    }
     expect([compactionVisible("claude-code"), compactionVisible("codex"), compactionVisible("grok"), compactionVisible("antigravity")]).toEqual([true, true, false, false]);
   });
-  it("compactInstance tells the fleet only when the /compact was sent", () => {
-    const sent: unknown[][] = [];
+  it("off: no follow-up id, nothing pending", () => {
+    const f = fleet({ working_directory: workspace() });
+    f.self.instanceIpcClients = new Map([["lead", {}]]);
+    expect(f.self.compactFollowId("lead", "grok")).toBeNull();
+  });
+  it("compactInstance asks the daemon for the write report for any caller, and tells the fleet only a sent /compact", () => {
+    const sent: unknown[][] = [], pasted: any[] = [];
     const ctx: any = { fleetConfig: { defaults: {}, instances: { lead: { backend: "grok" } } }, onCompactSent: (...a: unknown[]) => sent.push(a),
-      instanceIpcClients: new Map([["lead", { connected: true, send: () => true }]]), classicChannels: null };
+      compactFollowId: () => "soul-compact:fixed", instanceIpcClients: new Map([["lead", { connected: true, send: (m: any) => { pasted.push(m); return true; } }]]), classicChannels: null };
     const tc = new TopicCommands(ctx);
-    expect(tc.compactInstance("lead").sent).toBe(true);
-    expect(sent).toEqual([["lead", "grok"]]);
+    expect(tc.compactInstance("lead").sent).toBe(true);                 // a slash command: no web watch of its own
+    expect(pasted[0]).toMatchObject({ type: "raw_paste", context_reset: "compact", notify_written: "soul-compact:fixed" });
+    expect(sent).toEqual([["lead", "grok", "soul-compact:fixed"]]);
+    expect(tc.compactInstance("lead", undefined, () => "web-watch-1").sent).toBe(true);   // a web /compact keeps its watch's id
+    expect(pasted[1].notify_written).toBe("web-watch-1");
     ctx.instanceIpcClients.set("lead", { connected: true, send: () => false });
     expect(tc.compactInstance("lead").sent).toBe(false);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+  });
+  it("the fleet takes the report only from the daemon it came from (source pin of the IPC branch)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/if \(typeof msg\.id === "string" && this\.instanceIpcClients\.get\(name\) === ipc\) this\.soulCompactWritten\(name, msg\.id, msg\.outcome === "written", ipc\);/);
   });
 });
 

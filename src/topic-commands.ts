@@ -1193,10 +1193,10 @@ export class TopicCommands {
         // Refuse rather than cut: a truncated instruction is a different instruction.
         return { sent: false, text: t("compact.instructions_too_long", String(COMPACT_INSTRUCTIONS_MAX)) };
       }
-      const id = notify?.() ?? null;
+      const id = notify?.() ?? this.ctx.compactFollowId?.(instanceName, backend) ?? null;   // M-4553: a report for any caller
       const paste = (content: string) => {
         const sent = ipc.send({ type: "raw_paste", content, context_reset: "compact", ...(id ? { notify_written: id } : {}) }) !== false;
-        if (sent) this.ctx.onCompactSent?.(instanceName, backend);   // M-4553
+        if (sent) this.ctx.onCompactSent?.(instanceName, backend, id);   // M-4553: followed up once its write is reported
         return sent;
       };
       if (!custom) {
