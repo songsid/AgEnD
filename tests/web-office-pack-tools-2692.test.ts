@@ -187,6 +187,32 @@ describe("the agent's side: reading a pack", () => {
     return { work, state, outside, write, ctx: { workspace: work, stateDir: state, instance: "alpha" } };
   }
 
+  it("sweeps font A on replacement by C while keeping B for restore and C for use", () => {
+    const { state } = places();
+    const store = new OfficeSkinStore(state);
+    const { manifest, files } = SOURCE();
+    const pictures = Object.fromEntries([...files].map(([k, v]) => [k, v.toString("base64")]));
+    const fontFile = "title.woff2";
+    const dir = join(store.dir, "snug");
+    const fonts = () => readdirSync(dir).filter(name => name.endsWith(".woff2")).sort();
+    const save = (version: number) => {
+      const bytes = readFileSync("src/ui/shared/fonts/inter.woff2");
+      bytes.writeUInt16BE(version, 22); // WOFF2 minorVersion, keeping the font data intact
+      const checked = checkSkinUpload({ manifest, fontFile, files: { ...pictures, [fontFile]: bytes.toString("base64") } }, "test", version);
+      if (!checked.ok) throw new Error(checked.error);
+      expect(store.put(checked, { replace: version > 1 }).ok).toBe(true);
+      return checked.record.files[fontFile]!.id + ".woff2";
+    };
+    const a = save(1), b = save(2);
+    expect(fonts()).toEqual([a, b].sort());
+    const c = save(3);
+    expect(fonts()).toEqual([b, c].sort());
+    const cold = new OfficeSkinStore(state);
+    expect(cold.font("snug", fontFile)?.readUInt16BE(22)).toBe(3);
+    expect(cold.restore("snug").ok).toBe(true);
+    expect(cold.font("snug", fontFile)?.readUInt16BE(22)).toBe(2);
+  });
+
   it("carries one explicit font through folder and mapped uploads and pins it through replace and restore", async () => {
     const p = places(), dir = p.write(join(p.work, "art")), fontFile = "title.woff2";
     const bytes = readFileSync("src/ui/shared/fonts/inter.woff2");
