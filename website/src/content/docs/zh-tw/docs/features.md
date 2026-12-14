@@ -100,7 +100,7 @@ Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動�
 
 ## 後端、模型與登入
 
-Claude Code 和 Codex 啟用指令防護時，請分開執行切換目錄和刪除指令，並直接寫出要刪除的路徑。防護會擋下 `find -delete`、`find -exec rm`，以及變數可能為空的 `cd "$DIR"`。
+Claude Code、Codex 與 OpenCode 2 啟用指令防護時，請分開執行切換目錄和刪除指令，並直接寫出要刪除的路徑。防護會擋下 `find -delete`、`find -exec rm`，以及變數可能為空的 `cd "$DIR"`。
 
 - `/model` 和 `/effort` 用選單切換 instance 的模型和推理強度。
 - `/backend` 把 instance 換到主機上已安裝的另一個 CLI 後端：後端 → 模型 → 推理強度 → 確認。Instance 只重啟一次，而且是新的 session — 對話不會跨後端延續。
@@ -234,7 +234,8 @@ teams:
 | Antigravity CLI | 預設 MCP；設 `agent_mode: cli` 可改用 agend-agent 指令 |
 | Grok Build | 需要 Grok CLI 1.0.13 以上（`grok update`） |
 | Meta Muse Code | Escape 是取消；Ctrl+C 是離開 |
-| OpenCode | |
+| OpenCode（1.x） | 原有的 OpenCode 1.x 後端 |
+| OpenCode 2 | 獨立的主機後端（`opencode2`），另外安裝於 `~/.opencode/agend-v2`，保留原本的 1.x |
 
 每個後端都會透過自己的管道收到完整的 fleet 指示（system prompt 檔、`AGENTS.md`、它的 agent 設定）；MCP server 的 `instructions` 欄位只帶一份精簡的約定。見 [Fleet context 注入機制](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md#fleet-context-注入機制)。
 

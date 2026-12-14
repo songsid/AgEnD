@@ -482,6 +482,16 @@ function effectiveBackendForTarget(ctx: OutboundContext, instanceName: string): 
 
 // ── Handler implementations ─────────────────────────────────────────────
 
+/**
+ * S-405 (M-4547 P1-1): the instance hosting an external session of this name — never for a configured instance's own
+ * name. A stopped instance has no IPC, and a session elsewhere that once claimed its name must not receive what is sent
+ * to it (fleet-manager.ts refuses such a registration too; this holds even for one made before that check).
+ */
+export function externalSessionHost(ctx: Pick<OutboundContext, "fleetConfig" | "sessionRegistry">, name: string): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(ctx.fleetConfig?.instances ?? {}, name)) return undefined;
+  return ctx.sessionRegistry.get(name);
+}
+
 const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(SendToInstanceArgs, rawArgs, "send_to_instance");
   if (!v.ok) { respond(null, v.error); return; }
@@ -529,7 +539,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   let targetInstanceName = targetName;
 
   if (!targetIpc) {
-    const hostInstance = ctx.sessionRegistry.get(targetName);
+    const hostInstance = externalSessionHost(ctx, targetName);
     if (hostInstance) {
       targetIpc = ctx.instanceIpcClients.get(hostInstance);
       targetSession = targetName;
@@ -1102,7 +1112,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
       return;
     }
   }
-  const hostInstance = ctx.sessionRegistry.get(targetName);
+  const hostInstance = externalSessionHost(ctx, targetName);
   if (hostInstance) {
     respond({ name: targetName, type: "session", host: hostInstance, status: "running" });
     return;
@@ -2373,7 +2383,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const failed: string[] = [];
   const held: Array<{ target: string; authorization_id: string; authorization_state: string }> = [];
   for (const targetName of targetNames) {
-    const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : ctx.sessionRegistry.get(targetName);
+    const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : externalSessionHost(ctx, targetName);
     if (!hostInstance || !ctx.instanceIpcClients.has(hostInstance)) { failed.push(targetName); continue; }
 
     const correlationId = `bcast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

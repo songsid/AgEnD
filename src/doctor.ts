@@ -172,6 +172,12 @@ export async function collectDoctorReport(
   for (const id of backendIds) {
     // `mock` is an in-process test backend and deliberately has no CLI binary.
     if (id === "mock") continue;
+    if (id === "opencode2") {
+      const { diagnoseOpenCode2 } = await import("./backend/opencode2-probe.js");
+      const { status, detail } = await diagnoseOpenCode2();
+      add("Prerequisites", status, "OpenCode 2", detail);
+      continue;
+    }
     const backend = BACKENDS.find(item => item.id === id);
     if (!backend) {
       add("Prerequisites", "error", t("doctor.backend_label", id), t("doctor.backend_unknown"));

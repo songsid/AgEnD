@@ -266,7 +266,7 @@ import {
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
 import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
-import { binaryProbe } from "./binary-probe.js";
+import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
 import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
@@ -514,7 +514,7 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { managedOpenCode2Installed, managedOpenCode2Path } from "./backend/opencode2-probe.js";
 import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
@@ -13849,6 +13849,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await data.respond(t("classic.no_agent_start"));
         return;
       }
+      if (text.trimStart().startsWith("/raw") && !this.classicChannels?.isAdmin(data.userId)) {
+        await data.respond(t("cmd.admin_required", "/raw"));
+        return;
+      }
       const status = this.resolveStatusEmojisFor(name, adapterId, adapter);
       const replyMsgId = await data.respond(textForm(status.platform, status.received));
       const username = data.username ?? data.userId;
@@ -15052,12 +15056,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * `/login` must see it without requiring a restart or an explicit cache
    * invalidation call. The fresh answers also refresh the shared cache that
    * `/ui/backends` reads. #1490: async and bounded, never `which` on the event loop; a probe with no answer in time
-   * counts as not installed, as the old timeout did.
+   * counts as not installed, except that OpenCode 2 keeps its last verified result.
    */
   private async probeInstalledBackends(): Promise<Set<string>> {
     const entries = Object.entries(BACKEND_INSTALLATION_INFO);
-    const found = await Promise.all(entries.map(([, info]) => binaryProbe.probe(info.binary, { fresh: true })));
-    return new Set(entries.filter((_, i) => { const r = found[i]; return r.known && r.path !== null; }).map(([backend]) => backend));
+    const found = await Promise.all(entries.map(async ([backend, info]) => {
+      if (backend === "opencode2") {
+        // The PATH deadline alone doesn't cover private installs or version
+        // checks. Bound the whole chooser lookup, retaining only prior evidence.
+        const result = await runBeforeDeadline(
+          () => this.hostInstallBinaryPresent(backend, info.binary), Date.now() + PROBE_DEADLINE_MS,
+        );
+        return result.status === "fulfilled" ? result.value : !!this.backendAvailability.get(backend)?.path;
+      }
+      const result = await binaryProbe.probe(info.binary, { fresh: true });
+      return result.known && result.path !== null;
+    }));
+    return new Set(entries.filter((_, i) => found[i]).map(([backend]) => backend));
   }
 
   /**
@@ -18685,6 +18700,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return connection;
   }
 
+  /**
+   * S-405 (M-4547 P1-1): an external session on `instance`'s socket may take the name `sessionName` only when it is not
+   * a configured instance's — a session claiming stopped instance B's name would otherwise receive what is sent to B.
+   * Its own name (an external session reconnecting) stays free.
+   */
+  private externalSessionNameFree(sessionName: string, instance: string): boolean {
+    if (!Object.prototype.hasOwnProperty.call(this.fleetConfig?.instances ?? {}, sessionName)) return true;
+    this.logger.warn({ sessionName, instanceName: instance }, "Refused an external session claiming a configured instance's name");
+    return false;
+  }
+
   private async connectIpcToInstanceInternal(name: string): Promise<void> {
     // Close existing client to prevent socket leak on reconnect
     const existing = this.instanceIpcClients.get(name);
@@ -18727,13 +18753,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (msg.type === "mcp_ready") {
           // Register external sessions (sessionName differs from instance name)
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && sessionName !== name) {
+          if (sessionName && sessionName !== name && this.externalSessionNameFree(sessionName, name)) {
             this.sessionRegistry.set(sessionName, name);
             this.logger.info({ sessionName, instanceName: name }, "Registered external session");
           }
         } else if (msg.type === "session_disconnected") {
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && this.sessionRegistry.has(sessionName)) {
+          // S-405: a socket ends only the sessions it registered, never another instance's.
+          if (sessionName && this.sessionRegistry.get(sessionName) === name) {
             this.sessionRegistry.delete(sessionName);
             this.logger.info({ sessionName, instanceName: name }, "Unregistered external session");
           }
@@ -18742,7 +18769,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // race where mcp_ready arrived before fleet manager connected and query_sessions
           // fired before the MCP server reconnected.
           const sender = msg.senderSessionName as string | undefined;
-          if (sender && sender !== name && !this.sessionRegistry.has(sender)) {
+          if (sender && sender !== name && !this.sessionRegistry.has(sender) && this.externalSessionNameFree(sender, name)) {
             this.sessionRegistry.set(sender, name);
             this.logger.info({ sessionName: sender, instanceName: name }, "Registered external session");
           }
@@ -20427,7 +20454,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (restrictedRoute && Array.isArray(args.previews) && args.previews.length) { respond(null, "File previews are not available in restricted rooms; use the room's own attachments"); return; }
     let replyBookkeeping = Promise.resolve();
     const restrictedExtras = restrictedRoute || originatingCall ? {
-      ...(restrictedRoute ? { prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
+      ...(restrictedRoute ? { exactChannel: true, prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
       downloadAttachment: (id: string) => this.downloadRoomAttachment(instanceName, id) } : {}),
       replyFinished: () => replyBookkeeping,
       beforeSend: () => {
@@ -30597,8 +30624,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
-  /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
+  /** Whether the fleet can find this CLI, including a managed installation outside PATH. */
   isCliInstalled(backend: string): boolean {
+    if (backend === "opencode2") {
+      const verified = this.backendAvailability.get(backend)?.path;
+      if (managedOpenCode2Installed()) return true;
+      if (!verified || verified === managedOpenCode2Path()) return false;
+      try { accessSync(verified, fsConstants.X_OK); return statSync(verified).isFile(); } catch { return false; }
+    }
     const info = BACKEND_INSTALLATION_INFO[backend];
     const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
     if (selected) {
@@ -30619,7 +30652,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
-    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
+    if (backend === "opencode2") {
+      const path = await resolveBackendBinary(backend);
+      return path === undefined ? !!this.backendAvailability.get(backend)?.path : path !== null;
+    }
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
@@ -33297,9 +33333,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let strategy: "runtime" | "restart" | "unsupported" = "unsupported";
     let supported: string[] = [];
     try {
-      const backend = createBackend(backendName, this.getInstanceDir(instanceName));
-      strategy = backend.getEffortStrategy?.() ?? "unsupported";
-      supported = backend.getEffortLevels?.() ?? [];
+      if (backendName === "opencode2") {
+        // Apply against the same model-specific list shown by Settings.
+        ({ strategy, levels: supported } = this.instanceEffortMetadata(instanceName));
+      } else {
+        const backend = createBackend(backendName, this.getInstanceDir(instanceName));
+        strategy = backend.getEffortStrategy?.() ?? "unsupported";
+        supported = backend.getEffortLevels?.() ?? [];
+      }
     } catch { /* treated as unsupported below */ }
 
     if (strategy === "unsupported" || supported.length === 0) {
@@ -33320,6 +33361,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.fleetConfig?.instances[instanceName]) {
       (this.fleetConfig.instances[instanceName] as { effort?: string }).effort = applied;
       this.saveFleetConfig();
+    } else if (!this.classicChannels?.setEffortByInstance(instanceName, applied)) {
+      return t("effort.persist_failed", instanceName);
     }
 
     // M-3180: a CLI with a verified in-session switch (CLI_RUNTIME_SWITCH) — typed when it can be, confirmed, else restarted.
@@ -33361,7 +33404,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * M-4467: one Claude agent's effort, for its running session only — never the profile's default. The daemon changes it
    * through the CLI's picker when the pane is idle (a turn is never interrupted) and says whether the CLI's statusline
-   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort (fleet.yaml holds it). A
+   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort saved in fleet.yaml or classicBot.yaml. A
    * reply waits CLAUDE_EFFORT_REPLY_MS: an agent busy longer is told it takes effect at its next idle, and the change (or
    * its restart) finishes then.
    */
@@ -33369,7 +33412,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return t("effort.not_running", instanceName);
     const pin = opts?.current ?? this.lifecyclePin(instanceName);
-    const saved = !!this.fleetConfig?.instances[instanceName];            // the launch carries it (a ClassicBot room's does not)
+    const saved = !!this.fleetConfig?.instances[instanceName]
+      || this.classicChannels?.getAll().some(room => room.instanceName === instanceName && room.effort === level);
     const id = `effort-${randomUUID()}`;
     const outcome = new Promise<Record<string, unknown>>(resolve => {
       this.runtimeSwitchWaiters.set(id, r => resolve(r as unknown as Record<string, unknown>));

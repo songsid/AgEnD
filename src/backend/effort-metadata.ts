@@ -13,11 +13,19 @@ export const EFFORT_CAPABILITIES = {
   antigravity: { strategy: "runtime", levels: ["low", "medium", "high"] },
   muse: { strategy: "runtime", levels: ["low", "medium", "high", "xhigh", "max"] },
   codex: { strategy: "restart" },
+  opencode2: { strategy: "restart", levels: ["low", "medium", "high", "xhigh"] },
 } as const;
 
 export interface EffortMetadata {
   strategy: "runtime" | "restart" | "unsupported";
   levels: string[];
+}
+
+// OpenCode 2.5.1's models command lists IDs only. These two entries
+// advertise the same four named efforts in the Google AI Plan catalog.
+export function openCode2Efforts(model?: string | null): readonly string[] {
+  return model === "google-ai-plan/gemini-4-neon" || model === "google-ai-plan/gemini-4-hydrogen"
+    ? EFFORT_CAPABILITIES.opencode2.levels : [];
 }
 
 /**
@@ -39,7 +47,8 @@ export function readEffortMetadata(backend: string, instanceDir: string, model?:
   // The model's own levels when its catalog says (claude: the account API's `capabilities.effort`; grok: its
   // models_cache.json). `[]` is a model with no effort setting; null (no cache, an alias, a model it does not list)
   // keeps the backend's list.
-  const own = backend === "claude-code" ? readClaudeEffortLevels(model ?? null, getAgendHome(), catalogProfile ?? null)
+  const own = backend === "opencode2" ? [...openCode2Efforts(model)]
+    : backend === "claude-code" ? readClaudeEffortLevels(model ?? null, getAgendHome(), catalogProfile ?? null)
     : backend === "grok" ? readGrokEffortLevels(model ?? null) : null;
   if (own) return own.length > 0 ? { strategy: capability.strategy, levels: own } : { strategy: "unsupported", levels: [] };
   return { strategy: capability.strategy, levels: [...capability.levels] };

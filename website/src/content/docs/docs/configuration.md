@@ -148,8 +148,8 @@ instances:
 | `backend` | string | `claude-code` | `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
 | `model` | string | — | Model override; format follows the backend |
 | `model_failover` | string[] | — | Models to fall back to, in order, on a rate limit |
-| `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts. Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |
-| `display_name` | string | — | Name the agent shows under |
+| `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`. Passed at every launch where the installed CLI takes it, clamped to what it accepts (OpenCode 2: `low`/`medium`/`high`/`xhigh` for Gemini 4 Neon and Hydrogen on Google AI Plan, applies on restart). Otherwise the CLI's own setting is used and the Log tab says why. `/effort` changes it from chat |
+| `display_name` | string | — | Name the agent shows under. On Claude Code 2.1.76 and newer (host launches), also passed via `--name` (or the agent name when unset, up to 60 columns) to title the conversation; `/rename` titles are kept |
 | `description` | string | — | What this agent is for |
 | `tags` | string[] | — | Capability tags, used for discovery |
 | `topic_id` | number \| string | auto-created | Telegram topic or Discord thread |
@@ -169,7 +169,7 @@ instances:
 | `systemPrompt` | string | — | Extra instructions, inline or `file:path` (relative to `working_directory`) |
 | `workflow` | string \| false | `builtin` | `builtin`, `file:path`, inline text, or `false` |
 | `pre_task_command` | string | — | Pasted before every user message |
-| `skipPermissions` | boolean | `true` unless `false` | Skip the CLI's own permission prompts, with each backend's flag |
+| `skipPermissions` | boolean | `true` unless `false` | Skip the CLI's own permission prompts, with each backend's flag. OpenCode 2 runs shell commands and accesses files outside the project without asking by default; set `false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode |
 | `startup_timeout_ms` | number | `25000` | How long the CLI gets to come up |
 | `log_level` | string | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `lightweight` | boolean | `false` | Skip non-essential subsystems |
