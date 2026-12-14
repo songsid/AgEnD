@@ -1194,7 +1194,11 @@ export class TopicCommands {
         return { sent: false, text: t("compact.instructions_too_long", String(COMPACT_INSTRUCTIONS_MAX)) };
       }
       const id = notify?.() ?? null;
-      const paste = (content: string) => ipc.send({ type: "raw_paste", content, context_reset: "compact", ...(id ? { notify_written: id } : {}) }) !== false;
+      const paste = (content: string) => {
+        const sent = ipc.send({ type: "raw_paste", content, context_reset: "compact", ...(id ? { notify_written: id } : {}) }) !== false;
+        if (sent) this.ctx.onCompactSent?.(instanceName, backend);   // M-4553
+        return sent;
+      };
       if (!custom) {
         if (!paste(base)) return { sent: false, text: t("compact.not_connected") };
         return { sent: true, text: t("compact.sent", base) };

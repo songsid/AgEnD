@@ -233,6 +233,11 @@ export interface InstanceConfig {
    */
   mcp_servers_in_hub_answers?: boolean;
   /**
+   * M-4553 (#5301): after this agent's conversation is compacted, AgEnD tells it to read its soul.md before it continues.
+   * Unset or false: off. Read by the fleet when a compaction is seen (soul-after-compact.ts).
+   */
+  reread_soul_after_compact?: boolean;
+  /**
    * Tool-progress detail shown in the channel processing bubble.
    * "standard" shows semantic labels with no shell arguments;
    * "verbose" adds truncated command previews; "off" disables the list.

@@ -42,6 +42,8 @@ export function isProbeableRouteTarget(target: RouteTarget): boolean {
  * FleetManager implements this and passes `this` to extracted handlers.
  */
 export interface FleetContext {
+  /** M-4553: an AgEnD /compact was sent to this agent's CLI (its backend), so the fleet can follow it up. */
+  onCompactSent?(instanceName: string, backend: string): void;
   readonly adapter: ChannelAdapter | null;
   readonly adapters?: Map<string, ChannelAdapter>;
   readonly fleetConfig: FleetConfig | null;

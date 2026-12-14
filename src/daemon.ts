@@ -9882,6 +9882,9 @@ export class Daemon extends EventEmitter {
     else if (update.cross_instance_visibility === null) delete this.config.cross_instance_visibility;
     if (Number.isInteger(update.board_cards_at_once) && (update.board_cards_at_once as number) >= 1) this.config.board_cards_at_once = update.board_cards_at_once as number;
     else if (update.board_cards_at_once === null) delete this.config.board_cards_at_once;
+    // M-4553: the fleet reads it when a compaction is seen; kept current here.
+    if (typeof update.reread_soul_after_compact === "boolean") this.config.reread_soul_after_compact = update.reread_soul_after_compact;
+    else if (update.reread_soul_after_compact === null) delete this.config.reread_soul_after_compact;
     // The fleet reads it at each tool call; kept current here for the next spawn's tool menu.
     if (typeof update.office_access === "boolean") this.config.office_access = update.office_access;
     else if (update.office_access === null) delete this.config.office_access;

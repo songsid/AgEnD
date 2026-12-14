@@ -35,6 +35,7 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
+import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
 import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
@@ -31254,6 +31255,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return room ? `room:${room.channelId}:${room.adapterId ?? ""}` : null;
   }
 
+  /**
+   * M-4553 (#5301): an AgEnD /compact went to this agent. Where its CLI's compactions are seen (compactionVisible), the
+   * compaction event itself sends the reminder (one per compaction); elsewhere the /compact is all there is to go by.
+   */
+  onCompactSent(name: string, backend: string): void {
+    if (compactionVisible(backend)) return;
+    this.remindSoulAfterCompact(name, `compact-command:${Date.now()}`);
+  }
+  /**
+   * M-4553: tell an agent to read its soul.md after a compaction, when it asked for that (`reread_soul_after_compact`) and
+   * keeps one. A system notice through the normal delivery path: it waits for the agent to be idle (after the compaction
+   * itself), and its key makes it one per compaction.
+   */
+  private remindSoulAfterCompact(name: string, compactionKey: string): void {
+    try {
+      const inst = this.fleetConfig?.instances?.[name];
+      if (inst?.reread_soul_after_compact !== true || !this.deliveryOutbox || !soulMemoryKept(inst.working_directory)) return;
+      if (this.deliveryOutbox.admitSystemNotice(name, `soul-after-compact:${name}:${compactionKey}`, SOUL_AFTER_COMPACT_NOTICE)) this.scheduleDeliveryOutboxPump();
+    } catch (err) { this.logger.warn({ err, name }, "Could not queue the soul.md reminder after a compaction"); }
+  }
+
   /** Push an SSE event to all connected Web UI clients. */
   /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
   private compactionsTold = new Map<string, number>();
@@ -31261,6 +31283,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const c = compactionFromMessage(msg);
     if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
     this.compactionsTold.set(name, c.at);
+    // M-4553: a compaction this agent's own transcript recorded (automatic or AgEnD's /compact) — one soul.md reminder.
+    this.remindSoulAfterCompact(name, `compaction:${c.at}`);
     const compaction = webCompactionOf(c)!;
     // Prism on #5179: told after rows that came after it (a reply recorded before the transcript was read, or while Codex's
     // size after was awaited) — it stands before the first of them (`before`; the page orders by it). Its own id is new.

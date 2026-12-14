@@ -1,0 +1,65 @@
+/**
+ * M-4553 (#5301): the agent's "Read soul.md after a compaction" switch — saved with the agent form (off unless true,
+ * written only when changed), its note where AgEnD can't see the AI tool's own compactions, and the suggestion for
+ * General and the task board's leader (while it is off; a suggestion only).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+// @ts-expect-error — a JS module of the app, with no types
+import { agentForm, agentPatch } from "../src/ui/settings-model.js";
+
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } });
+async function load(language: string) {
+  const pg = page({ url: "http://127.0.0.1:19280/settings/agents", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+  const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
+  return { pg, mod: await import("/ui/js/agent-soul-reminder.js") };
+}
+
+describe("saved with the agent form", () => {
+  it("off unless true; written only when it changes", () => {
+    const inst: any = { working_directory: "/w" };
+    const form: any = agentForm(inst, {}, "lead");
+    expect(form.reread_soul_after_compact).toBe(false);
+    expect(agentPatch(form, inst, {}, null, null)).toEqual({});
+    expect(agentPatch({ ...form, reread_soul_after_compact: true }, inst, {}, null, null)).toEqual({ reread_soul_after_compact: true });
+    const on: any = { working_directory: "/w", reread_soul_after_compact: true };
+    expect(agentPatch({ ...agentForm(on, {}, "lead"), reread_soul_after_compact: false }, on, {}, null, null)).toEqual({ reread_soul_after_compact: false });
+  });
+});
+
+describe("the field", () => {
+  it("the switch saves through set(); Claude Code shows no 'can't see' note, another AI tool does", async () => {
+    const { pg, mod } = await load("en");
+    const calls: unknown[] = [];
+    const set = (k: string) => (v: unknown) => calls.push([k, v]);
+    await pg.mount(h(mod.SoulReminderField, { f: { reread_soul_after_compact: false }, set, backend: "claude-code" })); await settle(5);
+    const box = pg.root.querySelector("#ag-soul-reminder") as any;
+    expect(box.checked).toBe(false);
+    expect(pg.root.textContent).toContain("Read soul.md after a compaction");
+    expect(pg.root.querySelector("[data-soul-not-seen]")).toBeNull();
+    box.checked = true; fire(box, "change"); await settle(5);
+    expect(calls).toEqual([["reread_soul_after_compact", true]]);
+    await pg.unmount();
+    await pg.mount(h(mod.SoulReminderField, { f: {}, set, backend: "grok" })); await settle(5);
+    expect(pg.root.querySelector("[data-soul-not-seen]")?.textContent).toContain("only after a /compact sent from AgEnD");
+  });
+  it("the suggestion: for General and the board's leader, while off; never for others (zh-TW)", async () => {
+    const { pg, mod } = await load("zh-TW");
+    const fleet = { task_board: { leader: "lead" } };
+    expect([mod.soulReminderSuggested(fleet, "lead", false), mod.soulReminderSuggested(fleet, "general", true), mod.soulReminderSuggested(fleet, "worker", false)])
+      .toEqual([true, true, false]);
+    await pg.mount(h(mod.SoulReminderField, { f: {}, set: () => () => {}, backend: "claude-code", suggested: true })); await settle(5);
+    expect(pg.root.querySelector("[data-soul-suggested]")?.textContent).toBe("建議這個 Agent 開啟：常有人跟它長時間對話。");
+    expect(pg.root.textContent).toContain("壓縮對話後讀 soul.md");
+    await pg.unmount();
+    await pg.mount(h(mod.SoulReminderField, { f: { reread_soul_after_compact: true }, set: () => () => {}, backend: "claude-code", suggested: true })); await settle(5);
+    expect(pg.root.querySelector("[data-soul-suggested]")).toBeNull();
+  });
+  it("the page's list of backends whose compactions are seen matches the fleet's", async () => {
+    const { mod } = await load("en");
+    const { COMPACTION_VISIBLE_BACKENDS } = await import("../src/soul-after-compact.js");
+    expect([...mod.COMPACTION_VISIBLE].sort()).toEqual([...COMPACTION_VISIBLE_BACKENDS].sort());
+  });
+});
