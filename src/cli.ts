@@ -2086,6 +2086,17 @@ program
       return;
     }
 
+    // Check before any wait and again under the home lock on each install path.
+    const { linuxInstallRefusal } = await import("./linux-runtime-downgrade.js");
+    const checkLinux = () => linuxInstallRefusal(DATA_DIR, pkgVersion, targetVersion);
+    const linuxRefusal = checkLinux();
+    if (linuxRefusal) {
+      console.error(linuxRefusal);
+      failUpdateRecord(linuxRefusal);
+      process.exitCode = 1;
+      return;
+    }
+
     // ── Check if npm global needs sudo (read-only; decides the nvm path the preflight judges) ──
     let needsSudo = false;
     let npmPrefixFound: string | null = null;                                                      // M-3770 Phase 2's prefix
@@ -2270,7 +2281,7 @@ program
       // the one npm installs into, so the fleet it restarts is admitted under this hold.
       let installerPrefix: string | null = npmPrefixFound;
       try { if (npmPrefixFound) installerPrefix = realpathSync(npmPrefixFound); } catch { /* as found */ }
-      const held = takeHome(pkg, installerPrefix);
+      const held = takeHome(pkg, installerPrefix) ?? checkLinux();
       if (held) { refuseUpdate(held); return; }
       console.log(`\n  Updating AgEnD v${pkgVersion} → v${targetVersion} (its own installer)...\n`);
       markOwnUpdate();
@@ -2361,7 +2372,7 @@ program
           try { ensureAgendHome(DATA_DIR); } catch (err) { return { ok: false as const, path: DATA_DIR, reason: `the AgEnD home ${DATA_DIR} could not be made (${(err as Error).message})` }; }
           // Prism #5177 (round 3): this install's home lock — the one held since the command began when it names this prefix,
           // else swapped, the journal read again under it — before npm changes anything. Held until this process exits.
-          const homeRefused = takeHome(pkg, installPrefix);
+          const homeRefused = takeHome(pkg, installPrefix) ?? checkLinux();
           if (homeRefused) return { ok: false as const, path: DATA_DIR, reason: homeRefused };
           markOwnUpdate();
           sharedWrite("its download", () => setUpdateProgressStage(DATA_DIR, "downloading"));
