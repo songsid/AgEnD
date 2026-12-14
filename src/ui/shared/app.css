@@ -1010,6 +1010,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .sub-topic-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; color: var(--text-2); }
 .sub-topic-notice p { margin: 0; }
 .sub-topic-of { display: inline-flex; gap: 6px; align-items: center; }
+/* M-4521: a refusal's words with Open on the idle sub-topic (the form, the archived notice); the form's folder note, folded. */
+.sub-topic-refusal { margin: 0; }
+.sub-topic-notice .sub-topic-refusal { flex-basis: 100%; }
+.sub-topic-start .sub-topic-folder { margin: var(--s-2) 0 0; color: var(--text-2); }
+.sub-topic-start .sub-topic-folder > summary { cursor: pointer; }
+.sub-topic-start .field > .feedback.error { display: block; margin-top: 4px; }
 /* Each line is a row (.st-ln); the line breaks between rows are text for copying, not extra rows. */
 .msg.status-line .st-text { border-left: 2px solid var(--border); padding-left: var(--s-3); }
 .msg.status-line .st-ln { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

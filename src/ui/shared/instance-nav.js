@@ -39,6 +39,9 @@ register("subTopicNav", {
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
+/** M-4521 (Lumen's walk, item 2): a sub-topic's title, its name everywhere on the page; "" for any other row. The
+ *  instance name stays in Agent details only. */
+const subTopicTitle = (it) => (subTopicParent(it) && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
@@ -168,7 +171,8 @@ export function instanceTooltip(it) {
   const line = (key, value) => tn(key, { value });
   const lines = [];
   const name = nameOf(it);
-  if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
+  if (subTopicTitle(it)) lines.push(subTopicTitle(it));
+  else if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
   else lines.push(name);
   lines.push(line("tooltipBackend", backendLabel(it.backend)));
   if (it.runtime) lines.push(`Runtime: ${runtimeLabel(it.runtime)}`);
@@ -354,6 +358,8 @@ export function firstCharacter(text) {
 }
 /** What a row is called: the display name when it has one, else the instance name (shown on hover and in Details). */
 export function labelOf(it) {
+  const sub = subTopicTitle(it);
+  if (sub) return sub;
   const d = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   return d || nameOf(it);
 }
@@ -434,6 +440,8 @@ onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set
  */
 export function namesOf(it, primary = namesStore.get().primary) {
   const real = nameOf(it);
+  const sub = subTopicTitle(it);
+  if (sub) return { primary: sub, secondary: "" };
   const nick = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   if (!nick || nick === real) return { primary: real, secondary: "" };
   return primary === "instance" ? { primary: real, secondary: nick } : { primary: nick, secondary: real };
@@ -925,7 +933,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}

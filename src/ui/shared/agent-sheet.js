@@ -19,7 +19,7 @@ import { Dialog } from "./ui-dialog.js";
 import { Icon } from "./ui-icons.js";
 import { setTextSize, textSizeStore, TEXT_SIZES, usageOffered } from "./header-tools.js";
 import { UsageDialog } from "./usage-dialog.js";
-import { supportsInstanceFeature } from "./instance-nav.js";
+import { labelOf, supportsInstanceFeature } from "./instance-nav.js";
 import { assetUrl } from "./asset-url.js";
 import { timeText } from "./clock-text.js";
 
@@ -94,7 +94,9 @@ export function AgentSheet({ name, inst, current, items = [], extra = [], chat =
   // Agent details: the page's own item (the chat's), else a way there from View and Log; none on Details itself.
   const details = by("details") || (current !== "details" && supportsInstanceFeature(inst, "details")
     ? { key: "details", icon: "info", onSelect: () => navigate(detailsPath(name)) } : null);
-  return html`<${Dialog} title=${t("agentSheet.sheet", name)} onClose=${onClose} cls="chat-sheet">
+  // M-4521 (item 2): a sub-topic's sheet is titled by its title (labelOf), never its id.
+  const titled = inst && typeof inst.parent === "string" && inst.parent && inst.sub_topic ? labelOf(inst) : name;
+  return html`<${Dialog} title=${t("agentSheet.sheet", titled)} onClose=${onClose} cls="chat-sheet">
     ${targetLabel ? html`<h3 class="menu-heading chat-sheet-head">${targetLabel}</h3>` : null}
     <div class="chat-sheet-tiles">
       ${current !== "chat" ? tile("chat", t("app.chat"), () => navigate(chatPath(name))) : null}

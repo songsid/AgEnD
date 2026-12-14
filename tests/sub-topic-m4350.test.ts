@@ -63,14 +63,14 @@ describe("sub-topic record and text", () => {
     const three: Record<string, InstanceConfig> = { dev: { working_directory: "/w" } as InstanceConfig };
     for (let i = 1; i <= 3; i++) three[`dev-sub${i}`] = child("dev", { title: `T${i}` });
     const idle = (n: string) => n === "dev-sub2" ? 1 : 100;
-    expect(capRefusal(three, "dev", idle)).toBe("dev already has 3 open sub-topics. Close one first. The one idle longest is T2.");
+    expect(capRefusal(three, "dev", idle)).toBe("dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.");
     // Reopening one of them doesn't count itself; an archived one never counts.
     expect(capRefusal(three, "dev", idle, "dev-sub1")).toBeNull();
     three["dev-sub3"] = child("dev", { state: "archived" });
     expect(capRefusal(three, "dev", idle)).toBeNull();
     const fleet: Record<string, InstanceConfig> = {};
     for (let p = 0; p < 5; p++) for (let i = 1; i <= 2; i++) fleet[`a${p}-sub${i}`] = child(`a${p}`, { title: `A${p}.${i}` });
-    expect(capRefusal(fleet, "b", n => n === "a3-sub2" ? 0 : 9)).toBe("This Fleet already has 10 open sub-topics. Close one first. The one idle longest is A3.2 (a3).");
+    expect(capRefusal(fleet, "b", n => n === "a3-sub2" ? 0 : 9)).toBe("This Fleet already has 10 open sub-topics. Archive one first. The one idle longest is A3.2 (a3).");
   });
 
   it("keeps the newest messages within 30 and 16 KB", () => {
@@ -233,7 +233,7 @@ describe("SubTopicController", () => {
 
   it("refuses a missing title, a child's own sub-topic and a full cap, creating nothing", async () => {
     const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev"), "dev-sub2": child("dev"), "dev-sub3": child("dev", { title: "Old" }) } });
-    expect(await h.ctl.start({ parent: "dev", title: "  ", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_TITLE_REFUSAL });
+    expect(await h.ctl.start({ parent: "dev", title: "  ", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" });
     expect(await h.ctl.start({ parent: "dev-sub1", title: "x", startedBy: "Ann" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL });
     expect(h.ctl.propose("dev-sub1", { title: "x" })).toEqual({ error: SUB_TOPIC_DEPTH_REFUSAL });
     const capped = await h.ctl.start({ parent: "dev", title: "x", startedBy: "Ann" });
@@ -282,7 +282,7 @@ describe("SubTopicController", () => {
     await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
     expect(h.calls.woken).toContain("dev-sub1");
     expect(h.calls.told.at(-1)?.[1]).toMatch(/^Write the conclusion of this sub-topic for dev:/);
-    expect(h.calls.lines.at(-1)).toMatchObject({ i: "dev", t: "Sub-topic closed: A\nWe chose X.", kind: "closed", meta: { conclusion: "We chose X." } });
+    expect(h.calls.lines.at(-1)).toMatchObject({ i: "dev", t: "Sub-topic archived: A\nWe chose X.", kind: "closed", meta: { conclusion: "We chose X." } });
     expect(h.ctl.heldNotes("dev").block).toContain("- Closed: A (dev-sub1). Conclusion: We chose X.");
     expect(h.calls.paused).toContain("dev-sub1");
     expect(h.instances["dev-sub1"]?.sub_topic).toMatchObject({ state: "archived", archived_by: "close" });
@@ -321,7 +321,7 @@ describe("SubTopicController", () => {
     h.ctl.close("dev-sub1");
     await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
     expect(h.state.now - T0).toBeGreaterThanOrEqual(10 * 60_000);
-    expect(h.calls.lines.at(-1)?.t).toBe("Sub-topic closed: A\nIt closed without a conclusion, because the conclusion turn didn't finish.");
+    expect(h.calls.lines.at(-1)?.t).toBe("Sub-topic archived: A\nIt was archived without a conclusion, because the conclusion turn didn't finish.");
     expect(h.ctl.heldNotes("dev").block).toContain("- Closed without a conclusion: A (dev-sub1)");
   });
 
@@ -393,7 +393,7 @@ describe("SubTopicController", () => {
     h.state.reply = "Done.";
     await h.ctl.sweep();
     await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
-    expect(h.calls.lines.find(l => l.i === "dev")?.t).toBe("Sub-topic closed: t\nDone.");
+    expect(h.calls.lines.find(l => l.i === "dev")?.t).toBe("Sub-topic archived: t\nDone.");
     expect(h.calls.told.map(([n]) => n)).toEqual(["dev-sub1"]);                    // no conclusion turn for the orphan
     // The orphan's close finished (archived), and retention deleted it in the same sweep.
     expect(h.calls.removed).toEqual([["gone-sub1", false]]);
@@ -612,7 +612,7 @@ describe("Prism #5126 r1: races and boundaries", () => {
   it("8: a branch from a message that is gone starts nothing", async () => {
     const h = harness();
     h.state.missingAnchors.add("b-9");
-    expect(await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann", branchMessage: "b-9" })).toEqual({ error: "That message is no longer in the chat." });
+    expect(await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann", branchMessage: "b-9" })).toEqual({ error: "That message is no longer in the chat.", code: "sub_topic_message_gone" });
     expect(h.calls.created).toEqual([]);
     expect(h.calls.git).toEqual([]);
   });

@@ -100,25 +100,42 @@ export function subTopicBranch(parent: string, title: string, child: string): st
   return `sub/${parent}/${slug || child}`;
 }
 
+/** A refusal the web page words by its code (the text stays for agents, logs and an older page). */
+export interface SubTopicRefusal { error: string; code?: string; limit?: number; idle?: { child: string; title: string; parent: string } }
+/** A D8 cap refusal: its text (E1/E2), its code, and the open child idle longest (the page links it). */
+export interface SubTopicCapRefusal extends SubTopicRefusal {
+  code: "sub_topic_cap_agent" | "sub_topic_cap_fleet";
+  limit: number;
+  idle: { child: string; title: string; parent: string };
+}
+
 /**
  * The D8 caps, asked before a start or a reopen. Null when it may open, else the refusal (leader copy PASS, E1/E2),
  * naming the open child idle longest. `idleSince(name)` is when the child was last active (ms).
  */
-export function capRefusal(instances: Instances, parent: string, idleSince: (name: string) => number, reopening?: string): string | null {
+export function capRefusalOf(instances: Instances, parent: string, idleSince: (name: string) => number, reopening?: string): SubTopicCapRefusal | null {
   const open = Object.entries(instances).flatMap(([name, config]) => {
     const r = subTopicOf(config);
     return r && isOpen(r) && name !== reopening ? [{ name, parent: config.parent!, title: r.title }] : [];
   });
   const oldest = (list: typeof open) => list.reduce((a, b) => idleSince(b.name) < idleSince(a.name) ? b : a);
+  const idle = (o: (typeof open)[number]) => ({ child: o.name, title: o.title, parent: o.parent });
   const mine = open.filter(c => c.parent === parent);
   if (mine.length >= SUB_TOPIC_OPEN_PER_AGENT) {
-    return `${parent} already has ${SUB_TOPIC_OPEN_PER_AGENT} open sub-topics. Close one first. The one idle longest is ${oldest(mine).title}.`;
+    const o = oldest(mine);
+    return { code: "sub_topic_cap_agent", limit: SUB_TOPIC_OPEN_PER_AGENT, idle: idle(o),
+      error: `${parent} already has ${SUB_TOPIC_OPEN_PER_AGENT} open sub-topics. Archive one first. The one idle longest is ${o.title}.` };
   }
   if (open.length >= SUB_TOPIC_OPEN_PER_FLEET) {
     const o = oldest(open);
-    return `This Fleet already has ${SUB_TOPIC_OPEN_PER_FLEET} open sub-topics. Close one first. The one idle longest is ${o.title} (${o.parent}).`;
+    return { code: "sub_topic_cap_fleet", limit: SUB_TOPIC_OPEN_PER_FLEET, idle: idle(o),
+      error: `This Fleet already has ${SUB_TOPIC_OPEN_PER_FLEET} open sub-topics. Archive one first. The one idle longest is ${o.title} (${o.parent}).` };
   }
   return null;
+}
+/** The refusal's text alone (see capRefusalOf). */
+export function capRefusal(instances: Instances, parent: string, idleSince: (name: string) => number, reopening?: string): string | null {
+  return capRefusalOf(instances, parent, idleSince, reopening)?.error ?? null;
 }
 
 /** E3/E4 (leader copy PASS). */

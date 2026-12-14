@@ -11,43 +11,54 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { namesOf } from "/assets/instance-nav.js";
 
 register("subTopic", {
   en: {
     branchHere: "Branch into a sub-topic", newSub: "New sub-topic", formTitle: "New sub-topic of {0}", title: "Title", brief: "Brief (optional)",
+    titleExample: "For example: Compare the two log formats", briefExample: "For example: what to decide, and what to leave alone", folder: "Folder",
     briefHint: "What the sub-topic is for. It starts from {0}'s last messages up to this point, plus this brief.",
     folderGit: "It works in its own worktree, on a new branch {0} from {1}'s current commit.",
     folderPlain: "{0}'s folder isn't a git repository, so the sub-topic gets an empty folder of its own. It can read {0}'s files. Use it for discussion.",
     start: "Start", cancel: "Cancel", starting: "Starting the sub-topic…",
     proposes: "{0} proposes a sub-topic: {1}", notNow: "Not now", startedBy: "Started by {0}.", notStarted: "Not started.",
     chip: "Sub-topics · {0}", none: "No open sub-topics.", archivedList: "Archived sub-topics",
-    started: "Sub-topic started: {0}", open: "Open", closed: "Sub-topic closed: {0}",
-    noConclusion: "It closed without a conclusion, because the conclusion turn didn't finish.",
+    started: "Sub-topic started: {0}", open: "Open", closed: "Sub-topic archived: {0}",
+    noConclusion: "It was archived without a conclusion, because the conclusion turn didn't finish.",
     uncommitted: "Its worktree has uncommitted changes in {0}. They stay there.",
     archivedIdle: "Sub-topic archived after 24 hours idle: {0}", reopened: "Sub-topic reopened: {0}",
-    of: "Sub-topic of {0}", close: "Close sub-topic",
-    closeAsk: "Close this sub-topic? {0} writes a conclusion for {1}, then pauses. Its folder and branch stay, and you can reopen it.",
-    closeGo: "Close", writing: "Writing the conclusion…", archived: "This sub-topic is archived. Reopen it to continue.", reopen: "Reopen",
+    of: "Sub-topic of {0}", close: "Archive sub-topic", up: "Back to {0}",
+    closeAsk: "Archive this sub-topic? {0} first writes a conclusion for {1}. Its folder and branch stay, and you can reopen it.",
+    closeGo: "Archive", writing: "Writing the conclusion…", archived: "This sub-topic is archived. Reopen it to continue.", reopen: "Reopen",
     needTitle: "Give the sub-topic a title.",
-    settingsNote: "This is a sub-topic of {0} and takes its settings from it. You can close it or delete it here.",
+    settingsNote: "This is a sub-topic of {0} and takes its settings from it. You can archive it or delete it here.",
+    firstLine: "It starts from {0}'s conversation and carries its recent messages and the brief.",
+    capAgent: "{0} already has {1} open sub-topics. Archive one first. The one idle longest is {2}.",
+    capFleet: "This Fleet already has {0} open sub-topics. Archive one first. The one idle longest is {1}, a sub-topic of {2}.",
+    messageGone: "That message is no longer in the chat.", menuItem: "Sub-topic: {0}",
   },
   "zh-TW": {
     branchHere: "從這裡開子主題", newSub: "新增子主題", formTitle: "{0} 的新子主題", title: "標題", brief: "說明（選填）",
+    titleExample: "例如：比較兩種記錄格式", briefExample: "例如：要決定什麼、哪些不要動", folder: "資料夾",
     briefHint: "這個子主題要做什麼。它會帶著 {0} 到這裡為止的最近訊息，加上這段說明開始。",
     folderGit: "它在自己的 worktree 裡工作，使用從 {1} 目前的 commit 開出的新分支 {0}。",
     folderPlain: "{0} 的資料夾不是 git 儲存庫，所以子主題會有自己的空資料夾。它可以讀 {0} 的檔案，適合用來討論。",
     start: "開始", cancel: "取消", starting: "正在開始子主題…",
     proposes: "{0} 提議開一個子主題：{1}", notNow: "先不要", startedBy: "已由 {0} 開始。", notStarted: "未開始。",
     chip: "子主題 · {0}", none: "目前沒有進行中的子主題。", archivedList: "已封存的子主題",
-    started: "子主題已開始：{0}", open: "開啟", closed: "子主題已結束：{0}",
-    noConclusion: "它結束時沒有結論，因為寫結論的那一輪沒有完成。",
+    started: "子主題已開始：{0}", open: "開啟", closed: "子主題已封存：{0}",
+    noConclusion: "封存時沒有結論，因為寫結論的那一輪沒有完成。",
     uncommitted: "它的 worktree 在 {0} 有尚未提交的變更，都會留在那裡。",
     archivedIdle: "子主題閒置 24 小時，已封存：{0}", reopened: "子主題已重新開啟：{0}",
-    of: "{0} 的子主題", close: "結束子主題",
-    closeAsk: "要結束這個子主題嗎？{0} 會為 {1} 寫一份結論，然後暫停。它的資料夾和分支都會保留，之後可以重新開啟。",
-    closeGo: "結束", writing: "正在寫結論…", archived: "這個子主題已封存。重新開啟後就能繼續。", reopen: "重新開啟",
+    of: "{0} 的子主題", close: "封存子主題", up: "回到 {0}",
+    closeAsk: "要封存這個子主題嗎？{0} 會先為 {1} 寫一份結論。它的資料夾和分支都會保留，之後可以重新開啟。",
+    closeGo: "封存", writing: "正在寫結論…", archived: "這個子主題已封存。重新開啟後就能繼續。", reopen: "重新開啟",
     needTitle: "請替子主題取個標題。",
-    settingsNote: "這是 {0} 的子主題，設定沿用 {0}。你可以在這裡結束或刪除它。",
+    settingsNote: "這是 {0} 的子主題，設定沿用 {0}。你可以在這裡封存或刪除它。",
+    firstLine: "從 {0} 的對話開始，帶著最近的訊息和說明。",
+    capAgent: "{0} 已經有 {1} 個進行中的子主題，請先封存一個。閒置最久的是「{2}」。",
+    capFleet: "這個 Fleet 已經有 {0} 個進行中的子主題，請先封存一個。閒置最久的是 {2} 的「{1}」。",
+    messageGone: "那則訊息已經不在對話裡了。", menuItem: "子主題：{0}",
   },
 });
 const ts = (key, ...v) => t(`subTopic.${key}`, ...v);
@@ -72,13 +83,39 @@ export function branchPreview(parent, title) {
   return `sub/${parent}/${slug || "…"}`;
 }
 
+/** The agent named `name` in the page's status rows, or null. */
+const instOf = (name) => (appStore.get().instances || []).find((i) => i && i.name === name) || null;
+/** M-4521 (item 2): what the page calls an agent — a sub-topic by its title (namesOf does that), any other by the name
+ *  the person chose to lead. */
+export function shownAs(name, inst = instOf(name)) { return (inst && namesOf(inst).primary) || name; }
+
 async function post(path, body) {
   let res = null, data = {};
   try {
     res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     data = await res.json().catch(() => ({}));
   } catch (err) { return { ok: false, error: err?.message || t("app.failed") }; }
-  return res.ok ? { ok: true, ...data } : { ok: false, status: res.status, error: typeof data.error === "string" && data.error ? data.error : t("app.failed") };
+  if (res.ok) return { ok: true, ...data };
+  const idle = data.idle && typeof data.idle === "object" && ["child", "title", "parent"].every((k) => typeof data.idle[k] === "string") ? data.idle : null;
+  return { ok: false, status: res.status, error: typeof data.error === "string" && data.error ? data.error : t("app.failed"),
+    ...(typeof data.code === "string" ? { code: data.code } : {}), ...(Number.isInteger(data.limit) ? { limit: data.limit } : {}), ...(idle ? { idle } : {}) };
+}
+
+// ── refusals (M-4521 item 1): worded by their code in the page's language, with the idle sub-topic's Open ──
+/** A refusal's words: by its code (a cap, a missing title, a message gone), else the server's text. */
+export function refusalText(r) {
+  const idle = r && r.idle;
+  if (r && r.code === "sub_topic_cap_agent" && idle && Number.isInteger(r.limit)) return ts("capAgent", shownAs(idle.parent), r.limit, idle.title);
+  if (r && r.code === "sub_topic_cap_fleet" && idle && Number.isInteger(r.limit)) return ts("capFleet", r.limit, idle.title, shownAs(idle.parent));
+  if (r && r.code === "sub_topic_title") return ts("needTitle");
+  if (r && r.code === "sub_topic_message_gone") return ts("messageGone");
+  return String((r && r.error) || t("app.failed"));
+}
+/** A refusal in a dialog or a notice: its words, and Open on the sub-topic idle longest (a cap names one). */
+function Refusal({ r, onOpen }) {
+  const child = r && r.idle && SAFE_NAME.test(r.idle.child || "") && /^sub_topic_cap_/.test(r.code || "") ? r.idle.child : "";
+  return html`<p class="feedback error sub-topic-refusal" role="alert">${refusalText(r)}${child ? html` <a class="st-link" href=${chatPath(child)}
+    onClick=${(e) => { e.preventDefault(); onOpen(child); }}>${ts("open")}</a>` : null}</p>`;
 }
 
 // ── the start form (A3–A10) ────────────────────────────────────────────────────
@@ -107,34 +144,42 @@ export function SubTopicStartHost({ name }) {
     branchMessage=${open.branchMessage} onClose=${closeStart} />` : null;
 }
 
+/**
+ * M-4521 (item 9, 10): the title's error under the title (the field marked), an example in each field, the folder note
+ * folded under Folder, and Starting… in the form while it runs (no toast left behind after the child opens or a refusal).
+ */
 export function SubTopicStartDialog({ parent, branchMessage = null, onClose }) {
   const [title, setTitle] = useState(""), [brief, setBrief] = useState("");
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [busy, setBusy] = useState(false), [missing, setMissing] = useState(false), [refusal, setRefusal] = useState(null);
   const [repo, setRepo] = useState(repoKnown.has(parent) ? repoKnown.get(parent) : null);
   useEffect(() => { let live = true; void parentRepo(parent).then((r) => { if (live) setRepo(r); }); return () => { live = false; }; }, [parent]);
   async function go() {
     if (busy) return;
-    if (!title.trim()) { setError(ts("needTitle")); return; }
-    setBusy(true); setError("");
-    toast(ts("starting"));
+    if (!title.trim()) { setMissing(true); return; }
+    setBusy(true); setRefusal(null);
     const r = await post("/ui/sub-topics/start", { parent, title: title.trim(), ...(brief.trim() ? { brief: brief.trim() } : {}), ...(branchMessage ? { branch_message: branchMessage } : {}) });
     setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { if (r.code === "sub_topic_title") setMissing(true); else setRefusal(r); return; }
     onClose();
     if (typeof r.child === "string" && r.child) navigate(chatPath(r.child));
   }
-  const folder = repo === true ? ts("folderGit", branchPreview(parent, title), parent) : repo === false ? ts("folderPlain", parent) : "";
-  return html`<${Dialog} title=${ts("formTitle", parent)} onClose=${onClose} busy=${busy} cls="sub-topic-start"
+  const openIdle = (child) => { onClose(); navigate(chatPath(child)); };
+  const shown = shownAs(parent);
+  const folder = repo === true ? ts("folderGit", branchPreview(parent, title), shown) : repo === false ? ts("folderPlain", shown) : "";
+  return html`<${Dialog} title=${ts("formTitle", shown)} onClose=${onClose} busy=${busy} cls="sub-topic-start"
     actions=${html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${ts("cancel")}</button>
       <button type="button" class="btn btn-primary" disabled=${busy} onClick=${go}>${ts("start")}</button>`}>
     <label class="field"><span>${ts("title")}</span>
-      <input type="text" value=${title} maxLength=${100} autocomplete="off" autofocus=${true} aria-invalid=${error && !title.trim() ? "true" : undefined}
-        onInput=${(e) => { setTitle(e.target.value); if (error) setError(""); }} onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) go(); }} /></label>
+      <input type="text" value=${title} maxLength=${100} autocomplete="off" autofocus=${true} placeholder=${ts("titleExample")}
+        aria-invalid=${missing ? "true" : undefined} aria-describedby=${missing ? "sub-topic-title-error" : undefined}
+        onInput=${(e) => { setTitle(e.target.value); if (missing) setMissing(false); }} onKeyDown=${(e) => { if (e.key === "Enter" && !e.isComposing) go(); }} />
+      ${missing ? html`<small id="sub-topic-title-error" class="feedback error" role="alert">${ts("needTitle")}</small>` : null}</label>
     <label class="field"><span>${ts("brief")}</span>
-      <textarea rows=${4} maxLength=${4000} value=${brief} onInput=${(e) => setBrief(e.target.value)}></textarea>
-      <small class="hint">${ts("briefHint", parent)}</small></label>
-    ${folder ? html`<p class="note" data-sub-topic-folder=${repo ? "git" : "plain"}>${folder}</p>` : null}
-    ${error ? html`<p class="feedback error" role="alert">${error}</p>` : null}
+      <textarea rows=${4} maxLength=${4000} value=${brief} placeholder=${ts("briefExample")} onInput=${(e) => setBrief(e.target.value)}></textarea>
+      <small class="hint">${ts("briefHint", shown)}</small></label>
+    ${folder ? html`<details class="sub-topic-folder"><summary>${ts("folder")}</summary><p class="note" data-sub-topic-folder=${repo ? "git" : "plain"}>${folder}</p></details>` : null}
+    ${busy ? html`<p class="note" role="status">${ts("starting")}</p>` : null}
+    ${refusal ? html`<${Refusal} r=${refusal} onOpen=${openIdle} />` : null}
   </${Dialog}>`;
 }
 
@@ -147,8 +192,7 @@ export function SubTopicChip({ name, inst }) {
   // None open: the header's New sub-topic (A2). Some: the chip (C1) lists them, with New sub-topic under them.
   if (!open.length) return html`<button type="button" class="sub-topic-hd sub-topic-new" onClick=${() => openSubTopicStart(name)}>${ts("newSub")}</button>`;
   const items = [
-    ...(open.length ? open.map((c) => ({ key: `sub:${c.name}`, label: c.sub_topic.title, onSelect: () => navigate(chatPath(c.name)) }))
-      : [{ key: "none", label: ts("none"), disabled: true }]),
+    ...open.map((c) => ({ key: `sub:${c.name}`, label: c.sub_topic.title, onSelect: () => navigate(chatPath(c.name)) })),
     { key: "new", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
   ];
   // M-4429: its list in the top layer, placed to fit — the header clips what it holds (the chip's list was cut off).
@@ -160,6 +204,31 @@ export function archivedMenuItems(name, inst, instances, onOpen) {
   if (!mayStartSubTopic(inst) || !childrenOf(instances, name, ["archived"]).length) return [];
   return [{ key: "archivedSubTopics", label: ts("archivedList"), icon: "clock", onSelect: onOpen }];
 }
+/**
+ * M-4521 (items 3, 11): the chat ⋯ menu's sub-topic items. A child: Back to its parent, and Archive sub-topic while open.
+ * A parent: on a narrow screen (the header's chip and links don't fit there) its open sub-topics and New sub-topic; and
+ * Archived sub-topics when there are some.
+ */
+export function subTopicMenuItems(name, inst, instances, { narrow = false, onArchived = () => {} } = {}) {
+  if (guestPage() || !inst) return [];
+  const sub = subTopicOf(inst);
+  if (sub) {
+    return [
+      { key: "subTopicUp", label: ts("up", shownAs(inst.parent)), icon: "up", onSelect: () => navigate(chatPath(inst.parent)) },
+      sub.state === "open" ? { key: "subTopicArchive", label: ts("close"), icon: "clock", onSelect: () => { void closeSubTopic(name); } } : null,
+    ].filter(Boolean);
+  }
+  if (!mayStartSubTopic(inst)) return [];
+  return [
+    ...(narrow ? [
+      ...childrenOf(instances, name, ["open", "closing"]).map((c) => ({ key: `sub:${c.name}`, label: ts("menuItem", c.sub_topic.title), icon: "chat", onSelect: () => navigate(chatPath(c.name)) })),
+      { key: "subTopicNew", label: ts("newSub"), icon: "plus", onSelect: () => openSubTopicStart(name) },
+    ] : []),
+    ...archivedMenuItems(name, inst, instances, onArchived),
+  ];
+}
+/** Whether a chat ⋯ item is one of subTopicMenuItems' (a phone's sheet gives them rows of their own). */
+export function isSubTopicMenuItem(item) { return !!item && typeof item.key === "string" && /^(sub:|subTopic|archivedSubTopics$)/.test(item.key); }
 export function ArchivedSubTopicsDialog({ name, onClose }) {
   const app = useStore(appStore);
   const list = childrenOf(app.instances, name, ["archived"]);
@@ -171,38 +240,39 @@ export function ArchivedSubTopicsDialog({ name, onClose }) {
 }
 
 // ── the child's header line (D1, D2–D5) and archived notice (D6, D7) ───────────
-/** Close sub-topic: asked first (D3, D4), then the server's close (the conclusion turn runs there). */
-function useClose(name, parent) {
-  const [busy, setBusy] = useState(false);
-  const close = async () => {
-    if (busy) return;
-    if (!await confirmDialog({ title: ts("close"), message: ts("closeAsk", name, parent), confirmLabel: ts("closeGo") })) return;
-    setBusy(true);
+/** Children whose Archive is being asked or posted: a second click (the header, Settings or the ⋯ menu) does nothing. */
+const archiving = createStore({});
+/** Archive sub-topic (M-4521 item 8: archive / reopen): asked first (D3, D4), then the server's close (the conclusion turn runs there). */
+export async function closeSubTopic(name) {
+  const inst = instOf(name);
+  if (archiving.get()[name] || !subTopicOf(inst)) return;
+  archiving.set((s) => ({ ...s, [name]: true }));
+  try {
+    if (!await confirmDialog({ title: ts("close"), message: ts("closeAsk", shownAs(name, inst), shownAs(inst.parent)), confirmLabel: ts("closeGo") })) return;
     const r = await post("/ui/sub-topics/close", { child: name });
-    setBusy(false);
-    if (!r.ok) toast(r.error, false);
-  };
-  return [busy, close];
+    if (!r.ok) toast(refusalText(r), false);
+  } finally { archiving.set((s) => { const next = { ...s }; delete next[name]; return next; }); }
 }
+const useArchiving = (name) => !!useStore(archiving)[name];
 
-/** On a child's chat: "Sub-topic of <parent>" (its chat), and Close sub-topic while open (Writing the conclusion… while closing). */
+/** On a child's chat: "Sub-topic of <parent>" (its chat), and Archive sub-topic while open (Writing the conclusion… while closing). */
 export function SubTopicChildLine({ name, inst }) {
   const sub = subTopicOf(inst);
-  const [busy, close] = useClose(name, inst && inst.parent);
+  const busy = useArchiving(name);
   if (!sub) return null;
-  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", inst.parent)}</a>
-    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${close}>${ts("close")}</button>`
+  return html`<span class="sub-topic-of"><a class="sub-topic-hd" href=${chatPath(inst.parent)}>${ts("of", shownAs(inst.parent))}</a>
+    ${guestPage() ? null : sub.state === "open" ? html`<button type="button" class="sub-topic-hd" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>`
       : sub.state === "closing" ? html`<span class="sub-topic-hd" role="status">${ts("writing")}</span>` : null}</span>`;
 }
-/** Settings, on a child's own page (D9): it takes its settings from its parent; Close sub-topic while open. */
+/** Settings, on a child's own page (D9): it takes its settings from its parent; Archive sub-topic while open. */
 export function SubTopicSettingsNote({ name }) {
   const app = useStore(appStore);
   const inst = (app.instances || []).find((i) => i && i.name === name);
   const sub = subTopicOf(inst);
-  const [busy, close] = useClose(name, inst && inst.parent);
+  const busy = useArchiving(name);
   if (!sub) return null;
-  return html`<p class="s-info sub-topic-settings"><span aria-hidden="true">ⓘ</span><span>${ts("settingsNote", inst.parent)}</span>
-    ${sub.state === "open" && !guestPage() ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${close}>${ts("close")}</button>` : null}</p>`;
+  return html`<p class="s-info sub-topic-settings"><span aria-hidden="true">ⓘ</span><span>${ts("settingsNote", shownAs(inst.parent))}</span>
+    ${sub.state === "open" && !guestPage() ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => closeSubTopic(name)}>${ts("close")}</button>` : null}</p>`;
 }
 
 /** Whether a child's composer is shown: only while it is open. */
@@ -210,21 +280,26 @@ export function composerOpen(inst) {
   const sub = subTopicOf(inst);
   return !sub || sub.state === "open";
 }
-/** Above a closed child's composer: archived → the notice and Reopen; closing → Writing the conclusion…. */
+/** M-4521 (item 10): a sub-topic's empty chat says where it starts from; "" for any other chat. */
+export function subTopicFirstLine(inst) {
+  return subTopicOf(inst) ? ts("firstLine", shownAs(inst.parent)) : "";
+}
+/** Above a closed child's composer: archived → the notice and Reopen (a refusal there, with Open on the idle one); closing → Writing the conclusion…. */
 export function SubTopicNotice({ name, inst }) {
   const sub = subTopicOf(inst);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [refusal, setRefusal] = useState(null);
   if (!sub || sub.state === "open") return null;
   if (sub.state === "closing") return html`<div class="sub-topic-notice" role="status"><p>${ts("writing")}</p></div>`;
   const reopen = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy(true); setRefusal(null);
     const r = await post("/ui/sub-topics/reopen", { child: name });
     setBusy(false);
-    if (!r.ok) toast(r.error, false);
+    if (!r.ok) setRefusal(r);
   };
   return html`<div class="sub-topic-notice" role="status"><p>${ts("archived")}</p>
-    ${guestPage() ? null : html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${reopen}>${ts("reopen")}</button>`}</div>`;
+    ${guestPage() ? null : html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${reopen}>${ts("reopen")}</button>`}
+    ${refusal ? html`<${Refusal} r=${refusal} onOpen=${(child) => navigate(chatPath(child))} />` : null}</div>`;
 }
 
 // ── status-line cards (C4–C10, B1–B4), drawn by the thread (chat-thread.js opts.statusCard) ──
@@ -268,7 +343,7 @@ export function subTopicCardHtml(x, parent) {
     }
     case "proposal": {
       const p = proposalsStore.get()[parent]?.get(s.proposal);
-      const head = line(ts("proposes", parent, s.title));
+      const head = line(ts("proposes", shownAs(parent), s.title));
       if (p && p.state === "started") return `${head}<p class="sub-topic-answer">${esc(ts("startedBy", p.by || ""))}${openLink(p.child)}</p></div>`;
       if (p && p.state === "declined") return `${head}<p class="sub-topic-answer">${esc(ts("notStarted"))}</p></div>`;
       if (guestPage() || !SAFE_NAME.test(s.proposal || "")) return `${head}</div>`;
@@ -286,7 +361,7 @@ export async function subTopicThreadAction(arg, el, parent) {
   const box = el && el.closest ? el.closest(".sub-topic-actions") : null;
   for (const b of box ? box.querySelectorAll("button") : []) b.disabled = true;
   const r = await post("/ui/sub-topics/proposal", { parent, id: m[2], action: m[1] });
-  if (!r.ok) { toast(r.error, false); for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false; }
+  if (!r.ok) { toast(refusalText(r), false); for (const b of box ? box.querySelectorAll("button") : []) b.disabled = false; }
   await loadProposals(parent, true);
   if (r.ok && m[1] === "start" && typeof r.child === "string" && r.child) navigate(chatPath(r.child));
 }
