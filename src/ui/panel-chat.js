@@ -1028,7 +1028,7 @@ function threadEntry(name, doc) {
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
     deleteOutgoing: (clientId) => store.deleteOutgoing(name, clientId),
-    cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId),
+    ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
     startReply: (x) => { store.startReply(name, x); composerField(name)?.focus(); },

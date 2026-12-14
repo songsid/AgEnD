@@ -463,6 +463,37 @@ describe("M-4524 item 17: upload progress real bar and Cancel", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("stale-tab safety: hub-room-thread imports abortUpload via namespace and panel-chat gates cancelOutgoing", () => {
+    const threadSrc = readFileSync(join(process.cwd(), "src", "ui", "hub-room-thread.js"), "utf8");
+    const namedImport = threadSrc.match(/import \{[^}]*\} from "\.\/hub-attachments\.js";/)?.[0] || "";
+    expect(namedImport).not.toContain("abortUpload");
+    expect(threadSrc).toContain('import * as hubAttachments from "./hub-attachments.js";');
+    expect(threadSrc).toContain("hubAttachments.abortUpload?.(");
+    const panelSrc = readFileSync(join(process.cwd(), "src", "ui", "panel-chat.js"), "utf8");
+    expect(panelSrc).toContain('typeof store.cancelOutgoing === "function"');
+  });
+
+  it("forgetHubOutbox aborts in-flight composer chip and sending-bubble uploads on session boundary", async () => {
+    const threadMod = await import("/ui/js/hub-room-thread.js") as any;
+    const { pg, uploads } = await mountHubRoom("room-weekly", { lang: "en", holdUploads: true });
+    // Upload 1: stays in a sending bubble.
+    chooseFile(pg, "bubble-file.png");
+    await until(() => uploads.length === 1);
+    await type(msgIn(pg), "in-flight bubble");
+    sendBtn(pg);
+    await until(() => bubble(pg)?.querySelector('[data-act="cancelOut"]'));
+
+    // Upload 2: stays as an uploading chip in the composer.
+    chooseFile(pg, "draft-chip.png");
+    await until(() => uploads.length === 2);
+
+    threadMod.forgetHubOutbox();
+    await settle(20);
+    expect(uploads.map((u) => u.aborted)).toEqual([true, true]);
+    expect(bubble(pg)).toBeNull();
+    expect(pg.root.querySelector(".hub-pending-files .file-chip")).toBeNull();
+  });
+
   it("Fleet chat-store: cancelOutgoing aborts XHR, drops bubble without posting or error toast, and lets next queued send proceed", async () => {
     const toasts: any[] = [];
     const sentBodies: any[] = [];

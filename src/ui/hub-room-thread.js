@@ -44,7 +44,9 @@ import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
-import { DropOverlay, MAX_FILES, PendingFiles, abortUpload, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
+import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
+// M-4524: abortUpload through the namespace — a tab that kept an older hub-attachments.js still links.
+import * as hubAttachments from "./hub-attachments.js";
 import { LightboxHost, openLightbox } from "/assets/image-lightbox.js";
 import { ROOM_PINS_MAX, RoomPinsButton, RoomPinsDialog } from "./hub-room-pins.js";
 import { RoomOffice } from "./hub-room-office.js";
@@ -902,7 +904,11 @@ let outboxEpoch = 0;
 const freeOutFiles = (e) => { for (const f of e?.files || []) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } } };
 export function forgetHubOutbox() {
   outboxEpoch++;
-  for (const o of outboxes.values()) o.drop();
+  for (const o of outboxes.values()) {
+    for (const f of o.fileDraft.current) abortFileUploads(f.key);
+    for (const e of o.list()) for (const f of e.files || []) abortFileUploads(f.key);
+    o.drop();
+  }
 }
 /**
  * M-4396 (the leader on #5159, after #5160): what an outbox holds keeps the page from reloading quietly, and makes Reload
@@ -986,7 +992,7 @@ function outPatchFileIn(box, key, fields, attempt) {
 }
 const reuploadControllers = new Map();
 function abortFileUploads(key) {
-  abortUpload(key);
+  hubAttachments.abortUpload?.(key);
   const set = reuploadControllers.get(key);
   if (!set) return;
   reuploadControllers.delete(key);
@@ -1308,7 +1314,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-3311 (3): a long paste's chip — 「改為文字」 puts its text back into the box (the Fleet chat's), and the chip goes.
   const asText = (key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); };
   const fileNotice = [fileMsg, ...files.map(f => f.error)].filter(Boolean).join(" ");
-  const pending = files.length || fileNotice ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => { abortUpload(key); setFiles(filesRef.current.filter((f) => f.key !== key)); }}
+  const pending = files.length || fileNotice ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => { hubAttachments.abortUpload?.(key); setFiles(filesRef.current.filter((f) => f.key !== key)); }}
     formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />${fileNotice ? html`<p class="note" role="alert">${fileNotice}</p>` : null}` : null;
   // The composer sends through the store; this one adds the ready files, waits for uploads, and clears only what was sent.
   const annotateRef = useRef(null);
