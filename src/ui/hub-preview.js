@@ -124,12 +124,16 @@ export function bindRoomFeedback(deps) {
   return () => { if (panelFeedback() === mine) setPanelFeedback(null); };
 }
 
+// hubFileAttachment removes the UUID separators for the shared chat renderer.
+// Restore them only at the Hub request boundary, leaving panel keys unchanged.
+const shareFileId = id => id.replace(/^([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/, "$1-$2-$3-$4-$5");
+
 export function roomPreviewSharing(client, room, kind, offered) {
   if (!offered) return undefined;
   const scope = client.previewShareScope?.();
   return (open, message) => {
     if (!scope || !message?.shareablePreview) return null;
-    const page = open.att?.id ? { kind: "file", id: open.att.id }
+    const page = open.att?.id ? { kind: "file", id: shareFileId(open.att.id) }
       : Number.isInteger(open.n) ? { kind: "fence", index: open.n } : null;
     return page && { client, scope, key: open.key, input: { kind, room, answer: message.roomMessage, page } };
   };

@@ -1,3 +1,4 @@
+import { page } from "./helpers/app-harness.js";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
@@ -28,11 +29,73 @@ async function world() {
     };
     const read = (path: string, frame = false) => rig.call(null, "GET", path, undefined,
       frame ? { "Sec-Fetch-Dest": "iframe" } : {}, "preview");
-    return { rig, asker, other, admin, room, grant, exposureId, message, person, input, mint, enable, read };
+    return { rig, file: sample.file, asker, other, admin, room, grant, exposureId, message, person, input, mint, enable, read };
   } catch (error) { await rig.close(); throw error; }
 }
 
+type PreviewWorld = Awaited<ReturnType<typeof world>>;
+
+function seedGroupAnswer(w: PreviewWorld) {
+  const room = randomUUID(), ask = randomUUID(), reply = randomUUID(), member = randomUUID();
+  const other = personKeyString(w.rig.people.get("other")!.person.key);
+  w.rig.write((db, put) => {
+    db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES(?,?,?,?)").run(room, "Sample room", w.person, Date.now());
+    const join = db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,'member',0)");
+    join.run(member, room, w.person);
+    join.run(randomUUID(), room, other);
+    const post = db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,
+      digest,mentions,created_at,answer_to,stage) VALUES (?,?,?,?,?,?,?,?,'digest','[]',?,?,?)`);
+    post.run(ask, room, 1, "person", member, w.person, "asker", put({ question: "Please make a page" }), Date.now(), null, null);
+    post.run(reply, room, 2, "agent", w.exposureId, personKeyString(w.rig.people.get("owner")!.person.key), "Atlas",
+      put({ question: answer }), Date.now(), ask, "answered");
+  });
+  return { room, ask, reply, member };
+}
+
+// Exercise the chat's actual attachment mapping and the preview panel's POST payload together.
+async function shareInputs(w: PreviewWorld, kind: "direct" | "group") {
+  const direct = kind === "direct";
+  const { room, ask, reply, member } = direct
+    ? { room: w.room.id, ask: w.message, reply: w.message + ":answer", member: "me" }
+    : seedGroupAnswer(w);
+  // Use the real HTML blob from the upload fixture, bound to this answer.
+  w.rig.write(db => db.prepare(`UPDATE hub_attachments SET direction='answer', state='bound',
+    room_id=?, message_id=?, position=0, expires_at=NULL WHERE id=?`).run(room, direct ? ask : reply, w.file.id));
+  const file = { ...w.file, url: `/hub/v1/rooms/${room}/files/${w.file.id}` };
+  const pg = page();
+  try {
+    const { toThreadMessages } = await import("/ui/js/hub-room-thread.js");
+    const { roomPreviewSharing } = await import("/ui/js/hub-preview.js");
+    const messages = toThreadMessages([
+      { id: ask, author: { kind: "person", id: member }, text: "Page?", at: 1 },
+      { id: reply, author: { kind: "agent", id: w.exposureId }, text: answer, files: [file], answerTo: ask, at: 2 },
+    ], { meId: member, ids: new Map(), direct });
+    const message = messages[1], att = message.attachments[0];
+    expect(att.id).toBe(file.id.replaceAll("-", ""));
+    const resolve = roomPreviewSharing({ previewShareScope: () => "scope" }, room, kind, true)!;
+    return {
+      file: { ...resolve({ key: "file", att }, message)!.input, minutes: 1440 },
+      fence: { ...resolve({ key: "inline", n: 0 }, message)!.input, minutes: 1440 },
+    };
+  } finally { pg.restore(); }
+}
+
 describe("Hub preview page share", () => {
+  it.each(["direct", "group"] as const)("shares inline HTML and an attached HTML file for 24 hours in a %s chat", async kind => {
+    const w = await world();
+    try {
+      await w.enable();
+      const { file, fence } = await shareInputs(w, kind);
+      const inline = await w.rig.call(w.asker, "POST", ROOT, fence);
+      expect(inline.status, inline.text).toBe(201);
+      const made = await w.rig.call(w.asker, "POST", ROOT, file);
+      expect(made.status, made.text).toBe(201);
+      expect(file.page).toEqual({ kind: "file", id: w.file.id });
+      expect(made.json.share.title).toBe(w.file.name);
+      expect((await w.rig.call(w.other, "POST", ROOT, file)).status).toBe(404);
+    } finally { await w.rig.close(); }
+  }, 30_000);
+
   it("keeps its own policy and shares one page with a single-use sandboxed frame ticket", async () => {
     const w = await world();
     try {
@@ -141,19 +204,7 @@ describe("Hub preview page share", () => {
     const w = await world();
     try {
       await w.enable();
-      const room = randomUUID(), ask = randomUUID(), reply = randomUUID(), member = randomUUID();
-      const other = personKeyString(w.rig.people.get("other")!.person.key);
-      w.rig.write((db, put) => {
-        db.prepare("INSERT INTO hub_group_rooms(id,name,created_by,created_at) VALUES(?,?,?,?)").run(room, "Sample room", w.person, Date.now());
-        const join = db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,'member',0)");
-        join.run(member, room, w.person);
-        join.run(randomUUID(), room, other);
-        const post = db.prepare(`INSERT INTO hub_room_posts(id,room_id,sequence,author_kind,author_id,author_subject,author_name,content_ref,
-          digest,mentions,created_at,answer_to,stage) VALUES (?,?,?,?,?,?,?,?,'digest','[]',?,?,?)`);
-        post.run(ask, room, 1, "person", member, w.person, "asker", put({ question: "Please make a page" }), Date.now(), null, null);
-        post.run(reply, room, 2, "agent", w.exposureId, personKeyString(w.rig.people.get("owner")!.person.key), "Atlas",
-          put({ question: answer }), Date.now(), ask, "answered");
-      });
+      const { room, reply, member } = seedGroupAnswer(w);
       const input = { ...w.input, kind: "group", room, answer: reply };
       expect((await w.rig.call(w.other, "POST", ROOT, input)).status).toBe(404);
       const made = await w.rig.call(w.asker, "POST", ROOT, input);
