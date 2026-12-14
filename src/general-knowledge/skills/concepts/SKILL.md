@@ -346,13 +346,15 @@ AgEnD's guard denied the command, not the person. For Claude Code the check is i
 instance's own Claude settings file, so the person's `~/.claude` and project settings stay
 untouched and their own hooks still run. For Codex it is in the instance's own
 `config.toml`, with a trust record for that one hook, so the person's `~/.codex` stays
-untouched and no other hook is trusted by it. For OpenCode 2, when `skipPermissions` is
+untouched and no other hook is trusted by it. If the scan fails, or the command is nested deeper than it
+reads, the command goes through and the instance's `danger-guard.log` says so. If the
+check can't start at all, the command runs, and Claude Code also reports a hook error.
+For OpenCode 2, when `skipPermissions` is
 on (default), AgEnD loads a private plugin that runs this same shell analyzer before
 execution (`tool.execute.before`) and allows ordinary shell commands and external
 directory access without prompting; with `skipPermissions: false`, OpenCode 2 prompts for
-approval and AgEnD still rejects detected dangerous shell prompts with Escape. If the scan fails, or the command is nested deeper than it
-reads, the command goes through and the instance's `danger-guard.log` says so. If the
-check can't start at all, the command runs, and Claude Code also reports a hook error.
+approval and AgEnD still rejects detected dangerous shell prompts with Escape.
+OpenCode 2 doesn't write danger-guard.log. If its guard plugin can't load, OpenCode 2 asks for approval instead of running the command.
 Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
 Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
 managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
