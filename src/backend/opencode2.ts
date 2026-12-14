@@ -68,8 +68,9 @@ export default {
   id: "agend-effort",
   async setup(ctx) {
     await ctx.session.hook("experimental.model.resolve", event => {
-      if (event.kind !== "primary" || event.model.providerID !== selected.providerID || event.model.id !== selected.model) return;
-      event.model = { ...event.model, variant: selected.variant };
+      const model = event?.model;
+      if (event?.kind !== "primary" || !model || model.providerID !== selected.providerID || model.id !== selected.model) return;
+      event.model = { ...model, variant: selected.variant };
     });
   }
 };

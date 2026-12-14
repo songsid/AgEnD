@@ -263,6 +263,9 @@ describe("OpenCode 2 model variants", () => {
     await (await import(/* @vite-ignore */ url)).default.setup({ session: { hook } });
     expect(hook).toHaveBeenCalledWith("experimental.model.resolve", expect.any(Function));
     const resolve = hook.mock.calls[0][1];
+    const unresolved = { kind: "primary" };
+    expect(() => resolve(unresolved)).not.toThrow();
+    expect(unresolved).toStrictEqual({ kind: "primary" });
     const ref = Object.freeze({ providerID: "google-ai-plan", id: "gemini-4-neon", variant: "default" });
     const event = { kind: "primary", model: ref };
     resolve(event);
