@@ -1391,6 +1391,7 @@ function Get-LatestWslReleaseTag {
     $request.AllowAutoRedirect = $false
     $request.Method = 'HEAD'
     $request.Timeout = 30000
+    $redirects = @(301, 302, 303, 307, 308)
     $response = $null
     try {
         try {
@@ -1398,10 +1399,10 @@ function Get-LatestWslReleaseTag {
         } catch [System.Net.WebException] {
             # Some runtimes expose a redirect as a protocol error. Validate the same response either way.
             $response = $_.Exception.Response
-            if ($null -eq $response) { throw }
+            if ($null -eq $response -or [int]$response.StatusCode -notin $redirects) { throw }
         }
         $location = $response.Headers['Location']
-        if ([int]$response.StatusCode -notin @(301, 302, 303, 307, 308) -or -not $location) { throw 'WSL release redirect missing' }
+        if ([int]$response.StatusCode -notin $redirects -or -not $location) { throw 'WSL release redirect missing' }
         $target = [Uri]::new($latest, $location)
         $tag = [regex]::Match($target.AbsolutePath, '^/microsoft/WSL/releases/tag/([0-9]+\.[0-9]+\.[0-9]+)$')
         if ($target.Scheme -ne 'https' -or $target.Host -ne $latest.Host -or -not $target.IsDefaultPort -or $target.UserInfo -or
