@@ -71,8 +71,18 @@ function readSecrets(path: string): { body: Json; servers: Record<string, Server
   return { body, servers: body.servers as Record<string, Server> };
 }
 
-type MuseToken = Json & { id: string; verifier: string; revokedAt: string | null };
+const MUSE_DOOR_MAX_FILE = 64 * 1024;
+type MuseToken = Json & { id: string; verifier: string; revokedAt: string | null; lastUsedAt?: string | null };
 function readMuseDoorTokens(path: string): { body: Json; tokens: MuseToken[] } | null {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile()) throw new Unsure(`${MUSE_DOOR_TOKENS_FILE} is not a regular file`);
+    if (stat.size > MUSE_DOOR_MAX_FILE) throw new Unsure(`${MUSE_DOOR_TOKENS_FILE} exceeds size limit`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (err instanceof Unsure) throw err;
+    throw new Unsure(`${MUSE_DOOR_TOKENS_FILE} can't be read`);
+  }
   const body = readJson(path, MUSE_DOOR_TOKENS_FILE);
   if (body === null) return null;
   if (!isObject(body) || body.version !== 1 || !Array.isArray(body.tokens)) throw new Unsure(`${MUSE_DOOR_TOKENS_FILE} has an unknown shape`);
@@ -85,15 +95,39 @@ function readMuseDoorTokens(path: string): { body: Json; tokens: MuseToken[] } |
   return { body, tokens: body.tokens as MuseToken[] };
 }
 
+/** Compact JSON matching MuseDoorTokens.serialize(), reclaiming optional/oldest revoked fields to stay <= 64 KiB. */
+function serializeMuseDoorTokens(body: Json, tokens: MuseToken[]): string {
+  const copy = tokens.map(t => ({ ...t }));
+  const encode = () => JSON.stringify({ ...body, tokens: copy }) + "\n";
+  let text = encode();
+  if (Buffer.byteLength(text, "utf8") <= MUSE_DOOR_MAX_FILE) return text;
+  for (const t of copy) delete t.lastUsedAt;
+  text = encode();
+  if (Buffer.byteLength(text, "utf8") <= MUSE_DOOR_MAX_FILE) return text;
+  const revoked = copy.filter(t => t.revokedAt !== null).sort((a, b) => String(a.revokedAt).localeCompare(String(b.revokedAt)));
+  for (const old of revoked) {
+    const idx = copy.indexOf(old);
+    if (idx >= 0) copy.splice(idx, 1);
+    text = encode();
+    if (Buffer.byteLength(text, "utf8") <= MUSE_DOOR_MAX_FILE) return text;
+  }
+  throw new Unsure(`${MUSE_DOOR_TOKENS_FILE} exceeds size limit after reclaim`);
+}
+
+const SIGNIN_IDENT_MAX = 4096;
 type TotpLim = { wrong: number; level: number; pausedUntil: number; at: number; told: boolean };
+type TotpRetired = { who: string; secret: string; until: number };
 type TotpRec = Json & { secret: string; enrolledAt: number; lastStep: number; strict?: boolean; lim?: TotpLim; klim?: TotpLim };
 type RemoteAccessDoc = Json & {
   v: 1; outside: boolean; totp?: TotpRec; admins?: Record<string, TotpRec>;
+  retired?: TotpRetired[]; idents?: Record<string, TotpLim>;
   handles?: string[]; wrong?: number; level?: number; pausedUntil?: number; holdUntil?: number; signin?: TotpLim;
 };
 const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const validLim = (v: unknown): v is TotpLim => isObject(v) && isNonNegInt(v.wrong) && isNonNegInt(v.level)
   && isNonNegInt(v.pausedUntil) && isNonNegInt(v.at) && typeof v.told === "boolean";
+const validRetired = (v: unknown): v is TotpRetired => isObject(v) && typeof v.who === "string"
+  && typeof v.secret === "string" && v.secret.length > 0 && isNonNegInt(v.until);
 const validTotpRec = (v: unknown): v is TotpRec => isObject(v) && typeof v.secret === "string" && v.secret.length > 0
   && Number.isSafeInteger(v.enrolledAt) && Number.isSafeInteger(v.lastStep)
   && (v.strict === undefined || typeof v.strict === "boolean")
@@ -106,6 +140,12 @@ function readWebRemoteAccess(path: string): RemoteAccessDoc | null {
   if (body.totp !== undefined && !validTotpRec(body.totp)) throw new Unsure(`${WEB_REMOTE_ACCESS_FILE} has an unknown totp shape`);
   if (body.admins !== undefined) {
     if (!isObject(body.admins) || Object.values(body.admins).some(r => !validTotpRec(r))) throw new Unsure(`${WEB_REMOTE_ACCESS_FILE} has an unknown admins shape`);
+  }
+  if (body.retired !== undefined && (!Array.isArray(body.retired) || body.retired.some(r => !validRetired(r)))) {
+    throw new Unsure(`${WEB_REMOTE_ACCESS_FILE} has an unknown retired shape`);
+  }
+  if (body.idents !== undefined) {
+    if (!isObject(body.idents) || Object.values(body.idents).some(l => !validLim(l))) throw new Unsure(`${WEB_REMOTE_ACCESS_FILE} has an unknown idents shape`);
   }
   if (body.handles !== undefined && (!Array.isArray(body.handles) || body.handles.some(h => typeof h !== "string"))) {
     throw new Unsure(`${WEB_REMOTE_ACCESS_FILE} has an unknown handles shape`);
@@ -247,7 +287,7 @@ export function keepWithdrawnCredentials(home: string, asideDir: string, write: 
         const rev = revokedById.get(t.id);
         return { ...t, revokedAt: rev && rev.verifier === t.verifier ? rev.revokedAt : fallbackRevokedAt };
       });
-      if (changed) write(join(home, MUSE_DOOR_TOKENS_FILE), JSON.stringify({ ...restored.body, tokens }, null, 2) + "\n");
+      if (changed) write(join(home, MUSE_DOOR_TOKENS_FILE), serializeMuseDoorTokens(restored.body, tokens));
       result.museDoorTokens = { restored: total, kept };
     }
   } catch (err) {
@@ -288,16 +328,43 @@ export function keepWithdrawnCredentials(home: string, asideDir: string, write: 
         const curHandles = new Set(current?.handles ?? []);
         next.handles = outside ? restored.handles.filter(h => curHandles.has(h)) : [];
       }
+      // Top-level (pausedUntil, level, wrong) is one ordered limiter tuple — pick the stricter tuple as a whole
+      // rather than componentwise Math.max (so a paused current state never inherits an older wrong count).
       const rPaused = restored.pausedUntil ?? 0, cPaused = current?.pausedUntil ?? 0;
       const rLevel = restored.level ?? 0, cLevel = current?.level ?? 0;
       const rWrong = restored.wrong ?? 0, cWrong = current?.wrong ?? 0;
-      if (restored.pausedUntil !== undefined || cPaused > rPaused) next.pausedUntil = Math.max(rPaused, cPaused);
-      if (restored.level !== undefined || cLevel > rLevel) next.level = Math.max(rLevel, cLevel);
-      if (restored.wrong !== undefined || cWrong > rWrong) next.wrong = Math.max(rWrong, cWrong);
-      const holdUntil = Math.max(restored.holdUntil ?? 0, current?.holdUntil ?? 0);
+      const pickCurrent = cPaused !== rPaused ? cPaused > rPaused
+        : cLevel !== rLevel ? cLevel > rLevel
+        : cWrong > rWrong;
+      if (pickCurrent) {
+        next.pausedUntil = cPaused;
+        next.level = cLevel;
+        next.wrong = cWrong;
+      }
+      // Fold current.retired collision windows into holdUntil so code-only sign-in stays refused until every
+      // removed/replaced app's collision window from `current` has elapsed without importing newer secrets.
+      const retiredUntil = Math.max(0, ...(current?.retired ?? []).map(r => r.until));
+      const holdUntil = Math.max(restored.holdUntil ?? 0, current?.holdUntil ?? 0, retiredUntil);
       if (holdUntil > 0) next.holdUntil = holdUntil;
       const signin = stricterLim(restored.signin, current?.signin);
       if (signin) next.signin = signin;
+      if (restored.idents || current?.idents) {
+        const merged: Array<[string, TotpLim]> = [];
+        const keys = new Set([...Object.keys(restored.idents ?? {}), ...Object.keys(current?.idents ?? {})]);
+        for (const k of keys) {
+          const rLim = restored.idents && Object.hasOwn(restored.idents, k) ? restored.idents[k] : undefined;
+          const cLim = current?.idents && Object.hasOwn(current.idents, k) ? current.idents[k] : undefined;
+          const keptLim = stricterLim(rLim, cLim);
+          if (keptLim) merged.push([k, keptLim]);
+        }
+        if (merged.length > SIGNIN_IDENT_MAX) {
+          merged.sort(([, a], [, b]) => (b.pausedUntil - a.pausedUntil) || (b.level - a.level) || (b.wrong - a.wrong) || (b.at - a.at));
+          merged.length = SIGNIN_IDENT_MAX;
+        }
+        const idents: Record<string, TotpLim> = Object.create(null) as Record<string, TotpLim>;
+        for (const [k, l] of merged) idents[k] = l;
+        if (merged.length) next.idents = idents;
+      }
       if (JSON.stringify(next) !== JSON.stringify(restored)) {
         write(join(home, WEB_REMOTE_ACCESS_FILE), JSON.stringify(next));
       }

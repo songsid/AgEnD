@@ -27,6 +27,9 @@ const MODES = ["open", "pairing", "locked"] as const;
 type Mode = typeof MODES[number];
 class Unsure extends Error {}
 
+/** True for an absent node or a YAML null scalar (e.g. an empty `web:` section or empty document). */
+const isAbsent = (v: unknown): boolean => v === undefined || v === null || (isScalar(v) && v.value === null);
+
 type Access = { node: YAMLMap; users: string[] | null; mode?: Mode };
 
 function readDoc(path: string, label: string): Document {
@@ -43,11 +46,11 @@ function readDoc(path: string, label: string): Document {
 function accessOf(doc: Document, label: string): Map<string, Access> {
   const out = new Map<string, Access>();
   const root = doc.contents;
-  if (root === null || root === undefined) return out;
+  if (isAbsent(root)) return out;
   if (!isMap(root)) throw new Unsure(`${label} has an unknown shape`);
   const channels = root.get("channels", true), single = root.get("channel", true);
   const entries: Array<[string, unknown]> = [];
-  if (channels !== undefined && channels !== null) {
+  if (!isAbsent(channels)) {
     if (!isSeq(channels)) throw new Unsure(`${label}'s channels isn't a list`);
     for (const ch of channels.items) {
       if (!isMap(ch)) throw new Unsure(`${label}'s channels has an entry that isn't a map`);
@@ -55,7 +58,7 @@ function accessOf(doc: Document, label: string): Map<string, Access> {
       if (typeof id !== "string" && typeof id !== "number") throw new Unsure(`${label}'s channels has an entry with no id or type`);
       entries.push([`channels:${String(id)}`, ch]);
     }
-  } else if (single !== undefined && single !== null) {
+  } else if (!isAbsent(single)) {
     if (!isMap(single)) throw new Unsure(`${label}'s channel isn't a map`);
     entries.push(["channel", single]);
   }
@@ -64,11 +67,11 @@ function accessOf(doc: Document, label: string): Map<string, Access> {
     if (seen.has(key)) throw new Unsure(`${label} has two channels named ${key}`);
     seen.add(key);
     const access = (ch as YAMLMap).get("access", true);
-    if (access === undefined || access === null) continue;
+    if (isAbsent(access)) continue;
     if (!isMap(access)) throw new Unsure(`${label}'s ${key} access isn't a map`);
     const list = access.get("allowed_users", true);
     let users: string[] | null = null;
-    if (list !== undefined && list !== null) {
+    if (!isAbsent(list)) {
       if (!isSeq(list) || list.items.some(i => !isScalar(i) || !["string", "number", "bigint"].includes(typeof i.value))) {
         throw new Unsure(`${label}'s ${key} allowed_users isn't a list of ids`);
       }
@@ -93,6 +96,8 @@ interface ParsedWebAccess {
     enabled?: boolean;
     chat?: boolean;
     openInstances?: Map<string, { node: YAMLSeq; items: string[] }>;
+    narrow?: Map<string, { node: YAMLSeq; items: string[] }>;
+    narrowNode?: YAMLMap;
     grants?: Map<string, ParsedWebGrant>;
     grantsNode?: YAMLMap;
   };
@@ -121,51 +126,76 @@ function readStringSeq(v: unknown, where: string): { node: YAMLSeq; items: strin
   return { node: v, items: v.items.map(i => (i as { value: string }).value) };
 }
 
+function readStringSeqMap(v: unknown, where: string): { node: YAMLMap; entries: Map<string, { node: YAMLSeq; items: string[] }> } {
+  if (!isMap(v)) throw new Unsure(`${where} isn't a map`);
+  const entries = new Map<string, { node: YAMLSeq; items: string[] }>();
+  for (const pair of v.items) {
+    if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${where} has a non-string key`);
+    entries.set(pair.key.value, readStringSeq(pair.value, `${where}.${pair.key.value}`));
+  }
+  return { node: v, entries };
+}
+
 function webAccessOf(doc: Document, label: string): ParsedWebAccess {
   const out: ParsedWebAccess = {};
   const root = doc.contents;
-  if (root === null || root === undefined) return out;
+  if (isAbsent(root)) return out;
   if (!isMap(root)) throw new Unsure(`${label} has an unknown shape`);
   const web = root.get("web", true);
-  if (web === undefined || web === null) return out;
+  if (isAbsent(web)) return out;
   if (!isMap(web)) throw new Unsure(`${label}'s web isn't a map`);
 
   const guests = web.get("guests", true);
-  if (guests !== undefined && guests !== null) {
+  if (!isAbsent(guests)) {
     if (!isMap(guests)) throw new Unsure(`${label}'s web.guests isn't a map`);
     const enabled = readBoolField(guests, "enabled", `${label}'s web.guests`);
     const chat = readBoolField(guests, "chat", `${label}'s web.guests`);
     let openInstances: Map<string, { node: YAMLSeq; items: string[] }> | undefined;
     const oi = guests.get("open_instances", true);
-    if (oi !== undefined && oi !== null) {
-      if (!isMap(oi)) throw new Unsure(`${label}'s web.guests.open_instances isn't a map`);
-      openInstances = new Map();
-      for (const pair of oi.items) {
-        if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.open_instances has a non-string key`);
-        openInstances.set(pair.key.value, readStringSeq(pair.value, `${label}'s web.guests.open_instances.${pair.key.value}`));
-      }
+    if (!isAbsent(oi)) openInstances = readStringSeqMap(oi, `${label}'s web.guests.open_instances`).entries;
+    let narrow: Map<string, { node: YAMLSeq; items: string[] }> | undefined;
+    let narrowNode: YAMLMap | undefined;
+    const nr = guests.get("narrow", true);
+    if (!isAbsent(nr)) {
+      const parsed = readStringSeqMap(nr, `${label}'s web.guests.narrow`);
+      narrow = parsed.entries;
+      narrowNode = parsed.node;
     }
     let grants: Map<string, ParsedWebGrant> | undefined;
+    let grantsNode: YAMLMap | undefined;
     const gr = guests.get("grants", true);
-    if (gr !== undefined && gr !== null) {
-      if (!isMap(gr)) throw new Unsure(`${label}'s web.guests.grants isn't a map`);
-      grants = new Map();
-      for (const pair of gr.items) {
-        if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.grants has a non-string key`);
-        if (!isMap(pair.value)) throw new Unsure(`${label}'s web.guests.grants.${pair.key.value} isn't a map`);
-        const inst = readStringSeq(pair.value.get("instances", true), `${label}'s web.guests.grants.${pair.key.value}.instances`);
-        const level = pair.value.get("level");
-        if (level !== undefined && level !== null && level !== "chat" && level !== "trusted") {
-          throw new Unsure(`${label}'s web.guests.grants.${pair.key.value}.level is unknown`);
+    // #2348: the presence of `grants` (even empty `{}` or null) switches guest access to explicit default-deny.
+    if (gr !== undefined) {
+      if (isAbsent(gr)) {
+        grants = new Map();
+      } else {
+        if (!isMap(gr)) throw new Unsure(`${label}'s web.guests.grants isn't a map`);
+        grants = new Map();
+        grantsNode = gr;
+        for (const pair of gr.items) {
+          if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.grants has a non-string key`);
+          if (!isMap(pair.value)) throw new Unsure(`${label}'s web.guests.grants.${pair.key.value} isn't a map`);
+          const inst = readStringSeq(pair.value.get("instances", true), `${label}'s web.guests.grants.${pair.key.value}.instances`);
+          const level = pair.value.get("level");
+          if (level !== undefined && level !== null && level !== "chat" && level !== "trusted") {
+            throw new Unsure(`${label}'s web.guests.grants.${pair.key.value}.level is unknown`);
+          }
+          grants.set(pair.key.value, { node: pair.value, instances: inst.items, ...(level === "chat" || level === "trusted" ? { level } : {}) });
         }
-        grants.set(pair.key.value, { node: pair.value, instances: inst.items, ...(level === "chat" || level === "trusted" ? { level } : {}) });
       }
     }
-    out.guests = { node: guests, ...(enabled !== undefined ? { enabled } : {}), ...(chat !== undefined ? { chat } : {}), ...(openInstances ? { openInstances } : {}), ...(grants ? { grants, grantsNode: gr as YAMLMap } : {}) };
+    out.guests = {
+      node: guests,
+      ...(enabled !== undefined ? { enabled } : {}),
+      ...(chat !== undefined ? { chat } : {}),
+      ...(openInstances ? { openInstances } : {}),
+      ...(narrow ? { narrow, narrowNode } : {}),
+      ...(grants ? { grants, ...(grantsNode ? { grantsNode } : {}) } : {}),
+    };
   }
 
   const va = web.get("verified_authority", true);
-  if (va !== undefined && va !== null) {
+  if (!isAbsent(va)) {
     if (!isMap(va)) throw new Unsure(`${label}'s web.verified_authority isn't a map`);
     out.verifiedAuthority = {
       node: va,
@@ -177,7 +207,7 @@ function webAccessOf(doc: Document, label: string): ParsedWebAccess {
   }
 
   const pub = web.get("public_link", true);
-  if (pub !== undefined && pub !== null) {
+  if (!isAbsent(pub)) {
     if (!isMap(pub)) throw new Unsure(`${label}'s web.public_link isn't a map`);
     out.publicLink = { node: pub, allow_public: readBoolField(pub, "allow_public", `${label}'s web.public_link`) };
   }
@@ -185,11 +215,11 @@ function webAccessOf(doc: Document, label: string): ParsedWebAccess {
 }
 
 function ensureMap(doc: Document, path: readonly string[]): YAMLMap {
-  if (doc.contents === null || doc.contents === undefined) doc.contents = doc.createNode({}) as unknown as YAMLMap;
+  if (isAbsent(doc.contents)) doc.contents = doc.createNode({}) as unknown as YAMLMap;
   let cur = doc.contents as unknown as YAMLMap;
   for (const key of path) {
     let next: unknown = cur.get(key, true);
-    if (next === undefined || next === null) {
+    if (isAbsent(next)) {
       next = doc.createNode({});
       cur.set(key, next);
     }
@@ -218,7 +248,12 @@ function applyWebWithdrawals(doc: Document, restored: ParsedWebAccess, current: 
       if (rSeq.node.items.length !== before) pushOnce(`web.guests.open_instances.${conn}`);
     }
   }
-  if (restored.guests?.grants && restored.guests.grantsNode) {
+  // #2348: switching from derived guest scope (no `grants`) to explicit `grants` (default-deny) is a withdrawal.
+  // Keep explicit default-deny on Go back rather than re-opening derived guest access.
+  if (restored.guests?.enabled === true && restored.guests.grants === undefined && current.guests?.grants !== undefined) {
+    restored.guests.node.set("grants", doc.createNode({}));
+    pushOnce("web.guests.grants");
+  } else if (restored.guests?.grants && restored.guests.grantsNode) {
     for (const [person, rGrant] of restored.guests.grants) {
       const cGrant = current.guests?.grants?.get(person);
       if (!cGrant) {
@@ -235,6 +270,27 @@ function applyWebWithdrawals(doc: Document, restored: ParsedWebAccess, current: 
         if (cGrant.level === "chat") rGrant.node.set("level", "chat");
         else rGrant.node.delete("level");
         pushOnce("web.guests.grants");
+      }
+    }
+  }
+  // Derived-scope per-account narrowings (`web.guests.narrow`): intersect shared keys and carry new current-only
+  // narrowings so Go back never widens an account that was narrowed after the update.
+  if (restored.guests?.enabled === true && restored.guests.grants === undefined && current.guests?.grants === undefined && current.guests?.narrow) {
+    let narrowNode = restored.guests.narrowNode;
+    for (const [account, cSeq] of current.guests.narrow) {
+      const rSeq = restored.guests.narrow?.get(account);
+      if (rSeq) {
+        const allowed = new Set(cSeq.items);
+        const before = rSeq.node.items.length;
+        rSeq.node.items = rSeq.node.items.filter(i => allowed.has((i as { value: string }).value));
+        if (rSeq.node.items.length !== before) pushOnce("web.guests.narrow");
+      } else {
+        if (!narrowNode) {
+          narrowNode = doc.createNode({}) as unknown as YAMLMap;
+          restored.guests.node.set("narrow", narrowNode);
+        }
+        narrowNode.set(account, doc.createNode([...cSeq.items]));
+        pushOnce("web.guests.narrow");
       }
     }
   }

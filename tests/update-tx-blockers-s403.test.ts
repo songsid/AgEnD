@@ -51,12 +51,15 @@ describe("S-403 part 1: OwnedService systemd scope (root + --user)", () => {
     expect(systemdIsUser(rootUserService, 0)).toBe(true);
     expect(systemdIsUser(rootSystemService, 0)).toBe(false);
     expect(systemdIsUser(rootSystemService, 1000)).toBe(false);
-    // Legacy journal record without `scope` field: infer from fragmentPath before uid fallback.
+    // Legacy journal record without `scope` field: infer from fragmentPath and unit name before uid fallback.
     expect(systemdIsUser({ kind: "systemd", unit: "com.agend.fleet.service", fragmentPath: "/root/.config/systemd/user/com.agend.fleet.service" }, 0)).toBe(true);
+    expect(systemdIsUser({ kind: "systemd", unit: "com.agend.fleet.service", fragmentPath: "/opt/agend/symlinked-unit.service" }, 0)).toBe(true);
+    expect(systemdIsUser({ kind: "systemd", unit: "custom.service", fragmentPath: "/etc/systemd/user/custom.service" }, 0)).toBe(true);
+    expect(systemdIsUser({ kind: "systemd", unit: "custom.service", fragmentPath: "/run/systemd/user/custom.service" }, 0)).toBe(true);
     expect(systemdIsUser({ kind: "systemd", unit: "agend.service", fragmentPath: "/etc/systemd/system/agend.service" }, 1000)).toBe(false);
   });
 
-  it("proveOwnership preserves scope and ownershipDiff catches scope changes", () => {
+  it("proveOwnership preserves scope; ownershipDiff accepts legacy scope-less records with matching effective scope and catches mismatches", () => {
     const dir = scratch();
     const home = join(dir, "home"), prefix = join(dir, "prefix"), frag = join(dir, "unit.service");
     mkdirSync(join(home), { recursive: true });
@@ -76,10 +79,16 @@ describe("S-403 part 1: OwnedService systemd scope (root + --user)", () => {
     };
     const a = proveOwnership({ home, prefix, service: { kind: "systemd", unit: "com.agend.fleet.service", fragmentPath: frag, scope: "user" } }, deps);
     const b = proveOwnership({ home, prefix, service: { kind: "systemd", unit: "com.agend.fleet.service", fragmentPath: frag, scope: "system" } }, deps);
+    const legacy = proveOwnership({ home, prefix, service: { kind: "systemd", unit: "com.agend.fleet.service", fragmentPath: frag } }, deps);
     expect(a.ok && a.value.service?.scope).toBe("user");
     expect(b.ok && b.value.service?.scope).toBe("system");
-    if (!a.ok || !b.ok) throw new Error("expected proven");
+    expect(legacy.ok && legacy.value.service?.scope).toBeUndefined();
+    if (!a.ok || !b.ok || !legacy.ok) throw new Error("expected proven");
     expect(ownershipDiff(a.value, b.value)).toEqual(["service.scope"]);
+    // Go back across upgrade boundary: legacy record (no scope, com.agend.fleet.service -> user) matches new record with scope: "user".
+    expect(ownershipDiff(legacy.value, a.value)).toEqual([]);
+    // Legacy user record vs new scope: "system" still catches the mismatch.
+    expect(ownershipDiff(legacy.value, b.value)).toEqual(["service.scope"]);
   });
 
   it("serviceExecStart, serviceManager, refreshServiceDefinition, and runnerLaunchCommand pass --user for root + user unit", () => {
@@ -381,6 +390,124 @@ describe("S-403 part 3: Go back keeps later withdrawals", () => {
     // Invalid web access shape refuses Go back in accessPlanRefusal before moving anything.
     writeFileSync(join(aside, "fleet.yaml"), "web:\n  verified_authority:\n    enabled: 'nope'\n");
     expect(accessPlanRefusal(home, aside)).toContain("web.verified_authority.enabled");
+  });
+
+  it("fleet.yaml: handles derived-to-explicit grants switch, web.guests.narrow carry/intersection, and empty YAML sections (Scalar null)", () => {
+    const root = scratch(), home = join(root, "home"), aside = join(root, "aside");
+    mkdirSync(home); mkdirSync(aside);
+
+    // 1. Derived-to-explicit grants switch: snapshot has derived scope (no `grants`), current switched to explicit `grants: {}`.
+    writeFileSync(join(home, "fleet.yaml"), "web:\n  guests:\n    enabled: true\n");
+    writeFileSync(join(aside, "fleet.yaml"), "web:\n  guests:\n    enabled: true\n    grants: {}\n");
+    expect(accessPlanRefusal(home, aside)).toBeNull();
+    const rGrants = keepWithdrawnFleetAccess(home, aside);
+    expect(rGrants).toEqual({ ok: true, changed: ["web.guests.grants"] });
+    expect(parse(readFileSync(join(home, "fleet.yaml"), "utf8")).web.guests.grants).toEqual({});
+    expect(keepWithdrawnFleetAccess(home, aside)).toEqual({ ok: true, changed: [] });
+
+    // 2. web.guests.narrow: intersect shared accounts and carry new current-only narrowings.
+    writeFileSync(join(home, "fleet.yaml"), [
+      "web:",
+      "  guests:",
+      "    enabled: true",
+      "    narrow:",
+      "      'dc:1': [alpha, beta]",
+      "",
+    ].join("\n"));
+    writeFileSync(join(aside, "fleet.yaml"), [
+      "web:",
+      "  guests:",
+      "    enabled: true",
+      "    narrow:",
+      "      'dc:1': [alpha]",
+      "      'dc:2': [beta]",
+      "",
+    ].join("\n"));
+    expect(accessPlanRefusal(home, aside)).toBeNull();
+    const rNarrow = keepWithdrawnFleetAccess(home, aside);
+    expect(rNarrow).toEqual({ ok: true, changed: ["web.guests.narrow"] });
+    expect(parse(readFileSync(join(home, "fleet.yaml"), "utf8")).web.guests.narrow).toEqual({ "dc:1": ["alpha"], "dc:2": ["beta"] });
+    expect(keepWithdrawnFleetAccess(home, aside)).toEqual({ ok: true, changed: [] });
+
+    // Malformed web.guests.narrow fails closed in accessPlanRefusal.
+    writeFileSync(join(aside, "fleet.yaml"), "web:\n  guests:\n    enabled: true\n    narrow: bad\n");
+    expect(accessPlanRefusal(home, aside)).toContain("web.guests.narrow");
+
+    // 3. Empty YAML sections (Scalar null) never throw TypeError or false Unsure.
+    writeFileSync(join(home, "fleet.yaml"), "web:\n  verified_authority:\n  public_link:\n");
+    writeFileSync(join(aside, "fleet.yaml"), "web:\n  verified_authority:\n    enabled: false\n  public_link:\n    allow_public: false\n");
+    expect(accessPlanRefusal(home, aside)).toBeNull();
+    const rEmpty = keepWithdrawnFleetAccess(home, aside);
+    expect(rEmpty).toEqual({ ok: true, changed: ["web.verified_authority.enabled", "web.public_link.allow_public"] });
+    expect(parse(readFileSync(join(home, "fleet.yaml"), "utf8")).web).toEqual({
+      verified_authority: { enabled: false },
+      public_link: { allow_public: false },
+    });
+  });
+
+  it("muse-door-tokens.json writes compact JSON within 64 KiB cap (with reclaim) and web-remote-access.json preserves ordered lockout tuple, idents, and retired holdUntil", () => {
+    const root = scratch(), home = join(root, "home"), aside = join(root, "aside");
+    mkdirSync(home); mkdirSync(aside);
+
+    // 1. muse-door-tokens.json: compact serialization stays under 64 KiB and reclaims lastUsedAt/oldest revoked rows.
+    const makeRow = (n: number, revokedAt: string | null) => ({
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      verifier: "sha256:" + "1".repeat(64),
+      label: "L".repeat(60),
+      personId: "p".repeat(120),
+      personLabel: "N".repeat(120),
+      createdAt: "2026-12-01T00:00:00.000Z",
+      revokedAt,
+      lastUsedAt: "2026-12-02T00:00:00.000Z",
+    });
+    const rows = [makeRow(0, null), makeRow(1, null)];
+    for (let i = 2; i < 110; i++) rows.push(makeRow(i, `2026-12-01T00:00:${String(i % 60).padStart(2, "0")}.000Z`));
+    // Pad the last revoked row so the compact file sits right under 64 KiB (pretty-printing would blow past 64 KiB,
+    // and revoking row 1 adds ~22 bytes triggering reclaim if needed).
+    const compactInput = JSON.stringify({ version: 1, tokens: rows }) + "\n";
+    expect(Buffer.byteLength(compactInput, "utf8")).toBeGreaterThan(60 * 1024);
+    expect(Buffer.byteLength(compactInput, "utf8")).toBeLessThanOrEqual(64 * 1024);
+    writeFileSync(join(home, MUSE_DOOR_TOKENS_FILE), compactInput);
+    writeFileSync(join(aside, MUSE_DOOR_TOKENS_FILE), JSON.stringify({ version: 1, tokens: [rows[0]] }) + "\n");
+    const rMuse = keepWithdrawnCredentials(home, aside, undefined, () => new Date("2026-12-15T00:00:00.000Z"));
+    expect(rMuse.failedClosed).toEqual([]);
+    const written = readFileSync(join(home, MUSE_DOOR_TOKENS_FILE), "utf8");
+    expect(Buffer.byteLength(written, "utf8")).toBeLessThanOrEqual(64 * 1024);
+    expect(written.trim().includes("\n")).toBe(false); // compact single-line JSON
+
+    // 2. web-remote-access.json: ordered (pausedUntil, level, wrong) tuple, idents merge, and current.retired -> holdUntil.
+    const sHost = "A".repeat(32);
+    const idKeyA = "a".repeat(64), idKeyB = "b".repeat(64);
+    writeFileSync(join(home, WEB_REMOTE_ACCESS_FILE), JSON.stringify({
+      v: 1,
+      totp: { secret: sHost, enrolledAt: 100, lastStep: 10 },
+      outside: true, handles: [],
+      wrong: 4, level: 0, pausedUntil: 0,
+      idents: { [idKeyA]: { wrong: 2, level: 0, pausedUntil: 0, at: 100, told: false } },
+    }));
+    writeFileSync(join(aside, WEB_REMOTE_ACCESS_FILE), JSON.stringify({
+      v: 1,
+      totp: { secret: sHost, enrolledAt: 100, lastStep: 10 },
+      outside: true, handles: [],
+      wrong: 0, level: 1, pausedUntil: 999_999,
+      retired: [{ who: "dc\u00009", secret: "E".repeat(32), until: 888_888 }],
+      idents: {
+        [idKeyA]: { wrong: 1, level: 1, pausedUntil: 777_777, at: 200, told: true },
+        [idKeyB]: { wrong: 3, level: 0, pausedUntil: 0, at: 200, told: false },
+      },
+    }));
+    const rWeb = keepWithdrawnCredentials(home, aside);
+    expect(rWeb.failedClosed).toEqual([]);
+    const afterWeb = JSON.parse(readFileSync(join(home, WEB_REMOTE_ACCESS_FILE), "utf8"));
+    // Ordered tuple: picks current's (999_999, 1, 0), never splices restored's wrong:4 onto level:1!
+    expect(afterWeb.pausedUntil).toBe(999_999);
+    expect(afterWeb.level).toBe(1);
+    expect(afterWeb.wrong).toBe(0);
+    // current.retired[*].until folded into holdUntil:
+    expect(afterWeb.holdUntil).toBe(888_888);
+    // idents merged with stricterLim:
+    expect(afterWeb.idents[idKeyA]).toEqual({ wrong: 1, level: 1, pausedUntil: 777_777, at: 200, told: true });
+    expect(afterWeb.idents[idKeyB]).toEqual({ wrong: 3, level: 0, pausedUntil: 0, at: 200, told: false });
   });
 });
 
