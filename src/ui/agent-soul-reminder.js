@@ -24,9 +24,13 @@ const sr = (key) => t(`agentSoulReminder.${key}`);
 /** AgEnD sees this AI tool's own compactions — the registry's capability, as the page has it (cli-caps.js). */
 export const compactionSeen = (backend) => capsOf(backend || "claude-code")?.transcriptCompactions === true;
 
-/** Suggested for General and the task board's leader (the agents people talk with longest); a suggestion only. */
+/**
+ * Suggested for General and the task board's leader (the agents people talk with longest); a suggestion only. The leader is
+ * `defaults.task_board.leader` (task-board-tool.ts boardLeader), as the raw fleet config the page reads has it.
+ */
 export function soulReminderSuggested(fleet, name, general) {
-  return !!general || (fleet && fleet.task_board && fleet.task_board.leader === name);
+  const leader = fleet && fleet.defaults && fleet.defaults.task_board && fleet.defaults.task_board.leader;
+  return !!general || (typeof leader === "string" && leader.trim() !== "" && leader.trim() === name);
 }
 
 /** The switch, its hint, a note where automatic compactions can't be seen, and the suggestion where it fits (while off). */

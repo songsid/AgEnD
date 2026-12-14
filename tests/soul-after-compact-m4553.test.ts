@@ -141,6 +141,21 @@ describe("the setting", () => {
     const bad = validateFleetConfig({ instances: { lead: { working_directory: "/tmp", reread_soul_after_compact: "yes" } } });
     expect(JSON.stringify(bad)).toContain("reread_soul_after_compact");
   });
+  it("per agent only (Carbon Review #5313): refused under defaults, and never merged into an agent from defaults", async () => {
+    const bad = validateFleetConfig({ defaults: { reread_soul_after_compact: true }, instances: { lead: { working_directory: "/tmp" } } });
+    expect(JSON.stringify(bad)).toContain("defaults.reread_soul_after_compact");
+    const { getEffectiveInstanceDefaults } = await import("../src/config.js");
+    expect((getEffectiveInstanceDefaults as any)({ reread_soul_after_compact: true })).not.toHaveProperty("reread_soul_after_compact");
+  });
+  it("actual config resolution: a default is not an agent's switch; an agent's own true / false is", async () => {
+    const { loadFleetConfigSource } = await import("../src/config.js");
+    const cfg = loadFleetConfigSource([
+      "defaults:", "  reread_soul_after_compact: true",
+      "instances:", "  plain: { working_directory: /tmp/a }", "  on: { working_directory: /tmp/b, reread_soul_after_compact: true }",
+      "  off: { working_directory: /tmp/c, reread_soul_after_compact: false }", ""].join("\n"));
+    expect([cfg.instances.plain?.reread_soul_after_compact, cfg.instances.on?.reread_soul_after_compact, cfg.instances.off?.reread_soul_after_compact])
+      .toEqual([undefined, true, false]);
+  });
   it("soul.md must be a file in the working directory", () => {
     const d = workspace([]);
     expect(soulMemoryKept(d)).toBe(false);

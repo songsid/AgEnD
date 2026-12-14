@@ -706,6 +706,8 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
   }
 
   // ── Instances ─────────────────────────────────────────────
+  // M-4553 (Carbon Review #5313): each agent's own switch; a default would turn it on for every agent unseen.
+  if (isObj(config.defaults) && Object.hasOwn(config.defaults, "reread_soul_after_compact")) err("defaults.reread_soul_after_compact", "belongs under an instance");
   if (isObj(config.defaults) && Object.hasOwn(config.defaults, "reports_to")) {
     err("defaults.reports_to", "belongs under an instance");
   }

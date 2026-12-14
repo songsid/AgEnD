@@ -149,6 +149,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | Require a delivered reply | `reply_completion_guard` | now |
 | Daily tips (an on / off switch; always posted in General, never by DM) | `tips` | now |
 | Lightweight mode, Fallback model | `lightweight`, `model_failover` | agent |
+| Read soul.md after a compaction (off by default, per agent only, never a fleet default: after the agent's conversation is compacted, AgEnD tells it to read its soul.md; only when it keeps a soul.md and has no soul.declined; Claude Code and Codex after any compaction, other AI tools only after a /compact sent from AgEnD) | `reread_soul_after_compact` | now |
 | Agent instructions (was System prompt) | `systemPrompt` | agent |
 | Tags | `tags` | now |
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
