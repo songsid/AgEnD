@@ -61,6 +61,8 @@ export function routeToolCall(
     /** M-4302 P3: a Telegram secret ask's link button (the fleet's, like replyButtons). */
     urlButtons?: Array<{ label: string; url: string }>;
     prepareFiles?(paths: readonly string[]): Promise<import("../contact-auth-files.js").ContactFileLease | undefined>;
+    /** Only an adapter send failure, never a validation or beforeSend refusal. */
+    replySendFailed?(): void;
     replyFinished?(): Promise<void>;
     downloadAttachment?(fileId: string): Promise<string>;
     beforeSend?(): void;
@@ -99,9 +101,13 @@ export function routeToolCall(
       void (async () => {
         const lease = extra.prepareFiles ? await extra.prepareFiles(files) : undefined;
         if (lease) args.files = lease.paths;
+        const post = async <T>(send: () => Promise<T>): Promise<T> => {
+          extra.beforeSend?.();
+          try { return await send(); }
+          catch (error) { extra.replySendFailed?.(); throw error; }
+        };
         try {
-        extra.beforeSend?.();
-        const sent = await (stickers.length
+        const sent = await post(() => stickers.length
           ? adapter.sendStickers!(chatId, stickers, { ...sendOpts, text })
           : adapter.sendText(chatId, text, sendOpts));
         // Text and attachments are separate platform messages, so `messageId`
@@ -111,8 +117,7 @@ export function routeToolCall(
         // back from sendFile; they were being thrown away.
         const attachmentMessageIds: string[] = [];
         for (const filePath of lease?.paths ?? files) {
-          extra.beforeSend?.();
-          const file = await adapter.sendFile(chatId, filePath, { threadId: replyThreadId });
+          const file = await post(() => adapter.sendFile(chatId, filePath, { threadId: replyThreadId }));
           if (file?.messageId) attachmentMessageIds.push(file.messageId);
         }
         // Omitted entirely for a reply with no files, so the ordinary result

@@ -1933,7 +1933,7 @@ export class TopicCommands {
   }
 
   /** Create Telegram topics for instances that don't have topic_id */
-  async autoCreateTopics(): Promise<void> {
+  async autoCreateTopics(only?: ReadonlySet<string>): Promise<void> {
     if (!this.ctx.fleetConfig?.channel?.group_id) return;
     const botToken = process.env[this.ctx.fleetConfig.channel.bot_token_env];
     if (!botToken) return;
@@ -1941,6 +1941,7 @@ export class TopicCommands {
     let configChanged = false;
     const channels = this.ctx.fleetConfig?.channels ?? (this.ctx.fleetConfig?.channel ? [this.ctx.fleetConfig.channel] : []);
     for (const [name, config] of Object.entries(this.ctx.fleetConfig.instances)) {
+      if (only && !only.has(name)) continue;
       // Native headless runtimes currently publish through shared web chat, not an external channel binding.
       if (config.runtime === "windows") continue;
       if (config.topic_id != null) continue;

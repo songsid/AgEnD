@@ -20568,6 +20568,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
+      let platformFailed = false;
       const respondAndRecord = (result: unknown, error?: string) => {
         if (secretAsk) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -20598,6 +20599,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // a routed-but-failed reply is not a delivered reply.
         // `statusOnly` is daemon-owned envelope metadata, not an MCP argument:
         // an agent cannot invent it to suppress the normal completion marker.
+        // A failed topic send still belongs in the agent's web history. Never mark it as a
+        // channel post, expose adapter errors or attach a discarded button/secret request.
+        if (platformFailed && msg.statusOnly !== true && !classicChannelId && !restrictedRoute
+          && outAdapter !== WEB_ONLY_REPLY_SINK && replyIdentity && this.fleetConfig?.instances[instanceName]
+          && (!originatingCall || originatingCall.current()) && (!ownedReplyRoute || ownedReplyRoute.current())) {
+          const platform = outAdapter.type === "discord" ? "Discord" : "Telegram";
+          const text = t("fleet.reply_not_delivered", platform) + "\n\n" + String(args.text ?? "");
+          void this.showWebReply(instanceName, { ...args, text }, senderSessionName, replyIdentity)
+            .catch(err => this.logger.warn({ err, instanceName }, "Failed to keep the reply in web chat"));
+          return;
+        }
         if (!error && result != null && msg.statusOnly !== true) {
           try {
             // #1920 §5.2: shown to the instance's guests only when it landed in the instance's own topic or room.
@@ -20629,7 +20641,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, replySendFailed: () => { platformFailed = true; }, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
         ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
@@ -20716,20 +20728,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private afterReplyRouted(instanceName: string, args: Record<string, unknown>, senderSessionName?: string, buttons: ReplyButtonsView | null = null, inChannel = false, sentAs?: { adapterId: string; result: unknown }, identity: WebChatIdentity = this.webChatIdentity(instanceName), replyResult: unknown = sentAs?.result): Promise<void> {
-    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
-    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
-    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
-    // there. A reply elsewhere (another chat, the web-only sink) records none.
-    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
-    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
-      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
-    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
-    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
-      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
-    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
-    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
-    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
-    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // A reply is NOT proof the turn is over (#410) — but it is not proof of
     // more work either. Split the difference: an instance that is clearly
     // idle loses the button now; one that looks busy keeps it (re-posted
@@ -20750,6 +20748,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (isClassic) {
       ClassicChannelManager.logMessage(instanceName, "bot", args.text as string ?? "", new Date());
     }
+    return this.showWebReply(instanceName, args, senderSessionName, identity, { buttons, inChannel, sentAs, replyResult });
+  }
+
+  private async showWebReply(instanceName: string, args: Record<string, unknown>, senderSessionName: string | undefined,
+    identity: WebChatIdentity, delivery?: { buttons: ReplyButtonsView | null; inChannel: boolean;
+      sentAs?: { adapterId: string; result: unknown }; replyResult?: unknown }): Promise<void> {
+    const { buttons, inChannel, sentAs, replyResult } = delivery ?? {};
+    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
+    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
+    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
+    // there. A reply elsewhere (another chat, the web-only sink) records none.
+    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
+    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
+      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
+    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
+    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
+      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
+    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
+    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
+    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
+    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // Files the agent attached are shown in the web chat too, fetched by id, never by path. #1770: each is copied
     // first (web-reply-files.ts), and the copy is what the chat serves and keeps — so the message is shown once the
     // copies are done, and an instance's replies wait for the one before them: they reach the chat in order.
@@ -20766,7 +20785,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const current = () => this.webChatIdentityCurrent(instanceName, identity);
     const show = (attachments: WebChatAttachment[], reserved?: number) => {
       if (!current()) { this.webFiles.dropServed(attachments.map(a => a.id)); return; }
-      // The one place a delivered agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
+      // The one place an agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
       // role that may get HTML preview cards. Never inferred from the sender name or the text.
       this.emitSseEvent("message", {
         instance: instanceName, sender: senderSessionName ?? instanceName, role: "agent",
@@ -34950,6 +34969,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       }
       if (this.classicChannels.checkReload()) { this.observeHubAgentIncarnations(); this.reportClassicUnrecoverableIds(); }
+    }
+
+    // Bind hand-added agents before publishing routes or starting their daemons. A changed
+    // primary connection awaiting restart must never create topics through the previous bot.
+    const primary = this.fleetConfig!.channel;
+    const running = (this.startupFleetConfig ?? oldConfig)?.channel;
+    if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
+      && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
+      const added = new Set(Object.keys(this.fleetConfig!.instances).filter(name => !oldConfig?.instances[name]));
+      if (added.size) await this.topicCommands.autoCreateTopics(added);
     }
 
     this.routing.rebuild(this.fleetConfig!);
