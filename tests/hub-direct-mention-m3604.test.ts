@@ -71,7 +71,7 @@ describe("M-3604 a refused send says why", () => {
     expect(say("zh-TW", { ok: false, status: 403, code: "csrf" })).toBe("沒有送出：這個頁面的登入狀態已變更，請重新整理頁面後再傳送");
     expect(say("zh-TW", { ok: false, status: 429, code: "backpressure" })).toBe("沒有送出：Hub 目前忙碌，請稍候再試");
     expect(say("zh-TW", { ok: false, status: 403, code: "denied" })).toBe("沒有送出：你已經不能再問這個 Agent");
-    expect(say("zh-TW", { ok: false, status: 503, code: "unavailable" })).toBe("沒有送出：Hub 暫時無法接收，請再試一次");
+    expect(say("zh-TW", { ok: false, status: 503, code: "unavailable" })).toBe("沒有送出：Hub 暫時無法接收");
     expect(say("zh-TW", { ok: false, status: 409, code: "conflict" })).toBe("沒有送出：Hub 拒絕了這則訊息（conflict）");
     expect(say("en", { ok: false, status: 400, code: "invalid" })).toBe("Not sent: the Hub didn't accept this message");
     expect(say("en", { ok: false, status: 0, code: "unreachable" })).toBe("Not sent: it did not reach AgEnD — check the connection");

@@ -765,9 +765,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     if (img && img.style && theme && theme.background) img.style.setProperty("--th-bg-opacity", String(theme.background.opacity));
   }, [themeKey]);
   useEffect(() => {
-    setWrap(codeWrapNow());                              // shown again: the choice as it is now
-    const set = codeWrapListeners(); set.add(setWrap);
-    return () => set.delete(setWrap);
+    const on = codeWrapNow();
+    setWrap(on); thread.current?.syncWrap?.(on);          // shown again: the choice as it is now
+    const onWrap = (v) => { setWrap(v); thread.current?.syncWrap?.(v); };
+    const set = codeWrapListeners(); set.add(onWrap);
+    return () => set.delete(onWrap);
   }, []);
   // First visit to this instance's chat on this page: its history (a navigation — it counts as use). Back again: nothing.
   // #2188: left before it answered (passing through on the way to another chat) — the read is aborted.
@@ -1016,7 +1018,7 @@ function threadEntry(name, doc) {
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
-    setPreviewOptIn, copyText, download: downloadHtml, toggleWrap,
+    setPreviewOptIn, copyText, download: downloadHtml, toggleWrap, codeWrap: codeWrapNow,
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
     openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
@@ -1026,6 +1028,7 @@ function threadEntry(name, doc) {
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
     deleteOutgoing: (clientId) => store.deleteOutgoing(name, clientId),
+    ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
     startReply: (x) => { store.startReply(name, x); composerField(name)?.focus(); },

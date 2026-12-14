@@ -1523,7 +1523,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
     const thread = createThread(list, doc.createElement("div"), {
       t: threadT, tf: threadT, isUser: (x) => x.role === "user", onJump: setJump, onEmpty: setEmpty, canReply: () => false,
       // #3226 E: an HTML page opens in the room's side panel, at the Hub's own preview address (hub-preview.js).
-      setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, notice: (text) => toast(text, false),
+      setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: toggleHubCodeWrap, codeWrap: storedCodeWrap, notice: (text) => toast(text, false),
       panel: roomPanelOpts(panelKey),
       clickReplyButton: (id, index) => { void store.clickButton(id, index).then((r) => {
         if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
@@ -1575,7 +1575,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       }
     });
     // M-4394: Wrap on any code block wraps this thread's code (and every other Hub thread's), as the Fleet chat does.
-    const onWrap = (on) => list.classList.toggle("wrap-code", !!on);
+    const onWrap = (on) => { list.classList.toggle("wrap-code", !!on); thread.syncWrap?.(!!on); };
     const wrapSet = codeWrapListeners(); wrapSet.add(onWrap);
     requestAnimationFrame(() => requestAnimationFrame(maybeOlder));
     // A card shows whether this browser allows previews and whether the panel has its page.
