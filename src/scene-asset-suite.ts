@@ -1,3 +1,4 @@
+import { sceneFontName } from "./ui/test-room-features.js";
 import { configuredPackCount, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
 
 export function sceneLibraryPackLimit(value?: string): number {
@@ -53,7 +54,7 @@ export function sceneAssetSuite(html: string, catalogEnabled: boolean, multiPack
     const label = typeof part.label === "string" && part.label.trim().length ? part.label.slice(0, 50) : fallback;
     const member = { id: part.id, sha: part.sha, versionTag: part.versionTag, files: part.files as string[], label };
     for (const name of member.files) {
-      if (typeof name !== "string" || !skinFileNameOk(name) || byName.has(name)) return false;
+      if (typeof name !== "string" || (!skinFileNameOk(name) && !(catalog && sceneFontName(name))) || byName.has(name)) return false;
       if (name !== member.versionTag && (name.startsWith("meta/") ||
           (supplemental && !name.startsWith(`battle/${scope}/`)) ||
           (kind?.[1] === "char" && !name.startsWith(`chars/${kind[2]}/`)) ||
@@ -66,7 +67,7 @@ export function sceneAssetSuite(html: string, catalogEnabled: boolean, multiPack
   if (!set.members.every(part => add(part, false))) return null;
   const shared = typeof artwork.versionTag === "string" ? byName.get(artwork.versionTag) : undefined;
   if (!shared || shared.id !== artwork.packId || shared.versionTag !== artwork.versionTag ||
-      typeof artwork.atlas !== "string" || !shared.files.includes(artwork.atlas) ||
+      typeof artwork.atlas !== "string" || !skinFileNameOk(artwork.atlas) || !shared.files.includes(artwork.atlas) ||
       !Array.isArray(artwork.files) || artwork.files.length !== byName.size ||
       new Set(artwork.files).size !== byName.size || !artwork.files.every(name => byName.has(name))) return null;
   if (!battleMembers.every(part => add(part, true))) return null;

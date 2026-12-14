@@ -638,6 +638,11 @@ system-ui, monospace or cursive. Use unitless numbers for `maxSize` (12–40 px)
 size, a ceiling on automatic line spacing), `radius` (0–24 px), `edgeWidth` (0–3 px) and `inputInset` (0–0.5 of the
 width reserved on the right for a portrait). History and Close sit above the box. Leave space there in the scene.
 
+For a face dialogue, set `dock.style.fontFile` to the exact name of a WOFF2 file in the scene’s private asset library
+(`assetCatalog`, package set v2). Each pack can include one font up to 2 MiB. Put its name in the upload’s top-level
+`fontFile`, its base64 data in `files`, and its name in both the pinned member and artwork file lists. Use `style.font`
+for the fallback.
+
 In Test Room (#5248), drop a PNG, JPEG, GIF or WebP image on the face dialogue or the dialogue beside the stage,
 or paste it into the message field. Remove a thumbnail before Send to leave it out. Chat attachment limits apply.
 Wait for the character to finish replying. The image goes to that character’s conversation and history marks the attachment.

@@ -741,6 +741,16 @@ describe("scene dialogue compatibility messages", () => {
     card: { key: "invite", kind: "invitation", title: "Invitation", lines: ["Meet me"], accept: true, reply: "" },
     report: { key: "work-10", ref: "turn.1", pending: true, unread: true } };
 
+  it("accepts only a pack filename for the face font on open and re-anchor", () => {
+    for (const type of ["talk.open", "talk.anchor"]) {
+      const read = (fontFile: unknown) => R.parseSceneMessage({ v: 1, type, id: "atlas",
+        dock: { ...face, style: { fontFile, font: "serif" } } }, { talkDock: true, talkAnchor: true });
+      expect(read("fonts/Title_2.woff2").dock.style.fontFile).toBe("fonts/Title_2.woff2");
+      for (const bad of ["", "url(a)", "https://a/f.woff2", "data:font/woff2,x", "f.ttf", "../f.woff2",
+        "a//f.woff2", "x".repeat(201) + ".woff2", null, 12]) expect(read(bad)?.dock ?? null).toBeNull();
+    }
+  });
+
   it("accepts bounded face styles on open and anchor only, with no styles added by default", () => {
     const style = { color: "#302219", font: "serif", maxSize: 18, background: "#fff", edge: "#abc", radius: 0, primary: "#351", inputInset: .15 };
     const read = (dock: object, type = "talk.open") => R.parseSceneMessage({ v: 1, type, id: "atlas", dock },
@@ -975,6 +985,57 @@ describe("plain dialogue compatibility", () => {
 });
 
 describe("docked dialogue bridge", () => {
+  it("reads only the active face's versioned same-origin font and refuses stale results", async () => {
+    const g = globalThis as any;
+    const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+    const win = new EventTarget();
+    g.addEventListener = win.addEventListener.bind(win);
+    g.removeEventListener = win.removeEventListener.bind(win);
+    const atlas = { id: "atlas", name: "Atlas", state: "idle" };
+    const fontFile = "fonts/Title.woff2";
+    const dock = { mode: "face", left: .2, top: .7, width: .49, height: .2, style: { fontFile } };
+    let port: MessagePort | undefined, view: any;
+    const contentWindow = { postMessage(_msg: unknown, _origin: string, [scenePort]: MessagePort[]) {
+      port = scenePort;
+      scenePort.onmessage = ({ data }) => {
+        if (data.type === "init") scenePort.postMessage({ v: 1, type: "talk.open", id: "atlas", dock });
+      };
+    } };
+    const requests: unknown[] = [];
+    let result = new Response("wOF2", { headers: { "Content-Type": "font/woff2" } });
+    const run = R.createRun({
+      scene: { id: "example", sha256: "pin", name: "Example", html: "", manifest: {},
+        features: { talkDock: true, talkAnchor: true, assetCatalog: true } },
+      members: [atlas], preview: { mountScene: () => ({ contentWindow, remove() {} }) },
+      fetch: async (url: string, options: RequestInit) => {
+        if (url.includes("/events?")) return new Promise(() => {});
+        if (url.includes("/asset?")) { requests.push([url, options]); return result; }
+        return { ok: true, json: async () => ({ ok: true, scene: { sha256: "pin" }, session: "example-session", members: ["atlas"], roster: [atlas] }) };
+      },
+      mount() {}, emit(e: any) { if (e.type === "dialogue.view") view = e.dialogue; }, gate: { offer: () => true, poll() {} },
+    });
+    try {
+      win.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, origin: "null",
+        data: { v: 1, type: "ready", ch: null, boot: "boot-1" } }));
+      await expect.poll(() => view?.agent).toBe("atlas");
+      const token = view.token;
+      expect(await run.dialogueFont(token + 1, fontFile)).toBeNull();
+      expect(await run.dialogueFont(token, "other.woff2")).toBeNull();
+      expect(requests).toEqual([]);
+      expect((await run.dialogueFont(token, fontFile)).byteLength).toBe(4);
+      expect(requests).toMatchObject([["/ui/scenes/example/asset?name=fonts%2FTitle.woff2&v=pin&kind=font",
+        { credentials: "same-origin", mode: "same-origin", redirect: "error" }]]);
+      result = new Response("wOF2", { headers: { "Content-Type": "image/png" } });
+      expect(await run.dialogueFont(token, fontFile)).toBeNull();
+      result = new Response(new Uint8Array(2 * 1024 * 1024 + 1), { headers: { "Content-Type": "font/woff2" } });
+      expect(await run.dialogueFont(token, fontFile)).toBeNull();
+      result = new Response("wOF2", { headers: { "Content-Type": "font/woff2" } });
+      const late = run.dialogueFont(token, fontFile);
+      run.closeDialogue(token);
+      expect(await late).toBeNull();
+    } finally { run.stop(); port?.close(); Object.assign(g, restore); }
+  });
+
   it("fences open, anchor, action, send and close to the authorized active contact", async () => {
     const g = globalThis as any;
     const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
@@ -1417,6 +1478,88 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
       expect(sent).toEqual([]);
       expect(p.root.querySelector(".tr-picture")).toBeNull();
     } finally { g.fetch = original; }
+  });
+
+  it.each(["focus", "upload", "unread"])("delayed pack font preserves a read page and reflows unread text (%s)", async mode => {
+    await p.unmount();
+    const before = { fetch: g.fetch, FontFace: g.FontFace }, fonts = g.document.fonts;
+    let decode!: () => void, finish!: () => void, latest: any;
+    const sent: unknown[] = [], listeners = new Set<(agent: string) => void>();
+    const live = { ...talk, recent: () => latest, subscribe: (fn: (agent: string) => void) => { listeners.add(fn); return () => listeners.delete(fn); } };
+    const say = async (n: number) => { latest = { text: "W".repeat(n) }; for (const fn of listeners) fn("atlas"); await settle(30); };
+    g.document.fonts = Object.assign(new Set(), { addEventListener() {}, removeEventListener() {} });
+    g.FontFace = class { load() { return new Promise(resolve => { decode = () => resolve(this); }); } };
+    g.fetch = () => new Promise(resolve => {
+      finish = () => resolve({ ok: true, json: async () => ({ id: "photo", kind: "photo" }) });
+    });
+    try {
+      const mount = (fontFile: string) => p.mount(h(SceneDockedDialogue, { talk: live, readFont: async () => fontFile === "missing.woff2" ? null : new ArrayBuffer(10),
+        onSend: async (...args: unknown[]) => { sent.push(args); return true; }, onClose() {},
+        dialogue: { agent: "atlas", name: "Clerk", token: 1, dock: { mode: "face", left: .2, top: .7, width: .4, height: .25,
+          style: { font: "monospace", fontFile } } } }));
+      await mount("title.woff2");
+      const box = p.root.querySelector(".tr-dock-face"), field = p.root.querySelector("textarea");
+      const ruler = p.root.querySelector(".tr-face-measure");
+      p.root.querySelector(".tr-face-page").getBoundingClientRect = () => ({ height: 100 });
+      ruler.getBoundingClientRect = () => ({ height: ruler.textContent.length <= (box.style["--tr-face-font"] === "monospace" ? 54 : 32) ? 90 : 120 });
+      const length = () => p.root.querySelector(".tr-face-advance .tr-face-line").textContent.length;
+      await say(mode === "unread" ? 300 : 45);
+      expect(length()).toBe(mode === "unread" ? 54 : 45);
+      if (mode === "focus") field.focus();
+      if (mode === "upload") {
+        fire(field, "paste", { clipboardData: { files: [png()] } });
+        await settle();
+        fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+        await settle();
+      }
+      decode(); await settle(30);
+      if (mode === "upload") {
+        finish(); await settle();
+        expect(sent).toEqual([["", ["photo"]]]);
+      }
+      if (mode === "focus") {
+        expect(field.disabled).toBeFalsy();
+        expect(g.document.activeElement === field).toBe(true);
+      }
+      if (mode !== "unread") {
+        expect(length()).toBe(45);
+        await say(300);
+      }
+      expect(length()).toBe(32);
+      await mount("missing.woff2");
+      await settle(30);
+      expect(length()).toBe(54);
+      expect(g.document.fonts.size).toBe(0);
+    } finally { await p.unmount(); Object.assign(g, before); g.document.fonts = fonts; }
+  });
+
+  it("registers a decoded font only for its live face, removes it and ignores late loads", async () => {
+    const before = g.FontFace, fonts = g.document.fonts;
+    const faces = new Set();
+    const decoders: (() => void)[] = [];
+    g.document.fonts = faces;
+    g.FontFace = class {
+      constructor(readonly family: string, readonly source: ArrayBuffer) {}
+      load() { return new Promise(resolve => decoders.push(() => resolve(this))); }
+    };
+    const mount = (fontFile?: string) => p.mount(h(SceneDockedDialogue, { talk,
+      readFont: async () => new ArrayBuffer(10),
+      dialogue: { agent: "atlas", name: "Clerk", token: 1, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2,
+        style: { font: "serif", fontFile } } } }));
+    try {
+      await mount("first.woff2");
+      const family = () => p.root.querySelector(".tr-dock-face").style["--tr-face-font"];
+      expect(family()).toBe("serif");
+      await mount("second.woff2");
+      decoders[0]!(); await settle();
+      expect(faces.size).toBe(0);
+      decoders[1]!(); await settle();
+      expect(faces.size).toBe(1);
+      expect(family()).toMatch(/^AgendSceneFont[0-9]+, serif$/);
+      await mount();
+      expect(faces.size).toBe(0);
+      expect(family()).toBe("serif");
+    } finally { g.FontFace = before; g.document.fonts = fonts; }
   });
 
   it("removes overrides when a face dock is re-anchored without a style", async () => {
