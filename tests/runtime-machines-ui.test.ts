@@ -741,7 +741,7 @@ describe("remote machine UI",()=>{
         pairingTtl=60000;button("New code").click();await flush();
         expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(2);
       }finally{
-        const unmount=p.unmount();let done=false;unmount.finally(()=>{done=true;});
+        const unmount=p.unmount();let done=false;const markDone=()=>{done=true;};unmount.then(markDone,markDone);
         for(let i=0;i<64&&!done;i++)await vi.advanceTimersByTimeAsync(1);
         await unmount;
         await flush(2);

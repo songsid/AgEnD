@@ -16,7 +16,8 @@ async function flush(turns = 4) {
 }
 async function drain<T>(promise: Promise<T>): Promise<T> {
   let done = false;
-  promise.finally(() => { done = true; });
+  const markDone = () => { done = true; };
+  promise.then(markDone, markDone);
   for (let i = 0; i < 64 && !done; i++) await vi.advanceTimersByTimeAsync(1);
   return promise;
 }
@@ -46,20 +47,24 @@ afterEach(async () => {
 });
 afterAll(async () => { await p.unmount(); p.restore(); appStore.set({ connection: "connecting", retryAt: undefined }); for (const k of ["fetch", "getComputedStyle"]) delete g[k]; });
 const panes = () => requests.filter(u => u.startsWith("/api/pane/")).length;
+const rosters = () => requests.filter(u => u === "/api/profiles").length;
 
 describe("the View while the fleet is unreachable", () => {
   it("the pane and roster reads skip their turns while reconnecting, and resume once it is live again", async () => {
     appStore.set({ connection: "live" });
     await drain(p.mount(h(view.ViewPanel, { route: { panel: "view", instance: "alpha" }, navKey: "view:alpha|1|en" })));
     await vi.advanceTimersByTimeAsync(800); await flush();
-    expect(panes(), "live: the pane is read (every 0.8 s)").toBeGreaterThanOrEqual(1);
+    expect(panes(), "live: mount + first 0.8 s pane poll").toBeGreaterThanOrEqual(2);
+    expect(rosters(), "live: initial roster read").toBeGreaterThanOrEqual(1);
     appStore.set({ connection: "reconnecting" });
     requests = [];
-    await vi.advanceTimersByTimeAsync(2_400); await flush();
+    // Advance past both the 0.8 s pane poll and the 5 s roster poll.
+    await vi.advanceTimersByTimeAsync(5_000); await flush();
     expect(requests, "reconnecting: nothing").toEqual([]);
     appStore.set({ connection: "live" });
-    await vi.advanceTimersByTimeAsync(800); await flush();
-    expect(panes(), "live again: reads resume").toBeGreaterThanOrEqual(1);
+    await vi.advanceTimersByTimeAsync(5_000); await flush();
+    expect(panes(), "live again: pane reads resume").toBeGreaterThanOrEqual(1);
+    expect(rosters(), "live again: roster reads resume").toBeGreaterThanOrEqual(1);
   });
 });
 

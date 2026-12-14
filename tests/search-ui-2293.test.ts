@@ -17,7 +17,8 @@ async function flush(turns = 4) {
 async function drain<T>(promise: Promise<T>): Promise<T> {
   if (!vi.isFakeTimers()) return promise;
   let done = false;
-  promise.finally(() => { done = true; });
+  const markDone = () => { done = true; };
+  promise.then(markDone, markDone);
   for (let i = 0; i < 64 && !done; i++) await vi.advanceTimersByTimeAsync(1);
   return promise;
 }

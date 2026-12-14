@@ -116,7 +116,7 @@ describe("runBeforeDeadline", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse("2026-12-14T12:00:00Z"));
   });
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it("returns the value when the work finishes in time", async () => {
     const r = await runBeforeDeadline(async () => "done", Date.now() + 1_000);
@@ -142,10 +142,15 @@ describe("runBeforeDeadline", () => {
   // Node clamps a setTimeout delay above 2^31-1 to 1ms, so a deadline far in
   // the future would fire at once and report everything as timed out.
   it("does not time out immediately when the deadline is very far away", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     const pending = runBeforeDeadline(
       () => new Promise<string>(resolve => setTimeout(() => resolve("done"), 10)),
       Date.now() + Number.MAX_SAFE_INTEGER,
     );
+    // Fake timers do not emulate Node's 32-bit overflow clamp to 1ms, so assert
+    // the capped delay directly to guard Math.min(remaining, MAX_TIMER_MS).
+    expect(setTimeoutSpy.mock.calls.some(([, ms]) => ms === 2_147_483_647)).toBe(true);
+    expect(setTimeoutSpy.mock.calls.every(([, ms]) => Number(ms) <= 2_147_483_647)).toBe(true);
     await vi.advanceTimersByTimeAsync(10);
     expect(await pending).toEqual({ status: "fulfilled", value: "done" });
   });
