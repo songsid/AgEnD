@@ -269,7 +269,7 @@ it.each([true, false])("refreshes and requests renewal once on the warned accoun
   };
   fire(button, "click"); await settle();
   expect(button.getAttribute("aria-busy")).toBe("true");
-  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
+  expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
   release(); await settle(20);
   expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=1", { id: "claude:Han2", renewIfDue: true }]]);
   expect(!!rowOf(p, "Han2")).toBe(compact);
@@ -357,4 +357,41 @@ it("renders the local usage hint with the retained view dictionary", async () =>
   const p = await mount("zh-TW", false, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
   expect(p.root.textContent).toContain("新增用量登入");
   expect(p.root.textContent).not.toContain("usageAddSignin");
+});
+
+it.each([true, false])("reports ordinary account presses even when meters do not change (compact %s)", async compact => {
+  const row = PROVIDERS[1]!;
+  const p = await mount("en", compact, INSTANCES, [row]);
+  const status = () => p.root.querySelector(".u-account-result")?.textContent;
+  let release!: () => void;
+  const wait = new Promise<void>(done => { release = done; });
+  let answer: object = { updated: true };
+  (globalThis as any).fetch = async () => {
+    await wait;
+    return { ok: true, json: async () => ({ providers: [row], result: null, ...answer }) };
+  };
+  const click = async () => { fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20); };
+  await click();
+  expect(status()).toBe("Updating…");
+  release(); await settle(20);
+  expect(status()).toBe("Usage updated.");
+  answer = { retryAfterSec: 17 }; await click();
+  expect(status()).toContain("17 seconds");
+  answer = { inProgress: true }; await click();
+  expect(status()).toBe("Another refresh is in progress.");
+  answer = { providers: [{ ...row, observedAt: new Date(2026, 1, 3, 4, 58).toISOString() }] }; await click();
+  expect(status()).toMatch(/Showing the reading from .*2026.*04:58/);
+  answer = { providers: [{ ...row, stale: true }] }; await click();
+  expect(status()).toContain("Couldn't refresh");
+});
+
+it("shows the local observation time instead of the later cache write in zh-TW", async () => {
+  const row = PROVIDERS[1]!;
+  const p = await mount("zh-TW", true, INSTANCES, [row]);
+  const at = new Date();
+  at.setHours(4, 58, 42, 993);
+  const saved = { ...row, stale: true, observedAt: at.toISOString(), cachedAt: new Date(at.getTime() + 950_000).toISOString() };
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [saved], result: null }) });
+  fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+  expect(p.root.querySelector(".u-account-result")?.textContent).toBe("顯示的是 04:58 的用量。");
 });

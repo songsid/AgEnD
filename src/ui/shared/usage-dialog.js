@@ -14,15 +14,43 @@ import { AgentsTip } from "./usage-agents.js";
 import { accountUsageQuery, accountWindows } from "./usage-window.js";
 import "./view-strings.js";
 import { CompactMeter, level, resetClock, resetText, tn, usageClock, usageDuration, usageText, windowTag } from "./usage-meter.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, timeText } from "./clock-text.js";
 // What this file exported before the meter moved out of it (#3321), for what imports it from here.
 export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 
-// Register the hint here so a tab retaining the older shared view dictionary can render it.
+// Register these messages here so a tab retaining the older shared view dictionary can render it.
 register("usagePanel", {
-  en: { usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts." },
-  "zh-TW": { usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。" },
+  en: {
+    updated: "Usage updated.",
+    wait: "Usage was read moments ago. Try again in {0} seconds.",
+    inProgress: "Another refresh is in progress.",
+    reading: "Showing the reading from {0}.",
+    usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
+  },
+  "zh-TW": {
+    updated: "用量已更新。",
+    wait: "用量剛讀取過，請在 {0} 秒後再試。",
+    inProgress: "另一次重新整理正在進行中。",
+    reading: "顯示的是 {0} 的用量。",
+    usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。",
+  },
 });
+
+function refreshNotice(answer, row) {
+  const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
+  if (renewal) return { message: renewal };
+  if (answer.inProgress) return { message: "usagePanel.inProgress" };
+  if (answer.retryAfterSec > 0) return { message: "usagePanel.wait", value: answer.retryAfterSec };
+  if (answer.updated) return { message: "usagePanel.updated" };
+  const observed = new Date(row.observedAt ?? row.cachedAt ?? NaN);
+  if (Number.isFinite(observed.getTime()) && row.metrics?.length) {
+    const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const value = observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
+      : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
+    return { message: "usagePanel.reading", value };
+  }
+  return { message: "view.usageRefreshFailed" };
+}
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
@@ -392,8 +420,7 @@ export function UsageBody({ owner }) {
   const [busy, setBusy] = useState(null);
   const active = useMemo(() => ({ current: null }), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
-  const updateRow = (id, message) => {
-    const notice = { message };
+  const updateRow = (id, notice) => {
     setFeedback(old => new Map(old).set(id, notice));
     lease.timeout(() => setFeedback(old => {
       if (old.get(id) !== notice) return old;
@@ -418,8 +445,8 @@ export function UsageBody({ owner }) {
         setData(d); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && notice.message !== "usageRefreshFailed" &&
-            (notice.message !== "usageStillPending" || row.via !== "usage-signin" || row.stale);
+          return row && notice.message !== "view.usageRefreshFailed" &&
+            (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }
     } catch {
@@ -456,10 +483,9 @@ export function UsageBody({ owner }) {
       const row = answer.providers?.[0];
       if (row?.id !== p.id) throw new Error("usage");
       setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
-      const message = { renewed: "usageRenewed", pending: "usageStillPending", ended: "usageEnded" }[answer.result];
-      if (message) updateRow(p.id, message);
+      updateRow(p.id, refreshNotice(answer, row));
     } catch {
-      if (reads.live(token)) updateRow(p.id, "usageRefreshFailed");
+      if (reads.live(token)) updateRow(p.id, { message: "view.usageRefreshFailed" });
     } finally {
       reads.end(token);
       active.current = null;
@@ -477,9 +503,9 @@ export function UsageBody({ owner }) {
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
-    const status = feedback.get(p.id);
+    const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
-    return html`<div class="u-account-result note" role="status">${tn(status.message)}</div>`;
+    return html`<div class="u-account-result note" role="status">${t(status.message, status.value)}</div>`;
   };
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));

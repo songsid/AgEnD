@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
-import { setUsageProvidersForTests } from "../src/usage/providers.js";
+import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 
 afterEach(() => {
   setUsageProvidersForTests(null);
@@ -15,7 +15,7 @@ async function fixture() {
   vi.useFakeTimers({ toFake: ["Date"] });
   setUsageFetcherForTests(null);
   const rows = ["one:a", "one:b", "two:a"].map(id => ({
-    id, name: id, fetch: vi.fn(async () => ({ status: "ok" as const, plan: "old", metrics: [] })),
+    id, name: id, fetch: vi.fn(async (): Promise<Omit<ProviderUsage, "id" | "name">> => ({ status: "ok", plan: "old", metrics: [] })),
   }));
   setUsageProvidersForTests(rows);
   const snapshot = await getUsageSnapshot();
@@ -42,7 +42,7 @@ it("honors Retry-After beyond the click floor, rejects hidden or unknown ids and
   expect(await press("other")).toBeNull();
   expect(await refreshUsageAccount("one:a", () => [], () => true)).toBeNull();
   expect(await refreshUsageAccount("one:a", () => ["one:a"], () => false)).toBeNull();
-  rows[0]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] } as any);
+  rows[0]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] });
   await press("one:a");
   vi.setSystemTime(Date.now() + 31_000);
   await press("one:b");
@@ -66,7 +66,7 @@ it("serves cached snapshots during renewal and floors the vendor from the actual
     expect(await Promise.race([cached, new Promise(resolve => setImmediate(() => resolve("blocked")))]))
       .toEqual([snapshot, snapshot]);
     vi.setSystemTime(Date.now() + 31_000);
-    await press("one:b");
+    expect(await press("one:b")).toMatchObject({ inProgress: true });
     await press("two:a");
     expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([0, 0, 1]);
   } finally {
@@ -133,7 +133,7 @@ it.each(["revoked", "hidden", "vendor cooldown", "force floor"])(
     const result = await refreshUsageAccount("one:a", () => shown ? ["one:a"] : [], () => live, async (_row, current) => {
       vi.setSystemTime(Date.now() + 301_000);
       if (mode === "vendor cooldown") {
-        rows[1]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] } as any);
+        rows[1]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] });
       }
       await getUsageSnapshot(mode === "force floor");
       live = mode !== "revoked";
@@ -141,7 +141,7 @@ it.each(["revoked", "hidden", "vendor cooldown", "force floor"])(
       expect(current()).toBe(live && shown);
       return "renewed" as const;
     });
-    if (live && shown) expect(result?.plan).toBe("old");
+    if (live && shown) expect(result?.row.plan).toBe("old");
     else expect(result).toBeNull();
     expect(rows[0]!.fetch).toHaveBeenCalledOnce(); // Full round only.
   },
@@ -165,4 +165,31 @@ it("does not carry a renewal across a change of fleet configuration", async () =
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("reports the remaining vendor wait without changing the cached provider", async () => {
+  const { rows, press } = await fixture();
+  expect(await press("one:a")).toEqual({ row: expect.objectContaining({ id: "one:a" }) });
+  vi.setSystemTime(Date.now() + 12_250);
+  expect(await press("one:b")).toMatchObject({ retryAfterSec: 18 });
+  expect(rows[1]!.fetch).not.toHaveBeenCalled();
+  expect((await getUsageSnapshot()).providers[1]).not.toHaveProperty("retryAfterSec");
+  vi.setSystemTime(Date.now() + 17_750);
+  rows[1]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limited", retryAfterSec: 90, metrics: [] });
+  expect(await press("one:b")).toMatchObject({ retryAfterSec: 90 });
+  vi.setSystemTime(Date.now() + 31_000);
+  expect(await press("one:a")).toMatchObject({ retryAfterSec: 59 });
+  expect(rows[0]!.fetch).toHaveBeenCalledOnce();
+});
+
+it.each(["direct", "new", "old", "equal", "future", "missing"] as const)("reports freshness for %s observations", async mode => {
+  const { rows, press } = await fixture();
+  const at = Date.now();
+  rows[0]!.fetch.mockImplementationOnce(async () => {
+    vi.setSystemTime(at + 100);
+    const offset = { direct: 0, new: 50, old: -600_000, equal: 0, future: 200, missing: 0 }[mode];
+    return { status: "ok", plan: "old", metrics: mode === "missing" ? [] : [{ type: "percent", label: "Weekly", used: 42 }],
+      ...(mode === "direct" || mode === "missing" ? {} : { observedAt: new Date(at + offset).toISOString() }) };
+  });
+  expect(!!(await press("one:a"))?.updated).toBe(mode === "direct" || mode === "new");
 });
