@@ -1480,6 +1480,59 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     } finally { g.fetch = original; }
   });
 
+  it.each(["focus", "upload", "unread"])("delayed pack font preserves a read page and reflows unread text (%s)", async mode => {
+    await p.unmount();
+    const before = { fetch: g.fetch, FontFace: g.FontFace }, fonts = g.document.fonts;
+    let decode!: () => void, finish!: () => void, latest: any;
+    const sent: unknown[] = [], listeners = new Set<(agent: string) => void>();
+    const live = { ...talk, recent: () => latest, subscribe: (fn: (agent: string) => void) => { listeners.add(fn); return () => listeners.delete(fn); } };
+    const say = async (n: number) => { latest = { text: "W".repeat(n) }; for (const fn of listeners) fn("atlas"); await settle(30); };
+    g.document.fonts = Object.assign(new Set(), { addEventListener() {}, removeEventListener() {} });
+    g.FontFace = class { load() { return new Promise(resolve => { decode = () => resolve(this); }); } };
+    g.fetch = () => new Promise(resolve => {
+      finish = () => resolve({ ok: true, json: async () => ({ id: "photo", kind: "photo" }) });
+    });
+    try {
+      const mount = (fontFile: string) => p.mount(h(SceneDockedDialogue, { talk: live, readFont: async () => fontFile === "missing.woff2" ? null : new ArrayBuffer(10),
+        onSend: async (...args: unknown[]) => { sent.push(args); return true; }, onClose() {},
+        dialogue: { agent: "atlas", name: "Clerk", token: 1, dock: { mode: "face", left: .2, top: .7, width: .4, height: .25,
+          style: { font: "monospace", fontFile } } } }));
+      await mount("title.woff2");
+      const box = p.root.querySelector(".tr-dock-face"), field = p.root.querySelector("textarea");
+      const ruler = p.root.querySelector(".tr-face-measure");
+      p.root.querySelector(".tr-face-page").getBoundingClientRect = () => ({ height: 100 });
+      ruler.getBoundingClientRect = () => ({ height: ruler.textContent.length <= (box.style["--tr-face-font"] === "monospace" ? 54 : 32) ? 90 : 120 });
+      const length = () => p.root.querySelector(".tr-face-advance .tr-face-line").textContent.length;
+      await say(mode === "unread" ? 300 : 45);
+      expect(length()).toBe(mode === "unread" ? 54 : 45);
+      if (mode === "focus") field.focus();
+      if (mode === "upload") {
+        fire(field, "paste", { clipboardData: { files: [png()] } });
+        await settle();
+        fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+        await settle();
+      }
+      decode(); await settle(30);
+      if (mode === "upload") {
+        finish(); await settle();
+        expect(sent).toEqual([["", ["photo"]]]);
+      }
+      if (mode === "focus") {
+        expect(field.disabled).toBeFalsy();
+        expect(g.document.activeElement === field).toBe(true);
+      }
+      if (mode !== "unread") {
+        expect(length()).toBe(45);
+        await say(300);
+      }
+      expect(length()).toBe(32);
+      await mount("missing.woff2");
+      await settle(30);
+      expect(length()).toBe(54);
+      expect(g.document.fonts.size).toBe(0);
+    } finally { await p.unmount(); Object.assign(g, before); g.document.fonts = fonts; }
+  });
+
   it("registers a decoded font only for its live face, removes it and ignores late loads", async () => {
     const before = g.FontFace, fonts = g.document.fonts;
     const faces = new Set();

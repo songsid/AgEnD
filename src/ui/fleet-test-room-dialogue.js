@@ -190,14 +190,22 @@ function messageLine(message, rich = false) {
     message.failed ? html` <small>(${label(message.reason === "character_busy" ? "busy" : "failed")})</small>` : null}</span>`;
 }
 
-function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose, working, supported }) {
+function FaceDialogue({ talk, dialogue, family, messages, input, onSend, onClose, working, supported }) {
   const [replies, setReplies] = useState([]), [offset, setOffset] = useState(0);
   const [end, setEnd] = useState(0), [shown, setShown] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const panel = useRef(null), probe = useRef(null), history = useRef(null), opener = useRef(null);
-  const read = useRef(false);
+  const read = useRef(null);
   const reply = replies[0];
-  const style = dialogue.dock.style;
+  const declared = dialogue.dock.style;
+  // Once the composer is available, a late font must not move the last words
+  // onto a new page and interrupt a draft or upload. Use it on the next reply.
+  const defer = reply && read.current?.reply === reply && read.current.file === declared?.fontFile && !read.current.family;
+  const activeFamily = defer ? null : family;
+  const style = useMemo(() => {
+    if (!activeFamily) return declared;
+    return { ...declared, font: declared.font ? activeFamily + ", " + declared.font : activeFamily };
+  }, [declared, activeFamily]);
   // Apply only protocol-checked values, before measuring text on open or re-anchor.
   useLayoutEffect(() => {
     const box = panel.current.parentNode;
@@ -266,7 +274,7 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose, workin
       box.removeEventListener("drop", images.add);
     };
   }, [images]);
-  read.current = Boolean(reply && ready);
+  read.current = reply && ready ? { reply, file: declared?.fontFile, family: activeFamily } : null;
   useEffect(() => {
     if (historyOpen || end <= offset || complete) return;
     if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setShown(end); return; }
@@ -467,11 +475,8 @@ export function SceneDockedDialogue({ dialogue, talk, exec, supported, readFont,
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
   const family = useSceneFont(dialogue.token, dock.style?.fontFile, readFont);
-  const styled = useMemo(() => {
-    if (!family) return dialogue;
-    const font = dock.style.font ? family + ", " + dock.style.font : family;
-    return { ...dialogue, dock: { ...dock, style: { ...dock.style, font } } };
-  }, [family, dialogue]);
+  const styleKeys = Object.keys(dock.style ?? {});
+  if (family && !dock.style.font) styleKeys.push("font");
   useEffect(() => {
     const off = talk.subscribe(id => { if (id === agent) render(i => i + 1); });
     void talk.open(agent);
@@ -487,13 +492,13 @@ export function SceneDockedDialogue({ dialogue, talk, exec, supported, readFont,
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };
-  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(styled.dock.style).join(" ") : null}
+  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? styleKeys.join(" ") : null}
     data-face-disabled=${dock.style?.disabled ? Object.keys(dock.style.disabled).join(" ") : null} ref=${box} role="dialog"
     aria-label=${label(phone ? "phone" : "face", dialogue.name)} onKeyDown=${onKey}>
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}
           onSend=${onSend} onAction=${onAction} readPicture=${readPicture} canAct=${canAct} sceneCloses=${sceneCloses} />`
-      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${styled} messages=${thread.msgs} input=${input}
+      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${dialogue} family=${family} messages=${thread.msgs} input=${input}
           onClose=${onClose} onSend=${onSend} />`}
   </section>`;
 }
