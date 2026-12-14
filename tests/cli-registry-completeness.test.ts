@@ -70,6 +70,7 @@ codex runtime.identity needs_verification
 codex runtime.usage not_yet_built undecided
 kiro-cli host.identity needs_verification
 kiro-cli host.keepAlive needs_verification
+kiro-cli host.transcriptCompactions needs_verification
 kiro-cli runtime.install by_design
 kiro-cli runtime.update by_design
 kiro-cli runtime.signIn not_yet_built undecided
@@ -80,6 +81,7 @@ kiro-cli runtime.authStatus not_yet_built undecided
 kiro-cli runtime.identity not_applicable
 kiro-cli runtime.usage not_yet_built undecided
 antigravity host.dashboardSignIn by_design
+antigravity host.transcriptCompactions needs_verification
 antigravity runtime.usage not_yet_built undecided
 grok host.structuredSignIn not_yet_built undecided
 grok host.firstRunSignIn not_yet_built undecided
@@ -87,6 +89,7 @@ grok host.identity needs_verification
 grok host.namedAccounts needs_verification
 grok host.signOut needs_verification
 grok host.keepAlive needs_verification
+grok host.transcriptCompactions needs_verification
 grok runtime.install by_design
 grok runtime.update by_design
 grok runtime.signIn not_yet_built undecided
@@ -106,6 +109,7 @@ muse host.identity needs_verification
 muse host.namedAccounts needs_verification
 muse host.signOut needs_verification
 muse host.keepAlive needs_verification
+muse host.transcriptCompactions needs_verification
 muse runtime.install by_design
 muse runtime.update cli_has_none
 muse runtime.signIn not_applicable
@@ -122,6 +126,7 @@ opencode host.identity needs_verification
 opencode host.namedAccounts needs_verification
 opencode host.signOut needs_verification
 opencode host.keepAlive needs_verification
+opencode host.transcriptCompactions needs_verification
 opencode host.accountCard cli_has_none
 opencode host.usage cli_has_none
 opencode runtime.signIn not_applicable
@@ -139,6 +144,7 @@ opencode2 host.identity not_applicable
 opencode2 host.namedAccounts not_applicable
 opencode2 host.signOut not_applicable
 opencode2 host.keepAlive not_applicable
+opencode2 host.transcriptCompactions needs_verification
 opencode2 host.accountCard not_applicable
 opencode2 host.usage not_applicable
 opencode2 runtime.provider by_design

@@ -15,6 +15,8 @@ export const GROK_SPEC = {
     namedAccounts: toVerify("Whether `grok` keeps its login where an environment variable can relocate it has not been checked."),
     signOut: toVerify("No `grok` logout command has been checked."),
     keepAlive: toVerify("Whether Grok's sign-in needs a keep-alive run has not been checked."),
+    /** M-4553 (#5301): its own compactions are recorded in a transcript AgEnD reads (the soul.md reminder follows them). */
+    transcriptCompactions: toVerify("The pane shows Compacting…; reading Grok's own compactions (#5301) is not built."),
     accountCard: yes({ rank: 4 }),
     usage: yes({ providerId: "grok", name: "Grok", rank: 3, profileRows: false, hostRows: false, pools: "single", windows: ["weekly"] }),
   },

@@ -70,7 +70,7 @@ describe("after an AgEnD /compact (Prism #5313: only once the daemon reports it 
   };
   it("accepted, then not written (cancelled, no pane): no notice", () => {
     const { f, id, report } = followed("grok");
-    expect(id).toMatch(/^soul-compact:/);
+    expect(id).toMatch(/^[0-9a-f]{16}$/);                            // what the daemon takes as notify_written
     expect(f.notices()).toEqual([]);                                   // the send alone tells nothing
     report("not_written");
     expect(f.notices()).toEqual([]);
@@ -99,16 +99,34 @@ describe("after an AgEnD /compact (Prism #5313: only once the daemon reports it 
   it("compactInstance asks the daemon for the write report for any caller, and tells the fleet only a sent /compact", () => {
     const sent: unknown[][] = [], pasted: any[] = [];
     const ctx: any = { fleetConfig: { defaults: {}, instances: { lead: { backend: "grok" } } }, onCompactSent: (...a: unknown[]) => sent.push(a),
-      compactFollowId: () => "soul-compact:fixed", instanceIpcClients: new Map([["lead", { connected: true, send: (m: any) => { pasted.push(m); return true; } }]]), classicChannels: null };
+      compactFollowId: () => "0123456789abcdef", instanceIpcClients: new Map([["lead", { connected: true, send: (m: any) => { pasted.push(m); return true; } }]]), classicChannels: null };
     const tc = new TopicCommands(ctx);
     expect(tc.compactInstance("lead").sent).toBe(true);                 // a slash command: no web watch of its own
-    expect(pasted[0]).toMatchObject({ type: "raw_paste", context_reset: "compact", notify_written: "soul-compact:fixed" });
-    expect(sent).toEqual([["lead", "grok", "soul-compact:fixed"]]);
+    expect(pasted[0]).toMatchObject({ type: "raw_paste", context_reset: "compact", notify_written: "0123456789abcdef" });
+    expect(sent).toEqual([["lead", "grok", "0123456789abcdef"]]);
     expect(tc.compactInstance("lead", undefined, () => "web-watch-1").sent).toBe(true);   // a web /compact keeps its watch's id
     expect(pasted[1].notify_written).toBe("web-watch-1");
     ctx.instanceIpcClients.set("lead", { connected: true, send: () => false });
     expect(tc.compactInstance("lead").sent).toBe(false);
     expect(sent).toHaveLength(2);
+  });
+  it("Prism #5313: the minted id goes through the real daemon — its raw_paste handler reports it back (not_written, no pane), and the fleet sends nothing", async () => {
+    const { Daemon } = await import("../src/daemon.js");
+    const { mkdirSync } = await import("node:fs");
+    const root = dir(), instDir = join(root, "instances", "lead"); mkdirSync(instDir, { recursive: true });
+    const logger: any = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), child() { return logger; } };
+    const daemon: any = new Daemon("lead", { backend: "grok", working_directory: root, log_level: "silent",
+      restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { max_age_hours: 0, grace_period_ms: 600000 } } as any,
+      instDir, false, undefined as any, undefined, logger);
+    const told: any[] = [];
+    vi.spyOn(daemon, "broadcastFleetMessage").mockImplementation((m: any) => { told.push(m); });
+    const { f, id, ipc } = followed("grok");
+    daemon.handleRawPasteIpcMessage({ type: "raw_paste", content: "/compact", context_reset: "compact", notify_written: id });   // no pane
+    const report = told.find((m) => m.type === "raw_paste_written");
+    expect(report).toMatchObject({ id, outcome: "not_written" });
+    (FleetManager.prototype as any).soulCompactWritten.call(f.self, "lead", report.id, report.outcome === "written", ipc);
+    expect(f.notices()).toEqual([]);
+    expect(f.self.soulCompactPending.size).toBe(0);                 // settled by the report
   });
   it("the fleet takes the report only from the daemon it came from (source pin of the IPC branch)", async () => {
     const { readFileSync } = await import("node:fs");

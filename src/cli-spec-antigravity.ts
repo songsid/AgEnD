@@ -1,5 +1,5 @@
 /** Antigravity (Google; the `agy` command). See cli-capability.ts for what each capability means. Built-ins only: part of the Runtime bundle. */
-import { byDesign, yes, notYetBuilt, type CliSpec } from "./cli-capability.js";
+import { toVerify, byDesign, yes, notYetBuilt, type CliSpec } from "./cli-capability.js";
 
 /** The launch-argument facts of an Antigravity account, host and Runtime alike (cli-registry-check.ts holds them to be the same): one table, so they cannot drift. */
 const NAMED = { arg: "--app_data_dir", store: "antigravity-oauth-token", pin: { SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0" } } as const;
@@ -36,6 +36,8 @@ export const ANTIGRAVITY_SPEC = {
     // `agy models` refreshes the access token (an hour) when it is past it, and the refresh token behind it outlives idle days (measured on Windows: 66 starts after the access token had lapsed, up to 4 days 20 hours
     // past it, none refused), so a scheduled run keeps the usage row current and tells a login that was revoked.
     keepAlive: yes(),
+    /** M-4553 (#5301): its own compactions are recorded in a transcript AgEnD reads (the soul.md reminder follows them). */
+    transcriptCompactions: toVerify("Antigravity's own compactions are not visible to AgEnD today (#5301)."),
     accountCard: yes({ rank: 3 }),
     // Pools the CLI names (Gemini; Claude & others; Gemini 4 Argon), each with its own 5h and weekly limit, or one number when only per-model data exists: an Accounts row shows every pool and every window.
     usage: yes({ providerId: "antigravity", name: "Antigravity", rank: 5, profileRows: true, hostRows: true, pools: "several", windows: ["session", "weekly", "unwindowed"] }),

@@ -31265,7 +31265,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private soulCompactPending = new Map<string, { at: number; ipc: unknown }>();
   compactFollowId(name: string, backend: string): string | null {
     if (compactionVisible(backend) || this.fleetConfig?.instances?.[name]?.reread_soul_after_compact !== true) return null;
-    return `soul-compact:${randomUUID()}`;
+    return randomBytes(8).toString("hex");   // the daemon takes a notify_written id of 16 hex digits only (as compact-watch's)
   }
   onCompactSent(name: string, backend: string, writtenId: string | null): void {
     if (compactionVisible(backend) || !writtenId) return;

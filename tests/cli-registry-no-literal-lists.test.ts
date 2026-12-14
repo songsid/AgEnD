@@ -36,9 +36,6 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
     "src/transcript-sources.ts": 1, "src/usage-report.ts": 2, "src/usage-rollup.ts": 1,
     // AGEND-181: where agy's and grok's own records lie for the Log (one table keyed by CLI id).
     "src/log-transcript-paths.ts": 1,
-    // M-4553: which CLIs write a transcript where AgEnD sees a compaction (the soul.md reminder), and the page's copy of
-    // it (a page cannot import the fleet's module; tests/soul-after-compact-ui-m4553.test.ts keeps the two equal).
-    "src/soul-after-compact.ts": 1, "src/ui/agent-soul-reminder.js": 1,
     // Exact structured subagent formats supported by this reader, not CLI account/install capabilities.
     "src/subagent-records.ts": 2, "src/subagent-service.ts": 1,
   } },

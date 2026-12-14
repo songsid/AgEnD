@@ -57,9 +57,11 @@ describe("the field", () => {
     await pg.mount(h(mod.SoulReminderField, { f: { reread_soul_after_compact: true }, set: () => () => {}, backend: "claude-code", suggested: true })); await settle(5);
     expect(pg.root.querySelector("[data-soul-suggested]")).toBeNull();
   });
-  it("the page's list of backends whose compactions are seen matches the fleet's", async () => {
+  it("the page reads the registry's capability, as the fleet does (cli-caps.js ← host.transcriptCompactions)", async () => {
     const { mod } = await load("en");
-    const { COMPACTION_VISIBLE_BACKENDS } = await import("../src/soul-after-compact.js");
-    expect([...mod.COMPACTION_VISIBLE].sort()).toEqual([...COMPACTION_VISIBLE_BACKENDS].sort());
+    const { compactionVisible } = await import("../src/soul-after-compact.js");
+    const { CLI_IDS } = await import("../src/cli-registry.js");
+    for (const id of CLI_IDS) expect(mod.compactionSeen(id), id).toBe(compactionVisible(id));
+    expect(CLI_IDS.filter((id: string) => compactionVisible(id)).sort()).toEqual(["claude-code", "codex"]);
   });
 });

@@ -3,6 +3,7 @@
 // (soul-after-compact.ts); this field only saves the setting and says where it can't see a compaction.
 import { html } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
+import { capsOf } from "./cli-caps.js";
 
 register("agentSoulReminder", {
   en: {
@@ -20,8 +21,8 @@ register("agentSoulReminder", {
 });
 const sr = (key) => t(`agentSoulReminder.${key}`);
 
-/** Backends whose own compactions AgEnD sees — the same set as the fleet's (soul-after-compact.ts COMPACTION_VISIBLE_BACKENDS). */
-export const COMPACTION_VISIBLE = new Set(["claude-code", "codex"]);
+/** AgEnD sees this AI tool's own compactions — the registry's capability, as the page has it (cli-caps.js). */
+export const compactionSeen = (backend) => capsOf(backend || "claude-code")?.transcriptCompactions === true;
 
 /** Suggested for General and the task board's leader (the agents people talk with longest); a suggestion only. */
 export function soulReminderSuggested(fleet, name, general) {
@@ -35,6 +36,6 @@ export function SoulReminderField({ f, set, backend, suggested = false, idPrefix
     <label class="check"><input id=${`${idPrefix}ag-soul-reminder`} type="checkbox" checked=${on}
       onChange=${(e) => set("reread_soul_after_compact")(e.target.checked)} /><span>${sr("label")}</span></label>
     <p class="note">${sr("hint")}</p>
-    ${COMPACTION_VISIBLE.has(backend || "claude-code") ? null : html`<p class="note" data-soul-not-seen>${sr("notSeen")}</p>`}
+    ${compactionSeen(backend) ? null : html`<p class="note" data-soul-not-seen>${sr("notSeen")}</p>`}
     ${suggested && !on ? html`<p class="note" data-soul-suggested>${sr("suggested")}</p>` : null}</div>`;
 }

@@ -6,13 +6,13 @@
  */
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { hostFacts } from "./cli-registry.js";
 
 /**
- * Backends whose own compactions AgEnD sees (the daemon's `compaction` event, from the transcript): Claude Code's
- * `compact_boundary` (automatic and /compact) and Codex's rollout. Elsewhere only an AgEnD /compact is known; Details says so.
+ * Whether AgEnD sees this backend's own compactions (the registry's `host.transcriptCompactions`: the daemon's `compaction` event,
+ * from the transcript — automatic and /compact). Elsewhere only an AgEnD /compact is known; Details says so.
  */
-export const COMPACTION_VISIBLE_BACKENDS: ReadonlySet<string> = new Set(["claude-code", "codex"]);
-export function compactionVisible(backend: string | undefined): boolean { return COMPACTION_VISIBLE_BACKENDS.has(backend ?? "claude-code"); }
+export function compactionVisible(backend: string | undefined): boolean { return hostFacts(backend ?? "claude-code", "transcriptCompactions") !== null; }
 
 /** The agent keeps a soul.md in its working directory (a regular file), and did not decline one. */
 export function soulMemoryKept(workingDirectory: string | undefined): boolean {

@@ -44,7 +44,8 @@ export function isProbeableRouteTarget(target: RouteTarget): boolean {
 export interface FleetContext {
   /**
    * M-4553: an id to have the daemon report the /compact's write by (raw_paste_written), when the fleet follows this agent's
-   * /compact up itself (a backend whose compactions it can't see) and the caller brought none; null: no follow-up.
+   * /compact up itself (a backend whose compactions it can't see) and the caller brought none (16 hex digits, as the daemon
+   * takes); null: no follow-up.
    */
   compactFollowId?(instanceName: string, backend: string): string | null;
   /** M-4553: an AgEnD /compact was sent to this agent's CLI (its backend), reported by `writtenId` when it has one. */

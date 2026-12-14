@@ -16,6 +16,8 @@ export const CLAUDE_CODE_SPEC = {
     namedAccounts: yes({ env: "CLAUDE_CONFIG_DIR", home: "relocate-home", carry: "carries" }),
     signOut: yes({ binary: "claude", args: ["auth", "logout"] }),
     keepAlive: yes(),
+    /** M-4553 (#5301): its own compactions are recorded in a transcript AgEnD reads (the soul.md reminder follows them). */
+    transcriptCompactions: yes(),
     accountCard: yes({ rank: 0 }),
     usage: yes({ providerId: "claude", name: "Claude", rank: 0, profileRows: true, hostRows: true, pools: "single", windows: ["session", "weekly"] }),
   },
