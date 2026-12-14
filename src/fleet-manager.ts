@@ -2349,6 +2349,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  /**
+   * GET /update/idle answer: only passes the real request-context state while AGEND_UPDATE_TX === "1".
+   * With the switch off, Phase 1 `waitForIdleFleetBeforeUpdate` polls GET /update/idle and maps
+   * `refused` to `asIs` (proceed without waiting), so Phase 1 must keep receiving idle/busy.
+   */
+  private updateIdleAnswer() {
+    return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX === "1" && this.updateRequestContextOn());
+  }
+
   private updateControlTick(): void {
     if (this.shuttingDown) return;
     // Idle (Fable #4554 nit): no `current` pointer, no update — nothing to parse, and no barrier can stay up.
@@ -37870,7 +37879,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const asked = updateIdleRequest(gateVia, !!gatewayRequestContext(req));
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-        res.end(JSON.stringify(fleetIdleAnswer(this.updateBarrierSnapshot(), this.updateRequestContextOn())));
+        res.end(JSON.stringify(this.updateIdleAnswer()));
         return;
       }
 

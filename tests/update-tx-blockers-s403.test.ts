@@ -9,6 +9,7 @@
  *   4. selectUpdatePhase and FleetManager.updateRequestContextOn read real request-context state, failing closed.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -560,5 +561,61 @@ describe("S-403 part 4: request-context gate reads real state and fails closed",
     fm.requestContextBoot = undefined;
     writeFileSync(join(dir, "delivery-outbox.db"), "not-a-sqlite-db");
     expect(fm.updateRequestContextOn()).toBe(true);
+  });
+
+  it("GET /update/idle keeps answering idle/busy when AGEND_UPDATE_TX is off even if request-context is active or throws, and refuses only when AGEND_UPDATE_TX=1", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "fleet.yaml"), `health_port: 0\ninstances:\n  dev:\n    working_directory: ${dir}\n    backend: claude-code\n`);
+    const fm = new FleetManager(dir) as any;
+    const quiet = () => {};
+    fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
+    fm.notifyFleetError = () => true;
+    fm.loadConfig(join(dir, "fleet.yaml"));
+    let busy = false;
+    fm.updateBarrierSnapshot = () => ({
+      pin: false, inPause: false, startupComplete: true, shuttingDown: false, reconcileInFlight: false,
+      anotherClaim: false, scheduleInRun: false, outboxInFlight: false,
+      agents: [{ process: "running", execution: busy ? "busy" : "idle" }], pending: [],
+    });
+    fm.initializeWebAuthTokens();
+    fm.startHealthServer(0);
+    const prevTx = process.env.AGEND_UPDATE_TX;
+    try {
+      await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
+      const port = (fm.healthServer.address() as { port: number }).port;
+      const token = fm.getDashboardAccess().token as string;
+      const getIdle = () => new Promise<any>((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, method: "GET", path: "/update/idle", headers: { host: `127.0.0.1:${port}`, "X-Agend-Token": token } }, res => {
+          let body = ""; res.on("data", c => { body += c; }); res.on("end", () => resolve(JSON.parse(body)));
+        });
+        req.on("error", reject); req.end();
+      });
+
+      // Switch OFF (Phase 1): request-context active -> still idle/busy (never refused, so Phase 1 still waits).
+      delete process.env.AGEND_UPDATE_TX;
+      fm.requestContextPolicy = { installedMode: () => "active" };
+      busy = false;
+      expect(await getIdle()).toEqual({ idle: "idle" });
+      busy = true;
+      expect(await getIdle()).toEqual({ idle: "busy" });
+
+      // Switch OFF (Phase 1): state read throws -> still idle/busy, while Phase 2 armUpdateBarrier still refuses.
+      fm.requestContextPolicy = { installedMode: () => { throw new Error("fenced"); } };
+      busy = false;
+      expect(await getIdle()).toEqual({ idle: "idle" });
+      expect(fm.armUpdateBarrier({ id: "20261215T000000Z-12345678" })).toEqual({ status: "ok", value: "refused" });
+
+      // Switch ON (AGEND_UPDATE_TX=1): active and throwing both refuse GET /update/idle; off answers idle.
+      process.env.AGEND_UPDATE_TX = "1";
+      expect(await getIdle()).toEqual({ idle: "refused", why: "request-context" });
+      fm.requestContextPolicy = { installedMode: () => "active" };
+      expect(await getIdle()).toEqual({ idle: "refused", why: "request-context" });
+      fm.requestContextPolicy = { installedMode: () => "off" };
+      expect(await getIdle()).toEqual({ idle: "idle" });
+    } finally {
+      if (prevTx === undefined) delete process.env.AGEND_UPDATE_TX;
+      else process.env.AGEND_UPDATE_TX = prevTx;
+      await new Promise<void>(r => fm.healthServer?.close(() => r()));
+    }
   });
 });
