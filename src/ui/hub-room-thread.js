@@ -29,6 +29,9 @@ import { hroom, styleName } from "./hub-room-strings.js";
 import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomComposer } from "./hub-room-composer.js";
+// M-4523: a namespace, so the page still links against an older composer a tab kept (Prism #4676: named imports are
+// only RoomComposer); a new export is called only where it is there.
+import * as roomComposer from "./hub-room-composer.js";
 import { hpo } from "./hub-popout.js";
 import { holdFiles } from "/assets/page-reload.js";
 // M-4396: the room outboxes' holds, through the namespace — a tab that kept an older page-reload.js still links.
@@ -64,6 +67,9 @@ register("hubWithdraw", {
     lineMine: "你已撤回這個問題", reasonMine: "已撤回",
     refused: "這個問題已經無法撤回。", failed: "無法撤回這個問題，請再試一次。" },
 });
+// M-4523 (M-4431 item 7): a failed bubble's Delete, said with its Undo for UNDO_MS.
+register("hubBubbleDelete", { en: { deleted: "Deleted", undo: "Undo" }, "zh-TW": { deleted: "已刪除", undo: "復原" } });
+const UNDO_MS = 8000;
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });
 
 register("hubDirectPosts",{en:{mute:"Mute this agent’s own messages",muted:"{0}’s own messages are off.",mutedNotice:"{0}’s own messages are off; your questions still get answers.",unmuted:"This agent can send you messages again.",failed:"Could not change this preference. Please try again."},"zh-TW":{mute:"關閉這個 Agent 主動發來的訊息",muted:"已關閉 {0} 主動發來的訊息。",mutedNotice:"已關閉 {0} 主動發來的訊息；你問的問題仍會回答。",unmuted:"這個 Agent 現在可以再次主動發來訊息。",failed:"無法變更這項設定，請再試一次。"}});
@@ -918,13 +924,15 @@ function outboxHolds(holds, list) {
       .map((e) => ({ id: e.clientId, files: (e.files || []).map((f) => `out:${e.clientId}:${f.key}`) })));
   } catch { /* the page's reload check is never a reason a send fails */ }
 }
-function makeOutbox() {
-  // Keep a collapsed pane's unsent files in memory under the same room and
-  // session key as its outbox. Late upload patches follow the draft across mounts.
+function makeOutbox(key = "") {
+  // Keep a room's unsent files in memory under the same room and session key as its outbox, for the page's life — with
+  // its draft's words (M-4523, M-4431 item 5: before, leaving the room dropped them). Late upload patches follow the
+  // draft across mounts. The draft store hears how many there are (the list's 「草稿」, and a reload's note).
   const fileDraft = { current: [], listener: null };
   const setFiles = (next) => {
     fileDraft.current = next;
     holdFiles(fileDraft, next);
+    roomComposer.noteHubDraftFiles?.(key, next.length);
     fileDraft.listener?.(next);
   };
   const subs = new Set(), holds = { send: {}, files: {}, words: {} };
@@ -940,13 +948,20 @@ function makeOutbox() {
     /** Admitted into the session's generation now: false only when it could not be (the caller keeps the words). */
     add(e) { if (gen !== outboxEpoch) { for (const x of list) freeOutFiles(x); list = []; turn = Promise.resolve(); gen = outboxEpoch; } list = [...list, { ...e, gen }]; notify(e); return true; },
     patch(clientId, fn) { let hit = false; list = list.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) notify(); return hit; },
-    /** Out of the outbox (sent, stored, deleted, put back): its local previews go with it. */
-    retire(clientId, { quiet = false } = {}) {
+    /** Out of the outbox (sent, stored, deleted, put back): its local previews go with it (`keep`: the caller frees them). */
+    retire(clientId, { quiet = false, keep = false } = {}) {
       const e = list.find((x) => x.clientId === clientId);
       if (!e) return null;
-      freeOutFiles(e); list = list.filter((x) => x !== e);
+      if (!keep) freeOutFiles(e);
+      list = list.filter((x) => x !== e);
       if (!quiet) notify(); else outboxHolds(holds, list);
       return e;
+    },
+    /** M-4523: a deleted bubble back at `at` (Undo) — only in the session generation it was deleted in. */
+    restore(e, at) {
+      if (!e || e.gen !== gen || gen !== outboxEpoch || list.some((x) => x.clientId === e.clientId)) return false;
+      const i = Math.max(0, Math.min(at, list.length));
+      list = [...list.slice(0, i), e, ...list.slice(i)]; notify(); return true;
     },
     drop() { setFiles([]); for (const e of list) freeOutFiles(e); list = []; turn = Promise.resolve(); gen = outboxEpoch; notify(); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
@@ -970,7 +985,7 @@ function makeOutbox() {
 export const hubOutboxTiming = { postMs: 60_000, stallMs: 90_000 };
 /** Tests only: the outboxes kept now, by their room key. */
 export function hubOutboxesForTests() { return outboxes; }
-function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(); outboxes.set(key, o); } return o; }
+function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(key); outboxes.set(key, o); } return o; }
 const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
 /**
  * One file of a bubble moved on — only by the upload attempt that owns it now (Prism on #5159): an attempt the bubble
@@ -1111,7 +1126,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       alive.current = false;
       if (filesRef.listener !== setFilesState) return;
       filesRef.listener = null;
-      if (collapse?.current !== roomId) setFiles([]);
+      // M-4523 (M-4431 item 5): the files stay with the room's draft when it is left (a session boundary drops them).
     };
   }, [filesRef, collapse, roomId]);
   const wide = useRailWide() && !pane?.split;
@@ -1237,7 +1252,16 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   };
   const deliver = (clientId) => void deliverOut(outbox, client, roomId, clientId, outbox.queue());
   const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") deliver(clientId); };
-  const deleteOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state !== "failed") return; outbox.retire(clientId); };
+  // M-4523 (M-4431 item 7): Delete is said — 「已刪除」 with 「復原」, which puts the bubble back where it was (its files and
+  // key with it) while the toast stands; its local picture previews are freed only after that.
+  const deleteOut = (clientId) => {
+    const e = outTake(clientId); if (e?.outgoing.state !== "failed") return;
+    const at = outbox.list().indexOf(e);
+    outbox.retire(clientId, { keep: true });
+    let back = false;
+    setTimeout(() => { if (!back) freeOutFiles(e); }, UNDO_MS + 1000);
+    toast(t("hubBubbleDelete.deleted"), true, { duration: UNDO_MS, action: { label: t("hubBubbleDelete.undo"), onClick: () => { back = outbox.restore(e, at); if (!back) freeOutFiles(e); } } });
+  };
   /** A failed send back in the box: its words before what is typed there now, its mentions, its reply (if none is started), its files. */
   const putBackOut = (clientId) => {
     const e = outTake(clientId);
@@ -1441,7 +1465,9 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     group && detail?.me?.role === "member" && detail?.settings?.membersCanAddOwnAgents === true && room.archived !== true && typeof client.roomOwnAgentCandidates === "function" ? { key: "ownAgents", label: roomSettingsText("addOwnAgents"), icon: "plus", onSelect: openOwnAgents } : null,
     group && detail?.me?.role === "manager" ? { key: "settings", label: hroom("roomSettings"), icon: "settings", onSelect: openSettings } : null,
     group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", disabled: !read?.me?.id, onSelect: () => { void leave(); } } : null,
-    pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: () => setPinsOpen(true) } : null,
+    // M-4523 (M-4431 item 13): always where pins are offered — the header's 📌 shows only with a pin, so with none the list
+    // (and its 「只有你看得到你的釘選。」) is still reached here.
+    store.pinsOffered() ? { key: "pins", label: pinCount ? `${t("chat.pinsTitle")} · ${pinCount}` : t("chat.pinsTitle"), icon: "pin", onSelect: () => setPinsOpen(true) } : null,
     // M-4169: while the room's read is out too, so ⋯ is in the header from the first frame (held until the read).
     !narrow && (detail?.me || waiting) ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
     // M-4398: this room (or one-to-one chat) in its own window, its draft with it — on a desktop (the window itself is given
@@ -1498,7 +1524,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
   return html`<div class=${`hub-chat hub-room-page${showRail ? " with-rail" : ""}`} data-room=${roomId} data-width=${fullWidth ? "full" : undefined} ref=${split}>
     <${LightboxHost} owner=${split} />
-    ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
+    ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} nameOf=${(a) => (isMine(a, detail?.me?.id || meId) ? String(a?.name || "") : authorLine(a, false, !group))} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
     <section class="hub-chat-main" ref=${mainRef}>
       ${takesFiles && !inOffice ? html`<${DropOverlay} />` : null}
       <header ...${pane?.header || {}} class=${`hub-chat-head${room.agent?.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">

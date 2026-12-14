@@ -11,8 +11,10 @@ import {hp} from "./hub-personal-agent-strings.js";
 // - S-145: 「最愛」 first, as the Fleet sidebar's favourites (#1664): starred from the row's menu, in the order starred or
 //   moved (Edit), taken out of their own group; the same words, menu and marks (hub-room-favorites.js keeps them).
 // Words: hub-room-strings.js (namespace hubRoom; #3850's flat keys).
-import { html, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
-import { t } from "/assets/app-i18n.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+// M-4523: a namespace (an older composer a tab kept has neither export: no mark, and the list still links).
+import * as roomComposer from "./hub-room-composer.js";
 import { firstCharacter, MAX_FAVORITES } from "/assets/instance-nav.js";
 import { Menu } from "/assets/ui-menu.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -21,6 +23,8 @@ import { presenceDot } from "./hub-room-presence.js";
 import { timeText } from "/assets/clock-text.js";
 
 const tr = (key, ...a) => t(`hubRoom.${key}`, ...a);
+// M-4523 (M-4431 item 12): a row whose room holds my unsent words (or files) says so before its second line.
+register("hubRoomDraftMark", { en: { mark: "Draft" }, "zh-TW": { mark: "草稿" } });
 const holdNow = () => globalThis.performance?.now?.() ?? Date.now();
 /** M-4116: a row that can be marked read — unread or an @ to me, on a Hub with rooms (today's `limited` chats have no unread). */
 export const unreadRow = (r) => !!r && !r.limited && !r.legacy && (Number(r.unread) > 0 || r.mentioned === true);
@@ -104,6 +108,9 @@ const listTime = (ms) => {
  */
 export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = null, onRemoveChat = null, onMarkRead = null }) {
   const [expanded, setExpanded] = useState(false);
+  // M-4523: drawn again when a room starts or stops holding a draft (not on each key typed in the open room).
+  const [, marks] = useState(0);
+  useEffect(() => roomComposer.watchHubDraftMarks?.(() => marks((n) => n + 1)), []);
   // M-4116: a row's menu also opens as the Fleet sidebar's does (instance-nav.js contextEvents): right-click, the ContextMenu
   // key or Shift+F10, and a 500 ms touch hold (a move of more than 8 px or a scroll cancels it; the hold's click is swallowed).
   const [context, setContext] = useState(null);
@@ -179,6 +186,8 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
     const subtitle = closedDirect
       ? (r.limited ? v.line2 : [t("hubChat.tagClosed"), v.line2].filter(Boolean).join(" · "))
       : v.archived ? `${tr("archived")} · ${v.line2}` : v.line2;
+    // M-4523: the open room's draft is in its own box; any other room's shows here — 「草稿」, then its words (else the line).
+    const draft = on ? null : roomComposer.hubRoomDraft?.(r.id) || null, draftText = draft ? draft.text.replace(/\s+/g, " ").trim() : "";
     if (onRemoveChat && r.kind === "direct" && (chat.grantId || r.assistant)) {
       items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
@@ -188,7 +197,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
           <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
             ? html`<span class=${`av-dot dot ${v.dot}`} aria-hidden="true"></span>` : null}</span>
           <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${v.title}>${v.title}</span><span class="v-meta">${listTime(r.lastAt)}</span></span>
-            <span class="inst-line inst-line2"><span class=${`inst-alt${r.agent?.answerOnly?" hub-answer-only-note":""}`} title=${v.line2 || undefined}>${subtitle}</span>
+            <span class="inst-line inst-line2">${draft ? html`<span class="hub-room-draft">${t("hubRoomDraftMark.mark")}</span>` : null}<span class=${`inst-alt${r.agent?.answerOnly && !draftText?" hub-answer-only-note":""}`} title=${(draftText || v.line2) || undefined}>${draftText || subtitle}</span>
               ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
               ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}</span></span>
         </a>${items.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}

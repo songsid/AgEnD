@@ -1,0 +1,209 @@
+/**
+ * M-4523 (Lumen's Hub walk, M-4431 items 5, 7, 12, 13), on the real room page over the rooms fixture:
+ *  - item 5: a room's ready files stay with its draft when another room is opened, and go with its next send; a reload
+ *    can't carry a file, so the draft it carries says so, and the box says 「附件沒有保留，請重新附加。」 until files are attached;
+ *  - item 7: Delete on a failed bubble says 「已刪除」 with 「復原」, which puts the bubble back (its Retry with it);
+ *  - item 12: the chat list marks a room holding my unsent words (or files) 「草稿」, its words after the mark;
+ *  - item 13: the pin list names the Hub 助理 in the page's language; ⋯ reaches the list with no pin yet.
+ */
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
+
+let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, composer: any, reload: any;
+const mounted: AppPage[] = [];
+const g = globalThis as any;
+const until = async (fn: () => unknown, n = 300) => { for (let i = 0; i < n && !fn(); i++) await settle(5); expect(!!fn()).toBe(true); };
+beforeAll(async () => {
+  const pg = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
+  g.fetch = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
+  store = await import("/assets/app-store.js"); router = await import("/assets/app-nav.js"); shell = await import("/assets/app-shell.js");
+  i18n = await import("/assets/app-i18n.js"); client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
+  composer = await import("/ui/js/hub-room-composer.js"); reload = await import("/assets/page-reload.js");
+  pg.restore();
+});
+const realES = g.EventSource, realFetch = g.fetch;
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); i18n.setLang("en", { store: false }); g.EventSource = realES; g.fetch = realFetch; });
+
+const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
+const PINS = ["rooms-v1", "attachments-v1", "room-pins-v1"];
+const SESSION = `${FIXTURE_ME.login}\nfixture-csrf`;
+const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
+/** The Hub page at `roomId`; room-weekly takes files, and `failPosts` refuses that many of its posts (503) first. */
+async function hubAt(roomId: string, { lang = "en", features, failPosts = 0, before }: { lang?: string; features?: string[]; failPosts?: number; before?: (fx: any) => void } = {}) {
+  const fx = createHubRoomsFixture(features ? { features } : {}), posts: any[] = [];
+  before?.(fx);
+  g.fetch = async (url: string, init?: any) => {
+    const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+    if (path === "/hub/v1/rooms/room-weekly/files" && init?.method === "POST") return json(200, { file: { id: FILE_ID, name: "agenda.txt", size: 26, mime: "text/plain", url: `/hub/v1/rooms/room-weekly/files/${FILE_ID}` } });
+    if (path === "/hub/v1/rooms/room-weekly/messages" && init?.method === "POST") {
+      posts.push(JSON.parse(init.body));
+      if (failPosts > 0) { failPosts--; return json(503, { code: "unavailable" }); }
+    }
+    const res: any = await fx.fetch(url, init);
+    if (path === "/hub/v1/rooms/room-weekly" && (!init?.method || init.method === "GET")) { const body = await res.json(); return json(res.status, { ...body, room: { ...body.room, features: ["attachments-v1"] } }); }
+    return res;
+  };
+  g.EventSource = fx.EventSource;
+  const pg = page({ url: `http://127.0.0.1:19280/ui/hub?room=${roomId}`, storage: { agend_tour_done: "1" } });
+  pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
+  i18n.setLang(lang, { store: false });
+  client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
+  await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel || (() => null) }]]), onNewInstance() {} }));
+  await until(() => pg.root.querySelector(".hub-room-page .hub-room-composer"));
+  return { pg, fx, posts };
+}
+const box = (pg: AppPage) => pg.root.querySelector(".hub-room-page #msgIn, .hub-room-page textarea") as any;
+const type = async (el: any, text: string) => { el.value = text; el.selectionStart = text.length; fire(el, "input"); await settle(5); };
+const open = async (pg: AppPage, roomId: string) => {
+  router.navigate(`/ui/hub?room=${roomId}`);
+  await until(() => pg.root.querySelector(`.hub-room-page[data-room="${roomId}"]`) && box(pg));
+  await settle(20);
+};
+const attach = async (pg: AppPage) => {
+  const input = pg.root.querySelector('.hub-room-page input[type="file"]') as any;
+  Object.defineProperty(input, "files", { value: [new File([new Uint8Array(26)], "agenda.txt", { type: "text/plain" })], configurable: true });
+  fire(input, "change");
+  await until(() => chips(pg).some((c: any) => c.getAttribute("data-state") === "ready"));
+};
+const chips = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")] as any[];
+const row = (pg: AppPage, roomId: string) => pg.root.querySelector(`.hub-side-rooms [data-room="${roomId}"], [data-room="${roomId}"].v-li`) as any;
+const sendNow = (pg: AppPage) => fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
+
+describe("M-4523 item 5: a room's files stay with its draft", () => {
+  it("attached in room A, room B opened and back: the ready file is still there, and goes with the next send", async () => {
+    const { pg, posts } = await hubAt("room-weekly");
+    await attach(pg);
+    await type(box(pg), "See the agenda");
+    await open(pg, "room-rd");
+    expect(chips(pg), "another room: its own box").toHaveLength(0);
+    await open(pg, "room-weekly");
+    expect(box(pg).value).toBe("See the agenda");
+    expect(chips(pg).map((c: any) => [c.querySelector(".nm").textContent, c.getAttribute("data-state")])).toEqual([["agenda.txt", "ready"]]);
+    sendNow(pg);
+    await until(() => posts.length === 1);
+    expect(posts[0]).toMatchObject({ text: "See the agenda", files: [FILE_ID] });
+  });
+
+  it("a reload carries the draft and says its files were left behind (a files-only draft too); nothing for a draft without files", () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub", storage: { agend_tour_done: "1" } });
+    composer.forgetHubDrafts();
+    composer.setHubDraftSession("ann\ncsrf-a");
+    composer.keepHubDraft("room\nann\ncsrf-a\nr1", { text: "plan", bindings: [] });
+    composer.noteHubDraftFiles("room\nann\ncsrf-a\nr1", 1);
+    composer.noteHubDraftFiles("room\nann\ncsrf-a\nr2", 2);
+    composer.keepHubDraft("room\nann\ncsrf-a\nr3", { text: "words only", bindings: [] });
+    try {
+      reload.keepForNextPage();
+      const kept = JSON.parse(sessionStorage.getItem("agend.reload.v1")!).drafts.hub.v;
+      expect(kept["room\nr1"]).toMatchObject({ text: "plan", filesLost: true });
+      expect(kept["room\nr2"]).toMatchObject({ text: "", filesLost: true });
+      expect(kept["room\nr3"].filesLost).toBeUndefined();
+    } finally { reload.takeCarried(); composer.forgetHubDrafts(); composer.setHubDraftSession(null); pg.restore(); }
+  });
+
+  it.each([["en", "Attachments weren't kept. Attach them again."], ["zh-TW", "附件沒有保留，請重新附加。"]])("a draft a reload brought back without its files says so under the box (%s), until a file is attached again", async (lang, said) => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-rd", { lang });
+    // As a reload's restore leaves it (the page signed in first): the room's draft, its files left behind.
+    composer.keepHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "back after the reload", bindings: [], filesLost: true });
+    await open(pg, "room-weekly");
+    await until(() => box(pg).value === "back after the reload");
+    expect(pg.root.querySelector(".hub-room-page .hub-draft-files-lost")?.textContent).toBe(said);
+    await attach(pg);
+    await until(() => !pg.root.querySelector(".hub-room-page .hub-draft-files-lost"));
+  });
+});
+
+describe("M-4523 item 12: the chat list marks a room's draft", () => {
+  it.each([["en", "Draft"], ["zh-TW", "草稿"]])("%s: a room left with words shows the mark and its words; the open room and an empty one show none", async (lang, mark) => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-weekly", { lang });
+    await until(() => row(pg, "room-weekly"));
+    await type(box(pg), "half a\nthought");
+    expect(row(pg, "room-weekly").querySelector(".hub-room-draft"), "the open room: its own box shows it").toBeNull();
+    await open(pg, "room-rd");
+    await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    expect(row(pg, "room-weekly").querySelector(".hub-room-draft").textContent).toBe(mark);
+    expect(row(pg, "room-weekly").querySelector(".inst-alt").textContent).toBe("half a thought");
+    expect(row(pg, "room-rd").querySelector(".hub-room-draft")).toBeNull();
+    // Emptied: the mark goes.
+    await open(pg, "room-weekly"); await type(box(pg), ""); await open(pg, "room-rd");
+    await until(() => !row(pg, "room-weekly").querySelector(".hub-room-draft"));
+  });
+
+  it("a draft arriving for a room not open (a reload's restore) marks its row at once, with no navigation", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-rd");
+    await until(() => row(pg, "room-weekly"));
+    expect(row(pg, "room-weekly").querySelector(".hub-room-draft")).toBeNull();
+    composer.keepHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "restored words", bindings: [] });
+    await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    expect(row(pg, "room-weekly").querySelector(".inst-alt").textContent).toBe("restored words");
+  });
+
+  it("a room left with a file and no words shows the mark before its own line", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-weekly");
+    await attach(pg);
+    const line = row(pg, "room-weekly").querySelector(".inst-alt").textContent;
+    await open(pg, "room-rd");
+    await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    expect(row(pg, "room-weekly").querySelector(".inst-alt").textContent).toBe(line);
+  });
+});
+
+describe("M-4523 item 7: Delete on a failed bubble can be undone", () => {
+  it.each([["en", "Deleted", "Undo"], ["zh-TW", "已刪除", "復原"]])("%s: the toast says it with its Undo; Undo puts the bubble back with its Retry, which posts it once", async (lang, deleted, undo) => {
+    composer.forgetHubDrafts();
+    const { pg, posts } = await hubAt("room-weekly", { lang, failPosts: 1 });
+    await type(box(pg), "This one fails");
+    sendNow(pg);
+    const bubble = () => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
+    await until(() => bubble()?.classList.contains("out-failed"));
+    fire(bubble().querySelector('[data-act="deleteOut"]'), "click");
+    await until(() => !bubble());
+    const toast = [...pg.document.querySelectorAll(".toasts .toast")].find((x: any) => x.querySelector(".toast-action")) as any;
+    expect(toast?.firstChild?.textContent).toBe(deleted);
+    expect(toast.querySelector(".toast-action").textContent).toBe(undo);
+    fire(toast.querySelector(".toast-action"), "click");
+    await until(() => bubble()?.classList.contains("out-failed"));
+    expect(pg.document.querySelector(".toasts .toast-action"), "the toast goes with its Undo").toBeNull();
+    expect(bubble().textContent).toContain("This one fails");
+    fire(bubble().querySelector('[data-act="retryOut"]'), "click");
+    await until(() => posts.length === 2 && !bubble());
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);   // the same post: stored once
+  });
+});
+
+describe("M-4523 item 13: pins", () => {
+  const msgs = (pg: AppPage) => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")] as any[];
+  const menuOf = async (pg: AppPage, msg: any) => { fire(msg.querySelector(".body"), "contextmenu"); await settle(3); return [...pg.document.querySelectorAll(".msg-menu button")] as any[]; };
+  const menuItems = async (pg: AppPage) => { fire(pg.root.querySelector(".hub-room-menu button") as any, "click"); await settle(4); return [...pg.document.querySelectorAll(".menu-list [role^=menuitem]")] as any[]; };
+
+  it.each([["en", "Pinned messages", "Only you see your pins."], ["zh-TW", "釘選的訊息", "只有你看得到你的釘選。"]])("%s: with no pin yet, ⋯ still opens the list (and says only I see mine)", async (lang, title, only) => {
+    const { pg } = await hubAt("room-weekly", { lang, features: PINS });
+    await until(() => msgs(pg).length > 3);
+    expect(pg.root.querySelector(".hub-room-pins-btn"), "no pin: no 📌 in the head").toBeNull();
+    const item = (await menuItems(pg)).find((b) => (b.textContent || "").trim() === title);
+    expect(item).toBeTruthy();
+    fire(item, "click"); await settle(4);
+    const dlg = pg.document.querySelector(".hub-room-pins-dlg") as any;
+    expect(dlg.querySelector(".hub-room-pins-only").textContent).toBe(only);
+    expect(dlg.querySelectorAll(".chat-pin")).toHaveLength(0);
+  });
+
+  it.each([["en", "Hub assistant"], ["zh-TW", "Hub 助理"]])("%s: the Hub assistant's answer pinned — the list names it as the chat does, never the Hub's stored English name", async (lang, name) => {
+    const { pg } = await hubAt("room-assistant", { lang, features: PINS, before: (fx) => {
+      const room = fx.rooms.find((r: any) => r.id === "room-assistant");
+      room.messages.push({ id: "msg-assistant-1", roomId: "room-assistant", at: 60_000, author: { kind: "assistant", id: "assistant", name: "Hub assistant" }, text: "本週重點：發佈與測試。", mentions: [] });
+    } });
+    await until(() => msgs(pg).some((m) => (m.textContent || "").includes("本週重點")));
+    const msg = msgs(pg).find((m) => (m.textContent || "").includes("本週重點"));
+    fire((await menuOf(pg, msg)).find((b) => b.textContent === (lang === "en" ? "Pin" : "釘選")), "click");
+    await until(() => pg.root.querySelector(".hub-room-pins-btn"));
+    fire(pg.root.querySelector(".hub-room-pins-btn") as any, "click"); await settle(4);
+    expect(pg.document.querySelector(".hub-room-pins-dlg .chat-pin-meta strong")?.textContent).toBe(name);
+  });
+});
