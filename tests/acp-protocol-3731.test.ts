@@ -29,6 +29,8 @@ const until = async (cond: () => boolean, ms = 5000, what = "condition") => { co
  * Whether `pid` still runs. A process that was killed but not yet reaped (a zombie: in a container with no init, nothing reaps an orphan) has
  * ended: on Linux its state in /proc/<pid>/stat says so. Elsewhere, whether a signal can reach it.
  */
+/** Wait until `cond` holds or `ms` pass, and say which: the test then asserts on what happened, rather than timing out. */
+const settle = async (cond: () => boolean, ms = 5000): Promise<boolean> => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) return false; await sleep(15); } return true; };
 const alive = (pid: number): boolean => {
   if (process.platform === "linux") {
     try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); return !/^[ZX]$/.test(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] ?? ""); } catch { return false; }
@@ -385,9 +387,10 @@ describe("the client against the fake agent", () => {
     await h.client.start();
     const { sessionId } = await opened(h.client);
     const turn = prompt(h.client, sessionId, "#dupperm");
-    await until(() => { try { return h.calls().some(c => c.answer?.id === 7); } catch { return false; } }, 5000, "the answer to the repeated id");
+    const answered = () => { try { return h.calls().some(c => c.answer?.id === 7); } catch { return false; } };
+    await settle(() => answered() || h.permissions.length > 1);
+    expect(h.permissions.map(p => p.key)).toEqual(["n7"]);                // the repeat never reached the caller
     expect(h.calls().filter(c => c.answer).map(c => c.answer)).toEqual([{ id: 7, result: { outcome: { outcome: "cancelled" } } }]);
-    expect(h.permissions.map(p => p.key)).toEqual(["n7"]);
     expect(h.warnings).toContain("refused a permission request: too many waiting, or a repeated id");
     expect(h.client.answerPermission("n7", { optionId: "allow-once" })).toBe(true);
     expect((await turn).stopReason).toBe("end_turn");
@@ -402,7 +405,11 @@ describe("the client against the fake agent", () => {
     const h = fake();
     await h.client.start();
     const { sessionId } = await opened(h.client);
-    expect((await prompt(h.client, sessionId, "#noopts")).stopReason).toBe("end_turn");
+    const turn = prompt(h.client, sessionId, "#noopts");
+    const answers2 = () => { try { return h.calls().filter(c => c.answer).length >= 2; } catch { return false; } };
+    await settle(() => answers2() || h.permissions.length > 0);
+    expect(h.permissions).toEqual([]);                                  // nothing reached the caller
+    expect((await turn).stopReason).toBe("end_turn");
     const answers = h.calls().filter(c => c.answer).map(c => [c.answer.id, c.answer.error?.code, c.answer.result]);
     expect(answers).toEqual([[21, -32602, undefined], [22, -32602, undefined]]);
     expect(h.permissions).toEqual([]);
@@ -452,7 +459,8 @@ describe("the client against the fake agent", () => {
     const { sessionId } = await opened(h.client);
     const err = await h.client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "#slow" }] }, { timeoutMs: 100 }).then(() => null, (e: unknown) => e as Error);
     expect(err?.message).toMatch(/no answer within 100 ms/);
-    await expect(h.client.request("initialize", { protocolVersion: 1, clientCapabilities: {} })).resolves.toMatchObject({ protocolVersion: 1 });
+    const next = await h.client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }).then(v => v, (e: unknown) => (e as Error).message);
+    expect(next).toMatchObject({ protocolVersion: 1 });
   });
 
   it("without a process group of its own (a platform or double that has none), close signals the lone child and no group", async () => {

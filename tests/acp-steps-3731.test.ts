@@ -499,8 +499,8 @@ describe("the other strings the CLI supplies are labels too: one line, masked, b
     s.beginTurn("1", "go", undefined, WIRE);
     s.apply({ kind: "turn_end", stopReason: `refusal ${TOKEN} ${"y".repeat(100)}` });
     const note = s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "turn_end")!.note!;
-    expect(note).not.toContain(TOKEN.slice(10));
-    expect(note.length).toBeLessThanOrEqual(40);
+    expect(note).toBe("refusal [REDACTED] " + "y".repeat(21));             // masked first, then cut to 40
+    expect(note).not.toContain("api03");
     s.apply({ kind: "turn_end", stopReason: "max_tokens" });
     expect(s.snapshot(undefined, { thoughts: false }).steps.filter(x => x.kind === "turn_end").at(-1)!.note).toBe("max_tokens");
   });
