@@ -11,7 +11,6 @@ import { html, useEffect, useMemo, useState } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { SidePanel } from "/assets/side-panel.js";
 import { toast } from "/assets/ui-toast.js";
-import * as sceneFiles from "./test-room-features.js";
 import { nodeText } from "./fleet-org.js";
 import { BUILT_IN_SKINS } from "./fleet-office-skin.js";
 import { NOBODY, membersMode } from "./fleet-office-model.js";
@@ -96,9 +95,14 @@ export async function packUpload(files) {
   try { manifest = JSON.parse(await man.file.text()); } catch { return { error: te("badManifest") }; }
   const fonts = named.filter(x => /\.woff2$/i.test(x.name));
   const font = fonts[0];
-  if (font && (fonts.length > 1 || font.file.size > sceneFiles.SCENE_FONT_BYTES))
-    return { error: te("fontLimit") };
-  if (font && !sceneFiles.sceneFontName?.(font.name)) return { error: te("fontName") };
+  if (font) {
+    // Shared and Hub offices load this editor module but never upload packs.
+    // Keep Test Room out of their static drawing dependencies.
+    const rules = await import("./test-room-features.js").catch(() => null);
+    if (!rules?.sceneFontName) return { error: t("app.loadFailed") };
+    if (fonts.length > 1 || font.file.size > rules.SCENE_FONT_BYTES) return { error: te("fontLimit") };
+    if (!rules.sceneFontName(font.name)) return { error: te("fontName") };
+  }
   const out = {};
   for (const x of named) {
     if (x === man || (x !== font && !/\.(png|webp)$/i.test(x.name))) continue;
