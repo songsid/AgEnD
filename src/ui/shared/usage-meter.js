@@ -20,6 +20,13 @@ export function usageText(fallback, ref) {
   if (known === `view.${ref.key}` && fallback != null && fallback !== "") return String(fallback);
   return (Array.isArray(ref.args) ? ref.args : []).reduce((text, value, i) => text.split(`{${i}}`).join(String(value)), known);
 }
+// Only paired command delimiters have meaning here. Vendor text and substitutions stay text nodes.
+export function usageHint(text, plain = false) {
+  const parts = text.split(/`([^`\r\n]+)`/);
+  if (plain) return parts.join("");
+  return parts.map((part, i) => i % 2 ? html`<code>${part}</code>` : part);
+}
+
 export function usageDuration(ms) {
   const total = Math.max(1, Math.ceil(ms / 60000));
   const d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), m = total % 60;
