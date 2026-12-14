@@ -3,6 +3,8 @@ import { z } from "zod";
 import { validSecretName, validSecretValue } from "../agent-secrets.js";
 
 const ttl = 15_000;
+/** M-4540: how far a packet's issued time may sit from the Fleet's clock (the Hub lease's own allowance, identity.ts). */
+export const CLOCK_SKEW_MS = 2_000;
 const id = z.string().min(1).max(512).refine(s => !/[\x00-\x1f\x7f]/.test(s));
 const number = z.number().int().positive();
 const name = z.string().refine(validSecretName);
@@ -124,11 +126,16 @@ export class SecretReceiver {
     const { issued, link, target } = parsed.data;
     const now = this.now();
     for (const [key, until] of this.#seen) if (until <= now) this.#seen.delete(key);
-    if (issued < this.started || issued > now || target.fleet !== this.fleet || link !== this.generation ||
+    // M-4540 (Neon audit #5): the link's clock offset is measured once, so on a long-lived link the Hub's stamp drifts —
+    // one up to CLOCK_SKEW_MS ahead of this clock is admitted, and its window still ends ttl after the earlier of the two
+    // clocks. Never one from before this handshake.
+    if (issued < this.started || issued > now + CLOCK_SKEW_MS || target.fleet !== this.fleet || link !== this.generation ||
         this.#seen.size >= 4096 || this.#seen.has(id)) return refused;
-    const current = () => !this.#closed && this.now() < issued + ttl && this.authorized(target);
+    const until = Math.min(issued, now) + ttl;
+    const current = () => !this.#closed && this.now() < until && this.authorized(target);
     if (!current()) return refused;
-    this.#seen.set(id, issued + ttl);
+    // Remembered until the packet's own stamp would expire too: a replay is refused for as long as it could be admitted.
+    this.#seen.set(id, Math.max(until, issued + ttl));
     try {
       const result = secretResult.safeParse(apply(parsed.data, current));
       if (result.success) return result.data;
