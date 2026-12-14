@@ -410,6 +410,11 @@ describe("packUpload: what the upload sends from the picked files", () => {
     const file = (name: string, bytes: Uint8Array | string, rel = "") => ({ name, webkitRelativePath: rel, text: async () => String(bytes), arrayBuffer: async () => (typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes).buffer });
     const r = await E.packUpload([file("manifest.json", JSON.stringify({ id: "x" }), "pack/manifest.json"), file("idle.png", new Uint8Array([1, 2, 3]), "pack/sprites/idle.png"), file("notes.txt", "hi", "pack/notes.txt")]);
     expect(r).toEqual({ body: { manifest: { id: "x" }, files: { "sprites/idle.png": "AQID" } } });
+    const manifest = file("manifest.json", "{}");
+    const font = file("title.woff2", new Uint8Array([1, 2, 3]), "pack/fonts/title.woff2");
+    expect((await E.packUpload([manifest, font])).body).toEqual({ manifest: {}, fontFile: "fonts/title.woff2", files: { "fonts/title.woff2": "AQID" } });
+    expect((await E.packUpload([manifest, font, font])).error).toContain("WOFF2");
+    expect((await E.packUpload([manifest, { ...font, size: 2 * 1024 * 1024 + 1 }])).error).toContain("WOFF2");
     expect((await E.packUpload([file("idle.png", "x")])).error).toBe("no manifest.json among the files");
     expect((await E.packUpload([file("manifest.json", "{ nope")])).error).toBe("manifest.json is not JSON");
   });

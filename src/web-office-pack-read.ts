@@ -9,7 +9,7 @@
  * and the files the manifest names (packImages) are read, each a regular file within the pack's caps (SKIN_LIMITS);
  * nothing is written. The manifest is checked here only to know which files to read: the fleet checks everything again.
  *
- * The wire: the batch as one JSON document — { packs: [{ manifest, name?, files: { <src>: <base64> } }] } — sent in parts
+ * The wire: the batch as one JSON document — { packs: [{ manifest, name?, fontFile?, files: { <src>: <base64> } }] } — sent in parts
  * of ASSET_PART_BYTES (each fits the fleet IPC's line and the agent endpoint's body), each answered before the next:
  *   { data_b64, part: { index, count, bytes, sha256, upload? }, drop_invalid_overrides? }   (options on part 0 only)
  * The fleet keeps one unfinished batch per instance and tool (OfficePackUploads, web-office-pack-tools.ts).
@@ -20,6 +20,7 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { agentFileScope, type AgentFileContext } from "./agent-file-read.js";
 import { checkSkinPack, packImages } from "./ui/fleet-office-pack.js";
+import { sceneFontName, SCENE_FONT_BYTES } from "./ui/test-room-features.js";
 import { SKIN_LIMITS, skinFileNameOk } from "./web-office-skins.js";
 import { ASSET_PART_BYTES } from "./web-asset-parts.js";
 
@@ -30,13 +31,13 @@ export const PACK_BATCH_LIMITS = { packs: SKIN_LIMITS.packs, bytes: 100 * MiB } 
 export const PACK_BATCH_WIRE_BYTES = Math.ceil((PACK_BATCH_LIMITS.bytes * 4) / 3) +
   PACK_BATCH_LIMITS.packs * (SKIN_LIMITS.manifestBytes + 64 * 1024);
 
-export interface PackSource { manifest: Record<string, unknown>; name?: string; files: Map<string, Buffer> }
+export interface PackSource { manifest: Record<string, unknown>; name?: string; fontFile?: string; files: Map<string, Buffer> }
 export type PackRead = { ok: true; packs: PackSource[]; bytes: number } | { ok: false; reason: string };
 export interface PackReadContext extends AgentFileContext { /** The fleet's shared folder; default <stateDir>/shared. */ sharedDir?: string }
 
 const under = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const SOURCE_KEYS = ["dir", "manifest", "files", "name"];
+const SOURCE_KEYS = ["dir", "manifest", "files", "name", "fontFile"];
 
 /** A regular file, opened without waiting (O_NONBLOCK, O_NOCTTY), read whole when it is at most `max` bytes. */
 async function readBounded(path: string, max: number, label: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; reason: string }> {
@@ -79,7 +80,7 @@ async function rootsOf(ctx: PackReadContext): Promise<Array<{ root: string; allo
  */
 export async function readPackSources(args: Record<string, unknown>, ctx: PackReadContext): Promise<PackRead> {
   const batch = args.packs !== undefined;
-  if (batch && (args.dir !== undefined || args.manifest !== undefined || args.files !== undefined || args.name !== undefined)) {
+  if (batch && SOURCE_KEYS.some(k => args[k] !== undefined)) {
     return { ok: false, reason: "packs: [...] goes alone (put dir, or manifest + files, inside each)" };
   }
   const items = batch ? args.packs : [Object.fromEntries(SOURCE_KEYS.filter(k => args[k] !== undefined).map(k => [k, args[k]]))];
@@ -127,6 +128,10 @@ export async function readPackSources(args: Record<string, unknown>, ctx: PackRe
     const checked = checkSkinPack(manifest);
     if (!checked.ok) return { ok: false, reason: `${at}: manifest — ${checked.error}` };
     const named = packImages(checked.pack);
+    if (item.fontFile !== undefined) {
+      if (!sceneFontName(item.fontFile)) return { ok: false, reason: `${at}.fontFile: .woff2` };
+      named.push(item.fontFile);
+    }
     if (!base) {
       const unused = [...paths.keys()].find(src => !named.includes(src));
       if (unused !== undefined) return { ok: false, reason: `${at}.files: ${unused.slice(0, 200)} — the manifest does not name it` };
@@ -134,7 +139,7 @@ export async function readPackSources(args: Record<string, unknown>, ctx: PackRe
     const files = new Map<string, Buffer>();
     let packBytes = 0;
     for (const src of named) {
-      if (!skinFileNameOk(src)) return { ok: false, reason: `${at}: ${src.slice(0, 200)} — letters, digits, . _ - and /, no hidden or empty part, ending .png or .webp` };
+      if (src !== item.fontFile && !skinFileNameOk(src)) return { ok: false, reason: `${at}: ${src.slice(0, 200)} — letters, digits, . _ - and /, no hidden or empty part, ending .png or .webp` };
       let real: string;
       if (base) {
         try { real = await realpath(join(base.real, src)); } catch { return { ok: false, reason: `${at}: ${src} — named by the manifest, not in the folder` }; }
@@ -145,21 +150,21 @@ export async function readPackSources(args: Record<string, unknown>, ctx: PackRe
         if (!r.ok) return r;
         real = r.real;
       }
-      const f = await readBounded(real, SKIN_LIMITS.fileBytes, `${at}: ${src}`);
+      const f = await readBounded(real, src === item.fontFile ? SCENE_FONT_BYTES : SKIN_LIMITS.fileBytes, `${at}: ${src}`);
       if (!f.ok) return f;
       packBytes += f.bytes.length; total += f.bytes.length;
       if (packBytes > SKIN_LIMITS.packBytes) return { ok: false, reason: `${at}: more than ${SKIN_LIMITS.packBytes / MiB} MiB of pictures` };
       if (total > PACK_BATCH_LIMITS.bytes) return { ok: false, reason: `the batch: more than ${PACK_BATCH_LIMITS.bytes / MiB} MiB of pictures — send fewer packs at once` };
       files.set(src, f.bytes);
     }
-    packs.push({ manifest: manifest as Record<string, unknown>, ...(typeof item.name === "string" ? { name: item.name } : {}), files });
+    packs.push({ ...(item.fontFile ? { fontFile: item.fontFile } : {}), manifest: manifest as Record<string, unknown>, ...(typeof item.name === "string" ? { name: item.name } : {}), files });
   }
   return { ok: true, packs, bytes: total };
 }
 
-/** The batch as the wire carries it: { packs: [{ manifest, name?, files: { <src>: <base64> } }] }, or null when too large. */
+/** The batch as the wire carries it: { packs: [{ manifest, name?, fontFile?, files: { <src>: <base64> } }] }, or null when too large. */
 export function encodePackBatch(packs: readonly PackSource[]): Buffer | null {
-  const doc = { packs: packs.map(p => ({ manifest: p.manifest, ...(p.name !== undefined ? { name: p.name } : {}), files: Object.fromEntries([...p.files].map(([k, v]) => [k, v.toString("base64")])) })) };
+  const doc = { packs: packs.map(p => ({ manifest: p.manifest, fontFile: p.fontFile, ...(p.name !== undefined ? { name: p.name } : {}), files: Object.fromEntries([...p.files].map(([k, v]) => [k, v.toString("base64")])) })) };
   const bytes = Buffer.from(JSON.stringify(doc));
   return bytes.length <= PACK_BATCH_WIRE_BYTES ? bytes : null;
 }

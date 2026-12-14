@@ -31,6 +31,7 @@ import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { t } from "./locale.js";
+import { sceneFontName } from "./ui/test-room-features.js";
 import { applyOverrides, type CheckedPack, type LayoutOverrides } from "./ui/fleet-office-pack.js";
 import { checkSkinUpload, SKIN_DISK_BYTES, SKIN_LIMITS, type OfficeSkinStore, type SkinChecked, type SkinRecord } from "./web-office-skins.js";
 import type { Office, OfficeStore } from "./web-office-store.js";
@@ -351,7 +352,7 @@ export class OfficePackTools {
     const out: Record<string, string> = {};
     for (const [src, f] of Object.entries(r.files)) {
       let bytes = pictures?.get(f.id);
-      if (!bytes) { try { bytes = readFileSync(join(this.deps.skins.dir, r.id, `${f.id}.png`)); } catch { /* gone */ } }
+      if (!bytes) { try { bytes = readFileSync(join(this.deps.skins.dir, r.id, f.id + (sceneFontName(src) ? ".woff2" : ".png"))); } catch { /* gone */ } }
       out[src] = bytes ? sha256(bytes) : "";
     }
     return { manifest_sha256: sha256(JSON.stringify(r.manifest)), pictures: out };

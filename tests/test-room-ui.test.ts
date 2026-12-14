@@ -985,7 +985,7 @@ describe("plain dialogue compatibility", () => {
 });
 
 describe("docked dialogue bridge", () => {
-  it("reads only the active face's versioned same-origin font and refuses stale results", async () => {
+  it.each(["assetCatalog", "multiPack", "packSet"])("reads the active face's same-origin font and refuses stale results (%s)", async source => {
     const g = globalThis as any;
     const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
     const win = new EventTarget();
@@ -1005,7 +1005,8 @@ describe("docked dialogue bridge", () => {
     let result = new Response("wOF2", { headers: { "Content-Type": "font/woff2" } });
     const run = R.createRun({
       scene: { id: "example", sha256: "pin", name: "Example", html: "", manifest: {},
-        features: { talkDock: true, talkAnchor: true, assetCatalog: true } },
+        packSet: source === "packSet" ? "example" : null,
+        features: { talkDock: true, talkAnchor: true, multiPack: source === "multiPack", assetCatalog: source === "assetCatalog" } },
       members: [atlas], preview: { mountScene: () => ({ contentWindow, remove() {} }) },
       fetch: async (url: string, options: RequestInit) => {
         if (url.includes("/events?")) return new Promise(() => {});
@@ -1023,7 +1024,7 @@ describe("docked dialogue bridge", () => {
       expect(await run.dialogueFont(token, "other.woff2")).toBeNull();
       expect(requests).toEqual([]);
       expect((await run.dialogueFont(token, fontFile)).byteLength).toBe(4);
-      expect(requests).toMatchObject([["/ui/scenes/example/asset?name=fonts%2FTitle.woff2&v=pin&kind=font",
+      expect(requests).toMatchObject([[`/ui/scenes/example/asset?name=fonts%2FTitle.woff2${source === "packSet" ? "" : "&v=pin"}&kind=font`,
         { credentials: "same-origin", mode: "same-origin", redirect: "error" }]]);
       result = new Response("wOF2", { headers: { "Content-Type": "image/png" } });
       expect(await run.dialogueFont(token, fontFile)).toBeNull();

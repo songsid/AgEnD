@@ -11,6 +11,7 @@ import { html, useEffect, useMemo, useState } from "/assets/app-html.js";
 import { t, register } from "/assets/app-i18n.js";
 import { SidePanel } from "/assets/side-panel.js";
 import { toast } from "/assets/ui-toast.js";
+import * as sceneFiles from "./test-room-features.js";
 import { nodeText } from "./fleet-org.js";
 import { BUILT_IN_SKINS } from "./fleet-office-skin.js";
 import { NOBODY, membersMode } from "./fleet-office-model.js";
@@ -30,7 +31,8 @@ register("orge", {
     failed: "The offices were not saved ({0}).", layoutKept: "Its seats and paths are kept.",
     stayInArea: "Idle people stay in their own area", stayInAreaNote: "They stroll only within the area they sit in and never go to sit in another area.",
     styleUnknown: "{0} (not available here: drawn as Desks)",
-    packs: "Skin packs", packsLead: "Styles drawn from an artist's pictures. Pick a pack's manifest.json and all its PNG or WebP files together (or its folder).",
+    packs: "Skin packs", packsLead: "Choose the pack’s manifest.json and PNG or WebP files, or select its folder. You can include one WOFF2 font up to 2 MiB for Test Room.",
+    fontLimit: "Choose one WOFF2 font up to 2 MiB.",
     packsNone: "No skin packs yet.", upload: "Upload a skin pack", uploadFolder: "Upload a folder", uploading: "Uploading…", uploaded: "Skin pack “{0}” uploaded.",
     uploadFailed: "The skin pack was not uploaded: {0}", noManifest: "no manifest.json among the files", badManifest: "manifest.json is not JSON",
     removePack: "Delete {0}", removedPack: "Skin pack “{0}” deleted.", removeFailed: "The skin pack was not deleted ({0}).",
@@ -54,7 +56,8 @@ register("orge", {
     failed: "辦公室沒有儲存（{0}）。", layoutKept: "它的座位與路徑會保留。",
     stayInArea: "待命只在自己的區域走動", stayInAreaNote: "待命的人只在自己座位所在的區域裡走動，不會到其他區域去坐。",
     styleUnknown: "{0}（這裡沒有：以辦公桌顯示）",
-    packs: "外觀包", packsLead: "用畫師的圖片畫出的風格。請把外觀包的 manifest.json 和所有 PNG 或 WebP 檔一起選取（或選整個資料夾）。",
+    packs: "外觀包", packsLead: "選取外觀包的 manifest.json 和 PNG 或 WebP 圖片，或選取整個資料夾。可以附上一個不超過 2 MiB 的 WOFF2 字型供測試間使用。",
+    fontLimit: "請選擇一個不超過 2 MiB 的 WOFF2 字型。",
     packsNone: "還沒有外觀包。", upload: "上傳外觀包", uploadFolder: "上傳資料夾", uploading: "上傳中…", uploaded: "已上傳外觀包「{0}」。",
     uploadFailed: "外觀包沒有上傳：{0}", noManifest: "檔案中沒有 manifest.json", badManifest: "manifest.json 不是 JSON",
     removePack: "刪除 {0}", removedPack: "已刪除外觀包「{0}」。", removeFailed: "外觀包沒有刪除（{0}）。",
@@ -89,12 +92,16 @@ export async function packUpload(files) {
   if (!man) return { error: te("noManifest") };
   let manifest;
   try { manifest = JSON.parse(await man.file.text()); } catch { return { error: te("badManifest") }; }
+  const fonts = named.filter(x => /\.woff2$/i.test(x.name));
+  const font = fonts[0];
+  if (font && (fonts.length > 1 || !sceneFiles.sceneFontName?.(font.name) || font.file.size > sceneFiles.SCENE_FONT_BYTES))
+    return { error: te("fontLimit") };
   const out = {};
   for (const x of named) {
-    if (x === man || !/\.(png|webp)$/i.test(x.name)) continue;
+    if (x === man || (x !== font && !/\.(png|webp)$/i.test(x.name))) continue;
     out[x.name] = base64Of(new Uint8Array(await x.file.arrayBuffer()));
   }
-  return { body: { manifest, files: out } };
+  return { body: { manifest, ...(font ? { fontFile: font.name } : {}), files: out } };
 }
 
 function Packs({ packs, store }) {
@@ -126,7 +133,7 @@ function Packs({ packs, store }) {
       <span>${pk.name}</span>${pk.name !== pk.id ? html` <span class="muted mono">${pk.id}</span>` : null}
       <button type="button" class="btn btn-sm btn-danger oe-pack-remove" onClick=${() => remove(pk)} aria-label=${te("removePack", pk.name)}>${te("remove")}</button></li>`)}</ul>`
       : html`<p class="note" id="oePacksNone">${te("packsNone")}</p>`}
-    <label class="btn btn-sm oe-upload">${te("upload")}<input type="file" class="sr-only oe-upload-files" multiple accept=".json,.png,.webp,application/json,image/png,image/webp" onChange=${send} /></label>
+    <label class="btn btn-sm oe-upload">${te("upload")}<input type="file" class="sr-only oe-upload-files" multiple accept=".json,.png,.webp,.woff2,font/woff2,application/json,image/png,image/webp" onChange=${send} /></label>
     <label class="btn btn-sm oe-upload">${te("uploadFolder")}<input type="file" class="sr-only oe-upload-dir" webkitdirectory="" multiple onChange=${send} /></label>
     ${msg ? html`<p class="note oe-pack-msg" role="status">${msg}</p>` : null}
   </fieldset>`;

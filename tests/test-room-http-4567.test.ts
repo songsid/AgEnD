@@ -498,6 +498,43 @@ describe("scene split assets and private catalog", () => {
         members: [{ id: "example-common", label: "Shared", sha, versionTag: marker, files }] } } })}</script>`;
   }
 
+  it.each([false, true])("serves only the selected Office member's font (multiPack=%s)", async multiPack => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const invoke = (method: string, path: string, data?: unknown) =>
+        raw(f.port, method, path, method === "GET" ? alice.read : alice.write, data === undefined ? undefined : JSON.stringify(data));
+      const fontFile = "fonts/title.woff2";
+      const files = { ...bundle.files, [fontFile]: readFileSync("src/ui/shared/fonts/inter.woff2").toString("base64") };
+      const saved = f.fm.officeSkins.add({ ...bundle, files, fontFile }, "test");
+      const sha = saved.pack.sha;
+      expect(f.fm.packSets.put({ id: "example", name: "Example", members: [{ pack: "example-common", sha }] }).ok).toBe(true);
+      const html = markup(sha, false, Object.keys(files));
+      const path = "/ui/scenes/" + body(await invoke("POST", "/ui/scenes", { html, manifest: {}, name: "Room" })).id;
+      const version = body(await invoke("GET", path)).sha256;
+      const base = path + "/asset?name=" + encodeURIComponent(fontFile) + (multiPack ? "&v=" + version : "");
+      const url = base + "&kind=font";
+      expect((await invoke("GET", url)).status).toBe(404);
+      await invoke("PUT", path + "/settings", multiPack ? { features: { multiPack: true } } : { packSet: "example" });
+      const served = await invoke("GET", url);
+      expect(served.status).toBe(200);
+      expect(served.headers["content-type"]).toBe("font/woff2");
+      expect(served.headers["x-content-type-options"]).toBe("nosniff");
+      expect(served.headers["content-security-policy"]).toContain("sandbox");
+      expect(served.body.startsWith("wOF2")).toBe(true);
+      expect((await invoke("GET", base)).status).toBe(404);
+      expect((await invoke("GET", url.replace(encodeURIComponent(fontFile), encodeURIComponent(asset)))).status).toBe(404);
+      if (multiPack) expect((await invoke("GET", url.replace(version, "old"))).status).toBe(409);
+      f.fm.officeSkins.remove("example-common");
+      const changed = Buffer.from(files[fontFile], "base64");
+      changed[50] = changed[50]! ^ 1;
+      const replaced = f.fm.officeSkins.add({ ...bundle, files: { ...files, [fontFile]: changed.toString("base64") }, fontFile }, "test");
+      expect(replaced.ok).toBe(true);
+      expect(replaced.pack.sha).not.toBe(sha);
+      expect((await invoke("GET", url)).status).toBe(404);
+    } finally { await f.stop(); }
+  });
+
   it("serves a private font only on the owner’s current pinned scene and only as a font", async () => {
     const f = await fleet();
     try {
@@ -508,7 +545,7 @@ describe("scene split assets and private catalog", () => {
       const fontFile = "fonts/title.woff2";
       const files = { ...bundle.files, [fontFile]: readFileSync("src/ui/shared/fonts/inter.woff2").toString("base64") };
       const upload = { ...bundle, files, fontFile };
-      expect(f.fm.officeSkins.add(upload, "test").ok).toBe(false);
+      expect(f.fm.officeSkins.add(upload, "test").ok).toBe(true);
       const create = async (sha: string) => {
         const html = markup(sha, true, Object.keys(files));
         const path = "/ui/scenes/" + body(await invoke("POST", "/ui/scenes", { html, manifest: {}, name: "Room" })).id;

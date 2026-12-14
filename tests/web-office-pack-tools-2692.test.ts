@@ -187,6 +187,47 @@ describe("the agent's side: reading a pack", () => {
     return { work, state, outside, write, ctx: { workspace: work, stateDir: state, instance: "alpha" } };
   }
 
+  it("carries one explicit font through folder and mapped uploads and pins it through replace and restore", async () => {
+    const p = places(), dir = p.write(join(p.work, "art")), fontFile = "title.woff2";
+    const bytes = readFileSync("src/ui/shared/fonts/inter.woff2");
+    writeFileSync(join(dir, fontFile), bytes);
+    const folder = await readPackSources({ dir, fontFile }, p.ctx);
+    const files = Object.fromEntries([...SOURCE().files.keys(), fontFile].map(name => [name, join(dir, name)]));
+    const mapped = await readPackSources({ packs: [{ manifest: MANIFEST(), files, fontFile }] }, p.ctx);
+    if (!folder.ok || !mapped.ok) throw new Error("read failed");
+    const wire = encodePackBatch(folder.packs)!;
+    expect(encodePackBatch(mapped.packs)!.equals(wire)).toBe(true);
+    const body = JSON.parse(wire.toString()).packs[0];
+    expect(body.fontFile).toBe(fontFile);
+    const store = new OfficeSkinStore(p.state);
+    const saved = store.add(body, "test");
+    if (!saved.ok) throw new Error(saved.error);
+    const plain = checkSkinUpload({ manifest: MANIFEST(), files: Object.fromEntries([...SOURCE().files].map(([k,v]) => [k, v.toString("base64")])) }, "test", 0);
+    if (!plain.ok) throw new Error(plain.error);
+    expect(saved.pack.bytes).toBe(plain.record.bytes + bytes.length);
+    expect(saved.pack.sha).not.toBe(plain.record.sha);
+    expect(checkSkinUpload(body, "test", 0, { packBytes: saved.pack.bytes - 1, packPixels: 1e8 })).toMatchObject({ ok: false, status: 413 });
+    const cold = new OfficeSkinStore(p.state);
+    const id = cold.get("snug")!.files[fontFile]!;
+    expect(cold.font("snug", fontFile)?.equals(bytes)).toBe(true);
+    expect(cold.picture("snug", id)).toBeNull();
+    expect(cold.font("snug", "idle.png")).toBeNull();
+    expect(cold.put(plain, { replace: true }).ok).toBe(true);
+    expect(cold.font("snug", fontFile)).toBeNull();
+    expect(cold.restore("snug").ok).toBe(true);
+    expect(cold.font("snug", fontFile)?.equals(bytes)).toBe(true);
+    const path = join(store.dir, "snug", id + ".woff2");
+    const changed = Buffer.from(bytes);
+    changed[50] = changed[50]! ^ 1;
+    writeFileSync(path, changed);
+    expect(cold.font("snug", fontFile)).toBeNull();
+    for (const bad of ["../title.woff2", "https://host/title.woff2", "title.ttf"])
+      expect((await readPackSources({ dir, fontFile: bad }, p.ctx)).ok).toBe(false);
+    expect(checkSkinUpload({ ...body, files: { ...body.files, "other.woff2": body.files[fontFile] } }, "test", 0).ok).toBe(false);
+    for (const bad of ["", "!!!!" + body.files[fontFile], body.files["idle.png"], Buffer.alloc(2 * 1024 * 1024 + 1).toString("base64")])
+      expect(checkSkinUpload({ ...body, files: { ...body.files, [fontFile]: bad } }, "test", 0).ok).toBe(false);
+  });
+
   it("a folder in the working directory: manifest.json and only the files it names (anything else in the folder is never read)", async () => {
     const p = places();
     p.write(join(p.work, "packs", "snug"));

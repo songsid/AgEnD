@@ -265,7 +265,8 @@ describe("private dialogue fonts", () => {
     const files = [name, versionTag, fontFile];
     const html = markup(2, files, [{ ...put, files, versionTag }]);
     const member = sceneAssetSuite(html, true, false)!.shared;
-    expect(sceneAssetSuite(markup(1, files, [member]), false, true)).toBeNull();
+    expect(sceneAssetSuite(markup(1, files, [member]), false, true)?.catalog).toBe(false);
+    expect(sceneAssetSuite(markup(1, files, [member]), true, false)).toBeNull();
     expect(library.font("alice", a.id, member, fontFile)).toEqual(bytes);
     expect(library.picture("alice", a.id, member, fontFile)).toBeNull();
     expect(library.font("alice", a.id, member, name)).toBeNull();

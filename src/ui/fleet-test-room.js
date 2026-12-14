@@ -967,7 +967,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     },
     dialogueFont: async (token, name, signal) => {
       const dialogue = activeDialogue;
-      if (!dialogue || features.assetCatalog !== true || dialogue.token !== token ||
+      if (!dialogue || (features.assetCatalog !== true && features.multiPack !== true && !scene.packSet) || dialogue.token !== token ||
           dialogue.dock?.mode !== "face" || dialogue.dock.style?.fontFile !== name || !allowAsset()) return null;
       const r = await f(assetPath(name) + "&kind=font", {
         credentials: "same-origin", mode: "same-origin", redirect: "error", signal,
