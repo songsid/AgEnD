@@ -76,6 +76,14 @@ export function pageEnd(chars, start, fits) {
     if (end > low) { while (i > start && /[。！？!?….]/u.test(chars[i - 1])) i--; }
     if (end <= low) return end;
   }
+  // An oversized phrase may end just beyond the hard break. Keep its last
+  // grapheme with the terminator and any closing quotes on the following page.
+  const tail = /[。！？!?…，、,；;：:.」』”’）)]/u;
+  if (tail.test(chars[low])) {
+    let cut = low;
+    while (cut > start && tail.test(chars[cut - 1])) cut--;
+    if (cut > start + 1 && fits(chars.slice(cut - 1, low + 1).join(""))) return cut - 1;
+  }
   return Math.max(start + 1, low);
 }
 
@@ -342,8 +350,10 @@ export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, scene
   }, [talk, agent]);
   useLayoutEffect(() => {
     if (!box.current) return;
+    // Width remaining from the declared left edge, relative to the stage rather than the dock.
+    if (dock.mode === "face") box.current.style.setProperty("--tr-face-space", (1 - dock.left) * 100 + "cqw");
     for (const field of ["left", "top", "width", "height"]) box.current.style.setProperty(`--tr-dock-${field}`, `${dock[field] * 100}%`);
-  }, [dock.left, dock.top, dock.width, dock.height]);
+  }, [dock.mode, dock.left, dock.top, dock.width, dock.height]);
   const phone = dock.mode === "phone", thread = characterThread(talk.thread(agent), dialogue);
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }

@@ -49,7 +49,7 @@
 }
 
 /* The stage rectangle is the reference for a scene's normalized dock coordinates. */
-.tr-frame-dock { position: relative; isolation: isolate; }
+.tr-frame-dock { position: relative; isolation: isolate; container-type: inline-size; }
 .tr-docked-dialogue {
   position: absolute;
   left: var(--tr-dock-left, 0); top: var(--tr-dock-top, 0);
@@ -67,10 +67,17 @@
 /* A short stage can leave less than one line after the input. Keep the bottom edge inside the stage. */
 .tr-dock-face {
   min-height: 60px; top: min(var(--tr-dock-top), 100% - 60px);
-  color: var(--tr-face-color, var(--text)); padding-inline: 6px;
+  color: var(--tr-face-color, var(--text));
+  /* Only the controls widen on a narrow dock. Slide them left near the stage's right edge. */
+  --tr-controls: min(100cqw, max(100%, 12rem));
+  --tr-shift: min(0px, var(--tr-face-space) - var(--tr-controls));
 }
-.tr-face-tools { position: absolute; right: 6px; bottom: 100%; display: flex; gap: 4px; z-index: 1; }
-.tr-face-page { position: relative; display: flex; flex: 1; min-height: 0; container-type: size; --tr-marker: 1.25rem; }
+.tr-face-tools {
+  position: absolute; bottom: 100%; left: var(--tr-shift); width: var(--tr-controls);
+  display: flex; justify-content: flex-end; padding-inline: 6px; gap: 4px; z-index: 1; pointer-events: none;
+}
+.tr-face-tools .btn { pointer-events: auto; }
+.tr-face-page { margin-inline: 6px; position: relative; display: flex; flex: 1; min-height: 0; container-type: size; --tr-marker: 1.25rem; }
 .tr-face-advance { display: block; width: 100%; min-width: 0; overflow: hidden; color: inherit; text-align: start; background: none; border: 0; padding: 0 var(--tr-marker) 0 0; cursor: pointer; }
 .tr-face-line {
   display: block; line-height: var(--tr-leading, 1.2); font-family: var(--tr-face-font, inherit);
@@ -79,7 +86,10 @@
 }
 .tr-face-measure { position: absolute; inset: 0 var(--tr-marker) auto 0; visibility: hidden; pointer-events: none; }
 .tr-face-next { position: absolute; right: 0; bottom: 0; color: var(--tr-face-color, var(--accent)); }
-.tr-dock-face .tr-compose { margin-right: min(var(--tr-face-inputInset, 0%), max(0px, 100% - 8rem)); }
+.tr-dock-face .tr-compose {
+  position: relative; left: var(--tr-shift); width: var(--tr-controls); padding-inline: 6px;
+  padding-right: calc(6px + min(var(--tr-face-inputInset, 0%), max(0px, 100% - 12rem)));
+}
 .tr-dock-face[data-face-style~="font"] :is(.tr-face-tools, .tr-compose) { font-family: var(--tr-face-font); }
 .tr-dock-face[data-face-style~="color"] :is(.tr-face-tools .btn, .tr-input) { color: var(--tr-face-color); }
 .tr-dock-face[data-face-style~="background"] :is(.tr-face-tools .btn, .tr-input) { background: var(--tr-face-background); }

@@ -845,6 +845,9 @@ describe("plain dialogue compatibility", () => {
     expect(pages("Yes,no,maybe!", 8)).toEqual(["Yes,no,", "maybe!"]);
     expect(pages("「好了！」接下來。", 6)).toEqual(["「好了！」", "接下來。"]);
     expect(pages("a,12345678.", 5)).toEqual(["a,", "12345", "678."]);
+    expect(pages("甲乙丙丁戊。己庚辛壬癸。", 5)).toEqual(["甲乙丙丁", "戊。", "己庚辛壬", "癸。"]);
+    expect(pages("甲乙丙丁。』己庚辛壬癸。", 5)).toEqual(["甲乙丙", "丁。』", "己庚辛壬", "癸。"]);
+    expect(pages("甲。", 1)).toEqual(["甲", "。"]);
     expect(pages("0.1234", 4)).toEqual(["0.12", "34"]);
     expect(pages("中🙂", 0)).toEqual(["中", "🙂"]);
   });
@@ -1229,15 +1232,17 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
   });
 
   it("removes overrides when a face dock is re-anchored without a style", async () => {
-    const mount = (style?: object) => p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {},
-      dialogue: { agent: "atlas", name: "Shop clerk", token: 1, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2, style } } }));
+    const mount = (style?: object, left = .015) => p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {},
+      dialogue: { agent: "atlas", name: "Shop clerk", token: 1, dock: { mode: "face", left, top: .90, width: .26, height: .10, style } } }));
     await mount({ color: "#234", radius: 0, inputInset: .25, maxSize: 16 });
     const box = p.root.querySelector(".tr-dock-face");
     expect(box.style["--tr-face-color"]).toBe("#234");
     expect(box.style["--tr-face-radius"]).toBe("0px");
     expect(box.style["--tr-face-inputInset"]).toBe("25%");
     expect(box.style["--tr-face-maxSize"]).toBe("16px");
-    await mount();
+    expect(box.style["--tr-face-space"]).toBe("98.5cqw");
+    await mount(undefined, .74);
+    expect(box.style["--tr-face-space"]).toBe("26cqw");
     expect(p.root.querySelector(".tr-dock-face") === box).toBe(true);
     expect(box.style["--tr-face-color"]).toBeUndefined();
     expect(box.style["--tr-face-inputInset"]).toBeUndefined();
