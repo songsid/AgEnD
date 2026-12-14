@@ -193,3 +193,35 @@ it.each(["direct", "new", "old", "equal", "future", "missing"] as const)("report
   });
   expect(!!(await press("one:a"))?.updated).toBe(mode === "direct" || mode === "new");
 });
+
+it("keeps another vendor's Retry-After out of the pressed account's read and feedback", async () => {
+  const { rows, press } = await fixture();
+  rows[2]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limited", retryAfterSec: 90, metrics: [] });
+  expect(await press("two:a")).toMatchObject({ retryAfterSec: 90 });
+
+  rows[0]!.fetch.mockResolvedValueOnce({ status: "ok", plan: "new", metrics: [] });
+  const result = await press("one:a");
+  expect(rows[0]!.fetch).toHaveBeenCalledOnce();
+  expect(result?.row.plan).toBe("new");
+  expect(result?.retryAfterSec).toBeUndefined();
+});
+
+it("does not report last-known usage-sign-in meters as updated after a 503", async () => {
+  const { rows, press } = await fixture();
+  const provider = rows[0]!;
+  const metrics = [{ type: "percent" as const, label: "Weekly", used: 42 }];
+  provider.fetch.mockResolvedValueOnce({ status: "ok", via: "usage-signin", metrics });
+  expect((await press("one:a"))?.row.metrics).toEqual(metrics);
+
+  vi.setSystemTime(Date.now() + 31_000);
+  provider.fetch.mockImplementationOnce(async () => {
+    // Completion is later than the press, but the direct reading has no observedAt.
+    vi.setSystemTime(Date.now() + 100);
+    return { status: "error", via: "usage-signin", error: "HTTP 503", metrics: [] };
+  });
+  const result = await press("one:a");
+  expect(provider.fetch).toHaveBeenCalledTimes(2);
+  expect(result?.row).toMatchObject({ status: "ok", via: "usage-signin", stale: true, staleCause: "transient", metrics });
+  expect(result?.row.observedAt).toBeUndefined();
+  expect(result?.updated).toBeUndefined();
+});
