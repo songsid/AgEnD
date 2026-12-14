@@ -119,6 +119,8 @@ export interface CliBackendConfig {
   workingDirectory: string;
   instanceDir: string;
   instanceName: string;
+  /** M-4515: the agent's display name (`instances.<name>.display_name`), when it has one. */
+  displayName?: string;
   mcpServers: Record<string, McpServerEntry>;
   /**
    * S-341: "Only AgEnD connectors" (`instances.<name>.only_agend_connectors`): the CLI loads only `mcpServers`, none

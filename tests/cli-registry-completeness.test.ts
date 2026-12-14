@@ -130,7 +130,27 @@ opencode runtime.signOut not_applicable
 opencode runtime.accountRows cli_has_none
 opencode runtime.authStatus not_yet_built undecided
 opencode runtime.identity not_applicable
-opencode runtime.usage cli_has_none`.trimStart());
+opencode runtime.usage cli_has_none
+opencode2 host.dashboardSignIn not_applicable
+opencode2 host.structuredSignIn not_applicable
+opencode2 host.firstRunSignIn not_applicable
+opencode2 host.authCheck not_applicable
+opencode2 host.identity not_applicable
+opencode2 host.namedAccounts not_applicable
+opencode2 host.signOut not_applicable
+opencode2 host.keepAlive not_applicable
+opencode2 host.accountCard not_applicable
+opencode2 host.usage not_applicable
+opencode2 runtime.provider by_design
+opencode2 runtime.install by_design
+opencode2 runtime.update by_design
+opencode2 runtime.signIn by_design
+opencode2 runtime.namedAccounts by_design
+opencode2 runtime.signOut by_design
+opencode2 runtime.accountRows by_design
+opencode2 runtime.authStatus by_design
+opencode2 runtime.identity by_design
+opencode2 runtime.usage by_design`.trimStart());
   });
 });
 

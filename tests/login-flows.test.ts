@@ -22,11 +22,16 @@ describe("LOGIN_FLOWS table", () => {
     }
   });
 
-  it("routes every alias to a defined flow (opencode is install-only)", () => {
+  it("routes every alias to a defined flow except the two install-only OpenCode backends", () => {
     for (const target of Object.values(LOGIN_BACKEND_ALIASES)) {
-      if (target === "opencode") continue; // /install-cli only — no login flow
+      if (target === "opencode" || target === "opencode2") {
+        expect(LOGIN_FLOWS[target]).toBeUndefined();
+        continue;
+      }
+
       expect(LOGIN_FLOWS[target]).toBeDefined();
     }
+    expect(LOGIN_BACKEND_ALIASES["opencode2"]).toBe("opencode2");
     expect(LOGIN_BACKEND_ALIASES["claude"]).toBe("claude-code");
     expect(LOGIN_BACKEND_ALIASES["kiro"]).toBe("kiro-cli");
     expect(LOGIN_BACKEND_ALIASES["agy"]).toBe("antigravity");
