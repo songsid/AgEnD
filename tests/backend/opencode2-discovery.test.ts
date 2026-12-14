@@ -39,6 +39,9 @@ it("finds the private copy in /login and diagnostics without a PATH alias", asyn
   const fm = new FleetManager(home);
   expect(fm.isCliInstalled("opencode2")).toBe(false);
   writeFileSync(bin, "x".repeat(5000));
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "other-cli", version: "2.5.1" }));
+  expect(fm.isCliInstalled("opencode2")).toBe(false);
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version: "2.5.1" }));
   expect(fm.isCliInstalled("opencode2")).toBe(true);
   expect(await fm.isCliInstalledOffLoop("opencode2")).toBe(true);
   expect(await (fm as any).probeInstalledBackends()).toContain("opencode2");
@@ -112,6 +115,30 @@ it("reuses only unchanged candidates, rechecks on force and keeps the last answe
   version.mockResolvedValueOnce(undefined);
   expect(await store.freshVersion("opencode2")).toBeNull();
   expect(version).toHaveBeenCalledTimes(4);
+});
+
+it("freshVersion sees a new PATH selection without publishing it over the cached snapshot", async () => {
+  const home = scratch();
+  const old = join(home, "old");
+  const next = join(home, "next");
+  writeFileSync(old, "old");
+  writeFileSync(next, "new");
+  let selected = old;
+  const paths = {
+    probe: async (name: string, opts?: { fresh?: boolean }) => ({
+      known: true as const, path: name === "opencode2" ? (opts?.fresh ? selected : old) : null,
+    }),
+  };
+  const version = async (path: string) => path === next ? "2.5.2" : "2.5.1";
+  const store = new BackendAvailabilityStore(["opencode2"], {
+    ...hostAvailabilityProbes,
+    openCode2: opts => discoverOpenCode2({ ...opts, home, paths, version }),
+  });
+  await store.refresh();
+  expect(store.get("opencode2")).toMatchObject({ path: old, version: "2.5.1" });
+  selected = next;
+  expect(await store.freshVersion("opencode2")).toEqual({ path: next, version: "2.5.2" });
+  expect(store.get("opencode2")).toMatchObject({ path: old, version: "2.5.1" });
 });
 
 it("keeps model tags and rejects whitespace in model IDs", async () => {

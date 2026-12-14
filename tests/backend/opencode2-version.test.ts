@@ -95,6 +95,26 @@ describe("OpenCode 2 uses the #2078 version probe", () => {
     expect(spawn.mock.calls.some(([, args]) => args.includes("--version"))).toBe(false);
   });
 
+  it.runIf(process.platform === "linux")("keeps availability unknown after a netless capability timeout and retries", async () => {
+    const { BackendAvailabilityStore, hostAvailabilityProbes } = await import("../../src/backend-availability.js");
+    const store = new BackendAvailabilityStore(["opencode2"], {
+      ...hostAvailabilityProbes, openCode2: () => discover("/fixture/shared"),
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      spawn.mockImplementationOnce(() => {
+        queueMicrotask(() => vi.advanceTimersByTime(3000));
+        return new Promise<string | null>(() => {});
+      });
+      await store.refresh();
+      expect(spawn.mock.calls.map(([command]) => command)).toEqual(["unshare"]);
+      expect(store.get("opencode2")?.state).toBe("unknown");
+      spawn.mockImplementation((_command, args) => args.includes("--version") ? "opencode v2.5.1" : "ok");
+      await store.refresh();
+      expect(store.get("opencode2")).toMatchObject({ state: "usable", version: "2.5.1" });
+    } finally { vi.useRealTimers(); }
+  });
+
   it.runIf(process.platform === "linux")("keeps a version deadline distinct from a wrong major", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
