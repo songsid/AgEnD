@@ -171,6 +171,31 @@ describe("OpenCode 2 host backend", () => {
     expect(readFileSync(join(c.instanceDir, "fleet-instructions.md"), "utf8")).toBe(c.instructions);
   });
 
+  it.each(["local/new", "default (this CLI does not report a default)"])(
+    "refreshes an explicit model saved before launch with %s", async launch => {
+      const prefix = "Runtime: kind=fleet-topic, backend=opencode2, model=";
+      const c = { ...fixture().config("one"), instructions: prefix + launch + "." };
+      const backend = new OpenCode2Backend(c.instanceDir);
+      await backend.assertLaunchSupported();
+      backend.writeConfig(c);
+      const file = join(c.instanceDir, "opencode2-runtime", "server.js");
+      const url = "data:text/javascript;base64," + readFileSync(file).toString("base64");
+      const hook = vi.fn();
+      await (await import(/* @vite-ignore */ url)).default.setup({ session: { hook } });
+      const old = prefix + "local/old.";
+      const active = prefix + "local/new.";
+      const untouched = [old + " Extra text", old.replace("opencode2", "codex"),
+        old.replace("fleet-topic", "classic"), prefix + "x".repeat(514) + "."].join("\n");
+      const messages = ["system", "user", "assistant", "tool"].map(role =>
+        ({ role, content: [{ type: "text", text: "-" + old + "\n+" + c.instructions }] }));
+      const event = { model: { providerID: "local", id: "new" }, system: [{ text: old }, { text: untouched }], messages };
+      hook.mock.calls[0][1](event);
+      expect(event.system).toEqual([{ text: active }, { text: untouched }]);
+      expect(event.messages[0].content[0].text).toBe("-" + active + "\n+" + active);
+      for (const message of event.messages.slice(1)) expect(message.content[0].text).toBe("-" + old + "\n+" + c.instructions);
+    },
+  );
+
   it("uses only an explicit valid instance session and honors manual permissions", async () => {
     const c = fixture().config("one");
     const backend = new OpenCode2Backend(c.instanceDir);

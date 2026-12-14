@@ -83,7 +83,13 @@ export default {
         if (typeof part.text !== "string" || !part.text.includes(prefix)) return part;
         const text = part.text.split("\\n").map(line => {
           const previous = known.find(value => line.endsWith(value));
-          return previous ? line.slice(0, -previous.length) + runtime : line;
+          if (previous) return line.slice(0, -previous.length) + runtime;
+          // A prior explicit selection can differ from this launch too.
+          // Bound it to the same provider and model lengths plus the slash.
+          const at = line.lastIndexOf(prefix);
+          if (at < 0 || !line.endsWith(".")) return line;
+          const prior = line.slice(at + prefix.length, -1);
+          return /^[a-zA-Z0-9._:/-]{1,513}$/.test(prior) ? line.slice(0, at) + runtime : line;
         }).join("\\n");
         return text === part.text ? part : { ...part, text };
       };
