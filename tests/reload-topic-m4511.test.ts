@@ -12,7 +12,7 @@ const channel = { type: "discord", mode: "topic", group_id: guild, bot_token_env
 const existing = { working_directory: "/tmp/existing" };
 let fm: FleetManager, dir: string, path: string;
 const createTopic = vi.fn(async (_name: string) => topic);
-const sendText = vi.fn(async () => { throw new Error("10003 Unknown Channel (private detail)"); });
+const sendText = vi.fn<() => Promise<{ chatId: string; messageId: string }>>(async () => { throw new Error("10003 Unknown Channel (private detail)"); });
 const ipc = vi.fn(() => true);
 
 beforeEach(() => {
@@ -106,4 +106,55 @@ it("keeps the answer when topic creation and the subsequent platform send both f
   });
   await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
   expect(fm.webChatHistory.list("added")).toMatchObject([{ role: "agent", text: expect.stringMatching(/⚠️ .*Discord[\s\S]+Recovered reply/) }]);
+});
+
+it.each(["manual binding", "replacement", "connection", "live binding", "live replacement"])(
+  "discards the pending topic batch after a concurrent %s", async change => {
+    const added = { working_directory: "/tmp/project" };
+    const manual = "987654321012345678";
+    const config = { channels: [channel], instances: { existing, first: { working_directory: "/tmp/first" }, added } };
+    writeFileSync(path, yaml.dump(config));
+    let release!: (id: string) => void;
+    createTopic.mockResolvedValueOnce("123456789012345670").mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = (fm as any).reconcileInstances();
+    await vi.waitFor(() => expect(createTopic).toHaveBeenCalledTimes(2));
+    expect(fm.fleetConfig!.instances.first.topic_id).toBeUndefined();
+    if (change === "live binding") fm.fleetConfig!.instances.added.topic_id = manual;
+    else if (change === "live replacement") fm.fleetConfig!.instances.added = { ...fm.fleetConfig!.instances.added };
+    else if (change === "connection") config.channels = [{ ...channel, group_id: manual }];
+    else Object.assign(added, change === "manual binding" ? { topic_id: manual } : { working_directory: "/tmp/replaced" });
+    const edited = yaml.dump(config);
+    writeFileSync(path, edited);
+    release(topic);
+    await pending;
+    expect(readFileSync(path, "utf8")).toBe(edited);
+    expect(fm.fleetConfig!.instances.added.topic_id).toBe(change === "live binding" ? manual : undefined);
+    expect(fm.routing.resolve(topic)).toBeUndefined();
+    expect(fm.startInstance).not.toHaveBeenCalled();
+    if (change === "manual binding") {
+      expect((fm as any).reloadPending).toBe(true);
+      await (fm as any).reconcileInstances();
+      expect(fm.routing.resolve(manual)?.name).toBe("added");
+    }
+  },
+);
+
+it.each([0, 1])("distinguishes file failure after text and %i delivered files", async delivered => {
+  sendText.mockResolvedValueOnce({ chatId: guild, messageId: "posted" });
+  const sendFile = vi.fn<() => Promise<{ chatId: string; messageId: string }>>(async () => { throw new Error("attachment failed"); });
+  if (delivered) sendFile.mockResolvedValueOnce({ chatId: guild, messageId: "file" });
+  fm.adapter!.sendFile = sendFile;
+  await reply({ files: ["first.txt", "second.txt"] });
+  expect(sendFile).toHaveBeenCalledTimes(delivered + 1);
+  const failed = delivered ? '"second.txt".' : '"first.txt". Not attempted: "second.txt".';
+  expect(ipc).toHaveBeenCalledWith(expect.objectContaining({
+    result: null,
+    error: `Reply text delivered. File delivery failed for ${failed} Retry only missing files, do not resend the text. Details: attachment failed`,
+  }));
+  await vi.waitFor(() => expect(fm.webChatHistory.list("existing")).toHaveLength(1));
+  const [row] = fm.webChatHistory.list("existing");
+  expect(row.text).toContain("The reply text reached Discord");
+  expect(row.text).toContain("Here is the answer");
+  expect(row.text).not.toContain("Could not deliver this reply");
+  expect(row.channel).toBeUndefined();
 });

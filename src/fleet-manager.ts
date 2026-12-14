@@ -20568,7 +20568,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
-      let platformFailed = false;
+      let failedPart: "message" | "file" | undefined;
       const respondAndRecord = (result: unknown, error?: string) => {
         if (secretAsk) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -20601,11 +20601,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // an agent cannot invent it to suppress the normal completion marker.
         // A failed topic send still belongs in the agent's web history. Never mark it as a
         // channel post, expose adapter errors or attach a discarded button/secret request.
-        if (platformFailed && msg.statusOnly !== true && !classicChannelId && !restrictedRoute
+        if (failedPart && msg.statusOnly !== true && !classicChannelId && !restrictedRoute
           && outAdapter !== WEB_ONLY_REPLY_SINK && replyIdentity && this.fleetConfig?.instances[instanceName]
           && (!originatingCall || originatingCall.current()) && (!ownedReplyRoute || ownedReplyRoute.current())) {
           const platform = outAdapter.type === "discord" ? "Discord" : "Telegram";
-          const text = t("fleet.reply_not_delivered", platform) + "\n\n" + String(args.text ?? "");
+          const warning = failedPart === "file" ? t("fleet.reply_files_incomplete", platform) : t("fleet.reply_not_delivered", platform);
+          const text = warning + "\n\n" + String(args.text ?? "");
           void this.showWebReply(instanceName, { ...args, text }, senderSessionName, replyIdentity)
             .catch(err => this.logger.warn({ err, instanceName }, "Failed to keep the reply in web chat"));
           return;
@@ -20641,7 +20642,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, replySendFailed: () => { platformFailed = true; }, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, replySendFailed: part => { failedPart = part; }, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
         ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
@@ -34977,8 +34978,29 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const running = (this.startupFleetConfig ?? oldConfig)?.channel;
     if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
       && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
-      const added = new Set(Object.keys(this.fleetConfig!.instances).filter(name => !oldConfig?.instances[name]));
-      if (added.size) await this.topicCommands.autoCreateTopics(added);
+      const fleet = this.fleetConfig!;
+      const added = Object.keys(fleet.instances).filter(name => !oldConfig?.instances[name] && fleet.instances[name].topic_id == null);
+      if (added.length) {
+        // No provisional topic may leak into another save while a later creation is pending.
+        const adapter = this.adapter;
+        const targets = added.map(name => [name, fleet.instances[name]] as const);
+        const bindings = (cfg: FleetConfig) => ({
+          channel: cfg.channel, channels: cfg.channels, instances: added.map(name => cfg.instances[name]),
+        });
+        const expected = structuredClone(bindings(fleet));
+        const pending = await this.topicCommands.createMissingTopics(new Set(added));
+        const live = this.fleetConfig === fleet && this.adapter === adapter
+          && targets.every(([name, instance]) => fleet.instances[name] === instance)
+          && isDeepStrictEqual(expected, bindings(fleet));
+        if (!live || !isDeepStrictEqual(expected, bindings(loadFleetConfig(this.configPath)))) {
+          this.logger.warn({ added }, "Topic bindings changed during reload — discarding pending topics");
+          // A new file gets a fresh validated pass. Never replace a concurrent in-memory edit from disk.
+          if (live) this.reloadPending = true;
+          return {};
+        }
+        for (const [name, id] of pending) fleet.instances[name].topic_id = id;
+        if (pending.size) this.saveFleetConfig();
+      }
     }
 
     this.routing.rebuild(this.fleetConfig!);
