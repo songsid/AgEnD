@@ -15,14 +15,19 @@ const COMPACT_AT = 3000;
 
 /** AgEnD's reply tool as a transcript names it (what the chat's grouping looks for). */
 const REPLY_TOOL_NAME = "mcp__agend__reply";
-/** The CLIs' own spellings: grok `agend__reply`, agy `mcp_agend_reply` (optionally led by "Run "). */
+/**
+ * The CLIs' own spellings: grok `agend_acp__reply`, agy `mcp_agend_acp_reply` (older agy titles lead it with "Run "), and agy 1.5.27 and
+ * later `agend_acp__reply`, the name the translator gives its `call_mcp_tool` (whose title is only "MCP Tool reply").
+ */
 const OWN_REPLY = /^(?:run\s+)?(?:mcp_{1,2})?agend[\w-]*?_{1,2}reply$/i;
 /** The call's input when this tool call is AgEnD's own `reply` (never a look-alike such as another server's `reply`). */
 function replyCall(e: Extract<AdapterEvent, { kind: "tool" }>): { input: unknown } | null {
   const raw = e.rawInput && typeof e.rawInput === "object" ? e.rawInput as Record<string, unknown> : {};
-  const name = typeof raw.tool_name === "string" ? raw.tool_name : e.title;
+  // The tool's own name first (the translator's `toolNameOf`), then grok's nested MCP tool name, then the title older releases put it in.
+  const name = typeof e.name === "string" && e.name ? e.name : typeof raw.tool_name === "string" ? raw.tool_name : e.title;
   if (!OWN_REPLY.test(name.trim())) return null;
-  return { input: raw.tool_input !== undefined ? raw.tool_input : e.rawInput };
+  // grok nests the model's arguments under `tool_input`; agy's `call_mcp_tool` under `Arguments`.
+  return { input: raw.tool_input !== undefined ? raw.tool_input : raw.Arguments !== undefined ? raw.Arguments : e.rawInput };
 }
 
 const CAT: Record<string, StepCat> = {
@@ -243,6 +248,16 @@ export class AcpStepStore {
   }
 
   /** A permission step's outcome: its buttons are gone, `note` says what was chosen. */
+  /**
+   * What a waiting permission request's card says, read from its step: the title and subject the step already masked and bounded for the
+   * page (`stepBody`, `stepSubject`), never the CLI's raw tool data. Null when the step is not a permission request of this store.
+   */
+  permissionText(stepId: string): { title: string; subject?: string } | null {
+    const step = this.byId.get(stepId);
+    if (!step || step.kind !== "permission") return null;
+    return { title: step.body || step.tool || "", ...(step.subject ? { subject: step.subject } : {}) };
+  }
+
   resolvePermission(stepId: string, note: string): void {
     const step = this.byId.get(stepId);
     this.permissions.delete(stepId);

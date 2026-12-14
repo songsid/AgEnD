@@ -8,7 +8,6 @@ import { formatHumanInboundMessage, humanBodyHash, humanOwnerObjectId } from "..
 import { formatCrossInstanceInboundMessage } from "../../cross-instance-envelope.js";
 import { AutoPauseController, readLastInboundAt, writeLastInboundAt } from "../../auto-pause.js";
 import { generalByName } from "../../general-instance.js";
-import { redactSecrets } from "../../tool-progress.js";
 import { HangDetector } from "../../hang-detector.js";
 import { clearPausedMarker, readPausedAt, writePausedMarker, type PauseReason } from "../../pause-marker.js";
 import { turnExpectsPersonReply } from "../../turn-reply-guard.js";
@@ -97,16 +96,15 @@ const PROXY_TEXT_MAX = 12_000;
 /** The identity of a permission card: the request's own step id (JSON-RPC ids restart with every agent process; the step id does not repeat). */
 export const permissionCardIdentity = (p: { stepId: string }): string => `acp-permission:${p.stepId}`;
 
-/** What a permission card asks, from the tool call the agent named: its title and the one argument that says what it would touch (never the whole input). */
-export function permissionQuestion(tool: unknown): string {
-  const t = tool && typeof tool === "object" ? tool as Record<string, unknown> : {};
-  const title = typeof t.title === "string" && t.title.trim() ? t.title.trim() : "a tool";
-  const input = t.rawInput && typeof t.rawInput === "object" ? t.rawInput as Record<string, unknown> : {};
-  const subject = ["command", "cmd", "path", "file_path", "filePath", "url", "query"].map(k => input[k]).find((v): v is string => typeof v === "string" && v.trim() !== "");
-  const clip = (text: string, max: number): string => { const one = text.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
-  // Masked first, cut after: a token cut in half would no longer be recognised as one.
-  const shownTitle = redactSecrets(title), shownSubject = subject ? redactSecrets(subject) : undefined;
-  return `Permission request: ${clip(shownTitle, 160)}${shownSubject && !shownTitle.includes(shownSubject.trim()) ? ` — ${clip(shownSubject, 240)}` : ""}`;
+/**
+ * What a permission card asks, in one line: the request's title and the one argument that says what it would touch, both as its step
+ * already shows them (`AcpStepStore.permissionText`: masked with the steps' own masking and bounded). The CLI's raw tool data is never read here.
+ */
+export function permissionQuestion(text: { title: string; subject?: string } | null): string {
+  const clip = (value: string, max: number): string => { const one = value.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
+  const title = clip(text?.title ?? "", 160) || "a tool";
+  const subject = text?.subject ? clip(text.subject, 240) : "";
+  return `Permission request: ${title}${subject && !title.includes(subject) ? ` — ${subject}` : ""}`;
 }
 
 /**
@@ -1003,14 +1001,14 @@ export class AcpRunner extends EventEmitter {
     add("Cancel the turn", "cancel");
     this.permissionCards.set(identity, { stepId: p.stepId, choices });
     this.emit("remote_card", { name: this.name, card: {
-      kind: "question", identity, title: "Permission", question: permissionQuestion(p.tool), page: "options", options, freeText: false,
+      kind: "question", identity, title: "Permission", question: permissionQuestion(this.steps.permissionText(p.stepId)), page: "options", options, freeText: false,
       cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, acpPermission: true,
     } satisfies RemoteQuestionCard });
   }
 
   private onPermission(e: Extract<AdapterEvent, { kind: "permission" }>): void {
     // Own tools are told apart only on a release whose request shape was verified (must-fix 4); on any other they ask, as every other tool does.
-    const own = this.adapter.gate("ownTool") === "verified" ? ownToolName(e.tool) : null;
+    const own = this.adapter.gate("ownTool") === "verified" ? ownToolName(e.tool, this.adapter.profile) : null;
     const auto = this.config.skipPermissions !== false || (own !== null && !OWN_TOOLS_ASK.has(own));
     const allow = auto ? e.options.find(o => o.kind === "allow_once") : undefined;
     if (allow && this.adapter.answerPermission(e.requestId, { optionId: allow.id })) {

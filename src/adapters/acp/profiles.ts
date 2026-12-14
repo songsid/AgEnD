@@ -128,13 +128,17 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
  *    A Bash or Write call has another variant and another `_meta` name, whatever extra keys the model puts in its input.
  *  - agy: `kind: "other"` and the tool's registered name in `name` (`mcp_<server>_<tool>`); its `rawInput` is the model's
  *    arguments and its `title` is "Run <name>", so only `name` is read. A shell or file tool has its own name and kind.
+ * `profile`: the CLI that sent the request. Given (the runner always gives it), only that CLI's shape is read: a grok request is never
+ * read by agy's `name` rule, and an agy request is never read by grok's `_meta` rule.
  */
-export function ownToolName(tool: unknown): string | null {
+export function ownToolName(tool: unknown, profile?: Pick<AcpProfile, "id">): string | null {
   const t = tool && typeof tool === "object" ? tool as Record<string, unknown> : null;
   if (!t || t.kind !== "other") return null;
   const input = t.rawInput && typeof t.rawInput === "object" ? t.rawInput as Record<string, unknown> : null;
   const meta = t._meta && typeof t._meta === "object" ? (t._meta as Record<string, unknown>)["x.ai/tool"] : undefined;
   const grokMeta = meta && typeof meta === "object" ? meta as Record<string, unknown> : null;
+  // grok always sends its `_meta`: a grok request without it is not one of grok's own-tool requests; agy never sends grok's `_meta`.
+  if (profile && (profile.id === "grok") !== (grokMeta !== null)) return null;
   let candidate: unknown;
   if (grokMeta) {
     if (grokMeta.name !== "use_tool" || !input || input.variant !== "UseTool") return null;
