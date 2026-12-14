@@ -3,16 +3,20 @@
  * always means this Fleet's host, even when another distro shares the PC.
  * No pairing route, worker or location picker is enabled by these contracts.
  */
+import type { CliId } from "./cli-registry.js";
 import { RUNTIME_PANE_PROTOCOL } from "./runtime-pane-protocol.js";
 import { RUNTIME_PROTOCOL_VERSION, parseRuntimeInfo, runtimeInfoCompatible } from "./runtime-protocol.js";
 
 export const LINUX_RUNTIME = "linux";
+// #5285 limits both launch modes to the first two Linux adapters, independently
+// of which providers can be installed or signed in on a Windows Runtime.
+const linuxAdapters = ["codex", "claude-code"] as const satisfies readonly CliId[];
 export type LinuxRuntimeTarget = {
   runtime: typeof LINUX_RUNTIME;
   machine_id: string;
   native_agent_id: string;
   native_adapter?: "exec" | "pane";
-  backend: "codex" | "claude-code";
+  backend: typeof linuxAdapters[number];
 };
 
 /** Only durable identity metadata. Online state and capabilities belong to a live connection. */
@@ -42,7 +46,7 @@ export function supportsLinuxTarget(
     || machine.id !== connection.machineId || machine.id !== target.machine_id
     || !Number.isSafeInteger(machine.generation) || machine.generation < 1 || machine.generation !== connection.generation
     || target.runtime !== LINUX_RUNTIME || !linuxMachineId(target.native_agent_id)
-    || (target.backend !== "codex" && target.backend !== "claude-code")) return false;
+    || !linuxAdapters.includes(target.backend)) return false;
   const hello = connection.hello;
   if (!hello || typeof hello !== "object" || Array.isArray(hello)) return false;
   const frame = hello as Record<string, unknown>;

@@ -237,6 +237,15 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(readFileSync(join(w.home, file), "utf8")).toBe(record("revoked"));
   });
 
+  it("#5285: late fleet.yaml corruption retains the access comparison refusal after stopping", () => {
+    const w = committed();
+    const broken = "channel: [unclosed\n";
+    const guard: GoBackGuard = () => { writeFileSync(join(w.home, "fleet.yaml"), broken); return true; };
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
+    expect(r).toMatchObject({ ok: false, outcome: "rolled-back", reason: expect.stringContaining("who may use this fleet can't be compared") });
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe(broken);
+  });
+
   it("#5285: rechecks a Linux assignment made after the initial check under the stop fence", () => {
     const w = committed();
     const guard: GoBackGuard = () => { writeFileSync(join(w.home, "fleet.yaml"), paired); return true; };

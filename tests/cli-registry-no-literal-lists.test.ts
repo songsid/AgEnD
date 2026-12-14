@@ -17,6 +17,9 @@ import { describe, expect, it } from "vitest";
 import { literalListCounts, literalLists } from "./support/cli-literal-lists.js";
 
 const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, number>> }> = [
+  { why: "#5285 restricts Linux exec and pane launches to the two approved adapters independently of Windows Runtime capabilities", files: {
+    "src/linux-runtime.ts": 1,
+  } },
   { why: "Windows agents: which CLIs run a persistent pane or a General workspace, and what a Windows agent may be asked (a different family from sign-in and accounts)", files: {
     "src/agent-runtime-change.ts": 2, "src/native-instance-input.ts": 3, "src/native-mcp.ts": 1, "src/native-pane-manager.ts": 6, "src/runtime-pane-host.ts": 1, "src/runtime-pane-native.ts": 6,
     "src/runtime-pane-protocol.ts": 3, "src/runtime-pane-transcript-protocol.ts": 2, "src/runtime-pane-transcript.ts": 1, "src/runtime-general-protocol.ts": 3, "src/general-binding.ts": 5,

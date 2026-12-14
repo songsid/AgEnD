@@ -34,6 +34,7 @@ describe("paired Linux protocol compatibility", () => {
   it("requires matching approved identity and a current generation, even on the same PC", () => {
     expect(supportsLinuxTarget(machine, connection, target)).toBe(true);
     expect(supportsLinuxTarget({ ...machine, environment: "wsl2" }, connection, { ...target, backend: "claude-code" })).toBe(true);
+    expect(supportsLinuxTarget(machine, connection, { ...target, backend: "kiro-cli" } as unknown as LinuxRuntimeTarget)).toBe(false);
     for (const status of ["pending", "revoked"] as const)
       expect(supportsLinuxTarget({ ...machine, status }, connection, target)).toBe(false);
     expect(supportsLinuxTarget(machine, { ...connection, machineId: randomUUID() }, target)).toBe(false);

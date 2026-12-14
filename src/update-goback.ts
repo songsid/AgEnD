@@ -341,16 +341,16 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
     // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
-      const reason = localPaneGoBackRefusal(home, kept.preimage.dir) ?? hubGoBackRefusal(home, kept.snapshotDir)
-        ?? linuxAssignmentRefusal(home, join(kept.snapshotDir, SNAPSHOT_DIR));
+      const reason = localPaneGoBackRefusal(home, kept.preimage.dir) ?? hubGoBackRefusal(home, kept.snapshotDir);
       if (reason) return { ok: false, reason };
       if (hasLocalPaneLayoutFloor(home)) {
         const packageProof = readAttemptPreimage(kept.preimage.dir, kept.preimage.manifestSha256);
         if (!packageProof.ok) return { ok: false, reason: packageProof.reason };
       }
       // S-368: fleet.yaml's access can't fail closed by removal: Go back goes on only when it can be compared.
-      const access = accessPlanRefusal(join(kept.snapshotDir, SNAPSHOT_DIR), home);
-      if (access) return { ok: false, reason: access };
+      const tree = join(kept.snapshotDir, SNAPSHOT_DIR);
+      const refusal = accessPlanRefusal(tree, home) ?? linuxAssignmentRefusal(home, tree);
+      if (refusal) return { ok: false, reason: refusal };
       const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
       // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
       // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
