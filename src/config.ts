@@ -8,7 +8,7 @@ import { unshareParsed } from "./yaml-shared-nodes.js";
 import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
-import { windowsAdapterProblem } from "./adapters/config.js";
+import { runtimeProblem, windowsAdapterProblem } from "./adapters/config.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
 import { updatesFromRaw } from "./update-settings.js";
 import { connectorServersFromRaw } from "./connector-registry.js";
@@ -265,6 +265,8 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     if (windows) throw new Error(`instances.${n}.${windows.key}: ${windows.message}`);
   }
   const fleetDefaults: FleetDefaults = parsed.defaults ?? {};
+  const defaultRuntimeError = runtimeProblem(fleetDefaults.runtime);
+  if (defaultRuntimeError) throw new Error(`defaults.runtime: ${defaultRuntimeError}`);
   const rawInstances = parsed.instances ?? {};
   const instances: Record<string, InstanceConfig> = {};
 
@@ -282,7 +284,8 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
 
     // #5285: until dispatch is enabled, a hand-written paired Linux
     // assignment must never fall through to a workspace on the Fleet host.
-    if ((merged.runtime as unknown) === "linux") throw new Error(`instances.${name}.runtime: must be wsl or windows`);
+    const runtimeError = runtimeProblem(merged.runtime);
+    if (runtimeError) throw new Error(`instances.${name}.runtime: ${runtimeError}`);
 
     // A model name belongs to the backend whose defaults declare it. An explicit
     // agent model remains authoritative; a blank/null override follows the default.

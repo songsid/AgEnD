@@ -3,6 +3,7 @@ import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { validateFleetConfig } from "../src/config-validator.js";
 import { loadFleetConfigSource } from "../src/config.js";
 import { supportsLinuxTarget, type LinuxMachine, type LinuxRuntimeTarget } from "../src/linux-runtime.js";
 import { LinuxMachineStore } from "../src/linux-runtime-store.js";
@@ -29,6 +30,20 @@ const target: LinuxRuntimeTarget = {
 const runtimeInfo = { protocolVersions: [1], capabilities: ["linux", "exec"] };
 const hello = { type: "hello", v: 1, bootId: "boot", platform: "linux", runtimeInfo };
 const connection = { machineId: machine.id, generation: 2, hello };
+
+describe("runtime validation before local workspace selection", () => {
+  it.each([{}, { a: { runtime: "wsl" } }])("rejects invalid defaults even without inheriting agents (%j)", instances => {
+    const config = { defaults: { runtime: "linux" }, instances };
+    expect.soft(validateFleetConfig(config).errors).toContainEqual(expect.objectContaining({ path: "defaults.runtime" }));
+    expect(() => loadFleetConfigSource(JSON.stringify(config))).toThrow("defaults.runtime");
+  });
+
+  it.each(["Linux", "other", null])("rejects unknown instance runtime %j", runtime => {
+    const config = { instances: { a: { runtime } } };
+    expect(validateFleetConfig(config).errors).toContainEqual(expect.objectContaining({ path: "instances.a.runtime" }));
+    expect(() => loadFleetConfigSource(JSON.stringify(config))).toThrow("instances.a.runtime");
+  });
+});
 
 describe("paired Linux protocol compatibility", () => {
   it("requires matching approved identity and a current generation, even on the same PC", () => {

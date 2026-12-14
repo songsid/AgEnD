@@ -23,7 +23,7 @@ import { CROSS_INSTANCE_VISIBILITY_MODES, isCrossInstanceVisibility } from "./cr
 import { dashboardAccessProblem } from "./dashboard-permissions.js";
 import { validWindowsAgentId, validWindowsDirectory } from "./windows-cli-worker.js";
 import { isNativeProviderId, nativeProvider } from "./windows-cli-providers.js";
-import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
+import { cliAdapterProblem, runtimeProblem, windowsAdapterProblem } from "./adapters/config.js";
 import { updatesProblems } from "./update-settings.js";
 import { connectorConfigProblems } from "./connector-registry.js";
 import { reportingLines } from "./reporting-lines.js";
@@ -608,6 +608,8 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
   if (config.defaults !== undefined && !isObj(config.defaults)) {
     err("defaults", "must be a mapping");
   } else if (isObj(config.defaults)) {
+    const runtimeError = runtimeProblem(config.defaults.runtime);
+    if (runtimeError) err("defaults.runtime", runtimeError);
     const b = config.defaults.backend;
     const problem = backendProblem(b);
     if (problem) err("defaults.backend", problem);
@@ -735,7 +737,8 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       if (inst.working_directory !== undefined && typeof inst.working_directory !== "string") {
         err(`instances.${name}.working_directory`, "must be a string path");
       }
-      if (inst.runtime !== undefined && inst.runtime !== "wsl" && inst.runtime !== "windows") err(`instances.${name}.runtime`, "must be wsl or windows");
+      const runtimeError = runtimeProblem(inst.runtime);
+      if (runtimeError) err(`instances.${name}.runtime`, runtimeError);
       if (inst.runtime === "windows") {
         const noAdapter = windowsAdapterProblem(inst);
         if (noAdapter) err(`instances.${name}.${noAdapter.key}`, noAdapter.message);

@@ -15,7 +15,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXCLUDED } from "../src/update-snapshot-scope.js";
 import { readFleetLockRecord } from "../src/fleet-lock.js";
 import type { ArtifactTuple, Ownership, TupleRead } from "../src/install-ownership.js";
 import { attemptDir, defaultJournalIo, journalDir, newAttemptId, openAttempt, readAttemptRecord, readCurrent, type AttemptRecord, type FleetGeneration, type JournalIo } from "../src/update-journal.js";
@@ -235,6 +236,34 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard });
     expect(r.ok, r.ok ? "" : r.reason).toBe(true);
     expect(readFileSync(join(w.home, file), "utf8")).toBe(record("revoked"));
+  });
+
+  it.each(["unchanged", "revoked", "deleted"])("#5285: older snapshot includes a Linux pairing now %s", state => {
+    const file = "runtime-linux-machines.json";
+    const id = randomUUID();
+    const record = (status: string) => JSON.stringify({ version: 1, machines: [{
+      id, name: "Build", platform: "linux", environment: "native", generation: 1, status,
+    }] });
+    // Model an older updater with no exclusion. Keep its real manifest and integrity checks.
+    const rule = EXCLUDED.find(r => r.rule === file)!;
+    const older = vi.spyOn(rule, "match").mockReturnValue(false);
+    let w: World;
+    try { w = committed({}, undefined, home => writeFileSync(join(home, file), record("approved"))); }
+    finally { older.mockRestore(); }
+    const snapshot = attemptDir(w.home, ID);
+    expect(readFileSync(join(snapshot, "snapshot", file), "utf8")).toBe(record("approved"));
+    const live = join(w.home, file);
+    if (state === "deleted") rmSync(live);
+    if (state === "revoked") writeFileSync(live, record("revoked"));
+    const preview = goBackChanges(w.home, snapshot);
+    if (!preview.ok) throw Error(preview.reason);
+    expect.soft(preview.changed).not.toContain(file);
+    const r = runGoBack(w.home, ID, goBackInit(w), {
+      ...w.deps(noNpm), guard: guardOf([true, true, true]).guard, confirmedSetAside: preview.changed,
+    });
+    if (state === "deleted") expect.soft(existsSync(live)).toBe(false);
+    else expect.soft(readFileSync(live, "utf8")).toBe(record(state === "revoked" ? state : "approved"));
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
   });
 
   it("#5285: late fleet.yaml corruption retains the access comparison refusal after stopping", () => {
