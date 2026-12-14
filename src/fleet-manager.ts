@@ -13849,6 +13849,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await data.respond(t("classic.no_agent_start"));
         return;
       }
+      if (text.trimStart().startsWith("/raw") && !this.classicChannels?.isAdmin(data.userId)) {
+        await data.respond(t("cmd.admin_required", "/raw"));
+        return;
+      }
       const status = this.resolveStatusEmojisFor(name, adapterId, adapter);
       const replyMsgId = await data.respond(textForm(status.platform, status.received));
       const username = data.username ?? data.userId;
@@ -20439,7 +20443,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (restrictedRoute && Array.isArray(args.previews) && args.previews.length) { respond(null, "File previews are not available in restricted rooms; use the room's own attachments"); return; }
     let replyBookkeeping = Promise.resolve();
     const restrictedExtras = restrictedRoute || originatingCall ? {
-      ...(restrictedRoute ? { prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
+      ...(restrictedRoute ? { exactChannel: true, prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
       downloadAttachment: (id: string) => this.downloadRoomAttachment(instanceName, id) } : {}),
       replyFinished: () => replyBookkeeping,
       beforeSend: () => {

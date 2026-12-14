@@ -48,8 +48,8 @@ function setup(adapter: ChannelAdapter, general = false) {
   const type = adapter instanceof TelegramAdapter ? "telegram" : "discord";
   const access = { mode: "open" as const, allowed_users: [], max_pending_codes: 5, code_expiry_minutes: 10 };
   const cfg = { id: "bot", type, mode: "topic", group_id: type === "telegram" ? "-100" : "guild", access,
-    options: general ? { general_channel_id: "general-channel" } : {} };
-  const instance = { working_directory: dir, channel_id: "bot", ...(general ? { general_topic: true, topic_id: "general-channel" } : { topic_id: "30" }) };
+    options: general ? { general_channel_id: "11111111111111111" } : {} };
+  const instance = { working_directory: dir, channel_id: "bot", ...(general ? { general_topic: true, topic_id: "11111111111111111" } : { topic_id: "30" }) };
   Object.assign(fm, { adapter, fleetConfig: { defaults: {}, channels: [cfg], instances: { worker: instance } } });
   fm.worlds.set("bot", { id: "bot", adapter, channelConfig: cfg, groupId: cfg.group_id,
     accessManager: new AccessManager(access, join(dir, "access.json")) } as any);
@@ -80,7 +80,7 @@ function setup(adapter: ChannelAdapter, general = false) {
     await (daemon as any).pasteLock;
   });
   const msg: InboundMessage = { source: type, adapterId: "bot", chatId: cfg.group_id,
-    threadId: general ? "general-channel" : "30", messageId: "42", userId: "human", username: "human",
+    threadId: general ? "11111111111111111" : "30", messageId: general ? "22222222222222222" : "42", userId: "human", username: "human",
     text: "hello", timestamp: new Date() };
   return { fm, daemon, msg, paneWriter };
 }
@@ -252,7 +252,7 @@ describe("#959 real ingress → daemon status → bound adapter", () => {
     await drain(fm);
     expect(paneWriter).toHaveBeenCalledOnce();
     expect(put).toHaveBeenCalledTimes(2);
-    expect(put.mock.calls.every(c => String(c[0]).startsWith("/channels/general-channel/"))).toBe(true);
+    expect(put.mock.calls.every(c => String(c[0]).startsWith("/channels/11111111111111111/"))).toBe(true);
   });
 
   it("Discord General keeps the original channel on both receipt and terminal status", async () => {
@@ -267,9 +267,9 @@ describe("#959 real ingress → daemon status → bound adapter", () => {
     await (fm as any).handleInboundMessage(msg);
     await drain(fm);
     expect(paneWriter).toHaveBeenCalledOnce();
-    expect(paneWriter.mock.calls[0][1]).toEqual({ chatId: "guild", messageId: "42", threadId: "general-channel" });
+    expect(paneWriter.mock.calls[0][1]).toEqual({ chatId: "guild", messageId: "22222222222222222", threadId: "11111111111111111" });
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post.mock.calls.every(c => String(c[0]).startsWith("/channels/general-channel/messages/42/reactions/"))).toBe(true);
+    expect(post.mock.calls.every(c => String(c[0]).startsWith("/channels/11111111111111111/messages/22222222222222222/reactions/"))).toBe(true);
     expect(post.mock.calls.some(c => String(c[0]).includes("/channels/guild/"))).toBe(false);
   });
 
