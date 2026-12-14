@@ -51,7 +51,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 🚀 **Fleet 管理** — 一個 bot、N 個專案。每個 Telegram forum topic 或 Discord 頻道，就是一個獨立的 agent session。
 
-🔄 **多後端支援** — Claude Code、Codex、OpenCode、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
+🔄 **多後端支援** — Claude Code、Codex、OpenCode 1.x、OpenCode 2、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
 
 💬 **網頁聊天與儀表板** — 傳 `/web`，用一次性登入碼登入：在這台電腦上，或透過臨時公開連結從手機登入。每個 agent 的網頁聊天和它的頻道是同一段對話，可以傳檔案、預覽圖片與 HTML、按 Stop 中止，也支援回覆按鈕和投票。旁邊還有每個終端機的即時 **View**、fleet 頁面和設定；fleet 也可以只靠瀏覽器運作。詳見[網頁 dashboard 指南](docs/web-dashboard.zh-TW.md)。
 

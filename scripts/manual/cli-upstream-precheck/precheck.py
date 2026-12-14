@@ -447,8 +447,17 @@ def load_manifest(path, backend):
     backends = manifest.get("backends") if isinstance(manifest, dict) else None
     if not isinstance(backends, dict) or not backends:
         fail("the manifest has no backends")
+    # Separate watch ledgers can exercise the same AgEnD backend (OpenCode 1 and 2).
+    channels = manifest.get("channels", {})
+    if not isinstance(channels, dict):
+        fail("malformed watch channels")
+    if backend in channels:
+        spec = channels[backend]
+        if not isinstance(spec, dict) or not isinstance(spec.get("backend"), str) or spec["backend"] not in backends:
+            fail("invalid detector mapping for %s" % backend)
+        backend = spec["backend"]
     if backend not in backends:
-        fail("unknown backend %r (one of: %s)" % (backend, ", ".join(sorted(backends))))
+        fail("unknown backend %r (one of: %s)" % (backend, ", ".join(sorted(set(backends) | set(channels)))))
     literals = backends[backend].get("literals") if isinstance(backends[backend], dict) else None
     if not isinstance(literals, list) or not literals:
         fail("the manifest has no literals for %s" % backend)

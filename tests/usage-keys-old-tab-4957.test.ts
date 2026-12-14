@@ -70,6 +70,30 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
       usageKeysGeneration(new URL("http://x/api/ai-usage?keys=x"))]).toEqual([0, 1, 0]);
   });
 
+  it("gives older tabs the subscription error text without an unknown reference", () => {
+    const row: ProviderUsage = { ...rejected(), id: "antigravity", error: "A subscription is required.",
+      errorI18n: { key: "usage.error.agy_subscription_required" } };
+    const payload = { providers: [row] };
+    expect(usagePayloadForKeys(payload, 1).providers[0]!.errorI18n).toBeUndefined();
+    expect(usagePayloadForKeys(payload, 1).providers[0]!.error).toBe(row.error);
+    expect(usagePayloadForKeys(payload, 2).providers[0]!.errorI18n).toEqual(row.errorI18n);
+  });
+
+  it.each(["HTTP 403", "NETWORK_RESTRICTED", "ACCESS_EXPIRED"])("keeps a denial beside cached quota (%s)", async reason => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
+    let next: ProviderUsage = { ...good(), id: "antigravity", name: "Antigravity" };
+    setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [next] }));
+    await getUsageSnapshot();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    next = { ...next, status: "error", metrics: [], error: `Google denied access (${reason}).`,
+      errorI18n: { key: "usage.error.agy_access_denied", args: [reason] } };
+    const kept = await getUsageSnapshot();
+    expect(usagePayloadForKeys(kept, 2).providers[0]).toMatchObject({ staleCause: "error", hintI18n: next.errorI18n });
+    const old = usagePayloadForKeys(kept, 1).providers[0]!;
+    expect(old.hintI18n).toBeUndefined();
+    expect(old.hint).toBe(next.error);
+  });
+
   it("the error row: an old read gets the English text, never the raw key; the current read keeps the key", async () => {
     setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [rejected()] }));
     const dom = installDom();

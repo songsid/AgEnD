@@ -11892,7 +11892,7 @@ export class Daemon extends EventEmitter {
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
-      // M-4417 (Prism #5144): an answer with a proof is put on the Log tab and in the chat only once proved, against the
+      // M-4417 (Prism #5144): the Log tab records a confirmed copy only after proof against the
       // baseline taken on the answering pane BEFORE its final key (takeAnswerBaseline). No baseline: no proof.
       if (dialog.answerConfirmed) {
         const base = this.answerProofBaseline;
@@ -15347,6 +15347,7 @@ export class Daemon extends EventEmitter {
       workingDirectory: this.config.working_directory,
       instanceDir: this.instanceDir,
       instanceName: this.name,
+      ...(this.config.display_name ? { displayName: this.config.display_name } : {}),
       mcpServers: isCliMode ? {} : {
         "agend": {
           // The Node this daemon runs on (#1450 C5): the CLIs start the MCP server with it, not a `node` from PATH.
@@ -16597,8 +16598,14 @@ export class Daemon extends EventEmitter {
 
     // A compatibility refusal is not a failed resume: no configuration, pin, history or pane may change.
     if (this.backend?.assertLaunchSupported) {
-      this.backend.assertLaunchSupported(backendConfig);
-      this.emit("kiro_compatibility_hold", null);
+      const check = this.backend.assertLaunchSupported(backendConfig);
+      if (check) {
+        await check;
+        admit();
+        this.assertSessionOomAdmission();
+        if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while the launch was being prepared");
+      }
+      if (this.backend.binaryName === "kiro-cli") this.emit("kiro_compatibility_hold", null);
     }
 
     // #1633: decided before prev-instructions is first written — its absence is what says "never launched before".

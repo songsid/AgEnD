@@ -77,10 +77,7 @@ describe("reply with files", () => {
     expect(adapter.sendFile.mock.calls.map(c => c[1])).toEqual(["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"]);
   });
 
-  it("reports an error rather than a partial result when a file fails", async () => {
-    // Pre-existing behaviour, pinned so it is changed on purpose: the text and
-    // any earlier file are already delivered, and the tool still answers with
-    // an error. Whoever fixes that has to decide what a partial send reports.
+  it("reports the failed file and tells the caller to keep the delivered text", async () => {
     const adapter = makeAdapter(["img-a"]);
     adapter.sendFile
       .mockImplementationOnce(async () => sent("img-a"))
@@ -88,7 +85,7 @@ describe("reply with files", () => {
 
     const { result, error } = await reply(adapter, { text: "hi", files: ["/tmp/a.png", "/tmp/b.png"] });
 
-    expect(error).toBe("upload failed");
+    expect(error).toBe('Reply text delivered. File delivery failed for "b.png". Retry only missing files, do not resend the text. Details: upload failed');
     expect(result).toBeNull();
   });
 

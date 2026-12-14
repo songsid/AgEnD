@@ -13,23 +13,62 @@ import { Icon } from "./ui-icons.js";
 import { AgentsTip } from "./usage-agents.js";
 import { accountUsageQuery, accountWindows } from "./usage-window.js";
 import "./view-strings.js";
+import * as meter from "./usage-meter.js";
 import { CompactMeter, level, resetClock, resetText, tn, usageClock, usageDuration, usageText, windowTag } from "./usage-meter.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, timeText } from "./clock-text.js";
 // What this file exported before the meter moved out of it (#3321), for what imports it from here.
 export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 
-// Register the hint here so a tab retaining the older shared view dictionary can render it.
+// Register these messages here so a tab retaining the older shared view dictionary can render it.
 register("usagePanel", {
-  en: { usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts." },
-  "zh-TW": { usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。" },
+  en: {
+    updated: "Usage updated.",
+    wait: "Try refreshing again in {0} seconds.",
+    waitOne: "Try refreshing again in 1 second.",
+    inProgress: "Another refresh is in progress.",
+    reading: "Showing the reading from {0}.",
+    usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
+  },
+  "zh-TW": {
+    updated: "用量已更新。",
+    wait: "請在 {0} 秒後再重新整理。",
+    waitOne: "請在 1 秒後再重新整理。",
+    inProgress: "另一次重新整理正在進行中。",
+    reading: "顯示的是 {0} 的用量。",
+    usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。",
+  },
 });
+
+// A poll can replace the meters under the same account ID while a notice is visible.
+function readingKey(row) {
+  return JSON.stringify([row.observedAt, row.cachedAt, row.status, row.stale, row.transient, row.metrics]);
+}
+
+function refreshNotice(answer, row) {
+  const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
+  if (renewal) return { message: renewal };
+  if (answer.inProgress) return { message: "usagePanel.inProgress" };
+  if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
+  if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
+  const observed = new Date(row.observedAt ?? row.cachedAt ?? NaN);
+  if (Number.isFinite(observed.getTime()) && row.metrics?.length) {
+    const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const value = observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
+      : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
+    return { message: "usagePanel.reading", value, reading: readingKey(row) };
+  }
+  return { message: "view.usageRefreshFailed" };
+}
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
 
+// A tab open across an upgrade may still have the previous meter module.
+const usageHint = meter.usageHint ?? (text => text);
+
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
 /** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
-export const USAGE_KEYS = 1;
+export const USAGE_KEYS = 2;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
@@ -237,7 +276,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
   const metrics = failed ? [] : one ? (binding ? [binding] : []) : pools ? pools.flatMap((x) => x.metrics) : compactMetrics(p);
   const note = rowNote(p), stale = p.stale ? staleNote(p) : null;
   const say = stale ? stale.mark : note || tn("usage.no_data");
-  const detail = stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say;
+  const detail = usageHint(stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say, true);
   const name = title.profile || title.base;
   const models = !pools && metrics.some((m) => m.scope === "model");
   // M-4002: the row is a box whose click opens the full card (the name's button is that action for a keyboard and a screen
@@ -247,11 +286,11 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
       <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />${refresh}
-      ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : stale.mark}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
+      ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : usageHint(stale.mark)}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
       : metrics.length ? metrics.map((m, j) => html`<${CompactMeter} key=${j} m=${m} tag=${m.scope === "model" ? modelTag(m) : undefined} />`)
-      : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${say}</span>`}
+      : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${usageHint(say)}</span>`}
   </div>`;
 }
 // ── M-3241 (the user): a provider of two or more logins folds — −/+ on its header cycles every window of each login →
@@ -395,8 +434,7 @@ export function UsageBody({ owner }) {
   const [busy, setBusy] = useState(null);
   const active = useMemo(() => ({ current: null }), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
-  const updateRow = (id, message) => {
-    const notice = { message };
+  const updateRow = (id, notice) => {
     setFeedback(old => new Map(old).set(id, notice));
     lease.timeout(() => setFeedback(old => {
       if (old.get(id) !== notice) return old;
@@ -421,8 +459,8 @@ export function UsageBody({ owner }) {
         setData(d); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && notice.message !== "usageRefreshFailed" &&
-            (notice.message !== "usageStillPending" || row.via !== "usage-signin" || row.stale);
+          return row && (!notice.reading || notice.reading === readingKey(row)) && notice.message !== "view.usageRefreshFailed" &&
+            (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }
     } catch {
@@ -459,10 +497,9 @@ export function UsageBody({ owner }) {
       const row = answer.providers?.[0];
       if (row?.id !== p.id) throw new Error("usage");
       setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
-      const message = { renewed: "usageRenewed", pending: "usageStillPending", ended: "usageEnded" }[answer.result];
-      if (message) updateRow(p.id, message);
+      updateRow(p.id, refreshNotice(answer, row));
     } catch {
-      if (reads.live(token)) updateRow(p.id, "usageRefreshFailed");
+      if (reads.live(token)) updateRow(p.id, { message: "view.usageRefreshFailed" });
     } finally {
       reads.end(token);
       active.current = null;
@@ -480,9 +517,9 @@ export function UsageBody({ owner }) {
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
-    const status = feedback.get(p.id);
+    const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
-    return html`<div class="u-account-result note" role="status">${tn(status.message)}</div>`;
+    return html`<div class="u-account-result note" role="status">${t(status.message, status.value)}</div>`;
   };
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));
@@ -511,12 +548,12 @@ export function UsageBody({ owner }) {
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
         ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} />${refresh(p)}</div>` : null}
-        ${p.stale ? html`<p class="note u-stale" title=${staleNote(p).detail || null}>${staleNote(p).mark}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${staleNote(p).detail}</p>` : null}` : null}
-        ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
-          : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
-          : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : null}`
+        ${p.stale ? html`<p class="note u-stale" title=${usageHint(staleNote(p).detail, true) || null}>${usageHint(staleNote(p).mark)}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${usageHint(staleNote(p).detail)}</p>` : null}` : null}
+        ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
+          : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
+          : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
-            ${p.needsUsageSignin && !p.metrics?.length ? null : !p.stale && p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
+            ${p.needsUsageSignin && !p.metrics?.length ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
       ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}

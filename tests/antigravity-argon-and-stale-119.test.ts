@@ -113,6 +113,8 @@ describe("the row says why in the person's language", () => {
     const line = text(p.root.querySelector(".s-usage-stale"));
     expect(line).toMatch(/^\(stale\) expired · cached at (\d{1,2}\/\d{1,2} )?\d{1,2}:\d\d/);
     expect(line).toContain("Access token expired");
+    expect(p.root.querySelector(".s-usage-stale-detail code")?.textContent).toBe("agy");
+    expect(p.root.querySelector(".s-usage-stale")?.getAttribute("title")).not.toContain("`");
   });
   it("繁體中文: the same, in the usage panel's own words", async () => {
     i18n.setLang("zh-TW", { store: false });

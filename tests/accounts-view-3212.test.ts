@@ -102,3 +102,17 @@ describe("profilesOnDisk", () => {
     expect(profilesOnDisk(dir, "kiro-cli"), "a symlinked root is not followed").toEqual([]);
   });
 });
+
+it("lists OpenCode 2 independently for host install or audited update without a provider login", () => {
+  const legacy = { backend: "opencode", state: "usable" as const, signIn: false };
+  const v2 = { backend: "opencode2", state: "not_installed" as const, signIn: false, install: "npm install…" };
+  const versions = new Map([["opencode", "1.19.6"], ["opencode2", "2.4.0"]]);
+  const missing = buildAccountsView({ ...base, targets: [legacy, v2] });
+  expect(missing.clis.find(c => c.backend === v2.backend)).toMatchObject({
+    installOnly: true, installed: false, rows: [{ install: v2.install, state: "not_installed" }],
+  });
+  const both = buildAccountsView({ ...base, targets: [legacy, { ...v2, state: "usable" }], versions });
+  expect(both.clis.find(c => c.backend === v2.backend)?.rows[0]?.cliUpdate)
+    .toMatchObject({ audited: "2.5.1", installed: "2.4.0", button: true, via: "dashboard" });
+  expect(both.clis.find(c => c.backend === legacy.backend)?.rows[0]?.cliUpdate?.button).toBe(false);
+});

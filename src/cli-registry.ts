@@ -18,6 +18,7 @@ import { CODEX_SPEC } from "./cli-spec-codex.js";
 import { GROK_SPEC } from "./cli-spec-grok.js";
 import { KIRO_CLI_SPEC } from "./cli-spec-kiro-cli.js";
 import { MUSE_SPEC } from "./cli-spec-muse.js";
+import { OPENCODE2_SPEC } from "./cli-spec-opencode2.js";
 import { OPENCODE_SPEC } from "./cli-spec-opencode.js";
 
 export { CLI_IDS, isYes } from "./cli-capability.js";
@@ -31,6 +32,7 @@ const TABLE = deepFreeze({
   "grok": GROK_SPEC,
   "muse": MUSE_SPEC,
   "opencode": OPENCODE_SPEC,
+  "opencode2": OPENCODE2_SPEC,
 } satisfies Record<CliId, CliSpec>);
 /**
  * Every CLI AgEnD knows, by id. A new CLI is one more entry here (and its id in `CLI_IDS`); the completeness test says what is missing. The table keeps the exact

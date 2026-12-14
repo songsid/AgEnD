@@ -5,8 +5,20 @@
 // address, so a tab that has never loaded it fetches it, and usage-dialog.js (old or new) never needs it to be there. Everything it uses from the
 // shared modules is what those modules have always exported.
 import { html, useLayoutEffect, useRef } from "./app-html.js";
-import { t } from "./app-i18n.js";
+import { register, t } from "./app-i18n.js";
 import "./view-strings.js";
+
+// Register here so a tab with an older view dictionary can still render quota denials.
+register("view", {
+  "en": {
+    "usage.error.agy_subscription_required": "A subscription is required to view Antigravity usage. Check this account's subscription or switch to a subscribed account.",
+    "usage.error.agy_access_denied": "Google denied access to Antigravity usage ({0}). Check this account's permissions.",
+  },
+  "zh-TW": {
+    "usage.error.agy_subscription_required": "查看 Antigravity 用量需要訂閱。請確認這個帳號的訂閱狀態，或切換到已訂閱的帳號。",
+    "usage.error.agy_access_denied": "Google 拒絕查詢 Antigravity 用量（{0}）。請確認這個帳號的權限。",
+  },
+});
 
 export function tn(key, values = {}) {
   let s = t(`view.${key}`);
@@ -20,6 +32,13 @@ export function usageText(fallback, ref) {
   if (known === `view.${ref.key}` && fallback != null && fallback !== "") return String(fallback);
   return (Array.isArray(ref.args) ? ref.args : []).reduce((text, value, i) => text.split(`{${i}}`).join(String(value)), known);
 }
+// Only paired command delimiters have meaning here. Vendor text and substitutions stay text nodes.
+export function usageHint(text, plain = false) {
+  const parts = text.split(/`([^`\r\n]+)`/);
+  if (plain) return parts.join("");
+  return parts.map((part, i) => i % 2 ? html`<code>${part}</code>` : part);
+}
+
 export function usageDuration(ms) {
   const total = Math.max(1, Math.ceil(ms / 60000));
   const d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60), m = total % 60;

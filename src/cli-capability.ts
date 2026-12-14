@@ -12,7 +12,7 @@
  */
 
 /** The CLIs AgEnD knows, in the order the Accounts page lists them. A new CLI is one more id here, one `cli-spec-<id>.ts` and one line in cli-registry.ts. */
-export const CLI_IDS = Object.freeze(["claude-code", "codex", "kiro-cli", "antigravity", "grok", "muse", "opencode"] as const);
+export const CLI_IDS = Object.freeze(["claude-code", "codex", "kiro-cli", "antigravity", "grok", "muse", "opencode", "opencode2"] as const);
 export type CliId = typeof CLI_IDS[number];
 
 /**

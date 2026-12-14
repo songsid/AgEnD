@@ -121,7 +121,7 @@ export function presentationState(
 
 export const BACKEND_LABELS: Record<string, string> = {
   "claude-code": "Claude Code", codex: "Codex", "kiro-cli": "Kiro",
-  grok: "Grok", muse: "Muse", antigravity: "Antigravity", opencode: "OpenCode",
+  grok: "Grok", muse: "Muse", antigravity: "Antigravity", opencode: "OpenCode", opencode2: "OpenCode 2",
 };
 
 /** Incident labels are code-owned; never interpolate a pane or arbitrary backend value. */
