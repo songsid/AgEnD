@@ -2331,10 +2331,32 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On). Request-context isn't on this
-   * line yet (#4519), so nothing can be On; #4519's wiring replaces this with its installation state (S-261's gate).
+   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On).
+   * Reads live publication/boot state and falls back to durable DB inspection, failing closed on error.
    */
-  private updateRequestContextOn(): boolean { return false; }
+  private updateRequestContextOn(): boolean {
+    try {
+      const mode = this.requestContextPolicy?.installedMode?.();
+      if (mode !== undefined && mode !== null) return mode !== "off";
+      if (this.requestContextBoot) {
+        const initial = this.requestContextBoot.initial;
+        if (!initial || initial.mode !== "off") return true;
+      }
+      const persisted = readRequestContextBootState(this.dataDir);
+      return persisted !== null && persisted.mode !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * GET /update/idle answer: only passes the real request-context state while AGEND_UPDATE_TX === "1".
+   * With the switch off, Phase 1 `waitForIdleFleetBeforeUpdate` polls GET /update/idle and maps
+   * `refused` to `asIs` (proceed without waiting), so Phase 1 must keep receiving idle/busy.
+   */
+  private updateIdleAnswer() {
+    return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX === "1" && this.updateRequestContextOn());
+  }
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;
@@ -37868,7 +37890,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const asked = updateIdleRequest(gateVia, !!gatewayRequestContext(req));
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-        res.end(JSON.stringify(fleetIdleAnswer(this.updateBarrierSnapshot(), this.updateRequestContextOn())));
+        res.end(JSON.stringify(this.updateIdleAnswer()));
         return;
       }
 

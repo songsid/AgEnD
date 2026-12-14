@@ -299,7 +299,7 @@ async function transactionServiceOf(): Promise<{ kind: "systemd" | "launchd" | n
   if (!path) return { kind: null, system: false, owned: null };
   if (detectPlatform() === "macos") return { kind: "launchd", system: false, owned: null };
   // The user unit when both exist; the Phase 2 driver then proves it is the one running the fleet (its MainPID).
-  return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path } };
+  return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path, scope: user ? "user" : "system" } };
 }
 
 /**
@@ -2046,8 +2046,13 @@ program
         targetTx: switchedOn && targetVersion ? phase.targetUpdateTx(runQuiet, "npm", "@songsid/agend", targetVersion) : 0,
         service: service.kind,
         systemUnit: service.system, root: (process.getuid?.() ?? 0) === 0,
-        // S-230's request-context isn't on this line until #4519; its state replaces this then (gate (b)).
-        requestContext: "off",
+        // S-230 gate (b): read the real request-context state from delivery-outbox.db, failing closed to "unknown".
+        requestContext: await (async () => {
+          try {
+            const { readRequestContextBootState } = await import("./request-context-boot.js");
+            return phase.requestContextPhaseOf(() => readRequestContextBootState(DATA_DIR));
+          } catch { return "unknown" as const; }
+        })(),
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
       });

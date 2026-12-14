@@ -19,13 +19,16 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from "yaml";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
 const FLEET_YAML = "fleet.yaml";
 const MODES = ["open", "pairing", "locked"] as const;
 type Mode = typeof MODES[number];
 class Unsure extends Error {}
+
+/** True for an absent node or a YAML null scalar (e.g. an empty `web:` section or empty document). */
+const isAbsent = (v: unknown): boolean => v === undefined || v === null || (isScalar(v) && v.value === null);
 
 type Access = { node: YAMLMap; users: string[] | null; mode?: Mode };
 
@@ -43,11 +46,11 @@ function readDoc(path: string, label: string): Document {
 function accessOf(doc: Document, label: string): Map<string, Access> {
   const out = new Map<string, Access>();
   const root = doc.contents;
-  if (root === null || root === undefined) return out;
+  if (isAbsent(root)) return out;
   if (!isMap(root)) throw new Unsure(`${label} has an unknown shape`);
   const channels = root.get("channels", true), single = root.get("channel", true);
   const entries: Array<[string, unknown]> = [];
-  if (channels !== undefined && channels !== null) {
+  if (!isAbsent(channels)) {
     if (!isSeq(channels)) throw new Unsure(`${label}'s channels isn't a list`);
     for (const ch of channels.items) {
       if (!isMap(ch)) throw new Unsure(`${label}'s channels has an entry that isn't a map`);
@@ -55,7 +58,7 @@ function accessOf(doc: Document, label: string): Map<string, Access> {
       if (typeof id !== "string" && typeof id !== "number") throw new Unsure(`${label}'s channels has an entry with no id or type`);
       entries.push([`channels:${String(id)}`, ch]);
     }
-  } else if (single !== undefined && single !== null) {
+  } else if (!isAbsent(single)) {
     if (!isMap(single)) throw new Unsure(`${label}'s channel isn't a map`);
     entries.push(["channel", single]);
   }
@@ -64,11 +67,11 @@ function accessOf(doc: Document, label: string): Map<string, Access> {
     if (seen.has(key)) throw new Unsure(`${label} has two channels named ${key}`);
     seen.add(key);
     const access = (ch as YAMLMap).get("access", true);
-    if (access === undefined || access === null) continue;
+    if (isAbsent(access)) continue;
     if (!isMap(access)) throw new Unsure(`${label}'s ${key} access isn't a map`);
     const list = access.get("allowed_users", true);
     let users: string[] | null = null;
-    if (list !== undefined && list !== null) {
+    if (!isAbsent(list)) {
       if (!isSeq(list) || list.items.some(i => !isScalar(i) || !["string", "number", "bigint"].includes(typeof i.value))) {
         throw new Unsure(`${label}'s ${key} allowed_users isn't a list of ids`);
       }
@@ -86,11 +89,242 @@ function keptMode(restored: Mode | undefined, current: Mode | undefined): Mode |
   return (restored ?? current) === "locked" ? "locked" : undefined;
 }
 
+interface ParsedWebGrant { node: YAMLMap; instances: string[]; level?: "chat" | "trusted" }
+interface ParsedWebAccess {
+  guests?: {
+    node: YAMLMap;
+    enabled?: boolean;
+    chat?: boolean;
+    openInstances?: Map<string, { node: YAMLSeq; items: string[] }>;
+    narrow?: Map<string, { node: YAMLSeq; items: string[] }>;
+    narrowNode?: YAMLMap;
+    grants?: Map<string, ParsedWebGrant>;
+    grantsNode?: YAMLMap;
+  };
+  verifiedAuthority?: {
+    node: YAMLMap;
+    enabled?: boolean;
+    named_link?: boolean;
+    quick_link?: boolean;
+    loopback_only?: boolean;
+  };
+  publicLink?: {
+    node: YAMLMap;
+    allow_public?: boolean;
+  };
+}
+
+function readBoolField(map: YAMLMap, key: string, where: string): boolean | undefined {
+  const v = map.get(key);
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "boolean") throw new Unsure(`${where}.${key} isn't a boolean`);
+  return v;
+}
+
+function readStringSeq(v: unknown, where: string): { node: YAMLSeq; items: string[] } {
+  if (!isSeq(v) || v.items.some(i => !isScalar(i) || typeof i.value !== "string")) throw new Unsure(`${where} isn't a list of strings`);
+  return { node: v, items: v.items.map(i => (i as { value: string }).value) };
+}
+
+function readStringSeqMap(v: unknown, where: string): { node: YAMLMap; entries: Map<string, { node: YAMLSeq; items: string[] }> } {
+  if (!isMap(v)) throw new Unsure(`${where} isn't a map`);
+  const entries = new Map<string, { node: YAMLSeq; items: string[] }>();
+  for (const pair of v.items) {
+    if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${where} has a non-string key`);
+    entries.set(pair.key.value, readStringSeq(pair.value, `${where}.${pair.key.value}`));
+  }
+  return { node: v, entries };
+}
+
+function webAccessOf(doc: Document, label: string): ParsedWebAccess {
+  const out: ParsedWebAccess = {};
+  const root = doc.contents;
+  if (isAbsent(root)) return out;
+  if (!isMap(root)) throw new Unsure(`${label} has an unknown shape`);
+  const web = root.get("web", true);
+  if (isAbsent(web)) return out;
+  if (!isMap(web)) throw new Unsure(`${label}'s web isn't a map`);
+
+  const guests = web.get("guests", true);
+  if (!isAbsent(guests)) {
+    if (!isMap(guests)) throw new Unsure(`${label}'s web.guests isn't a map`);
+    const enabled = readBoolField(guests, "enabled", `${label}'s web.guests`);
+    const chat = readBoolField(guests, "chat", `${label}'s web.guests`);
+    let openInstances: Map<string, { node: YAMLSeq; items: string[] }> | undefined;
+    const oi = guests.get("open_instances", true);
+    if (!isAbsent(oi)) openInstances = readStringSeqMap(oi, `${label}'s web.guests.open_instances`).entries;
+    let narrow: Map<string, { node: YAMLSeq; items: string[] }> | undefined;
+    let narrowNode: YAMLMap | undefined;
+    const nr = guests.get("narrow", true);
+    if (!isAbsent(nr)) {
+      const parsed = readStringSeqMap(nr, `${label}'s web.guests.narrow`);
+      narrow = parsed.entries;
+      narrowNode = parsed.node;
+    }
+    let grants: Map<string, ParsedWebGrant> | undefined;
+    let grantsNode: YAMLMap | undefined;
+    const gr = guests.get("grants", true);
+    // #2348: the presence of `grants` (even empty `{}` or null) switches guest access to explicit default-deny.
+    if (gr !== undefined) {
+      if (isAbsent(gr)) {
+        grants = new Map();
+      } else {
+        if (!isMap(gr)) throw new Unsure(`${label}'s web.guests.grants isn't a map`);
+        grants = new Map();
+        grantsNode = gr;
+        for (const pair of gr.items) {
+          if (!isScalar(pair.key) || typeof pair.key.value !== "string") throw new Unsure(`${label}'s web.guests.grants has a non-string key`);
+          if (!isMap(pair.value)) throw new Unsure(`${label}'s web.guests.grants.${pair.key.value} isn't a map`);
+          const inst = readStringSeq(pair.value.get("instances", true), `${label}'s web.guests.grants.${pair.key.value}.instances`);
+          const level = pair.value.get("level");
+          if (level !== undefined && level !== null && level !== "chat" && level !== "trusted") {
+            throw new Unsure(`${label}'s web.guests.grants.${pair.key.value}.level is unknown`);
+          }
+          grants.set(pair.key.value, { node: pair.value, instances: inst.items, ...(level === "chat" || level === "trusted" ? { level } : {}) });
+        }
+      }
+    }
+    out.guests = {
+      node: guests,
+      ...(enabled !== undefined ? { enabled } : {}),
+      ...(chat !== undefined ? { chat } : {}),
+      ...(openInstances ? { openInstances } : {}),
+      ...(narrow ? { narrow, narrowNode } : {}),
+      ...(grants ? { grants, ...(grantsNode ? { grantsNode } : {}) } : {}),
+    };
+  }
+
+  const va = web.get("verified_authority", true);
+  if (!isAbsent(va)) {
+    if (!isMap(va)) throw new Unsure(`${label}'s web.verified_authority isn't a map`);
+    out.verifiedAuthority = {
+      node: va,
+      enabled: readBoolField(va, "enabled", `${label}'s web.verified_authority`),
+      named_link: readBoolField(va, "named_link", `${label}'s web.verified_authority`),
+      quick_link: readBoolField(va, "quick_link", `${label}'s web.verified_authority`),
+      loopback_only: readBoolField(va, "loopback_only", `${label}'s web.verified_authority`),
+    };
+  }
+
+  const pub = web.get("public_link", true);
+  if (!isAbsent(pub)) {
+    if (!isMap(pub)) throw new Unsure(`${label}'s web.public_link isn't a map`);
+    out.publicLink = { node: pub, allow_public: readBoolField(pub, "allow_public", `${label}'s web.public_link`) };
+  }
+  return out;
+}
+
+function ensureMap(doc: Document, path: readonly string[]): YAMLMap {
+  if (isAbsent(doc.contents)) doc.contents = doc.createNode({}) as unknown as YAMLMap;
+  let cur = doc.contents as unknown as YAMLMap;
+  for (const key of path) {
+    let next: unknown = cur.get(key, true);
+    if (isAbsent(next)) {
+      next = doc.createNode({});
+      cur.set(key, next);
+    }
+    cur = next as YAMLMap;
+  }
+  return cur;
+}
+
+function applyWebWithdrawals(doc: Document, restored: ParsedWebAccess, current: ParsedWebAccess, changed: string[]): void {
+  const pushOnce = (k: string) => { if (!changed.includes(k)) changed.push(k); };
+  // web.guests: default enabled=false, chat=true
+  if (restored.guests?.enabled === true && current.guests?.enabled !== true) {
+    restored.guests.node.set("enabled", false);
+    pushOnce("web.guests.enabled");
+  }
+  if (current.guests?.chat === false && restored.guests?.chat !== false) {
+    const g = restored.guests?.node ?? ensureMap(doc, ["web", "guests"]);
+    g.set("chat", false);
+    pushOnce("web.guests.chat");
+  }
+  if (restored.guests?.openInstances) {
+    for (const [conn, rSeq] of restored.guests.openInstances) {
+      const allowed = new Set(current.guests?.openInstances?.get(conn)?.items ?? []);
+      const before = rSeq.node.items.length;
+      rSeq.node.items = rSeq.node.items.filter(i => allowed.has((i as { value: string }).value));
+      if (rSeq.node.items.length !== before) pushOnce(`web.guests.open_instances.${conn}`);
+    }
+  }
+  // #2348: switching from derived guest scope (no `grants`) to explicit `grants` (default-deny) is a withdrawal.
+  // Keep explicit default-deny on Go back rather than re-opening derived guest access.
+  if (restored.guests?.enabled === true && restored.guests.grants === undefined && current.guests?.grants !== undefined) {
+    restored.guests.node.set("grants", doc.createNode({}));
+    pushOnce("web.guests.grants");
+  } else if (restored.guests?.grants && restored.guests.grantsNode) {
+    for (const [person, rGrant] of restored.guests.grants) {
+      const cGrant = current.guests?.grants?.get(person);
+      if (!cGrant) {
+        restored.guests.grantsNode.delete(person);
+        pushOnce("web.guests.grants");
+        continue;
+      }
+      const allowed = new Set(cGrant.instances);
+      const instSeq = rGrant.node.get("instances", true) as unknown as YAMLSeq;
+      const before = instSeq.items.length;
+      instSeq.items = instSeq.items.filter(i => allowed.has((i as { value: string }).value));
+      if (instSeq.items.length !== before) pushOnce("web.guests.grants");
+      if (rGrant.level === "trusted" && cGrant.level !== "trusted") {
+        if (cGrant.level === "chat") rGrant.node.set("level", "chat");
+        else rGrant.node.delete("level");
+        pushOnce("web.guests.grants");
+      }
+    }
+  }
+  // Derived-scope per-account narrowings (`web.guests.narrow`): intersect shared keys and carry new current-only
+  // narrowings so Go back never widens an account that was narrowed after the update.
+  if (restored.guests?.enabled === true && restored.guests.grants === undefined && current.guests?.grants === undefined && current.guests?.narrow) {
+    let narrowNode = restored.guests.narrowNode;
+    for (const [account, cSeq] of current.guests.narrow) {
+      const rSeq = restored.guests.narrow?.get(account);
+      if (rSeq) {
+        const allowed = new Set(cSeq.items);
+        const before = rSeq.node.items.length;
+        rSeq.node.items = rSeq.node.items.filter(i => allowed.has((i as { value: string }).value));
+        if (rSeq.node.items.length !== before) pushOnce("web.guests.narrow");
+      } else {
+        if (!narrowNode) {
+          narrowNode = doc.createNode({}) as unknown as YAMLMap;
+          restored.guests.node.set("narrow", narrowNode);
+        }
+        narrowNode.set(account, doc.createNode([...cSeq.items]));
+        pushOnce("web.guests.narrow");
+      }
+    }
+  }
+
+  // web.verified_authority: defaults enabled=true, named_link=true, quick_link=true, loopback_only=false
+  for (const key of ["enabled", "named_link", "quick_link"] as const) {
+    if (current.verifiedAuthority?.[key] === false && restored.verifiedAuthority?.[key] !== false) {
+      const va = restored.verifiedAuthority?.node ?? ensureMap(doc, ["web", "verified_authority"]);
+      va.set(key, false);
+      pushOnce(`web.verified_authority.${key}`);
+    }
+  }
+  if (current.verifiedAuthority?.loopback_only === true && restored.verifiedAuthority?.loopback_only !== true) {
+    const va = restored.verifiedAuthority?.node ?? ensureMap(doc, ["web", "verified_authority"]);
+    va.set("loopback_only", true);
+    pushOnce("web.verified_authority.loopback_only");
+  }
+
+  // web.public_link.allow_public: default true
+  if (current.publicLink?.allow_public === false && restored.publicLink?.allow_public !== false) {
+    const pub = restored.publicLink?.node ?? ensureMap(doc, ["web", "public_link"]);
+    pub.set("allow_public", false);
+    pushOnce("web.public_link.allow_public");
+  }
+}
+
 /** The restored document with the withdrawals applied, or null when nothing changes. Throws Unsure. */
 function plan(restoredPath: string, currentPath: string): { doc: Document; changed: string[] } | null {
   const doc = readDoc(restoredPath, `the ${FLEET_YAML} from before the update`);
+  const curDoc = readDoc(currentPath, `the current ${FLEET_YAML}`);
   const restored = accessOf(doc, `the ${FLEET_YAML} from before the update`);
-  const current = accessOf(readDoc(currentPath, `the current ${FLEET_YAML}`), `the current ${FLEET_YAML}`);
+  const current = accessOf(curDoc, `the current ${FLEET_YAML}`);
+  const restoredWeb = webAccessOf(doc, `the ${FLEET_YAML} from before the update`);
+  const currentWeb = webAccessOf(curDoc, `the current ${FLEET_YAML}`);
   const changed: string[] = [];
   for (const [key, r] of restored) {
     const c = current.get(key);
@@ -107,6 +341,7 @@ function plan(restoredPath: string, currentPath: string): { doc: Document; chang
       changed.push(`${key}.mode`);
     }
   }
+  applyWebWithdrawals(doc, restoredWeb, currentWeb, changed);
   return changed.length ? { doc, changed } : null;
 }
 

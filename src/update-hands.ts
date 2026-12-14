@@ -11,6 +11,7 @@ import { join, parse } from "node:path";
 import { MIN_UPDATE_TX, updateTxOf } from "./update-phase.js";
 import { askFleet, commitHandsOverMailbox, nextControlSeq, proveTrial, type CommitAskDeps } from "./update-control.js";
 import { defaultJournalIo, readCurrent, type AttemptRecord, type JournalIo } from "./update-journal.js";
+import { systemdIsUser, type OwnedService } from "./install-ownership.js";
 import type { CommitHands } from "./update-forward.js";
 
 type Check = { ok: true } | { ok: false; reason: string };
@@ -142,7 +143,7 @@ export type RefreshOutcome =
  * the definition applies at the next restart. systemd only (launchd keeps Phase 1 until S-260): a daemon-reload only
  * when the unit changed and the manager says it needs one.
  */
-export function refreshServiceDefinition(i: { bin: string; version: string; service: { kind: "systemd" | "launchd"; unit: string; fragmentPath: string } | null }, x: RefreshEnv): RefreshOutcome {
+export function refreshServiceDefinition(i: { bin: string; version: string; service: OwnedService | null }, x: RefreshEnv): RefreshOutcome {
   const command = `${i.bin} install --no-activate`;
   if (!i.service) return { kind: "unchanged", note: "no service definition to refresh (a hand-started fleet)" };
   if (i.service.kind !== "systemd") return { kind: "skipped", warning: "the launchd job isn't refreshed by this updater", command };
@@ -154,7 +155,7 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
   const wrote = x.run(i.bin, ["install", "--no-activate"]);
   if (wrote.status !== 0) return { kind: "failed", warning: `the service definition couldn't be refreshed (exit ${wrote.status ?? "unknown"})`, command };
   if (x.readFile(i.service.fragmentPath) === before) return { kind: "unchanged", note: "the service definition is already current" };
-  const user = x.uid() !== 0 ? ["--user"] : [];
+  const user = systemdIsUser(i.service, x.uid()) ? ["--user"] : [];
   const shown = x.run("systemctl", [...user, "show", "-p", "NeedDaemonReload", "--value", i.service.unit]);
   let reloaded = false;
   if (shown.status === 0 && shown.stdout.trim() === "yes") {
