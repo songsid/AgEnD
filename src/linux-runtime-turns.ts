@@ -95,6 +95,14 @@ export class LinuxTurns {
       this.db.prepare("SELECT generation FROM connection").get()?.generation !== generation) throw invalid();
   }
 
+  /** Recheck after asynchronous preflight and before forwarding output. */
+  connected(machineId: string, generation: number): boolean {
+    if (machineId !== this.machineId || !this.reconciled) return false;
+    try { this.current(generation); return true; }
+    catch { return false; }
+  }
+
+  /** Loss of the connection requests cancellation, never a confirmed stop. */
   disconnect(generation: number) {
     if (generation !== this.generation) return;
     this.generation = 0;
