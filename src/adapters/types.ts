@@ -101,20 +101,20 @@ type RunnerMembers = Pick<Daemon,
   | "nativePaneCliVersion" | "nativeDeliveryHold" | "reconcileNativeDeliveries"
   | "getInstanceStateSnapshot" | "generalHostOwner" | "quotaPaused" | "modelObservation"
   | "noteHumanReceiptSettlement"
-  // Request context. A runner that is not the tmux daemon answers each of these the fail-closed way: it is never an owned
-  // request-context launch, so the first activation refuses while one runs, and a start with request context installed is refused.
+  // Request context (upstream, after 3bd802fd8). An ACP runner answers each of these the fail-closed way (acp-runner.ts): it is never an
+  // owned request-context launch, so the first activation refuses while one runs, and a start with request context installed is refused.
   | "captureRequestContextIdle" | "captureRequestContextRetirement" | "getRequestContextLaunchSpec" | "setRequestContextAdmission"
   | "requestContextCall" | "requestContextLaunchObservation" | "requestContextTurnSnapshot" | "requestContextTurnCurrent"
   | "requestContextHelperReadiness" | "captureRequestContextOwner"
-  // Hub rooms and questions.
+  // Hub rooms and questions: an ACP runner takes no Hub question (the fleet refuses it first; `registerHubContactAdmission` throws as the backstop).
   | "roomConversationGeneration" | "registerHubContactAdmission"
-  // A Claude credential retirement (claude-code only).
+  // A Claude credential retirement (claude-code only): an ACP runner has none to quiesce.
   | "quiesceClaudeCredential" | "claudeCredentialRetired"
 >;
 
 /**
- * Members only the tmux runner has; every caller reaches them with `?.` (or checks first). Another runner implements the ones whose
- * answer matters for it.
+ * Members only the tmux runner has; every caller reaches them with `?.` (or checks first). An ACP runner implements the ones whose
+ * answer matters for it (`requestContextCallsRequired`, `adoptFleetDeliveryEpoch`, `launchedModel`, `currentRemoteCardIdentity`).
  */
 type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "stopWithdrawnHubTurn" | "hasQueuedPaste"
@@ -131,9 +131,8 @@ export interface InstanceRunner extends RunnerMembers, OptionalRunnerMembers, Ev
 
 /**
  * What `InstanceLifecycle.start` calls on a runner between building it and publishing it. The tmux `Daemon` has all of
- * these; a second adapter's runner must have them too (most may do nothing there). The lifecycle holds the runner as a
- * `Daemon` for this part of its start-up; a compile-time check that the second runner satisfies this type is what
- * makes that safe, and it lands with that runner.
+ * these; so does `AcpRunner` (most of them do nothing there). The lifecycle holds the runner as a `Daemon` for this
+ * part of its start-up; the check below is what makes that safe for the second adapter.
  */
 export type LaunchSurface = Pick<Daemon,
   | "start" | "abortStartup" | "setAgentCredentialIssuer" | "setDeliveryOutboxPort" | "setWorkLeaseCheck" | "seedActivityNow"
@@ -166,3 +165,7 @@ export interface CliAdapter {
   events(): AsyncIterable<AdapterEvent>;
   sessionId(): string | null;
 }
+
+/** Compile-time: the ACP runner satisfies the fleet's runner surface and the lifecycle's launch surface. */
+export type AcpRunnerIsARunner = import("./acp/acp-runner.js").AcpRunner extends InstanceRunner & LaunchSurface ? true : never;
+export const acpRunnerIsARunner: AcpRunnerIsARunner = true;
