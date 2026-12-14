@@ -2757,8 +2757,12 @@ export class InstanceLifecycle {
     if (!config || config.general_topic) return;
     const expected = authorization.expectedWorktree;
     const state = await worktreeChanges(config, this.ctx.getInstanceDir(name), undefined, expected !== undefined);
-    if (expected !== undefined ? state?.preview !== expected : state && state.changes !== 0)
-      throw new UncommittedWorktreeError(name, state?.path ?? config.working_directory ?? "", state?.changes ?? null);
+    // M-4539 (Carbon, Fable on #5311): nothing uncommitted (a clean worktree, or none left) passes whatever was reviewed:
+    // there is nothing to lose, and a reviewed digest can't match a worktree with no changes. Changes refuse unless the
+    // person reviewed exactly these (a digest, never one that couldn't be made).
+    if (state === null || state.changes === 0) return;
+    if (expected === undefined || state.preview === undefined || state.preview !== expected)
+      throw new UncommittedWorktreeError(name, state.path ?? config.working_directory ?? "", state.changes);
   }
 
   /**
@@ -2812,10 +2816,10 @@ export class InstanceLifecycle {
     if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
     const expected = authorization?.expectedWorktree;
+    // M-4539 (Carbon, Fable on #5311): no changes pass whatever was reviewed; changes need exactly the reviewed digest.
     const reviewed = (state: { changes: number | null; preview?: string }) =>
-      expected === undefined ? state.changes === 0 : state.preview === expected;
+      state.changes === 0 || (expected !== undefined && state.preview !== undefined && state.preview === expected);
     const first = await worktreeChanges(config, instanceDir, undefined, expected !== undefined); check();
-    if (!first && expected !== undefined) throw refused(null);
     if (!first) return;                                                     // already gone
     if (!reviewed(first)) throw refused(first.changes);
     // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.

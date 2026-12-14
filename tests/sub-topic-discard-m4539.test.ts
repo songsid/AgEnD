@@ -68,6 +68,20 @@ describe("M-4539 #1: Discard removes only what the person reviewed", () => {
     expect(ctl.pendingDeletions()).toEqual([]);
   });
 
+  it.each([["committed by hand", "commit"], ["the worktree folder removed by hand", "rm"]])("work %s after the card: Discard finishes the deletion (no endless card)", async (_label, how) => {
+    const w = world();
+    const ctl = w.fm.subTopics();
+    await ctl.sweep();
+    const card = ctl.pendingDeletions()[0];
+    expect(card.preview).toMatch(/^[a-f0-9]{64}$/);
+    if (how === "commit") { git(w.wt, "add", "reviewed.txt"); git(w.wt, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "kept by hand"); }
+    else rmSync(w.wt, { recursive: true, force: true });
+    expect(await ctl.resolvePendingDelete("dev-sub1", "discard", card.id)).toEqual({ ok: true });
+    expect(w.fm.fleetConfig.instances["dev-sub1"]).toBeUndefined();
+    expect(ctl.pendingDeletions()).toEqual([]);
+    if (how === "commit") expect(git(w.repo, "log", "--format=%s", "sub/dev/plan").trim().split("\n")[0]).toBe("kept by hand");   // the branch and its commit stay
+  });
+
   it("a Discard that fails another way leaves the card as it was (no stranded click)", async () => {
     const w = world();
     const ctl = w.fm.subTopics();
