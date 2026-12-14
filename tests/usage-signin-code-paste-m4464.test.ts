@@ -231,8 +231,8 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     const dir = claudeUsageSigninDir(h.dir, "Han2")!;
     mkdirSync(dir, { recursive: true });
     const file = join(dir, ".credentials.json");
-    const save = (expiresAt: number | undefined) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
-      accessToken: "synthetic", refreshToken: "synthetic-refresh", expiresAt,
+    const save = (expiresAt: number | undefined, refreshTokenExpiresAt?: number) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
+      accessToken: "synthetic", refreshToken: "synthetic-refresh", expiresAt, refreshTokenExpiresAt,
     } }));
     save(Date.now() - 1000);
     const status = vi.spyOn(keepAliveRunners, "claudeStatus").mockResolvedValue({ code: 0, loggedIn: true });
@@ -334,10 +334,31 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.fetch).toHaveBeenCalledOnce();
     });
 
-    it.each(["oauth", "missing", "expired", "due", "healthy", "unknown expiry", "different seat", "other account",
+    it.each([0, 18_000])("limits pending renewal started inside the full-read floor even if fallback takes %i ms", async delay => {
+      const h = await panel();
+      await getUsageSnapshot(true);
+      h.fetch.mockClear();
+      await vi.advanceTimersByTimeAsync(13_000);
+      // A slow fallback can finish after the full-read floor. The pending
+      // press still gets no meter read, and its own cooldown starts at completion.
+      h.fallback.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + delay);
+        return { code: 0 };
+      });
+      expect(await h.press()).toMatchObject({ result: "pending" });
+      expect(h.fetch).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await h.press()).toMatchObject({ result: null });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each(["oauth", "missing", "expired", "ended", "due", "healthy", "unknown expiry", "different seat", "other account",
       "needs replacement", "disconnected"])("advertises and rechecks the dual login for %s", async mode => {
       const h = await panel();
       if (mode === "missing") rmSync(h.file);
+      if (mode === "ended") h.save(Date.now() - 2000, Date.now() - 1000);
       if (mode === "due") h.save(Date.now() + 120_000);
       if (mode === "healthy") h.save(Date.now() + 600_000);
       if (mode === "unknown expiry") h.save(undefined);
@@ -361,6 +382,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       const result = await h.press(true); // Even a stale or forged opt-in must pass the live check.
       expect(h.fallback).toHaveBeenCalledTimes(due ? 1 : 0);
       expect(h.status).toHaveBeenCalledTimes(due || mode === "unknown expiry" ? 1 : 0);
+      if (mode === "ended") expect(result.result).toBe("ended");
       expect(result.providers[0].renewOnRefresh).toBe(due ? true : undefined);
       expect(h.fetch).toHaveBeenCalledOnce();
     });
@@ -377,30 +399,33 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(result.providers[0]).not.toHaveProperty("renewOnRefresh");
     });
 
-    it.each(["success", "error"])("reserves the profile during a free status check and releases it after %s", async mode => {
-      const h = await panel();
-      h.save(undefined);
-      const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
-      let release!: () => void;
-      const wait = new Promise<void>(resolve => { release = resolve; });
-      h.status.mockImplementationOnce(async () => {
-        await wait;
-        if (mode === "error") throw new Error("offline");
-        h.save(Date.now() + 3_600_000);
-        return { code: 0, loggedIn: true };
+    it.each([["success", "renewed"], ["blanked", "ended"], ["error", "pending"]])(
+      "reserves the profile during a free status check and releases it after %s", async (mode, expected) => {
+        const h = await panel();
+        h.save(undefined);
+        const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+        let release!: () => void;
+        const wait = new Promise<void>(resolve => { release = resolve; });
+        h.status.mockImplementationOnce(async () => {
+          await wait;
+          if (mode === "error") throw new Error("offline");
+          if (mode === "blanked") writeFileSync(h.file, JSON.stringify({ claudeAiOauth: {} }));
+          else h.save(Date.now() + 3_600_000);
+          return { code: 0, loggedIn: true };
+        });
+        const press = h.press(false);
+        await vi.advanceTimersByTimeAsync(0);
+        try {
+          expect(h.status).toHaveBeenCalledOnce();
+          expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(false);
+          expect(logout).not.toHaveBeenCalled();
+          await expect(h.service.begin(h.owner, USAGE)).rejects.toThrow("signin_busy");
+        } finally { release(); }
+        expect(await press).toMatchObject({ result: expected });
+        expect(h.fallback).not.toHaveBeenCalled();
+        expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(true);
+        expect(logout).toHaveBeenCalledOnce();
       });
-      const press = h.press(false);
-      await vi.advanceTimersByTimeAsync(0);
-      try {
-        expect(h.status).toHaveBeenCalledOnce();
-        expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(false);
-        expect(logout).not.toHaveBeenCalled();
-        await expect(h.service.begin(h.owner, USAGE)).rejects.toThrow("signin_busy");
-      } finally { release(); await press; }
-      expect(h.fallback).not.toHaveBeenCalled();
-      expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(true);
-      expect(logout).toHaveBeenCalledOnce();
-    });
 
     it.each(["connect", "disconnect"])("skips free status while %s owns the profile", async mode => {
       const h = await panel();
@@ -411,7 +436,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       vi.spyOn(h.service, "signingIn").mockReturnValue(mode === "connect");
       const disconnect = mode === "disconnect" ? h.fm.disconnectUsageSignin("Han2", "tab") : null;
       try {
-        await h.press(false);
+        expect(await h.press(false)).toMatchObject({ result: null });
         expect(h.status).not.toHaveBeenCalled();
         expect(h.fallback).not.toHaveBeenCalled();
       } finally { release(); await disconnect; }
