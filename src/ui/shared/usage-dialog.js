@@ -22,32 +22,39 @@ export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 register("usagePanel", {
   en: {
     updated: "Usage updated.",
-    wait: "Usage was read moments ago. Try again in {0} seconds.",
+    wait: "Try refreshing again in {0} seconds.",
+    waitOne: "Try refreshing again in 1 second.",
     inProgress: "Another refresh is in progress.",
     reading: "Showing the reading from {0}.",
     usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
   },
   "zh-TW": {
     updated: "用量已更新。",
-    wait: "用量剛讀取過，請在 {0} 秒後再試。",
+    wait: "請在 {0} 秒後再重新整理。",
+    waitOne: "請在 1 秒後再重新整理。",
     inProgress: "另一次重新整理正在進行中。",
     reading: "顯示的是 {0} 的用量。",
     usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。",
   },
 });
 
+// A poll can replace the meters under the same account ID while a notice is visible.
+function readingKey(row) {
+  return JSON.stringify([row.observedAt, row.cachedAt, row.status, row.stale, row.transient, row.metrics]);
+}
+
 function refreshNotice(answer, row) {
   const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
   if (renewal) return { message: renewal };
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
-  if (answer.retryAfterSec > 0) return { message: "usagePanel.wait", value: answer.retryAfterSec };
-  if (answer.updated) return { message: "usagePanel.updated" };
+  if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
+  if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
   const observed = new Date(row.observedAt ?? row.cachedAt ?? NaN);
   if (Number.isFinite(observed.getTime()) && row.metrics?.length) {
     const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
     const value = observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
       : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
-    return { message: "usagePanel.reading", value };
+    return { message: "usagePanel.reading", value, reading: readingKey(row) };
   }
   return { message: "view.usageRefreshFailed" };
 }
@@ -445,7 +452,7 @@ export function UsageBody({ owner }) {
         setData(d); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && notice.message !== "view.usageRefreshFailed" &&
+          return row && (!notice.reading || notice.reading === readingKey(row)) && notice.message !== "view.usageRefreshFailed" &&
             (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }

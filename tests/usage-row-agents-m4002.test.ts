@@ -376,7 +376,9 @@ it.each([true, false])("reports ordinary account presses even when meters do not
   release(); await settle(20);
   expect(status()).toBe("Usage updated.");
   answer = { retryAfterSec: 17 }; await click();
-  expect(status()).toContain("17 seconds");
+  expect(status()).toBe("Try refreshing again in 17 seconds.");
+  answer = { retryAfterSec: 1 }; await click();
+  expect(status()).toBe("Try refreshing again in 1 second.");
   answer = { inProgress: true }; await click();
   expect(status()).toBe("Another refresh is in progress.");
   answer = { providers: [{ ...row, observedAt: new Date(2026, 1, 3, 4, 58).toISOString() }] }; await click();
@@ -394,4 +396,41 @@ it("shows the local observation time instead of the later cache write in zh-TW",
   (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [saved], result: null }) });
   fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
   expect(p.root.querySelector(".u-account-result")?.textContent).toBe("顯示的是 04:58 的用量。");
+});
+
+it.each(["en", "zh-TW"] as const)("makes no claim of a recent read on sibling cooldown or failed 429 (%s)", async lang => {
+  const a = PROVIDERS[1]!, b = PROVIDERS[2]!;
+  const p = await mount(lang, true, INSTANCES, [a, b]);
+  const blocked = { ...a, status: "error", error: "Rate limited", metrics: [] };
+  (globalThis as any).fetch = async (_url: string, opts: RequestInit) => {
+    const first = JSON.parse(String(opts.body)).id === a.id;
+    return { ok: true, json: async () => ({ providers: [first ? blocked : b], retryAfterSec: first ? 90 : 89 }) };
+  };
+  for (const button of p.root.querySelectorAll(".u-account-refresh")) {
+    fire(button, "click"); await settle(20);
+  }
+  expect([...p.root.querySelectorAll(".u-account-result")].map(el => el.textContent)).toEqual(
+    [90, 89].map(n => lang === "en" ? `Try refreshing again in ${n} seconds.` : `請在 ${n} 秒後再重新整理。`));
+});
+
+it.each(["reading", "stale", "empty"])("keeps a result on reorder but removes it on a superseding %s poll", async mode => {
+  const a = { ...PROVIDERS[1]!, observedAt: "2026-01-01T04:58:00Z" }, b = PROVIDERS[2]!;
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const p = await mount("en", false, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
+  intervals.mockRestore();
+  let replacement: object = { ...a };
+  (globalThis as any).fetch = async (url: string) => ({ ok: true, json: async () => url.startsWith("/api/ai-usage")
+    ? { providers: [b, replacement], fetchedAt: new Date().toISOString() }
+    : { providers: [a], updated: mode !== "reading" } });
+  fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+  const status = () => p.root.querySelector(".u-account-result")?.textContent;
+  const initial = status();
+  expect(initial).toContain(mode === "reading" ? "Showing the reading" : "Usage updated");
+  tick(); await settle(20);
+  expect(status()).toBe(initial);
+  replacement = mode === "reading" ? { ...a, observedAt: "2026-01-02T04:58:00Z" }
+    : mode === "stale" ? { ...a, stale: true } : { ...a, metrics: [] };
+  tick(); await settle(20);
+  expect(status()).toBeUndefined();
 });
