@@ -1,3 +1,4 @@
+import { downloadEmbedImage } from "../embed-download.js";
 import {
   BACKEND_SELECT_CALLBACK_PREFIX,
   CLASSIC_START_BACKEND_SELECT_ID,
@@ -2204,6 +2205,13 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   async downloadAttachment(fileId: string): Promise<string> {
     const url = this.attachmentUrls.get(fileId);
     if (!url) throw new Error(`No URL for attachment: ${fileId}`);
+    // M-4556: an embed image's URL is the poster's host, not Discord's CDN — bounded (public hosts only, redirects checked
+    // by hand, a timeout and a byte cap, no partial file). Real attachments keep the CDN download below.
+    if (fileId.startsWith("embed-img-")) {
+      const localPath = join(this.inboxDir, inboxTempName(fileId, url.split("/").pop()?.split("?")[0] ?? "image"));
+      await downloadEmbedImage(url, localPath);
+      return localPath;
+    }
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Download failed: ${response.status}`);
     // #2959: unique per download — the inbox is shared by every bot on the host.
