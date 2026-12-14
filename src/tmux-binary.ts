@@ -46,8 +46,8 @@ export interface TmuxResolveDeps {
   packageDir?: string;
   hostId?: string;
   agendHome?: string;
-  /** Test seam: invoked right before publishing the staged copy to dest. */
-  renameSync?: typeof renameSync;
+  /** Test seam: invoked after staging and verifying tmp, before publishing tmp to dest. */
+  onStaged?: () => void;
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -97,7 +97,6 @@ function bundledBinary(deps: TmuxResolveDeps, home: string): TmuxResolution {
   const dest = join(home, "tmux", `${receipt.tmux}-${receipt.sha256.slice(0, 12)}`);
   const bin = join(dest, "bin", "tmux");
   const hasTerminfo = existsSync(join(pkgTmuxDir, "share", "terminfo"));
-  const rename = deps.renameSync ?? renameSync;
   const verifiedDest = (): boolean => {
     try {
       return existsSync(bin)
@@ -117,9 +116,10 @@ function bundledBinary(deps: TmuxResolveDeps, home: string): TmuxResolution {
       if (sha256File(join(tmp, "bin", "tmux")) !== receipt.sha256) {
         throw new TmuxUnavailableError(`AgEnD's bundled tmux changed while it was being copied to ${dest}. ${reinstall}`);
       }
+      deps.onStaged?.();
       mkdirSync(dirname(dest), { recursive: true });
       try {
-        rename(tmp, dest);
+        renameSync(tmp, dest);
       } catch (err) {
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM" || code === "ENOTDIR") {
@@ -127,9 +127,9 @@ function bundledBinary(deps: TmuxResolveDeps, home: string): TmuxResolution {
           if (verifiedDest()) return { binary: bin, terminfo: join(dest, "share", "terminfo"), source: "bundled", version: receipt.tmux };
           // Stale or corrupt leftover at dest: move it aside atomically, retry rename, and re-verify if another writer won.
           const stale = `${dest}.stale.${process.pid}.${randomBytes(6).toString("hex")}`;
-          try { rename(dest, stale); } catch { /* another writer may have moved or replaced dest */ }
+          try { renameSync(dest, stale); } catch { /* another writer may have moved or replaced dest */ }
           try {
-            rename(tmp, dest);
+            renameSync(tmp, dest);
           } catch (err2) {
             const code2 = (err2 as NodeJS.ErrnoException)?.code;
             if ((code2 === "EEXIST" || code2 === "ENOTEMPTY" || code2 === "EPERM") && verifiedDest()) {

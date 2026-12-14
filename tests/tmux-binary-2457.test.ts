@@ -8,7 +8,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -117,7 +117,7 @@ describe("on: the bundled tmux", () => {
     expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);   // neither the destination nor a .tmp
   });
 
-  it("S-404: concurrent first copy does not delete dest — on EEXIST/ENOTEMPTY it re-verifies dest and uses it", () => {
+  it("S-404: concurrent first copy does not delete dest — when a verified dest appears before publish, its inode is unchanged and reused", () => {
     const p = pkg();
     const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
     const dest = join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`);
@@ -127,30 +127,27 @@ describe("on: the bundled tmux", () => {
       packageDir: p.dir,
       hostId: "linux-x64",
       agendHome: p.agendHome,
-      renameSync: (from, to) => {
-        if (!raced && String(to) === dest) {
-          raced = true;
-          // Simulate another process publishing a valid copy at dest right before our rename.
-          mkdirSync(join(dest, "bin"), { recursive: true });
-          mkdirSync(join(dest, "share", "terminfo", "t"), { recursive: true });
-          cpSync(p.bin, join(dest, "bin", "tmux"));
-          chmodSync(join(dest, "bin", "tmux"), 0o755);
-          writeFileSync(join(dest, "share", "terminfo", "t", "tmux-256color"), "terminfo");
-          winnerBinIno = statSync(join(dest, "bin", "tmux")).ino;
-          winnerTerminfoIno = statSync(join(dest, "share", "terminfo", "t", "tmux-256color")).ino;
-        }
-        renameSync(from, to);
+      onStaged: () => {
+        raced = true;
+        // Simulate another process publishing a valid copy at dest after our initial check and before publish.
+        mkdirSync(join(dest, "bin"), { recursive: true });
+        mkdirSync(join(dest, "share", "terminfo", "t"), { recursive: true });
+        cpSync(p.bin, join(dest, "bin", "tmux"));
+        chmodSync(join(dest, "bin", "tmux"), 0o755);
+        writeFileSync(join(dest, "share", "terminfo", "t", "tmux-256color"), "terminfo");
+        winnerBinIno = statSync(join(dest, "bin", "tmux")).ino;
+        winnerTerminfoIno = statSync(join(dest, "share", "terminfo", "t", "tmux-256color")).ino;
       },
     });
     expect(raced).toBe(true);
     expect(r.binary).toBe(join(dest, "bin", "tmux"));
-    // The winning process's files were never removed or replaced.
+    // The winning process's files were never removed or replaced (a blind rmSync(dest) before renameSync fails here).
     expect(statSync(r.binary).ino).toBe(winnerBinIno);
     expect(statSync(join(r.terminfo!, "t", "tmux-256color")).ino).toBe(winnerTerminfoIno);
     expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
   });
 
-  it("S-404: when a corrupt dest appears before rename, it is moved aside and replaced with the verified copy", () => {
+  it("S-404: when a corrupt dest appears before publish, it is moved aside and replaced with the verified copy", () => {
     const p = pkg();
     const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
     const dest = join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`);
@@ -160,16 +157,37 @@ describe("on: the bundled tmux", () => {
       packageDir: p.dir,
       hostId: "linux-x64",
       agendHome: p.agendHome,
-      renameSync: (from, to) => {
-        if (!injected && String(to) === dest) {
-          injected = true;
-          mkdirSync(join(dest, "bin"), { recursive: true });
-          writeFileSync(join(dest, "bin", "tmux"), "#!/bin/sh\necho corrupt\n");
-        }
-        renameSync(from, to);
+      onStaged: () => {
+        injected = true;
+        mkdirSync(join(dest, "bin"), { recursive: true });
+        writeFileSync(join(dest, "bin", "tmux"), "#!/bin/sh\necho corrupt\n");
       },
     });
     expect(injected).toBe(true);
+    expect(createHash("sha256").update(readFileSync(r.binary)).digest("hex")).toBe(sha);
+    expect(readFileSync(join(r.terminfo!, "t", "tmux-256color"), "utf8")).toBe("terminfo");
+    expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
+  });
+
+  it("S-404: a dest with matching bin/tmux but missing share/terminfo is replaced with the complete copy", () => {
+    const p = pkg();
+    const sha = createHash("sha256").update(readFileSync(p.bin)).digest("hex");
+    const dest = join(p.agendHome, "tmux", `3.8-${sha.slice(0, 12)}`);
+    let partialBinIno = 0;
+    const r = resolveTmux({
+      env: {},
+      packageDir: p.dir,
+      hostId: "linux-x64",
+      agendHome: p.agendHome,
+      onStaged: () => {
+        // Matching binary bytes, but missing share/terminfo while the package bundles terminfo.
+        mkdirSync(join(dest, "bin"), { recursive: true });
+        cpSync(p.bin, join(dest, "bin", "tmux"));
+        chmodSync(join(dest, "bin", "tmux"), 0o755);
+        partialBinIno = statSync(join(dest, "bin", "tmux")).ino;
+      },
+    });
+    expect(statSync(r.binary).ino).not.toBe(partialBinIno);
     expect(createHash("sha256").update(readFileSync(r.binary)).digest("hex")).toBe(sha);
     expect(readFileSync(join(r.terminfo!, "t", "tmux-256color"), "utf8")).toBe("terminfo");
     expect(readdirSync(join(p.agendHome, "tmux"))).toEqual([`3.8-${sha.slice(0, 12)}`]);
