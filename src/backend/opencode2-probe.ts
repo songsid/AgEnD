@@ -2,6 +2,7 @@ import { accessSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, constants, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { t } from "../locale.js";
 import { type BinaryProbe, binaryProbe } from "../binary-probe.js";
 
 // Both npm packages publish "opencode". Only @opencode/cli also publishes
@@ -88,8 +89,8 @@ export async function discoverOpenCode2(
 export async function diagnoseOpenCode2() {
   const found = await discoverOpenCode2({ fresh: true });
   if (found) return { status: "ok" as const, detail: `${found.path} (${found.version})` };
-  if (found === undefined) return { status: "warn" as const, detail: "Could not verify OpenCode 2. Try again." };
-  return { status: "error" as const, detail: "OpenCode 2 not found. Install it in AI accounts & keys." };
+  if (found === undefined) return { status: "warn" as const, detail: t("doctor.opencode2_unverified") };
+  return { status: "error" as const, detail: t("doctor.opencode2_missing") };
 }
 
 // 2.5.1 keeps the command shortcut visible throughout generation. Some

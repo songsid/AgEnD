@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BackendAvailabilityStore, hostAvailabilityProbes, resolveBackendBinary } from "../../src/backend-availability.js";
 import { discoverOpenCode2, managedOpenCode2Path, diagnoseOpenCode2 } from "../../src/backend/opencode2-probe.js";
 import { binaryProbe } from "../../src/binary-probe.js";
+import { setLocale } from "../../src/locale.js";
 import { collectDoctorReport } from "../../src/doctor.js";
 import { FleetManager } from "../../src/fleet-manager.js";
 import { OpenCode2Backend } from "../../src/backend/opencode2.js";
@@ -47,6 +48,31 @@ it("finds the private copy in /login and diagnostics without a PATH alias", asyn
     installed: false, path: "", manager: "systemd --user", enabled: false, active: false,
   }, { run: () => ({ status: 1, stdout: "", stderr: "", output: [], pid: 1, signal: null }), fetchFleetHealth: async () => ({}) });
   expect(report.checks).toContainEqual(expect.objectContaining({ label: "OpenCode 2", status: "ok", detail: path + " (2.5.1)" }));
+});
+
+it("rechecks executable access and file type for a cached external installation", () => {
+  const home = scratch();
+  const path = join(home, "opencode2");
+  const fm = new FleetManager(home);
+  vi.spyOn((fm as any).backendAvailability, "get").mockReturnValue({ path });
+  writeFileSync(path, "fixture", { mode: 0o755 });
+  expect(fm.isCliInstalled("opencode2")).toBe(true);
+  chmodSync(path, 0o644);
+  expect(fm.isCliInstalled("opencode2")).toBe(false);
+  rmSync(path);
+  mkdirSync(path);
+  expect(fm.isCliInstalled("opencode2")).toBe(false);
+});
+
+it("localizes both inconclusive and missing doctor results", async () => {
+  scratch();
+  const probe = vi.spyOn(binaryProbe, "probe").mockResolvedValue({ known: false });
+  try {
+    setLocale("zh-TW");
+    expect((await diagnoseOpenCode2()).detail).toContain("無法確認");
+    probe.mockResolvedValue({ known: true, path: null });
+    expect((await diagnoseOpenCode2()).detail).toContain("AI 帳號與金鑰");
+  } finally { setLocale("en"); }
 });
 
 it("preserves an inconclusive PATH lookup instead of reporting absence", async () => {

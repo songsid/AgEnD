@@ -30605,7 +30605,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   isCliInstalled(backend: string): boolean {
     if (backend === "opencode2") {
       const verified = this.backendAvailability.get(backend)?.path;
-      return managedOpenCode2Installed() || (!!verified && verified !== managedOpenCode2Path() && existsSync(verified));
+      if (managedOpenCode2Installed()) return true;
+      if (!verified || verified === managedOpenCode2Path()) return false;
+      try { accessSync(verified, fsConstants.X_OK); return statSync(verified).isFile(); } catch { return false; }
     }
     const info = BACKEND_INSTALLATION_INFO[backend];
     const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
