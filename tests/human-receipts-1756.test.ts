@@ -1,3 +1,4 @@
+import { OpenCode2Backend } from "../src/backend/opencode2.js";
 import {randomUUID} from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -329,6 +330,49 @@ describe("human receipt settlement and ACL", () => {
   });
 });
 
+
+// OpenCode 2.5.1, 120×40 tmux capture. Substitute only the synthetic user bubble.
+function oc2Busy(wire: string) {
+  return [" ⠙ Local", "  ┃", ...wire.split("\n").map(line => line ? "  ┃  " + line : "  ┃"),
+    "  ┃", "  ┃", "  ┃", "  ┃", "  ┃  Build · Probe Local", "  ╹" + "▀".repeat(115),
+    "   ⬝⬝⬝⬝⬝■■■ esc interrupt                    shift+tab agents  ctrl+p commands"].join("\n");
+}
+function oc2Harness(render = oc2Busy) {
+  const h = harness("idle", "output");
+  h.daemon.backend = new OpenCode2Backend(h.dir);
+  h.daemon.config.backend = "opencode2";
+  h.daemon.inboundCompatibilityPending = true;
+  h.tmux.sendSpecialKey.mockImplementation(async () => { h.state.pane = render(h.state.wire); return true; });
+  return h;
+}
+describe("OpenCode 2 human receipts (M-4519)", () => {
+  it("retires compatibility after the first proof and reminds after ten proofs and reset", async () => {
+    const h = oc2Harness();
+    for (let i = 1; i <= 12; i++) {
+      h.state.pane = "/tmp/work  shift+tab agents  ctrl+p commands";
+      if (i === 12) h.daemon.resetInboundPresentation();
+      const { row } = await deliver(h);
+      expect(row?.proof_tag).toBe("unique-id-pane");
+      expect(row?.wire_body?.includes("[system:headers]")).toBe(i === 1);
+      expect(row?.wire_body?.includes("(Answer with the reply tool")).toBe([1, 11, 12].includes(i));
+      expect(row?.wire_body?.startsWith("[hid:")).toBe(i !== 1);
+    }
+  });
+
+  it.each([
+    ["quoted output", (wire: string) => wire + "\n" + oc2Busy("other")],
+    ["older bubble", (wire: string) => oc2Busy(wire) + "\n" + oc2Busy("other")],
+    ["draft", (wire: string) => oc2Busy(wire).replace("  ┃\n  ┃  Build", "  ┃  draft\n  ┃  Build")],
+    ["no spinner", (wire: string) => oc2Busy(wire).replace("⬝⬝⬝⬝⬝■■■ esc interrupt", "/tmp/work")],
+    ["changed body", (wire: string) => oc2Busy(wire + " extra")],
+  ] as const)("keeps %s unproven and preserves the reminder", async (_, render) => {
+    const h = oc2Harness(render);
+    const { row } = await deliver(h);
+    expect(row?.state).not.toBe("delivered");
+    expect(h.daemon.inboundCompatibilityPending).toBe(true);
+    expect(h.daemon.humanReminders.prepare("next").replyHint).toBe(true);
+  });
+});
 
 describe("compact owned human presentation (#3074)", () => {
   it.each(["idle", "native", "steer"] as const)("%s retains owned proof with the compact marker", async mode => {

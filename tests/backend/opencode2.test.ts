@@ -122,6 +122,36 @@ describe("OpenCode 2 host backend", () => {
     }
   });
 
+  it.each([false, true])("uses the current session model and only skips Claude skills (skip=%s)", async skipPermissions => {
+    const runtime = "Runtime: kind=fleet-topic, backend=opencode2, model=default (this CLI does not report a default).";
+    const c = { ...fixture().config("one"), skipPermissions, instructions: "# AgEnD Fleet Context\n" + runtime };
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    const cmd = backend.buildCommand(c);
+    expect(cmd).toContain("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 ");
+    expect(cmd).not.toMatch(/OPENCODE_DISABLE_(?:CLAUDE_CODE|PROJECT_CONFIG)=/);
+    const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+    const dir = join(c.instanceDir, "opencode2-runtime");
+    expect(content.plugins).toEqual(skipPermissions ? [join(c.instanceDir, "opencode2-guard"), dir] : [dir]);
+    const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
+    const plugin = (await import(/* @vite-ignore */ url)).default;
+    const hook = vi.fn();
+    await plugin.setup({ session: { hook } });
+    expect(hook).toHaveBeenCalledWith("context", expect.any(Function));
+    const system = [{ text: c.instructions }, { text: "unrelated" }];
+    for (const id of ["probe", "other", "invalid\ntext", undefined]) {
+      const event = { model: { providerID: "local", id }, system, messages: [{ text: runtime }] };
+      hook.mock.calls[0][1](event);
+      expect(event.system[0].text).toBe(id === "probe" || id === "other"
+        ? "# AgEnD Fleet Context\nRuntime: kind=fleet-topic, backend=opencode2, model=local/" + id + "."
+        : c.instructions);
+      expect(event.system[1].text).toBe("unrelated");
+      expect(event.messages[0].text).toBe(runtime);
+      expect(system[0].text).toBe(c.instructions);
+    }
+  });
+
   it("uses only an explicit valid instance session and honors manual permissions", async () => {
     const c = fixture().config("one");
     const backend = new OpenCode2Backend(c.instanceDir);
