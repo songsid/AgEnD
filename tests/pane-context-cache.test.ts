@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PaneContextCache } from "../src/pane-context-cache.js";
 import { resolveInstanceContext, forgetInstanceContext } from "../src/topic-commands.js";
 
 // resolveInstanceContext used to scrape the pane synchronously (execFileSync, 2s
@@ -70,6 +71,42 @@ describe("forgetInstanceContext", () => {
     expect(() => forgetInstanceContext("to-forget")).not.toThrow();
     // Still answers (with a fresh background refresh) rather than throwing.
     expect(resolveInstanceContext(dir, "to-forget", "grok")).toEqual({ context: null, tokenRatio: null });
+  });
+});
+
+// M-4489: the dashboard's stuck 100% for Muse came through this cache —
+// swapping the Muse branch for the generic parser must turn these red.
+describe("PaneContextCache with a Muse pane", () => {
+  const MUSE_STRAY = [
+    "coverage (100%) done",
+    "",
+    "  Muse Code 1.4.28",
+    "",
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  muse-spark-1.3-contributor · high · ~/cwd · Launch overrides",
+  ].join("\n");
+  const MUSE_STATUS = "│  CONTEXT        98% left · 23.2K used / 1008K · normal";
+  const source = (pane: string) => ({
+    owner: {}, generation: "muse-test", isCurrent: () => true, capture: async () => pane,
+  });
+  const settle = () => new Promise<void>(r => setTimeout(r, 50));
+
+  it("stray Muse text resolves unknown, not the generic 100", async () => {
+    const cache = new PaneContextCache(() => 0);
+    const src = source(MUSE_STRAY);
+    expect(cache.resolve("dir", "muse-bot", "muse", src)).toEqual({ context: null, tokenRatio: null });
+    await settle();
+    expect(cache.resolve("dir", "muse-bot", "muse", src)).toEqual({ context: null, tokenRatio: null });
+  });
+
+  it("a real Muse status row still reads through the cache", async () => {
+    const cache = new PaneContextCache(() => 0);
+    const src = source(MUSE_STATUS);
+    cache.resolve("dir", "muse-status", "muse", src);
+    await settle();
+    expect(cache.resolve("dir", "muse-status", "muse", src)).toEqual({ context: 2, tokenRatio: null });
   });
 });
 

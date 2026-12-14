@@ -23,6 +23,7 @@ import * as paneContext from "/assets/app-ctx.js";
 import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { machineName } from "/assets/machine-name.js";
 import { contextWindowLines } from "/assets/context-window.js";
+import { compactionLine } from "/assets/compaction-divider.js";
 import { effortShown } from "/assets/effort-shown.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
@@ -173,7 +174,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     // #3153 P1: the folder it works in, read-only — an admin only (M-3278: over the public link too), and not an
     // agent on another machine (the server also refuses General and coordinators: their folder is the fleet's own).
     inst.runtime === "windows" || inst.machine_id || inst.general_topic === true ? null
-      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => openWorkspace({ key: `ws:${name}`, instance: name }) },
+      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => showChanges(name) },
     // M-3271: the pinned list — here too, for a phone (its header shows ← title ⋯ only) and a narrow pane.
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: onPins } : null,
     colorMenuItem(name, inst),
@@ -240,6 +241,8 @@ import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { registerDraftSource } from "/assets/page-reload.js";
+import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
+import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
@@ -395,6 +398,69 @@ const P = () => globalThis.AgendPreview;
 /** The page's chat store (boot creates it). Exported for the tests. */
 export let store = null;
 
+// Keep the live editor across panel mounts, and restore the signed-in admin’s drafts before showing Changes.
+const reviews = new Map();
+function discardReview(name, removed = false) {
+  const review = reviews.get(name);
+  reviews.delete(name);
+  if (removed) purgeReviewDrafts(name);
+  for (const batch of review?.branches.values() || []) {
+    batch.forget();
+    batch.drafts.discard();
+    batch.clearSteps?.();
+  }
+}
+function showChanges(name) {
+  if (guestPage()) return;
+  if (typeof store?.sendReview !== "function") {
+    // A long-lived tab may have cached a chat store from before review sends.
+    openWorkspace({ key: `ws:${name}`, instance: name });
+    return;
+  }
+  if (!reviews.has(name)) {
+    const review = { branches: new Map() };
+    reviews.set(name, review);
+    review.ready = (async () => {
+      let handle;
+      try { handle = await globalThis.AgendAuth?.sessionHandle?.(); } catch { /* page only */ }
+      if (reviews.get(name) !== review) return;
+      // Pin one editor and its send callbacks to the branch returned with this diff.
+      // A refresh may switch branches while the previous branch's POST is in flight.
+      review.forBranch = (branch, comparison) => {
+        const source = !comparison || comparison.base === "head" ? "head"
+          : comparison.base + ":" + (comparison.base === "task" ? comparison.task.code + ":" : "") + comparison.sha;
+        const base = comparison?.workspace ? comparison.workspace + ":" + source : source;
+        const key = JSON.stringify([branch, base]);
+        if (!review.branches.has(key)) {
+          const drafts = reviewDrafts(handle, name, base, branch);
+          const steps = new Map();
+          review.branches.set(key, {
+            step(head) {
+              if (!steps.has(head)) {
+                const owner = reviewDrafts(handle, name, "next:" + base + ":" + head, branch);
+                steps.set(head, {
+                  owner, open: owner.notes.size > 0,
+                  edit(value) { store.forgetReview(owner); owner.edit({}, value); },
+                  send: (format, accepted) => store.sendReview(name, owner, format, accepted, head?.slice(0, 8)),
+                });
+              }
+              return steps.get(head);
+            },
+            clearSteps() {
+              for (const { owner } of steps.values()) { store.forgetReview(owner); owner.discard(); }
+            },
+            drafts, notes: drafts.notes, busy: () => agentBusy(name),
+            send: (format, accepted, head, locate) => store.sendReview(name, drafts, format, accepted, head, locate),
+            forget: () => store.forgetReview(drafts),
+          });
+        }
+        return review.branches.get(key);
+      };
+    })();
+  }
+  openWorkspace({ key: `ws:${name}`, instance: name, review: reviews.get(name) });
+}
+
 /**
  * AGEND-181/197: the thread's rows with the activity block put in — each turn's steps above the reply they produced, the
  * turn in progress at the end — for an admin session, when this browser shows activity. Else the rows. (Which agents have
@@ -463,6 +529,17 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   store.attach(stream);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
   registerDraftSource(store.draftSource());
+  // A removed agent's draft must not follow a later agent that takes its name.
+  let roster = appStore.get().instances;
+  appStore.subscribe(({ ready, instances }) => {
+    if (!ready || roster === instances || guestPage()) return;
+    const live = new Set(instances.map(i => i.name));
+    for (const { name } of roster) if (!live.has(name)) discardReview(name, true);
+    roster = instances;
+  });
+  globalThis.AgendAuth?.onSessionEnd?.(() => {
+    for (const name of reviews.keys()) discardReview(name);
+  });
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
   // #1554: its words in the page's language (chat.pv*); a key the dictionary does not have keeps preview.js's English.
@@ -935,7 +1012,7 @@ function threadEntry(name, doc) {
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -943,6 +1020,8 @@ function threadEntry(name, doc) {
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
     openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
+    reviewCard: guestPage() ? undefined : (text, escape) => reviewCard(text, name, escape),
+    openReview: () => showChanges(name),
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
@@ -1951,6 +2030,7 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDelet
       toast(error || outcome(res?.body), !error);
       if (dialogCurrent) { setBusy(false); if (!error) onClose(); }
     }
+    if (res?.ok) discardReview(name, true);
     if (error || !res?.ok || navStore.get().seq !== requestedFrom.seq) return;
     const originalChat = requestedFrom.route?.panel === "chat" && requestedFrom.route.instance === name;
     if (dialogCurrent || originalChat) onDeleted();

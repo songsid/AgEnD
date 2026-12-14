@@ -32,7 +32,7 @@ const MEASURE = `(() => {
   var out = [];
   [].forEach.call(document.querySelectorAll('.u-cgroup[data-group="Codex"] .u-crow, .u-cgroup[data-group="Claude"] .u-crow'), function (row) {
     var R = row.getBoundingClientRect(), bad = [];
-    var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset, .u-crow-note"))
+    var parts = [].slice.call(row.querySelectorAll(".u-crow-name, .u-agents-tip, .u-account-refresh, .u-crow-stale, .u-cm-tag, .u-cm-bar, .u-cm-pct, .u-cm-reset, .u-crow-note"))
       .filter(function (e) { var s = getComputedStyle(e); return s.display !== "none" && s.visibility !== "hidden" && e.getBoundingClientRect().width > 0; });
     var box = function (e) { var r = e.getBoundingClientRect(); return { c: e.className.split(" ")[0], l: r.left, r: r.right, t: r.top, b: r.bottom }; };
     var bs = parts.map(box);

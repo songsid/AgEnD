@@ -196,7 +196,7 @@ describe("the app builds its markup from templates and props; the thread's strin
     // A failed send's Retry, Put back and Delete on its pending bubble: retryOut, putBackOut, deleteOut.
     // M-3127: a Hub room's reactions — Add reaction (reactPick), a quick pick (reactAdd), a chip (reactToggle).
     // M-4302 P2: an agent's ask for a secret — its Save (secretAnswer).
-    expect(named).toEqual(["copyCode", "copyMsg", "deleteOut", "jumpQuote", "putBackOut", "reactAdd", "reactPick", "reactToggle", "reply", "replyButton", "resend", "retryOut", "secretAnswer", "showButtons", "statusAction", "toggleFold", "toggleWrap"]);   // M-3092: a Hub room line's one action
+    expect(named).toEqual(["copyCode", "copyMsg", "deleteOut", "jumpQuote", "openReview", "putBackOut", "reactAdd", "reactPick", "reactToggle", "reply", "replyButton", "resend", "retryOut", "secretAnswer", "showButtons", "statusAction", "toggleFold", "toggleWrap"]);   // M-3092: a Hub room line's one action
     // M-4350: the Fleet chat's status-line card (opts.statusCard, src/ui/sub-topics.js) names its own buttons' action, escaped as here.
     const CARD = readFileSync(join(UI, "sub-topics.js"), "utf8");
     expect(CARD.match(/data-[\w-]+="\$\{(?!esc\()/g) ?? [], "an unescaped data-* value in the sub-topic card").toEqual([]);

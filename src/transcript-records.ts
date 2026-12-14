@@ -3,6 +3,7 @@ import type { TranscriptEvents } from "./transcript-sources.js";
 import type { TranscriptTurnEvent } from "./transcript-turns.js";
 import { claudeFollowRecords, type FollowObservation } from "./workspace-follow-records.js";
 import { isClaudeMainRecord, type ClaudeModelRecord } from "./claude-model-observation.js";
+import type { Compaction } from "./compaction-divider.js";
 export interface ClaudePromptObservation { at: number | null; fromNewInput: boolean }
 
 export type TranscriptRecordEvent =
@@ -14,7 +15,8 @@ export type TranscriptRecordEvent =
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean]
-  | ["background_task", "started" | "ended", string];
+  | ["background_task", "started" | "ended", string]
+  | ["compaction", Compaction];
 export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
 const CODE_MODE_HOST_SPAWN_FAILED = /^failed to spawn code-mode host (\/[^\n]*)\/bin\/codex-code-mode-host: No such file or directory \(os error 2\)$/;
 

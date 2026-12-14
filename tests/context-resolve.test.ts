@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseContextPercent,
+  parseMuseContextPercent,
   parseTokenContextRatio,
   readStatuslineContextPct,
   readStatuslineModel,
@@ -171,5 +172,114 @@ describe("resolveInstanceContext", () => {
     // No tmux pane in test → scrape fails → null (must NOT return 99 from statusline)
     const { context } = resolveInstanceContext(dataDir, inst, "kiro-cli", { bypassCache: true });
     expect(context).toBeNull();
+  });
+});
+
+// M-4489: the dashboard showed 100% for a Muse instance before compaction and
+// still 100% after it, while Muse's own accounting was ~14% (144K prompt
+// tokens of its 1008K window). Muse has no context source of its own
+// (getContextUsage is null) and its idle/busy screens carry no percentage, so
+// the generic scrollback parser invented the value twice over: stray
+// conversation/tool text matched its patterns, and a stale pre-compaction
+// CONTEXT row kept winning after "Context compacted" because the fresh pane
+// has no percentage line. The strict Muse parser trusts only the `/status`
+// CONTEXT row and resets on the compaction marker.
+describe("muse strict context parser (M-4489)", () => {
+  const MUSE_FOOTER = [
+    "",
+    "  Muse Code 1.4.28",
+    "",
+    "────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────",
+    "  muse-spark-1.3-contributor · high · ~/cwd · Launch overrides",
+  ].join("\n");
+
+  it("reads the real /status CONTEXT row", () => {
+    expect(parseMuseContextPercent(MUSE_STATUS_PANE)).toBe(2);
+  });
+
+  it("a fresh idle pane reads unknown, not 0", () => {
+    expect(parseMuseContextPercent(MUSE_FOOTER)).toBeNull();
+  });
+
+  it("ignores stray conversation and tool text the generic parser takes", () => {
+    const pane = [
+      "coverage (100%) done",
+      "❯ run 4/4 ✓",
+      "[100%]",
+      "Tool: 4K used / 8K slots",
+      "100% -> done",
+      MUSE_FOOTER,
+    ].join("\n");
+    // The generic parser misreads this pane as 100% used.
+    expect(parseContextPercent(pane)).toBe(100);
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("a stale pre-compaction row resets on the compaction marker", () => {
+    const stale = "│  CONTEXT        0% left · 1008K used / 1008K · normal";
+    const pane = [stale, "Context compacted", "summary here", MUSE_FOOTER].join("\n");
+    // The generic parser keeps the stale 100% after compaction.
+    expect(parseContextPercent(pane)).toBe(100);
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  // Prism P2 on #5244: the first strict cut still read prose. The row forms
+  // are anchored to the CONTEXT label in field position, and the reset only
+  // fires on the real marker — a system notice line starting with
+  // "Context compacted" ("Context compacted" is binary-pinned in muse 1.4.28).
+  it("ignores a prose question naming a percentage", () => {
+    const pane = ["Context compacted", "❯ why does the dashboard say context 100% used?", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("ignores a tool line with a ratio and the words", () => {
+    const pane = ["Context compacted", "Tool: 4 used / 4 slots in context menu", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("a question about compaction does not reset a valid row", () => {
+    const pane = ["│  CONTEXT        86% left · normal", "❯ when is context compacted?", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(14);
+  });
+
+  // Prism P2 round 2 on #5244: line-leading prose still read, and a bare
+  // question reset a valid row. Value rows now require the │ border plus the
+  // CONTEXT label with a separator, and only the observed bare notice resets.
+  it("ignores a line-leading prose percentage", () => {
+    const pane = ["Context compacted", "Context 100% used? No, that is the bug.", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("ignores a line-leading prose ratio", () => {
+    const pane = ["Context compacted", "Context 4 used / 4 slots in the menu", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBeNull();
+  });
+
+  it("a bare question about compaction does not reset a valid row", () => {
+    const pane = ["│  CONTEXT        86% left · normal", "Context compacted? No.", MUSE_FOOTER].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(14);
+  });
+
+  it("a fresh status after the real marker reads", () => {
+    const pane = [
+      "│  CONTEXT        0% left · 1008K used / 1008K · normal",
+      "Context compacted",
+      "summary here",
+      "│  CONTEXT        95% left · 50K used / 1008K · normal",
+      MUSE_FOOTER,
+    ].join("\n");
+    expect(parseMuseContextPercent(pane)).toBe(5);
+  });
+
+  it("a CONTEXT row with no compaction marker still reads", () => {
+    expect(parseMuseContextPercent("│  CONTEXT        0% left · 1008K used / 1008K · normal")).toBe(100);
+    expect(parseMuseContextPercent("│  CONTEXT        5% used · normal")).toBe(5);
+    expect(parseMuseContextPercent("│  CONTEXT        23.2K used / 1008K · normal")).toBeCloseTo(2.3, 1);
+  });
+
+  it("ignores an impossible ratio on a CONTEXT line instead of going stale", () => {
+    expect(parseMuseContextPercent("│  CONTEXT        200K used / 11.1K · normal")).toBeNull();
   });
 });

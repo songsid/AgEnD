@@ -4,6 +4,7 @@
 import { html } from "./app-html.js";
 
 const P = {
+  refresh: () => html`<path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-14.6-2M4 14a8 8 0 0 0 14.6 2"/>`,
   menu: () => html`<path d="M4 6h16M4 12h16M4 18h16"/>`,
   sidebar: () => html`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`,
   plus: () => html`<path d="M12 5v14M5 12h14"/>`,

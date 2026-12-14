@@ -90,7 +90,7 @@ describe("the compact sidebar's time and context share (app.css)", () => {
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8");
     expect(css).toContain(".inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }");
     expect(css).toContain(".inst-nav.compact .inst-line { min-width: 0; }");
-    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: var(--inst-meta-w, 8.6em); }");   // M-4452: the rows' own, measured
     expect(css).toContain(".inst-nav.compact .inst-meta > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }");
   });
 });

@@ -101,6 +101,22 @@ const press = (f: any, g: any, action: string, userId = "1") => {
 };
 
 describe("M-3770 1.5: the update card in General's chat", () => {
+  it("M-4476 expires an old Update now button without asking or reposting", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      offer(f, "2.4.4-beta.17");
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      f.fm.runningAgendVersion.mockReturnValue("2.4.4-beta.19");
+      expect(await press(f, g, "now").run).toBe(true);
+      expect(g.retired.at(-1)).toMatch(/expired/i);
+      await f.fm.syncUpdateChatCard();
+      expect(g.alerts).toHaveLength(1);
+      expect(f.fm.updateOfferView()).toBeNull();
+    } finally { await f.stop(); }
+  });
+
   it("posts once when an offer qualifies: the two sentences, Update when idle / Tonight / Not now; never twice, never web-only", async () => {
     setLocale("en");
     const f = await fleet();
@@ -480,6 +496,28 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
     const ack = vi.fn();
     return { ack, run: f.fm.handleUpdateNowCallback({ callbackData: id, userId, username: userId === "1" ? "Example owner" : "someone", chatId: "-100", threadId: "7", messageId: `m${g.alerts.length}`, ack }, "tg", g.adapter) };
   };
+
+  it("M-4476 rejects a stale confirmation, cached web start and pinned idle launch", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      offer(f);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      expect(await press(f, g, "now").run).toBe(true);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      f.fm.runningAgendVersion.mockReturnValue("2.3.5-beta.3");
+      expect(await nowPress(f, g, "go").run).toBe(true);
+      expect(g.retired.at(-1)).toMatch(/expired/i);
+      expect(f.fm.webUpdate.updateState().offer).toBeNull();
+      vi.spyOn(f.fm, "refreshUpdateOffer").mockResolvedValue(undefined); // Keep the cached target for the launch check.
+      expect(await f.fm.startWebUpdate("admin", () => true)).toMatchObject({ ok: false, status: 409 });
+      const control = { current: () => true, claim: vi.fn(() => true) };
+      expect(await f.fm.launchHubUpdate({ id: "old", version: "2.3.5-beta.2" }, control)).toBe(false);
+      expect(control.claim).not.toHaveBeenCalled();
+      expect(f.fm.launchInstalledUpdate).not.toHaveBeenCalled();
+    } finally { await f.stop(); }
+  });
 
   it("S-277: one working agent — the question says '1 agent is working (…). It stops …' (singular)", async () => {
     setLocale("en");

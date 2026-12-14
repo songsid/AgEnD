@@ -20,20 +20,20 @@ afterEach(() => {
 });
 
 describe("tips catalog and persistence", () => {
-  it("ships a 104/100/100 catalog (web chat's four beginner tips are tip-301…304) and requires an explicit advanced unlock", () => {
+  it("ships a 110/100/100 catalog and requires an explicit advanced unlock", () => {
     const beginner = TIPS.filter(t => t.level === "beginner");
     const intermediate = TIPS.filter(t => t.level === "intermediate");
-    expect(beginner).toHaveLength(104);
+    expect(beginner).toHaveLength(110);
     expect(intermediate).toHaveLength(100);
     expect(TIPS.filter(t => t.level === "advanced")).toHaveLength(100);
-    expect(new Set(TIPS.map(t => t.id)).size).toBe(304);
+    expect(new Set(TIPS.map(t => t.id)).size).toBe(310);
     expect(TIPS.every(t => t.text_en.trim() && t.text_zh.trim())).toBe(true);
     const backendTags = new Set([
       "claude-code", "codex", "kiro-cli", "grok", "antigravity", "opencode",
     ]);
     expect(TIPS.flatMap(tip => tip.tags ?? []).every(tag => backendTags.has(tag))).toBe(true);
     expect(TIPS.map(t => t.id)).toEqual(
-      Array.from({ length: 304 }, (_, index) => `tip-${String(index + 1).padStart(3, "0")}`),
+      Array.from({ length: 310 }, (_, index) => `tip-${String(index + 1).padStart(3, "0")}`),
     );
     expect(TIPS.every(t => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(t.text_en + t.text_zh))).toBe(true);
 
@@ -49,6 +49,9 @@ describe("tips catalog and persistence", () => {
     expect(byId.get("tip-061")?.text_en).toMatch(/Context =.+current conversation.+remember/i);
     expect(byId.get("tip-073")?.text_en).toMatch(/\/update.+restart the fleet/i);
     expect(byId.get("tip-074")?.text_en).toMatch(/whole Fleet, not only/i);
+    expect(beginner.filter(t => t.text_zh.includes("；")).map(t => t.id)).toEqual([]);
+    expect(byId.get("tip-310")?.tags).toEqual(["claude-code"]);
+    expect(TIPS.slice(-6).every(tip => tip.level === "beginner")).toBe(true);
     expect(byId.get("tip-083")?.text_en).toMatch(/latest five lines.+not the entire/i);
 
     for (const [id, englishConcept, zhConcept] of [

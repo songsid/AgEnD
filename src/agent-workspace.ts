@@ -21,7 +21,8 @@
 import { execFile } from "./child-process.js";
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { extname, isAbsolute, join, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { workspaceDiffPath } from "./ui/workspace-diff-path.js";
 import { isHiddenPath } from "./workspace-file-policy.js";
 export { isHiddenPath } from "./workspace-file-policy.js";
@@ -90,7 +91,7 @@ function git(root: string, args: readonly string[], maxBytes: number): Promise<{
     const child = execFile("git", ["-C", root, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.pager=cat",
       "-c", "diff.external=", "-c", "color.ui=false", ...args],
     { encoding: "buffer", timeout: WORKSPACE_LIMITS.gitTimeoutMs, maxBuffer: maxBytes, windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" } },
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" } },
     (err, stdout) => {
       const out = Buffer.isBuffer(stdout) ? stdout : Buffer.alloc(0);
       const e = err as (NodeJS.ErrnoException & { code?: unknown }) | null;
@@ -107,28 +108,72 @@ async function isRepo(root: string): Promise<boolean> {
 }
 
 export interface WorkspaceChange { path: string; status: string; adds: number | null; dels: number | null; binary: boolean; hidden: boolean; untracked: boolean; tooLarge?: boolean }
+interface TaskStart { code: string; sha: string | null }
 export interface WorkspaceChanges {
   repo: boolean; branch: string | null; files: WorkspaceChange[]; patch: string;
+  comparison?: { folder: string; workspace: string; base: string; sha: string | null; head: string | null; task: TaskStart | null; fork: string | null };
   cut: { files: boolean; bytes: boolean }; hiddenCount: number;
 }
 
-/**
- * Changes: git status plus the diff of everything uncommitted against HEAD (staged and unstaged together, P1), and the
- * untracked files git does not ignore, as additions. Hidden files are listed without their diff.
- */
-export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChanges> {
+const objectId = /^(?:[\da-f]{40}|[\da-f]{64})$/;
+async function revision(root: string, args: string[]): Promise<string | null> {
+  const r = await git(root, args, 4096);
+  const sha = r.out.toString().trim();
+  return r.ok && !r.cut && objectId.test(sha) ? sha : null;
+}
+
+function commit(root: string, ref: string) {
+  return revision(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
+}
+export function workspaceHead(root: string) { return commit(root, "HEAD"); }
+
+async function branchPoint(root: string, head: string | null, name: string) {
+  // Never feed revision syntax, tags, raw object IDs or options from the request to git.
+  if (!name || name.length > 255 || !/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(name)
+    || name.includes("..") || name.split("/").some(p => !p || p.startsWith(".") || p.endsWith(".") || p.endsWith(".lock"))
+    || name.startsWith("refs/") && !/^refs\/(heads|remotes)\/.+/.test(name)) throw new WorkspaceError("invalid");
+  if (!head) return null;
+  // Exact lookup first. rev-parse alone can expand even a missing qualified name to a tag.
+  const resolveBranch = async (ref: string) => {
+    const oid = await revision(root, ["show-ref", "--verify", "--hash", ref]);
+    return oid && commit(root, oid);
+  };
+  const other = name.startsWith("refs/") ? await resolveBranch(name)
+    : await resolveBranch("refs/remotes/" + name) ?? await resolveBranch("refs/heads/" + name);
+  return other && revision(root, ["merge-base", head, other]);
+}
+
+/** Compare one resolved commit to the working tree, including staged, unstaged and new files. */
+export async function workspaceChanges(ws: WorkspaceRoot, selected = "head", start: TaskStart | null = null): Promise<WorkspaceChanges> {
+  if (selected !== "head" && selected !== "task" && !selected.startsWith("ref:")) throw new WorkspaceError("invalid");
   if (!(await isRepo(ws.root))) return { repo: false, branch: null, files: [], patch: "", cut: { files: false, bytes: false }, hiddenCount: 0 };
-  const branchR = await git(ws.root, ["rev-parse", "--abbrev-ref", "HEAD"], 4096);
+  const [branchR, head, taskSha] = await Promise.all([
+    git(ws.root, ["rev-parse", "--abbrev-ref", "HEAD"], 4096), workspaceHead(ws.root),
+    start?.sha && objectId.test(start.sha) ? commit(ws.root, start.sha) : null,
+  ]);
   const branch = branchR.ok ? branchR.out.toString("utf8").trim() || null : null;
-  const hasHead = (await git(ws.root, ["rev-parse", "--verify", "-q", "HEAD"], 4096)).out.length > 0;
-  const base = hasHead ? "HEAD" : EMPTY_TREE;
-  const status = await git(ws.root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], 4 * 1024 * 1024);
+  const task = start && { code: start.code, sha: taskSha };
+  const fork = await branchPoint(ws.root, head, selected.startsWith("ref:") ? selected.slice(4) : "origin/main");
+  const sha = selected === "head" ? head : selected === "task" ? taskSha : fork;
+  if (!sha && selected !== "head") throw new WorkspaceError("invalid");
+  const base = sha ?? EMPTY_TREE;
+  // Distinguish worktrees without sending the host's absolute path to chat or its mirrors.
+  const workspace = createHash("sha256").update(ws.root).digest("hex").slice(0, 16);
+  const comparison = { folder: basename(ws.root), workspace, base: selected, sha, head, task, fork };
+  // Status alone misses committed changes and lists files reverted to their starting content.
+  const [tracked, other] = await Promise.all([
+    git(ws.root, ["diff", "--relative", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, "--", "."], 4 * 1024 * 1024),
+    git(ws.root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], 4 * 1024 * 1024),
+  ]);
+  if (!tracked.ok || !other.ok) throw new WorkspaceError("invalid");
   const files: WorkspaceChange[] = [];
-  const entries = status.out.toString("utf8").split("\u0000").filter(Boolean);
-  let cutFiles = false;
-  for (const e of entries) {
+  const parts = tracked.out.toString("utf8").split("\0").slice(0, -1);
+  const entries: [string, string][] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) entries.push([parts[i]!, parts[i + 1]!]);
+  for (const path of other.out.toString("utf8").split("\0").slice(0, -1)) entries.push(["??", path]);
+  let cutFiles = tracked.cut || other.cut;
+  for (const [code, path] of entries) {
     if (files.length >= WORKSPACE_LIMITS.diffFiles) { cutFiles = true; break; }
-    const code = e.slice(0, 2), path = e.slice(3);
     if (!path || (ws.state && under(resolve(ws.root, path), ws.state))) continue;
     const untracked = code === "??";
     files.push({ path, status: untracked ? "untracked" : code.includes("D") ? "deleted" : code.includes("A") ? "added" : "modified",
@@ -137,7 +182,7 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
   const visibleTracked = files.filter((f) => !f.untracked && !f.hidden).map((f) => f.path);
   // Hidden files get neither hunks nor content-derived line counts. Use the same literal path admission for both.
   const numstat = visibleTracked.length
-    ? await git(ws.root, ["diff", base, "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 4 * 1024 * 1024)
+    ? await git(ws.root, ["diff", "--relative", base, "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 4 * 1024 * 1024)
     : null;
   const counts = new Map<string, { adds: number | null; dels: number | null; binary: boolean }>();
   for (const row of (numstat?.out.toString("utf8") ?? "").split("\u0000").filter(Boolean)) {
@@ -156,7 +201,7 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     patch += section;
   };
   if (visibleTracked.length) {
-    const r = await git(ws.root, ["diff", base, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
+    const r = await git(ws.root, ["diff", "--relative", base, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "--", ...visibleTracked.map((p) => `:(literal)${p}`)], 16 * 1024 * 1024);
     if (r.cut) cutBytes = true;
     for (const section of r.out.toString("utf8").split(/(?=^diff --git )/m).filter(Boolean)) {
       const path = workspaceDiffPath(section);
@@ -177,7 +222,7 @@ export async function workspaceChanges(ws: WorkspaceRoot): Promise<WorkspaceChan
     f.adds = (text.match(/^\+(?!\+\+)/gm) ?? []).length; f.dels = 0;
     take(text, f); untrackedShown++;
   }
-  return { repo: true, branch, files, patch, cut: { files: cutFiles, bytes: cutBytes }, hiddenCount: files.filter((f) => f.hidden).length };
+  return { repo: true, branch, comparison, files, patch, cut: { files: cutFiles, bytes: cutBytes }, hiddenCount: files.filter((f) => f.hidden).length };
 }
 
 /**
@@ -234,7 +279,7 @@ export async function workspaceList(ws: WorkspaceRoot, rel: unknown, opts: { sho
     if (candidates.length) {
       const r = await new Promise<Buffer>((done) => {
         const child = execFile("git", ["-C", ws.root, "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
-          { encoding: "buffer", timeout: WORKSPACE_LIMITS.gitTimeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" } },
+          { encoding: "buffer", timeout: WORKSPACE_LIMITS.gitTimeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" } },
           (_err, out) => done(Buffer.isBuffer(out) ? out : Buffer.alloc(0)));
         child.stdin?.end(candidates.join("\u0000") + "\u0000");
       });

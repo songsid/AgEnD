@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {cpus,loadavg} from 'node:os';
 import {isAbsolute} from 'node:path';
 import type {HostMonitoringProvider,DiskReading,DiskVolume,MonitoringProbe} from '../../host-monitoring.js';
-import {MonitorProbeOwner,DISCOVERY_MS,MONITOR_MOUNT_BYTES,readMonitorKernelFile,type NativeMonitorOptions} from '../transport.js';
+import {MonitorProbeOwner,DISCOVERY_MS,discoverMounts,type NativeMonitorOptions} from '../transport.js';
 import {MonitorCpu,interpretMemory,parseMonitorDf,parseMonitorMounts,monitorMountFor,type MonitorMount} from './interpretation.js';
 /** Platform-owned collection and interpretation; no sibling-platform imports. */
 export class LinuxHostMonitoring implements HostMonitoringProvider{
@@ -16,7 +16,10 @@ export class LinuxHostMonitoring implements HostMonitoringProvider{
   constructor(private readonly options:NativeMonitorOptions){this.now=options.now??Date.now;this.monotonic=options.monotonic??(()=>performance.now());this.owner=new MonitorProbeOwner(options.run,this.monotonic);}
   host():ReturnType<HostMonitoringProvider['host']>{if(this.owner.closed)return{cpu:{value:null},memory:{value:null}};const cpu=this.cpu.sample((this.options.cpus??cpus)(),(this.options.load??loadavg)());return{cpu:{value:cpu,...(cpu.usedPercent===null?{reason:'cpu_baseline_or_reset'}:{})},memory:interpretMemory(this.options.memory())};}
   disks():MonitoringProbe<DiskReading>{return this.owner.probe(async(call,cancelled)=>{
-   if(this.monotonic()-this.discoveryAt>=DISCOVERY_MS){this.discoveryAt=this.monotonic();this.mounts=parseMonitorMounts(await(this.options.readMounts??(()=>readMonitorKernelFile('/proc/self/mountinfo',MONITOR_MOUNT_BYTES)))());
+   if(!this.mounts.length || this.monotonic()-this.discoveryAt>=DISCOVERY_MS){
+    this.mounts=await discoverMounts(this.options,parseMonitorMounts,cancelled);
+    if(cancelled())return null;
+    this.discoveryAt=this.monotonic();
    }
    const targets:Array<{path:string;role:string;mount?:MonitorMount;drive?:string;}>=[{path:'/',role:'root'},{path:this.options.statePath,role:'state'}];
    const volumes:DiskVolume[]=[];for(const target of targets.slice(0,8)){

@@ -1512,7 +1512,8 @@ export class MuseBackend implements CliBackend {
     // Muse reports context only inside `/status` ("98% left · 23.8K used /
     // 1008K"), not on the persistent status bar, so there is nothing a passive
     // reader can see between turns. Returning a stale or invented number would
-    // be worse than none.
+    // be worse than none. The dashboard's pane fallback reads the same
+    // `/status` CONTEXT row through parseMuseContextPercent (nothing else).
     return null;
   }
 

@@ -10,7 +10,7 @@ AgEnD 的 web dashboard 是 fleet 自己跑的一個小型 web server，上面�
 |---|---|
 | **`/ui`**：網頁 app | 跟 agent 對話（聊天、檔案、中止回覆）、看誰正在工作，管理 instance、task、排程與 team。每個聊天都有自己的網址 `/ui/chat/<name>`；Fleet 在 `/ui/fleet`（`/ui/fleet/schedules`、`…/teams`、`…/org`、`…/cache`、`…/usage`；舊的 `…/config` 會打開設定 → Agent 共用設定的專案資料夾）；**等你處理** 在 `/ui/needs` |
 | **`/view`** | 以讀取為主的總覽：每個 agent 的即時終端、名單、用量，也可以編輯 agent 的個人檔案與頭像 |
-| **`/settings`** | 設定分成兩組——**你自己**（偏好、外觀）與 **整個 Fleet**（Agent、Agent 共用設定、聊天與連線、網頁儀表板、存取與安全、進階）——用同一個列儲存，需要時重新啟動。每一區都有自己的網址：`/settings/preferences`、`…/look`、`/settings`（Agent）、`…/agent-defaults`、`…/chat`、`…/web-dashboard`、`…/access`、`…/advanced`；舊網址（`/settings/device`、`…/appearance`、`…/bots`、`…/classic`、`…/general`、`…/web`）會帶你到那裡 |
+| **`/settings`** | 設定分成兩組——**你自己**（偏好、外觀）與 **整個 Fleet**（Agent、Runtime、AI 帳號與金鑰、AgEnD 連接器、Agent 共用設定、通知、聊天與連線、網頁儀表板、存取與安全、Hub、進階）——用同一個列儲存，需要時重新啟動。每一區都有自己的網址：`/settings/preferences`、`…/look`、`/settings`（Agent）、`…/runtimes`、`…/accounts`、`…/connectors`、`…/agent-defaults`、`…/notifications`、`…/chat`、`…/web-dashboard`、`…/access`、`…/hub`、`…/advanced`；舊網址（`/settings/device`、`…/appearance`、`…/bots`、`…/classic`、`…/general`、`…/web`）會帶你到那裡 |
 
 `/ui`、`/view` 和 `/settings` 是同一個有側欄的 app：**Fleet 概覽**、**等你處理**、**搜尋**、instance 清單、**設定**和 **Session** 選單都在側欄。Agent 的 **View**、**紀錄**與**詳細資訊**是它標頭下方的分頁。在裡面切換不會重新載入頁面，上一頁／下一頁也可以用。打開 `/` 會進入 `/ui`，並回到你上次開著的聊天。舊的 `/ui#instance=<name>` 連結仍然有效，登入後也會帶到正確的聊天。
 
@@ -79,6 +79,12 @@ server 只聽 **`127.0.0.1`**，port 是 `health_port`（預設 **19280**）。�
 如果伺服器存不了這個變更（磁碟有問題），回覆會明確告訴你：大家**目前**都登出了，但重啟後 session 可能會回來，請先修好磁碟再 revoke 一次。
 
 ## 聊天（`/ui`）
+
+開啟輸入框下方的「專注」，就能隱藏工具步驟和 Agent 之間的往來。這個瀏覽器的所有對話和分頁都會沿用這項選擇。按「顯示全部」就能再看到隱藏的內容。
+
+已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，再將內容貼入遮罩欄位。Agent 在對話中收到名稱和路徑。這台電腦的使用者和共用該資料夾的其他 Agent 都能讀取檔案。
+
+「high（預設）」表示這個 Agent 沒有指定推理強度，CLI 回報目前使用 high。你指定的強度會優先顯示。支援推理強度的 Agent 在你未指定、CLI 也未回報時會顯示「auto」。
 
 **暫停的 Agent。** 傳送訊息會喚醒暫停的實例，包括 ClassicBot 房間；傳送期間輸入區顯示「正在喚醒」。若喚醒遭拒（例如沒有可用空位），訊息會以「沒有送出」留在對話裡，附上原因與「重試傳送」，不會自動重送。已停止的實例仍須先啟動；讀取歷史或加入附件不會喚醒它。訪客與公開連結的傳送權限不變。
 
@@ -432,11 +438,15 @@ Claude Code、Antigravity 或 Grok instance 的聊天可以在它每則回覆上
 
 ## `/settings`
 
+在執行 AgEnD 的電腦上，開啟儀表板的「設定 → AgEnD 連接器」。新增或匯入 MCP 伺服器，測試連線、檢查工具並選擇能使用它的 Agent。重新啟動這些 Agent 後生效。工具清單有變動時，請再檢查一次。
+
+在本機儀表板的「設定 → 存取與安全 → 個人助理」建立權杖，顯示時就複製下來。助理可以透過本機網址或固定網址連線，雲端版 Muse 需要固定網址。中斷連接時，請在這裡撤銷權杖。
+
 各分頁的預設值與操作權限請見[設定指南](settings-guide.zh-TW.md)。
 
 **聊天與連線 → 立即重試** 讓斷線的連線立刻再試一次，不必重新啟動 AgEnD。已有嘗試正在進行時會沿用它。啟動失敗會持續重試，間隔最多五分鐘，直到 fleet 停止；不再因長時間斷網而永久放棄。此控制需要在本機網址以管理員登入，公開連結不提供，也不會改動 token、權限或儲存的綁定。稍後重新整理聊天與連線分頁可查看恢復結果。
 
-各區分成兩組，各有自己的網址。**你自己**只改變你或這個瀏覽器：**偏好**（你的名字、語言、名稱順序、HTML 預覽、導覽和快捷鍵說明）與 **外觀**（主題模式、設定頁內容寬度、agent 的主題、識別色與身分卡、減少動態效果的行為、你的側邊欄小工具、自訂 CSS 與此裝置停用開關、mod、還原預設值）。**整個 Fleet** 會改變所有人的 AgEnD：**Agent**、**Runtime**、**AI 帳號與金鑰**（CLI 登入與供應商 API 金鑰；原本是 Agent 頁底下的收合區，AGEND-288）、**Agent 共用設定**（含新 agent 可以工作的專案資料夾 `project_roots`）、**聊天與連線**（連線、網頁轉發、ClassicBot 房間與 ClassicBot 預設值）、**網頁儀表板**（Log 分頁、透過公開連結提供用量、App 圖示、身分卡上傳限制）、**存取與安全**（登入 session、瀏覽器終端機、公開連結與固定網址及 Cloudflare token、訪客、網頁授權）與 **進階**（以 YAML 或 JSON 呈現整份 `fleet.yaml`；可 **Edit**、**Copy**、**Download fleet.yaml**，以及把編輯加入下方列、按「儲存」才寫入的 **Apply**——編輯等待儲存時，寫入相同設定的表單（Agent、Agent 共用設定、連線）會停用；那些表單有未儲存的變更時，編輯器只能檢視；以及只能在 `fleet.yaml` 設定、唯讀列出的項目）。舊網址（`/settings/general`、`/settings/web`…）會帶你到新的區。**搜尋設定**（在各區上方；按 **/** 可聚焦）可用名稱、`fleet.yaml` 的鍵或常用說法找到任何設定，中英文皆可（「token」、「語言」、「port」）；結果依區分組，按 **Enter** 或點選就會前往、聚焦該欄位並閃一下。同樣的設定也會出現在 **Ctrl K** 的 **設定** 群組。要修正的欄位在其他區時，下方的列會指出位置（**修正「存取與安全」的 1 個欄位後才能儲存**）並帶你過去。搜尋框可篩選 agent、連線和 ClassicBot 房間；**設定精靈** 的四個步驟和 `agend quickstart` 相同；它一律新增一個連線，接到新的 agent 或你已有的 agent。新 agent 的工作目錄可以留空（#2726）：這時它會有自己的資料夾 `~/.agend/workspaces/<名稱>`，顯示在欄位下方，變更套用後建立。若要自己填寫，必須是絕對路徑。主機的拒絕訊息與警告會以頁面的語言顯示。在 Telegram 或 Discord 連線上，第一個 agent 預設叫 `general`，工作目錄留空時就是 fleet 的 General，會在聊天的 General topic 或頻道回覆；填了目錄時它是 worker `agent-1`，fleet 會在自己的資料夾另外建立 General。**原生回覆觸發 ClassicBot**（`reply_triggers`，預設關閉，#2576）在 Agent 共用設定、ClassicBot 預設值與每個聊天室的對話框裡。手機上，設定會先顯示區段清單（搜尋在最上方），每個區段在自己的頁面開啟並有 **‹ 設定**，對話框與精靈則是全螢幕。
+各區分成兩組，各有自己的網址。**你自己**只改變你或這個瀏覽器：**偏好**（你的名字、語言、名稱順序、HTML 預覽、導覽和快捷鍵說明）與 **外觀**（主題模式、設定頁內容寬度、agent 的主題、識別色與身分卡、減少動態效果的行為、你的側邊欄小工具、自訂 CSS 與此裝置停用開關、mod、還原預設值）。**整個 Fleet** 會改變所有人的 AgEnD：**Agent**、**Runtime**、**AI 帳號與金鑰**（CLI 登入與供應商 API 金鑰；原本是 Agent 頁底下的收合區，AGEND-288）、**AgEnD 連接器**、**Agent 共用設定**（含新 agent 可以工作的專案資料夾 `project_roots`）、**通知**、**聊天與連線**（連線、網頁轉發、ClassicBot 房間與 ClassicBot 預設值）、**網頁儀表板**（Log 分頁、透過公開連結提供用量、App 圖示、身分卡上傳限制）、**存取與安全**（登入 session、瀏覽器終端機、公開連結與固定網址及 Cloudflare token、訪客、網頁授權）、**Hub** 與 **進階**（以 YAML 或 JSON 呈現整份 `fleet.yaml`；可 **Edit**、**Copy**、**Download fleet.yaml**，以及把編輯加入下方列、按「儲存」才寫入的 **Apply**——編輯等待儲存時，寫入相同設定的表單（Agent、Agent 共用設定、連線）會停用；那些表單有未儲存的變更時，編輯器只能檢視；以及只能在 `fleet.yaml` 設定、唯讀列出的項目）。舊網址（`/settings/general`、`/settings/web`…）會帶你到新的區。**搜尋設定**（在各區上方；按 **/** 可聚焦）可用名稱、`fleet.yaml` 的鍵或常用說法找到任何設定，中英文皆可（「token」、「語言」、「port」）；結果依區分組，按 **Enter** 或點選就會前往、聚焦該欄位並閃一下。同樣的設定也會出現在 **Ctrl K** 的 **設定** 群組。要修正的欄位在其他區時，下方的列會指出位置（**修正「存取與安全」的 1 個欄位後才能儲存**）並帶你過去。搜尋框可篩選 agent、連線和 ClassicBot 房間；**設定精靈** 的四個步驟和 `agend quickstart` 相同；它一律新增一個連線，接到新的 agent 或你已有的 agent。新 agent 的工作目錄可以留空（#2726）：這時它會有自己的資料夾 `~/.agend/workspaces/<名稱>`，顯示在欄位下方，變更套用後建立。若要自己填寫，必須是絕對路徑。主機的拒絕訊息與警告會以頁面的語言顯示。在 Telegram 或 Discord 連線上，第一個 agent 預設叫 `general`，工作目錄留空時就是 fleet 的 General，會在聊天的 General topic 或頻道回覆；填了目錄時它是 worker `agent-1`，fleet 會在自己的資料夾另外建立 General。**原生回覆觸發 ClassicBot**（`reply_triggers`，預設關閉，#2576）在 Agent 共用設定、ClassicBot 預設值與每個聊天室的對話框裡。手機上，設定會先顯示區段清單（搜尋在最上方），每個區段在自己的頁面開啟並有 **‹ 設定**，對話框與精靈則是全螢幕。
 
 還沒有任何聊天連線（只用網頁）的 fleet，會在設定的 Agent／聊天與連線分頁上方顯示一張卡片（聊天頁不顯示，那裡只有一個指示：選一個 Agent，或建立一個）：**連接聊天應用程式** 會開啟設定精靈，**只用網頁** 會在這個瀏覽器裡隱藏它。
 
