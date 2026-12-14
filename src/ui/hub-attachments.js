@@ -55,6 +55,15 @@ export function uploadRefusal(r) {
   return key ? hf(key) : hf("other", (r && (r.code || r.status)) || "?");
 }
 
+const uploadControllers = new Map();
+/** M-4524: abort an in-flight upload (removed from the composer or cancelled on its sending bubble). */
+export function abortUpload(key) {
+  const ac = uploadControllers.get(key);
+  if (!ac) return;
+  uploadControllers.delete(key);
+  try { ac.abort(); } catch { /* already aborted */ }
+}
+
 /**
  * Upload chosen files one at a time; `files` is the composer's list of { key, name, size, state: "uploading" | "ready",
  * id? }. Every admitted file takes its place in the list at once, before the first upload, so choices that overlap
@@ -83,8 +92,13 @@ export async function uploadChosen(client, roomId, fileList, { current, set, ali
     if (!going(key)) continue;
     if (!wanted(key)) continue;
     let r, last = 0;
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    if (ac) uploadControllers.set(key, ac);
     const onProgress = (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; if (going(key) && wanted(key)) put(key, { loaded, total: total || file.size || 0 }); };
-    try { r = await client.upload(roomId, file, { onProgress }); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    try { r = await client.upload(roomId, file, { onProgress, ...(ac ? { signal: ac.signal } : {}) }); }
+    catch { r = { ok: false, status: 0, code: ac?.signal.aborted ? "aborted" : "unreachable" }; }
+    finally { if (ac && uploadControllers.get(key) === ac) uploadControllers.delete(key); }
+    if (r?.code === "aborted" || ac?.signal.aborted) continue;
     if (!going(key)) continue;
     if (r && r.ok && r.file) put(key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || file.size || 0, total: r.file.size || file.size || 0 });
     else {

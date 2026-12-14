@@ -484,7 +484,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     },
     /** #3226 D: one file for a later question in this room, sent as is (the server types it by its name, images by
      * their bytes). → { ok: true, file: { id, name, size, mime, url } } or { ok: false, status, code }. */
-    async upload(roomId, file, { onProgress = null, xhr: makeXhr = null } = {}) {
+    async upload(roomId, file, { onProgress = null, xhr: makeXhr = null, signal = null } = {}) {
+      if (signal && signal.aborted) return { ok: false, status: 0, code: "aborted" };
       const mine = generation;
       const headers = { Accept: "application/json", "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(String(file && file.name || "")) };
       if (csrf) headers["X-AgEnD-Hub-CSRF"] = csrf;
@@ -497,17 +498,21 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
         try {
           r = await new Promise((resolve, reject) => {
             const x = new Xhr();
+            const onAbort = () => { try { x.abort(); } catch { /* already closed */ } };
+            const clean = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+            if (signal) signal.addEventListener("abort", onAbort, { once: true });
             x.open("POST", url, true);
             for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
             if (x.upload && typeof onProgress === "function") x.upload.onprogress = (e) => { try { onProgress(e.loaded || 0, e.lengthComputable ? e.total : (file?.size || 0)); } catch { /* the page's own */ } };
-            x.onload = () => { let body = null; try { body = JSON.parse(x.responseText || "null"); } catch { body = null; } resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => body }); };
-            x.onerror = () => reject(new Error("network")); x.onabort = () => reject(new Error("aborted"));
+            x.onload = () => { clean(); let body = null; try { body = JSON.parse(x.responseText || "null"); } catch { body = null; } resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => body }); };
+            x.onerror = () => { clean(); reject(new Error("network")); };
+            x.onabort = () => { clean(); const err = new Error("aborted"); err.name = "AbortError"; reject(err); };
             x.send(file);
           });
-        } catch { return { ok: false, status: 0, code: "unreachable" }; }
+        } catch (err) { return { ok: false, status: 0, code: err?.name === "AbortError" || signal?.aborted ? "aborted" : "unreachable" }; }
       } else {
-        try { r = await fetchImpl(url, { method: "POST", headers, credentials: "same-origin", cache: "no-store", body: file }); }
-        catch { return { ok: false, status: 0, code: "unreachable" }; }
+        try { r = await fetchImpl(url, { method: "POST", headers, credentials: "same-origin", cache: "no-store", body: file, ...(signal ? { signal } : {}) }); }
+        catch (err) { return { ok: false, status: 0, code: err?.name === "AbortError" || signal?.aborted ? "aborted" : "unreachable" }; }
       }
       let json = null;
       try { json = await r.json(); } catch { json = null; }

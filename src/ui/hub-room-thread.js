@@ -44,7 +44,7 @@ import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 import { directStatus, workingLine } from "./hub-room-working.js";
 import { roomSource, mountSourceAuthor } from "./hub-room-source.js";
 import { countsLine } from "./hub-room-list.js";
-import { DropOverlay, MAX_FILES, PendingFiles, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
+import { DropOverlay, MAX_FILES, PendingFiles, abortUpload, hf, hubFileAttachment, pageCarriesFiles, putBackText, roomTakesFiles, uploadChosen, useFileDrop } from "./hub-attachments.js";
 import { LightboxHost, openLightbox } from "/assets/image-lightbox.js";
 import { ROOM_PINS_MAX, RoomPinsButton, RoomPinsDialog } from "./hub-room-pins.js";
 import { RoomOffice } from "./hub-room-office.js";
@@ -984,14 +984,19 @@ function outPatchFileIn(box, key, fields, attempt) {
   box.patch(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key && (f.attempt || 0) === attempt ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
   return true;
 }
+const reuploadControllers = new Map();
 async function reuploadOut(box, client, roomId, f) {
   const was = f.attempt || 0, n = was + 1;
   if (!f.file) { outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, ""), attempt: n }, was); return; }
   if (!outPatchFileIn(box, f.key, { state: "uploading", loaded: 0, id: null, attempt: n }, was)) return;
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  if (ac) reuploadControllers.set(f.key, ac);
   let r, last = 0;
   try {
-    r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }, n); } });
-  } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    r = await client.upload(roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFileIn(box, f.key, { loaded, total }, n); }, ...(ac ? { signal: ac.signal } : {}) });
+  } catch { r = { ok: false, status: 0, code: ac?.signal.aborted ? "aborted" : "unreachable" }; }
+  finally { if (ac && reuploadControllers.get(f.key) === ac) reuploadControllers.delete(f.key); }
+  if (r?.code === "aborted" || ac?.signal.aborted) return;
   if (r && r.ok && r.file) outPatchFileIn(box, f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size }, n);
   else outPatchFileIn(box, f.key, { state: "failed", error: hf("failed", f.name, "") }, n);
 }
@@ -1256,9 +1261,21 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     if (again.length) void uploadChosen(client, room.id || roomId, again, { current: () => filesRef.current, set: setFiles, ...follow });
     setTimeout(() => input.current?.focus(), 0);
   };
+  /** M-4524: cancel an uploading bubble — abort its in-flight upload(s) and drop the bubble before posting. */
+  const cancelOut = (clientId) => {
+    const e = outTake(clientId);
+    if (!e || e.bound || (e.outgoing.state !== "queued" && e.outgoing.state !== "sending")) return;
+    if (!e.files.some((f) => f.state !== "done")) return;
+    for (const f of e.files) {
+      abortUpload(f.key);
+      const ac = reuploadControllers.get(f.key);
+      if (ac) { reuploadControllers.delete(f.key); try { ac.abort(); } catch { /* already aborted */ } }
+    }
+    outbox.retire(clientId);
+  };
   // The thread keeps its options from its first render: its buttons reach this render's handlers through here.
   const retryRef = useRef(null);
-  retryRef.current = { retry: retryOut, putBack: putBackOut, remove: deleteOut };
+  retryRef.current = { retry: retryOut, putBack: putBackOut, remove: deleteOut, cancel: cancelOut };
   // M-3311: `left` (what still fits) and `notice` serve a paste and a drop as the Fleet chat's (hub-attachments.js pasteToAttach).
   const attach = takesFiles ? { title: hf("attach"), left: () => MAX_FILES - filesRef.current.length, notice: (text) => { if (alive.current) toast(text); },
     onFiles: async (list) => {
@@ -1273,7 +1290,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // M-3311 (3): a long paste's chip — 「改為文字」 puts its text back into the box (the Fleet chat's), and the chip goes.
   const asText = (key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); };
   const fileNotice = [fileMsg, ...files.map(f => f.error)].filter(Boolean).join(" ");
-  const pending = files.length || fileNotice ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
+  const pending = files.length || fileNotice ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => { abortUpload(key); setFiles(filesRef.current.filter((f) => f.key !== key)); }}
     formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />${fileNotice ? html`<p class="note" role="alert">${fileNotice}</p>` : null}` : null;
   // The composer sends through the store; this one adds the ready files, waits for uploads, and clears only what was sent.
   const annotateRef = useRef(null);
@@ -1375,7 +1392,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
     // M-4396: a failed send's own buttons (the shared bubble's Retry, Put back and Delete).
     retryOutgoing: (clientId) => retryRef.current.retry(clientId), putBackOutgoing: (clientId) => retryRef.current.putBack(clientId),
-    deleteOutgoing: (clientId) => retryRef.current.remove(clientId),
+    deleteOutgoing: (clientId) => retryRef.current.remove(clientId), cancelOutgoing: (clientId) => retryRef.current.cancel(clientId),
     findQuoted: (key) => store.findQuoted(key),
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
