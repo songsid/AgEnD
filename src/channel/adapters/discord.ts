@@ -1826,7 +1826,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
 
   /** #1651: `opts.format` changes nothing here — Discord always renders Markdown (as sendText ignores it too). */
   async editMessage(chatId: string, messageId: string, text: string, threadId?: string, opts?: { format?: "html" | "markdown"; exactChannel?: boolean }): Promise<void> {
-    const channelId = opts?.exactChannel ? this.checkedMessageChannel(threadId ?? chatId, messageId) : threadId ?? chatId;
+    // General can omit a channel, but every lookup needs a valid message ID.
+    const channelId = this.checkedMessageChannel(threadId ?? chatId, messageId, opts?.exactChannel === true);
     text = stripPlaceRefs(text);
     // Prefer the exact channel (handles forum-topic threads, which a GuildText
     // scan misses). chatId is the guild id in the channels topology, so the
@@ -2104,8 +2105,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     return [{ id: this.guildId, name: typeof primaryName === "string" ? primaryName : "", primary: true }, ...others];
   }
 
-  private checkedMessageChannel(channelId: string, messageId: string): string {
-    if (!isDiscordSnowflake(channelId) || !isDiscordSnowflake(messageId)) {
+  private checkedMessageChannel(channelId: string, messageId: string, requireChannel = true): string {
+    if (!isDiscordSnowflake(messageId) || (requireChannel && !isDiscordSnowflake(channelId))) {
       throw new Error("Invalid Discord channel or message ID");
     }
     return channelId;

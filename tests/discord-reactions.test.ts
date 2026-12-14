@@ -43,6 +43,17 @@ describe("Discord outbound reactions", () => {
     expect(edit).toHaveBeenCalledExactlyOnceWith("hello");
   });
 
+  it.each([undefined, "3".repeat(17)])("validates edit IDs before channel or guild lookup (thread %s)", async thread => {
+    const channels = { fetch: vi.fn() };
+    const guilds = { fetch: vi.fn() };
+    const adapter = adapterWith({ channels, guilds });
+    for (const invalid of ["", "42", "2".repeat(17) + "?x", "../"]) {
+      await expect(adapter.editMessage("guild", invalid, "hello", thread)).rejects.toThrow("Invalid Discord");
+    }
+    expect(channels.fetch).not.toHaveBeenCalled();
+    expect(guilds.fetch).not.toHaveBeenCalled();
+  });
+
   it("retains General's guild lookup for ID-only edits", async () => {
     const edit = vi.fn();
     const messages = { fetch: vi.fn().mockResolvedValue({ edit }) };
@@ -138,7 +149,7 @@ describe("Discord outbound text confirmation", () => {
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await expect(adapter.editMessage("guild", "message", "complete", "topic"))
+    await expect(adapter.editMessage("guild", "2".repeat(17), "complete", "topic"))
       .rejects.toThrow("gateway rebuilding");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("editMessage failed"));
     warn.mockRestore();

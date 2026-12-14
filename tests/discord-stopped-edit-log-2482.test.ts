@@ -20,14 +20,14 @@ describe("#2482 Discord edits refused after a stop: one line per stop", () => {
   it("stopped: three failed edits, one line saying the rest are not logged; each edit still rejects", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const adapter = makeAdapter(false);
-    for (let i = 0; i < 3; i++) await expect(adapter.editMessage("c", `m${i}`, "x")).rejects.toThrow("Discord adapter is stopped");
+    for (let i = 0; i < 3; i++) await expect(adapter.editMessage("c", "2".repeat(16) + i, "x")).rejects.toThrow("Discord adapter is stopped");
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toContain("(the adapter is stopped; further edits until it starts again are not logged)");
   });
   it("running: every failed edit is logged, as before", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const adapter = makeAdapter(true);
-    for (let i = 0; i < 2; i++) await expect(adapter.editMessage("c", `m${i}`, "x")).rejects.toThrow();
+    for (let i = 0; i < 2; i++) await expect(adapter.editMessage("c", "2".repeat(16) + i, "x")).rejects.toThrow();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[0]![0])).not.toContain("adapter is stopped;");
   });
