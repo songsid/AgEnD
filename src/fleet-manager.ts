@@ -10145,10 +10145,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { deliveryId: delivery.deliveryId, state: delivery.state, duplicate: true, kind: delivery.kind };
     }
     const inheritedOrigin = service.origin(input.sourceInstance);
-    if (inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
-      { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
-    const sourceKey = `mcp:${input.sourceInstance}:${input.operationId}:${input.targetInstance}:${input.targetSession ?? ""}:${input.kind}`;
-    const admitted = outbox.admit({ ...input, sourceDaemonBootId, sourceKey });
+    // S-406 (M-4547 P2-1): one operation is one delivery whatever kind a retry names: a reused operationId returns the stored
+    // row (the key never carried the kind in the outbox's other admissions).
+    const sourceKey = `mcp:${input.sourceInstance}:${input.operationId}:${input.targetInstance}:${input.targetSession ?? ""}`;
+    // S-406 (M-4547 P2-1): the target inherits the sender's origin only for a delivery admitted now — never for a refused
+    // admission or a duplicate — and in the admission's own transaction (Fable #5307): if inheriting fails, nothing is
+    // admitted, so a delivery never goes out without its origin.
+    const admitted = outbox.admitWith({ ...input, sourceDaemonBootId, sourceKey }, (a) => {
+      if (a.inserted && inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
+        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
+    });
     if (admitted.inserted) this.quiescence?.noteAdmission(admitted.delivery.deliveryId, admitted.delivery.createdSeq);
     if (admitted.inserted) this.publishTraffic(admitted.delivery);
     if (admitted.inserted) this.logger.info({

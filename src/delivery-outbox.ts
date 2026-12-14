@@ -58,7 +58,7 @@ export interface DaemonDeliveryPort {
   /** #1201: the CLI's transcript shows this attempt's delivery consumed (see DeliveryOutbox.markConsumed). */
   markConsumed?(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult;
   /** M-4293: a delivered message the CLI swallowed (its sign-in had ended) and could not send again in time. */
-  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string): boolean;
+  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string, opts?: { closeObligation?: boolean }): boolean;
 }
 
 /** #1201: how the CLI took the delivery — as its own turn, or absorbed into the running turn at a tool boundary. */
@@ -1623,6 +1623,19 @@ export class DeliveryOutbox extends EventEmitter {
     return admitted;
   }
 
+  /**
+   * S-406 (Fable #5307): admit, and in the same SQLite transaction `then` — what this admission brings with it (the target's
+   * inherited contact origin, whose store shares this database). Both or neither: a `then` that throws rolls the admission
+   * back, so a delivery never goes out without it; a refused admission runs no `then`. Otherwise exactly admit().
+   */
+  admitWith(input: NewOutboxDelivery, then: (admitted: { delivery: OutboxDelivery; inserted: boolean }) => void): { delivery: OutboxDelivery; inserted: boolean } {
+    // A legacy admission (scoped false): it keeps admit()'s guard against reusing a request-context operation's identity
+    // (s222), and its working-reference notes (Fable #5307).
+    const admitted = this.db.transaction(() => { const a = this.admitInternal(input, false); then(a); return a; })();
+    if (admitted.inserted) this.emit("request_context_admitted");
+    return admitted;
+  }
+
   private admitInternal(input: NewOutboxDelivery, scoped: boolean): { delivery: OutboxDelivery; inserted: boolean } {
     // M-3770 part 3 (Fable (a)): the update's trial admits nothing durable; the source retries after the commit.
     if (this.admissionsRefused()) throw updateTrialRefusal();
@@ -2294,7 +2307,7 @@ export class DeliveryOutbox extends EventEmitter {
    * not be sent again within the age limit: delivered → failed, with the sender's notice. Only this target's own
    * delivered row moves; any other state (already failed, cancelled, another target) is left as it is.
    */
-  markNotDelivered(deliveryId: string, targetInstance: string, reason: string): boolean {
+  markNotDelivered(deliveryId: string, targetInstance: string, reason: string, opts: { closeObligation?: boolean } = {}): boolean {
     const now = new Date().toISOString();
     const text = reason.slice(0, 300);
     const changed = this.db.transaction((): boolean => {
@@ -2306,6 +2319,10 @@ export class DeliveryOutbox extends EventEmitter {
       `).run(now, now, text, deliveryId, targetInstance);
       if (moved.changes !== 1) return false;
       this.insertFailureNotice(row, "failed", text, now);
+      // S-406 (M-4547 P2-2): a final "not delivered" ends this ask's open reply obligation in the same transaction, so no
+      // reminder follows for a message the owner never got. A later delivered re-ask reopens the tuple as before.
+      if (opts.closeObligation) this.db.prepare("UPDATE reply_obligations SET state='expired',expired_at=? WHERE request_delivery_id=? AND state='open'")
+        .run(now, deliveryId);
       return true;
     })();
     if (changed) this.emit("state", { deliveryId, state: "failed" });
