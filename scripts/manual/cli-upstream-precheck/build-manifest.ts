@@ -22,7 +22,7 @@ export type Surface = typeof SURFACES[number];
 /** embeddedIn (sources.json `embedded`): where this text lives in the CLI when the plain artifact does not show it — kiro-cli
  * keeps its TUI (tui.js) and engine in zstd frames the stdlib-only precheck cannot read (M-3752, leader D2). */
 export interface ManifestLiteral { text: string; kind: "string" | "template" | "regex"; surface: Surface; file: string; line: number; symbol: string; retiredAfter?: string; embeddedIn?: string }
-export interface Manifest { format: 1; source: string; backends: Record<string, { literals: ManifestLiteral[] }> }
+export interface Manifest { format: 1; source: string; channels?: Record<string, { package: string; backend: string }>; backends: Record<string, { literals: ManifestLiteral[] }> }
 /** `retired` / `embedded` are keyed by a top-level declaration: a release (or place) for all of its text, or — M-3752 — a map
  * from exact texts to it, when only some of the declaration's text went (a method next to live detectors). */
 type PerDeclaration = Record<string, string | Record<string, string>>;
@@ -283,12 +283,12 @@ export function dedupeLiterals(all: readonly ManifestLiteral[]): ManifestLiteral
 
 /** The manifest the sources produce now: one entry per (backend, text), at its first place in the source. */
 export function buildManifest(): Manifest {
-  const sources = JSON.parse(readFileSync(join(HERE, "sources.json"), "utf8")) as { backends: Record<string, SourceEntry[]> };
+  const sources = JSON.parse(readFileSync(join(HERE, "sources.json"), "utf8")) as { channels: Manifest["channels"]; backends: Record<string, SourceEntry[]> };
   const backends: Manifest["backends"] = {};
   for (const [backend, entries] of Object.entries(sources.backends)) {
     backends[backend] = { literals: dedupeLiterals(entries.flatMap(e => literalsOf(e))) };
   }
-  return { format: 1, source: relative(ROOT, join(HERE, "sources.json")), backends };
+  return { format: 1, source: relative(ROOT, join(HERE, "sources.json")), channels: sources.channels, backends };
 }
 
 export function manifestJson(m: Manifest): string { return JSON.stringify(m, null, 1) + "\n"; }
@@ -299,6 +299,7 @@ export function manifestJson(m: Manifest): string { return JSON.stringify(m, nul
  */
 export function manifestKeys(m: Manifest): string[] {
   const out: string[] = [];
+  for (const [channel, spec] of Object.entries(m.channels ?? {})) out.push(JSON.stringify([channel, spec.package, spec.backend]));
   for (const [b, { literals }] of Object.entries(m.backends)) for (const l of literals) out.push(JSON.stringify([b, l.text, l.kind, l.surface, l.file, l.symbol, l.retiredAfter ?? null, l.embeddedIn ?? null]));
   return out.sort();
 }

@@ -11,7 +11,7 @@ It never runs a CLI, never starts tmux and never touches the network.
 
 ## What haiku runs
 
-For backend `<cli>` (one of `claude`, `codex`, `opencode`, `muse`, `kiro-cli`, `grok`, `agy`), with `<old>` the last audited version and `<new>` the upstream one:
+For backend `<cli>` (one of `claude`, `codex`, `opencode`, `opencode2`, `muse`, `kiro-cli`, `grok`, `agy`), with `<old>` the last audited version and `<new>` the upstream one:
 
 ```sh
 S=<a fresh scratch dir>
@@ -23,7 +23,8 @@ tail -n 20 "$S/precheck.txt"
 
 Run it from the AgEnD repo root.
 - **Inputs:** either one may be a native binary, an npm `.tgz`, a `.tar.gz`, a `.zip`, a gzip file, or a directory holding any of these.
-  - Every format `--download` produces is covered: claude, grok and muse as a binary; codex and opencode as an npm tgz; kiro-cli and agy as a `.tar.gz`.
+  - Every format `--download` produces is covered: claude, grok and muse as a binary; codex, opencode and opencode2 as an npm tgz; kiro-cli and agy as a `.tar.gz`.
+- **OpenCode channels:** `opencode` watches `opencode-ai` and `opencode2` watches `@opencode/cli`. Download the platform archives (`opencode-linux-x64` and `@opencode/cli-linux-x64`) through the corresponding watch key. They share the OpenCode detectors. Keep the two audited versions separate and start a new channel with a full audit before comparing releases within it.
 - **No old version:** when `--download` cannot fetch the old one, use the host install instead, e.g. `~/.local/bin/agy`. For agy, `--download` fetches only the latest version or one whose download URL it recorded when that version was the latest; any other version is refused (exit 2) and nothing is fetched.
 - **Run time:** about 1 to 3 minutes per pair; a package of several hundred MB takes longest.
 
