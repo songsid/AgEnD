@@ -140,8 +140,9 @@ export interface CacheReport {
 
 const DAY = 86_400_000;
 const META_MAX_BYTES = 256 * 1024;   // session_meta carries the instructions (~22 KB in real rollouts)
+// Both OpenCode versions read the same database. Share the directory collision check and scan.
 const kindOf = (backend: string): TranscriptKind | null =>
-  (backend === "claude-code" ? "claude" : backend === "codex" ? "codex" : backend === "kiro-cli" ? "kiro" : backend === "grok" ? "grok" : backend === "muse" ? "muse" : backend === "opencode" ? "opencode" : backend === "antigravity" ? "antigravity" : null);
+  (backend === "claude-code" ? "claude" : backend === "codex" ? "codex" : backend === "kiro-cli" ? "kiro" : backend === "grok" ? "grok" : backend === "muse" ? "muse" : backend === "opencode" || backend === "opencode2" ? "opencode" : backend === "antigravity" ? "antigravity" : null);
 /** The readers the cache analysis covers; the others are in the usage report only. */
 const analysed = (kind: TranscriptKind | null): kind is "claude" | "codex" => kind === "claude" || kind === "codex";
 const sleep = (ms: number): Promise<void> => new Promise((r) => { const h = setTimeout(r, ms); h.unref?.(); });
@@ -681,7 +682,8 @@ export class CacheService {
       const ledger = await this.ledgerFor(inst);
       ledgers.set(inst.name, ledger);
       const c = ledger.files["opencode:db"];
-      input.instances.push({ name: inst.name, cwds: await cwdKeys(inst.workingDirectory), cursor: c ? { after: c.after ?? cutoff, ids: c.ids ?? [] } : null });
+      input.instances.push({ name: inst.name, cwds: await cwdKeys(inst.workingDirectory), byCompletion: inst.backend === "opencode2",
+        cursor: c ? { after: c.after ?? cutoff, ids: c.ids ?? [] } : null });
     }
     let out: OpencodeScanOutput;
     try {
@@ -698,6 +700,8 @@ export class CacheService {
       if (!inst || !ledger) continue;
       if (r.failed) { this.unread.add(r.name); continue; }
       const cur: FileCursor = ledger.files["opencode:db"] ??= { kind: "opencode", ino: 0, offset: 0 };
+      // Keep the same dedup cursor across backend switches, but label new hours with the current backend.
+      cur.kind = inst.backend === "opencode2" ? "opencode2" : "opencode";
       for (const t of [...r.turns].sort((a, b) => a.t - b.t)) addTurn(ledger, cur, t, cutoff, inst.profile ?? "default");
       if (r.turns.length || cur.after !== r.cursor.after) this.dirty.add(r.name);
       cur.after = r.cursor.after; cur.ids = r.cursor.ids;

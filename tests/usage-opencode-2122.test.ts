@@ -99,3 +99,101 @@ describe("in the usage report", () => {
     expect((await svc.report("7d")).instances[0]).toMatchObject({ status: "unsupported" });
   });
 });
+
+describe("OpenCode 2 Fleet Usage (M-4530)", () => {
+  function service(s: ReturnType<typeof store>, shared = false, now = NOW) {
+    const instances = [s.cwd, shared ? s.cwd : s.other].map((workingDirectory, index) => ({
+      name: "agent-" + index, backend: shared && index === 1 ? "opencode" : "opencode2",
+      workingDirectory, ledgerPath: join(s.root, "agent-" + index, "cache-ledger.json"),
+    }));
+    return new CacheService({ instances: () => instances, claudeProjectsDir: () => join(s.root, "c"), claudeKey: d => d,
+      codexSessionsDir: () => join(s.root, "x"), listRollouts: () => [], metaPath: join(s.root, "m.json"),
+      now: () => now, zone: () => "UTC", opencodeDbPath: () => s.dbPath, opencodeScan: async i => scanOpencodeUsage(i) });
+  }
+
+  async function snapshot(svc: CacheService, now = NOW) {
+    await svc.pass();
+    await svc.stop();
+    const data = await svc.usageData();
+    return (kind: "today" | "7d" | "month") => buildUsageReport({
+      now, zone: "UTC", range: { kind }, group: "instance", messages: [], scanning: data.scanning,
+      instances: data.instances.map(d => ({ name: d.inst.name, backend: d.inst.backend, team: null,
+        status: d.status, with: d.with, ledger: d.ledger, days: d.days })),
+    });
+  }
+
+  it("keeps worktrees separate across restarts and counts only finished steps in each time range", async () => {
+    const s = store();
+    try {
+      s.db.pragma("journal_mode = WAL");
+      const today = NOW - 60_000;
+      s.v2("a", "s1", msg(today), today);
+      s.v2("b", "s2", msg(today, { model: "another" }), today);
+      s.v2("yesterday", "s1", msg(T(10)), T(10));
+      s.v2("older", "s2", msg(T(-200)), T(-200));
+      s.v2("pending", "s1", msg(today, { done: false }), today);
+      const version = s.db.pragma("data_version", { simple: true });
+      for (let pass = 0; pass < 2; pass++) {
+        const report = await snapshot(service(s));
+        expect(report("today").notMeasured).toEqual([]);
+        const rows = report("today").rows;
+        expect(rows).toHaveLength(2);
+        expect(rows.find(r => r.key === "agent-0")).toMatchObject({
+          requests: 1, backends: ["opencode2"], models: ["gpt-5.5"], input: 247, output: 414, reasoning: 365,
+          cacheRead: 11392, cacheWrite: 0, reasoningReported: true, estimated: false, amount: null, flags: ["not_priced"],
+        });
+        expect(rows.find(r => r.key === "agent-1")?.models).toEqual(["another"]);
+        expect(report("7d").totals.requests).toBe(3);
+        expect(report("month").totals.requests).toBe(4);
+      }
+      expect(s.db.pragma("data_version", { simple: true })).toBe(version);
+    } finally { s.db.close(); }
+  });
+
+  it("reads a finished 2.5.1 assistant step by directory, excluding history copied into a fork", async () => {
+    const s = store();
+    try {
+      // Sanitized OpenCode 2.5.1 session_message.data. No content, session or account identifiers.
+      const step = {
+        time: { created: 1797260238608, firstToken: 1797260242784, streamed: 1797260243552, completed: 1797260243681 },
+        model: { id: "gemini-4-neon", providerID: "google-ai-plan", variant: "default" },
+        tokens: { input: 2336, output: 51, reasoning: 20, cache: { read: 80612, write: 0 } }, cost: 0,
+      };
+      s.db.exec(`ALTER TABLE session_v2 ADD COLUMN project_id TEXT DEFAULT 'same';
+        ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT;
+        ALTER TABLE session_v2 ADD COLUMN time_created INTEGER;
+        UPDATE session_v2 SET fork_session_id = 's1', time_created = ${step.time.created + 1} WHERE id = 's2'`);
+      s.v2("original", "s1", step, step.time.completed);
+      s.v2("copy", "s2", step, step.time.completed);
+      s.db.prepare("UPDATE session_message SET time_created = ?").run(step.time.created);
+      const now = step.time.completed + 1000;
+      const report = (await snapshot(service(s, false, now), now))("today");
+      expect(report.rows).toHaveLength(1);
+      expect(report.rows[0]).toMatchObject({ key: "agent-0", models: ["gemini-4-neon"], backends: ["opencode2"],
+        input: 2336, output: 51, reasoning: 20, cacheRead: 80612, cacheWrite: 0, requests: 1, total: 83019,
+        amount: null, flags: ["not_priced"] });
+    } finally { s.db.close(); }
+  });
+
+  it("buckets a step at completion and keeps a reported charge distinct from unpriced usage", async () => {
+    const s = store();
+    try {
+      const start = T(24) - 1000;
+      s.v2("cross", "s1", msg(start, { cost: 0.015, tokens: {
+        input: 2, output: 5, reasoning: 4, cache: { read: 3, write: 7 },
+      } }), start + 5000);
+      const report = (await snapshot(service(s)))("today");
+      expect(report.rows[0]).toMatchObject({ requests: 1, cacheWrite: 7, total: 21, amount: 0.015, flags: ["cost_reported"] });
+    } finally { s.db.close(); }
+  });
+
+  it("does not double count a directory shared with the original OpenCode reader", async () => {
+    const s = store();
+    try {
+      s.v2("a", "s1", msg(T(10)), T(10));
+      const report = (await snapshot(service(s, true)))("7d");
+      expect(report.shared.map(r => r.name)).toEqual(["agent-0", "agent-1"]);
+      expect(report.totals.requests).toBe(0);
+    } finally { s.db.close(); }
+  });
+});

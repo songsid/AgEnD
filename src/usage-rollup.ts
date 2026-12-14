@@ -38,7 +38,7 @@ export interface DayRow { date: string; zone: string; be: string; pf: string; m:
 /** `r`: the reasoning part of each model key's output; `c`: the cost the CLI reported for it (USD), where it did. */
 /** `s` (#3066 §2): the output speed measured after the first token, per model key (cache-ledger.ts SpeedAgg). */
 export interface HourSource { backend: string; profile: string; m: Record<string, HourTotals>; r: Record<string, number>; c: Record<string, number>; s: Record<string, SpeedAgg> }
-const READER_BACKEND: Record<string, string> = { claude: "claude-code", codex: "codex", kiro: "kiro-cli", grok: "grok", muse: "muse", opencode: "opencode", antigravity: "antigravity" };
+const READER_BACKEND: Record<string, string> = { claude: "claude-code", codex: "codex", kiro: "kiro-cli", grok: "grok", muse: "muse", opencode: "opencode", opencode2: "opencode2", antigravity: "antigravity" };
 /**
  * An hour's totals by source (cache-ledger.ts `src`), each exact. What `m` holds beyond them was counted before #2122:
  * one more source, backend and profile "unknown".
