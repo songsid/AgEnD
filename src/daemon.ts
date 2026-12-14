@@ -11703,7 +11703,7 @@ export class Daemon extends EventEmitter {
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
-      // M-4417 (Prism #5144): an answer with a proof is put on the Log tab and in the chat only once proved, against the
+      // M-4417 (Prism #5144): the Log tab records a confirmed copy only after proof against the
       // baseline taken on the answering pane BEFORE its final key (takeAnswerBaseline). No baseline: no proof.
       if (dialog.answerConfirmed) {
         const base = this.answerProofBaseline;

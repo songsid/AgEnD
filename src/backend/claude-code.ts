@@ -1127,7 +1127,7 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
         // M-4417: the account copied to is the one the screen named; AgEnD's own switch record, when there is one, adds its profiles.
         detail: () => { const r = readClaudeAccountSwitch(instanceDir()); return { account: accountNamed.get(owner) ?? r?.account ?? "", ...(r ? { from: r.from ?? "default", to: r.to ?? "default", recorded: true } : { recorded: false }) }; },
       },
-      // M-4417 (Prism #5144): the copy is said in the chat only once the screen proves it: Claude's own "Copied to <account>."
+      // M-4417 (Prism #5144): the Log tab confirms the copy only once the screen proves it: Claude's own "Copied to <account>."
       // row for exactly that account (the key being accepted is not enough).
       // Bound when the answer is logged (Prism #5144): this answer's account, and Claude's own row for it as the newest thing
       // on screen — the last non-blank row right above the composer box, so an older copy line or a quote never counts.
