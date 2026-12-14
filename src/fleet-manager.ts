@@ -19522,8 +19522,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
         return Math.max(this.lastActivityMs(name), last);
       },
-      remove: async (name, discard, stillGranted) => {
-        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard, stillGranted }));
+      remove: async (name, discard, stillGranted, expectedWorktree) => {
+        // M-4539: a discard is checked against what the person reviewed (as the web delete dialog's is), never forced.
+        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention",
+          { discardChanges: discard, stillGranted, ...(discard ? { expectedWorktree: expectedWorktree ?? "" } : {}) }));
         this.markStatusDirty();
       },
       git: async (cwd, args) => {
@@ -23189,6 +23191,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   getSettingsConfigPath(): string { return this.configPath; }
 
+  /** M-4539 (LifecycleContext): a removal's commit would refuse now — its secret store's writes are held (an update
+   *  trial) or its write lock can't be had. Asked before anything is stopped or discarded. */
+  assertInstanceRemovable(name: string): void {
+    if (!validSecretName(name) || process.platform === "win32") return;
+    new AgentSecretStore(this.dataDir, name).assertRemovable(() => {
+      if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+    });
+  }
+
   commitInstanceRemoval(name: string, persist: () => void): void {
     if (validSecretName(name) && process.platform !== "win32") {
       const store = new AgentSecretStore(this.dataDir, name);
@@ -23241,6 +23252,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
     check();
+    // M-4539: the commit's own refusals (the secret store), before the clean-up below changes anything.
+    this.assertInstanceRemovable(name);
     // The lifecycle owns the worktree's reversible preparation. Its commit callback keeps cleanup after that check
     // and preserves the existing grant fence for creator deletes.
     const cleanUp = (): void => {

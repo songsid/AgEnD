@@ -257,6 +257,9 @@ export interface CredentialHold { published(): void; release(): void; current(co
 export interface LifecycleContext {
   resetHubReception?(name: string, config: InstanceConfig): void;
   commitInstanceRemoval?(name: string, persist: () => void): void;
+  /** M-4539: throws when the removal's commit would refuse (the agent's secret store: writes held, its lock busy).
+   *  Asked before anything is stopped or discarded, so a refusal leaves the agent as it was. */
+  assertInstanceRemovable?(name: string): void;
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
@@ -2950,6 +2953,8 @@ export class InstanceLifecycle {
     // is stopped, unless the caller was told and chose to discard it. Commits are safe either way (the branch stays).
     // FleetManager asks first too (refuseUncommittedWork), before its own clean-up; this is for every other caller.
     await this.refuseUncommittedWork(name, authorization); check();
+    // M-4539: the commit's own refusals (the secret store), asked before anything below stops, cleans up or discards.
+    this.ctx.assertInstanceRemovable?.(name);
 
     const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
     const keepWork = !!(config.worktree_source && config.working_directory && (!authorization.discardChanges || authorization.expectedWorktree !== undefined));
@@ -3003,6 +3008,8 @@ export class InstanceLifecycle {
       } else {
         // M-4372 (#5104 review r4): the discard can't be undone, so a creator delete commits to it here (its grant asked,
         // its clean-up done, a refusal of either before anything is discarded), outside the fallback below.
+        // M-4539: and the commit's own refusals once more, right before it (an update trial may have started meanwhile).
+        this.ctx.assertInstanceRemovable?.(name);
         commitTo();
         try {
           const { execFile: execFileCb } = await import("./child-process.js");
