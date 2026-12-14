@@ -21,7 +21,16 @@ export function parseMonitorMounts(text: string | null): MonitorMount[] {
   return mounts;
 }
 export function monitorMountFor(mounts: MonitorMount[], path: string): MonitorMount | null {
-  return mounts.filter(m => path === m.path || path.startsWith(m.path === '/' ? '/' : m.path + '/')).sort((a,b) => b.path.length - a.path.length)[0] ?? null;
+  // Mountinfo order does not establish which stacked mount is visible.
+  const seen = new Set<string>();
+  let best: MonitorMount | null = null;
+  for (const mount of mounts) {
+    if (mount.path !== '/' && path !== mount.path && !path.startsWith(mount.path + '/')) continue;
+    if (seen.has(mount.path)) return null;
+    seen.add(mount.path);
+    if (!best || mount.path.length > best.path.length) best = mount;
+  }
+  return best;
 }
 export function parseMonitorDf(text: string | null): { totalBytes: number; availableBytes: number; usedPercent: number } | null {
   if (!text || Buffer.byteLength(text) > MONITOR_OUTPUT_BYTES) return null;

@@ -63,12 +63,17 @@ export async function discoverMounts<T extends {path:string; drive?:string}>(
   options: NativeMonitorOptions, parse: (line:string) => T[], cancelled: () => boolean,
 ): Promise<T[]> {
   const mounts: T[] = [];
+  // A drive can arrive after its covering mount, even outside the state path.
+  // Count paths before filtering so the WSL collector never probes a hidden drive.
+  const paths = new Set<string>(), stacked = new Set<string>();
   let rows = 0;
   function accept(line: string): boolean {
     if (++rows > MAX_MOUNT_ROWS || Buffer.byteLength(line) > MONITOR_MOUNT_BYTES) return false;
     const [mount] = parse(line);
     if (!mount) return false;
     const {path, drive} = mount;
+    if (paths.has(path)) stacked.add(path);
+    paths.add(path);
     if (drive || path === '/' || path === options.statePath || options.statePath.startsWith(path + '/')) mounts.push(mount);
     return true;
   }
@@ -84,6 +89,11 @@ export async function discoverMounts<T extends {path:string; drive?:string}>(
       if (Buffer.byteLength(tail) > MONITOR_MOUNT_BYTES || !lines.every(accept)) return [];
     }
     if (cancelled() || (tail && !accept(tail))) return [];
+    // Keep ambiguous state candidates for monitorMountFor to refuse. Removing
+    // those records would silently fall back to a less specific local mount.
+    for (const mount of mounts) {
+      if (mount.drive && stacked.has(mount.path)) delete mount.drive;
+    }
     return mounts;
   } catch { return []; }
 }

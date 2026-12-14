@@ -58,6 +58,42 @@ describe('bounded large kernel mount inventories',()=>{
    expect(reads).toBe(2);
   }finally{await provider.stop();}
  });
+ for(const platform of ['linux','wsl'] as const){
+  it.each([false,true])(`refuses a stacked ${platform} state mount but still samples root (reverse=%s)`,async reverse=>{
+   const result=await stacked(platform,reverse);
+   expect(result.calls).toEqual(['/']);
+   expect(result.reading?.volumes[0]).toMatchObject({roles:['root'],availableBytes:81920000});
+   expect(result.reading?.volumes[1]).toMatchObject({roles:['state'],sampledAt:null});
+  });
+ }
+ it.each([false,true])('does not probe or offer covered WSL drives (reverse=%s)',async reverse=>{
+  for(const drive of [undefined,'E']){
+   const result=await stacked('wsl',reverse,drive,true);
+   expect(result.calls).toEqual(['/','/state/db']);
+   expect(result.reading).toMatchObject({availableDrives:[],backingDrive:'unknown'});
+  }
+ });
+ async function stacked(platform:'linux'|'wsl',reverse:boolean,wslDrive?:string,drives=false){
+  const local=drives?[mount(2,'/mnt/c','9p','C:\\'),mount(3,'/mnt/e','9p','E:\\')]:[mount(2,'/state')];
+  const network=(drives?['/mnt/c','/mnt/e']:['/state']).map((path,i)=>`${704+i} ${2+i} 0:70 / ${path} rw - nfs server:/data rw`);
+  async function* readMounts(){
+   yield mount(1,'/')+'\n';
+   yield (reverse?network:local).join('\n')+'\n';
+   for(let i=0;i<700;i++)yield mount(i+4,`/other/${i}`,'ext4','/dev/sda','rw,option='+'x'.repeat(150))+'\n';
+   yield (reverse?local:network).join('\n');
+  }
+  const calls:string[]=[];
+  const provider=new NativeHostMonitoring({platform,statePath:'/state/db',readMounts,wslDrive,
+   memory:()=>({level:'unknown',memory:null,sampledAt:null,recovering:false,samples:0,trend:null}),
+   run:(file,args)=>{
+    calls.push(file==='/bin/df'?args[1]:file);
+    return {result:Promise.resolve(file==='/bin/df'?'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 100000 20000 80000 20% /\n':'E\n'),stopped:Promise.resolve(),kill(){}};
+   }});
+  try{
+   const flight=provider.disks();const reading=await flight.result;await flight.stopped;
+   return {calls,reading};
+  }finally{await provider.stop();}
+ }
  it.each(['rows','line','malformed'])('discards the entire stream on a %s limit or parse failure',async kind=>{
   const {discoverMounts}=await import('../src/host-monitoring/transport.js');
   async function* readMounts(){
