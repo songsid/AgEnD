@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { carrySchedulerRuns } from "../src/update-goback-scheduler.js";
 import { SchedulerDb } from "../src/scheduler/db.js";
 import { Scheduler } from "../src/scheduler/scheduler.js";
@@ -15,7 +15,17 @@ import { DEFAULT_SCHEDULER_CONFIG } from "../src/scheduler/types.js";
 
 const dirs: string[] = [];
 const open: Array<{ close(): void }> = [];
-afterEach(() => { for (const o of open.splice(0)) { try { o.close(); } catch { /* closed */ } } for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+// Keep boundary() stable across the snapshot, the update and the restore.
+const nextTick = Date.parse("2026-12-14T13:30:00Z");
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(nextTick - 150_000);
+});
+afterEach(() => {
+  for (const o of open.splice(0)) { try { o.close(); } catch { /* closed */ } }
+  vi.useRealTimers();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 const P = { message: "m", source: "w", target: "w", reply_chat_id: "1", reply_thread_id: null, timezone: "UTC" };
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
@@ -131,7 +141,8 @@ describe("S-314: Go back keeps what ran since the update", () => {
     expect(carrySchedulerRuns(join(root, "h"), join(root, "a"))).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0, stampedDeleted: [] });
   });
 
-  it("then the fleet starts: no catch-up of the delivered occurrence, no consumed one-shot again; a pending overdue one-shot still fires", async () => {
+  it.each([200, 1_200, 150_000])("starting %i ms before the next tick fires only the pending one-shot, then both crons at the tick", async msToTick => {
+    vi.setSystemTime(nextTick - msToTick);
     let cron = "", fired = "", pending = "", deleted = "";
     const r = rig((db, raw) => {
       cron = db.create({ ...P, cron: "*/5 * * * *" }).id; setLast(raw, cron, boundary() - 300_000 - 1_000);   // before the update
@@ -146,8 +157,11 @@ describe("S-314: Go back keeps what ran since the update", () => {
     const s = new Scheduler(join(r.home, "scheduler.db"), sch => { runs.push(sch.id); }, { ...DEFAULT_SCHEDULER_CONFIG, default_timezone: "UTC" }, () => true);
     open.push({ close: () => s.shutdown() });
     s.init();
-    await new Promise(res => setTimeout(res, 300));
+    // The overdue one-shot fires on startup. Both crons have a new occurrence at 13:30 UTC.
+    await vi.advanceTimersByTimeAsync(msToTick - 1);
     expect(runs).toEqual([pending]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runs.slice(1).sort()).toEqual([cron, deleted].sort());
   });
 });
 
