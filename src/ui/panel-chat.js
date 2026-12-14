@@ -59,8 +59,14 @@ function nativeCliTag(inst) {
 }
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
-import { ArchivedSubTopicsDialog, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
-  isSubTopicMenuItem, SubTopicChildLine, SubTopicChip, subTopicCardHtml, subTopicFirstLine, subTopicMenuItems, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
+import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
+  SubTopicChildLine, SubTopicChip, subTopicCardHtml, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
+// M-4521's exports, through the namespace: a tab that loaded an older sub-topics.js (Agent details imports it) still links
+// this module, and gets the older menu (Neon on #5294).
+import * as subTopics from "./sub-topics.js";
+const hasSubTopics = (key) => key in subTopics && typeof subTopics[key] === "function";
+const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTopics.isSubTopicMenuItem(item) : false);
+const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
@@ -808,7 +814,10 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() }),
     // M-4350 PR 2: its archived sub-topics (only when there are some). M-4521: a child's Back and Archive; a parent's
     // open sub-topics and New sub-topic on a narrow screen, where the header's chip doesn't fit.
-    ...subTopicMenuItems(name, inst, appStore.get().instances, { narrow: narrowScreen(), onArchived: () => setDialog("archivedSubTopics") })];
+    // In a Split Chat pane (and a pop-out) the header hides the chip, as a narrow screen does (Neon on #5294).
+    ...(hasSubTopics("subTopicMenuItems")
+      ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: narrowScreen() || !!pane, onArchived: () => setDialog("archivedSubTopics") })
+      : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
   const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).

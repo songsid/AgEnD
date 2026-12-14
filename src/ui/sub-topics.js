@@ -2,7 +2,7 @@
 // action, the header's chip), the parent's chip and archived list, the status-line cards, the child's header line with
 // Close, and the archived notice with Reopen. Strings: leader copy PASS (A–E); registered here, beside their consumer.
 // Admin only: a guest page shows none of it (the server refuses every sub-topic route to a guest too).
-import { html, useEffect, useState } from "/assets/app-html.js";
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { appStore, createStore, guestPage, useStore } from "/assets/app-store.js";
 import { chatPath } from "/assets/app-route.js";
@@ -288,12 +288,19 @@ export function subTopicFirstLine(inst) {
 export function SubTopicNotice({ name, inst }) {
   const sub = subTopicOf(inst);
   const [busy, setBusy] = useState(false), [refusal, setRefusal] = useState(null);
+  // A refusal belongs to this archive of this child: a reopen elsewhere and a new archive (or another chat) start clean,
+  // and an answer that comes back after that is dropped (Neon on #5294).
+  const turn = useRef(0);
+  useEffect(() => { turn.current++; setRefusal(null); setBusy(false); }, [name, sub && sub.state, sub && sub.archived_at]);
+  useEffect(() => () => { turn.current++; }, []);
   if (!sub || sub.state === "open") return null;
   if (sub.state === "closing") return html`<div class="sub-topic-notice" role="status"><p>${ts("writing")}</p></div>`;
   const reopen = async () => {
     if (busy) return;
+    const mine = turn.current;
     setBusy(true); setRefusal(null);
     const r = await post("/ui/sub-topics/reopen", { child: name });
+    if (mine !== turn.current) return;
     setBusy(false);
     if (!r.ok) setRefusal(r);
   };

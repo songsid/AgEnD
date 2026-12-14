@@ -116,6 +116,33 @@ describe("item 1: a cap refusal (page)", () => {
   });
 });
 
+describe("item 1: a refusal belongs to one archive (Neon on #5294)", () => {
+  it("reopened elsewhere and archived again: the old refusal is gone; a late answer after that is dropped", async () => {
+    const archived = (at: string) => ({ ...child("archived", 4), sub_topic: { ...child("archived", 4).sub_topic, archived_at: at } });
+    const { pg, sub } = await load([parent], "zh-TW", "http://127.0.0.1:19280/ui/chat/fleet-lead-sub4");
+    fetchStub({ "/ui/sub-topics/reopen": { status: 409, body: capBody } });
+    await pg.mount(h(sub.SubTopicNotice, { name: "fleet-lead-sub4", inst: archived("2026-12-14T01:00:00Z") }));
+    pg.root.querySelector("button").dispatchEvent(ev("click"));
+    await settle(); await settle();
+    expect(pg.root.querySelector(".sub-topic-refusal")).not.toBeNull();
+    // Another tab reopens it (the notice draws nothing, still mounted), then it is archived again.
+    await pg.mount(h(sub.SubTopicNotice, { name: "fleet-lead-sub4", inst: child("open", 4) }));
+    await pg.mount(h(sub.SubTopicNotice, { name: "fleet-lead-sub4", inst: archived("2026-12-14T02:00:00Z") }));
+    await settle();
+    expect(pg.root.querySelector(".sub-topic-refusal")).toBeNull();
+    // A Reopen whose answer comes back after the archive changed: dropped.
+    let answer: (v: unknown) => void = () => {};
+    globalThis.fetch = (() => new Promise((res) => { answer = res; })) as typeof fetch;
+    pg.root.querySelector("button").dispatchEvent(ev("click"));
+    await settle();
+    await pg.mount(h(sub.SubTopicNotice, { name: "fleet-lead-sub4", inst: archived("2026-12-14T03:00:00Z") }));
+    answer({ ok: false, status: 409, json: async () => capBody });
+    await settle(); await settle();
+    expect(pg.root.querySelector(".sub-topic-refusal")).toBeNull();
+    expect(pg.root.querySelector("button").disabled).toBe(false);
+  });
+});
+
 describe("item 2: the title is a sub-topic's name", () => {
   it("in the sidebar's names and tooltip (no id), and the parent keeps its own names", async () => {
     dom = installDom({});
