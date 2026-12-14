@@ -206,7 +206,14 @@ export class BackendAvailabilityStore {
     let version: string | null = null, auth: AuthState = "unknown";
     if (path) {
       version = await this.probes.version(backend, path).catch(() => null);
-      auth = await this.probes.auth(backend).catch(() => "unknown" as const);
+      // Both majors install "opencode". A confirmed v2 binary cannot launch
+      // legacy agents. Keep the signature so a restored v1 is picked up.
+      if (backend === "opencode" && version?.startsWith("2.")) {
+        path = null;
+        version = null;
+      } else {
+        auth = await this.probes.auth(backend).catch(() => "unknown" as const);
+      }
     }
     // A version probe that failed keeps the version we knew for the same binary.
     if (path && version === null && previous.path === path) version = previous.version;
@@ -264,6 +271,10 @@ export async function findExecutableIn(binary: string, dirs: readonly string[]):
 
 /** Found the way the launch finds it (resolveBinary): on PATH, else in a known install directory. */
 export async function resolveBackendBinary(backend: string): Promise<string | null | undefined> {
+  if (backend === "opencode2") {
+    const { discoverOpenCode2 } = await import("./backend/opencode2-probe.js");
+    return (await discoverOpenCode2())?.path ?? null;
+  }
   const selected = backend === "codex" ? codexHostSelection() : null;
   if (selected) return findExecutableIn("codex", [dirname(selected.binary)]);
   const binary = BACKEND_INSTALLATION_INFO[backend]?.binary;
@@ -295,6 +306,17 @@ function canRunNetless(): Promise<boolean> {
 export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
   DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NO_UPDATE_NOTIFIER: "1", CI: "1",
 };
+// The availability store and its instance daemons share a Fleet process.
+// Remember only positive v2 evidence, by file (including aliases), never an
+// admission. A replacement at the same path must get its own verdict.
+const observedOpenCode2 = new Set<string>();
+async function openCodeFile(path: string): Promise<string | null> {
+  try {
+    const s = await stat(path, { bigint: true });
+    return s.isFile() ? [s.dev, s.ino, s.size, s.ctimeNs].join(":") : null;
+  } catch { return null; }
+}
+
 /**
  * The version, without letting any CLI change anything or reach the network (the leader's rule, #2078):
  * 1. what is on disk (staticBackendVersion) — every OS, every backend;
@@ -303,19 +325,48 @@ export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
  * 3. else unknown — never a networked `--version`. No version is no "too old" claim: the backend stays selectable.
  */
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
+  if (backend === "opencode") return legacyOpenCodeVersion(path);
   const known = await staticBackendVersion(backend, path);
   if (known || STATIC_VERSION_FILES[backend]) return known;
+  const line = await offlineVersionLine(path, backend === "opencode2");
+  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
+  return parseVersion(line);
+}
+
+// Fleet startup can race the first refresh. Both callers use the same
+// netless, deadline-bound probe, with a memory scope whenever available.
+// Only the separate OpenCode 2 discovery path requires a scope.
+async function legacyOpenCodeVersion(path: string): Promise<string | null> {
+  const file = await openCodeFile(path);
+  const known = await staticBackendVersion("opencode", path, true);
+  const line = known ? null : await offlineVersionLine(path, false);
+  const version = known ?? line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1]
+    ?? line?.match(/^1\.\d+\.\d+$/)?.[0] ?? null;
+  if (file && version?.startsWith("2.") && file === await openCodeFile(path)) {
+    observedOpenCode2.add(file);
+  }
+  return version;
+}
+
+/** Both installers own the same path. Check that exact file before a 1.x launch. */
+export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
+  const file = await openCodeFile(path);
+  if (file && observedOpenCode2.has(file)) return 2;
+  const version = await legacyOpenCodeVersion(path);
+  if (file && observedOpenCode2.has(file)) return 2;
+  return version ? (version.startsWith("1.") ? 1 : 2) : null;
+}
+
+async function offlineVersionLine(path: string, requireScope: boolean) {
   if (!(await canRunNetless())) return null;
   const argv = ["unshare", "-rn", "--", "env", ...Object.entries(NO_UPDATE_ENV).map(([k, v]) => `${k}=${v}`), path, "--version"];
   const scoped = await canScope();
   // OpenCode 2 probes can land on the shared 1.x binary. Never run it uncapped.
-  if (backend === "opencode2" && !scoped) return null;
+  if (requireScope && !scoped) return null;
   const child = scoped
     ? spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", `MemoryMax=${VERSION_PROBE_MEMORY}`, "--", ...argv])
     : spawnProbeCommand(argv[0]!, argv.slice(1));
-  const line = await answer(child, 5000);
-  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
-  return parseVersion(line);
+  return answer(child, 5000);
 }
 
 /**

@@ -54,7 +54,7 @@ export interface ValidationResult {
 }
 
 /** Backends the factory can instantiate (keep in sync with backend/factory.ts). */
-export const KNOWN_BACKENDS = ["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse", "mock"];
+export const KNOWN_BACKENDS = ["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "antigravity", "grok", "muse", "mock"];
 
 /**
  * The error for a backend field: a removed backend names its replacement (#1280); anything else unknown lists the

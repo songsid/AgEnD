@@ -24819,7 +24819,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend === "claude-code") return this.credentialProfileOf(name, "claude-code") ?? "default";
     if (backend === "codex") return "unrecorded";
     if (backend === "kiro-cli") return this.credentialProfileOf(name, "kiro-cli") ?? "default";
-    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "antigravity") return "default";
+    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "opencode2" || backend === "antigravity") return "default";
     return undefined;
   }
   /** #2122 §10: a Kiro instance with a credential profile writes its classic store in that profile's home. */
@@ -31224,6 +31224,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Live-verified: OpenCode and Antigravity scan .agents/skills; Grok's
     // vendor-canonical location is .grok/skills.
     "opencode": [".agents", "skills"],
+    "opencode2": [".agents", "skills"],
     "grok": [".grok", "skills"],
     // Live-verified on muse 1.3.0: `muse skills list --source project` sees
     // .agents/skills and ignores .muse/skills.
@@ -33754,7 +33755,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private availabilityTimer: NodeJS.Timeout | null = null;
   get backendAvailability(): BackendAvailabilityStore {
     return this.availabilityStore ??= new BackendAvailabilityStore(
-      KNOWN_BACKENDS.filter(b => b !== "mock" && !!BACKEND_INSTALLATION_INFO[b]), this.availabilityProbes,
+      KNOWN_BACKENDS.filter(b => b === "opencode2" || (b !== "mock" && !!BACKEND_INSTALLATION_INFO[b])), this.availabilityProbes,
       { onChange: () => this.noteAvailabilityPaths() });
   }
   /** A launch need not look the binary up again (a synchronous `which` on the loop) when the snapshot found it. */

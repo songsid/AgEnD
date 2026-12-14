@@ -117,6 +117,7 @@ export const DISCORD_START_BACKEND_CHOICES = [
   { name: "Kiro CLI", value: "kiro-cli" },
   { name: "Codex", value: "codex" },
   { name: "OpenCode", value: "opencode" },
+  { name: "OpenCode 2", value: "opencode2" },
   { name: "Antigravity", value: "antigravity" },
   { name: "Grok Build", value: "grok" },
   { name: "Meta Muse Code", value: "muse" },
@@ -1521,6 +1522,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
                   { name: "muse", value: "muse" },
                   { name: "antigravity", value: "antigravity" },
                   { name: "opencode", value: "opencode" },
+                  { name: "OpenCode 2", value: "opencode2" },
                 ],
               },
               // #1699 part 2: sign a credential profile in (claude-code), instead of the backend's default login.

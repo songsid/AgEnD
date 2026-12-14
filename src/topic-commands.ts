@@ -334,6 +334,7 @@ export function clearCommandForBackend(backend: string): string | null {
     case "codex":
     case "kiro-cli":
     case "antigravity":
+    case "opencode2":
     case "opencode":
     case "muse":
     case "mock":
