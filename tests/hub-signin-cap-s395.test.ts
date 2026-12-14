@@ -3,9 +3,10 @@ import { HubCore } from "../src/hub/http/core.js";
 import { HubSessions } from "../src/hub/sessions.js";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 
-it("reserves the last login slot before directory work and admits new names after the window", async () => {
-  let now = Date.now();
+it("a full label table admits new names while enforcing tracked labels and resolved accounts", async () => {
+  let now = Date.now(), elapsed = 0;
   const r = await s3bRig({ now: () => now });
+  r.httpDeps.signInClock = () => elapsed;
   try {
     r.addPerson("known");
     const sessions = new HubSessions(new HubCore(r.httpDeps, r.sql));
@@ -23,18 +24,34 @@ it("reserves the last login slot before directory work and admits new names afte
       return { ok: false, reason: "invalid-credentials" };
     });
     const last = attempt("last");
+    expect(failures.size).toBe(4096);
     const overflow = await attempt("extra");
     release();
     expect(await last).toBe("denied");
-    expect(overflow).toBe("backpressure");
+    expect(overflow).toBe("denied");
     expect(failures.size).toBe(4096);
-    for (let i = 0; i < 16; i++) expect(await attempt("extra" + i)).toBe("backpressure");
-    await expect(sessions.signIn("known", "pw-known")).rejects.toMatchObject({ code: "backpressure" });
-    expect(directory).toHaveBeenCalledTimes(4096);
+    for (let i = 0; i < 16; i++) expect(await attempt("extra" + i)).toBe("denied");
+    let unblock!: () => void;
+    const blocked = new Promise<void>(resolve => { unblock = resolve; });
+    for (let i = 0; i < 8; i++) directory.mockImplementationOnce(async () => {
+      await blocked;
+      return { ok: false, reason: "invalid-credentials" };
+    });
+    const busy = Array.from({ length: 8 }, (_, i) => attempt("untracked" + i));
+    const ninth = await attempt("ninth");
+    unblock();
+    expect(await Promise.all(busy)).toEqual(Array(8).fill("denied"));
+    expect(ninth).toBe("backpressure");
+    expect((await sessions.signIn("known", "pw-known")).view.login).toBe("known");
+    expect(sessions["accountFailures"].size).toBe(0);
+    for (let i = 0; i < 5; i++) expect(await attempt("known")).toBe("denied");
+    expect(await attempt("known")).toBe("backpressure");
+    expect([...sessions["accountFailures"].values()]).toEqual([{ since: 0, count: 5, pending: 0 }]);
     expect(failures.size).toBe(4096);
     for (let i = 0; i < 4; i++) expect(await attempt("LAST")).toBe("denied");
     expect(await attempt("last")).toBe("backpressure");
-    now += 5 * 60_000;
+    now -= 3_600_000;
+    elapsed += 5 * 60_000;
     // Restarting the oldest window must not hide the expired entries behind it.
     expect(await attempt("unknown0")).toBe("denied");
     expect((await sessions.signIn("known", "pw-known")).view.login).toBe("known");
@@ -83,7 +100,7 @@ it("keeps sign-in windows independent of a wall-clock correction", async () => {
   } finally { await r.close(); }
 });
 
-it("a refusal while all binds are pending cannot start a second lockout window", async () => {
+it.each([1, 5])("does not restart an expired window with %i pending binds", async count => {
   let now = Date.now();
   const r = await s3bRig({ now: () => now });
   let release!: () => void;
@@ -98,13 +115,14 @@ it("a refusal while all binds are pending cannot start a second lockout window",
       return { ok: false, reason: "invalid-credentials" };
     });
     const attempt = (name: string) => sessions.signIn(name, "test").catch(error => error.code);
-    for (let i = 0; i < 5; i++) pending.push(attempt("alias" + i));
-    await vi.waitFor(() => expect([...sessions["accountFailures"].values()][0]?.pending).toBe(5));
+    for (let i = 0; i < count; i++) pending.push(attempt("alias" + i));
+    await vi.waitFor(() => expect([...sessions["accountFailures"].values()][0]?.pending).toBe(count));
     now += 300_000;
-    expect(await attempt("known")).toBe("backpressure");
-    expect(await attempt("alias")).toBe("backpressure");
+    const during = attempt("alias");
+    expect([...sessions["accountFailures"].values()][0]?.since).toBe(now - 300_000);
     release();
-    expect(await Promise.all(pending)).toEqual(Array(5).fill("denied"));
+    expect(await during).toBe("backpressure");
+    expect(await Promise.all(pending)).toEqual(Array(count).fill("denied"));
     expect(await attempt("known")).toBe("denied");
   } finally { release(); await Promise.allSettled(pending); await r.close(); }
 });

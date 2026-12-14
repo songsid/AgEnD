@@ -98,8 +98,9 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   let directoryCalls = 0;
   const directory: HubDirectory = opts.directory ?? {
     realm: "corp",
-    async signIn(login, password) {
+    async signIn(login, password, beforePasswordBind) {
       const p = [...people.values()].find((x) => x.login.toLowerCase() === login.toLowerCase());
+      if (p && beforePasswordBind && !beforePasswordBind(p.key)) return { ok: false, reason: "backpressure" };
       if (!p || p.password !== password) return { ok: false, reason: "invalid-credentials" };
       if (!p.eligible) return { ok: false, reason: "not-eligible" };
       return { ok: true, person: { key: p.key, login: p.login, dn: "private", displayName: p.name, groups: [] } };

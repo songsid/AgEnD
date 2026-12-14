@@ -64,17 +64,18 @@ export interface HubSessionView { sessionId: string; person: PersonKey; displayN
 
 interface AttemptBudget { since: number; count: number; pending: number }
 type Budgets = Map<string, AttemptBudget>;
+interface Reservation { budgets: Budgets; key: string; budget: AttemptBudget }
 
 /** Reserve before awaiting the directory so concurrent attempts cannot overbook the last slot. */
-function reserveAttempt(budgets: Budgets, key: string, now: number) {
+function reserveAttempt(budgets: Budgets, key: string, now: number): Reservation | "full" | "limited" {
   let budget = budgets.get(key);
-  // A refusal must not restart an expired window while all its binds are still pending.
-  if (budget && budget.pending >= SIGNIN_PER_LOGIN) return undefined;
   if (budget && now - budget.since >= SIGNIN_WINDOW) {
+    // Let the old binds settle in their own window before starting the next one.
+    if (budget.pending) return "limited";
     budget.since = now;
     budget.count = 0;
     budgets.delete(key);
-    budgets.set(key, budget); // Keep windows ordered by start time, retaining any pending binds.
+    budgets.set(key, budget); // Keep windows ordered by start time.
   }
   if (!budget) {
     if (budgets.size >= SIGNIN_KEYS) {
@@ -85,17 +86,17 @@ function reserveAttempt(budgets: Budgets, key: string, now: number) {
         budgets.delete(id);
         break;
       }
-      if (budgets.size >= SIGNIN_KEYS) return undefined;
+      if (budgets.size >= SIGNIN_KEYS) return "full";
     }
     budget = { since: now, count: 0, pending: 0 };
     budgets.set(key, budget);
   }
-  if (budget.count + budget.pending >= SIGNIN_PER_LOGIN) return undefined;
+  if (budget.count + budget.pending >= SIGNIN_PER_LOGIN) return "limited";
   budget.pending++;
   return { budgets, key, budget };
 }
 
-function settleAttempt(attempt: NonNullable<ReturnType<typeof reserveAttempt>>, result?: SignInResult) {
+function settleAttempt(attempt: Reservation, result?: SignInResult) {
   const { budgets, key, budget } = attempt;
   budget.pending--;
   if (result?.ok) budget.count = 0;
@@ -123,19 +124,23 @@ export class HubSessions {
     const key = digest(label.toLowerCase()), now = this.core.now();
     if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
     const loginAttempt = reserveAttempt(this.failures, key, this.attemptTime());
-    if (!loginAttempt) throw new HubProtocolError("backpressure");
+    // Unverified names cannot exhaust access for everyone. At capacity, skip tracking
+    // new labels only. The in-flight limit and resolved-account checks still apply.
+    if (loginAttempt === "limited") throw new HubProtocolError("backpressure");
     this.signingIn++;
     let result: SignInResult | undefined;
-    let account: ReturnType<typeof reserveAttempt>;
+    let account: Reservation | undefined;
     try {
       result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
         if (account) return false; // a driver cannot reserve twice for one attempt
-        account = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
-        return account !== undefined;
+        const attempt = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
+        if (attempt === "full" || attempt === "limited") return false;
+        account = attempt;
+        return true;
       }));
     } finally {
       this.signingIn--;
-      settleAttempt(loginAttempt, result);
+      if (loginAttempt !== "full") settleAttempt(loginAttempt, result);
       if (account) settleAttempt(account, result);
     }
     this.core.atomic(() => undefined); // held old-directory results cannot mint a new-epoch session
