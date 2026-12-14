@@ -60,6 +60,7 @@ function execute(location: Location, plan: NativeInvocation, backend: LinuxSelec
     });
     let stopped = false, failed = false, complete = false, settled = false, exited = false;
     let bytes = 0, buffer = "";
+    let recheck: NodeJS.Timeout | undefined;
     let grace: NodeJS.Timeout | undefined;
     const deadline = setTimeout(() => fail(), 30 * 60_000);
     const lease = setInterval(() => { if (!connected()) stop(); }, 1000);
@@ -67,6 +68,7 @@ function execute(location: Location, plan: NativeInvocation, backend: LinuxSelec
       settled = true;
       clearTimeout(deadline);
       clearTimeout(grace);
+      clearTimeout(recheck);
       clearInterval(lease);
       signal.removeEventListener("abort", stop);
     }
@@ -132,10 +134,17 @@ function execute(location: Location, plan: NativeInvocation, backend: LinuxSelec
       exited = true;
       if (!settled) grace ??= setTimeout(unknown, 3000);
     });
-    child.once("close", code => {
+    child.once("close", function confirmClose(code) {
       if (settled) return;
       if (child.pid) {
-        try { process.kill(-child.pid, 0); return unknown(); }
+        try {
+          process.kill(-child.pid, 0);
+          // SIGKILL can close the pipes before the orphan is reaped. Only
+          // probe again, within the original stop grace. Never re-signal.
+          if (!stopped) return unknown();
+          recheck = setTimeout(() => confirmClose(code), 25);
+          return;
+        }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") return unknown(); }
       }
       line(buffer);

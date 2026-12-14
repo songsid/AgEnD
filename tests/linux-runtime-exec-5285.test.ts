@@ -33,6 +33,28 @@ if (args.join(" ") === (codex ? "login status" : "auth status")) {
     if (input === "error") return event({ type: "error", message: "fixture-private-error" });
     if (input === "nonzero") process.exitCode = 3;
     const recording = fs.readFileSync(file(codex ? "codex.jsonl" : "claude.jsonl"), "utf8");
+    if (input === "tree" || input === "linger") {
+      // Keep the group alive independently of the provider. The orphan control
+      // inherits no pipes, so only the process-group probe can detect it.
+      const sub = require("node:child_process").spawn(process.execPath, ["-e", [
+        'const fs = require("node:fs");',
+        'setInterval(() => { if (!fs.existsSync(process.env.HOME + "/alive")) process.exit(); }, 20);',
+        'setTimeout(() => process.exit(), 10000);',
+        'process.send("ready");',
+      ].join("\n")], { stdio: ["ignore", input === "tree" ? 1 : "ignore", "ignore", "ipc"] });
+      sub.once("message", () => {
+        fs.writeFileSync(file("descendant"), String(sub.pid));
+        sub.disconnect();
+        sub.unref();
+        if (input === "tree") setTimeout(() => process.exit(9), 10000);
+        process.stdout.write(recording);
+      });
+      return;
+    }
+    if (input === "command") event({ type: "item.completed", item: {
+      type: "command_execution", command: "fixture-command", aggregated_output: "fixture-private-output",
+    } });
+    if (input === "late") return process.stdout.write(recording + recording.trimEnd().split("\n").at(-2) + "\n");
     if (input === "wait" || input === "partial") {
       process.stdout.write(recording.trimEnd().split("\n").slice(0, -1).join("\n") + "\n");
       if (input === "wait") setTimeout(() => process.exit(9), 10000);
@@ -186,6 +208,40 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     ready();
     const result = await startLinuxExec(turns, 1, policy, input, () => { throw Error("private-fixture"); });
     expect(result).toEqual({ requestId: input.requestId, agentId: input.agentId, state: "failed" });
+  });
+
+  it.each([["command", "completed"], ["late", "failed"]])(
+    "filters Codex command text and rejects assistant text after completion (%s)", async (prompt, state) => {
+      ready();
+      input.prompt = prompt;
+      expect((await send()).state).toBe(state);
+      expect(output.map(chunk => chunk.text)).toEqual(["OK"]);
+    });
+
+  it.each(["tree", "linger"])("checks the whole process group at close (%s)", async prompt => {
+    ready();
+    input.prompt = prompt;
+    writeFileSync(file("alive"), "");
+    try {
+      const receipt = await startLinuxExec(turns, 1, policy, input, chunk => {
+        if (prompt === "tree") turns.cancel(1, chunk);
+      });
+      const pid = Number(readFileSync(file("descendant"), "utf8"));
+      if (prompt === "tree") {
+        expect(receipt.state).toBe("cancelled");
+        expect(existsSync("/proc/" + pid)).toBe(false);
+      } else {
+        expect(process.kill(pid, 0)).toBe(true);
+        expect(receipt.state).toBe("unknown");
+        expect(turns.reconcile(1, [])).toEqual([receipt]);
+      }
+    } finally {
+      rmSync(file("alive"));
+      if (existsSync(file("descendant"))) {
+        const pid = readFileSync(file("descendant"), "utf8");
+        await vi.waitFor(() => expect(existsSync("/proc/" + pid)).toBe(false));
+      }
+    }
   });
 
   it("stops an active provider on cancellation and ignores further output", async () => {
