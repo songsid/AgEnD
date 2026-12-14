@@ -69,7 +69,7 @@ describe("OpenCode 2 host backend", () => {
       expect(cmd).not.toContain("--auto");
       expect(cmd).not.toMatch(/--model|--continue|local-only/);
       const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
-      expect(content.plugins).toBeUndefined();
+      expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
       const wrapper = join(c.instanceDir, "mcp-wrapper-agend.sh");
       for (const resource of ["external_directory:*", "shell:*"]) {
         for (const action of ["experimental.tool.auto", "experimental.permission.save"]) {
@@ -87,14 +87,14 @@ describe("OpenCode 2 host backend", () => {
     expect(readFileSync(project, "utf8")).toBe("unchanged");
   });
 
-  it.each([undefined, true])("guards raw commands before skipping the two prompts (%s)", async (skipPermissions) => {
+  it.each([undefined, true, false])("guards raw commands in both permission modes (skip=%s)", async (skipPermissions) => {
     const c = { ...fixture().config("one"), skipPermissions };
     const backend = new OpenCode2Backend(c.instanceDir);
     await backend.assertLaunchSupported();
     backend.writeConfig(c);
     const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
     expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
-    expect(content.policies).toHaveLength(2);
+    expect(content.policies).toHaveLength(skipPermissions === false ? 4 : 2);
     const file = join(content.plugins[0], "server.js");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const url = "data:text/javascript;base64," + readFileSync(file).toString("base64");
@@ -103,11 +103,23 @@ describe("OpenCode 2 host backend", () => {
     const hooks = new Map<string, Hook>();
     const hook = (name: string, fn: Hook) => hooks.set(name, fn);
     await plugin.setup({ tool: { hook }, permission: { hook } });
-    expect([...hooks.keys()]).toEqual(["execute.before", "evaluate"]);
+    expect([...hooks.keys()]).toEqual(skipPermissions === false ? ["execute.before"] : ["execute.before", "evaluate"]);
     const shell = (command: string) => hooks.get("execute.before")!({ tool: "shell", input: { command } });
     expect(() => shell("date && ls -la")).not.toThrow();
     for (const cmd of ['echo "Allow once" && cd $dir', "find . -delete", "cd sub && rm file"]) {
       expect(() => shell(cmd)).toThrow(/safety guard denied/);
+    }
+    // The native hook receives the whole command even when the pane wraps
+    // a flag across columns or cuts off the end of the preview.
+    const wrapped = "find . -name " + "x".repeat(102) + " -delete";
+    const truncated = "echo " + "x".repeat(512) + " && cd $dir";
+    for (const [command, end] of [[wrapped, 119], [truncated, 120]] as const) {
+      expect(() => shell(command.slice(0, end))).not.toThrow();
+      expect(() => shell(command)).toThrow(/safety guard denied/);
+    }
+    if (skipPermissions === false) {
+      expect(content.permissions).toBeUndefined();
+      return;
     }
     for (const action of ["shell", "external_directory", "other"]) {
       if (action !== "other") {
@@ -133,7 +145,7 @@ describe("OpenCode 2 host backend", () => {
     expect(cmd).not.toMatch(/OPENCODE_DISABLE_(?:CLAUDE_CODE|PROJECT_CONFIG)=/);
     const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
     const dir = join(c.instanceDir, "opencode2-runtime");
-    expect(content.plugins).toEqual(skipPermissions ? [join(c.instanceDir, "opencode2-guard"), dir] : [dir]);
+    expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard"), dir]);
     const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
     const plugin = (await import(/* @vite-ignore */ url)).default;
     const hook = vi.fn();

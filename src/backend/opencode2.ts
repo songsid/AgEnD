@@ -20,15 +20,13 @@ function identity(path: string) {
   return null;
 }
 
-// A skipped prompt never reaches the pane guard. Install the same analyzer
-// before the native tool runs, then register the two permission overrides.
-// If the plugin cannot load, the underlying rules still require a decision.
+// The pane can wrap or clip a command. Inspect the complete tool input in
+// both modes, and override permission prompts only when skipping them.
 function permissionConfig(instanceDir: string, skip: boolean) {
   const actions = ["external_directory", "shell"];
   const policies = actions.flatMap(name =>
     (skip ? ["experimental.permission.save"] : ["experimental.tool.auto", "experimental.permission.save"])
       .map(action => ({ action, resource: name + ":*", effect: "deny" })));
-  if (!skip) return { policies };
 
   const dir = join(instanceDir, "opencode2-guard");
   ensureInstanceDir(dir);
@@ -44,6 +42,7 @@ export default {
       const hit = analyze(event.input?.command);
       if (hit && hit.rule !== "too-deep") throw new Error(reasons[hit.rule]);
     });
+    if (!${skip}) return;
     await ctx.permission.hook("evaluate", event => {
       if (event.effect === "ask" && (event.action === "shell" || event.action === "external_directory")) {
         event.effect = "allow";
@@ -52,6 +51,7 @@ export default {
   }
 };
 `, { mode: 0o600 });
+  if (!skip) return { policies, plugins: [dir] };
   return {
     policies, plugins: [dir],
     permissions: actions.map(action => ({ action, resource: "*", effect: "ask" })),
