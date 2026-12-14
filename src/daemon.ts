@@ -2704,7 +2704,9 @@ export class Daemon extends EventEmitter {
       const reason = why === "age" ? "not delivered: the AI account was signed out, and it was not connected again within 24 hours"
         : why === "limit" ? "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"
           : "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate";
-      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason); }
+      // S-406 (M-4547 P2-2): age / limit are a final "not delivered" — the ask's reply obligation ends with it (no reminder
+      // for a message the agent never got). Unverifiable keeps it: the agent may have seen it after all.
+      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason, { closeObligation: why !== "unverifiable" }); }
       catch (err) { this.logger.warn({ err, deliveryId }, "Could not mark a kept message not delivered"); }
     }
     this.settleQueuedHandoff(entry, why === "unverifiable" ? "unverifiable" : "not-taken", `signin-held-${why}`);
@@ -10401,7 +10403,14 @@ export class Daemon extends EventEmitter {
         }
         if (this.config.pre_task_command) {
           await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch });
-          if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
+          // S-406 (M-4547 P1-3): a cancel during the pre-task command drops the message as one while queued does (above):
+          // its durable row is deferred, so the lane is released — a bare return left it delivering until a restart.
+          if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+            this.logger.info("Pending channel delivery dropped by user cancel during the pre-task command");
+            this.deferDurableDelivery(meta, "delivery epoch changed during the pre-task command");
+            if (meta.handoff_redelivery && !this.deliveryWritesStopping) { try { this.handoffStore().remove(meta.handoff_redelivery); } catch { /* the next CLI judges it */ } }
+            return;
+          }
         }
         // #2800: with this real message, in the same paste — never a paste or turn of its own: after its delivery marker
         // (transcript proof anchors on it), before the message. A person's message with a verified receipt is pasted

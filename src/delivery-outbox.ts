@@ -58,7 +58,7 @@ export interface DaemonDeliveryPort {
   /** #1201: the CLI's transcript shows this attempt's delivery consumed (see DeliveryOutbox.markConsumed). */
   markConsumed?(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult;
   /** M-4293: a delivered message the CLI swallowed (its sign-in had ended) and could not send again in time. */
-  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string): boolean;
+  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string, opts?: { closeObligation?: boolean }): boolean;
 }
 
 /** #1201: how the CLI took the delivery — as its own turn, or absorbed into the running turn at a tool boundary. */
@@ -2294,7 +2294,7 @@ export class DeliveryOutbox extends EventEmitter {
    * not be sent again within the age limit: delivered → failed, with the sender's notice. Only this target's own
    * delivered row moves; any other state (already failed, cancelled, another target) is left as it is.
    */
-  markNotDelivered(deliveryId: string, targetInstance: string, reason: string): boolean {
+  markNotDelivered(deliveryId: string, targetInstance: string, reason: string, opts: { closeObligation?: boolean } = {}): boolean {
     const now = new Date().toISOString();
     const text = reason.slice(0, 300);
     const changed = this.db.transaction((): boolean => {
@@ -2306,6 +2306,10 @@ export class DeliveryOutbox extends EventEmitter {
       `).run(now, now, text, deliveryId, targetInstance);
       if (moved.changes !== 1) return false;
       this.insertFailureNotice(row, "failed", text, now);
+      // S-406 (M-4547 P2-2): a final "not delivered" ends this ask's open reply obligation in the same transaction, so no
+      // reminder follows for a message the owner never got. A later delivered re-ask reopens the tuple as before.
+      if (opts.closeObligation) this.db.prepare("UPDATE reply_obligations SET state='expired',expired_at=? WHERE request_delivery_id=? AND state='open'")
+        .run(now, deliveryId);
       return true;
     })();
     if (changed) this.emit("state", { deliveryId, state: "failed" });
