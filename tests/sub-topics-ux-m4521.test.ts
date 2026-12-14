@@ -131,8 +131,8 @@ describe("item 1: a refusal belongs to one archive (Neon on #5294)", () => {
     await settle();
     expect(pg.root.querySelector(".sub-topic-refusal")).toBeNull();
     // A Reopen whose answer comes back after the archive changed: dropped.
-    let answer: (v: unknown) => void = () => {};
-    globalThis.fetch = (() => new Promise((res) => { answer = res; })) as typeof fetch;
+    let answer: (v: any) => void = () => {};
+    globalThis.fetch = (() => new Promise<any>((res) => { answer = res; })) as typeof fetch;
     pg.root.querySelector("button").dispatchEvent(ev("click"));
     await settle();
     await pg.mount(h(sub.SubTopicNotice, { name: "fleet-lead-sub4", inst: archived("2026-12-14T03:00:00Z") }));

@@ -29,6 +29,7 @@ afterAll(() => { p.restore(); globalThis.fetch = realFetch; });
 
 describe("Chat with a sub-topics.js from before M-4521 (stale tab)", () => {
   it("the stale module really lacks the new exports", async () => {
+    // @ts-expect-error — a JS module of the app, with no types
     const sub = await import("../src/ui/sub-topics.js");
     expect(["isSubTopicMenuItem", "subTopicFirstLine", "subTopicMenuItems"].some((k) => k in sub)).toBe(false);
   });
