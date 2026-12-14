@@ -52,3 +52,36 @@
 
 .ws-next, .ws-next label { display: grid; gap: var(--s-2); min-width: 0; }
 .ws-next input { min-width: 0; width: 100%; }
+
+/* Phone review. The panel already owns the bottom safe area. Sticky controls
+   stay in normal flow so even the last editor can scroll fully above them. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .ws-changes { min-height: 100%; flex: none; display: flex; flex-direction: column; }
+  .ws-changes > * { flex: none; }
+  .ws-changes .ws-review { position: sticky; z-index: 1; bottom: 0; margin: auto 0 0;
+    max-height: 36dvh; overflow: auto; padding: var(--s-2); }
+  .ws-review-bar { gap: var(--s-1); }
+  .ws-review-bar [role="status"] { flex: 1 0 100%; }
+  .ws-review-bar .btn { flex: auto; }
+  .ws-changes :is(.btn, .ws-change-head, .ws-comment), .ws-base select { min-height: var(--tap); }
+  .ws-changes .ws-comment { min-width: var(--tap); }
+  .ws-changes .ws-diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ws-line { position: relative; grid-template-columns: var(--tap) 4ch 4ch minmax(0, 1fr); align-items: start; }
+  .ws-line:has(.ws-comment) { min-height: var(--tap); }
+  .ws-line .ws-comment { position: static; }
+  .ws-line .ws-comment::after { content: ""; position: absolute; inset: 0; }
+  .ws-line code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ws-old, .ws-new { font-size: var(--fs-2xs); overflow-wrap: anywhere; }
+  .ws-editor textarea, .ws-next input { font-size: var(--fs-md); }
+}
+.ws-sheet[open] {
+  position: fixed; inset: auto 0 var(--ws-bottom, 0px); margin: 0; width: 100%; max-width: none;
+  max-height: min(80dvh, var(--ws-view, 100dvh)); overflow: auto;
+  padding: var(--s-3) max(var(--s-3), env(safe-area-inset-right)) max(var(--s-3), env(safe-area-inset-bottom)) max(var(--s-3), env(safe-area-inset-left));
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); overflow-wrap: anywhere;
+  background: var(--surface-2); color: var(--text); border: 0; border-radius: var(--r-md) var(--r-md) 0 0;
+}
+.ws-sheet .btn { min-height: var(--tap); }
+.ws-sheet code { white-space: pre-wrap; max-height: 12dvh; overflow: auto; }
+.ws-sheet textarea { width: 100%; min-width: 0; font: var(--fs-md)/1.4 var(--font-ui); }
+.ws-sheet small { color: var(--text-2); }

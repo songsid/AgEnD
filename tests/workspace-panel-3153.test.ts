@@ -632,6 +632,69 @@ describe("review next step and moving lines (M-4480 P3)", () => {
     return { doc, body, type };
   }
 
+  it("opens the tapped line above the phone keyboard and keeps its text in the review", async () => {
+    const { doc, type } = await start("phone");
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const view = Object.assign(doc.createElement("div"), { height: 800, offsetTop: 0 });
+    Object.defineProperties(window, { visualViewport: { value: view, configurable: true }, innerHeight: { value: 800, configurable: true } });
+    const unlisten = vi.spyOn(view, "removeEventListener");
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    const tap = async (i: number) => {
+      doc.querySelectorAll(".ws-line .ws-comment")[i].click(); await settleAll();
+      return doc.querySelector(".ws-sheet");
+    };
+    const sheet = await tap(1);
+    expect(sheet.open).toBe(true);
+    expect(sheet.querySelector("code").textContent).toBe("const a = 2;");
+    expect(doc.activeElement).toBe(sheet.querySelector("textarea"));
+    view.height = 400; view.offsetTop = 24;
+    view.dispatchEvent(new Event("resize"));
+    expect(sheet.style["--ws-bottom"]).toBe("376px");
+    await type(sheet.querySelector("textarea"), "R");
+    await type(sheet.querySelector("textarea"), "Review on phone");
+    sheet.querySelector("button").click(); await settleAll();
+    expect(sheet.open).toBe(false);
+    expect(unlisten).toHaveBeenCalledTimes(2);
+    expect(doc.querySelector(".ws-editor textarea").value).toBe("Review on phone");
+    expect((await tap(0)).querySelector("code").textContent).toBe("const a = 1;");
+    expect(sheet.querySelector("textarea").value).toBe("");
+    sheet.dispatchEvent(new Event("cancel")); await settleAll();
+    expect((await tap(1)).querySelector("textarea").value).toBe("Review on phone");
+    await type(sheet.querySelector("textarea"), "Review on phone again");
+    sheet.dispatchEvent(new Event("cancel")); await settleAll();
+    const inline = doc.querySelectorAll(".ws-line .ws-comment")[1].parentNode.parentNode.querySelector("textarea");
+    expect(inline.value).toBe("Review on phone again");
+    await type(inline, inline.value + " and inline");
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].message).toContain("line 1 (added)");
+    expect(sent[0].message).toContain("Review on phone again and inline");
+  });
+
+  it.each([8, 0])("updates both phone labels after editing a restored retry at position %i", async position => {
+    // @ts-expect-error app JS
+    const { reviewDrafts } = await import("../src/ui/workspace-review-drafts.js");
+    const id = "c" + "b".repeat(24);
+    const { doc, type } = await start("phone-retry", () => {
+      const saved = reviewDrafts("admin", "w", "ff11111122222222:task:S-1:abcde1234567", "phone-retry");
+      saved.edit({ path: "app.js", side: "added", code: "const a = 2;", number: 1 }, "Old");
+      saved.begin(id, "abcdef01", () => position);
+    });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    doc.querySelector(".ws-change-head").click(); await settleAll();
+    doc.querySelectorAll(".ws-line .ws-comment")[1].click(); await settleAll();
+    const sheet = doc.querySelector(".ws-sheet"), field = sheet.querySelector("textarea");
+    const labels = () => [sheet.querySelector("strong").textContent, field.getAttribute("aria-label")];
+    for (const label of labels()) expect(label).toContain(position ? "Line 8" : "This line may have moved.");
+    await type(field, "Edited");
+    expect(labels()).toEqual(["app.js · Line 1 (added)", "app.js · Line 1 (added)"]);
+    sheet.querySelector("button").click(); await settleAll();
+    doc.querySelector(".ws-send").click(); await settleAll();
+    expect(sent[0].clientId).not.toBe(id);
+    expect(sent[0].message).toContain("line 1 (added)**");
+    expect(sent[0].message).toContain("Edited");
+  });
+
   it("observes another tab’s comments and checks again at submit before the storage event", async () => {
     const { doc, type } = await start("other-tab");
     // @ts-expect-error app JS

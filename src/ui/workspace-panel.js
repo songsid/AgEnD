@@ -440,9 +440,41 @@ function positioned(note, number) {
   return Number.isSafeInteger(number) && number > 0 ? { ...note, number } : note;
 }
 
+// The native top layer lives outside the shell's keyboard sizing. Keep the sheet in
+// the visible viewport even when iOS pans the page while the keyboard is coming up.
+function fitSheet(dialog) {
+  const view = window.visualViewport;
+  if (!view) return;
+  const fit = () => {
+    dialog.style.setProperty("--ws-view", view.height + "px");
+    dialog.style.setProperty("--ws-bottom", Math.max(0, window.innerHeight - view.height - view.offsetTop) + "px");
+  };
+  fit();
+  view.addEventListener("resize", fit);
+  view.addEventListener("scroll", fit);
+  return () => {
+    view.removeEventListener("resize", fit);
+    view.removeEventListener("scroll", fit);
+  };
+}
+
 function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
+  const sheet = useRef(null), activeLine = useRef(null), stopFit = useRef(null);
+  const closeSheet = () => {
+    stopFit.current?.();
+    stopFit.current = null;
+    activeLine.current = null;
+    if (sheet.current?.open) sheet.current.close();
+  };
+  useEffect(() => closeSheet, [review]);
   const [, update] = useState(0);
   const draw = () => update(v => v + 1);
+  const dismiss = () => {
+    if (!activeLine.current) return;
+    closeSheet();
+    // Sync the inline control once, including edits that never crossed the empty threshold.
+    draw();
+  };
   useEffect(() => {
     if (!review) return;
     review.refresh = draw;
@@ -476,13 +508,18 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     // Typing in an existing draft doesn't need to redraw the diff.
     if (retry || !before || value == null || !!value.trim() !== !!before.text.trim()) draw();
   };
+  const lineLabel = a => {
+    const key = reviewKey(a);
+    const display = positioned(a, bound.has(key) ? bound.get(key) : anchors.position(a));
+    return locationLabel(display) + (display.moved ? " · " + t("review.moved") : "");
+  };
+  const sheetLabel = activeLine.current ? lineLabel(activeLine.current) : "";
   const editor = (a, overall = false) => {
     if (!review) return null;
     const key = reviewKey(a), note = review.notes.get(key);
     visible.add(key);
     if (!note && !overall) return null;
-    const display = positioned(a, bound.has(key) ? bound.get(key) : anchors.position(a));
-    const label = overall ? t("review.overall") : locationLabel(display) + (display.moved ? " · " + t("review.moved") : "");
+    const label = overall ? t("review.overall") : lineLabel(a);
     return html`<div class="ws-editor" key=${key}>
       <div class="ws-editor-head"><strong>${label}</strong>
         ${note ? html`<button type="button" class="btn btn-sm btn-ghost" disabled=${review.sending} onClick=${() => edit(a, null)}>${t("review.remove")}</button>` : null}
@@ -500,7 +537,24 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     return html`<button type="button" class="icon-btn ws-comment" disabled=${review.sending}
       title=${action} aria-label=${action + " · " + locationLabel(a)} onClick=${e => {
         const container = e.currentTarget.parentNode.parentNode;
-        if (!review.notes.has(reviewKey(anchors.original(a)))) edit(a, "");
+        const anchor = anchors.original(a);
+        if (!review.notes.has(reviewKey(anchor))) edit(a, "");
+        const dialog = sheet.current;
+        if (a.side && dialog?.showModal && typeof matchMedia === "function" &&
+          matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches) {
+          // Keep focus inside the tap gesture for Safari. The same owner backs the inline editor.
+          pause();
+          activeLine.current = anchor;
+          const field = dialog.querySelector("textarea");
+          field.value = review.notes.get(reviewKey(anchor))?.text || "";
+          dialog.querySelector("code").textContent = a.code;
+          field.setAttribute("aria-label", lineLabel(anchor)); // Name the field before synchronous focus.
+          draw();
+          stopFit.current = fitSheet(dialog);
+          dialog.showModal();
+          field.focus();
+          return;
+        }
         queueMicrotask(() => container.querySelector(":scope > .ws-editor textarea")?.focus());
       }}><${Icon} name="chat" size=${15} /></button>`;
   };
@@ -564,6 +618,16 @@ function Changes({ state, openFiles, toggle, instance, review, close, pause }) {
     <div class="ws-summary">${!files.length && (!c.comparison || c.comparison.base === "head") ? t("chat.wsClean", c.branch || "HEAD") : t("chat.wsSummary", files.length, c.branch || "HEAD")}${c.hiddenCount ? ` · ${t("chat.wsHiddenCount", c.hiddenCount)}` : ""}</div>
     ${c.cut && (c.cut.files || c.cut.bytes) ? html`<div class="pv-note" role="status">${t("chat.wsCut")}</div>` : null}
     <ul class="ws-change-list">${files}</ul>
+    ${review ? html`<dialog ref=${sheet} class="ws-sheet" aria-label=${t("review.line")} onKeyDown=${e => e.stopPropagation()}
+      onCancel=${dismiss} onClose=${() => { if (!sheet.current?.open) dismiss(); }}>
+      <div class="ws-editor-head"><strong>${sheetLabel}</strong>
+        <button type="button" class="btn" onClick=${dismiss}>${t("chat.pvClose")}</button>
+      </div>
+      <code></code>
+      <textarea rows="3" aria-label=${sheetLabel} onFocus=${() => { review.focused = true; }} onBlur=${() => { review.focused = false; }}
+        onInput=${e => { if (activeLine.current) edit(activeLine.current, e.currentTarget.value); }}></textarea>
+      <small>${t("review.pending")}</small>
+    </dialog>` : null}
     ${review && (files.length || review.notes.size || review.sent) ? html`
       ${outside.map(a => editor(a))}
       ${overall}
