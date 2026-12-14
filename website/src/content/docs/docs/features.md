@@ -100,7 +100,7 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 
 ## Backends, models and logins
 
-On Claude Code and Codex with the shell guard active, run directory changes separately from deletions. Use literal paths for deletion. The guard blocks `find -delete`, `find -exec rm` and `cd "$DIR"` when the variable could be empty.
+On Claude Code, Codex and OpenCode 2 with the shell guard active, run directory changes separately from deletions. Use literal paths for deletion. The guard blocks `find -delete`, `find -exec rm` and `cd "$DIR"` when the variable could be empty.
 
 - `/model` and `/effort` change an instance's model and reasoning effort from a menu.
 - `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends.
@@ -234,7 +234,8 @@ When a new version is out, General posts one update card: **Update now**, **Upda
 | Antigravity CLI | MCP by default; `agent_mode: cli` to use agend-agent commands |
 | Grok Build | Needs Grok CLI 1.0.13 or later (`grok update`) |
 | Meta Muse Code | Escape cancels; Ctrl+C quits |
-| OpenCode | |
+| OpenCode (1.x) | Existing OpenCode 1.x backend |
+| OpenCode 2 | Separate host backend (`opencode2`); installs into `~/.opencode/agend-v2` without replacing 1.x |
 
 Every backend gets the full fleet instructions through its own route (a system-prompt file, `AGENTS.md`, its agent config); the MCP server's `instructions` field carries only a compact contract. See [Fleet instructions and session context](https://github.com/songsid/AgEnD/blob/main/docs/configuration.md#fleet-instructions-and-session-context).
 

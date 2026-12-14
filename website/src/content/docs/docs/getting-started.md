@@ -59,7 +59,8 @@ AgEnD drives a CLI you already use. Install one and log in before running setup.
 | Antigravity CLI | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy` |
 | Grok Build | `curl -fsSL https://x.ai/cli/install.sh \| bash` | `grok` |
 | Meta Muse Code | `mkdir -p "$HOME/.local/bin" && curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$HOME/.local/bin/muse" && chmod +x "$HOME/.local/bin/muse" && MUSE_LAUNCHER_INSTALL=1 "$HOME/.local/bin/muse"` | `muse login` |
-| OpenCode | `curl -fsSL https://opencode.ai/install \| bash` | `opencode` |
+| OpenCode (1.x) | `curl -fsSL https://opencode.ai/install \| bash` | `opencode` |
+| OpenCode 2 | Settings → **AI accounts & keys** or `/login opencode2` (`~/.opencode/agend-v2`) | Configure provider in OpenCode 2 |
 
 Check the one you picked before going further:
 
@@ -67,7 +68,7 @@ Check the one you picked before going further:
 agend backend doctor claude-code
 ```
 
-Once the fleet is running you can also do this from chat: `/login` in General installs a missing CLI and signs it in (Claude Code, Codex, Kiro CLI, Grok), so you don't need SSH. OpenCode and Muse are install-only there; Antigravity accounts connect in **Settings → AI accounts & keys → Accounts**.
+Once the fleet is running you can also do this from chat: `/login` in General installs a missing CLI and signs it in (Claude Code, Codex, Kiro CLI, Grok), so you don't need SSH. OpenCode (1.x), OpenCode 2 and Muse are install-only there; Antigravity accounts connect in **Settings → AI accounts & keys → Accounts**.
 
 ## Set up
 

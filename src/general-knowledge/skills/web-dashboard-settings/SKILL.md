@@ -68,7 +68,7 @@ temporary public link** where allowed), titled **Connect an AI account: <CLI · 
 provider's official website, or **Open the authorization terminal** + its one-time access code (this browser only, no DM). While it runs every admin page shows
 "Connecting your X account (started on <device>)" with **Open**; another browser sees no code and may **Cancel connecting**. Ends
 when the browser session ends. A missing CLI is not installed here (the dialog says the install command). `opencode` (1.x) and `opencode2` (OpenCode 2):
-no dashboard sign-in. Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
+no dashboard sign-in (OpenCode 2 installs/updates its checked version into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x, and is host-only with no Windows Runtime row; configure providers inside OpenCode 2). Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
 accounts sign in with named browser controls instead (#2599): Kiro's account method, Start URL and region and Claude's
 code are entered in the browser, Codex shows its link and device code. A **named** Claude Code account signs in the same
 way as its default one (alpha); named Codex and Kiro accounts keep the dialog above (the terminal stays the fallback). A
@@ -126,7 +126,9 @@ card offers, and what it means:
 - **Limits today.** `/login agy` in chat is still **not** supported (it is declined; only the dashboard connects agy), and
   chat `/login <backend> <profile>` does not cover agy accounts. The first-install page is unchanged. The first start of
   an agent on a brand-new named account has not been verified with a real account yet. Usage is read from agy's own token
-  file (every quota pool with every window); an individual quota cap is shown on the account whose agent hit it.
+  file (every quota pool with every window); an individual quota cap is shown on the account whose agent hit it. HTTP 403
+  `SUBSCRIPTION_REQUIRED` or permission denials explain subscription or permission requirements instead of asking to sign
+  in again, keeping last-known usage as a stale error when available.
 
 **Agents** — **New agent** (alpha: with an **Account** field); per agent **Settings**, **Pause / Wake**, **Start / Stop** (direct), ⋯ **Delete agent**
 (staged; "Delete agent "*name*" and its chat topic (on Discord, its channel and history)?" — on Apply the agent is stopped
@@ -135,7 +137,7 @@ categories **Overview**, **Basic info**, **Runtime & model**, **Workspace**, **C
 and written on **Save**. Basic info holds **Agent instructions** (was System prompt) with **Export** (the agent's portable
 settings as `<role>.agend-agent.yaml`; never accounts, folders, channel ids, keys or permissions) and **Load template**
 (shows what it fills in and skips, then fills the form). Runtime & model has **Account** (a disconnected one can't be
-chosen) and **Reasoning effort** under the model (「推理強度」; **Model default** = not set). It writes `instances.<name>.*` (an "Inherit" box removes the key, and the field then says what it inherits:
+chosen) and **Reasoning effort** under the model (「推理強度」; **Model default** = not set; for OpenCode 2 with Gemini 4 Neon or Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` — applies on restart, and OpenCode 2's footer may still show its saved preference). It writes `instances.<name>.*` (an "Inherit" box removes the key, and the field then says what it inherits:
 "Inherited: 30 min · change in Shared agent settings"; a value nobody set anywhere is marked "default"):
 | Label | Key | Applies |
 |---|---|---|

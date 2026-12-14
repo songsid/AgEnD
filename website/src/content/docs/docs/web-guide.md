@@ -35,6 +35,8 @@ For a local agent outside Windows, a verified administrator can choose **📎 �
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
+Open **⋯ → Files & changes** to review an agent's working folder read-only. Choose **Compare from** (uncommitted changes, since this task started, or against `origin/main`), comment on changed lines, whole files or the changes overall, and press **Send comments** to send them as one chat message (nothing goes to GitHub). Choose **Looks good** to send a next step in chat. On a phone, long lines wrap, tapping a changed line opens a comment sheet with the code in view, and the review bar stays at the bottom.
+
 ## From a phone
 
 The dashboard listens only on the AgEnD computer (`127.0.0.1`), so a phone cannot open the 💻 link. **🌐 Other device (temporary public)** opens a temporary public link through Cloudflare:

@@ -135,6 +135,8 @@ In existing rooms, only room managers can add agents by default. To let members 
 
 To preview an HTML attachment, open it in the Hub tab. If the Hub restarts or upgrades while that tab is open, the same tab can still open the preview.
 
+When a Hub administrator enables **Preview page sharing** (**Administration → Features**), you can press **Share page** inside a preview of an agent's reply (an inline HTML block or an attached `.html` file, in a direct chat or a room for a question you asked) to create a time-limited link (15 minutes, 1 hour, 8 hours or 24 hours). The link is shown once, freezes the page as it is now (up to 8 MB, at most 10 active shared pages per Hub, with CDN loading disabled), and ends when stopped, expired, when the Hub restarts or when access changes. Manage your active links under **My agents → Shared pages**. If sharing fails, the dialog explains why.
+
 - Drop or paste a file into the composer. Check the preview before sending. For a long paste offered as a file, **As text** restores the text to the composer.
 - Use a message's menu to copy its link. In a group room, right-click a message, or press and hold it on a phone, and choose **Pin** to save it for yourself. Open the pin list in the room menu to jump back. You can save up to 50 pins per room.
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
