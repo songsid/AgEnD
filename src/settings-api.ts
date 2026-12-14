@@ -112,13 +112,24 @@ import {
 /**
  * #2103 review: who may change guest sign-in outside the settings transaction — an admin's session (by its handle) or
  * the header token, as the request is judged NOW; null otherwise. A caller asked again after an await must come back
- * the same: its session revoked, expired or rotated away (or the token rotated) is no one.
+ * the same: its session revoked, expired or rotated away (or the token rotated), or a chat-account owner removed from
+ * its adapter's admin list, is no one.
  */
-function guestSettingsCaller(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): string | null {
+function guestSettingsCaller(
+  req: IncomingMessage,
+  url: URL,
+  ctx: {
+    webToken?: string | null;
+    webSessions?: import("./web-session.js").WebSessionStore | null;
+    isFleetAdmin?: (userId: string, adapterId?: string) => boolean;
+  },
+): string | null {
   const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
   if (v.kind !== "allow") return null;
   if (v.via === "header-token") return "header-token";
-  return v.session.tier === "admin" ? `session:${v.session.handle}` : null;
+  if (v.session.tier !== "admin") return null;
+  if (v.session.owner && (!ctx.isFleetAdmin || !ctx.isFleetAdmin(v.session.owner.userId, v.session.owner.adapterId))) return null;
+  return `session:${v.session.handle}`;
 }
 /**
  * M-3278 (decision 7933bf90): a request over the public link by anyone but an admin (a read-only session; a guest never
@@ -217,7 +228,15 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
   }).catch(() => { if (!res.headersSent) json(res, 400, { ok: false, error: "unsaved" }); });
 }
 
-function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {
+function linkNonAdmin(
+  req: IncomingMessage,
+  url: URL,
+  ctx: {
+    webToken?: string | null;
+    webSessions?: import("./web-session.js").WebSessionStore | null;
+    isFleetAdmin?: (userId: string, adapterId?: string) => boolean;
+  },
+): boolean {
   return !!gatewayRequestContext(req) && !guestSettingsCaller(req, url, ctx);
 }
 
@@ -296,6 +315,8 @@ export interface SettingsApiContext extends AppShellContext {
   webAuthorityRevoker?(req: IncomingMessage): { handle: string; current(): boolean; revoke(): { epoch: number; durable: boolean; kept: boolean } } | null;
   readonly webToken?: string | null;
   readonly webSessions?: import("./web-session.js").WebSessionStore | null;
+  /** S-400: live admin check (FleetManager.isFleetAdmin → adminGate === "ok") for chat-account admin sessions. */
+  isFleetAdmin?(userId: string, adapterId?: string): boolean;
   fleetConfig: FleetConfig | null;
   configPath: string | null;
   dataDir: string;
