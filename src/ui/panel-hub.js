@@ -18,7 +18,7 @@ import { joinRequest, companyInfoRequest, CompanyJoinInfoPage, useCompanyJoinCon
 // What people see is what the server says now: every list is read fresh, every change is checked again by the server
 // (who, the revision shown, the directory), and a conflict reloads the list instead of guessing.
 import { createContext, html, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
-import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle } from "/assets/app-shell.js";
+import { DevicePrefs, PanelHeader, closeDrawer, isMacLike, searchShortcut, setTitle, shellStore } from "/assets/app-shell.js";
 import { lang, onLang, register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { navigate, navStore } from "/assets/app-nav.js";
@@ -48,7 +48,10 @@ import { hc, linkHubChatCss } from "./hub-chat-strings.js";
 import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
+import { HubChatSplit } from "./hub-chat-split.js";
 import { HubRoomPage } from "./hub-room-thread.js";
+import { hubPopoutPath, isHubPopout, openHubRoomWindow, receiveHubRoomDraft } from "./hub-popout.js";
+import * as hubRoomThread from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 // #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
 // an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
@@ -261,8 +264,16 @@ function setSession(next) {
   // same tab, forgets it (the next login's id is learned again from a room detail or the lazy resolve).
   if (!next || !was || was.login !== next.login) clearHubMeId();
   // M-4394 (#5146 review): drafts are one sign-in's — a sign-out, or in as someone else, drops them (and fences the sends
-  // still out under the old session: a refusal that lands later restores nothing).
-  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) forgetHubDrafts();
+  // still out under the old session: a refusal that lands later restores nothing). #5160 (leader): the same login signing
+  // in again in this page gets its drafts back — hubDraftsSessionChanged parks them for that login (an older composer a
+  // tab kept has no such call: then they go, as before).
+  // M-4396: the room outboxes too (read through the namespace: a tab that kept an older hub-room-thread.js still links).
+  if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) {
+    const signed = (x) => (x && x.login ? `${x.login}\n${x.csrf || ""}` : null);
+    if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
+    else forgetHubDrafts();
+    hubRoomThread.forgetHubOutbox?.();
+  } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
   roomFavorites.configureHubFavorites?.(hubClient(), next);
@@ -344,7 +355,8 @@ export function HubPanel({ route }) {
   // are per room, so the id is kept per room: from a room detail once read, or lazily by reading that room
   // itself on its first live event while opted in.
   useEffect(() => {
-    if (!s || !s.login) return undefined;
+    // M-4398: a room's own window leaves the desktop notices to the page it was opened from (one notice, not two).
+    if (!s || !s.login || isHubPopout()) return undefined;
     const stop = startHubRoomNotifier({
       client: hubClient(), me: (rid) => { const id = rememberedMeId(rid); return id ? { id } : null; },
       setMe: (rid, m) => noteHubMeId(rid, m && m.id),
@@ -609,17 +621,17 @@ function directChatChoices(catalog) {
  * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新聊天
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
  */
-export async function openDirectChat(member, rooms = []) {
+export async function openDirectChat(member, rooms = [], pathFor = roomPath) {
   const id = member && member.id;
   if (!id) return false;
   const have = rooms.find((r) => r && r.kind === "direct" && !r.archived && (r.agent || r.legacy || {}).exposureId === id);
-  if (have) { navigate(roomPath(have.id)); return true; }
+  if (have) { navigate(pathFor(have.id)); return true; }
   const cat = await hubClient().catalog().catch(() => null);
   const it = directChatChoices(cat).find(x => x.exposure.id === id);
   if (!it) { toast(hw("errNotFound"), false); return false; }
   const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
   if (!r.ok) { toast(errText(r), false); return false; }
-  await refreshRoomsAfterWrite(); navigate(roomPath(r.room.id));
+  await refreshRoomsAfterWrite(); navigate(pathFor(r.room.id));
   return true;
 }
 
@@ -1090,6 +1102,20 @@ function HubChats() {
   useEffect(() => { linkHubChatCss(); }, []);
   const id = roomParam(), launch = viewParam() === "new";
   const opening = !id && !launch && !autoOpened();
+  // M-4398: a room's own window (hub-popout.js) — that conversation alone (the shell drops the rooms list), and the draft
+  // its opener offers, taken once this page knows who is signed in.
+  const pop = isHubPopout();
+  // The flag follows the address (Prism on #5221): set while the window shows its room, back off when it leaves it.
+  useLayoutEffect(() => { shellStore.set({ hubPopout: pop, ...(pop ? { drawer: false } : {}) }); return () => { if (pop) shellStore.set({ hubPopout: false }); }; }, [pop]);
+  useEffect(() => (pop && id && s?.login
+    ? receiveHubRoomDraft({ roomId: id, login: s.login, draftKey: () => (signedInAs() ? `room\n${signedInAs()}\n${id}` : null) })
+    : undefined), [pop, id, s?.login]);
+  // A room's own window keeps to windows: another room, a one-to-one chat and the Office open in it as windows too.
+  const pathFor = (rid) => (pop ? hubPopoutPath(rid) : roomPath(rid));
+  const viewPathFor = (rid, v) => (pop ? `${hubPopoutPath(rid)}${v === "office" ? "&view=office" : ""}` : roomViewPath(rid, v));
+  const toRoom = (rid) => navigate(pathFor(rid));
+  // The menu's window: this render's sign-in and draft key, and that sign-in still the page's when it moves the draft.
+  const rendered = signedInAs();
   useLayoutEffect(() => {
     if (!rs.loaded || autoOpened()) return;
     openedIn.add(thisWindow());
@@ -1103,10 +1129,18 @@ function HubChats() {
   // A room of a Hub with rooms: the shared thread with the room's store, composer and members panel (hub-room-thread.js).
   // M-4170: who "me" is in this room before (or without) its read — the row's own member id (a direct chat's: its asker, the
   // key its read names as me), else this page's last read of it — so a failed first read draws my messages as mine.
-  if (id && listed && !listed.legacy) return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
-    rooms=${rs.rooms} openRoom=${(rid) => navigate(roomPath(rid))} openDirect=${(m) => openDirectChat(m, rs.rooms)} goList=${() => navigate("/ui/hub")}
-    onLeft=${() => { void refreshRooms(); navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
-    view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => roomViewPath(id, v)} onView=${(v) => navigate(roomViewPath(id, v))} />`;
+  if (id && listed && !listed.legacy) {
+    const renderRoom = (listed, pane) => {
+      const id = listed.id;
+      return html`<${HubRoomPage} key=${`${signedInAs() || ""}\n${id}`} roomId=${id} pane=${pane} draftKey=${`room\n${signedInAs() || ""}\n${id}`} listed=${listed} Thread=${HubThread} client=${hubClient()} scope=${signedInAs() || ""} meId=${ownMemberId(listed) || rememberedMeId(id) || ""}
+        rooms=${rs.rooms} openRoom=${toRoom} openDirect=${(m) => openDirectChat(m, rs.rooms, pathFor)} goList=${() => (pop ? window.close() : navigate("/ui/hub"))}
+        openWindow=${pop || !rendered ? null : () => openHubRoomWindow({ roomId: id, draftKey: `room\n${rendered}\n${id}`, login: s?.login, signedIn: () => signedInAs() === rendered })}
+        onLeft=${() => { void refreshRooms(); if (pane.split) pane.close(); else navigate("/ui/hub"); }} onMe=${noteHubMeId} pinsOn=${roomPinsLive()} onRead=${beginRoomRead}
+        view=${viewParam() === "office" ? "office" : "chat"} officeHref=${(v) => viewPathFor(id, v)} onView=${(v) => navigate(viewPathFor(id, v))} />`;
+    };
+    return html`<${HubChatSplit} key=${rendered} primary=${listed} rooms=${rs.rooms} enabled=${!!rendered && !pop && viewParam() !== "office"}
+      go=${toRoom} renderRoom=${renderRoom} />`;
+  }
   if (id && room) return html`<${HubRoomView} key=${`${signedInAs() || ""}\n${id}`} room=${room} />`;   // M-4394: one sign-in's view (its draft)
   if (id) return html`<${HubRoomLoading} error=${rs.error} />`;
   if (opening && (!rs.loaded || recentRoom(rs.rooms))) return html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><div class="hub-home-pick center"><${Skeleton} variant="rows" lines=${4} /></div></div>`;
@@ -1328,6 +1362,7 @@ function HubRoomView({ room: given }) {
     setPanelOpen(panelOpenFor(panelKey));
     const off = panelStore.subscribe(() => setPanelOpen(panelOpenFor(panelKey)));
     const release = bindRoomFeedback({
+      panelKey,
       sharePage: roomPreviewSharing(hubClient(), given.id, "direct", s?.features?.includes("preview-shares-v1")),
       findMsg: (key) => store.messages().find((x) => msgKey(x) === key) || null,
       addLine: (line) => setDraft((d) => draftWithLine(d, line)),
@@ -1375,7 +1410,10 @@ function HubRoomView({ room: given }) {
     holdSend(sendHold, true);
     let r;
     try { r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {}); }
-    finally { queueMicrotask(() => holdSend(sendHold, false)); }   // after a refusal has put the draft back (below)
+    finally {
+      // An older composer module has no send token to release.
+      queueMicrotask(() => { hubComposer.finishHubDraftSend?.(draftKey, since); holdSend(sendHold, false); });
+    }
     setSending(false);
     if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
@@ -1515,7 +1553,27 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       if (high > view && sc.scrollTop >= 96) return;
       void store.older();
     };
-    const off = store.subscribe(() => { thread.render(store.messages()); maybeOlder(); });
+    // Keep the live region outside the redrawn log. Separate additions let the same author speak twice.
+    const announcements = doc.createElement("div");
+    announcements.className = "sr-only hub-announcements";
+    announcements.setAttribute("role", "status");
+    announcements.setAttribute("aria-live", "polite");
+    announcements.setAttribute("aria-atomic", "false");
+    announcements.setAttribute("aria-relevant", "additions");
+    host.current.append(announcements);
+    let clearAnnouncements;
+    const off = store.subscribe((incoming, arrivals) => {
+      thread.render(store.messages()); maybeOlder();
+      for (const row of arrivals || []) thread.enter?.(row);
+      for (const { sender, reply } of incoming || []) {
+        const line = doc.createElement("div");
+        line.textContent = reply ? t("chat.a11yReplied", sender || name) : hc("incoming", sender);
+        announcements.append(line);
+        if (announcements.childElementCount > 20) announcements.firstElementChild.remove();
+        clearTimeout(clearAnnouncements);
+        clearAnnouncements = setTimeout(() => { announcements.textContent = ""; }, 10000);
+      }
+    });
     // M-4394: Wrap on any code block wraps this thread's code (and every other Hub thread's), as the Fleet chat does.
     const onWrap = (on) => list.classList.toggle("wrap-code", !!on);
     const wrapSet = codeWrapListeners(); wrapSet.add(onWrap);
@@ -1575,6 +1633,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       offActions(); offQuote(); offCells();
       paging = false;
       off(); offOpt(); offPanel(); wrapSet.delete(onWrap); sc.removeEventListener("scroll", onScroll); list.removeEventListener("click", thread.onClick);
+      clearTimeout(clearAnnouncements); announcements.remove();
       thread.dispose(true); list.remove(); th.current = null; if (threadRef && threadRef.current === thread) threadRef.current = null;
     };
   }, [store]);
@@ -2308,4 +2367,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }

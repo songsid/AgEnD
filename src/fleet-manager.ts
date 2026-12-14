@@ -70,6 +70,7 @@ import type { RequestContextLaunchIdle, RequestContextLaunchRetirement } from ".
 import { requestContextDigest } from "./request-context-store.js";
 import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
+import { updateRequestContextMode } from "./update-request-context.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
 import type { RequestContextStartPreparation, RequestContextDaemonWork } from "./request-context-start.js";
@@ -198,11 +199,13 @@ import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
 import { AgentSecretError, agentSecretSavedLine, validSecretName } from "./agent-secrets.js";
-import { agentSecretStore } from "./agent-secret-target.js";
+import { agentSecretStore, localSecretAgent } from "./agent-secret-target.js";
+import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { migrateAgentSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
 import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
+import { AGENT_SECRET_EXPECTED_LABEL, AGENT_SECRET_FIELD_LIMIT } from "./agent-secret-segments.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
@@ -311,7 +314,8 @@ import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./schedul
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
-import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
+import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel, statuslineEffort } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
 import { WebhookEmitter } from "./webhook-emitter.js";
@@ -515,12 +519,14 @@ import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback
 import { admitProfileLogin, LoginController, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
+import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
+import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
 import { cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
-import { createStructuredSignInTransport } from "./structured-signin-transport.js";
+import { createStructuredSignInTransport, structuredSignInEnvironment } from "./structured-signin-transport.js";
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
@@ -547,7 +553,7 @@ import type { InstanceState, InstanceStateSnapshot, InteractionOwner, Interactio
 import type { RemoteCardAction, RemoteCardOutcome } from "./remote-card-answer.js";
 import { redactSecrets } from "./tool-progress.js";
 import { idleGateTimeoutLog } from "./idle-gate-log.js";
-import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
+import { DEFAULT_STUCK_TIMEOUT_MS, INPUT_ROUTES, readLastInboundAt, type Daemon, type OwnSwitchOutcome } from "./daemon.js";
 import type { InstanceRunner } from "./adapters/types.js";
 import { cancelRunner, capabilitiesOf, processStatusOf, requestContextTmuxRunner, requestContextTmuxRunnerOrSkip } from "./adapters/registry.js";
 import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
@@ -565,7 +571,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -692,7 +698,8 @@ type ReconcileObserver = (
   error?: string,
 ) => void;
 import { kiroHome } from "./backend/kiro-kas-store.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -1836,8 +1843,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async startUpdateHandback(nonce = process.env.AGEND_UPDATE_HANDOFF ?? "", waitMs = 15_000, sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))): Promise<void> {
     if (!/^[0-9a-f]{32}$/.test(nonce)) return;
     const own = { nonce, pid: process.pid };
-    const mine = (a: UpdateAttemptRecord) => a.stage === "abandoning"
-      && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === "old" && g.nonce === nonce) === true;
+    // The way back's restarted generation: abandon's `old`, or (S-261, the #5177 proof run) a rollback's `rollback` — the
+    // previous version restarted after a trial that didn't prove itself takes the held work back the same way.
+    const wayBack = (a: UpdateAttemptRecord) => a.stage === "abandoning" ? "old" : a.stage === "rolling-back" ? "rollback" : null;
+    const mine = (a: UpdateAttemptRecord) => { const gen = wayBack(a);
+      return gen !== null && (a.fleets as { gen: string; nonce: string }[] | undefined)?.some(g => g.gen === gen && g.nonce === nonce) === true; };
     const until = performance.now() + waitMs;
     for (;;) {
       const read = readUpdateJournal(this.dataDir);
@@ -2352,10 +2362,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On). Request-context isn't on this
-   * line yet (#4519), so nothing can be On; #4519's wiring replaces this with its installation state (S-261's gate).
+   * S-230's request-context mode for the barrier (gate (b): never hold a turn while On; S-261). On when this fleet's own
+   * publication serves (active or draining) or the persisted installation says so; an unreadable state counts as On.
+   * Asked only on `barrier.arm` and the idle question, never on the tick.
    */
-  private updateRequestContextOn(): boolean { return false; }
+  private updateRequestContextOn(): boolean {
+    const live = requestContextInstalledMode(this.requestContextPolicy);
+    if (live === "active" || live === "draining") return true;
+    return updateRequestContextMode(this.dataDir) !== "off";
+  }
 
   private updateControlTick(): void {
     if (this.shuttingDown) return;
@@ -2458,6 +2473,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         handOffInFlight: this.handOffsInFlight.has(name),
         ipcConnectInFlight: this.ipcConnectInFlight.has(name) || this.ipcReconnectInFlight.has(name),
         pendingIdleGated: this.hasPendingIdleGatedDelivery(name), webEchoTail: this.webChannelEchoTails.has(name),
+        pasteQueued: this.daemons.get(name)?.hasQueuedPaste?.() === true,
       };
     });
     return {
@@ -3039,6 +3055,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }):null,
       warn:(message,error)=>this.logger.warn({err:error},message),
       removed:name=>this.nativeInstanceRemoved(name),
+      commitRemoval:(name,persist)=>this.commitInstanceRemoval(name,persist),
       paneCurrent:name=>this.daemons.get(name)?.nativePaneCurrent?.() === true,
       verifyLocalWorkspace: cwd => {
         if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
@@ -4802,6 +4819,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
                   && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
             },
             deliver: input => this.deliverHubQuestion(input),
+            stopHubTurn: (agent, cid, current) => this.stopWithdrawnHubTurn(agent, cid, current),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
             // attachments-v1: a question's files go into the agent's inbox; an answer's come from its own paths.
@@ -5288,6 +5306,32 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
     else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent, null, background ?? undefined); }   // M-4279: not the one still waiting
+  }
+  /**
+   * M-4399 PR2: the Hub says the asker withdrew the question on `correlationId`. The agent's daemon decides (Prism #5158):
+   * it interrupts only while its own live Hub answer turn is exactly that question, checked and keyed under its pane
+   * write lock, and says whether the key was really sent — nothing else changes (no queued message dropped, no other
+   * question settled; the turn's end arrives from the daemon as usual). One plain line in the owner's chat for this
+   * agent, only once the stop is confirmed. Any other case: unchanged, logged.
+   */
+  private async stopWithdrawnHubTurn(agent: string, correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "dropped" | "not-current" | "unavailable"> {
+    const daemon = this.daemons.get(agent);
+    if (!daemon?.stopWithdrawnHubTurn || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
+    let outcome: "stopped" | "dropped" | "not-current" | "no-key";
+    try { outcome = await daemon.stopWithdrawnHubTurn(correlationId, current); }
+    catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the interrupt failed"); return "unavailable"; }
+    // M-4399 PR3: still waiting in the agent's queue, so it never reaches the agent: logged by the daemon, no owner line.
+    if (outcome === "dropped") return "dropped";
+    if (outcome !== "stopped") return outcome === "no-key" ? "unavailable" : "not-current";
+    // Prism #5158 round 2: the line goes to this daemon's own chat only — not to a replacement that took the name meanwhile.
+    if (this.daemons.get(agent) !== daemon) {
+      this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped; the agent was replaced since, so no line");
+      return "stopped";
+    }
+    try { this.notifyInstanceTopic(agent, t("inst.hub_question_withdrawn")); }
+    catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the owner's line could not be posted"); }
+    this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped");
+    return "stopped";
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
@@ -6612,7 +6656,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const generation = this.settingsGeneration;
     const current = (): boolean => !this.shuttingDown && this.settingsGeneration === generation;
     const baselines = this.settingsBaselineReader = new SettingsBaselines({ dataDir: this.dataDir, configPath: () => this.configPath,
-      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown],
+      config: () => this.fleetConfig, current: () => [this.settingsGeneration, this.settingsRuntimeRevision, this.shuttingDown, codexHostSelection(this.dataDir)],
       generalLocation: input => this.previewGeneralLocation(input),
       requestContextControl: () => this.requestContextControl?.snapshot() ?? null,
       hubMembership: raw => hubMembershipSettings(raw),
@@ -8162,6 +8206,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private secretNoticeTimer: ReturnType<typeof setInterval> | null = null;
 
+  // A backend must prove direct and room input ownership separately before opt-in.
+  hubSecretProofs(_name: string): SecretProofs { return { directProof: false, roomProof: false }; }
+
+  resetHubReception(name: string, config: InstanceConfig): void {
+    if (!validSecretName(name) || !localSecretAgent(config)) return;
+    const proofs = () => this.hubSecretProofs(name);
+    // Keep creation independent of an unused feature on unsupported hosts.
+    if (!proofs().directProof && !new AgentSecretStore(this.dataDir, name).ownerSettings(false, () => true)) return;
+    const store = agentSecretStore(this.dataDir, { ...this.fleetConfig?.instances, [name]: config }, name);
+    const policy = hubReception(store, proofs);
+    if (!proofs().directProof && !policy.current()) return;
+    if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+    policy.reset();
+  }
+
   agentSecretWritesHeld(): boolean { return !!this.updateTrial; }
 
   private startAgentSecrets(fleet: FleetConfig): void {
@@ -8205,7 +8264,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const [, personName, platform, userId] = who as unknown as [string, string, string, string];
     const where: SecretAskWhere = platform === "dc" ? "discord" : platform === "tg" ? "telegram" : "web";
     let adapterId = "web";
-    let botUsername: string | null = null;
+    const { purpose, expects, level, reason } = raw as Record<string, unknown>;
+    const shortText = (v: unknown): v is string => typeof v === "string" && !!v.trim() && v.length <= 300;
+    if ((purpose !== undefined && !shortText(purpose)) ||
+        (expects !== undefined && (!Array.isArray(expects) || expects.length > AGENT_SECRET_FIELD_LIMIT ||
+          !expects.every(field => typeof field === "string" && AGENT_SECRET_EXPECTED_LABEL.test(field)))) ||
+        (level === undefined ? reason !== undefined : level !== "secret" || !shortText(reason))) {
+      return { error: "secret_request: use a short purpose, expected field labels, and a reason if suggesting level secret" };
+    }
     if (where !== "web") {
       if (outAdapter.type !== where || typeof outAdapter.id !== "string") {
         return { error: where === "discord" ? "secret_request for a Discord person goes in a Discord chat" : "secret_request for a Telegram person goes in a Telegram chat" };
@@ -8216,18 +8282,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // S-372 (Fable #5038): the web answer needs a verified administrator; anyone else's ask would only wait 15 minutes.
       return { error: `secret_request: ${personName} can't send a secret from the web (only a verified administrator can), so they can't be asked` };
     }
-    // §4.4: on Telegram the value is sent privately — a group's button opens the person's private chat with this bot
-    // (`/start sr_<id>`, so its username is needed); in that private chat itself the button asks there directly.
-    const tgPrivate = where === "telegram" && String(args.chat_id ?? "") === userId;
-    if (where === "telegram" && !tgPrivate) {
-      const username = this.worlds.get(adapterId)?.botUsername;
-      if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return { error: "secret_request: this Telegram bot's username isn't known yet; try again in a minute" };
-      botUsername = username;
+    // Never create an exposure or send a sign-in link. Only use the configured, live named origin.
+    let dashboard: string | undefined;
+    if (where !== "web" && publicLinkNamedHostname(this.fleetConfig?.web)) {
+      const open = this.publicWebLink?.openSignin();
+      if (open) {
+        const url = new URL(open.url);
+        if (url.protocol === "https:" && url.hostname === this.fleetConfig?.web?.public_link?.hostname) dashboard = url.origin + "/ui/chat/" + encodeURIComponent(instance);
+      }
     }
-    let replaces: boolean;
-    try { replaces = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance).list(!this.agentSecretWritesHeld()).some(row => row.name === name); }
+    let existing;
+    try {
+      existing = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, instance)
+        .list(!this.agentSecretWritesHeld(), true).find(row => row.name === name);
+      if (existing?.state === "broken") return { error: "secret_request: unreadable secret" };
+    }
     catch { return { error: "secret_request: this agent can't keep secrets here" }; }
-    const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
+    const replaces = !!existing;
+    const made = this.secretRequests().create({ instance, name, replaces,
+      ...(existing ? { expectedRevision: existing.revision, level: existing.level } : {}),
+      ...(purpose ? { purpose } : {}), ...(expects ? { expects } : {}), ...(shortText(reason) ? { reason } : {}),
+      person: { adapterId, userId, name: personName },
       place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
     if ("refused" in made) return { error: made.refused === "pending"
       ? `secret_request: ${personName} hasn't answered your last ask yet; wait for it (it ends after 15 minutes)`
@@ -8237,30 +8312,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       + (where === "web" && outAdapter.type ? ` ${t("secret.ask_on_web")}` : "");
     this.secretAskTexts.set(made.id, { text: agentText, where });
     return { request: made, text: agentText ? `${agentText}\n\n${line}` : line, where,
-      button: where === "discord" || tgPrivate ? { id: `${SECRET_ASK_BUTTON_PREFIX}${made.id}`, label: t("secret.ask_button") } : null,
-      urlButton: botUsername ? { label: t("secret.ask_button"), url: `https://t.me/${botUsername}?start=sr_${made.id}` } : null };
+      button: where !== "web" && !dashboard ? { id: `${SECRET_ASK_BUTTON_PREFIX}${made.id}`, label: t("secret.ask_button") } : null,
+      urlButton: dashboard ? { label: t("secret.ask_button"), url: dashboard } : null };
   }
 
   /**
    * §4.1: an answer to ask `id` — from its person only, once; the value goes to the saver and nowhere else. The agent
    * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
    */
-  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
+  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string; ownerAdapter?: string; savedBy?: string },
+    value: unknown, level?: "secret" | "top_secret")
     : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }> {
     if (this.agentSecretWritesHeld()) return { refused: "updating" };
     const store = this.secretRequests();
-    const r = store.claim(id, actor);
+    const target = store.get(id)?.person.adapterId;
+    const adapterId = actor.adapterId === "web" && target !== "web" ? actor.ownerAdapter : actor.adapterId;
+    if (target && !adapterId) return { refused: "not_for_you" };
+    const r = store.claim(id, { adapterId: adapterId ?? "web", userId: actor.userId });
     if ("refused" in r) return { refused: r.refused };
     let saved: ReturnType<AgentSecretStore["put"]>;
     try {
       const store = agentSecretStore(this.dataDir, this.fleetConfig?.instances ?? {}, r.instance);
-      saved = store.put(r.name, value, { replace: true, savedBy: `${actor.adapterId}:${actor.userId}` });
+      saved = store.put(r.name, value, { replace: r.replaces, expectedRevision: r.expectedRevision,
+        level, expects: r.expects, savedBy: actor.savedBy ?? `${actor.adapterId}:${actor.userId}` });
     } catch (err) {
       store.release(id);
       const code = err instanceof AgentSecretError ? err.code : "write";
       return { refused: code === "invalid_value" || code === "folder" ? code : "write" };
     }
     if (!store.settle(id)) return { refused: "gone" };
+    r.level = saved.level;
     this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
       agentSecretSavedLine(r.person.name, r.name, saved.level, true));
     await this.endSecretRequest(r).catch(() => {});
@@ -8275,66 +8356,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
         `🔒 ${r.person.name} didn't answer your ask for the secret "${r.name}" within 15 minutes.`);
     }
-    const personAdapter = r.person.adapterId === "web" ? null : this.worlds.get(r.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
-    try { personAdapter?.disarmSecretCapture?.(r.id); } catch { /* the capture also ends by its own deadline */ }
     this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : this.worlds.get(r.place.adapterId)?.adapter.type === "telegram" ? "telegram" : "discord") } });
     if (r.place.adapterId === "web" || !r.messageId) return;
     const adapter = this.worlds.get(r.place.adapterId)?.adapter ?? (r.place.adapterId === this.getPrimaryAdapterId() ? this.adapter : null);
-    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) : t("secret.ask_expired", r.name);
+    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) + " " + t(r.level === "secret" ? "secret.level_normal" : "secret.level_top") : t("secret.ask_expired", r.name);
     await adapter?.editMessageRemoveButtons?.(r.place.chatId, r.messageId, kept?.text ? `${kept.text}\n\n${line}` : line, r.place.threadId);
   }
 
-  /**
-   * §4.3: a Discord click on an ask's button (before anything acknowledged it: the form must be the click's first
-   * answer). The person it is for gets the form; anyone else is told privately whose it is.
-   */
-  private onSecretRequestClick(adapterId: string, e: { id: string; userId: string; showModal(title: string, label: string): void; notice(text: string): void }): void {
-    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
-    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
-    e.showModal(t("secret.ask_form_title", r.instance), r.name);
-  }
-  /** §4.3: the form's answer. Its value goes to answerSecretRequest and nowhere else (never a log, never an event). */
-  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string, ifNotDeleted?: string): void }): Promise<void> {
-    const asked = this.secretRequests().get(e.id)?.person.name ?? "";
-    const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
-    // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
-    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "updating" ? t("secret.updating") : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
-      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
-  }
-  /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
-  private onSecretRequestStart(adapterId: string, e: { id: string; userId: string; begin(prompt: string, cancelLabel: string): void; notice(text: string): void }): void {
-    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
-    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
-    e.begin(t("secret.tg_prompt", r.name), t("secret.tg_cancel"));
-  }
-  /** §4.4: a capture ended unanswered (Cancel, or a command): the person is told nothing was saved; the ask stays open. */
-  private onSecretCaptureEnd(e: { id: string; userId: string; notice(text: string): void }): void {
-    const r = this.secretRequests().get(e.id);
-    if (r) e.notice(t("secret.tg_stopped", r.name));
-  }
+  /** Old buttons and hosts without a configured HTTPS origin provide instructions only. */
   private bindSecretRequestEvents(adapter: { on(event: string, fn: (...a: never[]) => void): unknown }, adapterId: string, isCurrentAdapter: () => boolean): void {
-    adapter.on("secret_request_click", ((e: Parameters<FleetManager["onSecretRequestClick"]>[1]) => {
-      if (!isCurrentAdapter()) return;
-      try { this.onSecretRequestClick(adapterId, e); } catch { /* the click shows Discord's own failure */ }
-    }) as never);
-    adapter.on("secret_request_submit", ((e: Parameters<FleetManager["onSecretRequestSubmit"]>[1]) => {
-      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone"), t("secret.tg_delete_yourself")); return; }
-      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed"), t("secret.tg_delete_yourself")); } catch { /* gone */ } });
-    }) as never);
-    adapter.on("secret_request_start", ((e: Parameters<FleetManager["onSecretRequestStart"]>[1]) => {
+    adapter.on("secret_request_click", ((e: { id: string; userId: string; notice(text: string): void }) => {
       if (!isCurrentAdapter()) { e.notice(t("secret.ask_gone")); return; }
-      try { this.onSecretRequestStart(adapterId, e); } catch { try { e.notice(t("secret.ask_failed")); } catch { /* gone */ } }
-    }) as never);
-    adapter.on("secret_capture_end", ((e: Parameters<FleetManager["onSecretCaptureEnd"]>[0]) => {
-      try { this.onSecretCaptureEnd(e); } catch { /* nothing was saved either way */ }
+      const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+      if ("refused" in r) {
+        e.notice(r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone"));
+        return;
+      }
+      e.notice(t("secret.open_dashboard", r.instance));
     }) as never);
   }
 
-  /**
-   * M-4302 §4.1: who a secret ask may name on a platform — a fleet admin there or someone its connection lets speak,
-   * never a fleet bot. Unlike {@link mayAnswerReplyButtons} there is no ClassicBot-room shortcut: an ask goes to one
-   * known person, never to a bystander in the room.
-   */
   /**
    * S-372: whether a web person could ever answer a secret ask — the answer route takes only a web-verified session
    * (handleSecretRequestAnswer): never a guest; the host operator ("web-user") only on a web-only fleet; an account only
@@ -8347,8 +8388,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   private mayBeAskedForSecret(adapterId: string, userId: string): boolean {
     if ([...this.worlds.values()].some(w => w.botUserId && w.botUserId === userId)) return false;
-    const access = this.worlds.get(adapterId)?.accessManager ?? (adapterId === this.getPrimaryAdapterId() ? this.accessManager : null);
-    return this.isFleetAdmin(userId, adapterId) || !!access?.isAllowed(userId);
+    return this.isFleetAdmin(userId, adapterId);
   }
 
   /**
@@ -11785,7 +11825,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
       env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim && !claim.receiptless ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
-        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
+        // Prism #5177: every owned launch names its receipt, so an updater refused before it holds the home lock fails only
+        // that record, never another updater's.
+        ...(own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt) } : {}),
+        ...(goBack && own ? { [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
     });
     } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
@@ -18785,9 +18828,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ipc: InstanceClient = native
       ? new NativeDaemonClient(daemon as Daemon /* a native pane is always the tmux runner, which is a Daemon */, () => this.daemons.get(name) === daemon && (!this.instanceIpcClients.has(name) || this.instanceIpcClients.get(name) === ipc))
       : new IpcClient(sockPath);
+    // M-4418: every input this Fleet writes to the daemon process carries the next number of that process's sequence
+    // (on whichever of its clients), so a later probe can prove each one arrived (stampInputs).
+    this.stampInputs(name, ipc);
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      this.ipcClientGen.set(name, (this.ipcClientGen.get(name) ?? 0) + 1);   // M-4418
       // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
       // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
       { const wrote = this.wroteToDaemon.get(name); if (wrote && wrote === this.daemons.get(name)) this.ipcStreamUncertain.set(name, wrote); }
@@ -18908,7 +18955,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "sub_topic_quiet") {
           // M-4350: the answer to a sub-topic quiet probe (subTopicQuietProbe), by its id.
           const waiter = typeof msg.id === "string" ? this.subTopicQuietWaiters.get(msg.id) : undefined;
-          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER }); }
+          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER,
+            ...(typeof msg.inputsThrough === "number" ? { inputsThrough: msg.inputsThrough } : {}) }); }
         } else if (msg.type === "instance_state" || msg.type === "instance_state_response") {
           this.cacheInstanceExecutionState(name, msg);
           if (msg.type === "instance_state_response") {
@@ -19218,23 +19266,67 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
-  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
+  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number; inputsThrough?: number }) => void>();
   /** The daemon each instance's last Fleet write went to (M-4350). */
   private wroteToDaemon = new Map<string, unknown>();
   /** A daemon whose IPC client was replaced after a write to it: its stream can't be proven while it runs (M-4350). */
   private ipcStreamUncertain = new Map<string, unknown>();
+  /** M-4418: the last input number this Fleet stamped for each daemon process (its object: one per incarnation). */
+  private inputsStamped = new WeakMap<object, number>();
+  /** M-4418: the last numbered input written to each instance: its number, and the operation token it carried (if any). */
+  private lastStampedInput = new Map<string, { n: number; op: string | null }>();
+  /** M-4418: each instance's client installs, counted — a proof stands only for the client (and install) it was asked on. */
+  private ipcClientGen = new Map<string, number>();
+  /**
+   * No input stamped for this instance since `mark` — or, once the conclusion itself was handed off, its own write as the
+   * one after it (known by its operation token, set by that hand-off; never by its words: another input with the same
+   * text is another input, Prism on #5166). Before the send no write is excused.
+   */
+  private stampedSinceProof(name: string, mark: number, op: string): boolean {
+    const now = this.inputsStampedNow(name), last = this.lastStampedInput.get(name);
+    return now === mark || (now === mark + 1 && last?.n === now && last.op === op);
+  }
+  /** The highest input number stamped for this instance's current daemon (0: none yet). */
+  private inputsStampedNow(name: string): number { const d = this.daemons.get(name); return d && typeof d === "object" ? this.inputsStamped.get(d) ?? 0 : 0; }
+  /**
+   * Each input this client writes (every turn-producing route, INPUT_ROUTES) carries the next number of the daemon process
+   * the client was installed for. A client whose process has been replaced writes no more input: its number would be one
+   * the new process never sees (Prism on #5166).
+   */
+  private stampInputs(name: string, ipc: InstanceClient): void {
+    const daemon = this.daemons.get(name), raw = ipc.send.bind(ipc);
+    ipc.send = (m: unknown) => {
+      const msg = m as Record<string, unknown> | null;
+      if (!msg || typeof msg !== "object" || !INPUT_ROUTES.has(msg.type as string)) return raw(m);
+      if (!daemon || typeof daemon !== "object" || this.daemons.get(name) !== daemon) return false;
+      const n = (this.inputsStamped.get(daemon) ?? 0) + 1;
+      const ok = raw({ ...msg, inputSeq: n });
+      // Prism on #5166: written to this process, whatever the path (a direct steer, btw or raw send too) — a reconnect
+      // after it is then unproven until the drain proof covers this number.
+      if (ok) {
+        this.inputsStamped.set(daemon, n); this.wroteToDaemon.set(name, daemon);
+        // Which operation wrote it (a sub-topic conclusion's own hand-off carries its token): never what it said.
+        const op = (msg.meta as Record<string, unknown> | undefined)?.sub_topic_op;
+        this.lastStampedInput.set(name, { n, op: typeof op === "string" ? op : null });
+      }
+      return ok;
+    };
+  }
   /**
    * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
    * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
    * still buffered when the probe was sent. Null: no answer in `waitMs` (or no connection).
    */
-  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number } | null> {
+  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number; inputsThrough?: number; sentThrough: number; client: unknown; gen: number } | null> {
     const ipc = this.instanceIpcClients.get(name);
     if (!ipc?.connected) return Promise.resolve(null);
     const id = `sub-topic-quiet-${randomUUID()}`;
+    // M-4418: the inputs stamped when the probe goes (synchronously, with the send): every one must have arrived for the
+    // answer to prove the daemon's streams drained. One written after it is no part of the proof.
+    const sentThrough = this.inputsStampedNow(name), gen = this.ipcClientGen.get(name) ?? 0;
     return new Promise(resolve => {
       const timer = setTimeout(() => { this.subTopicQuietWaiters.delete(id); resolve(null); }, waitMs);
-      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve(answer); });
+      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve({ ...answer, sentThrough, client: ipc, gen }); });
       if (!ipc.send({ type: "sub_topic_quiet_probe", id })) { clearTimeout(timer); this.subTopicQuietWaiters.delete(id); resolve(null); }
     });
   }
@@ -19284,15 +19376,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
       }),
       // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
-      tell: async (name, text, opts) => { let pinned: unknown = null; return (await this.deliverToInstance(name, {
+      tell: async (name, text, opts) => { let pinned: unknown = null, pinnedMark = -1, pinnedGen = -1; const op = randomUUID(); return (await this.deliverToInstance(name, {
         type: "fleet_inbound", content: text, targetSession: name,
-        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
+        meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "", sub_topic_op: op },
       }, {
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
         // The close still current, and once the probe has proven a stream, that same client to the very hand-off (the
         // send checks this and takes its client in one step): a reconnect after the proof sends nothing.
-        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || this.instanceIpcClients.get(name) === pinned) } : {}),
+        // Prism on #5166: and no input stamped since the proof (a raw paste on that same client, during the hand-off's
+        // last awaits, would go before the conclusion and its reply be taken for it) — the conclusion's own write aside.
+        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || (this.instanceIpcClients.get(name) === pinned
+          && (this.ipcClientGen.get(name) ?? 0) === pinnedGen && this.stampedSinceProof(name, pinnedMark, op))) } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
@@ -19314,15 +19409,42 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // may still be buffered there, and no probe on this one can order it — a later write doesn't change that.
             // No conclusion then.
             if (this.ipcStreamUncertain.has(name) && this.ipcStreamUncertain.get(name) === this.daemons.get(name)) {
-              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
-              return false;
+              // M-4418: proven again when the daemon says every input this Fleet stamped for it before the probe has
+              // arrived (on any of its streams) — then nothing is buffered on the replaced one. A gap: no conclusion.
+              // Prism on #5166: the proof stands only for the client it was asked on, in that install (a reconnect since is
+              // another stream), and it must cover every input stamped up to now, not only up to the probe.
+              const uncertain = this.ipcStreamUncertain.get(name), proof = await this.subTopicQuietProbe(name, 2000);
+              if (opts.stillCurrent && !opts.stillCurrent()) return false;
+              const proven = !!proof && typeof proof.inputsThrough === "number" && proof.sentThrough > 0
+                && proof.inputsThrough >= Math.max(proof.sentThrough, this.inputsStampedNow(name))
+                && this.instanceIpcClients.get(name) === proof.client && (this.ipcClientGen.get(name) ?? 0) === proof.gen
+                && this.daemons.get(name) === uncertain && this.ipcStreamUncertain.get(name) === uncertain;
+              if (!proven) {
+                // An older daemon (no numbers) proves nothing, now or later; a gap may still fill, until the close's time.
+                if (!proof || typeof proof.inputsThrough !== "number" || this.shuttingDown || performance.now() >= until
+                  || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
+                  this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after a delivery");
+                  return false;
+                }
+                await new Promise<void>(res => setTimeout(res, 500));
+                continue;
+              }
+              this.ipcStreamUncertain.delete(name);
+              this.logger.info({ instance: name, through: proof.inputsThrough }, "The sub-topic child's reconnected stream drained: every earlier input arrived");
+              continue;
             }
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
             const answer = await this.subTopicQuietProbe(name, 2000);
             if (opts.stillCurrent && !opts.stillCurrent()) return false;
             const seen = this.instanceStateCache.get(name);
-            if (answer?.empty && this.instanceIpcClients.get(name) === ipc && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
-              pinned = ipc; opts.onInput!(Date.now()); return true;
+            // Prism on #5166: the proof binds the input numbers too — no input stamped since the probe went (else asked again
+            // below, within the close's time),
+            // and a daemon that numbers says every one arrived; the send's fence then keeps that mark to the hand-off.
+            const mark = this.inputsStampedNow(name);
+            if (answer?.empty && mark === answer.sentThrough && this.instanceIpcClients.get(name) === ipc && answer.client === ipc && (this.ipcClientGen.get(name) ?? 0) === answer.gen
+              && (typeof answer.inputsThrough !== "number" || answer.inputsThrough >= mark)
+              && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
+              pinned = ipc; pinnedMark = mark; pinnedGen = answer.gen; opts.onInput!(Date.now()); return true;
             }
             const daemon = this.daemons.get(name);
             if (!told && performance.now() - began > 10_000) {
@@ -23028,6 +23150,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   getSettingsConfigPath(): string { return this.configPath; }
 
+  commitInstanceRemoval(name: string, persist: () => void): void {
+    if (validSecretName(name) && process.platform !== "win32") {
+      const store = new AgentSecretStore(this.dataDir, name);
+      const purged = store.removePartition(persist, () => {
+        if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+      });
+      if (!purged) this.logger.warn({ name }, "A removed agent's detached secret store needs cleanup");
+    } else persist();
+    for (const request of this.secretRequestsStore?.forgetInstance(name) ?? []) {
+      this.secretAskTexts.delete(request.id);
+      const adapter = this.worlds.get(request.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
+      try { adapter?.disarmSecretCapture?.(request.id); } catch { /* The now-closed request refuses its value. */ }
+    }
+  }
+
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {
       execution?.assert();assertExplicitInstanceRemoval(authorization);assertRemovalGranted(authorization,name);
@@ -23094,7 +23231,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
       }
     };
-    const checkWorktree = !authorization.discardChanges && !!this.fleetConfig?.instances[name]?.worktree_source;
+    const checkWorktree = (!authorization.discardChanges || authorization.expectedWorktree !== undefined) && !!this.fleetConfig?.instances[name]?.worktree_source;
     const inCommit = authorization.stillGranted || checkWorktree ? cleanUp : undefined;
     if (!inCommit) { if (execution) execution.mutate(cleanUp); else cleanUp(); }
     // Capture instance dir BEFORE lifecycle.remove, which deletes the instance
@@ -25121,7 +25258,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend === "claude-code") return this.credentialProfileOf(name, "claude-code") ?? "default";
     if (backend === "codex") return "unrecorded";
     if (backend === "kiro-cli") return this.credentialProfileOf(name, "kiro-cli") ?? "default";
-    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "antigravity") return "default";
+    if (backend === "antigravity") return this.credentialProfileOf(name, backend) ?? "default";
+    if (backend === "grok" || backend === "muse" || backend === "opencode") return "default";
     return undefined;
   }
   /** #2122 §10: a Kiro instance with a credential profile writes its classic store in that profile's home. */
@@ -25140,7 +25278,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   async usageReport(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup; only?: string }): Promise<import("./usage-report.js").UsageReport> {
     const { buildUsageReport } = await import("./usage-report.js");
-    const data = await this.cacheServiceFor().usageData();
+    const data = await this.cacheServiceFor().usageData(params.range.kind === "hours" ? params.range : undefined);
     const team = new Map<string, string>();
     for (const [t, cfg] of Object.entries(this.fleetConfig?.teams ?? {})) for (const m of cfg?.members ?? []) if (!team.has(m)) team.set(m, t);
     const now = Date.now();
@@ -25204,7 +25342,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2122 §10 step 4: muse keeps sessions under $XDG_DATA_HOME/muse (else ~/.local/share/muse), as muse.ts reads them.
       // #2122 §10 step 5: OpenCode's database, under XDG_DATA_HOME as opencode resolves it.
       // #2122 §10 step 6: agy's conversations, under ~/.gemini as the antigravity backend reads its settings.
-      antigravityDir: () => join(homedir(), ".gemini", "antigravity-cli", "conversations"),
+      antigravityDir: profile => profile === "default" ? join(credentialHomeSpec("antigravity")!.sharedRoot(), "conversations")
+        : join(credentialProfileStoreHome(this.dataDir, "antigravity", profile), "conversations"),
       // The version AgEnD's CLI probe last recorded for agy: its cache file, whatever its age (never runs agy).
       antigravityVersion: () => this.lastRecordedCliVersion("antigravity"),
       opencodeDbPath: () => join(process.env.XDG_DATA_HOME?.trim() || join(homedir(), ".local", "share"), "opencode", "opencode.db"),
@@ -28613,6 +28752,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !this.shuttingDown && typeof record.handle === "string" && this.webSessions?.findByHandle(record.handle) === owner
       && this.isLocalAdminSession(record.handle);
   }
+  /** Authenticate the subscription in the same clean environment as the sign-in child. */
+  private checkClaudeSubscription(profileEnv?: Record<string, string>): Promise<AuthCheckResult> {
+    const env = { ...structuredSignInEnvironment(process.env), ...profileEnv };
+    return checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!, env, claudeSubscriptionArgs(env), true);
+  }
+
   /** #2599: default-account controls share the exact writer reservation with chat/profile/install. */
   get browserBackendSignIns(): BrowserBackendSignIns {
     return this.browserBackendSignInsInstance ??= new BrowserBackendSignIns({
@@ -28624,7 +28769,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           (await this.isCliInstalledOffLoop(backend)) ? backend : null));
         return found.filter((backend): backend is typeof ONBOARDING_BACKENDS[number] => backend !== null);
       },
-      checkAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
+      checkClaudeAgentAuth: () => checkAuthStatus(LOGIN_FLOWS["claude-code"]!.authCheck!),
+      checkAuth: backend => backend === "claude-code" ? this.checkClaudeSubscription() : checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checkConsoleAuth: backend => checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!),
       checklistChanged: () => this.needsYou?.poke(),
       accountsPage: true,   // Settings → Accounts starts what the registry says can be driven (Antigravity: `agy acp --login`); the first-run page's own instance does not
@@ -28646,7 +28792,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         }
         if (event.phase === "done") {
           void this.backendAvailability.refresh([event.backend], { force: true }).catch(() => {});
-          if (launched) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
+          if (launched && !(event.backend === "claude-code" && this.claudeEnvToken(null))) void this.recoverBackendInstances(event.backend, undefined, null).catch(() => this.logger.warn({ backend: event.backend }, "Post sign-in recovery failed"));
         }
       },
     });
@@ -28659,18 +28805,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
-      allowed:(backend,profile)=>backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
+      // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
       installed: backend => this.isCliInstalledOffLoop(backend),
-      known: (backend, profile) => accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
+      known: (backend, profile, usage) => usage ? (accountFolderExists(this.dataDir, backend, profile) && this.usageSigninOffered(profile) ? "exists" : "unknown")
+        : accountFolderExists(this.dataDir, backend, profile) ? "exists" : this.configuredProfileNames(backend).has(profile) ? "configured" : "unknown",
       add: (backend, profile) => {
         const result = addAccountProfile(this.dataDir, backend, profile, this.configuredProfileNames(backend));
         if (result.ok) this.logger.info({ backend, profile }, "Credential profile added by the first sign-in of an account the configuration names");
         return result.ok;
       },
-      checkAuth: (backend, profile) => {
+      checkAuth: (backend, profile, usage) => {
+        // M-4464: the usage folder's own login (never made by a read: no folder is not signed in).
+        if (usage) { const dir = claudeUsageSigninDir(this.dataDir, profile); return dir && existsSync(dir) ? this.checkClaudeSubscription(claudeUsageSigninEnv(dir)) : Promise.resolve("invalid" as const); }
         const launch = credentialProfileLaunch(this.dataDir, backend, profile);
+        if (launch && backend === "claude-code") return this.checkClaudeSubscription(launch.env);
         return launch ? checkAuthStatus(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args) : Promise.resolve("unknown" as const);
       },
       // AGEND-119: a CLI told its account by an argument (Antigravity) first proves the pin keeps a folder's sign-in in that folder (account-isolation.ts): asked about an empty scratch folder, never the account's own
@@ -28680,11 +28832,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return proveFolderIsolation(backend, launch => checkAuthSignedOut(LOGIN_FLOWS[backend]!.authCheck!, launch.env, launch.args));
       },
       transport: target => createStructuredSignInTransport({
-        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(),
+        backend: target.backend, dataDir: this.dataDir, claudeNativeSwitchOffered: () => this.claudeNativeSwitchOffered(), ...(target.usage === true ? { usage: true } : {}),
       }),
       changed: (event, owner, launched) => {
         try { this.eventLog?.insert("login", "browser_profile_signin", event); } catch { /* safe metadata only */ }
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
+        // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
+        if (event.usage === true) {
+          if (event.phase === "done") this.usageAfterSignIn();
+          this.needsYou?.poke();
+          // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
+          if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
+            const record = owner as SessionRecord;
+            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", event.profile), record.label, record.handle.slice(0, 8)));
+          }
+          return;
+        }
         if (event.phase === "done") {
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, event.profile);
@@ -28698,7 +28861,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)));
         }
         // A live CLI holds the old token in memory: the agents on THIS account (and no other) wake or restart, as after the other sign-in flows.
-        if (event.phase === "done" && launched) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
+        if (event.phase === "done" && launched && !(event.backend === "claude-code" && this.claudeEnvToken(event.profile))) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
       },
     });
   }
@@ -28867,11 +29030,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let machines: Awaited<ReturnType<MachineAccounts["list"]>> = [];
     if (remoteRuntimeEnabled()) { try { machines = await this.machineAccounts.list(); } catch (err) { this.logger.debug({ err: (err as Error).message }, "Computer accounts not read"); } }
     const view=buildAccountsView({ targets, diskProfiles, agents, classic, fleetDefaults, usage, keepAlive, machines, installShown: this.webHostInstalls.view()?.backend ?? null,
-      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown() });
+      versions: new Map(this.backendAvailabilityRows().map(row => [row.backend, row.version ?? null] as const)), claudeInstall: await this.claudeInstallShown(),
+      codexInstall: await this.codexInstallShown() });
     for(const cli of view.clis)for(const row of cli.rows){
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      if (!row.credential && !row.credentialUnavailable && this.claudeEnvToken(row.profile)) {
+        const home = this.claudeLoginHome(row.profile);
+        row.envSetupToken = true;
+        row.usageSubscription = claudeStoreEnded(home) ? "ended" : claudeStoreHasLogin(home) ? "connected" : "missing";
+        if (row.state !== "not_installed" && row.state !== "too_old") row.state = "usable";
+        delete row.reconnect;
+        delete row.keepAlive;
+      }
       // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
       if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
         const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
@@ -28901,6 +29073,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private claudeNpmCopyCache: { at: number; dir: string | null } | null = null;
+
+  private async codexInstallShown(): Promise<{ activePath?: string; switch?: true; removeNpm?: true } | undefined> {
+    const path = this.backendAvailabilityRows().find(row => row.backend === "codex")?.path;
+    if (!path || process.platform === "win32") return undefined;
+    const selection = codexHostSelection(this.dataDir);
+    const [multiple, npm, leftover] = await Promise.all([
+      otherCodexCopy(path, selection?.npmBinary), !selection && codexNpmCopy(path),
+      selection?.npmBinary ? codexNpmCopy(selection.npmBinary) : null,
+    ]);
+    return { ...(multiple ? { activePath: displayHostPath(path, homedir())! } : {}), ...(npm ? { switch: true as const } : {}),
+      ...(leftover ? { removeNpm: true as const } : {}) };
+  }
   /**
    * M-3307 (Fable note 1 on #4163): an npm copy of Claude Code on this computer, looked for afresh: the one a switch in this process found, else `<npm root -g>/@anthropic-ai/claude-code`
    * (a fresh login shell's npm), else the system prefixes' (/usr/lib, /usr/local/lib). The answer is kept a minute (the page reads it on each view). Null: none.
@@ -28954,6 +29138,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.signInKeepAlive ??= new SignInKeepAlive({
       dataDir: this.dataDir,
       log: (level, msg, fields) => this.logger[level](fields, msg),
+      claudeEnvToken: profile => this.claudeEnvToken(profile),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
       inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
@@ -29264,9 +29449,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
+  private readonly usageDisconnecting = new Set<string>();
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
-    const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
-    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
+    // usage sign-in cannot start in the meantime and have its folder removed from under it.
+    const key = profile.toLowerCase();
+    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageDisconnecting.add(key);
+    let done: boolean;
+    try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
+    finally { this.usageDisconnecting.delete(key); }
+    if (done) {
+      this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
+      // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
+      try { this.profileSignInsInstance?.forget({ backend: "claude-code", profile, usage: true }); } catch { /* not a name the sign-in takes: nothing kept for it */ }
+    }
     return done;
   }
 
@@ -29605,9 +29803,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result;
   }
 
+  // A vault binding (including an explicit subscription) controls the launch environment.
+  private claudeLoginHome(profile: string | null): string {
+    return profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")!.sharedRoot();
+  }
+
+  claudeEnvToken(profile: string | null): boolean {
+    try {
+      const env = profile ? { CLAUDE_CONFIG_DIR: this.claudeLoginHome(profile), CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : process.env;
+      return hasClaudeEnvToken(env) && !readClaudeCredentialSelection(this.dataDir, profile);
+    }
+    catch { return false; }
+  }
+
   /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
   private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
     try {
+      if (this.claudeEnvToken(profile)) return null;
       if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
       const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
       return home ? claudeLoginEnds(home, now) : null;
@@ -29649,7 +29861,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend !== "claude-code") return false;
     try {
       const home = profile ? credentialProfileStoreHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot();
-      return !!home && claudeStoreEnded(home);
+      return !!home && claudeStoreEnded(home) && !this.claudeEnvToken(profile);
     } catch { return false; }
   }
 
@@ -30323,7 +30535,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Reserve the fleet-wide window before the first await (shared with web
     // login). Owned by this method until the session is published.
     const claim = this.loginWindow.tryClaim("install", backend);
-    if (claim && await checkBinaryInstalledAsync(info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
+    if (claim && await this.hostInstallBinaryPresent(backend, info.binary)) { this.loginWindow.release(claim); return t("install.already", backend, info.binary); }
     if (!claim) return this.loginWindow.busyMessage(backend);
 
     // M-2281: the installer's output, live, in the chat that asked — no page shows this window.
@@ -30510,11 +30722,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()] ?? backendArg.toLowerCase();
     const base = BACKEND_INSTALLATION_INFO[backend];
     if (!base || isRemovedBackend(backend)) return { refused: "unsupported" };
+    if (mode === "native" || mode === "remove-npm") {
+      const migration = hostFacts(backend, "update")?.nativeMigration;
+      if (!migration) return { refused: "unsupported" };
+      if (migration === "select") return this.migrateHostCodex(mode, reporter, execution);
+    }
+    const updateCodex = process.platform !== "win32" && backend === "codex" && mode === "update";
+    let updatedCodexPath: string | undefined;
     // AGEND-136: an update runs the registry's `host.update` command with the audited release in it (hostUpdatePlan); the window, its judgement and its release are the install's.
     const plan = mode === "update" || mode === "native" ? hostUpdatePlan(backend) : null;
     if ((mode === "update" || mode === "native") && !plan) return { refused: "unsupported" };
-    // M-3307 (#4146): the switch and the npm copy's removal are Claude Code's alone.
-    if ((mode === "native" || mode === "remove-npm") && backend !== "claude-code") return { refused: "unsupported" };
     // remove-npm: the npm copy the switch found (its package directory), removed with npm of that same prefix (<prefix>/lib/node_modules/@anthropic-ai/claude-code).
     // Fable note 1 on #4163: found afresh, so a restart after the switch does not lose it.
     if (mode === "remove-npm") this.claudeNpmCopyCache = null;
@@ -30526,7 +30743,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const busy = await this.otherNpmChanging().catch(() => null);
       if (busy && busy.length) return { refused: "npm_busy", message: busy.map(row => `pid ${row.pid}: npm ${row.command}`).join("; ") };
     }
-    const info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
+    let info = plan ? { install: plan.command } : npmCopy ? { install: npmUninstallCommand(npmCopy) } : base;
     // The fleet-wide window, claimed before the first await (shared with /login, chat's install and sign-in).
     const claim = this.loginWindow.tryClaim("install", backend);
     if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
@@ -30535,10 +30752,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3542 / AGEND-144 (Prism on #3539): the claim is a lock, not the asker's authority. The confirmed change's own execution (its session, role, confirmation and the settings it was held
     // against) is asked again after each wait (the binary check, the version refresh), and its admission ends at the tmux command that starts the installer (openInstallWindow → `launch`).
     const asker = (): boolean => { try { return !execution || execution.current(); } catch { return false; } };
-    const present = await checkBinaryInstalledAsync(base.binary);
+    const present = !updateCodex && await this.hostInstallBinaryPresent(backend, base.binary);
     if (mode === "install" && present) { this.loginWindow.release(claim); return { refused: "already" }; }
     // An update needs the CLI where the Accounts page found it: on the fleet's PATH, else (a fresh login shell, then) the installer's own directories (~/.grok/bin, ~/.opencode/bin …).
-    if ((mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
+    if (!updateCodex && (mode === "update" || mode === "remove-npm") && !present && !(await this.locateInstalledCli(backend, base.binary).catch(() => null))) { this.loginWindow.release(claim); return { refused: "not_installed" }; }
     // M-3307: the switch is offered only over an npm-global install; the removal only once `claude` resolves to the native install (else nothing would be left).
     let nativeSwitchPath: string | undefined;
     if (mode === "native") {
@@ -30570,6 +30787,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!fresh) { this.loginWindow.release(claim); return { refused: "version_unreadable" }; }
       // AGEND-153: the named exception (`release: "latest-unaudited"`) is offered at any readable version (it goes to the vendor's newest, not to our audited release), so "behind" does not decide it.
       if (mode === "update" && cliUpdateView(backend, versionBefore, true, plan.target === null)?.button !== true) { this.loginWindow.release(claim); return { refused: "up_to_date" }; }
+      if (updateCodex) {
+        const installed = await standaloneCodex(fresh.path);
+        const command = installed && plan.target ? standaloneCodexUpdate(installed, plan.target) : null;
+        if (!command) { this.loginWindow.release(claim); return { refused: "codex_standalone_unverified" }; }
+        if (!asker() || !this.loginWindow.isCurrent(claim)) { this.loginWindow.release(claim); return { refused: "failed" }; }
+        updatedCodexPath = fresh.path;
+        info = { install: command };
+      }
       try { reporter.update?.(versionOf(versionBefore), plan.target); } catch { /* a view never stops the update */ }
     } else this.recordLoginFlow(backend, "install_only", "web");
     const opened = await this.openInstallWindow(backend, info, claim, {
@@ -30578,7 +30803,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok) {
+        if (ok && updateCodex) {
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
+          if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
+        } else if (ok) {
           // The installer may only have added the binary to a profile PATH; a fresh login shell sees that, the fleet's own PATH may not.
           const installedAt = await this.locateInstalledCli(backend, base.binary).catch(() => null);
           if (installedAt) {
@@ -30605,6 +30834,58 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { refused: "failed", message: opened.message };
     }
     return { started: true };
+  }
+
+  private async migrateHostCodex(mode: "native" | "remove-npm", reporter: HostInstallReporter, execution?: SettingsExecution): Promise<HostInstallStart> {
+    if (process.platform === "win32") return { refused: "unsupported" };
+    if (!execution || this.updateTrial || this.updateTrialLeaving) return { refused: "not_allowed" };
+    const claim = this.loginWindow.tryClaim("install", "codex");
+    if (!claim) return { refused: this.loginWindow.isClosed ? "shutting_down" : "busy" };
+    let openedWindow = false;
+    const current = () => execution.current() && this.loginWindow.isCurrent(claim) && !this.updateTrial && !this.updateTrialLeaving;
+    try {
+      const selection = codexHostSelection(this.dataDir);
+      const candidate = selection ? await standaloneCodex(selection.binary) : await findStandaloneCodex();
+      const target = hostUpdatePlan("codex")?.target;
+      const fresh = candidate ? await this.backendAvailability.freshVersion("codex", candidate.binary).catch(() => null) : null;
+      if (!candidate || !target || versionOf(fresh?.version) !== target ||
+        (await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+      if (mode === "native") {
+        if (selection) return { refused: "already" };
+        const path = await resolveBackendBinary("codex").catch(() => null);
+        const npmBinary = path && await codexNpmCopy(path) ? path : null;
+        if ((await standaloneCodex(candidate.binary))?.release !== candidate.release) return { refused: "codex_standalone_unverified" };
+        if (!current() || codexHostSelection(this.dataDir)) return { refused: "failed" };
+        execution.commit(() => saveCodexHostSelection(this.dataDir, { binary: candidate.binary, npmBinary }));
+        noteResolvedBinary("codex", candidate.binary);
+        void this.backendAvailability.refresh(["codex"], { force: true }).catch(() => {});
+        reporter.update?.(null, target);
+        reporter.done({ ok: true, detail: "", verified: true, version: target, signIn: false });
+        return { started: true };
+      }
+      if (!selection?.npmBinary) return { refused: "no_npm_copy" };
+      const codexAgentsRunning = () => [...this.daemons].some(([name]) => !isWindowsInstance(this.fleetConfig?.instances[name]) && this.backendNameOf(name) === "codex");
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if ((await this.otherNpmChanging().catch(() => null))?.length) return { refused: "npm_busy" };
+      const command = await retireCodexNpm(selection.npmBinary, candidate);
+      if (!command) return { refused: "no_npm_copy" };
+      if (codexAgentsRunning()) return { refused: "codex_agents_running" };
+      if (!current()) return { refused: "failed" };
+      const opened = await this.openInstallWindow("codex", { install: command }, claim, {
+        onProgress: pane => reporter.progress(pane),
+        onDone: async ({ ok, detail, cleanupFailed }) => {
+          this.activeInstall = null;
+          this.loginWindow.release(claim);
+          const removed = ok && !(await codexNpmCopy(selection.npmBinary!));
+          reporter.done({ ok: removed, detail, cleanupFailed, verified: removed, version: target, signIn: false });
+        },
+      }, execution);
+      if ("failure" in opened) return { refused: opened.failure === "shutting_down" ? "shutting_down" : "failed" };
+      openedWindow = true;
+      return { started: true };
+    } finally {
+      if (!openedWindow) this.loginWindow.release(claim);
+    }
   }
 
   /** M-3307: the npm copy of Claude Code the last switch found (its package directory), the one `remove-npm` removes. */
@@ -30647,13 +30928,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
   isCliInstalled(backend: string): boolean {
     const info = BACKEND_INSTALLATION_INFO[backend];
+    const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
+    if (selected) {
+      try { accessSync(selected.binary, fsConstants.X_OK); return statSync(selected.binary).isFile(); } catch { return false; }
+    }
     return !!info && checkBinaryInstalled(info.binary);
   }
 
   /** M-2281: isCliInstalled without holding the fleet loop (a chat click's path: `which` on a slow PATH can take seconds). */
   async isCliInstalledOffLoop(backend: string): Promise<boolean> {
     const info = BACKEND_INSTALLATION_INFO[backend];
-    return !!info && await checkBinaryInstalledAsync(info.binary);
+    return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
+  }
+
+  private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
+    return checkBinaryInstalledAsync(binary);
   }
 
   /** Abort the active install (`/login cancel`) and remove its window. */
@@ -30848,7 +31138,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30863,6 +31153,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         click: m.click,
         links: m.links,
         channel: m.channel,
+        crossInstance: m.crossInstance,                  // M-4432: one agent's message to another
         from: m.from,
         replyTo: m.replyTo,
         cards: m.cards,
@@ -33251,6 +33542,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const fallback = (this.fleetConfig?.defaults as { effort?: string } | undefined)?.effort;
     if (fallback) return { effort: fallback, source: "fleet-default" };
     return { effort: null, source: "unset" };
+  }
+
+  /**
+   * M-4466: the effort a Claude Code agent with none set runs at — the level the CLI reports in its statusline
+   * (`effort.level`) — or null: an effort is set (that one is shown), another backend, a Windows agent, or nothing reported.
+   * Like the live model, it is the statusline's last word (a stopped agent keeps the one it last ran with).
+   */
+  observedEffortFor(instanceName: string, statusline?: unknown): string | null {
+    if (isWindowsInstance(this.fleetConfig?.instances[instanceName])) return null;
+    if (this.backendNameForInstance(instanceName) !== "claude-code" || this.effortStrategyFor(instanceName) === "unsupported") return null;
+    if (this.resolveInstanceEffort(instanceName).effort) return null;
+    return statuslineEffort(statusline !== undefined ? statusline : readStatuslineJsonCached(this.dataDir, instanceName));
   }
 
   /**
@@ -36735,7 +37038,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
-  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
+  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number; ownHomeLock?: string; checkLoginPath?: () => boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
     const { defaultReadinessDeps, runUpdatePreflight } = await import("./update-readiness.js");
     return runUpdatePreflight(opts, { ...defaultReadinessDeps(), home: this.dataDir });
   }
@@ -37440,6 +37743,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!grant || !Array.isArray(grant.instances)) return scope;
       const rooms = new Set((this.classicChannels?.getAll() ?? []).map((r) => r.instanceName));
       for (const name of grant.instances) {
+        if (subTopicOf(this.fleetConfig?.instances[name])) continue;
         if ((this.fleetConfig?.instances && Object.hasOwn(this.fleetConfig.instances, name)) || rooms.has(name)) scope.add(name);
       }
       return scope;
@@ -37449,7 +37753,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (world && world.accessManager.isAllowed(owner.userId)) {
       const named = world.accessManager.getMode() === "open" ? new Set(own(guests.open_instances, owner.adapterId) ?? []) : null;
       for (const name of Object.keys(this.fleetConfig?.instances ?? {})) {
-        if (this.getInstanceAdapterId(name) !== owner.adapterId || this.isClassicInstance(name)) continue;
+        if (subTopicOf(this.fleetConfig?.instances[name]) || this.getInstanceAdapterId(name) !== owner.adapterId || this.isClassicInstance(name)) continue;
         if (!named || named.has(name)) scope.add(name);
       }
     }
@@ -37684,7 +37988,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         // A launch of this fleet's own, still owned, shows its key: its marker is not another update (Prism #4854).
         const own = ownLaunchMarker(req.headers["x-agend-update-launch"], this.updateLaunch, this.webUpdateOwned);
-        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}) }).then(preflight => {
+        // Prism #5177: the asking updater holds the home update lock from its start; it shows that lock's token, so its own
+        // lock isn't another update (P8 compares it with the lock file's record; any other holder still blocks).
+        const homeLock = req.headers["x-agend-update-home-lock"];
+        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}), ...(typeof homeLock === "string" && /^[0-9a-f]{32,}$/.test(homeLock) ? { ownHomeLock: homeLock } : {}) }).then(preflight => {
           res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
           res.end(JSON.stringify({ preflight }));
         }, err => {
@@ -37800,6 +38107,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               model_source: resolvedModel.source,
               effort: effortStrategy === "unsupported" ? null : (resolvedEffort.effort ?? "auto"),
               effort_supported: effortStrategy !== "unsupported",
+              // M-4466: with none set ("auto"), the level the CLI reports in use, shown as that level (default).
+              ...(() => { const observed = this.observedEffortFor(inst.name); return observed ? { effort_observed: observed } : {}; })(),
               tool_set: config?.tool_set ?? "full",
               general_topic: config?.general_topic ?? false,
               // User activity is persisted by the daemon, so both the board and
@@ -38300,6 +38609,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { context } = isNativePaneInstance(nativeConfig) ? { context: null } : resolveInstanceContext(this.dataDir, name, backend, { source: this.getPaneContextSource(name), statusline });
       // context_pct: null when unavailable, not 0
       const context_pct = context ?? null;
+      // M-4428: the window, the tokens in use and Claude's last automatic compaction, where the CLI reports them.
+      const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+        autocompact: backend === "claude-code" ? readAutocompactCached(this.getInstanceDir(name)) : null });
       // Model: Only Claude Code has live statusline; others use the effective resolver.
       // statuslineModel gives the /ctx-aligned display_name+id combo for Claude (readStatuslineModel's rule).
       // Non-Claude backends must NOT read statusline.json model (may be stale from previous Claude run).
@@ -38316,6 +38628,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Only show effort if backend supports it and it's not antigravity
       const effort = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.effort;
       const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : effortResolved.source;
+      // M-4466: none set — the level the CLI reports in use (Claude Code's statusline), shown as that level (default).
+      const effort_observed = effort_source === "unset" && !isNativePaneInstance(nativeConfig) ? this.observedEffortFor(name, statusline ?? null) : null;
       const identity = resolveInstanceIdentity({ cfg: this.fleetConfig?.instances[name], classic: classicRooms.get(name), profile: profiles.get(name) });
       const compact = this.compactWatchService?.view(name) ?? null;
       let image: { avatar: AvatarDescriptor; accent?: string; themeAvatar?: AvatarDescriptor; themeAccent?: string; roleColor?: string; agentColor?: string; agentShow?: string[] };
@@ -38370,6 +38684,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // `state` (presentation: may be awaiting_input) and `execution_state` (working / idle / stuck, or null —
         // what the dashboard's activity events carry) come from instancePresentation (#1212).
         context_pct,
+        ...contextWindow,
         cost,
         model,
         model_source,
@@ -38381,6 +38696,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(isWindowsInstance(nativeConfig) ? {} : this.statusCredentialProfile(name, backend)),
         effort,
         effort_source,
+        ...(effort_observed ? { effort_observed } : {}),
         // Whether the chat header's effort chip is offered (shown as "auto" while none is set): the backend takes an
         // effort setting at all. Absent from an older daemon: a newer page then shows the chip only for a set effort.
         effort_supported: effortStrategy !== "unsupported" && effortOfferedUnasked(backend),

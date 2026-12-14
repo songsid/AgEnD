@@ -241,3 +241,28 @@ it("1:1: an app, a missing CSRF token, a session that ends at commit, or another
   expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='question.withdrawn'").get()).toBeUndefined();
   expect((await w.withdraw(w.a, id)).status).toBe(200);
 });
+
+it("M-4460 a withdrawn uncertain 1:1 stays withdrawn across restart, late release and foreign receipts", async () => {
+  const w = await direct(), id = await w.ask("Keep my words");
+  const { content_digest } = r!.db.prepare("SELECT content_digest FROM hub_messages WHERE id=?").get(id) as { content_digest: string };
+  const receipt = (stage: string, sequence: number, link = w.link) => r!.http.receive(r!.frame("receipt",
+    { messageId: id, contentDigest: content_digest, stage, sequence, at: Date.now() }, link) as never, link);
+  await receipt("uncertain", 1);
+  await r!.restartHttp();
+  const foreign = r!.link(randomUUID(), r!.admin);
+  await expect(receipt("consumed", 2, foreign)).rejects.toMatchObject({ code: "not-found" });
+  expect((await w.withdraw(w.other, id)).status).toBe(404);
+  const answerId = randomUUID(), text = "Late", contentDigest = messageContentDigest("answer", text, {});
+  const auth = await r!.http.receive(r!.frame("authorize.request", { messageId: id, operationId: randomUUID(), exposureRevision: 1,
+    phase: "release-answer", answer: { answerId, contentDigest } }, w.link) as never, w.link) as any;
+  expect(auth.payload.ok).toBe(true);
+  expect((await w.withdraw(w.a, id)).status).toBe(200);
+  await expect(r!.http.receive(r!.frame("answer", { messageId: id, answerId, text, contentDigest, releaseLease: auth.payload.lease }, w.link) as never, w.link)).rejects.toThrow();
+  await r!.restartHttp();
+  await receipt("consumed", 2);
+  await receipt("uncertain", 3);
+  expect((await w.releaseAnswer(id, text)).payload.ok).toBe(false);
+  expect((await w.withdraw(w.a, id)).status).toBe(409);
+  const rows = (await r!.call(w.a, "GET", w.messages)).json.messages;
+  expect(rows).toMatchObject([{ id, text: "Keep my words", receiptStage: "cancelled", reasonCode: "asker-withdrawn" }]);
+});

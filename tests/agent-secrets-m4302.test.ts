@@ -5,6 +5,10 @@
  * the agent is handed, on the good path and on every error path.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { hubReception } from "../src/hub-secret-policy.js";
+import { HubSecretPartition } from "../src/hub-secret-partition.js";
+import { hubSecretManagement } from "../src/hub-secret-store.js";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -339,4 +343,170 @@ describe("§3 the agent page: list and delete", () => {
     const h = rig();
     expect((await web(h, "GET", "/ui/secrets?instance=general", session(h, { authorized: false }))).status).toBe(403);
   });
+});
+
+it("the level route requires verified explicit confirmation, stays revision-bound and reports only metadata", async () => {
+  const h = rig(), who = session(h);
+  await web(h, "POST", "/ui/secrets", who, { instance: "general", name: "gh", value: CANARY });
+  const list = await web(h, "GET", "/ui/secrets?instance=general", who);
+  const row = list.body.secrets[0];
+  expect(row).toMatchObject({ canLower: true, level: "top_secret" });
+  expect(row).not.toHaveProperty("savedBy");
+  const body = { name: "gh", instance: "general", revision: row.revision, level: "secret", confirm: true };
+  const change = (actor: Who, over = {}) => web(h, "POST", "/ui/secrets/level", actor, { ...body, ...over });
+  expect((await change(session(h, { authorized: false }))).status).toBe(403);
+  expect((await change(who, { confirm: false })).status).toBe(403);
+  expect((await change(who)).status).toBe(200);
+  expect((await change(who, { level: "top_secret" })).status).toBe(403);
+  expect(JSON.stringify([list.body, h.sse, h.activity])).not.toContain(CANARY);
+});
+
+describe("S-376 owner-only Hub reception", () => {
+  const path = "/ui/secrets/hub-mode";
+  const read = "/ui/secrets?instance=general";
+
+  it("hides a disabled policy and refuses direct reception after proof is lost", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.s.hubSecretProofs = () => ({ directProof: false, roomProof: false });
+    const list = await web(h, "GET", read, owner);
+    expect(list.status).toBe(200);
+    expect(list.body).not.toHaveProperty("hubReception");
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, mode: "direct" } })).status).toBe(403);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    expect((await web(h, "GET", read, owner)).body.hubReception.policy).toEqual(policy);
+  });
+
+  for (const op of ["hub-mode", "hub-delete"]) {
+    it.each(["config", "verification", "person", "update"])("refuses " + op + " when %s changes inside the write lock", async change => {
+      const h = rig(), owner = session(h), instances = h.fm.fleetConfig!.instances;
+      h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+      h.fm.resetHubReception("general", instances.general!);
+      const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+      const scope = new HubSecretPartition({ issuer: "issuer", realm: "r", person: "Alice",
+        generation: policy.generation, membership: 1 }, () => {}, "Alice");
+      const manage = hubSecretManagement(h.dir, instances, "general", scope);
+      const { revision } = manage.save("gh", CANARY, randomUUID())!;
+      const body = op === "hub-mode" ? { policy: { ...policy, mode: "direct" } } : { segment: scope.segment, name: "gh", revision };
+      // Change one fact after admission, once the real root lock has been taken.
+      const proto = AgentSecretStore.prototype as any;
+      const lock = proto.withRootWrite;
+      const changed = vi.fn(() => {
+        if (change === "config") instances.general = { ...instances.general! };
+        if (change === "verification") h.s.webAuthority = () => ({ authority: { kind: "none" }, refusal: "not_session" });
+        if (change === "person") h.s.webPerson = () => ({ key: "other" });
+        if (change === "update") h.s.updateTrial = { attemptId: "trial" };
+      });
+      vi.spyOn(proto, "withRootWrite").mockImplementationOnce(function(this: AgentSecretStore, work: unknown) {
+        return lock.call(this, () => { changed(); return (work as () => unknown)(); });
+      });
+      const res = await web(h, "POST", "/ui/secrets/" + op, owner, { instance: "general", ...body });
+      expect(changed).toHaveBeenCalledOnce();
+      expect(res.status).toBe(403);
+      expect(manage.revision("gh")).toBe(revision);
+      expect(hubReception(new AgentSecretStore(h.dir, "general"), h.s.hubSecretProofs).current()).toEqual(policy);
+    });
+  }
+
+  it("checks current owner authorization again inside the write lock", async () => {
+    const h = rig(), owner = session(h);
+    const proofs = { directProof: true, roomProof: true };
+    h.s.hubSecretProofs = () => proofs;
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.s.hubSecretProofs = () => {
+      h.s.webSessions.revokeById(owner.sessionId);
+      return proofs;
+    };
+    const request = { instance: "general", policy: { ...policy, mode: "rooms" } };
+    expect((await web(h, "POST", path, owner, request)).status).toBe(403);
+    h.s.hubSecretProofs = () => proofs;
+    expect((await web(h, "GET", read, session(h))).body.hubReception.policy).toEqual(policy);
+  });
+
+  it("limits Hub mutations to POST and refuses them during an update trial", async () => {
+    const h = rig(), owner = session(h);
+    h.s.updateTrial = { attemptId: "trial" };
+    for (const route of [path, "/ui/secrets/hub-delete"]) {
+      expect(isPublicWebRoute("POST", route)).toBe(true);
+      expect(isPublicWebRoute("GET", route)).toBe(false);
+      expect(await web(h, "POST", route, owner, { instance: "general" }))
+        .toMatchObject({ status: 503, body: { error: "secret_updating" } });
+    }
+  });
+
+  it("requires a verified Fleet owner, proof for each mode and the original version", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: false });
+    h.fm.resetHubReception("general", h.fm.fleetConfig!.instances.general!);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    expect(policy).toMatchObject({ mode: "off", version: 1 });
+    const request = { instance: "general", policy: { ...policy, mode: "direct" } };
+    for (const who of [session(h, { authorized: false }), session(h, { tier: "guest" }), { token: TOKEN }, { ...owner, csrf: false as const }]) {
+      expect((await web(h, "POST", path, who, request)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect((await web(h, "POST", path, owner, { ...request, policy: { ...policy, mode: "rooms" } })).status).toBe(403);
+    expect((await web(h, "POST", path, owner, request)).body.policy).toMatchObject({ mode: "direct", version: 2 });
+    expect((await web(h, "POST", path, owner, request)).status).toBe(403);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+    const enabled = await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, version: 2, mode: "rooms" } });
+    expect(enabled.body.policy).toMatchObject({ mode: "rooms", version: 3 });
+    h.s.hubSecretProofs = () => ({ directProof: false, roomProof: false });
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, version: 3, mode: "off" } })).body.policy)
+      .toMatchObject({ mode: "off", version: 4 });
+    expect(h.got).toEqual([]);
+  });
+
+  it("mints a new generation independently of copied configuration on replacement", async () => {
+    const h = rig(), owner = session(h);
+    h.s.hubSecretProofs = () => ({ directProof: true, roomProof: true });
+    const cfg = { ...h.fm.fleetConfig!.instances.general!, hubReception: "rooms", agent_nonce: "copied" };
+    h.fm.resetHubReception("general", cfg);
+    const { policy } = (await web(h, "GET", read, owner)).body.hubReception;
+    h.fm.resetHubReception("general", cfg);
+    const next = (await web(h, "GET", read, owner)).body.hubReception.policy;
+    expect(next.mode).toBe("off");
+    expect(next.generation).not.toBe(policy.generation);
+    expect((await web(h, "POST", path, owner, { instance: "general", policy: { ...policy, mode: "direct" } })).status).toBe(403);
+  });
+});
+
+it("lets a verified owner clean up a departed sender without touching local or other senders' namesakes", async () => {
+  const h = rig(), owner = session(h);
+  const local = new AgentSecretStore(h.dir, "general");
+  local.put("gh", "local", { savedBy: "owner" });
+  const generation = randomUUID();
+  function sender(person: string) {
+    const scope = new HubSecretPartition({ issuer: "issuer", realm: "r", person, generation, membership: 1 }, () => {}, person);
+    const manage = hubSecretManagement(h.dir, h.fm.fleetConfig!.instances, "general", scope);
+    const { revision } = manage.save("gh", CANARY, randomUUID())!;
+    return { manage, segment: scope.segment, revision };
+  }
+  const a = sender("Alice"), b = sender("Bob");
+  const list = async () => (await web(h, "GET", "/ui/secrets?instance=general", owner)).body;
+  const view = await list();
+  expect(view.secrets.map((row: any) => row.name)).toEqual(["gh"]);
+  expect(view.hubSecrets).toHaveLength(2);
+  expect(view.hubSecrets).toContainEqual(expect.objectContaining({ display: "Alice", segment: a.segment, revision: a.revision, reference: "agent-secrets/general/hub/r/Alice/gh" }));
+  expect(JSON.stringify(view)).not.toContain(CANARY);
+  const path = "/ui/secrets/hub-delete";
+  const req = { instance: "general", name: "gh", segment: a.segment, revision: a.revision };
+  for (const who of [session(h, { authorized: false }), session(h, { tier: "guest" }), { token: TOKEN }, { ...owner, csrf: false as const }]) {
+    expect((await web(h, "POST", path, who, req)).status).toBeGreaterThanOrEqual(400);
+  }
+  for (const segment of ["../", b.segment]) expect((await web(h, "POST", path, owner, { ...req, segment })).status).toBe(403);
+  const updated = a.manage.save("gh", "replacement", randomUUID(), { confirmed: true, revision: a.revision })!;
+  expect((await web(h, "POST", path, owner, req)).status).toBe(403);
+  expect((await web(h, "POST", path, owner, { ...req, revision: updated.revision })).status).toBe(200);
+  expect((await list()).hubSecrets).toEqual([expect.objectContaining({ display: "Bob" })]);
+  const corrupt = sender("Carol");
+  writeFileSync(join(h.dir, "agent-secrets", "general", "hub", corrupt.segment, ".sender.json"), "{");
+  expect((await list()).hubSecrets).toEqual([expect.objectContaining({ display: "Bob" })]);
+  expect((await web(h, "POST", path, owner, { ...req, segment: corrupt.segment, revision: corrupt.revision })).status).toBeGreaterThanOrEqual(400);
+  expect(a.manage.revision("gh")).toBeUndefined();
+  expect(b.manage.revision("gh")).toBe(b.revision);
+  expect(local.use("gh").fields.raw).toBe("local");
+  expect(h.got).toEqual([]);
 });

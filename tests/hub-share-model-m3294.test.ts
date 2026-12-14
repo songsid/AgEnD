@@ -23,20 +23,6 @@ it("rejects hidden configuration, duplicate names, oversized rows and an off cat
   ]) expect(() => parseMemberFrame(envelope("agent.catalog", body))).toThrow();
   expect(() => parseMemberFrame(envelope("agent.catalog", { ...catalog(), enabled: false, requests: false, agents: [] }))).not.toThrow();
 });
-it("accepts owner-bound requests with a finite lifetime and rejects ambiguous or duplicate actions", () => {
-  const body = { by: { realm: "corp", objectId: randomUUID() }, catalogRevision: "a".repeat(64), share: ["Docs"], stop: [], createdAt: 100, expiresAt: 600100 };
-  expect(() => parseServerFrame(envelope("exposure.request", body))).not.toThrow();
-  for (const changed of [{ share: [] }, { share: ["Docs", "Docs"] }, { expiresAt: 600101 }, { by: { name: "Owner" } }]) {
-    expect(() => parseServerFrame(envelope("exposure.request", { ...body, ...changed }))).toThrow();
-  }
-  expect(() => parseServerFrame(envelope("agent.catalog-refresh", {}))).not.toThrow();
-});
-it("requires an unambiguous bounded result per row, with a code only on an explicit refusal",()=>{
-  expect(()=>parseMemberFrame(envelope("exposure.request-result",{noticeAt:1,undoUntil:86400001,results:[{instance:"Docs",ok:true,before:null,after:{id:randomUUID(),revision:1,state:"published"}},{exposureId:randomUUID(),ok:false,code:"stale-list"}]}))).not.toThrow();
-  for(const results of [[],[{instance:"Docs",ok:false}],[{instance:"Docs",ok:true,code:"limit"}],[{instance:"Docs",exposureId:randomUUID(),ok:true}],[{instance:"Docs",ok:true},{instance:"Docs",ok:true}]]) {
-    expect(()=>parseMemberFrame(envelope("exposure.request-result",{noticeAt:1,undoUntil:86400001,results}))).toThrow();
-  }
-});
 it("does not enlarge an old member's strict welcome with the new offer",()=>{
   const configured=[...HUB_OPTIONAL_CAPABILITIES,"room-ask-v1","room-post-v1","fleet-info-v1","fleet-recommendation-v1","room-context-v1","fleet-update-v1","room-mention-feedback-v1","agent-catalog-v1"];
   const legacy=hubWelcomeCapabilities(configured,[...HUB_OPTIONAL_CAPABILITIES,"room-ask-v1","room-post-v1"]);
@@ -44,15 +30,29 @@ it("does not enlarge an old member's strict welcome with the new offer",()=>{
   expect(hubWelcomeCapabilities(configured,[...HUB_OPTIONAL_CAPABILITIES,"fleet-update-v1"])).toContain("agent-catalog-v1");
 });
 
-it("keeps request pointers out of the catalog-only shape and validates result ACK/Undo identities", () => {
+it("keeps request pointers out of the catalog-only shape", () => {
   const old = catalog(), modern = { ...old, requests: true, agents: old.agents.map(row => ({ ...row, exposure: null })) };
   expect(() => parseMemberFrame(envelope("agent.catalog", modern))).not.toThrow();
   expect(() => parseMemberFrame(envelope("agent.catalog", { ...modern, requests: false }))).toThrow();
   expect(() => parseMemberFrame(envelope("agent.catalog", { ...old, requests: true }))).toThrow();
-  expect(() => parseServerFrame(envelope("exposure.request-ack", { ok: true }))).not.toThrow();
-  expect(() => parseServerFrame(envelope("exposure.undo-result", { ok: true }))).not.toThrow();
-  const pointer = { id: randomUUID(), revision: 1, state: "published" };
-  const undo = { originalRequestId: randomUUID(), noticeAt: 1, results: [{ index: 0, ok: true, before: pointer, after: { ...pointer, revision: 2, state: "withdrawn" } }] };
-  expect(() => parseMemberFrame(envelope("exposure.undo", undo))).not.toThrow();
-  expect(() => parseMemberFrame(envelope("exposure.undo", { ...undo, results: [...undo.results, ...undo.results] }))).toThrow();
+  expect(() => parseServerFrame(envelope("agent.catalog-refresh", {}))).not.toThrow();
+  expect(hubWelcomeCapabilities(["exposure-request-v1"], ["fleet-update-v1"])).toEqual([]);
+});
+
+it("rejects the five retired sharing frames even with formerly valid payloads", () => {
+  const request = { by: { realm: "corp", objectId: randomUUID() }, catalogRevision: "a".repeat(64),
+    share: ["Docs"], stop: [], createdAt: 100, expiresAt: 600100 };
+  expect.soft(() => parseServerFrame(envelope("exposure.request", request))).toThrow();
+  for (const type of ["exposure.request-ack", "exposure.undo-result"])
+    expect.soft(() => parseServerFrame(envelope(type, { ok: true }))).toThrow();
+  expect.soft(() => parseMemberFrame(envelope("exposure.request-result", {
+    noticeAt: 1, undoUntil: 86400001, results: [{ instance: "Docs", ok: false, code: "limit" }],
+  }))).toThrow();
+  expect.soft(() => parseMemberFrame(envelope("exposure.undo", {
+    originalRequestId: randomUUID(), noticeAt: 1, results: [{ index: 0, ok: false, code: "limit" }],
+  }))).toThrow();
+});
+it("rejects the unused pushed revoke frame", () => {
+  expect(() => parseServerFrame(envelope("revoke", { revocationVersion: 2, reasonCode: "revoked",
+    scope: { kind: "fleet", fleetId: randomUUID() } }))).toThrow();
 });

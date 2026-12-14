@@ -13,6 +13,7 @@ register("pageReload", {
     updated: "Updated to the latest version.",
     caughtUp: "Reloaded to catch up on what you missed.",
     filesQuestion: "Reloading removes the files you attached. Reload now?",
+    messagesQuestion: "Reloading removes messages that weren't sent. Reload now?",
     reload: "Reload",
     later: "Later",
     notKept: "Your unsent text can't be kept right now, so the page wasn't reloaded.",
@@ -22,6 +23,7 @@ register("pageReload", {
     updated: "已更新到最新版本。",
     caughtUp: "已重新載入，補上你錯過的內容。",
     filesQuestion: "重新載入會移除你附加的檔案。要現在重新載入嗎？",
+    messagesQuestion: "重新載入會移除沒有送出的訊息。要現在重新載入嗎？",
     reload: "重新載入",
     later: "稍後",
     notKept: "目前無法保留你未送出的文字，所以沒有重新載入。",
@@ -53,7 +55,7 @@ export function takeCarried() {
   try { raw = st?.getItem(RELOAD_KEY) ?? null; st?.removeItem(RELOAD_KEY); } catch { /* storage blocked */ }
   let v = null;
   try { v = raw ? JSON.parse(raw) : null; } catch { v = null; }
-  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null } : null;
+  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null, from: snapshotId(v) } : null;
   cameFor = carried?.notice ?? null;
   return carried;
 }
@@ -67,22 +69,29 @@ export function registerDraftSource(source) {
   sources.set(source.id, entry);
   const whoNow = Promise.resolve().then(() => source.who()).then((w) => (typeof w === "string" && w ? w : null), () => null);
   void whoNow.then((w) => { entry.who = w; });
+  entry.whoReady = whoNow;
   const saved = carried?.drafts?.[source.id];
-  if (saved !== undefined) {
-    // Held in `carried` (and carried on by a reload) until the person is known; then restored or dropped, once.
-    void whoNow.then((w) => {
+  if (saved !== undefined) handOver(entry, saved, carried.from);
+  return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
+}
+
+/**
+ * Held in `carried` (and carried on by a reload) until the composer's person is known; then restored or dropped, once.
+ * #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
+ * composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
+ */
+function handOver(entry, saved, from) {
+  const source = entry.source;
+  void entry.whoReady.then((w) => {
       if (carried?.drafts?.[source.id] !== saved) return;
       delete carried.drafts[source.id];
       if (!w || !saved || saved.who !== w || sources.get(source.id) !== entry) return;           // not the same person: dropped
-      // #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
-      // composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
       let now = w;
       try { if (typeof source.whoNow === "function") now = source.whoNow() || null; } catch { now = null; }
       if (now !== saved.who) return;
-      try { source.restore(saved.v, saved.who); } catch { /* a composer that changed shape: its text is lost, never the page */ }
-    });
-  }
-  return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
+      // `from`: which stored copy this is (its write id) — a composer never puts the same copy back twice (#5163 review).
+      try { source.restore(saved.v, saved.who, from); } catch { /* a composer that changed shape: its text is lost, never the page */ }
+  });
 }
 
 /** The notice a quiet reload left, shown once (the app's toast). */
@@ -104,12 +113,33 @@ export function holdFiles(holder, files) {
   if (list.length) fileHolders.set(holder, list); else fileHolders.delete(holder);
 }
 export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sendHolders.delete(holder); }
+/**
+ * M-4396: messages a component holds that were not sent (a Hub room's failed sending bubbles: their words live nowhere
+ * else). `messages`: one per message — its id (a string), or { id, files: the keys it holds through holdFiles } — or 0/[]
+ * for none. A reload asks first, with its own line; that answer covers the message's own files (Prism on #5159), and
+ * any other file still held is asked about with the files' line.
+ */
+const messageHolders = new Map();
+export function holdMessages(holder, messages) {
+  const items = [], covers = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const id = typeof m === "string" ? m : m && typeof m.id === "string" ? m.id : "";
+    if (!id) continue;
+    items.push(`msg:${id}`);
+    if (m && typeof m === "object" && Array.isArray(m.files)) for (const k of m.files) if (typeof k === "string") covers.push(`file:${k}`);
+  }
+  if (items.length) messageHolders.set(holder, { items, covers }); else messageHolders.delete(holder);
+}
+/** The file entries a held message's answer covers (its own files). */
+function coveredByMessages() { const s = new Set(); for (const { covers } of messageHolders.values()) for (const c of covers) s.add(c); return s; }
+const isMessage = (x) => typeof x === "string" && x.startsWith("msg:");
 
 /** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
 function unsent() {
   let text = false, sending = sendHolders.size > 0;
   const items = [];
   for (const list of fileHolders.values()) items.push(...list);
+  for (const { items: list } of messageHolders.values()) items.push(...list);
   for (const { source: s } of sources.values()) {
     try {
       const u = s.unsent() || {}; text ||= !!u.text; sending ||= !!u.sending;
@@ -137,7 +167,15 @@ export function pageIdle(doc = globalThis.document) {
  * (quota, blocked) — false, and the caller keeps the page. What the last reload carried for a composer not loaded since
  * (the Hub panel loads late) goes on with it.
  */
-export function keepForNextPage(notice = null) {
+let goingFor = null;   // the notice of a quiet reload under way: the pagehide save below keeps it
+let wrote = null;      // the id of the copy this document stored, while it may still be there
+let lastWrite = null;  // the id of this document's last write (kept across a bfcache round trip)
+let writeSeq = 0;
+const writeId = () => { const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++writeSeq}`; lastWrite = id; return id; };
+export function keepForNextPage(notice = goingFor) {
+  // #5163 review (Fable): a signed-out or ended session keeps nothing — its copy could never come back (the next sign-in
+  // has a new handle), and on a shared computer it would sit in the tab after the person left. Any copy goes too.
+  if (sessionGone()) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } wrote = null; return false; }
   const drafts = {};
   for (const [id, saved] of Object.entries(carried?.drafts || {})) drafts[id] = saved;   // not restored yet: carried on
   let complete = true;
@@ -149,9 +187,12 @@ export function keepForNextPage(notice = null) {
     if (!who) { complete = false; continue; }                  // nobody to keep it for: never kept (fail closed)
     drafts[s.id] = { who, v };
   }
-  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}) });
+  // #5163 review: each write carries its own id (`w`), so a page knows a stored copy is its own by that, not by content.
+  const id = writeId();
+  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}), w: id });
   try { const st = storage(); if (!st) return false; st.setItem(RELOAD_KEY, body); if (st.getItem(RELOAD_KEY) !== body) return false; }
   catch { return false; }
+  wrote = id;
   return complete;
 }
 
@@ -190,9 +231,13 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
   for (let round = 0; round < 5; round++) {
     const fresh = unasked();
     if (fresh.length) {
-      const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
+      // M-4396: unsent messages among them are asked about first, with their line — an answer that covers their own
+      // files only. Every other file is asked about next round, with the files' line (Prism on #5159).
+      const messages = fresh.filter(isMessage), covered = coveredByMessages();
+      const batch = messages.length ? fresh.filter((f) => isMessage(f) || covered.has(f)) : fresh;
+      const yes = await ask({ message: t(messages.length ? "pageReload.messagesQuestion" : "pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
       if (!yes) return false;
-      for (const f of fresh) agreed.add(f);
+      for (const f of batch) agreed.add(f);
       continue;                                              // the dialog took time: look again
     }
     if (unsent().sending) {
@@ -206,6 +251,10 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
   return leave(reload, say);
 }
 
+/** The page's sign-in has ended (signed out, or the session expired: agend-auth.js). */
+function sessionGone() { try { return globalThis.AgendAuth?.sessionEnded?.() === true || globalThis.window?.AgendAuth?.sessionEnded?.() === true; } catch { return false; } }
+/** The stored copy's identity: its write id, or (an older page's, with none) one made up as it is read. */
+function snapshotId(v) { return typeof v?.w === "string" && v.w ? v.w : `read-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
 /** Text a reload carried for a composer that hasn't taken it yet (not loaded, or its person not known yet). */
 function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0; }
 
@@ -216,6 +265,40 @@ function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0
 export function quietReload(reason, { reload = defaultReload, doc = globalThis.document } = {}) {
   if (reason === cameFor || !pageIdle(doc)) return false;      // this page came from that reload: its line offers Reload
   if (!keepForNextPage(reason)) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } return false; }
+  goingFor = reason;
   reload();
   return true;
 }
+
+// #5160 (leader, Lumen's read): a reload the page didn't start (F5, an installed app restarting in this tab) keeps the
+// text too — saved as the page goes, into the same session-keyed copy. A closed tab drops sessionStorage with it. A page
+// the browser keeps and shows again (the back/forward cache) is still this page: its copy goes, so none comes back later.
+const pageWindow = globalThis.window || globalThis;
+// #5163 review: a page the browser keeps alive (pagehide persisted: the back/forward cache) is not going — it keeps its
+// own text in memory and stores nothing, so the next page never takes a draft that page still holds. Shown again, it
+// takes back only the copy it stored itself (a reload of its own that was then undone), never a later page's.
+pageWindow.addEventListener?.("pagehide", (e) => { if (!(e && e.persisted)) keepForNextPage(); });
+pageWindow.addEventListener?.("pageshow", (e) => {
+  if (!(e && e.persisted)) return;
+  goingFor = null;
+  // A copy this page wrote (a reload of its own, undone) goes. One a later page wrote is that page's unsent text (it is
+  // gone now): taken in as a reload's would be — its own composers get it through the owner checks, the rest is carried
+  // on — so this page's next save keeps it instead of writing over it (#5163 review).
+  let stored = null;
+  try { stored = storage()?.getItem(RELOAD_KEY) ?? null; } catch { stored = null; }
+  let v = null;
+  try { v = stored ? JSON.parse(stored) : null; } catch { v = null; }
+  try { if (stored !== null) storage()?.removeItem(RELOAD_KEY); } catch { /* */ }
+  wrote = null;
+  if (!v || typeof v !== "object") return;
+  // A copy with no write id is an older page's (#5160's format): another document's, taken in (#5163 review).
+  const mine = v.w !== undefined && v.w === lastWrite;
+  if (mine || !v.drafts || typeof v.drafts !== "object") return;
+  const from = snapshotId(v);
+  carried = { drafts: { ...(carried?.drafts || {}) }, notice: null, from };
+  for (const [id, saved] of Object.entries(v.drafts)) {
+    carried.drafts[id] = saved;
+    const entry = sources.get(id);
+    if (entry) handOver(entry, saved, from);
+  }
+});

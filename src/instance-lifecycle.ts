@@ -19,13 +19,14 @@ type Daemon = InstanceType<typeof import("./daemon.js").Daemon>;
 import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
-import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync } from "node:fs";
+import { subTopicOf } from "./sub-topic.js";
+import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync, lstatSync, renameSync, mkdtempSync } from "node:fs";
 import { ensureInstanceDir } from "./private-dir.js";
 import { assertNoSessionOomStop } from "./session-oom-stop.js";
 import { execFileSync } from "node:child_process";
 import { execFile } from "./child-process.js";
 import { join, basename, dirname, resolve, sep as pathSep } from "node:path";
-import { access, unlink } from "node:fs/promises";
+import { access, unlink, rm } from "node:fs/promises";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
@@ -253,6 +254,8 @@ export function getUnsafeInstanceDaemonPidReason(pid: number, dataDir: string): 
 export interface CredentialHold { published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void }
 
 export interface LifecycleContext {
+  resetHubReception?(name: string, config: InstanceConfig): void;
+  commitInstanceRemoval?(name: string, persist: () => void): void;
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
@@ -536,6 +539,8 @@ export interface LifecycleReplaceArgs {
   name: string;
   reason?: string;
 }
+
+class ReplacementGrantEndedError extends Error {}
 
 /** Suppress duplicate auth alerts for the same backend within this window. */
 const AUTH_ALERT_COOLDOWN_MS = 5 * 60_000;
@@ -1098,6 +1103,19 @@ export class InstanceLifecycle {
       }
       this.ctx.notifyInstanceTopic(name, t("delivery.cancelled_unsent", messages.length, name));
     }, this.ctx.logger, `daemon.human_messages_cancelled[${name}]`));
+    // M-4446: messages still waiting for the CLI when it stopped, that could not be carried to the next one. Each is
+    // marked ❌ and the person is told once (a web-only fleet: a Notice in the web chat).
+    daemon.on("human_messages_unsent", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      if (!messages.length) return;
+      this.ctx.eventLog?.insert(name, "messages_cancelled", { count: messages.length, reason: "stopped" });
+      this.ctx.logger.warn({ name, count: messages.length }, "Messages waiting for the CLI were not carried across its stop — telling the person");
+      for (const m of messages) {
+        if (this.ctx.finishDeliveryStatus) this.ctx.finishDeliveryStatus(name, m.chatId, m.messageId, "failed", m.threadId);
+        else this.ctx.reactMessageStatus(name, m.chatId, m.messageId, "failed", m.threadId);
+      }
+      this.ctx.notifyInstanceTopic(name, t("delivery.unsent_after_stop", messages.length, name));
+    }, this.ctx.logger, `daemon.human_messages_unsent[${name}]`));
     // #3030: messages handed to the busy CLI's own queue that it never took (it went idle without them), or that a
     // restart left unverifiable (its transcript could not be read, so they were not sent again). Each is marked ❌ and
     // the person is told once — never a silent ✅.
@@ -2740,11 +2758,13 @@ export class InstanceLifecycle {
    * (or that can't be read), unless the caller chose to discard it. Nothing is changed either way.
    */
   async refuseUncommittedWork(name: string, authorization: ExplicitInstanceRemoval): Promise<void> {
-    if (authorization.discardChanges) return;
+    if (authorization.discardChanges && authorization.expectedWorktree === undefined) return;
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config || config.general_topic) return;
-    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name));
-    if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
+    const expected = authorization.expectedWorktree;
+    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name), undefined, expected !== undefined);
+    if (expected !== undefined ? state?.preview !== expected : state && state.changes !== 0)
+      throw new UncommittedWorktreeError(name, state?.path ?? config.working_directory ?? "", state?.changes ?? null);
   }
 
   /**
@@ -2797,9 +2817,13 @@ export class InstanceLifecycle {
     // looked at: whatever they wrote is in the check. Normal stop owns signalling; a group still alive refuses.
     if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
-    const first = await worktreeChanges(config, instanceDir); check();
+    const expected = authorization?.expectedWorktree;
+    const reviewed = (state: { changes: number | null; preview?: string }) =>
+      expected === undefined ? state.changes === 0 : state.preview === expected;
+    const first = await worktreeChanges(config, instanceDir, undefined, expected !== undefined); check();
+    if (!first && expected !== undefined) throw refused(null);
     if (!first) return;                                                     // already gone
-    if (first.changes !== 0) throw refused(first.changes);
+    if (!reviewed(first)) throw refused(first.changes);
     // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.
     const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(await readFile(join(path, ".git"), "utf8").catch(() => "")); check();
     if (!pointer?.[1]?.trim() || existsSync(aside) || existsSync(marker)) throw refused(null);
@@ -2835,8 +2859,8 @@ export class InstanceLifecycle {
       // check had it open now. Where this host can't tell (null), the delete goes ahead: the limit the design note states.
       const open = await worktreeInUse(realpathSync(aside)); check();
       if (open === true) throw new WorktreeInUseError(name, path);
-      const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir); check();
-      if (!frozen || frozen.changes !== 0) throw refused(frozen ? frozen.changes : null);
+      const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir, undefined, expected !== undefined); check();
+      if (!frozen || !reviewed(frozen)) throw refused(frozen ? frozen.changes : null);
     } catch (err) {
       await restore();
       throw why(err);
@@ -2937,7 +2961,7 @@ export class InstanceLifecycle {
     await this.refuseUncommittedWork(name, authorization); check();
 
     const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
-    const keepWork = !!(config.worktree_source && config.working_directory && !authorization.discardChanges);
+    const keepWork = !!(config.worktree_source && config.working_directory && (!authorization.discardChanges || authorization.expectedWorktree !== undefined));
     // Kiro can unlink a tagged file even after a user edited it. Keep its workspace unchanged until the worktree check.
     const preserveWorkspace = keepWork && effectiveBackend === "kiro-cli";
     const group = await this.agentProcessGroup(name); check();
@@ -3046,9 +3070,14 @@ export class InstanceLifecycle {
       };
       // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
       // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
-      const commit = (): void => {
+      const commitAndPersist = (): void => {
         commitTo();
         persist();
+      };
+      const commit = (): void => {
+        check();
+        if (this.ctx.commitInstanceRemoval) this.ctx.commitInstanceRemoval(name, commitAndPersist);
+        else commitAndPersist();
       };
       if (execution) execution.mutate(commit); else { check(); commit(); }
     } catch (error) {
@@ -3059,6 +3088,23 @@ export class InstanceLifecycle {
     if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
     clearPausedMarker(this.ctx.getInstanceDir(name));
     if (preserveWorkspace) forget();
+    // Only detach a dedicated folder after persistence succeeds. Rename before yielding so
+    // delayed cleanup cannot remove a replacement child that later takes this name.
+    if (subTopicOf(config)?.folder === "folder" && !config.worktree_source) {
+      const root = join(getAgendHome(), "sub-topics");
+      const folder = join(root, name);
+      if (dirname(folder) === root && basename(folder) === name && config.working_directory === folder) {
+        try {
+          if (lstatSync(root).isDirectory() && lstatSync(folder).isDirectory()) {
+            const retired = mkdtempSync(join(root, ".retired-"));
+            renameSync(folder, join(retired, "child"));
+            await rm(retired, { recursive: true, force: true });
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.ctx.logger.warn({ err, name }, "Sub-topic folder cleanup failed");
+        }
+      }
+    }
     if (prepared) await prepared.finish();
     else if (keepWork && config.worktree_source) await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined);
 
@@ -3172,37 +3218,38 @@ export class InstanceLifecycle {
       }
     }
 
-    // Enforce project_roots boundary when configured. Use realpathSync so
-    // symlinks cannot be used to escape the allowed roots (a directory under
-    // an allowed root that symlinks to `/etc` would otherwise pass the string
-    // prefix check).
     const roots = this.ctx.fleetConfig?.project_roots;
-    // M-4350: a sub-topic outside a git repo gets AgEnD's own empty folder (<agend home>/sub-topics/<child>); a git one
-    // branches from its parent's folder, which is checked here as for any agent.
-    if (directory && roots?.length && !(subTopic?.record.folder === "folder")) {
+    const allowedDirectory = (path: string, create = false): boolean => {
+      if (!roots?.length) return true;
       let resolved: string;
       try {
-        resolved = realpathSync(resolve(directory));
+        // Git creates missing parents. Check the nearest existing ancestor, including
+        // the target itself when present. A dangling link must fail realpath.
+        let ancestor = resolve(path);
+        while (create) {
+          try { lstatSync(ancestor); break; }
+          catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT" || dirname(ancestor) === ancestor) throw err;
+            ancestor = dirname(ancestor);
+          }
+        }
+        resolved = realpathSync(ancestor);
+        if (create && !statSync(resolved).isDirectory()) throw new Error();
       } catch {
-        respond(null, `Directory "${directory}" is not accessible`);
-        return;
+        respond(null, `Directory "${path}" is not accessible`);
+        return false;
       }
       const allowed = roots.some(r => {
-        const raw = resolve(r.replace(/^~/, process.env.HOME || "~"));
-        let root: string;
         try {
-          root = realpathSync(raw);
-        } catch {
-          // Root doesn't exist on disk — cannot be a valid boundary.
-          return false;
-        }
-        return resolved === root || resolved.startsWith(root + pathSep);
+          const root = realpathSync(resolve(r.replace(/^~/, process.env.HOME || "~")));
+          return resolved === root || resolved.startsWith(root.endsWith(pathSep) ? root : root + pathSep);
+        } catch { return false; }
       });
-      if (!allowed) {
-        respond(null, `Directory "${directory}" is not under project_roots. Allowed: ${roots.join(", ")}`);
-        return;
-      }
-    }
+      if (!allowed) respond(null, `Directory "${path}" is not under project_roots. Allowed: ${roots.join(", ")}`);
+      return allowed;
+    };
+    // Folder-kind sub-topics use AgEnD's own empty folder.
+    if (directory && subTopic?.record.folder !== "folder" && !allowedDirectory(directory)) return;
 
     // Check for duplicate early (before worktree creation) — only when directory is known and no branch
     if (directory && !branch) {
@@ -3263,11 +3310,11 @@ export class InstanceLifecycle {
 
         const customPath = args.worktree_path;
         if (customPath) {
-          worktreePath = customPath.replace(/^~/, process.env.HOME || "~");
+          worktreePath = resolve(directory!, customPath.replace(/^~/, process.env.HOME || "~"));
         } else {
           const repoName = basename(directory!);
           const safeBranch = branch.replace(/\//g, "-");
-          worktreePath = join(dirname(directory!), `${repoName}-${safeBranch}`);
+          worktreePath = resolve(dirname(directory!), `${repoName}-${safeBranch}`);
         }
 
         let branchExists = false;
@@ -3298,6 +3345,7 @@ export class InstanceLifecycle {
           return;
         }
 
+        if (!allowedDirectory(worktreePath, true)) return;
         const acquired = (): void => { acquiredWorktree = true; workDir = worktreePath!; acquiredDirectory = statSync(workDir); };
         if (detach) {
           await execFileAsync("git", ["worktree", "add", "--detach", worktreePath, branch], { cwd: directory }, acquired);
@@ -3462,6 +3510,7 @@ export class InstanceLifecycle {
         if (addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: instanceConfig.general_topic })) {
           throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true — set it to false in the defaults first");
         }
+        this.ctx.resetHubReception?.(newInstanceName!, instanceConfig);
         this.ctx.fleetConfig!.instances[newInstanceName!] = instanceConfig;
         // M-4372: the caller pinned at admission is the child's creator, written in this same save; a caller that is no
         // longer that agent credits nothing (the child then has no creator: only itself or General may delete it).
@@ -3545,12 +3594,23 @@ export class InstanceLifecycle {
       return;
     }
 
+    const subTopic = subTopicOf(instanceConfig);
+    const personOnly = "Only a person can discard sub-topic work. Ask them to use the card in Needs you.";
+    if (subTopic && (args.discard_changes === true || subTopic.folder === "folder")) {
+      respond(null, personOnly);
+      return;
+    }
+
     // topic_deleted is the platform's answer, never the request; when the topic stays, topic_reason says why.
     let topic: TopicDeleteOutcome;
     try {
       topic = await this.ctx.removeInstanceAndTopic(instanceName,
         authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true, ...(stillGranted ? { stillGranted } : {}) }), { deleteTopic });
     } catch (err) {
+      if (subTopic && (err instanceof UncommittedWorktreeError || err instanceof AgentProcessRunningError)) {
+        respond(null, personOnly);
+        return;
+      }
       // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
       if (err instanceof UncommittedWorktreeError) {
         respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
@@ -3585,13 +3645,32 @@ export class InstanceLifecycle {
   async handleReplace(
     args: LifecycleReplaceArgs,
     respond: (result: unknown, error?: string) => void,
+    stillGranted?: () => boolean,
+  ): Promise<void> {
+    try {
+      await this.runTransition(args.name, transition => this.replaceInTransition(args, respond, transition, stillGranted));
+    } catch (error) {
+      if (!(error instanceof ReplacementGrantEndedError)) throw error;
+      respond(null, "The replacement stopped because the target or your authority changed. Check the agent's status before trying again.");
+    }
+  }
+
+  private async replaceInTransition(
+    args: LifecycleReplaceArgs,
+    respond: (result: unknown, error?: string) => void,
+    transition: TransitionHandle,
+    stillGranted?: () => boolean,
   ): Promise<void> {
     const instanceName = args.name;
     const reason = args.reason || "replaced";
 
     const oldConfig = this.ctx.fleetConfig?.instances[instanceName];
+    if (stillGranted && !stillGranted()) throw new ReplacementGrantEndedError();
     if (!oldConfig) { respond(null, `Instance not found: ${instanceName}`); return; }
     if (oldConfig.general_topic) { respond(null, "Cannot replace the General instance"); return; }
+    const check = (): void => {
+      if (this.ctx.fleetConfig?.instances[instanceName] !== oldConfig || (stillGranted && !stillGranted())) throw new ReplacementGrantEndedError();
+    };
 
     // 1. Collect handover context from daemon ring buffer (before stopping)
     let handoverContext = "";
@@ -3605,26 +3684,30 @@ export class InstanceLifecycle {
     const topicId = savedConfig.topic_id;
 
     // 3. Stop old instance (reversible — config still in fleet.yaml)
-    await this.stop(instanceName);
+    await this.stop(instanceName, transition, undefined, check);
+    check();
     const oldIpc = this.ctx.instanceIpcClients.get(instanceName);
-    if (oldIpc) { await oldIpc.close(); this.ctx.instanceIpcClients.delete(instanceName); }
-
-    // 4. Release routing for the replacement, which uses the same name and topic.
-    // Leave the config in place between saves so other instances keep that identity as their parent.
-    if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
+    if (oldIpc) {
+      await oldIpc.close();
+      check();
+      if (this.ctx.instanceIpcClients.get(instanceName) === oldIpc) this.ctx.instanceIpcClients.delete(instanceName);
+    }
 
     // 5. Clean instanceDir to avoid stale rotation-state.json / crash-history
     const instanceDir = this.ctx.getInstanceDir(instanceName);
     // The replacement starts a fresh context: forget the conversations the old one owned (kiro, #906).
     try {
       const { createBackend } = await import("./backend/factory.js");
+      check();
       const effective = savedConfig.backend ?? this.ctx.fleetConfig?.defaults?.backend ?? "claude-code";
       createBackend(effective, instanceDir)?.forget?.(instanceName);
-    } catch { /* best effort */ }
+    } catch (error) { if (error instanceof ReplacementGrantEndedError) throw error; }
     try {
       const { rm } = await import("node:fs/promises");
+      check();
       await rm(instanceDir, { recursive: true, force: true });
-    } catch { /* best effort */ }
+    } catch (error) { if (error instanceof ReplacementGrantEndedError) throw error; }
+    check();
 
     // 6. Create new instance with same config, reusing topic AND name: a
     // respawn is not a rename, so an old long name keeps its long form and
@@ -3637,17 +3720,24 @@ export class InstanceLifecycle {
     // M-4372: nor is it the agent its creator made, or the creator of the old one's children: a fresh nonce of its own
     // and no creator, in the same save (a rollback restores the old entry, nonces included).
     renewProvenance(instanceConfig);
+    const ownsReplacement = () => this.ctx.fleetConfig?.instances[newName] === instanceConfig;
     try {
+      this.ctx.resetHubReception?.(newName, instanceConfig);
+      // Commit the replacement under the old entry's grant. Its own config keeps the topic, name and secret partition.
+      if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });
       this.ctx.saveFleetConfig();
 
-      await this.start(newName, instanceConfig, true);
+      await this.start(newName, instanceConfig, true, undefined, transition);
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
       await this.ctx.connectIpcToInstance(newName);
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
 
       // 7. Send handover context via fleet_inbound (standard message delivery path)
       if (handoverContext) {
         await new Promise(r => setTimeout(r, 3_000));
+        if (!ownsReplacement()) throw new ReplacementGrantEndedError();
         const newIpc = this.ctx.instanceIpcClients.get(newName);
         if (newIpc) {
           const handoverMsg = `[system:handover]\nYou are replacing instance "${instanceName}" (reason: ${reason}).\n\n${handoverContext}\n\nResume work based on this context. Do NOT reply to this message — wait for the next user message.`;
@@ -3669,7 +3759,9 @@ export class InstanceLifecycle {
       });
     } catch (err) {
       // Rollback: restore old instance config (new instance failed to start)
-      if (this.daemons.has(newName)) await this.stop(newName).catch(() => {});
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
+      if (this.daemons.has(newName)) await this.stop(newName, transition).catch(() => {});
+      if (!ownsReplacement()) throw new ReplacementGrantEndedError();
       delete this.ctx.fleetConfig!.instances[newName];
       // Restore old config so user doesn't lose both instances
       this.ctx.fleetConfig!.instances[instanceName] = savedConfig;

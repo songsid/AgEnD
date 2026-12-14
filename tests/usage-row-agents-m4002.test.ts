@@ -47,12 +47,17 @@ afterEach(async () => {
   store?.applyStatus({ instances: [] });
   i18n?.setLang("en");
 });
-async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[] = INSTANCES, providers: unknown[] = PROVIDERS) {
+async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[] = INSTANCES, providers: unknown[] = PROVIDERS,
+  accountReport?: (query: URLSearchParams) => unknown) {
   pg = page({ storage: { agend_tour_done: "1" } });
   i18n.setLang(lang);
   usage.usageViewStore.set({ compact });
   store.applyStatus({ instances });
-  (globalThis as any).fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ fetchedAt: new Date().toISOString(), providers }) });
+  (globalThis as any).fetch = async (url: string) => ({
+    ok: true, status: 200, headers: { get: () => null }, json: async () => url.startsWith("/ui/usage-report?")
+      ? accountReport?.(new URL(url, "http://localhost").searchParams)
+      : { fetchedAt: new Date().toISOString(), providers },
+  });
   await pg.mount(htm.html`<${usage.UsageBody} owner="" />`);
   await settle(20);
   return pg;
@@ -61,6 +66,11 @@ const rowOf = (p: AppPage, name: string) => [...p.root.querySelectorAll(".u-crow
 const tipOf = (el: any) => el.querySelector(".u-agents-tip");
 const open = async (el: any) => { fire(tipOf(el).querySelector(".info-tip-btn"), "click"); await settle(); return tipOf(el).querySelector(".info-tip-body"); };
 const rowsIn = (body: any) => [...body.querySelectorAll(".u-agents-row")].map((r: any) => [r.querySelector(".u-agents-name").textContent, r.querySelector(".u-agents-state")?.textContent ?? null]);
+const hourlyReport = (q: URLSearchParams, total: number, changes: Record<string, string | number> = {}) => ({
+  range: { hours: { fromMs: Number(q.get("fromMs")), toMs: Number(q.get("toMs")), backend: q.get("backend"), profile: q.get("profile"), ...changes } },
+  totals: { total },
+  rows: [{ key: "web-dev", total }],
+});
 
 describe("which agents a row lists", () => {
   it("a profile's row: that CLI's agents on that profile; the default row: the shared sign-in's; never another CLI's or a Windows agent", () => {
@@ -102,7 +112,9 @@ describe("the bubble", () => {
     const spare = await open(rowOf(p, "spare"));
     expect(spare.textContent).toContain(lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent");
     expect(tipOf(rowOf(p, "spare")).className).toContain("is-empty");
-    expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Reset time unavailable" : "目前沒有重設時間");
+    fire(spare.querySelectorAll('[role="tab"]')[1], "click"); await settle();
+    expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Past 7 days" : "過去 7 天");
+    fire(spare.querySelectorAll('[role="tab"]')[0], "click"); await settle();
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
@@ -125,12 +137,89 @@ describe("the bubble", () => {
     const z = await mount("zh-TW", true, many);
     expect((await open(rowOf(z, "wii"))).querySelector(".u-agents-title").textContent).toBe("執行中 5 / 共 15");
   });
-  it("the bubble follows the status frame (an agent paused, or moved to another profile) with no new read", async () => {
+  it("the bubble follows the status frame (an agent paused, or moved to another profile) without refetching rolling windows", async () => {
     const p = await mount("en", true);
-    let reads = 0; const was = (globalThis as any).fetch; (globalThis as any).fetch = async (...a: unknown[]) => { reads++; return was(...a); };
+    const reads: string[] = []; const was = (globalThis as any).fetch; (globalThis as any).fetch = async (...a: unknown[]) => { reads.push(String(a[0])); return was(...a); };
     store.applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, credential_profile: "spare" } : i) }); await settle();
     expect(rowsIn(await open(rowOf(p, "spare")))).toEqual([["Web dev", "Running"]]);
-    expect(reads).toBe(0);
+    expect(reads).toEqual([]);
+  });
+  it("keeps simultaneous rolling pool reports separate and links to their exact reads", async () => {
+    const requests: string[] = [];
+    const provider = { ...PROVIDERS[1], backend: "antigravity", name: "Antigravity (Han2)",
+      metrics: ["Gemini", "Argon"].map(label => ({ ...pct("Weekly", 25), pool: { label } })) };
+    const p = await mount("en", true, INSTANCES, [provider], q => {
+      requests.push(q.toString());
+      return hourlyReport(q, q.get("pool") === "Gemini" ? 11000 : 22000, { pool: q.get("pool")! });
+    });
+    const body = await open(rowOf(p, "Han2"));
+    fire(body.querySelectorAll('[role="tab"]')[1], "click"); await settle();
+    const windows = [...body.querySelectorAll(".u-local-window")];
+    expect(requests).toHaveLength(2);
+    expect(windows).toHaveLength(2);
+    for (const [index, row] of windows.entries()) {
+      expect(row.textContent).toContain(index ? "22k" : "11k");
+      expect(row.querySelector("a").getAttribute("href")).toBe("/ui/fleet/usage?" + requests[index]);
+    }
+  });
+  it.each(["en", "zh-TW"] as const)("prefetches both windows, reuses the report without a hover read and remembers the selected tab (%s)", async lang => {
+    const requests: URLSearchParams[] = [];
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const provider = { ...PROVIDERS[1], metrics: [
+      { ...pct("Session", 20), windowMs: 5 * 3_600_000, resetsAt },
+      { ...pct("Weekly", 60), resetsAt },
+    ] };
+    const p = await mount(lang, true, INSTANCES, [provider], query => {
+      requests.push(query);
+      return hourlyReport(query, 49000);
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests.every(q => q.get("backend") === "claude-code" && q.get("profile") === "Han2")).toBe(true);
+    const row = rowOf(p, "Han2");
+    const body = await open(row);
+    expect(body.querySelector(".u-local-usage")).toBeNull();
+    const tabs = [...body.querySelectorAll('[role="tab"]')];
+    expect(tabs.map(tab => tab.textContent)).toEqual(lang === "en" ? ["Agents", "Token use"] : ["Agent", "Token 用量"]);
+    fire(tabs[1], "click"); await settle();
+    expect(body.querySelector(".u-local-usage").textContent).toContain("49k");
+    expect(body.querySelectorAll(".u-local-window")).toHaveLength(2);
+    expect(body.querySelector("[data-agent]")).toBeNull();
+    fire(p.document, "keydown", { key: "Escape" }); await settle();
+    const again = await open(row);
+    expect(again.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe(lang === "en" ? "Token use" : "Token 用量");
+    expect(again.querySelector(".u-local-usage").textContent).toContain("49k");
+    expect(requests).toHaveLength(2);
+  });
+  it("keeps reports for different backends and profiles apart when their windows start together", async () => {
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const metrics = [{ ...pct("Weekly", 25), resetsAt }];
+    const accounts = [
+      { ...PROVIDERS[1], metrics, total: 11000 },
+      { ...PROVIDERS[2], metrics, total: 22000 },
+      { ...PROVIDERS[3], id: "codex:Han2", name: "Codex (Han2)", profile: "Han2", metrics, total: 33000 },
+    ];
+    const p = await mount("en", false, INSTANCES, accounts, query => {
+      const account = accounts.find(a => a.backend === query.get("backend") && a.profile === query.get("profile"))!;
+      return hourlyReport(query, account.total);
+    });
+    for (const account of accounts) {
+      const card = [...p.root.querySelectorAll(".u-provider")].find(el => el.querySelector(".u-head strong")?.getAttribute("title") === account.name);
+      const bubble = await open(card);
+      fire(bubble.querySelectorAll('[role="tab"]')[1], "click"); await settle();
+      const total = bubble.querySelector(".u-local-window [aria-live]").textContent;
+      expect(total).toContain(`${account.total / 1000}k`);
+      fire(p.document, "keydown", { key: "Escape" }); await settle();
+    }
+  });
+  it.each(["profile", "window"] as const)("does not display a report that echoes a different %s", async mismatch => {
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const provider = { ...PROVIDERS[1], metrics: [{ ...pct("Weekly", 25), resetsAt }] };
+    const p = await mount("en", true, INSTANCES, [provider], query => hourlyReport(query, 99000,
+      mismatch === "profile" ? { profile: "spare" } : { fromMs: Number(query.get("fromMs")) - 3_600_000 }));
+    const bubble = await open(rowOf(p, "Han2"));
+    fire(bubble.querySelectorAll('[role="tab"]')[1], "click"); await settle();
+    expect(bubble.querySelector(".u-local-usage").textContent).toContain("Account usage not recorded");
+    expect(bubble.querySelector(".u-local-usage").textContent).not.toContain("99k");
   });
   it("a guest's frame (no account, no CLI): only what the row showed before — the server's no-agents mark, nothing else", async () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));

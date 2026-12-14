@@ -300,7 +300,9 @@ describe("pinned: the usage dir is used for auth login/status/logout and the usa
   it("only these modules name the usage sign-in's dir helpers; its folder name is in one file", () => {
     const users = all().filter(p => /claudeUsageSigninDir|ensureClaudeUsageSigninDir|claudeUsageSigninEnv|claudeUsageSigninRoot/.test(readFileSync(p, "utf8")))
       .map(p => p.slice(p.indexOf("src/"))).sort();
-    expect(users).toEqual(["src/login-controller.ts", "src/usage/claude-usage-signin.ts", "src/usage/providers.ts"]);
+    // M-4464: the code-paste sign-in runs `claude auth login` in the dir (structured-signin-transport.ts, as login-controller's window did) and FleetManager's
+    // probe of it is `claude auth status` there (checkClaudeSubscription): the same two commands, through the same helpers.
+    expect(users).toEqual(["src/fleet-manager.ts", "src/login-controller.ts", "src/structured-signin-transport.ts", "src/usage/claude-usage-signin.ts", "src/usage/providers.ts"]);
     const named = all().filter(p => readFileSync(p, "utf8").includes("claude-code-usage")).map(p => p.slice(p.indexOf("src/")));
     expect(named).toEqual(["src/usage/claude-usage-signin.ts"]);
     expect(src("claude-credential-launch.ts")).not.toContain("claude-usage-signin");

@@ -41,22 +41,22 @@ describe("the agent page's Secrets card", () => {
   it("Add: a masked value, not spell-checked; Save sends name and value once, replace off", async () => {
     const f = await fixture();
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
-    expect(value.getAttribute("type")).toBe("password");
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
+    expect(value.classList.contains("masked")).toBe(true);
     expect(value.getAttribute("spellcheck")).toBe("false");
     expect(value.getAttribute("autocomplete")).toBe("off");
     await f.type(name, "api-key"); await f.type(value, "s3cr3t");
     fire(f.button("Save"), "click"); await settle(8);
     const posts = f.calls.filter((c) => c.method === "POST");
     expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ path: "/ui/secrets", body: { instance: "alpha", name: "api-key", value: "s3cr3t", replace: false } });
+    expect(posts[0]).toMatchObject({ path: "/ui/secrets", body: { instance: "alpha", name: "api-key", value: "s3cr3t", level: "top_secret", replace: false } });
     expect(typeof posts[0]!.body.clientId).toBe("string");
     expect(f.q(".secret-dialog")).toBeNull();                       // closed after the save
   });
   it("Replace from the list: the name is fixed and replace is on", async () => {
     const f = await fixture();
     fire(f.button("Replace"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     expect(name.value).toBe("gh-token");
     expect(name.disabled).toBe(true);
     await f.type(value, "new");
@@ -66,7 +66,7 @@ describe("the agent page's Secrets card", () => {
   it("a refusal is said in words, and the dialog stays open", async () => {
     const f = await fixture({ save: () => ({ status: 403, body: { error: "secret_not_verified" } }) });
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     await f.type(name, "k"); await f.type(value, "v");
     fire(f.button("Save"), "click"); await settle(8);
     expect(f.q(".secret-dialog .feedback").textContent).toBe("Only a verified administrator can send or manage secrets.");
@@ -74,7 +74,7 @@ describe("the agent page's Secrets card", () => {
   it("Save waits for a valid name and a value", async () => {
     const f = await fixture();
     fire(f.button("Add a secret"), "click"); await settle(4);
-    const [name, value] = Array.from(f.pg.root.querySelectorAll(".secret-dialog input")) as any[];
+    const [name, value] = [f.q(".secret-dialog input"), f.q(".secret-dialog textarea")];
     expect(f.button("Save").disabled).toBe(true);
     await f.type(name, ".hidden"); await f.type(value, "v");
     expect(f.button("Save").disabled).toBe(true);
@@ -86,9 +86,93 @@ describe("the agent page's Secrets card", () => {
     expect(f.q(".agent-secrets-list")).toBeNull();
     expect(f.text()).toContain("Only a verified administrator can send or manage secrets.");
   });
+  it("suggests access without selecting it and sends only to the answer endpoint", async () => {
+    const f = await fixture();
+    const mod = await import("/ui/js/agent-secrets.js");
+    await f.pg.mount(h(mod.SecretDialog, { instance: "alpha", onClose() {}, request: {
+      id: "a".repeat(32), name: "api", purpose: "Upload", expects: ["Account ID"], reason: "fill the form",
+    } }));
+    await settle(5);
+    expect(f.text()).toContain("Upload");
+    expect(f.text()).toContain("Account ID");
+    expect(f.text()).toContain("alpha wants to read this value because fill the form");
+    const field = f.q("textarea");
+    await f.type(field, "one\ntwo");
+    fire(f.q(".secret-value button"), "click"); await settle();
+    expect(field.classList.contains("masked")).toBe(false);
+    fire(f.button("Save"), "click"); await settle(6);
+    expect(f.calls.filter(c => c.method === "POST")).toEqual([{
+      method: "POST", path: "/ui/secret-request", body: { id: "a".repeat(32), instance: "alpha", value: "one\ntwo", level: "top_secret" },
+    }]);
+  });
   it("zh-TW", async () => {
     const f = await fixture({ language: "zh-TW" });
     expect(f.text()).toContain("AgEnD 會加密機密，並存放在 Agent 工作區之外。");
     expect(f.button("新增機密")).toBeTruthy();
   });
+});
+
+it("offers only proven Hub reception modes and submits the displayed generation and version", async () => {
+  const policy = { mode: "off", generation: "displayed", version: 5 };
+  const f = await fixture({ list: { body: { secrets: [], hubReception: { policy, directProof: true, roomProof: false } } } });
+  expect(f.text()).toContain("Accept secrets from the Hub");
+  expect(f.text()).toContain("so it can't receive secrets in rooms.");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options).toHaveLength(3);
+  expect(options[0].checked).toBe(true);
+  expect(options[2].disabled).toBe(true);
+  fire(options[1], "change");
+  await settle(6);
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-mode",
+    body: { instance: "alpha", policy: { ...policy, mode: "direct" } } });
+});
+
+it.each([false, true])("explains the disabled room option in zh-TW only when needed (proof %s)", async (roomProof) => {
+  const policy = { mode: "direct", generation: "displayed", version: 5 };
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [],
+    hubReception: { policy, directProof: true, roomProof },
+  } } });
+  expect(f.text().includes("所以不能在房間接收機密。")).toBe(!roomProof);
+});
+
+it("hides unsupported controls", async () => {
+  const off = await fixture({ list: { body: { secrets: [] } } });
+  expect(off.text()).not.toContain("Accept secrets from the Hub");
+});
+
+it("lets the owner turn off a previously enabled setting", async () => {
+  const f = await fixture({ language: "zh-TW", list: { body: { secrets: [], hubReception: {
+    policy: { mode: "rooms", generation: "old", version: 9 }, directProof: false, roomProof: false,
+  } } } });
+  expect(f.text()).toContain("接受來自 Hub 的機密");
+  expect(f.text()).toContain("已停止接收機密");
+  const options = [...f.pg.root.querySelectorAll("input")] as any[];
+  expect(options[0].disabled).toBeFalsy();
+  expect(options[1].disabled).toBe(true);
+  expect(options[2].disabled).toBe(true);
+});
+
+it("offers only deletion for a Hub sender, separately from local management", async () => {
+  const row = { segment: "a".repeat(32), display: "Alice", name: "gh", reference: "agent-secrets/alpha/hub/r/Alice/gh",
+    revision: "rev", savedAt: "2026-12-10T01:00:00.000Z" };
+  const f = await fixture({ list: { body: { secrets: [], hubSecrets: [row] } } });
+  expect(f.text()).toContain("Top secrets from the Hub");
+  expect(f.text()).toContain(row.reference);
+  expect(f.q("section strong").textContent).toBe("Alice");
+  expect(f.q("section").querySelectorAll("button")).toHaveLength(1);
+  expect(f.q("section button").textContent).toBe("Delete");
+  const dialog = await import("/assets/ui-confirm.js");
+  (globalThis as any).confirm = undefined;
+  for (const confirmed of [false, true]) {
+    fire(f.q("section button"), "click");
+    await settle(4);
+    const question = dialog.confirmStore.get().queue[0];
+    expect(question.message).toContain(row.reference);
+    expect(f.calls).toHaveLength(1);
+    dialog.answerConfirm(question.id, confirmed);
+    await settle(6);
+  }
+  expect(f.calls[1]).toEqual({ method: "POST", path: "/ui/secrets/hub-delete",
+    body: { instance: "alpha", name: row.name, segment: row.segment, revision: row.revision } });
+  expect(f.calls[2].method).toBe("GET");
 });

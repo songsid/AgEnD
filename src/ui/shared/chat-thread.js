@@ -148,6 +148,31 @@ export function clearRenderedMarkdown() { mdCache.clear(); }
  */
 export function createThread(list, scroller, opts) {
   const nodes = new Map();          // key → { html, node }
+  // The store emits one sent event per local id and one live receipt per boot/id.
+  // Keep only in-flight animations. A fast ack can replace the pending bubble
+  // before its first paint: move the effect, never restart its clock.
+  const entering = new Map();
+  function entryTarget(node, sent) {
+    if (sent) return node.querySelector(".body");
+    const md = node.querySelector(".body .md");
+    // An attachment-only answer has no Markdown block to fade.
+    return md?.firstElementChild || (md?.textContent ? md : node.querySelector(".body"));
+  }
+  function enter(message) {
+    const row = nodes.get(msgKey(message));
+    if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const sent = !!row.x.outgoing || opts.isUser(row.x);
+    const target = entryTarget(row.node, sent);
+    if (!target?.animate) return;
+    const key = sent && row.x.clientId ? "out:" + row.x.clientId : msgKey(message);
+    const frames = sent
+      ? [{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
+      : [{ opacity: 0 }, { opacity: 1 }];
+    const anim = target.animate(frames, { duration: 150, easing: "ease-out" });
+    entering.set(key, anim);
+    anim.onfinish = anim.oncancel = () => entering.delete(key);
+  }
+
   // A server emoji's picture that does not load reads `:name:` (its alt) instead of an empty box (error does not bubble:
   // caught on the way down).
   list.addEventListener("error", (e) => {
@@ -405,21 +430,15 @@ export function createThread(list, scroller, opts) {
     const note = b.state === "chosen" ? trf("chat.rbChosen", b.by || "") : b.state === "expired" ? tr("chat.rbExpired") : typeof b.note === "string" ? b.note : "";
     return `<div data-trust="reply" class="rb-row" role="group" aria-label="${escAttr(tr("chat.rbGroup"))}">${items}${note ? `<span class="rb-note">${escAttr(note)}</span>` : ""}</div>`;
   }
-  /**
-   * M-4302 P2: an agent's ask for a secret. Open and asked here (the web chat): a masked field and Save, for whoever
-   * this page is — the server answers only the person asked. Asked in Discord or Telegram: who it waits for. Ended: how.
-   */
+  // Chat only opens the web dialog. The paste never enters a message node.
   function secretAskHtml(r) {
     if (!r || typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string") return "";
     const who = typeof r.for === "string" ? r.for : "";
     let inner;
-    if (r.state === "saved") inner = `<span class="rb-note">${escAttr(sa("saved", who, r.name))}</span>`;
+    if (r.state === "saved") inner = `<span class="rb-note">${escAttr(sa("saved", who, r.name) + (r.level === "top_secret" || r.level === "secret" ? " · " + trf("agentSecrets." + r.level) : ""))}</span>`;
     else if (r.state === "expired") inner = `<span class="rb-note">${escAttr(sa("ended"))}</span>`;
-    else if (r.where === "discord") inner = `<span class="rb-note">${escAttr(sa("waitDiscord", who))}</span>`;
-    else if (r.where === "telegram") inner = `<span class="rb-note">${escAttr(sa("waitTelegram", who))}</span>`;
-    else if (!opts.answerSecretRequest) inner = `<span class="rb-note">${escAttr(sa("forWho", who))}</span>`;
-    else inner = `<input type="password" class="sr-value" autocomplete="off" data-1p-ignore="true" data-lpignore="true" maxlength="4000" aria-label="${escAttr(sa("value", r.name))}" />`
-      + `<button type="button" class="btn btn-sm" data-act="secretAnswer" data-arg="${escAttr(r.id)}">${escAttr(sa("save"))}</button>`
+    else if (!opts.openSecretRequest) inner = `<span class="rb-note">${escAttr(sa("forWho", who))}</span>`;
+    else inner = `<button type="button" class="btn btn-sm" data-act="secretAnswer" data-arg="${escAttr(r.id)}">${escAttr(trf("agentSecrets.send"))}</button>`
       + `<span class="rb-note sr-status" role="status">${escAttr(sa("forWho", who))}</span>`;
     return `<div data-trust="reply" class="rb-row secret-ask" role="group" aria-label="${escAttr(sa("group"))}">${inner}</div>`;
   }
@@ -836,7 +855,26 @@ export function createThread(list, scroller, opts) {
   // newest bubble clipped behind it, and the next growth past 48 px put the pill over it.
   const atBottom = () => R().isNearBottom(scroller.scrollTop, scroller.clientHeight, scroller.scrollHeight, 1);
   // M-3272: scrolled back past an unloaded newest end, the pill stays (the live chat is not below what is drawn).
+  let drawnRows = [], wouldHide = 0;   // M-4432: the rows as last drawn (list order), and how many the focus rule hides
   function reportJump() { opts.onJump({ show: !nearBottom() || opts.detached?.() === true, unseen }); }
+  /**
+   * M-4432: whether a row on screen now satisfies `pred` — the rows are in order, so the first one reaching the view is
+   * found by halving (a few measurements, whatever the chat holds), then only the rows on screen are read.
+   */
+  function inView(pred) {
+    // The rows as drawn (in the list's order, kept with the draw): halved to the first one reaching the view.
+    const rows = drawnRows;
+    if (!rows.length) return false;
+    const box = scroller.getBoundingClientRect?.(); if (!box) return false;
+    const rect = (x) => nodes.get(msgKey(x))?.node?.getBoundingClientRect?.();
+    let lo = 0, hi = rows.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; const r = rect(rows[mid]); if (r && r.bottom > box.top) hi = mid; else lo = mid + 1; }
+    for (let i = lo; i < rows.length; i++) {
+      const r = rect(rows[i]); if (!r || r.top >= box.bottom) break;
+      if (pred(rows[i])) return true;
+    }
+    return false;
+  }
   function toBottom() { snap(); scroller.scrollTop = scroller.scrollHeight; pinned = true; mark(); }
   /**
    * #2184: a thread's height is rarely a whole number of pixels, and a pinned view's offset is: so each time older messages
@@ -946,6 +984,7 @@ export function createThread(list, scroller, opts) {
     if (pinned) toBottom();
     else { scroller.scrollTop = scroller.scrollHeight - fromBottom; mark(); }
     scheduleGrow();
+    askOlder();                           // M-4432: drawn down to the oldest held, still nothing to scroll (focus on)
   }
   /** After the next frame has painted (the click's own frame stays light), draw a chunk more. */
   function scheduleGrow() {
@@ -978,21 +1017,25 @@ export function createThread(list, scroller, opts) {
     // M-3272: `keep` — a page of scroll-back: never pulled to the bottom (a page appended below the reader is read, not
     // skipped), the reader kept where they were.
     const stick = !renderOpts.keep && (pinned || nearBottom());
-    const anchor = renderOpts.keep ? screenAnchor() : null;
+    // M-4432: `refilter` — the same rows through another filter (focus on or off): the reader stays where they were, and
+    // what comes back is not new (never counted as unseen).
+    const anchor = renderOpts.keep || (renderOpts.refilter && !stick) ? screenAnchor() : null;
     msgs = next || [];
     if (!msgs.length) {
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
       nodes.clear();
+      drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
       firstKey = null;
       armDay();
       list.textContent = "";
       opts.onEmpty(true);
+      reportJump();
       return;
     }
     opts.onEmpty(false);
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
-    const added = draw({});
+    const added = draw({ liveSteps: renderOpts.liveSteps });
     if (firstKey === null || startIndex() > 0) { firstKey = msgKey(msgs[startIndex()]); scheduleGrow(); }
     if ("restore" in renderOpts) {
       unseen = 0;
@@ -1002,15 +1045,37 @@ export function createThread(list, scroller, opts) {
     else if (anchor) {
       if (anchor.node.isConnected !== false) { const d = (anchor.node.getBoundingClientRect?.().top ?? anchor.at) - anchor.at; if (d) scroller.scrollTop += d; }
       pinned = false; mark();
-    } else unseen += added;
+    } else if (!renderOpts.refilter) unseen += added;
+    askOlder();
     reportJump();
+  }
+  function focusOn() { return !!opts.focus?.on?.(); }
+  /**
+   * M-4432: focus on, every held row drawn, and nothing left to scroll — the older page is asked for here (no scroll can
+   * ask), until the thread overflows or there is no more. On a later tick: a page that just came is drawn from inside the
+   * store's own load (still busy then), and the next ask must come after it.
+   */
+  let olderAsk = null;
+  function askOlder() {
+    if (olderAsk !== null || !focusOn() || !opts.onTop) return;
+    olderAsk = setTimeout(() => {
+      olderAsk = null;
+      if (disposed || parked || !focusOn() || startIndex() > 0) return;
+      if (scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop();
+    }, 0);
   }
   /** Put the messages from startIndex() on in the list (nodes reused when unchanged). Returns how many are new. */
   function draw(drawOpts) {
     // AGEND-181: activity rows (a turn's thinking and tool steps above its reply) are drawn only when the page gave a
     // way to (opts.activity) — never part of a message: not copied, replied to, counted as unread or reached by ↑/↓.
-    const shown = msgs.slice(startIndex()).filter((x) => x.role !== "activity" || opts.activity);
+    // M-4432: a focus mode (opts.focus: its rule, and whether it is on) keeps only what is for the person — filtered here,
+    // once per pass, so the kept nodes (and their html) are reused as they are and a hidden row costs nothing to bring
+    // back. How many it would hide is counted here too, for the page (never on a scroll).
+    const focusOn = !!opts.focus?.on?.(), forPerson = opts.focus?.rule;
+    if (forPerson) { let n = 0; for (const x of msgs) if ((x.role !== "activity" || opts.activity) && !forPerson(x)) n++; wouldHide = n; }
+    const shown = msgs.slice(startIndex()).filter((x) => (x.role !== "activity" || opts.activity) && (!focusOn || forPerson(x)));
     const keep = new Set(shown.map(msgKey));
+    drawnRows = shown;
     for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
     let prev = null, added = 0;
     for (const x of shown) {
@@ -1024,7 +1089,7 @@ export function createThread(list, scroller, opts) {
           node.className = "activity-row";
           have = { html: "activity", node, x, handle: opts.activity.mount(node, x.group) };
           nodes.set(key, have);
-        } else if (have.x !== x) { have.x = x; have.handle.update(x.group); }
+        } else if (have.x !== x) { have.x = x; have.handle.update(x.group, drawOpts.liveSteps); }
         const want = prev ? prev.nextSibling : list.firstChild;
         if (have.node !== want) list.insertBefore(have.node, want);
         prev = have.node;
@@ -1033,9 +1098,14 @@ export function createThread(list, scroller, opts) {
       // Filling in older messages: a node drawn from this very message object is current — not drawn again.
       if (drawOpts.older && have && have.x === x) { prev = have.node; continue; }
       const html = msgHtml(x);
-      if (!have || have.html !== html) {
+      if (!have || have.html !== html || (x.clientId && have.x.clientId !== x.clientId && entering.has("out:" + x.clientId))) {
         const stopped = have ? stopIn(have.node) : [];
         const node = msgNode(html, x, stopped);
+        if (entering.size) {
+          const sent = x.role === "user" && x.clientId;
+          const anim = entering.get(sent ? "out:" + x.clientId : key);
+          if (anim?.effect) anim.effect.target = entryTarget(node, sent || opts.isUser(x));
+        }
         if (have) have.node.replaceWith(node); else added++;
         have = { html, node, x }; nodes.set(key, have);
       } else have.x = x;   // M-4381: its label is written when the node is made, and again when the day moves (below)
@@ -1160,18 +1230,8 @@ export function createThread(list, scroller, opts) {
       const m = /^([0-9a-f]{32}):(\d{1,2})$/.exec(el.dataset.arg || "");
       if (m && opts.clickReplyButton) opts.clickReplyButton(m[1], Number(m[2]));
     } else if (act === "secretAnswer") {
-      // M-4302 P2: the value is read here, sent, and the field emptied — it is never kept on this page.
-      const row = el.closest(".secret-ask"), field = row && row.querySelector(".sr-value"), status = row && row.querySelector(".sr-status");
-      if (!field || !opts.answerSecretRequest || !/^[0-9a-f]{32}$/.test(el.dataset.arg || "")) return;
-      const value = field.value;
-      if (!value) { field.focus(); return; }
-      el.disabled = true;
-      void Promise.resolve(opts.answerSecretRequest(el.dataset.arg, value)).then((r) => {
-        const ok = !!r && r.ok === true;
-        if (ok) field.value = "";
-        const code = r && typeof r.error === "string" ? r.error.replace(/^secret_request_|^secret_/, "") : "failed";
-        if (status) status.textContent = ok ? sa("done") : sa(["not_for_you", "gone", "invalid_value", "not_verified", "updating"].includes(code) ? `e_${code}` : "e_failed");
-      }).catch(() => { if (status) status.textContent = sa("e_failed"); }).finally(() => { el.disabled = false; });
+      const request = msgs.find(x => x.role === "agent" && x.secretRequest?.id === el.dataset.arg)?.secretRequest;
+      if (request?.state === "open") opts.openSecretRequest?.(request);
     } else if (act === "showButtons") { const x = msgs.find(y => y.buttons && y.buttons.id === el.dataset.arg); if (x) reveal(msgKey(x)); }
     else if (act === "reply") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) opts.startReply?.(x); }
     else if (act === "reactPick") openPicker(el);
@@ -1189,15 +1249,23 @@ export function createThread(list, scroller, opts) {
    */
   async function jumpTo(key, { onGone } = {}) {
     if (typeof key !== "string" || !key) return false;
-    if (reveal(key)) return true;
+    if (reveal(key) || unhide(key)) return true;
     // #5135 review: this jump's own token — the lookup holds what it read until the quote is shown or given up, here.
     const own = {};
     const found = opts.findQuoted ? await opts.findQuoted(key, own) : false;
-    if (found && reveal(key)) { opts.quoteSettled?.(own, true); return true; }
+    if (found && (reveal(key) || unhide(key))) { opts.quoteSettled?.(own, true); return true; }
     if (found) opts.quoteSettled?.(own, false);
     // M-3271: a pin's jump shows the copy it kept instead of the notice (onGone).
     if (typeof onGone === "function") onGone(); else opts.notice?.(tr("chat.replyGone"));
     return false;
+  }
+  /** M-4432: a held row the focus mode hides: the page turns focus off (onUnhide) and it is shown. */
+  function unhide(key) {
+    if (!focusOn() || !opts.focus?.rule || !opts.focus.onUnhide) return false;
+    const x = msgs.find((y) => msgKey(y) === key);
+    if (!x || opts.focus.rule(x)) return false;
+    opts.focus.onUnhide();
+    return reveal(key);
   }
   /** #2272: a drawn message's row (for the message menu and gestures), or undefined. */
   function messageOf(key) { return msgs.find(y => msgKey(y) === key); }
@@ -1210,6 +1278,8 @@ export function createThread(list, scroller, opts) {
    */
   function park() {
     parked = true;
+    for (const anim of entering.values()) anim.cancel();
+    entering.clear();
     watchReader(scroller, false);
     if (P()) P().stopAll("leave");
     for (const node of list.querySelectorAll(".html-card[data-att], .text-card[data-att]")) { const f = cardDrop.get(node); if (f) f(); }
@@ -1235,6 +1305,7 @@ export function createThread(list, scroller, opts) {
   function dispose(own = false) {
     closePicker();
     disposed = true;
+    if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }   // M-4432
     if (!parked) watchReader(scroller, false);
     if (ro) ro.disconnect();
     unwatchStale(); stale.clear();
@@ -1251,5 +1322,5 @@ export function createThread(list, scroller, opts) {
     if (!button) return false;
     openPicker(button); return true;
   }
-  return { render, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, get unseen() { return unseen; } };
+  return { render, enter, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
 }

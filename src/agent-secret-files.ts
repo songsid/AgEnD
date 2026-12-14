@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync,
+  closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
   readSync, renameSync, unlinkSync, writeFileSync, type Stats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -22,10 +22,46 @@ export function checkedSecretPath(path: string, kind: "directory" | "file"): Sta
 export function readSecretBytes(path: string, maxBytes: number): Buffer | null {
   const before = checkedSecretPath(path, "file");
   if (!before) return null;
+  return readChecked(path, maxBytes, before);
+}
+
+const sameFile = (st: Stats | undefined, before: Stats): st is Stats =>
+  !!st && st.isFile() && ownerOnly(st) && st.dev === before.dev && st.ino === before.ino;
+
+/** Only for the Fleet key inside its already verified directory. The publisher can
+ * die between link and unlink. No other extra link is safe to remove or read. */
+export function readAgentSecretKey(dir: string): Buffer | null {
+  const path = join(dir, "agent-secrets.key");
+  const before = lstatSync(path, { throwIfNoEntry: false });
+  if (!before) return null;
+  if (!before.isFile() || !ownerOnly(before) || before.size !== 32 || (before.nlink !== 1 && before.nlink !== 2)) {
+    throw new AgentSecretError("folder");
+  }
+  return readChecked(path, 32, before);
+}
+
+function readChecked(path: string, maxBytes: number, before: Stats): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
+    if (before.nlink === 2) {
+      const dir = dirname(path);
+      const opened = fstatSync(fd);
+      if (!sameFile(opened, before) || opened.size !== before.size) throw new AgentSecretError("folder");
+      for (const name of readdirSync(dir)) {
+        if (!/^\.agent-secrets\.key\.[0-9a-f]{24}\.tmp$/.test(name)) continue;
+        const temp = join(dir, name);
+        const candidate = lstatSync(temp, { throwIfNoEntry: false });
+        if (!sameFile(candidate, before)) continue;
+        if (candidate.nlink !== 2 || !sameFile(lstatSync(path), before)) throw new AgentSecretError("folder");
+        // The publisher or another reader may have just finished this step.
+        try { unlinkSync(temp); } catch (error) { if (!fileMissing(error)) throw error; }
+        syncSecretDirectory(dir);
+        break;
+      }
+      if (!sameFile(checkedSecretPath(path, "file") ?? undefined, before)) throw new AgentSecretError("folder");
+    }
     const st = fstatSync(fd);
-    if (!st.isFile() || !ownerOnly(st) || st.nlink !== 1 || st.dev !== before.dev || st.ino !== before.ino || st.size > maxBytes) {
+    if (!sameFile(st, before) || st.nlink !== 1 || st.size !== before.size || st.size > maxBytes) {
       throw new AgentSecretError("folder");
     }
     const bytes = Buffer.allocUnsafe(st.size + 1);
@@ -78,7 +114,7 @@ export function writeSecretBytes(path: string, bytes: Buffer, replace: boolean):
       renameSync(temp, path);
     } else {
       linkSync(temp, path);
-      unlinkSync(temp);
+      try { unlinkSync(temp); } catch (error) { if (!fileMissing(error)) throw error; }
     }
     syncSecretDirectory(dir);
   } finally {

@@ -8,6 +8,7 @@
  * doesn't speak the transaction after all is rolled back, never trialled.
  */
 import { join, parse } from "node:path";
+import { t } from "./locale.js";
 import { MIN_UPDATE_TX, updateTxOf } from "./update-phase.js";
 import { askFleet, commitHandsOverMailbox, nextControlSeq, proveTrial, type CommitAskDeps } from "./update-control.js";
 import { defaultJournalIo, readCurrent, type AttemptRecord, type JournalIo } from "./update-journal.js";
@@ -131,7 +132,7 @@ export interface RefreshEnv {
 
 export type RefreshOutcome =
   | { kind: "refreshed"; reloaded: boolean; note: string }
-  | { kind: "unchanged"; note: string }
+  | { kind: "unchanged"; note: string; reloaded?: true }
   | { kind: "skipped" | "failed"; warning: string; command: string };
 
 /**
@@ -145,23 +146,27 @@ export type RefreshOutcome =
 export function refreshServiceDefinition(i: { bin: string; version: string; service: { kind: "systemd" | "launchd"; unit: string; fragmentPath: string } | null }, x: RefreshEnv): RefreshOutcome {
   const command = `${i.bin} install --no-activate`;
   if (!i.service) return { kind: "unchanged", note: "no service definition to refresh (a hand-started fleet)" };
-  if (i.service.kind !== "systemd") return { kind: "skipped", warning: "the launchd job isn't refreshed by this updater", command };
+  if (i.service.kind !== "systemd") return { kind: "skipped", warning: t("update.refresh.launchd"), command };
   const running = x.run(i.bin, ["--version"]);
   if (running.status !== 0 || running.stdout.trim() !== i.version) {
-    return { kind: "skipped", warning: `${i.bin} reports ${running.stdout.trim() || "nothing"}, not v${i.version}; the service definition wasn't refreshed`, command };
+    return { kind: "skipped", warning: running.stdout.trim() ? t("update.refresh.wrong_version", i.bin, running.stdout.trim(), i.version) : t("update.refresh.no_version", i.bin, i.version), command };
   }
   const before = x.readFile(i.service.fragmentPath);
   const wrote = x.run(i.bin, ["install", "--no-activate"]);
-  if (wrote.status !== 0) return { kind: "failed", warning: `the service definition couldn't be refreshed (exit ${wrote.status ?? "unknown"})`, command };
-  if (x.readFile(i.service.fragmentPath) === before) return { kind: "unchanged", note: "the service definition is already current" };
+  if (wrote.status !== 0) return { kind: "failed", warning: wrote.status === null ? t("update.refresh.install_unfinished") : t("update.refresh.install_failed", wrote.status), command };
+  const changed = x.readFile(i.service.fragmentPath) !== before;
+  // S-261 (the #5177 proof run): systemd is asked whether it needs a reload WHETHER OR NOT the bytes changed — an install
+  // that rewrote identical bytes (an older target's installer does) still left NeedDaemonReload=yes, and the next update
+  // read "unit reload pending" (admin-only). A reload only when systemd says it needs one.
   const user = x.uid() !== 0 ? ["--user"] : [];
   const shown = x.run("systemctl", [...user, "show", "-p", "NeedDaemonReload", "--value", i.service.unit]);
   let reloaded = false;
   if (shown.status === 0 && shown.stdout.trim() === "yes") {
     if (x.run("systemctl", [...user, "daemon-reload"]).status !== 0) {
-      return { kind: "failed", warning: "the service definition was refreshed, but systemd couldn't reload it", command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
+      return { kind: "failed", warning: changed ? t("update.refresh.reload_failed_changed") : t("update.refresh.reload_failed"), command: `systemctl${user.length ? " --user" : ""} daemon-reload` };
     }
     reloaded = true;
   }
+  if (!changed) return { kind: "unchanged", note: "the service definition is already current", ...(reloaded ? { reloaded: true as const } : {}) };
   return { kind: "refreshed", reloaded, note: "the service definition was refreshed; it applies at the next restart" };
 }

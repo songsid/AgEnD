@@ -281,20 +281,36 @@ describe("M-3770 2.1b: the state lease (§4.2 step 3)", () => {
 describe("M-3770 2.1b: a missing home is leased, not skipped (Prism #4499)", () => {
   it("between processes: a writer that found no home creates it and holds SHARED; the updater that then creates its journal can't drain past it", async () => {
     const root = home(), h = join(root, "fresh-home");
-    // The child holds SHARED until the parent closes its stdin — no timer, so a slow start (tsx under load) can't let it
-    // exit before the parent's check (Sentinel's report: a 1500 ms lifetime raced on a busy host).
-    const child = spawn(process.execPath, ["--import", "tsx", "-e", `
+    // Keep the lease reachable like holdStateLease in cli.ts. An idle stdin keeps the child alive,
+    // but an unreferenced SQLite connection can be collected and release SHARED before the child exits.
+    const child = spawn(process.execPath, ["--expose-gc", "--import", "tsx", "-e", `
       import { takeSharedLease } from ${JSON.stringify(join(process.cwd(), "src", "state-lease.ts"))};
       const r = takeSharedLease(${JSON.stringify(h)}, "schedule");
       if (!r.ok) { console.error(r.reason); process.exit(2); }
-      process.stdout.write("held\\n"); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`], { stdio: ["pipe", "pipe", "inherit"] });
-    await new Promise<void>((resolve, reject) => { child.stdout!.once("data", () => resolve()); child.once("exit", c => reject(new Error(`child exited ${c}`))); });
-    expect(statSync(h).mode & 0o777).toBe(0o700);
-    open(h);                                                                                         // the update begins: journal published
-    expect(takeExclusiveLease(h, 200)).toMatchObject({ ok: false, reason: expect.stringMatching(/still runs/) });
-    const exited = new Promise<void>(r => child.once("exit", () => r()));
-    child.stdin!.end();
-    await exited;
+      process.once("exit", () => r.lease.release());
+      process.stdin.once("end", () => process.exit(0));
+      process.stdin.resume();
+      setImmediate(() => {
+        global.gc();
+        setImmediate(() => process.stdout.write("held\\n"));
+      });`], { stdio: ["pipe", "pipe", "inherit"] });
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.once("error", reject);
+        child.stdout!.once("data", () => resolve());
+        child.once("exit", code => reject(new Error(`child exited ${code} before taking SHARED`)));
+      });
+      expect(statSync(h).mode & 0o777).toBe(0o700);
+      open(h); // The updater publishes its journal while the writer still holds SHARED.
+      const drain = takeExclusiveLease(h, 200);
+      if (drain.ok) drain.lease.release();
+      expect(drain).toMatchObject({ ok: false, reason: expect.stringMatching(/still runs/) });
+    } finally {
+      child.stdin!.end();
+      await closed;
+    }
+    expect(child.exitCode).toBe(0);
     const ex = takeExclusiveLease(h, 2000);
     expect(ex.ok).toBe(true);
     if (ex.ok) ex.lease.release();

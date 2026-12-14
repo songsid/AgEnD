@@ -112,13 +112,18 @@ function webChatButtons(raw: unknown): WebChatButtons | undefined {
  * M-4302 P2 (docs/design/agent-secrets.md §4.2): an agent reply's ask for a secret, as the page shows it — never a value.
  * Live only, like buttons: not written to web-chat.json (an ask belongs to the process that made it).
  */
-export interface WebChatSecretRequest { id: string; name: string; for: string; replaces: boolean; state: "open" | "saved" | "expired"; where: "web" | "discord" | "telegram" }
+import type { SecretFormHints } from "./secret-requests.js";
+export interface WebChatSecretRequest extends SecretFormHints { id: string; name: string; for: string; replaces: boolean; state: "open" | "saved" | "expired"; where: "web" | "discord" | "telegram" }
 export function webChatSecretRequest(raw: unknown): WebChatSecretRequest | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(r.name)) return undefined;
   if (typeof r.for !== "string" || !r.for) return undefined;
-  return { id: r.id, name: r.name, for: r.for.slice(0, 80), replaces: r.replaces === true,
+  return { ...(typeof r.purpose === "string" ? { purpose: r.purpose.slice(0, 300) } : {}),
+    ...(typeof r.reason === "string" ? { reason: r.reason.slice(0, 300) } : {}),
+    ...(Array.isArray(r.expects) ? { expects: r.expects.filter(v => typeof v === "string" && v.length <= 64).slice(0, 12) } : {}),
+    ...(r.level === "secret" || r.level === "top_secret" ? { level: r.level } : {}),
+    id: r.id, name: r.name, for: r.for.slice(0, 80), replaces: r.replaces === true,
     state: r.state === "saved" || r.state === "expired" ? r.state : "open", where: r.where === "discord" || r.where === "telegram" ? r.where : "web" };
 }
 
@@ -191,6 +196,11 @@ export interface WebChatMessage {
    * that landed there; a web message once its channel copy was sent); absent: not shown to guests.
    */
   channel?: true;
+  /**
+   * M-4432: a status line that is one agent's message to another (cross-instance), not a line for the person — the chat's
+   * focus mode hides it. Set where those lines are written (outbound-handlers.ts webNotice).
+   */
+  crossInstance?: true;
   /** #1920: the account that wrote it (`<connection id>:<user id>`), for a person's message — a guest sees its own. */
   from?: string;
   /**
@@ -399,6 +409,8 @@ export interface StoredWebChatMessage {
   links?: TextLink[];
   /** #1920: reached the platform channel; and who wrote it (see WebChatMessage). */
   channel?: true;
+  /** M-4432: one agent's message to another (see WebChatMessage). */
+  crossInstance?: true;
   from?: string;
   /** #1920: when, in its boot's id sequence, it became the channel's (see WebChatMessage). */
   seenSeq?: number;
@@ -526,7 +538,7 @@ export class WebChatHistory {
   /** #1565: what was said, with no interactive state or web delivery ids; native turn identity is durable. */
   private stored(m: WebChatMessage): StoredWebChatMessage {
     const row: StoredWebChatMessage = { boot: m.boot, id: m.id, instance: m.instance, role: m.role, sender: m.sender, text: m.text, ts: m.ts, ...(m.anchor ? { anchor: m.anchor } : {}), ...(m.character ? { character: m.character } : {}), ...(m.click ? { click: { label: m.click.label } } : {}), ...(m.links ? { links: m.links } : {}),
-      ...(m.channel ? { channel: true as const } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
+      ...(m.channel ? { channel: true as const } : {}), ...(m.crossInstance ? { crossInstance: true as const } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
       ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
@@ -641,7 +653,7 @@ export class WebChatHistory {
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -699,6 +711,8 @@ export class WebChatHistory {
     if (subTopic) entry.subTopic = subTopic;
     // #1920: only `true` marks a channel's message; only a person's message names its account.
     if (msg.channel === true) entry.channel = true;
+    // M-4432: only a status line is one agent's message to another.
+    if (entry.role === "status" && msg.crossInstance === true) entry.crossInstance = true;
     if (entry.role === "user" && typeof msg.from === "string" && FROM.test(msg.from)) entry.from = msg.from;
     // #2272: a person's message replies to another; M-3491: so does an agent's reply (its `reply_to`, resolved by the server).
     const replyTo = entry.role === "user" || entry.role === "agent" ? webChatReplyRefOf(msg.replyTo) : undefined;
@@ -743,7 +757,7 @@ export class WebChatHistory {
       const m = slot.messages[i]!;
       if (m.secretRequest?.id !== next.id) continue;
       if (m.secretRequest.state !== "open") return m;
-      m.secretRequest = { ...m.secretRequest, state: next.state }; this.ticked(m); return m;
+      m.secretRequest = { ...m.secretRequest, state: next.state, ...(next.level ? { level: next.level } : {}) }; this.ticked(m); return m;
     }
     return null;
   }
@@ -1300,6 +1314,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (subTopic) message.subTopic = subTopic;
   // #1920: as recorded — a row from before these were written has neither, so a guest is never shown it.
   if (r.channel === true) message.channel = true;
+  if (role === "status" && r.crossInstance === true) message.crossInstance = true;   // M-4432
   // #2085 (made the channel's late) and #1774 (recorded late): either way, where it stands in its boot's sequence.
   if (typeof r.seenSeq === "number" && Number.isSafeInteger(r.seenSeq) && r.seenSeq > r.id) message.seenSeq = r.seenSeq;
   if (typeof r.anchor === "string" && ANCHOR_ID.test(r.anchor)) message.anchor = r.anchor;

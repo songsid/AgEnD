@@ -306,6 +306,37 @@ export function setUpdateProgressStage(
 }
 
 /**
+ * Prism #5177: an outcome for exactly one record — the one started at `startedAt` and still written by one of `writers`
+ * (a launch's receipt: the fleet that wrote it, or this updater once it took it over; this updater's own record: its own
+ * pid). Another updater that took the record over keeps its startedAt but not its pid, so it never matches. Written under
+ * that record's own name (the receipt-scoped outcome beside the marker, projected by every reader while that record is
+ * the marker), never into the shared path: a successor's record stays exactly as it is. A completed record never changes.
+ */
+export function setRecordOutcome(dataDir: string, startedAt: number, writers: readonly number[], stage: "failed" | "complete",
+  details: { error?: string; version?: string; warning?: string; cleanupCommand?: string }): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker?.progress || marker.startedAt !== startedAt || !writers.includes(marker.pid) || marker.progress.stage === "complete") return false;
+  const previous = marker.progress.stage;
+  const text = (v: string) => v.replace(/\s+/g, " ").trim().slice(0, 300);
+  const progress: UpdateProgressState = { ...marker.progress, stage,
+    ...(details.version !== undefined ? { version: details.version } : {}),
+    ...(details.error !== undefined ? { error: text(details.error) } : {}),
+    ...(details.warning !== undefined ? { warning: text(details.warning) } : {}),
+    ...(details.cleanupCommand !== undefined ? { cleanupCommand: details.cleanupCommand } : {}),
+    ...(stage === "failed" ? { failedStage: previous === "failed" ? marker.progress.failedStage ?? previous : previous } : {}) };
+  try {
+    atomicWriteFileSync(outcomePath(dataDir, startedAt, marker.pid), JSON.stringify({ startedAt, pid: marker.pid, progress }), { mode: 0o600 });
+    return true;
+  } catch { return false; }
+}
+
+/** Prism #5177: this updater's own record, removed only while it is still that record (its startedAt and pid) and carries no progress. */
+export function clearOwnUpdateMarker(dataDir: string, startedAt: number, pid = process.pid): void {
+  const marker = readMarker(dataDir);
+  if (marker && marker.startedAt === startedAt && marker.pid === pid && !marker.progress) clearUpdateMarker(dataDir);
+}
+
+/**
  * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
  * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
  */
@@ -327,16 +358,18 @@ export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, st
 }
 
 /** Called by `agend update` before it touches anything. */
-export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid, opts: { writerBound?: true } = {}): void {
+export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid, opts: { writerBound?: true } = {}): number {
   const existing = readMarker(dataDir);
   if (!existing) forgetGoBackResult(dataDir);   // S-329: a terminal `agend update` of its own also makes the last Go back's line stale
+  const startedAt = existing?.startedAt ?? now;   // Prism #5177: returned, so the writer can scope its later outcomes to this record
   writeMarker(dataDir, {
-    startedAt: existing?.startedAt ?? now,
+    startedAt,
     pid,
     ...(existing?.progress ? { progress: existing.progress } : {}),
     ...(opts.writerBound ? { writerBound: true as const } : {}),
     ...(existing?.activeSince !== undefined ? { activeSince: existing.activeSince } : {}),
   });
+  return startedAt;
 }
 
 /**

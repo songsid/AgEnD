@@ -29,8 +29,8 @@ interface Rule { match: (rel: string) => boolean; kind: ExcludeKind; rule: strin
 const under = (dir: string) => (rel: string) => rel === dir || rel.startsWith(`${dir}/`);
 const exactly = (...names: string[]) => (rel: string) => names.includes(rel);
 const base = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
-const underAgentSecrets = under("agent-secrets"), underSecretKeys = under("secret-keys");
-export const isAgentSecretUserState = (rel: string): boolean => underAgentSecrets(rel) || underSecretKeys(rel);
+const underAgentSecrets = under("agent-secrets"), underSecretKeys = under("secret-keys"), underSecretMigrations = under("secret-migrations");
+export const isAgentSecretUserState = (rel: string): boolean => underAgentSecrets(rel) || underSecretKeys(rel) || underSecretMigrations(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -42,7 +42,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "update-goback-result.json", kind: "journal", match: exactly("update-goback-result.json") },
   { rule: "workspaces/", kind: "user-state", match: under("workspaces") },
   // Go back must not resurrect deleted or replaced secrets. Keep the records and key together as live user state.
-  { rule: "agent-secrets/, secret-keys/", kind: "user-state", match: isAgentSecretUserState },
+  { rule: "agent-secrets/, secret-keys/, secret-migrations/", kind: "user-state", match: isAgentSecretUserState },
   // M-4350: a sub-topic's own folder when its parent's folder is outside git — a working directory, like workspaces/.
   { rule: "sub-topics/", kind: "user-state", match: under("sub-topics") },
   { rule: "credential-profiles/", kind: "user-state", match: under("credential-profiles") },
@@ -147,6 +147,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("workspaces", "post-commit", "agent launch and legacy agent-secret migration"),
   // Trial starts skip migration, and the Fleet and CLI refuse store writes until the update commits.
   home("agent-secrets", "post-commit", "encrypted agent records, metadata and notices (agent-secret-store), including migration"),
+  home("secret-migrations", "post-commit", "one-time legacy workspace import receipts"),
   home("secret-keys", "post-commit", "agent secrets key (via agent-secret-store)"),
   home("sub-topics", "post-commit", "sub-topic start, outside git (src/sub-topic-controller.ts: the child's own folder)"),
   home("sub-topic-notes.json", "post-commit", "sub-topic close: a parent's held notes (src/sub-topic-controller.ts)"),
@@ -169,6 +170,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("bin", "post-commit", "cloudflared install"),
   home(".env", "post-commit", "quickstart settings"),
   home("classicBot.yaml", "post-commit", "ClassicBot"),
+  home("codex-host-selection.json", "post-commit", "confirmed host Codex launcher selection"),
   home("credential-vault", "post-commit", "credential vault"),
   // S-338: in the snapshot like .env and credential-vault, so a rollback restores the secrets and recorded tool lists
   // together with the fleet.yaml mcp_servers they belong to.

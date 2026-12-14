@@ -412,7 +412,7 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * through), never the updater's own pid and parent. With a
  * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; noFleetUnit?: NoFleetUnit | null; ownLaunchMarker?: number; ownHomeLock?: string; checkLoginPath?: () => boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -427,7 +427,7 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   if (install) seen(await checkWrite(d, install));
   seen(await checkCopy(d, install, runningRoot));
   seen(await checkSpace(d, d.home, install));
-  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker));
+  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker, opts.ownHomeLock));
   if (install && !opts.localOnly) {
     seen(await checkSource(d, install));
     if (opts.target) seen(await checkTarget(d, install, opts.target));
@@ -449,6 +449,34 @@ export function preflightWords(check: PreflightCheck, tr: (key: string, ...args:
     : check.code === "shared-home" || check.code === "other-install" ? [String(d.path ?? ""), String(d.home ?? "?")]
     : [String(d.path ?? d.user ?? "")];
   return tr(`update.preflight.code.${check.code}`, ...args);
+}
+
+/**
+ * M-4443: why a result isn't self, one line per check: each check that wasn't ok, in its words, then each check self
+ * needs that has no result. `agend update` prints these under "Today's updater runs" so a person or a rig sees which
+ * checks kept the transaction from running.
+ */
+export function preflightNotOkLines(p: UpdatePreflight, tr: (key: string, ...args: string[]) => string): string[] {
+  // Prism #5194: the result may be a running fleet's answer, read off the wire — only the class and an array were checked.
+  // A row that isn't a check (null, a string, an id that isn't P<n>) is skipped, never read: a diagnostic must not throw
+  // before the selected updater runs.
+  const rows = (Array.isArray(p?.checks) ? p.checks as unknown[] : []).filter((c): c is PreflightCheck =>
+    !!c && typeof c === "object" && typeof (c as PreflightCheck).id === "string" && /^P\d{1,2}$/.test((c as PreflightCheck).id));
+  const failing = rows.filter(c => c.ok !== true).map(c => tr("update.terminal.failed", c.id, reasonWords(c, tr)));
+  const missing = SELF_NEEDS.filter(id => !rows.some(c => c.id === id)).map(id => tr("update.terminal.missing", id, tr(`update.terminal.${id}`)));
+  return [...failing, ...missing];
+}
+
+/** A failing row's reason in words, or a localized fallback: no code, or one this version has no sentence for (a newer fleet's). */
+function reasonWords(c: PreflightCheck, tr: (key: string, ...args: string[]) => string): string {
+  if (typeof c.code !== "string") return tr("update.terminal.noReason");
+  const key = `update.preflight.code.${c.code}`;
+  try {
+    const words = preflightWords(c, tr);
+    return words && words !== key ? words : tr("update.terminal.noReason");
+  } catch {
+    return tr("update.terminal.noReason");
+  }
 }
 
 /** The first check that stops even an admin's press here (a stop, or P4 that needs a shell with sudo), or null. */

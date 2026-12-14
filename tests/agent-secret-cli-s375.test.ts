@@ -158,3 +158,22 @@ it("holds split and test during an update, while list reads without repairing me
     vi.unstubAllEnvs();
   }
 });
+
+it.each([0, 1])("M-4458 excludes other records' values and arguments from test metadata and notices (exit %i)", async exit => {
+  const { store, run } = setup();
+  store.put("token", long, options);
+  const other = "fixture-for-another-record";
+  store.put("other", other, options);
+  const script = "process.exit(" + exit + ")";
+  expect((await run(["test", "token", "--", process.execPath, "-e", script, other])).code).toBe(exit);
+  const meta = readFileSync(join(store.directory, "token.meta.json"), "utf8");
+  const notices: string[] = [];
+  drainAgentSecretNotices(store, text => notices.push(text));
+  expect(notices).toHaveLength(1);
+  for (const result of [meta, notices[0]!, JSON.stringify(store.list())]) {
+    expect(result).not.toContain(other);
+    expect(result).not.toContain(script);
+    expect(result).toContain("node");
+  }
+  expect(JSON.parse(meta).test).toMatchObject({ command: process.platform === "win32" ? "node.exe" : "node", exit });
+});

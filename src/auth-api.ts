@@ -208,7 +208,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // alpha.2 (N1): the sidebar's one instance list, and View's roster read it shows to an anonymous reader.
     "instance-nav.js", "view-roster-store.js", "reporting-tree.js",
     // #1523 N2: the instance view switch (Chat | View | Details), in Chat's, View's and Details' headers.
-    "instance-switch.js", "chat-workspace-model.js", "chat-workspace-memory.js", "pane-geometry.js",
+    "instance-switch.js", "chat-workspace-model.js", "chat-workspace-memory.js", "chat-workspace-gestures.js", "pane-geometry.js",
     // #1523 N3: every page's header tools (text size, usage), the usage dialog they open, and the read stream it shares with View.
     "header-tools.js", "usage-dialog.js", "usage-meter.js", "read-stream.js",
     // M-3443: the one info icon (ⓘ), used by the usage dialog and Settings.
@@ -249,6 +249,12 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     "connector-prompt.js",
     // The computer's display name, in a module of its own so a tab opened before an upgrade loads it fresh (Chat imports it).
     "machine-name.js",
+    // M-4428: an agent's context window and last automatic compaction (the sidebar, Details and the ring; Chat imports it).
+    "context-window.js",
+    // M-4466: the effort an agent runs at, the level its CLI reports marked as the default (the sidebar, Details, Chat, Settings).
+    "effort-shown.js",
+    // M-4398: the pop-out window handshake (no page's imports), shared by the Fleet chat's pop-out and the Hub's.
+    "popout-handshake.js",
     // Hub PR A (#3226): the chat's drawing, shared by the fleet's chat and the Hub's (static code; messages are read
     // behind each listener's own gate): the thread, its Markdown renderer and previews, times, the composer and WorkBar,
     // the right-hand rail's frame and a page head. Their old /ui/js/ paths re-export them for tabs opened before.

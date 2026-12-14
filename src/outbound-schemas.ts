@@ -58,8 +58,11 @@ export const ReplyArgs = z.object({
     .describe("Up to 3 sticker ids from list_stickers; never write them in the text"),
   buttons: ReplyButtonsArg,
   poll: ReplyPollArg,
-  secret_request: z.object({ name: z.string().describe("Secret name"), for: z.string().describe("Their header: name@dc#ID, name@tg#ID or name@web#ID") }).optional()
-    .describe("Ask for a secret in a private form. Use agend secret list and agend secret exec. Not with buttons or a poll."),
+  secret_request: z.object({ name: z.string(), for: z.string().describe("name@dc#ID, name@tg#ID or name@web#ID"),
+    purpose: z.string().min(1).max(300).optional(), expects: z.array(z.string().min(1).max(64)).max(12).optional(),
+    level: z.literal("secret").optional(),
+    reason: z.string().min(1).max(300).optional() }).optional()
+    .describe("Web form. level suggests read access and needs reason. No buttons or poll."),
 });
 
 // #1823: early close of one of the caller's polls.
@@ -521,7 +524,7 @@ export const GetCacheReportArgs = z.object({
 
 /** #2122: tokens, requests, delivered messages and their API-equivalent at list price, read-only. */
 export const GetUsageReportArgs = z.object({
-  detail: z.boolean().optional().describe("Include speed stats and the full per-row basis metadata. Default: basis once, no speed stats."),
+  detail: z.boolean().optional().describe("Default rows and totals include key, total, cacheRead, output, requests and amount. Use detail:true for lists, flags, pricing coverage, token breakdowns, messages, speed and per-row basis."),
   range: z.enum(["today", "7d", "month", "all", "custom"]).optional().describe("The days to sum, in the fleet's timezone. Default: 7d. custom needs from and to."),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("custom: the first day, YYYY-MM-DD."),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("custom: the last day, YYYY-MM-DD."),

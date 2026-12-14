@@ -75,12 +75,12 @@ it("keeps raw after fail and re-split, records a pass, removes raw, and refuses 
   store.put("token", sample, { ...owner, level: "secret" });
   store.split("token", "#1=first");
   const failed = store.admitTest("token", 1);
-  expect(store.finishTest("token", failed.revision, "fixture", 1, 2)?.test.state).toBe("failed");
+  expect(store.finishTest("token", failed.revision, ["fixture"], 1, 2)?.test.state).toBe("failed");
   expect(store.get("token", "raw")).toBe(sample);
   store.split("token", "#1=value");
-  expect(store.finishTest("token", failed.revision, "fixture", 0, 2)).toBeNull();
+  expect(store.finishTest("token", failed.revision, ["fixture"], 0, 2)).toBeNull();
   const passed = store.admitTest("token", 2);
-  expect(store.finishTest("token", passed.revision, `test ${sample}`, 0, 3)?.test).toEqual({
+  expect(store.finishTest("token", passed.revision, ["test", sample], 0, 3)?.test).toEqual({
     state: "passed", command: "[redacted]", exit: 0, at: 3,
   });
   expect(() => store.get("token", "raw")).toThrow("not_found");
@@ -95,4 +95,42 @@ it("counts a test before a child can start and enforces the hourly limit after r
   const after = new AgentSecretStore(home, "atlas");
   expect(() => after.admitTest("token", 9)).toThrow("limit");
   expect(after.admitTest("token", 3_600_000).fields.raw).toBe(sample);
+});
+
+it("only the original saver can explicitly lower the exact current revision", () => {
+  const { store } = world();
+  store.put("token", sample, owner);
+  const first = store.use("token").revision;
+  expect(() => store.changeLevel("token", first, "other", "secret", true)).toThrow("refused");
+  expect(() => store.changeLevel("token", first, owner.savedBy, "secret", false)).toThrow("refused");
+  store.put("token", sample, { ...owner, replace: true });
+  expect(() => store.changeLevel("token", first, owner.savedBy, "secret", true)).toThrow("refused");
+  expect(() => store.get("token", "raw")).toThrow("refused");
+  store.changeLevel("token", store.use("token").revision, owner.savedBy, "secret", true);
+  expect(store.get("token", "raw")).toBe(sample);
+  store.changeLevel("token", store.use("token").revision, "other", "top_secret", false);
+  expect(() => store.get("token", "raw")).toThrow("refused");
+});
+
+it("a Hub replacement can raise protection but even its confirmed saver cannot lower it locally", () => {
+  const { store } = world();
+  const hub = { ...owner, source: "hub" as const };
+  store.put("token", sample, { ...hub, level: "secret" });
+  const raised = store.put("token", sample, { ...hub, replace: true, level: "top_secret" });
+  expect(raised).toMatchObject({ source: "hub", level: "top_secret", savedBy: owner.savedBy });
+  const revision = store.use("token").revision;
+  expect(() => store.changeLevel("token", revision, owner.savedBy, "secret", true)).toThrow("refused");
+  expect(store.use("token")).toMatchObject({ revision, level: "top_secret" });
+  expect(() => store.get("token", "raw")).toThrow("refused");
+});
+
+it("reports only a use count and safe executable name for the current value", () => {
+  const { store } = world();
+  store.put("token", sample, owner);
+  store.recordUses([store.use("token")], "/private/path/node");
+  expect(store.list(false, true)).toMatchObject([{ usage: { command: "node", count: 1 } }]);
+  store.recordUses([store.use("token")], sample);
+  expect(store.list(false, true)).toMatchObject([{ usage: { command: "[redacted]", count: 2 } }]);
+  store.put("token", "new-value", { ...owner, replace: true });
+  expect(store.list(false, true)).toMatchObject([{ usage: undefined }]);
 });

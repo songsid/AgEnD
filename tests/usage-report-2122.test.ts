@@ -69,6 +69,31 @@ describe("M-4382 account windows", () => {
     expect(report("missing", "instance").rows).toEqual([]);
   });
 
+  it("M-4423 filters each account by pool before grouping, keeping Argon separate and unknown models out", () => {
+    const ledger = emptyLedger();
+    const c: FileCursor = { ...cursor(), kind: "antigravity" };
+    for (const [model, output] of [["gemini-3-pro", 1], ["gemini-4-argon-high", 2], ["claude-sonnet", 3], ["gpt-5", 4], ["unknown", 5], ["geminix", 6], ["jargon", 7], ["argon-high", 8]] as const) {
+      addTurn(ledger, c, turn(start + HOUR, model, { output }), 0, "work");
+    }
+    addTurn(ledger, c, turn(start + HOUR, "gemini-3-pro"), 0, "home");
+    const instances: UsageInstanceInput[] = [{ name: "worker", backend: "antigravity", team: null, status: "ok", ledger, days: emptyDays() }];
+    for (const [pool, total] of [["Gemini", 1001], ["Gemini 4 Argon", 1002], ["Argon", 1008], ["Claude & others", 2007]] as const) {
+      const hours = { ...range("work"), backend: "antigravity", pool };
+      const query = new URLSearchParams({ ...hours, fromMs: String(hours.fromMs), toMs: String(now) });
+      expect(usageHourRange(query, now)).toEqual(hours);
+      for (const group of ["instance", "model"] as const) {
+        const report = buildUsageReport({ ...base, instances, range: hours, group });
+        expect(report.totals.total).toBe(total);
+        expect(report.range.hours).toEqual(hours);
+      }
+      query.set("backend", "codex");
+      expect(usageHourRange(query, now)).toBeNull();
+      query.set("backend", "antigravity");
+      query.append("pool", "other");
+      expect(usageHourRange(query, now)).toBeNull();
+    }
+  });
+
   it("refuses unknown attribution and out-of-retention or reversed hour ranges", () => {
     const { fromMs, toMs, backend, profile } = range("work");
     const query = new URLSearchParams({ fromMs: String(fromMs), toMs: String(toMs), backend, profile });
@@ -491,12 +516,26 @@ describe("get_usage_report: scope and words", () => {
     await ask(ctx, "gt", { range: "month", group: "model", detail });
     expect(usageReport).toHaveBeenLastCalledWith({ range: { kind: "month" }, group: "model" });
   });
-  it("compact carries basis once and omits speed; detail preserves the full tool shape", async () => {
-    const r = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", {});
+  it.each([{}, { detail: false }])("limits compact rows and totals to six columns (%j)", async args => {
+    const r = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", args);
+    const core = ({ key, total, cacheRead, output, requests, amount }: typeof report.totals) =>
+      ({ key, total, cacheRead, output, requests, amount });
+    expect(report.rows).toHaveLength(1);
     expect(r.result.basis).toBe(usageBasis());
-    expect(r.result.rows.every((x: any) => !("basis" in x) && !("speed" in x))).toBe(true);
-    expect(r.result.totals).not.toHaveProperty("basis");
-    expect(r.result.totals).not.toHaveProperty("speed");
+    expect(r.result.rows).toStrictEqual(report.rows.map(core));
+    expect(r.result.totals).toStrictEqual(core(report.totals));
+  });
+  it("keeps zeroes and null prices, with totals covering rows beyond top", async () => {
+    const first = { ...report.rows[0]!, amount: null, output: 0, flags: ["not_priced"] };
+    const source = { ...report, rows: [first, { ...first, key: "second" }], totals: { ...report.totals, total: 12345 } };
+    const ctx = { fleetConfig: { instances: {} }, usageReport: async () => source };
+    const r = await ask(ctx, "general", { top: 1 });
+    expect(r.result).toMatchObject({ rows: [{ amount: null, output: 0 }], more: 1, totals: { total: 12345 } });
+    expect(r.result.rows[0]).not.toHaveProperty("flags");
+    const full = await ask(ctx, "general", { top: 1, detail: true });
+    expect(full.result.rows[0].flags).toEqual(["not_priced"]);
+  });
+  it("detail preserves the full tool shape", async () => {
     const full = await ask({ fleetConfig: { instances: {} }, usageReport: async () => report }, "general", { detail: true });
     expect(full.result.rows).toEqual(report.rows.map(row => ({ ...row, basis: report.basis })));
     expect(full.result.totals).toEqual({ ...report.totals, basis: report.basis });

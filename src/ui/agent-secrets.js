@@ -14,6 +14,17 @@ import { api, newKey } from "./settings-confirm.js";
 
 register("agentSecrets", {
   en: {
+    reception: "Accept secrets from the Hub", off: "Off", direct: "One-to-one only", rooms: "One-to-one and rooms",
+    roomRisk: "In a room, this agent can't tell which member is asking it to use a secret, so it can't receive secrets in rooms.",
+    proofLost: "This agent can no longer verify who is asking to use a secret. Receiving secrets is off.",
+    modeFailed: "Couldn't change who can send secrets. Try again.",
+    used: "Used {0} times", level: "Level", top_secret: "Top secret", secret: "Secret",
+    useOnly: "The agent can use the value but cannot read it directly.", read: "The agent can read and use the value.",
+    reason: "{0} wants to read this value because {1}", expects: "Expected fields",
+    paste: "Paste the whole value, including line breaks.", allow: "Allow {0} to read this value",
+    lower: "Change “{0}” to Secret? The agent will be able to read it.", raise: "Make top secret",
+    saver: "Only the person who saved this value can let the agent read it.",
+    fields: "Fields", noneYet: "Untested", passed: "Passed", failed: "Failed",
     send: "Send a secret",
     dialogTitle: "Send a secret to {0}",
     replaceTitle: "Replace the secret \"{0}\"",
@@ -28,10 +39,11 @@ register("agentSecrets", {
     saved: "Saved \"{0}\" and told the agent how to use it.",
     savedNotTold: "Saved \"{0}\", but the agent couldn't be told right now.",
     deleteAsk: "Delete the secret \"{0}\"? The agent can no longer use it.",
+    hubSecrets: "Top secrets from the Hub",
     deleteGo: "Delete",
     deleted: "Deleted \"{0}\".",
     title: "Secrets",
-    note: "AgEnD encrypts secrets outside the agent's workspace. Processes running as this computer's user can still access them.",
+    note: "AgEnD encrypts secrets outside the agent's workspace. Other agents and programs running under the same operating system account can still access them.",
     none: "No secrets saved.",
     add: "Add a secret",
     replace: "Replace",
@@ -46,6 +58,17 @@ register("agentSecrets", {
     e_updating: "AgEnD is finishing an update. Try again in a moment.",
   },
   "zh-TW": {
+    reception: "接受來自 Hub 的機密", off: "關閉", direct: "僅限一對一", rooms: "一對一和房間",
+    roomRisk: "在房間裡，這個 Agent 無法分辨是哪位成員要它使用機密，所以不能在房間接收機密。",
+    proofLost: "這個 Agent 無法再確認是誰要使用機密，已停止接收機密。",
+    modeFailed: "無法變更誰可以傳機密，請再試一次。",
+    used: "已使用 {0} 次", level: "等級", top_secret: "極機密", secret: "機密",
+    useOnly: "Agent 可以使用這個值，但無法直接讀取。", read: "Agent 可以讀取和使用這個值。",
+    reason: "{0} 希望能讀取這個值。原因：{1}", expects: "預期欄位",
+    paste: "請貼上完整內容，包含換行。", allow: "允許 {0} 讀取這個值",
+    lower: "要把「{0}」改為機密嗎？Agent 將能讀取這個值。", raise: "改為極機密",
+    saver: "只有儲存這個值的人可以允許 Agent 讀取。",
+    fields: "欄位", noneYet: "尚未測試", passed: "通過", failed: "未通過",
     send: "傳送機密",
     dialogTitle: "傳送機密給 {0}",
     replaceTitle: "取代機密「{0}」",
@@ -60,10 +83,11 @@ register("agentSecrets", {
     saved: "已儲存「{0}」，並已告訴 Agent 如何使用。",
     savedNotTold: "已儲存「{0}」，但目前無法通知 Agent。",
     deleteAsk: "要刪除機密「{0}」嗎？刪除後 Agent 就無法再使用。",
+    hubSecrets: "來自 Hub 的極機密",
     deleteGo: "刪除",
     deleted: "已刪除「{0}」。",
     title: "機密",
-    note: "AgEnD 會加密機密，並存放在 Agent 工作區之外。以這台電腦的使用者帳號執行的程式仍可存取。",
+    note: "AgEnD 會加密機密，並存放在 Agent 工作區之外。以同一個作業系統帳號執行的其他 Agent 和程式仍可存取。",
     none: "尚未儲存任何機密。",
     add: "新增機密",
     replace: "取代",
@@ -94,7 +118,9 @@ const chars = (v) => [...v].length;
  * The send dialog. `instance`: the agent; `label`: its name as shown; `fixedName`: Replace from the list (the name is
  * not editable, and replacing is what was asked). `onDone(saved)` after a save; `onClose` when it goes.
  */
-export function SecretDialog({ instance, label = instance, fixedName = "", onClose, onDone = () => {} }) {
+export function SecretDialog({ instance, label = instance, request, current, fixedName = request?.name ?? "", onClose, onDone = () => {} }) {
+  const existing = current ?? (request?.replaces ? request : null);
+  const [level, setLevel] = useState(existing?.level ?? "top_secret");
   const [name, setName] = useState(fixedName);
   const [value, setValue] = useState("");
   const [shown, setShown] = useState(false);
@@ -105,14 +131,20 @@ export function SecretDialog({ instance, label = instance, fixedName = "", onClo
   const close = () => { setValue(""); onClose(); };
   const ok = NAME.test(name) && value.length > 0 && chars(value) <= 4000 && !value.includes("\0");
   async function send(replace) {
-    const res = await api("/ui/secrets", { method: "POST", body: JSON.stringify({ instance, name, value, replace, clientId: newKey("secret") }) });
+    const res = request
+      ? await api("/ui/secret-request", { method: "POST", body: JSON.stringify({ instance, id: request.id, value, level }) })
+      : await api("/ui/secrets", { method: "POST", body: JSON.stringify({ instance, name, value, level, replace, revision: current?.revision, clientId: newKey("secret") }) });
     if (!alive.current) return;
-    if (res.status === 409 && !replace) {
+    if (!request && res.status === 409 && !replace) {
       if (!(await confirmDialog({ title: sx("replaceTitle", name), message: sx("replaceAsk", name), confirmLabel: sx("replaceGo"), danger: true }))) { setBusy(false); return; }
       if (alive.current) await send(true);
       return;
     }
-    if (!res.ok) { setError(secretError(res)); setBusy(false); return; }
+    if (!res.ok) {
+      const code = request && res.body?.error?.replace(/^secret_request_|^secret_/, "");
+      setError(["gone", "not_for_you", "invalid_value", "not_verified", "updating"].includes(code) ? t(`secretAsk.e_${code}`) : secretError(res));
+      setBusy(false); return;
+    }
     toast(sx(res.body && res.body.told === false ? "savedNotTold" : "saved", name), res.body && res.body.told !== false);
     onDone(res.body);
     close();
@@ -120,26 +152,64 @@ export function SecretDialog({ instance, label = instance, fixedName = "", onClo
   async function go() {
     if (!ok || busy) return;
     setBusy(true); setError("");
-    try { await send(!!fixedName); } catch { if (alive.current) { setError(sx("e_failed")); setBusy(false); } }
+    try {
+      if (request?.replaces && !await confirmDialog({ title: sx("replaceTitle", name), message: sx("replaceAsk", name), confirmLabel: sx("replaceGo"), danger: true })) {
+        setBusy(false); return;
+      }
+      if (alive.current) await send(!!fixedName);
+    } catch { if (alive.current) { setError(sx("e_failed")); setBusy(false); } }
   }
-  return html`<${Dialog} title=${fixedName ? sx("replaceTitle", fixedName) : sx("dialogTitle", label)} onClose=${close} busy=${busy}
+  return html`<${Dialog} title=${fixedName && !request ? sx("replaceTitle", fixedName) : sx("dialogTitle", label)} onClose=${close} busy=${busy}
     actions=${html`<button type="button" class="btn" onClick=${close} disabled=${busy}>${sx("cancel")}</button>
       <button type="button" class="btn btn-primary" disabled=${!ok || busy} onClick=${go}>${sx("save")}</button>`}>
     <div class="secret-dialog">
+      ${request?.purpose && html`<p>${request.purpose}</p>`}
+      ${request?.expects?.length ? html`<p>${sx("expects")} · ${request.expects.join(", ")}</p>` : null}
       <label class="field"><span class="label">${sx("name")}</span>
         <input type="text" value=${name} maxLength=${64} autocomplete="off" spellcheck=${false} autocapitalize="off" disabled=${!!fixedName || busy}
           onInput=${(e) => setName(e.target.value)} /></label>
       <p class="note">${sx("nameHint")}</p>
       <label class="field"><span class="label">${sx("value")}</span>
-        <span class="secret-value"><input type=${shown ? "text" : "password"} value=${value} autocomplete="off" spellcheck=${false} autocapitalize="off"
-          data-1p-ignore="true" data-lpignore="true" disabled=${busy} onInput=${(e) => setValue(e.target.value)}
-          onKeyDown=${(e) => { if (e.key === "Enter") go(); }} />
+        <span class="secret-value"><textarea rows="4" class=${shown ? "" : "masked"} value=${value}
+          autocomplete="off" spellcheck=${false} autocapitalize="off" autocorrect="off" data-1p-ignore="true" data-lpignore="true"
+          disabled=${busy} onInput=${(e) => setValue(e.target.value)} />
         <button type="button" class="icon-btn" title=${sx(shown ? "hide" : "show")} aria-label=${sx(shown ? "hide" : "show")} aria-pressed=${shown ? "true" : "false"}
           onClick=${() => setShown(!shown)}><${Icon} name="eye" size=${16} /></button></span></label>
-      <p class="note">${sx("valueHint")}</p>
+      <p class="note">${sx("paste")}</p>
+      <fieldset disabled=${busy}><legend>${sx("level")}</legend>
+        ${request?.reason && html`<p>${sx("reason", label, request.reason)}</p>`}
+        ${["secret", "top_secret"].map(choice => html`<label>
+          <input type="radio" name="secret-level" checked=${level === choice} value=${choice}
+            disabled=${choice === "secret" && existing?.level === "top_secret"} onChange=${() => setLevel(choice)} />
+          ${sx(choice)} — ${sx(choice === "secret" ? "read" : "useOnly")}</label>`)}
+      </fieldset>
+      <p class="note">${sx("note")}</p>
       ${error ? html`<p class="feedback error" role="alert">${error}</p>` : null}
     </div>
   </${Dialog}>`;
+}
+
+function HubReception({ name, view, reload }) {
+  const [saving, setSaving] = useState(false);
+  const { policy, directProof, roomProof } = view;
+  async function change(mode) {
+    if (saving || mode === policy.mode) return;
+    setSaving(true);
+    const result = await api("/ui/secrets/hub-mode", { method: "POST",
+      body: JSON.stringify({ instance: name, policy: { generation: policy.generation, version: policy.version, mode } }),
+    }).catch(() => null);
+    if (!result?.ok) toast(sx("modeFailed"), false);
+    await reload();
+    setSaving(false);
+  }
+  return html`<fieldset disabled=${saving}>
+    <legend>${sx("reception")}</legend>
+    ${["off", "direct", "rooms"].map(mode => html`<label>
+      <input type="radio" name=${"hub-reception-" + name} value=${mode} checked=${policy.mode === mode}
+        disabled=${mode !== "off" && (!directProof || (mode === "rooms" && !roomProof))}
+        onChange=${() => change(mode)} />${sx(mode)}</label>`)}
+    ${!directProof ? html`<p class="note">${sx("proofLost")}</p>` : !roomProof ? html`<p class="note">${sx("roomRisk")}</p>` : null}
+  </fieldset>`;
 }
 
 /** The agent page's list: names and when each was saved, Replace and Delete, and Add. */
@@ -155,23 +225,45 @@ export function AgentSecrets({ name }) {
     setData(res && res.ok && res.body && Array.isArray(res.body.secrets) ? res.body : { error: secretError(res) });
   }
   useEffect(() => { load(); }, [name]);
-  async function remove(secret) {
+  async function changeLevel(row) {
+    const lower = row.level === "top_secret";
+    if (lower && !await confirmDialog({ title: sx("allow", name), message: sx("lower", row.name), confirmLabel: sx("allow", name), danger: true })) return;
+    const res = await api("/ui/secrets/level", { method: "POST", body: JSON.stringify({
+      instance: name, name: row.name, revision: row.revision, level: lower ? "secret" : "top_secret", confirm: lower,
+    }) }).catch(() => null);
+    if (!res?.ok) toast(secretError(res), false);
+    load();
+  }
+  async function remove(secret, hub) {
     if (!(await confirmDialog({ title: sx("deleteGo"), message: sx("deleteAsk", secret), confirmLabel: sx("deleteGo"), danger: true }))) return;
     let res;
-    try { res = await api("/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, name: secret }) }); } catch { res = null; }
+    const target = hub ? { name: hub.name, segment: hub.segment, revision: hub.revision } : { name: secret };
+    try { res = await api(hub ? "/ui/secrets/hub-delete" : "/ui/secrets/delete", { method: "POST", body: JSON.stringify({ instance: name, ...target }) }); } catch { res = null; }
     if (res && res.ok) toast(sx("deleted", secret)); else toast(secretError(res), false);
     load();
   }
   if (!data) return null;
   if (data.error) return html`<p class="note">${data.error}</p>`;
   return html`<div class="agent-secrets">
+    ${data.hubReception?.policy ? html`<${HubReception} key=${name} name=${name} view=${data.hubReception} reload=${load} />` : null}
     ${data.secrets.length ? html`<ul class="agent-secrets-list">${data.secrets.map((s) => html`<li key=${s.name}>
         <span class="mono">${s.name}</span><span class="note">${s.state === "broken" ? sx("unreadable") : sx("savedAt", dateTimeText(s.savedAt))}</span>
-        <button type="button" class="link-btn" onClick=${() => setDialog({ fixedName: s.name })}>${sx("replace")}</button>
+        ${s.level && html`<strong>${s.level === "top_secret" ? "🔐" : "🔒"} ${sx(s.level)}</strong>
+          <span class="note">${sx("fields")} · ${Object.keys(s.fields ?? {}).join(", ")} · ${sx(s.test?.state === "none" ? "noneYet" : s.test?.state ?? "noneYet")}</span>
+          ${s.level === "top_secret" && html`<span class="note">${sx("used", s.usage?.count ?? 0)} ${s.usage?.command}</span>`}
+          ${s.level === "top_secret" && !s.canLower ? html`<span class="note">${sx("saver")}</span>`
+            : html`<button type="button" class="link-btn" onClick=${() => changeLevel(s)}>${s.level === "secret" ? sx("raise") : sx("allow", name)}</button>`}`}
+        <button type="button" class="link-btn" onClick=${() => setDialog({ fixedName: s.name, current: s })}>${sx("replace")}</button>
         <button type="button" class="link-btn danger" onClick=${() => remove(s.name)}>${sx("deleteGo")}</button></li>`)}</ul>`
       : html`<p class="note">${sx("none")}</p>`}
     <button type="button" class="btn btn-sm" onClick=${() => setDialog({ fixedName: "" })}>${sx("add")}</button>
     <p class="note">${sx("note")}</p>
-    ${dialog ? html`<${SecretDialog} instance=${name} fixedName=${dialog.fixedName} onClose=${() => setDialog(null)} onDone=${load} />` : null}
+    ${data.hubSecrets?.length ? html`<section><h4>${sx("hubSecrets")}</h4>
+      <ul class="agent-secrets-list">${data.hubSecrets.map(row => html`<li key=${row.segment + "/" + row.name}>
+        <strong>${row.display}</strong><span class="mono">${row.reference}</span>
+        <span class="note">${sx("savedAt", dateTimeText(row.savedAt))}</span>
+        <button type="button" class="link-btn danger" onClick=${() => remove(row.reference, row)}>${sx("deleteGo")}</button>
+      </li>`)}</ul></section>` : null}
+    ${dialog ? html`<${SecretDialog} instance=${name} fixedName=${dialog.fixedName} current=${dialog.current} onClose=${() => setDialog(null)} onDone=${load} />` : null}
   </div>`;
 }

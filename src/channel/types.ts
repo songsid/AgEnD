@@ -301,8 +301,7 @@ export interface SendOpts {
   /** #1823: the reply's buttons are a poll's options: this is how it looks when posted (it replaces `replyButtons`). */
   replyPoll?: PollRender;
   /**
-   * #1686: URL buttons on the message's last chunk (Telegram inline_keyboard `url` rows). Ignored by adapters
-   * that do not support them (Discord, etc.).
+   * #1686: URL buttons on the last chunk (Telegram inline keyboard or Discord link buttons).
    */
   urlButtons?: Array<{ label: string; url: string }>;
   /**

@@ -1,3 +1,6 @@
+import { bindSecretOperation, consumeSecretOperation, secretEventName } from "./secret-events.js";
+import type { SecretTarget, SecretResult } from "../secret-transfer.js";
+import { retireQuestion, OPEN_DELIVERIES } from "./delivery-state.js";
 import { previewSharePage, type PreviewPage } from "../preview-share-source.js";
 import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
 import { redactSavedRoomContext } from "./context.js";
@@ -60,10 +63,14 @@ type UnreadMember = Pick<MemberRow, "id" | "subject" | "joined_sequence" | "read
 type UnreadSnapshot = UnreadMember & { count: number };
 type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot) => void;
 const STREAM_UNREAD_POSTS = 1024;
-const UNREAD_POSTS = `FROM hub_room_posts p
+const unreadPosts = (room: "?" | "viewer.room_id") => `FROM hub_room_posts p
   LEFT JOIN hub_room_post_lineage l ON l.post_id=p.id
   LEFT JOIN hub_room_posts original ON original.id=p.answer_to
-  WHERE p.room_id=? AND p.deleted_at IS NULL AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')`;
+  WHERE p.room_id=${room} AND p.deleted_at IS NULL AND p.author_kind<>'system' AND (p.stage IS NULL OR p.stage='answered')`;
+const UNREAD_FOR_VIEWER = `SELECT COUNT(*) ${unreadPosts("viewer.room_id")}
+  AND p.sequence>=viewer.joined_sequence AND COALESCE(l.audience_sequence,p.sequence)>=viewer.joined_sequence
+  AND p.sequence>viewer.read_sequence AND (p.author_kind<>'person' OR p.author_subject<>viewer.subject)
+  AND (p.answer_to IS NULL OR original.sequence>=viewer.joined_sequence)`;
 const label = plain(120).transform(s => s.trim()).refine(s => s.length > 0 && !/[\u0000-\u001f\u007f]/.test(s));
 const personId = z.string().max(128).refine(s => /^[a-z][a-z0-9_-]{0,63}\/[a-f0-9-]{36}$/.test(s));
 const purpose=z.string().transform(normalizeRoomPurpose);
@@ -306,7 +313,7 @@ export class HubGroupRooms {
     if (!members.length) return;
     const start = Math.min(...members.map(member => Math.max(member.joined_sequence, member.read_sequence + 1)));
     const posts = db.prepare(`SELECT p.sequence, p.author_kind, p.author_subject, COALESCE(l.audience_sequence,p.sequence) audience,
-      p.answer_to, original.sequence parent ${UNREAD_POSTS} AND p.sequence>=? LIMIT ?`)
+      p.answer_to, original.sequence parent ${unreadPosts("?")} AND p.sequence>=? LIMIT ?`)
       .all(roomId, start, STREAM_UNREAD_POSTS + 1) as { sequence: number; author_kind: string; author_subject: string; audience: number; answer_to: string | null; parent: number | null }[];
     if (posts.length > STREAM_UNREAD_POSTS) return;
     const counts = new Map<string, UnreadSnapshot>();
@@ -358,6 +365,10 @@ export class HubGroupRooms {
     }
     let system: RoomSystemEvent | undefined = row.author_kind === "system" && ["room-created", "member-joined", "admin-joined", "poll-closed", "app-rate-limited"].includes(row.author_id)
       ? { kind: row.author_id as "room-created" | "member-joined" | "admin-joined" | "poll-closed" | "app-rate-limited", name: row.author_name } : undefined;
+    if (row.author_kind === "system" && row.author_id === "secret-sent") {
+      const event = read(db => db.prepare("SELECT agent_name FROM hub_room_secret_events WHERE post_id=?").get(row.id)) as { agent_name: string } | undefined;
+      if (event) system = { kind: "secret-sent", name: row.author_name, agent: event.agent_name };
+    }
     if(row.author_kind==="system"&&row.author_id==="purpose-changed"){
       const event=read(db=>db.prepare("SELECT purpose FROM hub_room_purpose_events WHERE post_id=?").get(row.id)) as {purpose:string}|undefined;
       if(event)system={kind:"purpose-changed",name:row.author_name,purpose:event.purpose};
@@ -543,7 +554,8 @@ export class HubGroupRooms {
       if(!room)return {ok:false,code:"not-found"};
       const binding=historyBinding(source.id,source.owner,room.id,room.member,room.floor);
       // Exactly the member floor and inherited audience boundary, including the original question of an answer.
-      const visible=`room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
+      // Exclude human-only notices before pagination, including cursor validation.
+      const visible=`room_id=? AND NOT (author_kind='system' AND author_id='secret-sent') AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?
         AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.room_id=hub_room_posts.room_id AND original.sequence>=?))`;
       let until=Number.MAX_SAFE_INTEGER;
       if(body.cursor){
@@ -678,6 +690,38 @@ export class HubGroupRooms {
       VALUES(@id,@room_id,@sequence,@author_kind,@author_id,@author_subject,@author_name,@content_ref,@digest,@mentions,@reply_to,@idempotency_key,@created_at)`).run(row);
     return row;
   }
+  bindSecret(operation: string, target: SecretTarget): void {
+    this.core.atomic(db => bindSecretOperation(db, operation, target, this.core.now()));
+  }
+
+  /** Only a confirmed save or its authenticated status check calls this. No generic post,
+   * mentions, notification delivery or agent input. Neither id is a client idempotency key. */
+  confirmSecret(operation: string, t: SecretTarget, result: SecretResult, eligible: (db: DB) => boolean): void {
+    if (result.state !== "stored") return;
+    const post = this.core.atomic((db, tx) => {
+      if (!eligible(db) || !consumeSecretOperation(db, operation, t) || t.source !== "room") return;
+      const room = t.conversation;
+      const me = personKeyString({ realm: t.realm, objectId: t.person });
+      const e = readExposure(db, t.exposure);
+      if (!e || e.fleet_id !== t.fleet || e.source_kind === "personal" || exposureOf(e).state !== "published" ||
+          !db.prepare("SELECT 1 FROM hub_group_rooms WHERE id=? AND archived=0").get(room) ||
+          !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room, me) ||
+          !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?")
+            .get(room, t.exposure, e.owner)) return;
+      const name = secretEventName(this.name(db, me)), agent = secretEventName(e.display_name);
+      if (!name || !agent) return;
+      const row = this.insert(db, tx, room, { kind: "system", id: "secret-sent", subject: "system", name },
+        name + " sent a secret to " + agent);
+      this.core.deps.content.bindMessage?.(tx, row.content_ref, row.id);
+      this.core.audit(tx, { requestId: operation, actor: { kind: "person", person: personFromString(me) },
+        action: "room.secret-sent", result: "completed", roomId: room, messageId: row.id, exposureId: t.exposure });
+      db.prepare("INSERT INTO hub_room_secret_events(post_id,operation,agent_name) VALUES(?,?,?)").run(row.id, operation, agent);
+      return row;
+    });
+    if (post) this.emit({ type: "message.added", roomId: post.room_id,
+      data: { roomId: post.room_id, message: this.projection(post) }, sequence: post.sequence });
+  }
+
   private recordPurpose(db:DB,tx:HubTx,id:string,me:string,purpose:string,requestId:string):PostRow{
     const name=this.name(db,me),text=purpose?`${name} set the purpose: ${purpose}`:`${name} cleared the purpose.`;
     const post=this.insert(db,tx,id,{kind:"system",id:"purpose-changed",subject:me,name},text);
@@ -702,28 +746,37 @@ export class HubGroupRooms {
     return post;
   }
   private unread(db: DB, roomId: string, member: UnreadMember): number {
-    const floor = member.joined_sequence;
-    return (db.prepare(`SELECT COUNT(*) AS n ${UNREAD_POSTS}
-      AND p.sequence>=? AND COALESCE(l.audience_sequence,p.sequence)>=? AND p.sequence>?
-      AND (p.author_kind<>'person' OR p.author_subject<>?) AND (p.answer_to IS NULL OR original.sequence>=?)`)
-      .get(roomId, floor, floor, member.read_sequence, member.subject, floor) as { n: number }).n;
+    return (db.prepare(`SELECT (${UNREAD_FOR_VIEWER}) AS n FROM
+      (SELECT ? AS room_id, ? AS joined_sequence, ? AS read_sequence, ? AS subject) viewer`)
+      .get(roomId, member.joined_sequence, member.read_sequence, member.subject) as { n: number }).n;
+  }
+  /** The viewer index bounds the scan to joined rooms. Count posts separately from
+   * members so a room with many readers never multiplies its post history. */
+  private countedMembers(db: DB, person: string, roomId?: string) {
+    return db.prepare(`SELECT viewer.*,
+      COUNT(*) FILTER (WHERE m.kind='person') people,
+      COUNT(*) FILTER (WHERE m.kind='agent') agents,
+      COUNT(*) FILTER (WHERE m.kind='person' AND EXISTS (
+        SELECT 1 FROM hub_sessions s WHERE s.person=m.subject AND s.state='active' AND s.expires_at>?
+      )) online,
+      (${UNREAD_FOR_VIEWER}) unread
+      FROM hub_room_members viewer JOIN hub_room_members m ON m.room_id=viewer.room_id
+      WHERE viewer.kind='person' AND viewer.subject=? ${roomId === undefined ? "" : "AND viewer.room_id=?"}
+      GROUP BY viewer.room_id`).all(this.core.now(), person, ...(roomId === undefined ? [] : [roomId])) as
+      (MemberRow & { people: number; agents: number; online: number; unread: number })[];
   }
   /** A room's row for `member` — always the viewer's own membership (the list, a room.changed projected per recipient).
    *  M-4169: a group room's row carries that viewer's own `role` (no one else's), so a page can draw the room's frame from it.
    *  M-4170: every row carries that viewer's own member id (`memberId`, the room read's `me.id`), so a page whose room read
    *  failed still tells the viewer's own messages from others'. */
-  private summary(db: DB, room: RoomRow, member: MemberRow) {
-    const counts = db.prepare("SELECT kind,COUNT(*) AS n FROM hub_room_members WHERE room_id=? GROUP BY kind").all(room.id) as { kind: string; n: number }[];
+  private summary(db: DB, room: RoomRow, member: MemberRow, counts = this.countedMembers(db, member.subject, room.id)[0]) {
+    const { people, agents, online, unread } = counts;
     const floor = member.joined_sequence;
     const last = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND (stage IS NULL OR stage='answered') AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT 1").get(room.id, floor, floor, floor) as PostRow | undefined;
-    const unread = this.unread(db, room.id, member);
     const mentioned = !!db.prepare(`SELECT 1 FROM hub_room_posts p,json_each(p.mentions) j WHERE p.room_id=? AND p.sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=? AND p.sequence>?
       AND (p.author_kind<>'person' OR p.author_subject<>?) AND j.value IN (?,?) LIMIT 1`).get(room.id, floor, floor, member.read_sequence, member.subject, member.id, member.subject);
-    const online = (db.prepare(`SELECT COUNT(*) AS n FROM hub_room_members m WHERE m.room_id=? AND m.kind='person' AND EXISTS
-      (SELECT 1 FROM hub_sessions s WHERE s.person=m.subject AND s.state='active' AND s.expires_at>?)`).get(room.id, this.core.now()) as { n: number }).n;
     const projected = last ? this.projection(last, db) : undefined;
-    const summary = { id: room.id, kind: "group" as const, name: room.name, purpose:room.purpose??"", people: counts.find(c => c.kind === "person")?.n ?? 0,
-      agents: counts.find(c => c.kind === "agent")?.n ?? 0, online, unread, lastAt: last?.created_at ?? room.created_at,
+    const summary = { id: room.id, kind: "group" as const, name: room.name, purpose:room.purpose??"", people, agents, online, unread, lastAt: last?.created_at ?? room.created_at,
       lastText: projected?.text.slice(0, 240) ?? "", ...(projected?.removed ? { lastRemoved: projected.removed } : {}), ...(projected?.system ? { lastSystem: projected.system } : {}), lastAuthor: last?.author_name ?? "", canDeleteOwn: this.core.deps.content.removeMessage !== undefined, mentioned, archived: room.archived === 1, memberId: member.id };
     return room.assistant_for ? { ...summary, kind: "direct" as const, assistant: true,
       ...(db.prepare("SELECT 1 FROM hub_hidden_assistant_chats WHERE room_id=?").get(room.id) ? { hiddenFromList: true } : {}),
@@ -798,8 +851,8 @@ export class HubGroupRooms {
       if (!canCreateRooms && everyone) {
         try { canCreateRooms = everyone(db); } catch { /* Permission changed while loading the list. */ }
       }
-      return { rooms: (db.prepare("SELECT * FROM hub_room_members WHERE kind='person' AND subject=?").all(me) as MemberRow[])
-        .map(m => this.summary(db, this.room(db, m.room_id), m)).sort((a, b) => b.lastAt - a.lastAt),
+      return { rooms: this.countedMembers(db, me)
+        .map(m => this.summary(db, this.room(db, m.room_id), m, m)).sort((a, b) => b.lastAt - a.lastAt),
         me: { canCreateRooms, assistant: this.assistant.availability()?.enabled === true }, invitations: 0 };
     }, this.fence(ctx));
   }
@@ -1120,9 +1173,11 @@ export class HubGroupRooms {
     const me = await this.who(ctx); this.agents.sweep(id); this.settleButtons();
     return this.core.atomic(db => {
       const member = this.member(db, id, me); let until = Number.MAX_SAFE_INTEGER;
-      if (before) { const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(validated(uuid, before), id, member.joined_sequence) as { sequence: number } | undefined;
+      // An app must not learn the notice through an anchor or a page boundary.
+      const filter = ctx.application ? " AND NOT (author_kind='system' AND author_id='secret-sent')" : "";
+      if (before) { const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?" + filter).get(validated(uuid, before), id, member.joined_sequence) as { sequence: number } | undefined;
         if (!row) throw new HubRoomRefusal(404, "not-found"); until = row.sequence; }
-      const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence<? AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT ?").all(id, member.joined_sequence, member.joined_sequence, until, member.joined_sequence, limit + 1) as PostRow[];
+      const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=?" + filter + " AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence<? AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT ?").all(id, member.joined_sequence, member.joined_sequence, until, member.joined_sequence, limit + 1) as PostRow[];
       return { messages: rows.slice(0, limit).reverse().map(row => this.projectForMember(db, row, member)), more: rows.length > limit };
     }, this.fence(ctx));
   }
@@ -1168,7 +1223,7 @@ export class HubGroupRooms {
       if (body.mentions.includes("all") && !room.all_mention && member.role !== "manager") throw new HubRoomRefusal(403, "all-mention-off");
       const old = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_subject=? AND idempotency_key=?").get(id, me, body.idempotencyKey) as PostRow | undefined;
       if (old) { if (old.digest !== digest || old.sequence < member.joined_sequence) throw new HubRoomRefusal(409, "conflict"); return old; }
-      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
+      if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND NOT (author_kind='system' AND author_id='secret-sent')").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
       hooks?.before?.(db, tx, me);
       const refs = files.length ? this.store().pending(db, id, me, files) : [];
       // M-3298: an "@Name" a person types reminds that person (the room list's @, their page's ping). The Hub alone says who:
@@ -1270,14 +1325,7 @@ export class HubGroupRooms {
     const pins = db.prepare("SELECT person FROM hub_room_pins WHERE post_id=?").all(post.id) as { person: string }[];
     db.prepare("DELETE FROM hub_room_pins WHERE post_id=?").run(post.id);
     redactSavedRoomContext(this.core, db, tx, post);
-    db.prepare(`UPDATE hub_room_posts SET stage='not-answered' WHERE id IN (
-      SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND state='queued' AND sent_epoch=0
-        AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')
-      UNION SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state='queued'
-    )`).run(post.id, post.id);
-    db.prepare(`UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND state='queued' AND sent_epoch=0
-      AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')`).run(post.id);
-    db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='deleted' WHERE parent_id=? AND state='queued'").run(post.id);
+    retireQuestion(db, post.id, "deleted");
     content.removeMessage(tx, post.id, [post.content_ref, ...extraRefs]);
     this.core.deps.attachments?.removeMessage(db, post.room_id, post.id);
     return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins };
@@ -1356,24 +1404,22 @@ export class HubGroupRooms {
       if (post.deleted_at != null) throw new HubRoomRefusal(409, "not-open");
       // Open as the asker sees it: a delivery whose agent finished without replying stays `sent` (a late answer can still
       // land: agents.ts room.answer-missing) but its reply already shows not answered, so it is not withdrawn (Prism #5154).
-      const OPEN = "parent_id=? AND state IN ('queued','sent') AND COALESCE(reason_code,'')<>'finished-without-answer'";
-      const open = db.prepare(`SELECT reply_id FROM hub_room_deliveries WHERE ${OPEN}`)
+      const open = db.prepare(`SELECT reply_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES}`)
         .all(post.id) as Array<{ reply_id: string }>;
       const calls = db.prepare("SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state IN ('queued','working')")
         .all(post.id) as Array<{ reply_id: string }>;
       if (!open.length && !calls.length) throw new HubRoomRefusal(409, "not-open");
       const replies = [...open.map(d => d.reply_id), ...calls.map(c => c.reply_id)];
-      for (const reply of replies) db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=? AND stage<>'answered'").run(reply);
-      db.prepare(`UPDATE hub_room_deliveries SET state='retired',reason_code='asker-withdrawn' WHERE ${OPEN}`).run(post.id);
-      // Fable #5154: a reply that already finished without an answer keeps that outcome (its reason, its "not answered"
-      // line), but its delivery is retired too, so a late answer from that agent is discarded after the withdraw.
-      db.prepare("UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND state IN ('queued','sent') AND reason_code='finished-without-answer'").run(post.id);
-      db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='withdrawn' WHERE parent_id=? AND state IN ('queued','working')").run(post.id);
+      // M-4399 PR2: the Fleets already sent the question (their agent may be answering it now), told after commit.
+      const sent = (db.prepare(`SELECT id,fleet_id FROM hub_room_deliveries WHERE ${OPEN_DELIVERIES} AND state='sent' AND fleet_id IS NOT NULL`).all(post.id) as { id: string; fleet_id: string }[])
+        .map(d => ({ id: d.id, fleetId: d.fleet_id, roomId }));
+      retireQuestion(db, post.id, "withdrawn");
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
         action: "room.question-withdrawn", result: "completed", reasonCode: "author", roomId, messageId: post.id });
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
-      return { count: replies.length, rows };
+      return { count: replies.length, rows, sent };
     }, this.fence(ctx));
+    void this.agents.withdrawn(done.sent);   // Prism #5158: after commit, never awaited
     for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
     this.emit({ type: "room.changed", roomId, data: { roomId } });
     return { ok: true, withdrawn: done.count };

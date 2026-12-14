@@ -1,3 +1,4 @@
+import { agyArgonPool, agyModelPool } from "./agy-pool.js";
 import { claudeSubscriptionSuppressed, readClaudeCredentialSelection } from "../claude-credential-launch.js";
 import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refreshUsageSignin, rememberSeat, usageSigninDue, type UsageSigninStatusRunner } from "./claude-usage-signin.js";
 /**
@@ -563,7 +564,7 @@ export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageSco
   const profileHome = storeHome !== undefined ? resolve(storeHome) : null;
   const file = profileHome !== null
     ? await readClaudeProfileLogin(profileHome)
-    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || join(homedir(), ".claude"));
+    : await readClaudeCredentialsFile(process.env.CLAUDE_HOME || process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude"));
 
   // Read before anything else: it costs one stat per instance, needs no token,
   // and it is what keeps the panel useful when the API path cannot run at all.
@@ -728,7 +729,7 @@ async function claudeApiUsage(token: string, plan: string | null, statusline: St
 // the app), so embedding it is the accepted norm, not a leaked key. It is
 // required for the refresh-token grant.
 
-const AGY_TOKEN_FILE = ["antigravity-cli", "antigravity-oauth-token"];
+const AGY_TOKEN_FILE = "antigravity-oauth-token";
 /**
  * The daily base first, the production base as the fallback. Checked live 2026-10-20 (#2240, a user's Google AI Pro
  * account, read-only) against agy's own /quota: only the daily base, asked as agy's CLI asks (agyUserAgent), answers with
@@ -891,17 +892,9 @@ function agyPool(b: AgyBucket, id: string): string {
     if (provider === "ANTHROPIC" || provider === "OPENAI") return "Claude & others";
     if (provider !== "UNSPECIFIED") return provider.replace(/_/g, " ");
   }
-  if (/^gemini/i.test(id)) return "Gemini";
-  if (/^(claude|gpt|3p)\b/i.test(id)) return "Claude & others";
-  return id;
+  return agyModelPool(id) ?? id;
 }
 
-/** "Gemini 4 Argon", "GEMINI 4 ARGON", "gemini-4-argon-high" → "Gemini 4 Argon"; any other Argon → "Argon"; else null. */
-function agyArgonPool(text: string | undefined): string | null {
-  if (!text || !/argon/i.test(text)) return null;
-  const version = /gemini[\s_-]*(\d+(?:\.\d+)?)[\s_-]*argon/i.exec(text);
-  return version ? `Gemini ${version[1]} Argon` : "Argon";
-}
 
 /** The limit a bucket counts against ("Five Hour Limit", window "5h" …), or null for a per-model bucket. */
 function agyWindow(b: AgyBucket, id: string): AgyWindow | null {
@@ -1018,8 +1011,7 @@ function agyExpiryMs(t: AgyStoredToken): number {
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
 async function agyAccessToken(storeHome?: string): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
-  const home = process.env.GEMINI_HOME || join(homedir(), ".gemini");
-  const file = storeHome ? join(storeHome, AGY_TOKEN_FILE[1]) : join(home, ...AGY_TOKEN_FILE);
+  const file = join(storeHome ?? credentialHomeSpec("antigravity")!.sharedRoot(), AGY_TOKEN_FILE);
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(file, "utf8"));

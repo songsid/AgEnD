@@ -47,6 +47,7 @@ export class HubMemberUpdates {
     options.db.prepare("INSERT OR IGNORE INTO hub_member_update_consent VALUES(?,0)").run(options.binding);
     this.queue = new IdleUpdateQueue({ db: options.db, now: options.now, current: () => this.current(),
       allowed: r => (this.allowed() || this.forced(r.id)) && this.row(r.id)?.binding === options.binding,
+      alreadyCurrent: r => (compareSemver(options.version, r.version) ?? -1) >= 0,
       idle: () => (this.forced(this.queue.pending()?.id) || options.idle()) && this.ownerWasTold(),
       launch: (r, control) => options.launch(r, control, this.forced(r.id)), changed: r => { this.sync(r); try { options.onQueue?.(r); } catch { /* the card cannot change admission */ } } });
   }
@@ -122,6 +123,11 @@ export class HubMemberUpdates {
   }
   private sync(r: IdleUpdate): void {
     const row = this.row(r.id); if (!row || row.binding !== this.options.binding) return;
+    // Match a fresh request for a version already reached. No launch failed or needs retrying.
+    if (r.reason === "already-current") {
+      this.put(r.id, { state: "refused", reasonCode: "already-current", currentVersion: this.options.version });
+      return;
+    }
     const old = row.status ? JSON.parse(row.status) as FleetUpdateStatus : null;
     const state = r.state === "starting" ? "waiting" : r.state;
     const reasonCode: FleetUpdateReason | undefined = r.state === "expired" ? "busy-24h" : r.reason === "permission-revoked" ? "owner-disabled"

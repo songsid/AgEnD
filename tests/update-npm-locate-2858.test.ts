@@ -92,7 +92,7 @@ describe.skipIf(process.platform === "win32")("M-2858: no npm anywhere — the r
     const ask = action.indexOf("await npmForUpdate()"), firstNpm = action.search(/spawnSync\("npm"|execSync\("npm/);
     expect(ask).toBeGreaterThan(0);
     expect(firstNpm).toBeGreaterThan(ask);
-    expect(action.slice(ask, firstNpm)).toMatch(/setUpdateProgressStage\(DATA_DIR, "failed", \{ error: `Not updated: \$\{found\.reason\}` \}\);\s*process\.exitCode = 1;\s*return;/);
+    expect(action.slice(ask, firstNpm)).toMatch(/failUpdateRecord\(`Not updated: \$\{found\.reason\}`\);\s*process\.exitCode = 1;\s*return;/);   // Prism #5177: the launch's own record only
     expect(action.slice(ask, firstNpm)).toMatch(/process\.env\.PATH = found\.path;/);
   });
 });

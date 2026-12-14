@@ -68,6 +68,9 @@ describe("M-3770 §5.5: the restore", () => {
     const store = new AgentSecretStore(home, "atlas");
     writeFileSync(join(home, "fleet.yaml"), "version: old\n");
     store.put("token", "fixture-before-update", { savedBy: "owner", level: "secret" });
+    mkdirSync(join(home, "secret-migrations"));
+    const receipt = join(home, "secret-migrations", "receipt");
+    writeFileSync(receipt, "pending");
     store.put("revoked", "fixture-revoked", { savedBy: "owner", level: "secret" });
     const snapshot = takeSnapshot(home, attempt, gone);
     if (!snapshot.ok) throw new Error(snapshot.reason);
@@ -76,7 +79,7 @@ describe("M-3770 §5.5: the restore", () => {
     if (legacy) {
       // Older builds include unknown directories. Model a full verified snapshot from one of those builds.
       const tree = join(attempt, "snapshot");
-      for (const folder of ["agent-secrets", "secret-keys"]) {
+      for (const folder of ["agent-secrets", "secret-keys", "secret-migrations"]) {
         cpSync(join(home, folder), join(tree, folder), { recursive: true });
       }
       const entries = readdirSync(tree, { recursive: true, encoding: "utf8" }).map(rel => {
@@ -89,6 +92,7 @@ describe("M-3770 §5.5: the restore", () => {
       writeFileSync(join(attempt, "snapshot.json"), JSON.stringify({ ...snapshot.manifest, entries }));
     }
 
+    writeFileSync(receipt, "complete");
     store.delete("revoked");
     if (legacy) {
       const updatedHome = tmp(), oldPair = tmp();
@@ -112,6 +116,7 @@ describe("M-3770 §5.5: the restore", () => {
     expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });
     expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe("version: old\n");
     expect(readFileSync(manifestPath)).toEqual(originalManifest);
+    expect(readFileSync(receipt, "utf8")).toBe("complete");
     expect(savedPaths.map(path => readFileSync(path))).toEqual(bytes);
     const preserveLines = readFileSync(join(attempt, RESTORE_LOG), "utf8").trim().split("\n")
       .map(line => JSON.parse(line)).filter(line => line.step === "agent-secrets-preserved");

@@ -604,6 +604,16 @@ describe("S-244 cancel and the service lock", () => {
     expect(handbackDue({ ...base, history: [...base.history, { stage: "abandoning", at: "x", substep: "hand-back" }] }, OWN)).toBe(false);   // done
     expect(handbackDue(base, { ...OWN, nonce: "f".repeat(32) })).toBe(false);                                 // another nonce
     expect(handbackDue(base, { ...OWN, pid: OWN.pid + 1 })).toBe(false);                                       // another process
+    // S-261: a rollback's way back — the `rollback` generation, restart-old in rolling-back, no hand-back yet.
+    type Step = AttemptRecord["history"][number];
+    const asRollback = (a: AttemptRecord, gen: string, extra: Step[] = []): AttemptRecord => ({ ...a, stage: "rolling-back",
+      fleets: gens(a).map(g => (g.nonce === OWN.nonce ? { ...g, gen } : g)),
+      history: [...a.history.filter(h => h.stage !== "abandoning"), { stage: "rolling-back", at: "x" }, { stage: "rolling-back", at: "x", substep: "restart-old" }, ...extra] });
+    expect(handbackDue(asRollback(base, "rollback"), OWN), "the rollback generation walks").toBe(true);
+    expect(handbackDue(asRollback(base, "old"), OWN), "rolling-back: only the rollback generation").toBe(false);
+    expect(handbackDue(asRollback(base, "rollback", [{ stage: "rolling-back", at: "x", substep: "hand-back" }]), OWN), "done").toBe(false);
+    expect(handbackDue({ ...asRollback(base, "rollback"), history: asRollback(base, "rollback").history.filter(h => h.substep !== "restart-old") }, OWN), "restart-old not journaled yet").toBe(false);
+    expect(handbackDue({ ...base, fleets: gens(base).map(g => (g.nonce === OWN.nonce ? { ...g, gen: "rollback" } : g)) }, OWN), "abandoning: only the old generation").toBe(false);
     expect(handbackDue(withGen(base, { consumed: false }), OWN)).toBe(false);                                  // planned, not taken over
     expect(handbackDue(withGen(base, { dead: true }), OWN)).toBe(false);                                       // journaled dead
     expect(handbackDue(withGen(base, { gen: "trial" }), OWN)).toBe(false);                                     // not the old generation

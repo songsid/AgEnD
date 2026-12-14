@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askFleetIdle, fleetIdleAnswer, updateIdleRequest, waitForIdleFleet, type FleetIdleAnswer } from "../src/update-idle-wait.js";
+import { getLocale, setLocale, t } from "../src/locale.js";
 import type { BarrierSnapshot } from "../src/update-quiescence.js";
 import { cleanupWatchVerdict } from "../src/restart-progress.js";
 import { SETTLED_SHOWN_MS, webProgressOf } from "../src/web-update.js";
@@ -120,6 +121,30 @@ describe("S-312: the updater's wait", () => {
     expect(await f.run).toBe("idle");
     expect(f.sleeps).toEqual([1000, 2000, 3000]);
     expect(f.logs).toEqual(["  … The fleet is busy. Waiting up to 1 hour for it to be idle."]);
+  });
+
+  it("localizes the wait and both outcomes without changing timeout or supersession", async () => {
+    const before = getLocale();
+    try {
+      for (const locale of ["en", "zh-TW"] as const) {
+        setLocale(locale);
+        const zh = locale === "zh-TW";
+        for (const [maxMs, words] of [[60_000, zh ? "1 分鐘" : "1 minute"], [90 * 60_000, zh ? "90 分鐘" : "90 minutes"],
+          [3_600_000, zh ? "1 小時" : "1 hour"], [7_200_000, zh ? "2 小時" : "2 hours"]] as const) {
+          const f = fleet([{ idle: "busy" }], { maxMs, firstPollMs: maxMs });
+          expect(await f.run).toBe("timeout");
+          expect(f.logs).toEqual([zh ? `  … Fleet 忙碌中，正在等它閒下來，最多等 ${words}。` : `  … The fleet is busy. Waiting up to ${words} for it to be idle.`]);
+        }
+        expect(t("update.terminal.timeout", "2.5.1")).toBe(zh ? "等待時間到了，Fleet 仍在忙碌，這次更新到 v2.5.1 已取消。版本維持不變。"
+          : "Not updated to v2.5.1: the fleet isn't idle — nothing was changed.");
+        expect(t("update.terminal.replaced")).toBe(zh ? "等待期間有重新啟動或其他更新接手，這次更新已取消。"
+          : "Not updated: a restart or another update took over while it waited. Nothing was changed.");
+        expect(t("update.terminal.backBusy")).toBe(zh ? "Fleet 仍在忙碌，這次「退回上一版」已取消。版本維持不變。"
+          : "Not gone back: the fleet isn't idle. Nothing was changed.");
+        expect(t("update.terminal.backReplaced")).toBe(zh ? "等待期間有重新啟動或其他更新接手，這次「退回上一版」已取消。"
+          : "Not gone back: a restart or another update took over while it waited. Nothing was changed.");
+      }
+    } finally { setLocale(before); }
   });
 
   it("always busy: timeout once the wait is spent, never sleeping past it; the line once", async () => {
@@ -263,13 +288,16 @@ describe("S-312: agend update waits before any lock or attempt — every launch,
     expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
     expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
     // F2: the update's own "in progress" mark comes after the wait, never before it.
-    const mark = cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });");
-    expect(waits.some(i => i < mark && mark < tx)).toBe(true);
+    // Prism #5177: written once the transaction holds the home lock (its homeHeld hook, an argument of runTransactionUpdate).
+    const mark = cli.indexOf("homeHeld: () => markOwnUpdate({ writerBound: true }),");
+    expect(waits.some(i => i < tx && tx < mark)).toBe(true);
     // Crash alerts and a full restart defer only to an update past its wait.
     const fm = readFileSync(join(__dirname, "..", "src", "fleet-manager.ts"), "utf8");
     expect(fm).toMatch(/isPlannedRestart\(\): boolean \{[\s\S]{0,200}return this\.shuttingDown \|\| isUpdateUnderway\(this\.dataDir\);/);
     expect(fm).toMatch(/if \(this\.shuttingDown \|\| isUpdateUnderway\(this\.dataDir\)\) \{\n\s*this\.logger\.warn\(\{ adapterId: target\.adapterId \}, "Full restart refused because another planned restart is active"\);/);
     expect(fm).toContain('["installed", "stopping", "starting"].includes(progress.stage) : isUpdateUnderway(this.dataDir);');
-    expect(cli).toContain("`  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`");
+    expect(cli).toContain('t("update.terminal.timeout", targetVersion)');
+    expect(cli).toContain('t("update.terminal.replaced")');
+    expect(cli).toContain('waited === "timeout" ? "update.terminal.backBusy" : "update.terminal.backReplaced"');
   });
 });

@@ -770,6 +770,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
       instance, sender: displayLabel(senderLabel), role: "status", text: out.text, ts: new Date().toISOString(),
       ...(out.textLinks.length ? { links: out.textLinks } : {}),
       ...(posted ? { channel: true } : {}),
+      crossInstance: true,                     // M-4432: one agent's message to another (the chat's focus mode hides it)
       ...(requestView?{requestProvenance:requestView.view}:{}),
     });
   };
@@ -1412,6 +1413,7 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     effortLevelsFor?(n: string): string[];
     effortStrategyFor?(n: string): "runtime" | "restart" | "unsupported";
     resolveInstanceEffort?(n: string): { effort: string | null; source: string };
+    observedEffortFor?(n: string): string | null;
     backendNameForInstance?(n: string): string;
   };
   const strategy = fm.effortStrategyFor?.(name) ?? "unsupported";
@@ -1425,6 +1427,8 @@ const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
     // than parse a sentinel string.
     effort: supported ? resolved.effort : null,
     source: supported ? resolved.source : "unsupported",
+    // M-4466: with none set, the level the CLI reports in use (Claude Code's statusline); null when it reports none.
+    observed_effort: supported && !resolved.effort ? fm.observedEffortFor?.(name) ?? null : null,
     available_levels: levels,
     // "restart" warns the agent that changing this costs a respawn — worth
     // knowing before it changes its own effort mid-task.
@@ -1628,7 +1632,8 @@ const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
     const cfg = ctx.fleetConfig?.instances[v.data.name];
     if (!cfg) { respond(null, `Instance '${v.data.name}' not found`); return; }
     // #4561 F1: credentials an agent never reads — by name, and by shape (webhooks, headers, URL userinfo and queries).
-    respond({ name: v.data.name, config: redactForAgent(cfg) });
+    const { agent_nonce: _agent, creator_nonce: _creator, ...visible } = cfg;
+    respond({ name: v.data.name, config: redactForAgent(visible) });
   } else {
     respond({ defaults: redactForAgent(ctx.fleetConfig?.defaults ?? {}) });
   }
@@ -2294,31 +2299,43 @@ function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: str
   return caller;
 }
 
+function manageInstanceGrant(ctx: OutboundContext, caller: string, target: string): false | "self" | "general" | (() => boolean) {
+  if (caller && caller === target) return "self";
+  const instances = ctx.fleetConfig?.instances;
+  if (instances && Object.hasOwn(instances, caller) && instances[caller]?.general_topic === true) return "general";
+  return creatorGrant(() => ctx.fleetConfig?.instances, caller, target) ?? false;
+}
+
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
   if (!v.ok) { respond(null, v.error); return; }
-  const targetName = v.data.name;
   const caller = meta.instanceName;
-  const callerConfig = ctx.fleetConfig?.instances[caller];
-  const isSelf = targetName === caller;
-  const isCoordinator = callerConfig?.general_topic === true;
-  // M-4372: or the agent that created it, by the nonces only the Fleet writes on both entries (instance-provenance.ts;
-  // never from arguments or Settings). The grant is bound to both agents and asked again before every destructive step
-  // of the removal (#5104 review).
-  const grant = !isSelf && !isCoordinator && !!callerConfig ? creatorGrant(() => ctx.fleetConfig?.instances, caller, targetName) : null;
-  if (!isSelf && !isCoordinator && !grant) {
+  const grant = manageInstanceGrant(ctx, caller, v.data.name);
+  if (!grant) {
     respond(null, `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`);
     return;
   }
-  if (grant) await ctx.lifecycle.handleDelete(v.data, respond, grant);
+  if (typeof grant === "function") await ctx.lifecycle.handleDelete(v.data, respond, grant);
   else await ctx.lifecycle.handleDelete(v.data, respond);
 };
 
-const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
+const replaceInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(ReplaceInstanceArgs, rawArgs, "replace_instance");
   if (!v.ok) { respond(null, v.error); return; }
-  if (isWindowsInstance(ctx.fleetConfig?.instances?.[v.data.name])) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
-  await ctx.lifecycle.handleReplace(v.data, respond);
+  const caller = meta.instanceName, target = v.data.name;
+  const instances = ctx.fleetConfig?.instances;
+  const entry = instances && Object.hasOwn(instances, target) ? instances[target] : undefined;
+  if (isWindowsInstance(entry)) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
+  const grant = manageInstanceGrant(ctx, caller, target);
+  if (!grant) {
+    respond(null, `replace_instance denied: '${caller}' may replace only itself and the agents it created (General may replace other agents)`);
+    return;
+  }
+  const callerEntry = instances?.[caller];
+  const stillGranted = typeof grant === "function" ? grant : () =>
+    ctx.fleetConfig?.instances[target] === entry && (grant === "self" ||
+      (ctx.fleetConfig?.instances[caller] === callerEntry && callerEntry?.general_topic === true));
+  await ctx.lifecycle.handleReplace(v.data, respond, stillGranted);
 };
 
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {

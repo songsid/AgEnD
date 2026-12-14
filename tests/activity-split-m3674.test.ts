@@ -82,13 +82,16 @@ describe("DeliveryOutbox.lastAgentTurn", () => {
   });
 });
 
-describe("the compact sidebar keeps the name (app.css)", () => {
-  it("the name's line keeps at least 40 %; the times shrink and ellipsize", async () => {
+describe("the compact sidebar's time and context share (app.css)", () => {
+  // M-4428 (the user 12-12): the time and the context share keep their room, left-aligned in one column; the name takes
+  // what is left and ellipsizes (it no longer keeps 40 % at the time's cost).
+  it("the time and % keep their room in a left-aligned column; the name gives way", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8");
-    expect(css).toContain(".inst-nav.compact .inst-line2 { flex: 0 1 auto; min-width: 0; }");
-    expect(css).toContain(".inst-nav.compact .inst-line { min-width: 40%; }");
-    expect(css).toContain(".inst-nav.compact .inst-line2 > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }");
+    expect(css).toContain(".inst-nav.compact .inst-line2 { display: flex; align-items: baseline; flex: none; }");
+    expect(css).toContain(".inst-nav.compact .inst-line { min-width: 0; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta { font-size: var(--fs-xs); min-width: 8.6em; }");
+    expect(css).toContain(".inst-nav.compact .inst-meta > .inst-when { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }");
   });
 });
 

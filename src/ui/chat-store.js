@@ -102,7 +102,7 @@ export function createChatStore(deps) {
   /** Tell subscribers what changed: `kind` "msgs" (the thread redraws) or "state" (everything else). `rev` counts the
    *  changes, so a view that subscribes after it was drawn can tell whether it missed one (#4936 review). */
   let rev = 0;
-  function changed(instance, kind = "state") { rev++; for (const fn of [...subs]) fn(instance, kind); }
+  function changed(instance, kind = "state", ...detail) { rev++; for (const fn of [...subs]) fn(instance, kind, ...detail); }
   async function api(method, path, body, signal) {
     const o = { method, headers: { "Content-Type": "application/json" } };
     if (body) o.body = JSON.stringify(body);
@@ -226,15 +226,8 @@ export function createChatStore(deps) {
     const i = list.findIndex((m) => m && m.secretRequest && m.secretRequest.id === u.request.id);
     if (i < 0 || list[i].secretRequest.state !== "open" || (u.request.state !== "saved" && u.request.state !== "expired")) return;
     const out = list.slice();
-    out[i] = { ...list[i], secretRequest: { ...list[i].secretRequest, state: u.request.state } };
+    out[i] = { ...list[i], secretRequest: { ...list[i].secretRequest, state: u.request.state, level: u.request.level } };
     s.msgs[u.instance] = out; changed(u.instance, "msgs");
-  }
-  /** M-4302 P2: this page's answer to an ask — `{ ok }` or `{ error }` (the server's code). The value is not kept. */
-  async function answerSecretRequest(instance, id, value) {
-    let r;
-    try { r = await api("POST", "/ui/secret-request", { instance, id, value }); }
-    catch { return { error: "failed" }; }
-    return r && r.saved === true ? { ok: true } : { error: r && typeof r.error === "string" ? r.error : "failed" };
   }
   /** #2305: the instance reacted to a message — its bubble shows it. */
   function applyReactions(u) {
@@ -496,7 +489,7 @@ export function createChatStore(deps) {
     if (quote) delete s.replies[target];
     changed(target, "msgs");
     changed(target);
-    changed(target, "sent");          // your own message: the thread goes to the bottom
+    changed(target, "sent", { boot: e.boot, id: e.id });          // your own message: the thread goes to the bottom
     return pump(target);
   }
   /** Take this chat's waiting sends, one after another. */
@@ -677,15 +670,24 @@ export function createChatStore(deps) {
    * never after another sign-in; no handle, nothing kept.
    */
   function draftSource(auth = () => globalThis.AgendAuth) {
-    return { id: "chat", save: () => keptDrafts(), restore: (kept) => restoreDrafts(kept), unsent: () => unsentWork(),
+    return { id: "chat", save: () => keptDrafts(), restore: (kept, owner, from) => restoreDrafts(kept, owner, from), unsent: () => unsentWork(),
       who: async () => { const h = await auth()?.sessionHandle?.(); return typeof h === "string" && h ? `fleet-session:${h}` : null; } };
   }
-  /** M-4381 PR2: the text a reload kept, back in its chats (never over something typed since). */
-  function restoreDrafts(kept) {
+  /**
+   * M-4381 PR2: the text a reload kept, back in its chats. Never over something typed since: a chat that already holds
+   * text keeps it, and the kept text goes below it (#5163 review: both survive the next reload), unless it is in it.
+   */
+  const restoredChat = new Set();   // `<copy>\0<chat>\0<text>`: what one stored copy put back already (never twice)
+  function restoreDrafts(kept, owner, from) {
     if (!kept || typeof kept !== "object") return;
     for (const [name, text] of Object.entries(kept)) {
-      if (typeof text !== "string" || !text || (s.drafts[name] || "").trim()) continue;
-      s.drafts[name] = text; changed(name);
+      if (typeof text !== "string" || !text.trim()) continue;
+      // Not that very text again, nor this same copy's text put back here already (#5163 review: one stored copy is
+      // one draft instance — a later copy with the same words is a new draft, and comes back).
+      const have = s.drafts[name] || "", mark = from ? `${from}\u0000${name}\u0000${text}` : null;
+      if (have === text || (mark && restoredChat.has(mark))) continue;
+      if (mark) restoredChat.add(mark);
+      s.drafts[name] = have.trim() ? `${have}\n\n${text}` : text; changed(name);
     }
   }
   /** #3637: one page-local, compare-and-clear ticket. No outgoing requests or persistent storage. */
@@ -1025,7 +1027,7 @@ export function createChatStore(deps) {
     unsentWork, keptDrafts, restoreDrafts, draftSource,
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
-    applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
+    applyReplyButtons, clickReplyButton, applySecretRequest,
     uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,

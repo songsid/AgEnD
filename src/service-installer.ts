@@ -454,7 +454,7 @@ export function installService(vars: ServiceVars): string {
   if (plat === "macos") {
     const plistPath = launchdPlistPath(vars.label);
     mkdirSync(dirname(plistPath), { recursive: true });
-    writeFileSync(plistPath, renderLaunchdPlist(vars));
+    writeIfChanged(plistPath, renderLaunchdPlist(vars));
     return plistPath;
   } else {
     const unitPath = join(
@@ -463,9 +463,21 @@ export function installService(vars: ServiceVars): string {
       `${vars.label}.service`,
     );
     mkdirSync(dirname(unitPath), { recursive: true });
-    writeFileSync(unitPath, renderSystemdUnit(vars));
+    writeIfChanged(unitPath, renderSystemdUnit(vars));
     return unitPath;
   }
+}
+
+/**
+ * S-261 (the #5177 proof run): a service definition already holding exactly these bytes is left untouched. A rewrite of
+ * identical bytes still gives the file a new mtime, and systemd then reports NeedDaemonReload=yes — so after every
+ * update the next one read "unit reload pending" (admin-only, today's updater) and was told to run daemon-reload.
+ * True: written; false: already identical.
+ */
+export function writeIfChanged(path: string, text: string): boolean {
+  try { if (readFileSync(path, "utf8") === text) return false; } catch { /* absent or unreadable: written */ }
+  writeFileSync(path, text);
+  return true;
 }
 
 /**

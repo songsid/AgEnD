@@ -229,7 +229,8 @@ describe("S-327: cli.ts wires --go-back", () => {
     // Prism #4876 r3: the CLI writes no stage at all; a web launch's record is the fleet's, recognised by its receipt (PR B).
     expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|markUpdateInProgress|progress: stage/);
     expect(fn).toMatch(/UPDATE_LAUNCH\.receipt !== undefined && fleetPid !== null \? \{ receipt: UPDATE_LAUNCH\.receipt, fleetPid \} : undefined/);
-    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR, Date\.now\(\), process\.pid, launch\),/);
+    // Prism #5177 (round 3): the claim is a shared write — made only through sharedWrite, under the home lock.
+    expect(fn).toMatch(/claimProgress: \(\) => \{ const claimed = sharedWrite\("Go back's claim", \(\) => claimGoBackProgress\(DATA_DIR, Date\.now\(\), process\.pid, launch\)\);/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
   });

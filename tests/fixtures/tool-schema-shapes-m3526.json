@@ -356,6 +356,29 @@
      },
      "for": {
       "type": "string"
+     },
+     "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     },
+     "expects": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64
+      }
+     },
+     "level": {
+      "type": "string",
+      "const": "secret"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
      }
     },
     "required": [

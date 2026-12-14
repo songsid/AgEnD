@@ -3,13 +3,13 @@
 // kept, the rollback generation planned / handed off / started / acknowledged, the route taken off, rolled-back — and a
 // crash injected at every journal write, each retried to the same end state. The service manager and the fleets are
 // stand-ins: no real fleet, no systemctl.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acquireFleetLock, adoptUpdateFence, readFleetLockRecord, setFleetLockHandoff } from "../src/fleet-lock.js";
 import { recordInstallIntent, type Ownership } from "../src/install-ownership.js";
-import { ackGeneration, advance, attemptDir, defaultJournalIo, finishClosing, newAttemptId, openAttempt, planGeneration, readCurrent, readMarks, type AttemptRecord, type JournalIo } from "../src/update-journal.js";
+import { ackGeneration, advance, attemptDir, defaultJournalIo, finishClosing, newAttemptId, openAttempt, planGeneration, listHandback, markHandback, readAttemptRecord, readCurrent, readMarks, writeInboxItem, type AttemptRecord, type JournalIo } from "../src/update-journal.js";
 import { takeSnapshot } from "../src/update-snapshot.js";
 import { takeAttemptPreimage } from "../src/update-package-restore.js";
 import { dropInPath, writeRecoveryRoute } from "../src/update-recovery/route.js";
@@ -103,6 +103,8 @@ function world(): World {
         },
       },
       waitTakeover: nonce => { const r = readFleetLockRecord(home); return r?.role === "fleet" && r.nonce === nonce ? r.pid : null; },
+      // S-261: the previous version takes the held work back (nothing held in these cases unless a test says so).
+      handBack: () => handedBackAnswer(),
       io: { ...defaultJournalIo, step: () => { if (crashAt !== undefined && ++n === crashAt) throw new Error(`crash at journal step ${crashAt}`); } },
     };
   };
@@ -115,6 +117,8 @@ const endState = (w: World) => ({
   version: JSON.parse(readFileSync(join(w.o.packagePath, "package.json"), "utf8")).version, unit: readFileSync(w.fragment, "utf8"),
   dropIn: existsSync(dropInPath(w.o.service!)), journal: readCurrent(w.home).state, lockRole: readFleetLockRecord(w.home)?.role,
 });
+
+let handedBackAnswer: () => boolean = () => true;
 
 describe("M-3770 2.5: the recovery runner resumes a rollback (recover.cjs --run, its hands injected)", () => {
   it("the updater gone mid-trial: the runner takes the three locks, settles, rolls back through the driver, releases", () => {
@@ -134,6 +138,27 @@ describe("M-3770 2.5: the recovery runner resumes a rollback (recover.cjs --run,
     expect(out.join("\n")).toMatch(/is rolled back/);
     expect(endState(w)).toEqual({ fleetYaml: "version: old\n", newState: false, version: "2.4.0", unit: UNIT, dropIn: false, journal: "none", lockRole: "fleet" });
     expect([".update.lock", ".service.lock"].filter(f => existsSync(join(w.home, f)))).toEqual([]);   // released
+  });
+
+  it("Fable #5177: work still held (an un-acked hand-back entry): the runner's rollback doesn't close — it retries; once the entry is acked, the next run closes rolled-back", () => {
+    const w = world();
+    w.alive.delete(UPDATER);
+    const RUNNER = 7903; w.alive.add(RUNNER);
+    writeInboxItem(w.home, ID, 1, "web", { kind: "copy", target: "worker", body: { type: "fleet_inbound", content: "held during the update", meta: {} } });
+    const base = w.deps();
+    const run = (err: string[] = []) => runRecovery(w.home, ID, {
+      pid: RUNNER, liveness: base.liveness, io: defaultJournalIo, out: () => {}, err: l => err.push(l),
+      lock: { ...base.liveness, newToken: () => "c".repeat(32), now: () => new Date(), log: () => {} },
+      // The real hand-back check through the runner's wiring: done() reads the journal's entries (handedBack).
+      hands: { manager: () => ({ ...base.manager, waitSettled: () => true }), waitTakeover: base.waitTakeover, proveWritersGone: () => ({ ok: true }), waitHandedBack: done => done() },
+    });
+    const err: string[] = [];
+    expect(run(err), "held work: not closed").toBe(1);
+    expect(err.at(-1)).toMatch(/hasn't taken back the messages and jobs held during the update yet/);
+    expect(readCurrent(w.home)).toMatchObject({ state: "open", attempt: { stage: "rolling-back" } });
+    for (const e of listHandback(w.home, ID)) markHandback(e, "acked");                                  // the previous version took it back
+    expect(run(), "acked: closed").toBe(0);
+    expect(readCurrent(w.home).state).toBe("none");
   });
 
   it("the rollback generation's start fails: the runner reports it as retryable, not rolled back", () => {
@@ -341,4 +366,189 @@ describe("M-3770 2.5: the rollback, end to end on a scratch world", () => {
     expect(rollBack(w.home, current(w.home), d)).toMatchObject({ ok: true });
     expect(endState(w)).toMatchObject({ version: "2.4.0", journal: "none", lockRole: "fleet" });
   });
+});
+
+describe("S-261 (the #5177 proof run): a rollback hands the held work back before it closes", () => {
+  afterEach(() => { handedBackAnswer = () => true; });
+  it("restart-old, then hand-back, are journaled after the previous version is acknowledged and before the route comes off and rolled-back", () => {
+    const w = world();
+    const asked: string[] = [];
+    handedBackAnswer = () => { asked.push("hand-back asked"); return true; };
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    expect(asked).toEqual(["hand-back asked"]);
+    expect(steps.indexOf("restart-old")).toBeGreaterThan(steps.indexOf("start-acknowledged"));
+    expect(steps.indexOf("hand-back")).toBeGreaterThan(steps.indexOf("restart-old"));
+    if (steps.includes("route-removed")) expect(steps.indexOf("route-removed")).toBeGreaterThan(steps.indexOf("hand-back"));
+    expect(r.attempt.stage).toBe("rolled-back");
+  });
+
+  it("not handed back yet: the attempt stays open in rolling-back (a later run resumes the wait), never rolled-back with a held message behind", () => {
+    const w = world();
+    handedBackAnswer = () => false;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r).toMatchObject({ ok: false, manual: false, reason: "the previous version hasn't taken back the messages and jobs held during the update yet; it will when it next starts" });
+    expect(readCurrent(w.home)).toMatchObject({ state: "open", attempt: { stage: "rolling-back" } });
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    expect(steps).toContain("restart-old");
+    expect(steps).not.toContain("hand-back");
+    handedBackAnswer = () => true;                                            // resumed: the wait is all that's left
+    const again = rollBack(w.home, current(w.home), w.deps());
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(again.attempt.stage).toBe("rolled-back");
+  });
+});
+
+describe("Prism #5177 (S-261): a rollback generation that dies before the hand-back is replaced on recovery — the restores not redone", () => {
+  afterEach(() => { handedBackAnswer = () => true; });
+  /** A rollback stopped at its hand-back wait: the rollback generation took over (alive, holding fleet.lock), work still held. */
+  const stoppedAtHandback = () => {
+    const w = world();
+    handedBackAnswer = () => false;
+    const first = rollBack(w.home, current(w.home), w.deps());
+    expect(first).toMatchObject({ ok: false, manual: false });
+    const a = current(w.home);
+    const g = (a.fleets as { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ consumed: true });
+    expect(w.lockPid()).toBe(g[0]!.pid);
+    return { w, first: g[0]! };
+  };
+  const finish = (w: ReturnType<typeof world>, first: { nonce: string; pid?: number }) => {
+    handedBackAnswer = () => true;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.attempt.stage).toBe("rolled-back");
+    const gens = (r.attempt.fleets as { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(gens.find(g => g.nonce === first.nonce)).toMatchObject({ dead: true });                // the dead one journaled dead
+    const fresh = gens.find(g => g.nonce !== first.nonce)!;
+    expect(fresh).toMatchObject({ consumed: true });
+    expect(fresh.dead).toBeFalsy();
+    expect(w.lockPid(), "the fresh rollback generation holds fleet.lock").toBe(fresh.pid);
+    const steps = (r.attempt.history as { stage: string; substep?: string }[]).filter(h => h.stage === "rolling-back").map(h => h.substep);
+    for (const done of ["home-restored", "unit-reloaded", "restart-old", "hand-back"]) expect(steps.filter(x => x === done), `${done} once`).toHaveLength(done === "unit-reloaded" && !steps.includes("unit-reloaded") ? 0 : 1);
+  };
+
+  it("(1)+(2) it exits after start-acknowledged with work held, leaving a stale fleet.lock: recovery journals it dead, re-takes the lock, starts a fresh one, and the hand-back completes", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);                                                                     // died; its record stays
+    expect(w.lockPid()).toBe(first.pid);
+    finish(w, first);
+  });
+
+  it("(3) a clean exit that removed fleet.lock: recovery makes the fence afresh and starts a fresh rollback generation — not manual recovery", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);
+    rmSync(join(w.home, "fleet.lock"));                                                             // a clean exit unlinks it
+    finish(w, first);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("Prism #5177 r2: the fresh fence fails once (the leader's words, a retry), and the second call starts the replacement", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);
+    rmSync(join(w.home, "fleet.lock"));
+    chmodSync(w.home, 0o555);                                                                        // no new file can be made in the home
+    try {
+      handedBackAnswer = () => true;
+      const r = rollBack(w.home, current(w.home), w.deps());
+      expect(r).toMatchObject({ ok: false, manual: false });
+      expect(r.ok ? "" : r.reason).toMatch(/^AgEnD couldn't take the Fleet lock \(fleet\.lock\) for this update \(.+\)$/);
+      expect(existsSync(join(w.home, "fleet.lock"))).toBe(false);
+    } finally { chmodSync(w.home, 0o755); }
+    finish(w, first);                                                                                // the durable state alone resumes it
+  });
+
+  it("Prism #5177 r2: a retry that starts just after the dead mark (the lock already gone, no fence yet) makes the fence and starts the replacement — not manual recovery", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);
+    rmSync(join(w.home, "fleet.lock"));
+    ackGeneration(w.home, current(w.home), first.nonce, first.pid!, { dead: true });                // the previous run stopped right here
+    expect(existsSync(join(w.home, "fleet.lock"))).toBe(false);
+    finish(w, first);
+  });
+
+  it("an unreadable fleet.lock beside a dead rollback generation isn't replaced by a fence: refused as before", () => {
+    const { w, first } = stoppedAtHandback();
+    w.alive.delete(first.pid!);
+    writeFileSync(join(w.home, "fleet.lock"), "not a lock record\n");
+    handedBackAnswer = () => true;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok).toBe(false);
+    expect(readFileSync(join(w.home, "fleet.lock"), "utf8"), "left exactly as it was").toBe("not a lock record\n");
+  });
+
+  it("a live rollback generation is never replaced: the retry just waits for its hand-back", () => {
+    const { w, first } = stoppedAtHandback();
+    handedBackAnswer = () => true;
+    const r = rollBack(w.home, current(w.home), w.deps());
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const gens = (r.attempt.fleets as { gen: string; nonce: string; dead?: boolean }[]).filter(x => x.gen === "rollback");
+    expect(gens.map(g => [g.nonce === first.nonce, !!g.dead])).toEqual([[true, false]]);
+  });
+});
+
+describe("leader (#5177): rollback recovery converges from a crash after EVERY journal or lock write", () => {
+  afterEach(() => { handedBackAnswer = () => true; });
+  type Gen = { gen: string; nonce: string; pid?: number; consumed?: boolean; dead?: boolean };
+  /** A rollback stopped at its hand-back wait, its rollback generation then dead (a stale lock, or a clean exit). */
+  const deadAtHandback = (cleanExit: boolean) => {
+    const w = world();
+    handedBackAnswer = () => false;
+    rollBack(w.home, current(w.home), w.deps());
+    const g = (current(w.home).fleets as Gen[]).find(x => x.gen === "rollback")!;
+    w.alive.delete(g.pid!);
+    if (cleanExit) rmSync(join(w.home, "fleet.lock"));
+    handedBackAnswer = () => true;
+    return w;
+  };
+  /** The journal io with a crash: after the k-th step (that write done), or just before the k-th synced write (all earlier
+   *  writes done, lock writes between them included). */
+  const crashing = (mode: "after" | "before", k: number) => {
+    let steps = 0, writes = 0;
+    return { ...defaultJournalIo,
+      step: (name: string) => { if (mode === "after" && ++steps === k) throw new Error(`crash after step ${k} (${name})`); },
+      writeSynced: (path: string, data: string) => { if (mode === "before" && ++writes === k) throw new Error(`crash before write ${k}`); defaultJournalIo.writeSynced(path, data); } };
+  };
+  const converges = (w: ReturnType<typeof world>, label: string) => {
+    // A crash after `rolled-back` was journaled leaves the journal closing (the terminal record written, `current` not yet
+    // cleared — the next update or --resolve finishes that): the rollback itself is done; it's checked as it stands.
+    let a: AttemptRecord | null = null;
+    for (let i = 0; i < 4 && !a; i++) {
+      const read = readCurrent(w.home);
+      if (read.state === "closing") { a = read.attempt; break; }
+      if (read.state === "none") { a = readAttemptRecord(w.home, ID); break; }                       // the crash came after current was cleared
+      const r = rollBack(w.home, current(w.home), w.deps());
+      expect(r.ok || !r.manual, `${label}: never manual recovery (${r.ok ? "" : r.reason})`).toBe(true);
+      if (r.ok) a = r.attempt;
+    }
+    expect(a, `${label}: converged`).not.toBeNull();
+    expect(a!.stage, label).toBe("rolled-back");
+    expect(a!.history.some(h => h.stage === "rolling-back" && h.substep === "hand-back"), `${label}: handed back`).toBe(true);
+    const holder = readFleetLockRecord(w.home);
+    const live = (a!.fleets as Gen[]).filter(g => g.gen === "rollback" && g.consumed && !g.dead);
+    expect(live, `${label}: exactly one live rollback generation`).toHaveLength(1);
+    expect(holder?.role === "fleet" && holder.nonce === live[0]!.nonce && w.alive.has(holder.pid), `${label}: fleet.lock is that generation's`).toBe(true);
+  };
+
+  for (const cleanExit of [false, true]) {
+    it(`${cleanExit ? "a clean exit (lock gone)" : "a stale fleet.lock"}: every crash point, in both modes, converges on retry`, { timeout: 120_000 }, () => {
+      // How many writes the recovery makes, from this exact state.
+      const probe = deadAtHandback(cleanExit);
+      let steps = 0, writes = 0;
+      const counting = { ...defaultJournalIo, step: () => { steps++; }, writeSynced: (p: string, d: string) => { writes++; defaultJournalIo.writeSynced(p, d); } };
+      const clean = rollBack(probe.home, current(probe.home), { ...probe.deps(), io: counting });
+      expect(clean.ok, JSON.stringify(clean)).toBe(true);
+      expect(steps).toBeGreaterThan(3);
+      for (const [mode, total] of [["after", steps], ["before", writes]] as const) {
+        for (let k = 1; k <= total; k++) {
+          const w = deadAtHandback(cleanExit);
+          let threw = false;
+          try { rollBack(w.home, current(w.home), { ...w.deps(), io: crashing(mode, k) }); } catch { threw = true; }
+          expect(threw, `${mode} ${k}: the crash was injected`).toBe(true);
+          converges(w, `${cleanExit ? "clean exit" : "stale lock"}, crash ${mode} ${k}/${total}`);
+        }
+      }
+    });
+  }
 });

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readCurrent } from "../src/update-journal.js";
+import { newAttemptId, openAttempt, readCurrent } from "../src/update-journal.js";
 import { phase2Words, runTransactionUpdate, type Phase2Env } from "../src/update-phase2.js";
 import type { HostEnv } from "../src/update-host.js";
 
@@ -36,6 +36,74 @@ describe("M-3770 2.5 wiring part 5: agend update's Phase 2 driver", () => {
     expect(r).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
     expect(readCurrent(s.home).state).toBe("none");
     expect(lockFiles(s)).toEqual([]);
+  });
+
+  it("Prism #5177 (S-261 gate (b)): On or unreadable at the locked entry, with no old fleet — not run, no attempt, no install hand, every lock released", () => {
+    for (const mode of ["on", "unknown"] as const) {
+      const s = scratch();
+      const installs: string[] = [], seen: boolean[] = [];
+      const e = { ...env(s), installEnv: { run: (c: string) => { installs.push(c); return { status: 0 }; } },
+        requestContextMode: (home: string) => { seen.push(existsSync(join(home, ".update.lock"))); return mode; } };
+      const r = runTransactionUpdate(input(s), e);
+      expect(r).toEqual({ ran: false, reason: mode === "on" ? "request-based contact approvals are on" : "whether request-based contact approvals are on can't be read" });
+      expect(seen, "asked once, while this update holds the home lock").toEqual([true]);
+      expect(readCurrent(s.home).state).toBe("none");
+      expect(installs).toEqual([]);
+      expect(lockFiles(s)).toEqual([]);
+    }
+  });
+
+  it("Prism #5177 round 2: an attempt that opened after selection is found under the home lock — terminal, the record never written, nothing opened, locks released", () => {
+    const s = scratch();
+    const opened = openAttempt(s.home, { id: newAttemptId(new Date("2026-12-12T08:30:00Z"), "cdcdcdcd"), kind: "update", updater: { pid: 4_200_015, start: { processStart: "x" } },
+      from: { name: "@songsid/agend", version: "2.5.0", integrity: null }, to: { name: "@songsid/agend", version: "2.5.1", integrity: null }, extra: { fleets: [] } });
+    if (!opened.ok) throw new Error(opened.reason);
+    let held = 0, asked = 0;
+    const r = runTransactionUpdate(input(s), { ...env(s), homeHeld: () => { held++; }, requestContextMode: () => { asked++; return "off"; } });
+    expect(r).toEqual({ ran: false, terminal: true, reason: `an update is already in progress (${opened.attempt.id}, opened)` });
+    expect([held, asked]).toEqual([0, 0]);
+    expect(readCurrent(s.home)).toMatchObject({ state: "open", attempt: { id: opened.attempt.id, stage: "opened" } });
+    expect(lockFiles(s)).toEqual([]);
+  });
+
+  it("…the record is written once, after the home lock, the journal and request-context; a ran:false before that leaves it unwritten", () => {
+    const s = scratch();
+    let held = 0;
+    const r = runTransactionUpdate(input(s), { ...env(s), homeHeld: () => { held++; }, requestContextMode: () => "off" });
+    expect(r).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
+    expect(r).not.toHaveProperty("terminal");
+    expect(held).toBe(1);
+    const off = scratch();
+    let none = 0;
+    runTransactionUpdate(input(off), { ...env(off), homeHeld: () => { none++; }, requestContextMode: () => "on" });
+    expect(none).toBe(0);
+  });
+
+  it("Prism #5177 rounds 3–5: the caller's held home lock is this update's own (never taken again, never released here); another prefix's is retargeted in place, never released", () => {
+    const s = scratch();
+    let held = 0, retargeted: string[] = [];
+    // The caller's lock, as `agend update` holds it from its start: a real lock file owned by this process.
+    writeFileSync(join(s.home, ".update.lock"), JSON.stringify({ pid: process.pid, processStart: START.processStart, prefix: s.home, targetSpec: "agend update", agendHome: s.home,
+      installPrefix: s.prefix, token: "d".repeat(32), createdAt: new Date().toISOString() }) + "\n");
+    const r = runTransactionUpdate(input(s), { ...env(s), requestContextMode: () => "off", homeHeld: () => { held++; }, heldHome: { installPrefix: s.prefix, retarget: p => { retargeted.push(p); return null; } } });
+    expect(r, "went on under the held lock (here: to the install proof)").toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
+    expect([held, retargeted]).toEqual([1, []]);
+    expect(existsSync(join(s.home, ".update.lock")), "the caller's lock stays").toBe(true);
+    const t = scratch();
+    const r2 = runTransactionUpdate(input(t), { ...env(t), requestContextMode: () => "off", heldHome: { installPrefix: "/another/prefix", retarget: p => { retargeted.push(p); return null; } } });
+    expect(retargeted, "retargeted to this install's prefix").toEqual([t.prefix]);
+    expect(r2).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
+    expect(lockFiles(t), "no home lock taken afresh").toEqual([]);
+    const u = scratch();
+    const r3 = runTransactionUpdate(input(u), { ...env(u), requestContextMode: () => "off", heldHome: { installPrefix: "/another/prefix", retarget: () => "the lock isn't this update's own any more" } });
+    expect(r3, "a lock that isn't its own any more: terminal").toEqual({ ran: false, terminal: true, reason: "the lock isn't this update's own any more" });
+  });
+
+
+  it("…and Off at the locked entry goes on to the next check (here: an install that can't be proven)", () => {
+    const s = scratch();
+    const r = runTransactionUpdate(input(s), { ...env(s), requestContextMode: () => "off" });
+    expect(r).toMatchObject({ ran: false, reason: expect.stringMatching(/^the install can't be proven: /) });
   });
 
   it("another live update's home lock: refused before anything else is taken", () => {
@@ -72,7 +140,7 @@ describe("M-3770 2.5 wiring part 5: agend update selects its path first", () => 
     expect(at).toBeGreaterThan(cli.indexOf("── Check if npm global needs sudo"));
     expect(installer).toBeGreaterThan(at);
     const block = cli.slice(at, installer);
-    expect(block).toMatch(/const switchedOn = process\.env\.AGEND_UPDATE_TX === "1";/);
+    expect(block).toMatch(/const switchedOn = process\.env\.AGEND_UPDATE_TX !== "0";/);
     // S-252: the readiness check (the fleet's own, or no-fleet) is asked only with the switch on and a target.
     expect(block).toMatch(/if \(switchedOn && targetVersion && !UPDATE_LAUNCH\.chat\) \{[\s\S]*?readiness = await sel\.selectionPreflight\(targetVersion,/);
     expect(block).toMatch(/preflightClass: readiness \? /);

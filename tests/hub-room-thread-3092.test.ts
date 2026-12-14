@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
-import { fire } from "./helpers/mini-dom.js";
+import { fire, MiniElement } from "./helpers/mini-dom.js";
 import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, thread: any, composer: any;
@@ -79,6 +79,42 @@ it("an archived direct chat still offers retry for a service failure", async () 
   const { pg, restore } = await roomPage("room-helper", "en", undefined, { closedHistory: 503 });
   try { expect(pg.root.querySelector(".hub-room-page .error-state button")).toBeTruthy(); }
   finally { restore(); }
+});
+
+describe("M-4397 live announcements", () => {
+  it.each([["en", "New message from Alex"], ["zh-TW", "Alex 傳來新訊息"]])("names only new incoming posts in %s", async (lang, line) => {
+    const roomId = "room-weekly";
+    const { pg, fx, restore } = await roomPage(roomId, lang);
+    try {
+      const status = pg.root.querySelector(".hub-announcements")!;
+      expect(status.getAttribute("aria-live")).toBe("polite");
+      expect(status.textContent).toBe("");
+      const post = { id: "fresh", roomId, at: Date.now(), author: { kind: "person", id: "alex", name: "Alex" }, text: "Hello", mentions: [] };
+      fx.emit("message.added", { roomId, message: { ...post, id: "mine", author: { ...FIXTURE_ME, kind: "person" } } });
+      fx.emit("message.added", { roomId: "elsewhere", message: post });
+      expect(status.textContent).toBe("");
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.updated", { roomId, message: { ...post, text: "Edited" } });
+      expect(status.textContent).toBe(line);
+      fx.emit("message.added", { roomId, message: { ...post, id: "another" } });
+      expect(status.textContent).toBe(line + line);
+    } finally { restore(); }
+  });
+  it("announces the first actual reply once, even when it replaces a waiting row", async () => {
+    const roomId = "room-report";
+    const { pg, fx, restore } = await roomPage(roomId, "zh-TW");
+    try {
+      const status = pg.root.querySelector(".hub-announcements")!;
+      const row = { id: "waiting:answer", roomId, at: Date.now(), author: { kind: "agent", id: "exp-x", name: "Atlas" }, text: "", mentions: [], answerTo: "waiting" };
+      fx.emit("message.added", { roomId, message: { ...row, stage: "working" } });
+      expect(status.textContent).toBe("");
+      const answer = { ...row, stage: "answered", text: "Result" };
+      fx.emit("message.updated", { roomId, message: answer });
+      fx.emit("message.updated", { roomId, message: answer });
+      expect(status.textContent).toBe("Atlas 已回覆");
+    } finally { restore(); }
+  });
 });
 
 describe("the thread's mapping (pure)", () => {
@@ -264,6 +300,8 @@ describe("older pages and a quote jump (M-3126)", () => {
     const { client, calls } = pagingClient();
     const st = thread.createRoomStore("g1", { client, meId: "me" });
     await until(() => st.loaded());
+    const notices: unknown[] = [];
+    st.subscribe((incoming: unknown[] = []) => notices.push(...incoming));
     expect(st.raw().map((m: any) => m.id)).toEqual(history.slice(30).map((m) => m.id));
     expect(st.more()).toBe(true);
     const quote = st.messages().find((x: any) => x.text === "quote");
@@ -272,6 +310,7 @@ describe("older pages and a quote jump (M-3126)", () => {
     expect(st.raw().some((m: any) => m.id === "m0")).toBe(true);
     expect(st.more()).toBe(false);
     expect(calls.some((c) => c.before)).toBe(true);
+    expect(notices).toEqual([]);
     expect(st.messages().find((x: any) => x.text === "quote").replyTo.text).toBe("old 0");
     st.stop();
   });
@@ -322,6 +361,64 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
       markRoomRead: async () => ({ ok: true }) };
     return { client, h };
   }
+  function listen(st: any) {
+    const notices: unknown[] = [];
+    st.subscribe((batch: unknown[] = []) => notices.push(...batch));
+    return notices;
+  }
+  it.each([
+    { stage: "not-answered", reasonCode: "finished-without-answer" },
+    { stage: "answered", acknowledgedByReaction: true },
+  ])("M-4397 announces the first real answer after $stage only once", async (marker) => {
+    const base = { author: { kind: "agent", id: "a", name: "Atlas" }, answerTo: "q" };
+    const { client, h } = fake([msg("q", 1)]);
+    const st = thread.createRoomStore("g1", { client });
+    const notices = listen(st);
+    await until(() => st.loaded());
+    h["message.added"]({ roomId: "g1", message: msg("a", 2, { ...base, text: "", ...marker }) });
+    expect(notices).toEqual([]);
+    for (const text of ["Late", "Late", "Edited"])
+      h["message.updated"]({ roomId: "g1", message: msg("a", 2, { ...base, text, stage: "answered" }) });
+    expect(notices).toEqual([{ sender: "Atlas", reply: false }]);
+    expect(st.messages().find((x: any) => x.roomMessage === "a")?.text).toBe("Edited");
+    st.stop();
+  });
+  it("M-4397 replaces the direct working row with a file-only reply and announces it once", async () => {
+    const { directMessages } = await import("../src/hub/rooms/direct-view.js");
+    const direct = { id: "g1", exposureName: "Atlas", exposureId: "a", asker: { realm: "local", objectId: "21637209-2b2b-41bb-b58d-e9e58078c333" } };
+    const project = (e: any) => directMessages(direct as any, [{ messageId: "q", question: "Q", ...e }], "Me");
+    const { client, h } = fake(project({ receipt: { stage: "delivered", at: 1 }, startedAt: 1 }));
+    client.room = async () => ({ ok: true, room: { ...room, kind: "direct" }, me: { id: "me", role: "member" }, members: [], settings: {} });
+    const st = thread.createRoomStore("g1", { client });
+    const notices = listen(st);
+    await until(() => st.loaded());
+    expect(st.workers()).toHaveLength(1);
+    const file = { id: "12345678-1234-1234-1234-123456789abc", url: "/hub/v1/rooms/g1/files/test", name: "report.pdf" };
+    const [, message] = project({ receipt: { stage: "answered", at: 2 }, answer: "", answerFiles: [file] });
+    expect(message?.replyTo).toBe("q");
+    expect(message?.stage).toBeUndefined();
+    for (let n = 0; n < 2; n++) h["message.added"]({ roomId: "g1", message });
+    expect(notices).toEqual([{ sender: "Atlas", reply: true }]);
+    expect(st.workers()).toEqual([]);
+    expect(st.messages().find((x: any) => x.roomMessage === "q:answer")?.attachments[0].name).toBe(file.name);
+    st.stop();
+  });
+  it("M-4397 announces the sixth answer before folding, never on replay or expand", async () => {
+    const { client, h } = fake([msg("q", 1)]);
+    const st = thread.createRoomStore("g1", { client });
+    const notices = listen(st);
+    await until(() => st.loaded());
+    for (const n of [1, 2, 3, 4, 5, 6, 6]) {
+      const id = "a" + n;
+      h["message.added"]({ roomId: "g1", message: msg(id, n + 1, { author: { kind: "agent", id, name: id }, answerTo: "q", stage: "answered" }) });
+    }
+    expect(st.messages().some((x: any) => x.roomMessage === "a6")).toBe(false);
+    expect(notices).toEqual([1, 2, 3, 4, 5, 6].map(n => ({ sender: "a" + n, reply: false })));
+    st.expand("q");
+    expect(st.messages().some((x: any) => x.roomMessage === "a6")).toBe(true);
+    expect(notices).toHaveLength(6);
+    st.stop();
+  });
   it("placeholders that arrive out of order, a person between answers, answers in place: drawn by sequence", async () => {
     const q = msg("q", 1, { mentions: ["all"], ask: { total: 3, answered: 0, working: 3, later: 0 } });
     const ph = (id: string, seq: number, name: string) => msg(id, seq, { author: { kind: "agent", id: `e-${id}`, name }, text: "", answerTo: "q", stage: "working" });
@@ -462,7 +559,7 @@ describe("a room on the page", () => {
   it("a room manager's header menu: Room settings, Leave room; the members toggle is the team icon", async () => {
     const mgr = await roomPage("room-weekly");
     try {
-      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room"]);
+      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window"]);   // M-4398: its own window, last
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-room-menu > button")!.getAttribute("aria-label")).toBe("Menu");
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-chat-head")!.textContent).not.toContain("\u{1F465}");
     } finally { mgr.restore(); }
@@ -470,7 +567,7 @@ describe("a room on the page", () => {
   it("a room member's header menu has Leave room only (no Room settings)", async () => {
     const member = await roomPage("room-rd");
     try {
-      expect(await headerMenu(member.pg)).toEqual(["Leave room"]);
+      expect(await headerMenu(member.pg)).toEqual(["Leave room", "Open in a new window"]);
     } finally { member.restore(); }
   });
   it("「Show the other N」 opens a question's remaining answers in place (the thread's own click)", async () => {
@@ -899,4 +996,62 @@ it("M-4052: an empty 1:1 chat whose share is paused says it is paused instead of
   expect(pg.root.querySelector(".hub-room-page .hub-share-paused")!.textContent).toBe(i18n.t("hubSharing.pausedChat",room.name));
   fx.emit("room.changed",{roomId:room.id,room:{exposureState:"published"}});await until(()=>title()===invite);
  }finally{restore();}
+});
+
+it.each([
+  ["en", "Alice sent a secret to Guide"],
+  ["zh-TW", "Alice 傳送了一筆機密給 Guide"],
+])("uses the viewer's language for a secret notice (%s)", (lang, expected) => {
+  i18n.setLang(lang, { store: false });
+  expect(thread.systemText({ text: "fallback", system: { kind: "secret-sent", name: "Alice", agent: "Guide" } })).toBe(expected);
+});
+
+describe("Hub message motion (#5242)", () => {
+  it.each(["room-weekly", "room-report"])("animates each send and incoming message once in %s", async roomId => {
+    const calls: any[] = [];
+    let reduce = false;
+    const { pg, fx, restore } = await roomPage(roomId, "en", undefined, {
+      before() {
+        const query = g.matchMedia;
+        g.matchMedia = (q: string) => q === "(prefers-reduced-motion: reduce)" ? { matches: reduce } : query(q);
+        (MiniElement.prototype as any).animate = function(frames: unknown, timing: unknown) {
+          const a = { frames, timing, effect: { target: this }, cancel() {} };
+          calls.push(a);
+          return a;
+        };
+      },
+    });
+    try {
+      expect(calls).toHaveLength(0);
+      const box = pg.root.querySelector(".hub-room-page textarea") as any;
+      box.value = "Local send"; fire(box, "input"); await settle(4);
+      fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click");
+      await settle(12);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].frames).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+      expect(calls[0].timing.duration).toBe(150);
+      const acknowledged = msgs(pg).find(m => !m.classList.contains("out") && m.textContent.includes("Local send"));
+      expect(acknowledged?.querySelector(".body") === calls[0].effect.target).toBe(true);
+      const post = { id: "motion", roomId, at: Date.now(), text: "Hello", mentions: [], author: { kind: "person", id: "alex", name: "Alex" } };
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.added", { roomId, message: post });
+      fx.emit("message.updated", { roomId, message: { ...post, text: "Edited" } });
+      expect(calls).toHaveLength(2);
+      expect(calls[1].frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+      const reply = { ...post, id: "motion:answer", answerTo: "motion", author: { kind: "agent", id: "exp-x", name: "Atlas" } };
+      fx.emit("message.added", { roomId, message: { ...reply, stage: "working", text: "" } });
+      expect(calls).toHaveLength(2);
+      fx.emit("message.updated", { roomId, message: reply });
+      fx.emit("message.updated", { roomId, message: reply });
+      expect(calls).toHaveLength(3);
+      reduce = true;
+      const quiet = { ...post, id: "quiet" };
+      fx.emit("message.added", { roomId, message: quiet });
+      box.value = "No animation"; fire(box, "input"); await settle(4);
+      fire(pg.root.querySelector(".hub-room-page #sendBtn") as any, "click"); await settle(10);
+      reduce = false;
+      fx.emit("message.added", { roomId, message: quiet });
+      expect(calls).toHaveLength(3);
+    } finally { delete (MiniElement.prototype as any).animate; restore(); }
+  });
 });

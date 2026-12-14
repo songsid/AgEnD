@@ -4,7 +4,8 @@
  * and the status row.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -115,6 +116,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
 
   it("notes kept on disk are carried after a restart even with no child left (the controller is made on first use)", () => {
     const h = fleet();
+    h.fm.saveFleetConfig.mockRestore(); // persist the parent nonce along with the held note
     (h.fm.subTopics() as any).hold("dev", { kind: "closed", title: "Fix", child: "dev-sub1", text: "B." });
     const restarted = new FleetManager(h.dataDir) as any;
     restarted.loadConfig(join(h.dataDir, "fleet.yaml"));
@@ -246,4 +248,273 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(row).toMatchObject({ parent: "dev", sub_topic: { title: "Fix", state: "open", folder: "worktree", branch: "sub/dev/fix", started_by: "Ann" } });
     expect(h.fm.getUiStatus().instances.find((i: { name: string }) => i.name === "dev").sub_topic).toBeUndefined();
   });
+
+  it("M-4418: each input route is numbered in the sequence of the process its client was installed for; a client of a replaced process writes no input", () => {
+    const h = fleet();
+    const proc1 = {}, proc2 = {}, sent: any[] = [];
+    let ok = true;
+    h.fm.daemons.set("w", proc1);
+    const b: any = { connected: true, send: (m: any) => { if (ok) sent.push(m); return ok; } };
+    (h.fm as any).stampInputs("w", b);
+    b.send({ type: "fleet_inbound", content: "a" });
+    b.send({ type: "raw_paste", content: "scheduled, silent" });                // every turn-producing route is numbered
+    b.send({ type: "steer", content: "s" });
+    b.send({ type: "sub_topic_quiet_probe", id: "p" });                         // not input: unnumbered
+    ok = false; expect(b.send({ type: "fleet_inbound", content: "lost" })).toBe(false);   // not written: no number used
+    ok = true; b.send({ type: "btw", content: "c" });
+    expect(sent.map((m) => m.inputSeq ?? null)).toEqual([1, 2, 3, null, 4]);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(4);
+    // The process replaced: the old client writes no input (its number would be one the new process never sees) ...
+    h.fm.daemons.set("w", proc2);
+    expect(b.send({ type: "fleet_inbound", content: "stale" })).toBe(false);
+    expect(b.send({ type: "query_instance_state" })).toBe(true);                // non-input still goes
+    expect((h.fm as any).inputsStampedNow("w")).toBe(0);
+    // ... and a client installed for the new process starts its sequence.
+    const c: any = { connected: true, send: (m: any) => { sent.push(m); return true; } };
+    (h.fm as any).stampInputs("w", c);
+    c.send({ type: "fleet_inbound", content: "d" });
+    expect(sent.at(-1).inputSeq).toBe(1);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(1);
+  });
+
+  it("M-4418: a reconnect after a delivery: the conclusion goes when the daemon proves every input stamped before the probe arrived; a gap keeps it out", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => (await o.beforeInput()) ? true : false) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    let through = 1;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through }));
+      return true;
+    } });
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
+    (h.fm as any).inputsStamped.set(proc, 2);                                  // two inputs written to this process
+    h.fm.wroteToDaemon.set("dev-sub1", proc); h.fm.ipcStreamUncertain.set("dev-sub1", proc);
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    const tell = () => host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: (ms: number) => { stamped = ms; } });
+    // Input 2 is still on the replaced stream (the daemon has 1): no conclusion, and the stream stays unproven.
+    expect(await tell()).toBe(false);
+    expect(stamped).toBeNull();
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(true);
+    // It arrived: every stamped input is in — proven again, and the conclusion goes.
+    through = 2;
+    expect(await tell()).toBe(true);
+    expect(typeof stamped).toBe("number");
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(false);
+    // An older daemon (no numbers in its answer) proves nothing: kept out, as before.
+    h.fm.ipcStreamUncertain.set("dev-sub1", proc); stamped = null;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0 }));
+      return true;
+    } });
+    expect(await tell()).toBe(false);
+    expect(stamped).toBeNull();
+  });
+
+  it("M-4418 (Prism on #5166): a proof asked on client B is not applied after B is replaced by C, nor when an input went after the probe", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: any) => (await o.beforeInput()) ? true : false) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    (h.fm as any).inputsStamped.set(proc, 2);
+    h.fm.wroteToDaemon.set("dev-sub1", proc); h.fm.ipcStreamUncertain.set("dev-sub1", proc);
+    let heldB: (() => void) | null = null, cThrough = 2;
+    const B = { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") heldB = () => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: 2 });
+      return true;
+    } };
+    const C = { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: cThrough }));
+      return true;
+    } };
+    h.fm.instanceIpcClients.set("dev-sub1", B);
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    const done = host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 1500, onInput: (ms: number) => { stamped = ms; } });
+    await vi.waitFor(() => expect(heldB).not.toBeNull());
+    // Behind the probe: input 3 goes onto B, then B is replaced by C (another reconnect after a delivery).
+    (h.fm as any).inputsStamped.set(proc, 3);
+    h.fm.instanceIpcClients.set("dev-sub1", C); (h.fm as any).ipcClientGen.set("dev-sub1", ((h.fm as any).ipcClientGen.get("dev-sub1") ?? 0) + 1);
+    heldB!();                                                                   // B's proof through 2 lands now
+    // Not applied (another client, another install, and input 3 is past it); C can't show 3 arrived: no conclusion.
+    expect(await done).toBe(false);
+    expect(stamped).toBeNull();
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(true);
+    // Input 3 arrives (C's answer covers it): proven on C, and the conclusion goes.
+    cThrough = 3;
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 1500, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(h.fm.ipcStreamUncertain.has("dev-sub1")).toBe(false);
+  });
+
+  it("M-4418 (Prism on #5166): a direct numbered write (a steer through the client, not deliverToInstance) marks its process as written to", () => {
+    const h = fleet();
+    const proc = {};
+    h.fm.daemons.set("w", proc);
+    const b: any = { connected: true, send: () => true };
+    (h.fm as any).stampInputs("w", b);
+    expect(h.fm.wroteToDaemon.has("w")).toBe(false);
+    b.send({ type: "query_instance_state" });                                   // not input: no mark
+    expect(h.fm.wroteToDaemon.has("w")).toBe(false);
+    b.send({ type: "steer", content: "first, direct" });
+    // The reconnect rule (a client replaced after a write to this same process) now sees it, so the next close asks
+    // the drain proof for this number.
+    expect(h.fm.wroteToDaemon.get("w")).toBe(proc);
+    expect((h.fm as any).inputsStampedNow("w")).toBe(1);
+  });
+
+  it("M-4418 (Prism on #5166): the quiet proof binds the input numbers — an input after the probe asks again; one after the proof, before the hand-off, fails the send; the conclusion's own write does not", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    let opts: any, payload: any;
+    let afterProof: (() => void) | null = null;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: unknown, o: any) => { opts = o; payload = p; const ok = await o.beforeInput(); if (ok) afterProof?.(); return ok; }) as any);
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    (h.fm as any).inputsStamped.set(proc, 1);
+    let probes = 0, sneak = true;
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => {
+      if (m.type === "sub_topic_quiet_probe") {
+        probes++;
+        if (sneak) { sneak = false; (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, op: null }); }   // after the probe went
+        const through = (h.fm as any).inputsStampedNow("dev-sub1");
+        queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through }));
+      }
+      return true;
+    } });
+    let stamped: number | null = null;
+    const host = (h.fm as any).subTopicHost();
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(probes).toBeGreaterThanOrEqual(2);                                   // the first proof did not stand: asked again
+    expect(typeof stamped).toBe("number");
+    // Proven at mark 2. The conclusion's own write (mark 3, written by this hand-off: its operation token) keeps the fence
+    // for the bookkeeping after the send; nothing else does.
+    expect(opts.stillCurrent()).toBe(true);
+    expect(typeof payload.meta.sub_topic_op).toBe("string");
+    (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, op: payload.meta.sub_topic_op });
+    expect(opts.stillCurrent()).toBe(true);
+    (h.fm as any).inputsStamped.set(proc, 2); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 2, op: null });
+    // Again: an input lands between the proof and the hand-off.
+    afterProof = () => { (h.fm as any).inputsStamped.set(proc, 3); (h.fm as any).lastStampedInput.set("dev-sub1", { n: 3, op: null }); };
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: () => {} })).toBe(true);
+    expect(opts.stillCurrent()).toBe(false);                                     // the send's own check refuses the hand-off
+  });
+
+  it("M-4418 (Prism on #5166): a raw paste with the conclusion's very words, before the hand-off, is another input — the hand-off refuses; the conclusion's own write (its token) is excused", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    const proc = { getInstanceState: () => "idle" };
+    h.fm.daemons.set("dev-sub1", proc);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 60_000 });
+    const wire: any[] = [];
+    const client: any = { connected: true, send: (m: any) => {
+      wire.push(m);
+      if (m.type === "sub_topic_quiet_probe") { const through = (h.fm as any).inputsStampedNow("dev-sub1"); queueMicrotask(() => h.fm.subTopicQuietWaiters.get(m.id)?.({ empty: true, settledAt: 0, inputsThrough: through })); }
+      return true;
+    } };
+    (h.fm as any).stampInputs("dev-sub1", client);                             // the real numbering on this client
+    h.fm.instanceIpcClients.set("dev-sub1", client);
+    client.send({ type: "fleet_inbound", content: "earlier", meta: {} });      // input 1
+    let fence: any, payload: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: any, o: any) => {
+      payload = p; fence = o;
+      if (!(await o.beforeInput())) return false;
+      client.send({ type: "raw_paste", content: "conclude" });                  // byte-identical words, before the hand-off
+      if (!o.stillCurrent()) return false;                                     // the hand-off's own check, right before its write
+      client.send(p);
+      return true;
+    }) as any);
+    const host = (h.fm as any).subTopicHost();
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: () => {} })).toBe(false);
+    expect(wire.filter((m) => m.type === "fleet_inbound" && m.content === "conclude")).toHaveLength(0);   // the conclusion never went
+    // The conclusion's own write after a clean proof: excused by its token, for the bookkeeping after the send.
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, p: any, o: any) => {
+      payload = p; fence = o;
+      if (!(await o.beforeInput()) || !o.stillCurrent()) return false;
+      client.send(p);
+      return o.stillCurrent();
+    }) as any);
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 3000, onInput: () => {} })).toBe(true);
+    expect(wire.filter((m) => m.type === "fleet_inbound" && m.content === "conclude")).toHaveLength(1);
+    expect(fence.stillCurrent()).toBe(true);
+    expect(typeof payload.meta.sub_topic_op).toBe("string");
+  });
+});
+
+describe("sub-topic removal and guest scope", () => {
+  it("refuses tool discard even with a creator grant or a self-delete", async () => {
+    const { fm } = fleet();
+    fm.fleetConfig.instances.kid = { working_directory: "/fixture", parent: "dev", sub_topic: { ...record, folder: "worktree" } };
+    const remove = vi.spyOn(fm, "removeInstanceAndTopic").mockResolvedValue({ deleted: true });
+    for (const grant of [() => true, undefined]) {
+      const reply = vi.fn();
+      await fm.lifecycle.handleDelete({ name: "kid", discard_changes: true }, reply, grant);
+      expect(reply).toHaveBeenCalledWith(null, expect.stringMatching(/person/i));
+    }
+    fm.fleetConfig.instances.kid.sub_topic = record;
+    await fm.lifecycle.handleDelete({ name: "kid" }, vi.fn());
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("excludes children from legacy and explicit guest grants and hides worktree paths", async () => {
+    const { guestChatRefusal, guestMessage } = await import("../src/web-guest-access.js");
+    const { fm } = fleet();
+    fm.fleetConfig.instances.kid = { working_directory: "/fixture", parent: "dev", sub_topic: record };
+    fm.fleetConfig.web = { guests: { enabled: true } };
+    const owner = { adapterId: "a", userId: "1" };
+    fm.worlds.set("a", { accessManager: { isAllowed: () => true, getMode: () => "locked" } });
+    fm.getInstanceAdapterId = () => "a";
+    const guest = { owner, scope: () => fm.guestScope(owner), chat: () => true } as any;
+    for (const grants of [undefined, { "a:1": { instances: ["dev", "kid"] } }]) {
+      fm.fleetConfig.web.guests.grants = grants;
+      expect([...guest.scope()]).toEqual(["dev"]);
+      expect(guestChatRefusal(guest, "kid")?.status).toBe(404);
+    }
+    expect(guestMessage({ instance: "dev", subTopic: { kind: "closed", title: "A", path: "/private" } } as any, guest)).not.toHaveProperty("subTopic.path");
+  });
+
+  it("removes only a dedicated folder on committed deletion", async () => {
+    const { authorizeExplicitInstanceRemoval } = await import("../src/instance-removal.js");
+    const { existsSync, symlinkSync } = await import("node:fs");
+    const { fm, dataDir, parentDir } = fleet();
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    vi.spyOn(fm.lifecycle, "agentProcessGroup").mockResolvedValue(null);
+    const root = join(dataDir, "sub-topics");
+    mkdirSync(root);
+    for (const name of ["owned", "linked", "other"]) {
+      const folder = join(root, name);
+      if (name === "linked") symlinkSync(parentDir, folder, "dir");
+      else mkdirSync(folder);
+      fm.fleetConfig.instances[name] = { working_directory: name === "other" ? parentDir : folder, parent: "dev", sub_topic: record };
+      await fm.lifecycle.remove(name, authorizeExplicitInstanceRemoval("sub-topic-retention"));
+      expect(existsSync(folder)).toBe(name !== "owned");
+      expect(existsSync(parentDir)).toBe(true);
+    }
+  });
+});
+
+it.each(["outside", "link", "sibling", "inside"])("M-4458 checks the %s Git destination against project_roots", async kind => {
+  const { fm, dataDir, parentDir } = fleet();
+  const repo = join(parentDir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", "-q", repo]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base", "--allow-empty"]);
+  symlinkSync(dataDir, join(parentDir, "link"), "dir");
+  fm.fleetConfig.project_roots = [kind === "sibling" ? repo : parentDir];
+  const destination = kind === "outside" ? join(dataDir, "outside") : kind === "link" ? "../link/new" :
+    kind === "inside" ? "../nested/new" : undefined;
+  let error: string | undefined;
+  await fm.lifecycle.handleCreate({ topic_name: "branch-test", directory: repo, branch: "topic", worktree_path: destination },
+    (_r: unknown, e?: string) => { error = e; });
+  if (kind === "inside") {
+    expect(error).toBeUndefined();
+    expect(existsSync(join(parentDir, "nested/new/.git"))).toBe(true);
+  } else {
+    expect(error).toContain("not under project_roots");
+    expect(execFileSync("git", ["-C", repo, "branch", "--list", "topic"], { encoding: "utf8" })).toBe("");
+  }
 });

@@ -6,7 +6,7 @@ export const CLAUDE_CODE_SPEC = {
   host: {
     // Bash on an empty download exits successfully. Preserve a download failure in the installer's verdict.
     install: yes({ binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash'" }),
-    update: yes({ binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s {version}'" }),
+    update: yes({ binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s {version}'", nativeMigration: "install" }),
     chatLogin: yes({ aliases: ["claude"], mode: "paste-code" }),
     dashboardSignIn: yes({ named: true }),
     structuredSignIn: yes({ argv: ["claude", "auth", "login"], rank: 1, ends: "success-line", screen: "login-flow", answer: "code", named: true }),

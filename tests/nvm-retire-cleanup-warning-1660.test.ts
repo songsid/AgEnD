@@ -243,6 +243,8 @@ function cliRig(sudoUninstallStatus: number, installedVersion = "2.1.12") {
   const context = createContext({ process, console, join, Promise, t, pkgVersion: installedVersion, DATA_DIR: dataDir, nvmSh: join(root, "unused-nvm.sh"), SYSTEMD_RESTART_TIMEOUT_MS: 1,
     spawnSync, readFileSync: fs.readFileSync, writeFileSync: fs.writeFileSync, realpathSync: fs.realpathSync, statSync: fs.statSync,
     withOrigin: () => ({}), withoutUpdateNpmBounds, setUpdateProgressStage: (dir: string, stage: string, details?: unknown) => { stages.push({ stage, details }); return true; }, clearUpdateMarker: vi.fn(),
+    // Prism #5177: the closures write the shared record through sharedWrite (here: the lock is held) and fail through failUpdateRecord.
+    sharedWrite: (_what: string, write: () => unknown) => write(), failUpdateRecord: (error: string) => { stages.push({ stage: "failed", details: { error } }); },
     reportUpdateRestart: (value: number | null) => reportUpdateRestart(value, console),
     load: async (name: string) => { if (!(name in modules)) throw Error(`Unexpected inert import ${name}`); return modules[name]; },
     opts: { force: false },

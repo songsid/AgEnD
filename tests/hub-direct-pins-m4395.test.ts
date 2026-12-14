@@ -220,3 +220,20 @@ it("#5153 review: the late answer to a question deleted while its agent was alre
   expect([res.status, ids(res)]).toEqual([200, [`${q}:answer`]]);
   expect((await pin(w.a, w.room, q)).status).toBe(404);                              // the deleted question itself: not pinnable
 });
+
+it.each([true, false])("M-4458 checks the session after the room read before changing a pin (on=%s)", async on => {
+  const w = await world(), q = await w.ask("Pin this?");
+  if (!on) await pin(w.a, w.room, q);
+  const core = new HubCore(r!.httpDeps, r!.sql);
+  const service = new HubRoomsService(core, new HubPolicyService(core));
+  const asker = new HubSessions(core).context({ headers: { cookie: w.a.cookie } } as IncomingMessage);
+  const view = service.view.bind(service);
+  let current = true;
+  vi.spyOn(service, "view").mockImplementation(async (...args) => {
+    const room = await view(...args);
+    current = false;
+    return room;
+  });
+  await expect(service.setDirectPin({ ...asker, isCurrent: () => current }, w.room, q, on)).rejects.toMatchObject({ code: "revoked" });
+  expect(ids(await pins(w.a, w.room))).toEqual(on ? [] : [q]);
+});

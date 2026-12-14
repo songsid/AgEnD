@@ -63,12 +63,15 @@ async function room(opts: { pages?: number } = {}) {
 describe("M-4023: an open Hub room catches up after its stream was away", () => {
   it("A, then B while the stream is away, then C after it reconnects: A, B, C, each once and in order", async () => {
     const { store, phone, post, texts, first } = await room();
+    const arrivals: unknown[] = [];
+    store.subscribe((_: unknown, rows: unknown[] = []) => arrivals.push(...rows));
     expect(texts()).toEqual([first]);
     phone.current().drop();
     post("B");                                                    // committed; its event is lost
     expect(texts()).toEqual([first]);
     phone.current().fireOpen();                                   // EventSource reconnects by itself
     await until(() => texts().includes("B"));
+    expect(arrivals).toEqual([]);
     post("C");                                                    // delivered live on the reopened stream
     await until(() => texts().includes("C"));
     expect(texts()).toEqual([first, "B", "C"]);

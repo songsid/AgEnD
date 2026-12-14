@@ -38,6 +38,7 @@ import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
+import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -959,6 +960,10 @@ type DeliveryVerdict = {
   phase?: string;
   proof?: string;
   paneWriteStarted?: boolean;
+  /** M-4446: set in the same tick as the paste call, after the last stop check: from here the message may be in the pane. */
+  pasteAttempted?: boolean;
+  /** M-4446: a stop kept this person's message for the next CLI before its paste: this attempt writes nothing. */
+  keptAcrossStop?: boolean;
   durableAttempt?: boolean;
   durableBeginCommitted?: boolean;
   durableBeginRejected?: boolean;
@@ -1514,6 +1519,8 @@ export function isHubQuestionMeta(meta: Record<string, string>): boolean {
   return meta.from_instance === HUB_REPORT_TARGET && meta.request_kind === "query" && /^hub-[A-Za-z0-9-]+$/.test(meta.correlation_id ?? "");
 }
 
+/** M-4418: the IPC routes that put input into the pane (each numbered by the Fleet for the conclusion fence's drain proof). */
+export const INPUT_ROUTES = new Set(["fleet_inbound", "raw_paste", "steer", "btw", "fleet_schedule_trigger"]);
 export class Daemon extends EventEmitter {
   /** #1314: fleet-directory fallbacks already reported to the topic (once per daemon, per field and path). */
   private readonly promptFileFallbackNoticed = new Set<string>();
@@ -1795,7 +1802,16 @@ export class Daemon extends EventEmitter {
    * been): a newer prompt or a delivered message does not settle it, as the agent would otherwise believe the person refused.
    */
   private pendingDialogNotice: {
+    /** The confirmed denials: what is delivered (empty while the only one is still unconfirmed). */
     text: string;
+    /**
+     * Prism #5165 P2: the newest denial's notice while it is unconfirmed — its key was accepted, but no capture since has
+     * shown its prompt gone. A key Claude swallowed is not a denial (a person may resolve that prompt their own way), so
+     * this part is delivered only once a post-key capture proves the prompt went away; otherwise it is dropped.
+     */
+    unconfirmed?: string;
+    /** Prism #5165 P2: the key attempt that owes `unconfirmed`; only that attempt's own verified dismissal confirms it. */
+    unconfirmedAttempt?: number;
     label: string;
     dialog: string;
     /** Monotonic time of the No, for the age logged when the notice waits. */
@@ -1808,7 +1824,7 @@ export class Daemon extends EventEmitter {
   private autoResolvedDialogKey: string | null = null;
   private autoResolvedDialogGeneration = 0;
   /** RuntimeDialog.retrySafe: the sends made to the visible dialog of that key, in this spawn (monotonic time of the last). */
-  private retrySafeSends: { key: string; spawn: number; count: number; lastMono: number } | null = null;
+  private retrySafeSends: { key: string; spawn: number; count: number; lastMono: number; request?: string } | null = null;
   /** Per-launch safety phases survive startup handoff, redraws and failed/uncertain key ACKs. */
   private launchDialogClaims: { spawn: number; attempt: number; keys: Set<string> } | null = null;
   /**
@@ -1912,6 +1928,8 @@ export class Daemon extends EventEmitter {
   private transcriptTurns = new TranscriptTurnLedger();
   /** #1641: when this launch's transcript monitor last read anything (a turn boundary, a tool, assistant text); performance.now(). */
   private transcriptActivityAt = 0;
+  /** M-4428: keeps the newest automatic compaction its transcript shows (autocompact.json). */
+  private autocompactRecorder: AutocompactRecorder | null = null;
   /** #1641: the launch and composer a stuck pane's idle evidence is about, and since when (performance.now()); see recoverStuck. */
   private stuckRecoveryKey: string | null = null;
   private stuckRecoverySince = 0;
@@ -2141,6 +2159,8 @@ export class Daemon extends EventEmitter {
   /** #3030: since when (monotonic) the CLI has been idle without a break; null while it is not. */
   private instanceIdleSinceMono: number | null = null;
   private queuedHandoffStore: QueuedHandoffStore | null = null;
+  /** M-4446: people's messages in the paste queue not yet written; a stop keeps the unwritten ones for the next CLI. */
+  private readonly unwrittenHumans = new Set<{ content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean }>();
   private cancelledHumans: Array<{ chatId: string; messageId: string; threadId?: string }> = [];
   private cancelledHumansTimer: ReturnType<typeof setTimeout> | null = null;
   private firstDeliveryDelay = new FirstDeliveryDelay();
@@ -3082,6 +3102,8 @@ export class Daemon extends EventEmitter {
     this.spawnGeneration = previous.spawnGeneration + 1;
     this.launchFenceEpoch = previous.launchFenceEpoch + 1;
   }
+  /** M-4446: a message is in the paste queue, not yet written (the update idle check counts it busy). */
+  hasQueuedPaste(): boolean { return this.pasteQueueDepth > 0; }
   /** Read-only first-On inventory. Idle alone is never a legacy-work drain proof. */
   requestContextLaunchObservation() {
     return Object.freeze({ daemonBootId: this.bootId, spawnGeneration: this.spawnGeneration,
@@ -3467,6 +3489,7 @@ export class Daemon extends EventEmitter {
     this.deliveryWritesStopping = true;
     this.requestContextAdmission?.changed();
     this.deliveryEpoch++;
+    this.keepUnwrittenHumansForNextCli();
     this.hubContactAdmissions?.clear();
     this.replyDraft.reset();
     this.requestContextLifecycle?.turns.fence();
@@ -3704,6 +3727,11 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  /** M-4446: whether a redelivery's record is still on file (an unreadable store reads as not). */
+  private redeliveryOnFile(id: string): boolean {
+    try { return !!this.handoffStore().get(id); } catch { return false; }
+  }
+
   private redeliveryStillOurs(meta: Record<string, string>): boolean {
     const holder = this.handoffHolder();
     if (meta.handoff_holder !== holder) return false;
@@ -3722,6 +3750,7 @@ export class Daemon extends EventEmitter {
    * idle CLI that never did (reported). A stop ends the watch; the record stays for the next CLI to settle.
    */
   private watchQueuedHandoff(entry: QueuedHandoff): void {
+    if (entry.unwritten) return;                        // M-4446: never a watched hand-off (recordQueuedHandoff writes none)
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch, epoch = this.deliveryEpoch;
     // M-2403: a native or remote pane's record is read through its runner (the runtime reader), a local one from its file.
     let source: { path: string; offset: number } | { reader: ReturnType<Daemon["nativeTranscriptReader"]> };
@@ -3801,6 +3830,13 @@ export class Daemon extends EventEmitter {
       && !this.deliveryWritesStopping;
     let redelivered = 0, taken = 0, unverifiable = 0, watching = 0;
     for (const entry of entries) {
+      // M-4446: never written by the CLI that is gone: nothing to judge, sent once.
+      if (entry.unwritten) {
+        if (!fresh()) return;
+        const outcome = this.redeliverUnwritten(entry, holder, epoch);
+        if (outcome === "redelivered") redelivered++; else if (outcome === "unsent") unverifiable++;
+        continue;
+      }
       if (entry.runtime) {
         const outcome = await this.reconcileRuntimeHandoff(entry, holder, fresh);
         if (outcome === "stale") return;
@@ -5590,7 +5626,7 @@ export class Daemon extends EventEmitter {
           }
           const autoKey = dialog.autoResolutionKey;
           if (dialog.verifyAfterKeys && autoKey
-            && ((this.hasAutoDialogClaim(dialog) && !this.retrySafeDue(dialog)) || this.retrySafeHeld(dialog))) {
+            && ((this.hasAutoDialogClaim(dialog, pane) && !this.retrySafeDue(dialog, pane)) || this.retrySafeHeld(dialog, pane))) {
             // A previous poll sent the safety choice but the CLI has not
             // repainted yet. Never send another Enter into the same screen
             // (a retrySafe dialog's keys may be re-sent: retrySafeDue).
@@ -5634,11 +5670,13 @@ export class Daemon extends EventEmitter {
             // not evidence that the old request was answered, and the one-minute fallback must keep running.
             if (this.dialogAnswers?.key === Daemon.answerKey(dialog) && this.dialogAnswers.screen !== before) this.endDialogEpisode(dialog.requestIdentity !== undefined);
             if (dialog.verifyAfterKeys && autoKey
-              && ((this.hasAutoDialogClaim(dialog) && !this.retrySafeDue(dialog)) || this.retrySafeHeld(dialog))) return;
-            if (dialog.verifyAfterKeys && autoKey) this.claimAutoDialog(dialog);
-            this.noteRetrySafeSend(dialog);
+              && ((this.hasAutoDialogClaim(dialog, currentPane) && !this.retrySafeDue(dialog, currentPane)) || this.retrySafeHeld(dialog, currentPane))) return;
+            if (dialog.verifyAfterKeys && autoKey) this.claimAutoDialog(dialog, currentPane);
+            this.noteRetrySafeSend(dialog, currentPane);
             this.logger.info(Daemon.answerDetailOf(dialog, currentPane), `Auto-dismissing runtime dialog: ${dialog.description}`);
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
+            let noticeAttempt: number | undefined;   // Prism #5165 P2: the notice attempt this key owes, if any
+            let noticeRequest: string | undefined;   // Prism #5165 P2: the request that attempt answered
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
               // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
@@ -5662,12 +5700,20 @@ export class Daemon extends EventEmitter {
               if (sent && keyIndex === dialog.keys.length - 1) {
                 answered = true;
                 const notice = dialog.postDismissNotice;
-                // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
-                // while one is owed replaces it; the text is the same).
+                // M-4268: owed whatever input arrived around the key: one notice per denial episode.
                 if (notice?.retryAfterDismissal) {
-                  this.pendingDialogNotice = {
-                    ...notice, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
-                  };
+                  // M-4433: the text as the answered screen gives it (the build reads that screen only), else the static one.
+                  let text = notice.text;
+                  if (notice.build) { try { text = notice.build(keyScreen) || notice.text; } catch { text = notice.text; } }
+                  // Prism #5165 P2: each notice describes its own request. It waits unconfirmed until a post-key capture
+                  // shows its prompt gone; a second denial while one is still owed joins the confirmed text (one message,
+                  // both refusals) instead of replacing it.
+                  const owed = this.pendingDialogNotice;
+                  noticeAttempt = ++this.dialogNoticeAttempt;
+                  try { noticeRequest = notice.completeRequest?.(keyScreen) || undefined; } catch { noticeRequest = undefined; }
+                  this.pendingDialogNotice = owed && owed.label === notice.label
+                    ? { ...owed, unconfirmed: text, unconfirmedAttempt: noticeAttempt, current: () => !stale() }
+                    : { ...notice, text: "", unconfirmed: text, unconfirmedAttempt: noticeAttempt, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale() };
                 }
               }
               if (!sent) {
@@ -5695,9 +5741,19 @@ export class Daemon extends EventEmitter {
                 ? dialogs.some(candidate => candidate.inputBlocked && Daemon.dialogMatches(candidate, afterKeysPane))
                 : Daemon.dialogMatches(dialog, afterKeysPane);
               if (dialogStillActive) {
+                // Prism #5165 P2: a complete, positively different request on screen right after our key proves ours went
+                // away (its denial is confirmed) though the new one still blocks the paste. The same request, a partial
+                // repaint (clipped title or card top), or a screen whose request cannot be read proves nothing.
+                let after: string | undefined;
+                try { after = noticeAttempt !== undefined ? dialog.postDismissNotice?.completeRequest?.(afterKeysPane) || undefined : undefined; } catch { after = undefined; }
+                if (noticeAttempt !== undefined && noticeRequest !== undefined && after !== undefined && after !== noticeRequest) {
+                  this.confirmPendingDialogNotice(noticeAttempt);
+                }
                 followUpFailure = "dialog-still-present";
                 return;
               }
+              // Prism #5165 P2: the prompt went away right after OUR key: that attempt's denial is confirmed (never another's).
+              if (noticeAttempt !== undefined) this.confirmPendingDialogNotice(noticeAttempt);
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
                 this.unverifyInteraction(afterKeysMono, afterKeysOrder);
                 followUpFailure = "capture-watermark";
@@ -5765,12 +5821,34 @@ export class Daemon extends EventEmitter {
   }
 
   /** Called under the pane write lock. A possibly delivered paste spends the notice even if submission is uncertain. */
+  /** Prism #5165 P2: the newest denial's notice joins the confirmed text (the same text again adds nothing). */
+  private confirmPendingDialogNotice(attempt: number): void {
+    const notice = this.pendingDialogNotice;
+    if (!notice?.unconfirmed || notice.unconfirmedAttempt !== attempt) return;
+    const part = notice.unconfirmed;
+    notice.unconfirmed = undefined; notice.unconfirmedAttempt = undefined;
+    // Fable #5165: the merged notice stays two lines. A real Claude composer collapses a longer paste ("[Pasted text #1
+    // +N lines]") and the delivery's Enter is then withheld, so a second denial adds its body to the first one's line
+    // (one tag line), never a new paragraph. The same body again adds nothing.
+    const nl = part.indexOf("\n"), tag = nl >= 0 ? part.slice(0, nl) : "", body = nl >= 0 ? part.slice(nl + 1) : part;
+    if (!notice.text) notice.text = part;
+    else if (tag && notice.text.startsWith(`${tag}\n`)) {
+      if (!notice.text.slice(tag.length + 1).includes(body)) notice.text = `${notice.text} ${body}`;
+    } else if (!notice.text.includes(part)) notice.text = `${notice.text} ${part.replace(/\n/g, " ")}`;
+  }
+
   private async deliverPendingDialogNotice(): Promise<void> {
     const notice = this.pendingDialogNotice;
     if (!notice) return;
     const retire = () => {
       if (this.pendingDialogNotice === notice) this.pendingDialogNotice = null;
     };
+    // Prism #5165 P2: a denial whose prompt never went away after our key is not one: no "it did not run" for it.
+    if (notice.unconfirmed !== undefined) {
+      notice.unconfirmed = undefined;
+      this.logger.warn({ dialog: notice.dialog, reason: "denial-unconfirmed" }, "Safety dialog notice dropped");
+    }
+    if (!notice.text) { retire(); return; }
     if (!notice.current()) {
       retire();
       this.logger.warn({ dialog: notice.dialog, reason: "pane-replaced" }, "Safety dialog notice dropped");
@@ -6153,23 +6231,108 @@ export class Daemon extends EventEmitter {
    * The cost is accepted: an Escape landing between a paste and its Enter discards
    * that message, which is what the user asked for anyway.
    */
-  async sendEscape(): Promise<void> {
+  async sendEscape(): Promise<void> { await this.sendCancelKey(); }
+
+  /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
+   *  write: false). `still` (Prism #5158): checked again right before the key, after every await (a guarded caller's
+   *  link, turn and pane ownership); false sends nothing. */
+  private async sendCancelKey(still?: () => boolean): Promise<boolean> {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
-    if (!tmux) return;
+    if (!tmux || still?.() === false) return false;
     // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
     // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
-    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } };
+    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } return sent; };
     if (this.nativePaneLifecycle) {
       // A native pane's composer proof cannot see a permission dialog, so an unproved key is withheld there. The cancel
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
-      if (screen === null) return;
-      noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }));
-      return;
+      if (screen === null || still?.() === false) return false;
+      return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true, ...(still ? { current: still } : {}) }) === true);
     }
-    noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c"));
+    return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c") === true);
+  }
+
+  /**
+   * M-4399 PR2 (Prism #5158): the Hub asker withdrew the question on `correlationId`. Interrupt only while this pane's own
+   * Hub answer turn is exactly that question — checked and keyed inside paneWriteLock, so no write of another delivery
+   * can start between the check and the key (that write sets its own turn first). Unlike the person's Stop, nothing is
+   * cleared besides the key and that turn's reply guard: queued deliveries stay queued. "stopped" only when the key was
+   * confirmed sent.
+   */
+  async stopWithdrawnHubTurn(correlationId: string, current: () => boolean = () => true): Promise<"stopped" | "dropped" | "not-current" | "no-key"> {
+    // Prism #5158 rounds 2–3: the pane as it is when the withdraw arrives. The Hub link that asked, this exact turn and this
+    // launch (its tmux, window, spawn, boot and launch fence; no stop fence or frozen monitors, which end ownership
+    // without changing the rest) must all still hold once the lock is ours, and again right before the key — after the
+    // native path's screen read, and at the native port's own send boundary.
+    const tmux = this.tmux, windowId = tmux?.getWindowId(), spawn = this.spawnGeneration, boot = this.bootId, fence = this.launchFenceEpoch;
+    const still = () => current() && this.hubAnswerTurn?.correlationId === correlationId
+      && this.tmux === tmux && tmux?.getWindowId() === windowId && this.spawnGeneration === spawn && this.bootId === boot
+      && this.launchFenceEpoch === fence && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen;
+    return await this.paneWriteLock.run(async () => {
+      if (!still()) {
+        // M-4399 PR3: not its turn. The withdrawal is kept against this question (Prism #5172): wherever it is now — on its
+        // way here, waiting for wake, in the paste queue, or in a pre-task wait — it never reaches the pane, and nothing
+        // else is touched. Decided under the pane write lock, where a write sets its turn first.
+        if (current() && this.hubAnswerTurn?.correlationId !== correlationId) {
+          this.noteWithdrawnHubInput(correlationId);
+          return "dropped" as const;
+        }
+        return "not-current" as const;
+      }
+      if (!(await this.sendCancelKey(still).catch(() => false))) return still() ? "no-key" as const : "not-current" as const;
+      // Rule-3 runs 3–4: the withdrawn turn ended on purpose, as after the person's Stop. Its reply guard stands down, so
+      // no "You have not replied to this Hub question" reminder asks the agent to answer a withdrawn question. Prism
+      // (a247eea1): the stop is kept against that question, so a submission confirmed only after the key cannot arm it
+      // again (markTurnStarted). Only that question's guard changes: queued deliveries stay queued, and the next
+      // delivery arms a turn of its own.
+      this.withdrawnHubQuestion = correlationId;
+      this.standDownWithdrawnHubGuard();
+      return "stopped" as const;
+    });
+  }
+
+  /** The Hub question whose turn a withdraw stopped, until another delivery's turn arms; its guard never arms again. */
+  private withdrawnHubQuestion: string | null = null;
+  /** M-4399 PR3: Hub questions their asker withdrew before their turn (correlation id → when), kept a bounded while. */
+  private readonly withdrawnHubInputs = new Map<string, number>();
+  /** Hub questions this daemon holds on their way to the pane: from IPC receipt (the wake wait) until their delivery settles. */
+  private readonly inFlightHubInputs = new Map<string, number>();
+  static readonly WITHDRAWN_HUB_INPUT_MS = 6 * 60 * 60_000;
+  static readonly WITHDRAWN_HUB_INPUT_MAX = 512;
+  /** Prism #5172 P3: a record is never dropped while its question may still reach the pane through this daemon. */
+  private hubInputInFlight(cid: string): boolean {
+    return this.inFlightHubInputs.has(cid) || !!this.hubContactAdmissions?.has(cid) || this.hubReplyInputs.holds(cid);
+  }
+  private trackHubInput(cid: string | undefined, delta: 1 | -1): void {
+    if (!cid) return;
+    const left = (this.inFlightHubInputs.get(cid) ?? 0) + delta;
+    if (left > 0) this.inFlightHubInputs.set(cid, left); else this.inFlightHubInputs.delete(cid);
+  }
+  private noteWithdrawnHubInput(correlationId: string): void {
+    const now = performance.now();
+    for (const [cid, at] of this.withdrawnHubInputs) if (now - at > Daemon.WITHDRAWN_HUB_INPUT_MS && !this.hubInputInFlight(cid)) this.withdrawnHubInputs.delete(cid);
+    this.withdrawnHubInputs.delete(correlationId); this.withdrawnHubInputs.set(correlationId, now);
+    // Over the cap, the oldest records whose question is no longer in flight go first; one still in flight is kept.
+    for (const cid of [...this.withdrawnHubInputs.keys()]) {
+      if (this.withdrawnHubInputs.size <= Daemon.WITHDRAWN_HUB_INPUT_MAX) break;
+      if (cid !== correlationId && !this.hubInputInFlight(cid)) this.withdrawnHubInputs.delete(cid);
+    }
+  }
+  /** A Hub question its asker withdrew, before its turn began (a begun turn is the stop's). */
+  private hubInputWithdrawn(correlationId: string | undefined): boolean {
+    return !!correlationId && this.withdrawnHubInputs.has(correlationId) && this.hubAnswerTurn?.correlationId !== correlationId;
+  }
+  private dropWithdrawnHubInput(correlationId: string, where: string): void {
+    this.logger.info({ correlationId, where }, "Queued Hub question dropped: its asker withdrew it");
+  }
+  /** The armed reply guard is the withdrawn question's: it stands down as after a Stop. Another turn's guard: unchanged. */
+  private standDownWithdrawnHubGuard(): void {
+    const guarded = this.turnReplyGuard.snapshot();
+    if (!guarded || (guarded.target.hubRoute?.correlationId ?? guarded.target.correlationId) !== this.withdrawnHubQuestion) return;
+    this.turnReplyGuard.cancelByUser();
+    this.clearReplyGuardConfirm();
   }
 
   /**
@@ -7058,14 +7221,38 @@ export class Daemon extends EventEmitter {
   private inputsSettledAt = 0;
   /** M-4350: /raw pastes waiting on the paste lock (they bypass the paste queue's count). */
   private rawPastesPending = 0;
-  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0) this.inputsSettledAt = Date.now(); }
+  /**
+   * M-4418: the Fleet's inputs, by the sequence it stamps on each (`inputSeq`, per daemon process): the highest number
+   * through which every one has arrived here, on any of its streams. A quiet probe's answer carries it, so the Fleet can
+   * tell an input still buffered on a replaced stream (a gap) from a stream that drained.
+   */
+  private inputSeqThrough = 0;
+  private inputSeqAhead = new Set<number>();
+  private noteInputSeq(seq: unknown): void {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= this.inputSeqThrough) return;
+    if (seq !== this.inputSeqThrough + 1) { if (this.inputSeqAhead.size < 10_000) this.inputSeqAhead.add(seq); return; }
+    this.inputSeqThrough = seq;
+    while (this.inputSeqAhead.delete(this.inputSeqThrough + 1)) this.inputSeqThrough++;
+  }
+  /**
+   * M-4418 (Prism on #5166): inputs on the other turn-producing routes (raw_paste, steer, btw, a schedule's trigger),
+   * from receipt until the chain each joined (the paste lock, the steer lock, the wake) settles — waiting there, they
+   * are on their way too.
+   */
+  private routedInputsPending = 0;
+  private holdRoutedInput(settled: Promise<unknown>): void {
+    this.routedInputsPending++;
+    void Promise.resolve(settled).catch(() => {}).finally(() => { this.routedInputsPending--; this.noteInputsSettled(); });
+  }
+  private noteInputsSettled(): void { if (this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0) this.inputsSettledAt = Date.now(); }
   /**
    * M-4350: whether any received input is still on its way into the pane (admitted, queued, or being written), and
    * when the last one finished. A sub-topic's conclusion prompt goes in only on an idle observed after that moment:
    * every earlier input was then pasted and its turn ended before the prompt's stamp.
    */
   deliveryQueueState(): { empty: boolean; settledAt: number } {
-    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && !this.paneWriteLock.isBusy, settledAt: this.inputsSettledAt };
+    return { empty: this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0 && this.routedInputsPending === 0 && !this.paneWriteLock.isBusy,
+      settledAt: this.inputsSettledAt };
   }
 
   getWorkingRecoveryState(): RecoveryLive {
@@ -7288,6 +7475,8 @@ export class Daemon extends EventEmitter {
   /** Shared Fleet inputs: socket and native transports retain the same wake, epoch and raw-paste semantics. */
   private handleFleetMessage(msg: Record<string, unknown>, send: (reply: Record<string, unknown>) => void, current = () => true): boolean {
     if (msg.type === "hub_room_tools_changed") { this.ipcServer?.broadcast({type:"hub_room_tools_changed"}); return true; }
+    // M-4418: every turn-producing input the Fleet numbered, at receipt — whatever its route.
+    if (INPUT_ROUTES.has(msg.type as string)) this.noteInputSeq(msg.inputSeq);
     if (msg.type === "query_sessions") {
       send({ type: "query_sessions_response", sessions: [] });
       send(this.hubAnswerTurnStateMessage());   // M-3660
@@ -7299,10 +7488,23 @@ export class Daemon extends EventEmitter {
       // microtask before the hand-off).
       this.admittedInputs++;
       let admitted = true;
-      const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; } };
+      // PR3: a Hub question is in flight from receipt; pushChannelMessage takes over (queued) or it ends here.
+      const hubInFlight = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
+      this.trackHubInput(hubInFlight, 1);
+      const released = (): void => { if (admitted) { admitted = false; this.admittedInputs--; this.trackHubInput(hubInFlight, -1); } };
+      // Prism #5172: an accepted Hub question that ends here (wake failed, or its IPC owner retired) never reaches
+      // pushChannelMessage: release its own registered contact admission and reply route (exact body and handle), once.
+      let abandoned = false;
+      const abandonHub = (): void => {
+        if (abandoned || !hubInFlight) return; abandoned = true;
+        if (this.hubContactAdmissions?.get(hubInFlight)?.body === msg.content) this.releaseHubContactAdmission(hubInFlight);
+        const replyId = typeof msg.hub_reply_input_id === "string" ? msg.hub_reply_input_id : undefined;
+        const route = replyId ? this.hubReplyInputs.capture(replyId, msg.content as string, meta) : null;
+        if (route) this.hubReplyInputs.release(route.binding);
+      };
       void this.wake().then(() => {
         released();
-        if (!current()) { this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
+        if (!current()) { abandonHub(); this.noteInputsSettled(); this.deferDurableDelivery(meta, "native channel owner changed before pane submission"); return; }
         const inputId=this.requestContextLifecycle&&isHubQuestionMeta(meta)&&typeof msg.request_context_input_id==="string"?msg.request_context_input_id:undefined;
         const hubReplyId=typeof msg.hub_reply_input_id==="string"?msg.hub_reply_input_id:undefined;
         if(msg.hub_contact_input === true)this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch,inputId,hubReplyId,true);
@@ -7311,32 +7513,36 @@ export class Daemon extends EventEmitter {
         else this.pushChannelMessage(msg.content as string,meta,targetSession,deliveryEpoch);
         this.noteInputsSettled();
       }).catch(err => {
-        released(); this.noteInputsSettled();
+        released(); abandonHub(); this.noteInputsSettled();
         this.deferDurableDelivery(meta, `target wake failed before pane submission: ${(err as Error).message}`);
         this.logger.error({ err: (err as Error).message }, "Wake failed for inbound delivery");
       });
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
+      this.holdRoutedInput(this.pasteLock);   // M-4418: until the paste lock it joined (its wake and write) settles
     } else if (msg.type === "config_update") {
       this.applyConfigUpdate(msg.config);
     } else if (msg.type === "steer") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.steerMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "btw") {
       const meta = (msg.meta ?? {}) as Record<string, string>;
       this.btwMessage(msg.content as string, meta, this.captureDeliveryEpoch(msg.delivery_epoch));
+      this.holdRoutedInput(this.steerLock);   // M-4418
     } else if (msg.type === "fleet_schedule_trigger") {
       const payload = msg.payload as Record<string, unknown>;
       const meta = msg.meta as Record<string, string>;
       const deliveryEpoch = this.captureDeliveryEpoch(msg.delivery_epoch);
-      void this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
+      // M-4418: on its way from receipt until it is in the paste queue (which counts it from there) or the wake failed.
+      this.holdRoutedInput(this.wake(undefined, "schedule").then(() => { if (current()) this.pushChannelMessage(payload.message as string, meta, undefined, deliveryEpoch); }).catch(err => {
         this.logger.error({ err: (err as Error).message }, "Wake failed for scheduled delivery");
-      });
+      }));
     } else if (msg.type === "query_instance_state") {
       void this.respondToInstanceStateQuery(msg, undefined, send);
     } else if (msg.type === "sub_topic_quiet_probe") {
       // M-4350: answered in order on this connection, so every input the Fleet wrote before it is counted, or settled.
-      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState() });
+      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState(), inputsThrough: this.inputSeqThrough });
     } else return false;
     return true;
   }
@@ -7905,6 +8111,13 @@ export class Daemon extends EventEmitter {
     if(hubReply&&this.hubReplyInputs.attempted(hubReply)){
       const attempt=this.turnReplyGuard.beginToolAttempt(true,true);
       if(this.hubReplyInputs.answered(hubReply)||this.hubReplyInputs.failed(hubReply))this.turnReplyGuard.settleToolAttempt(attempt,this.hubReplyInputs.answered(hubReply));
+    }
+    // Prism (a247eea1): a withdraw that stopped this question before its submission was confirmed: its guard stands
+    // down at once (no reminder for it). Another delivery's turn ends the withdraw's hold.
+    if (this.withdrawnHubQuestion) {
+      const t = this.turnReplyGuard.snapshot()?.target;
+      if ((t?.hubRoute?.correlationId ?? t?.correlationId) === this.withdrawnHubQuestion) this.standDownWithdrawnHubGuard();
+      else this.withdrawnHubQuestion = null;
     }
     const armed = this.turnReplyGuard.snapshot()!;
     this.sceneTurns?.noteArmed(armed.generation);
@@ -8630,6 +8843,14 @@ export class Daemon extends EventEmitter {
     monitor.on("reset", () => { if (this.transcriptMonitor === monitor) { this.transcriptTurns.reset(); this.transcriptActivityAt = 0; this.followLog.reset(); this.resetInboundPresentation(); } });
     monitor.on("context_reset", () => {
       if (this.transcriptMonitor === monitor && ownsLaunch()) this.resetInboundPresentation();
+    });
+    // M-4428: where Claude last compacted on its own, kept in the instance folder for the status row and Details.
+    monitor.on("autocompact", (point: AutocompactPoint) => {
+      if (this.transcriptMonitor !== monitor || typeof this.instanceDir !== "string") return;
+      this.autocompactRecorder ??= new AutocompactRecorder(this.instanceDir, (err) => this.logger.debug({ err }, "autocompact point not saved"));
+      // The window in force when it was written, only when the monitor's statusline reads show it; the point is shown
+      // only while that conversation reports that window.
+      this.autocompactRecorder.note(point, monitor.autocompactWindow(point));
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});
@@ -9872,6 +10093,87 @@ export class Daemon extends EventEmitter {
   }
 
   /**
+   * M-4446: a message a stop may keep for the next CLI — a person's (not another agent's), with somewhere to tell them,
+   * and no other owner: no outbox row (the outbox retries those), not /raw, not Hub or request-context input, and not a
+   * redelivery (its record is on file already). A Hub question is an agent's message (isHubQuestionMeta needs from_instance).
+   */
+  private keepsAcrossStop(content: string, meta: Record<string, string>, requestContextInputId?: string, hubReplyInputId?: string, hubContactInput = false): boolean {
+    return !meta.from_instance && !meta.delivery_id && !meta.handoff_redelivery && !content.startsWith("/raw ")
+      && !requestContextInputId && !hubReplyInputId && !hubContactInput && !meta.hub_room_context_generation
+      && !!channelStatus(meta);
+  }
+
+  /**
+   * M-4446: the stop fence. A person's message still in the paste queue (waiting for the CLI to start, or for its
+   * prompt) lives only in this process: each one not yet at its paste is kept as an unwritten record, which the next
+   * CLI sends once (reconcileQueuedHandoffs). Synchronous, in the fence's tick: no paste can start in between.
+   */
+  private keepUnwrittenHumansForNextCli(): void {
+    for (const u of this.unwrittenHumans ?? []) {         // ?? : partial daemons in tests reach the fence without fields
+      if (u.kept || u.verdict?.pasteAttempted) continue;
+      u.kept = true;                                    // kept, or (when it could not be) its person told: never ❌'d as a cancel
+      if (this.keepUnwrittenHuman(u.content, u.meta) && u.verdict) u.verdict.keptAcrossStop = true;
+    }
+  }
+
+  /** M-4446: one unwritten record; false (logged, its person told) when it could not be kept. */
+  private keepUnwrittenHuman(content: string, meta: Record<string, string>): boolean {
+    const entry: QueuedHandoff = { id: randomUUID(), unwritten: true, marker: "", backend: this.config.backend ?? this.backend?.binaryName ?? "",
+      content, meta, holder: this.handoffHolder(), createdAt: Date.now(), redeliveries: 0 };
+    try {
+      for (const old of this.handoffStore().put(entry)) this.logger.warn({ handoff: old.id, createdAt: old.createdAt }, "Queued hand-off record dropped: too many on record");
+    } catch (err) {
+      this.logger.warn({ err }, "Could not keep a waiting message across the stop");
+      this.tellUnsentHumans([meta]);
+      return false;
+    }
+    this.logger.info({ handoff: entry.id }, "Message still waiting for the CLI kept across the stop; the next CLI sends it");
+    return true;
+  }
+
+  /**
+   * M-4446: an unwritten record, sent once by this CLI through the ordinary queue. Never a fresh receipt (the first
+   * process settled it). Past the redelivery limit it is not sent again: its person is told.
+   */
+  private redeliverUnwritten(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "unsent" | "skipped" {
+    let current: QueuedHandoff | undefined;
+    try { current = this.handoffStore().get(entry.id); } catch { current = undefined; }
+    if (!current || current.holder !== entry.holder || current.redeliveries !== entry.redeliveries) return "skipped";
+    if (entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) {
+      try { this.handoffStore().remove(entry.id); } catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not remove a kept message record"); }
+      this.logger.warn({ handoff: entry.id, redeliveries: entry.redeliveries }, "Kept message stopped again before each send; not sent again");
+      this.tellUnsentHumans([entry.meta]);
+      return "unsent";
+    }
+    const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
+    try { this.handoffStore().put(next); }
+    catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a kept message record; not sent now"); return "skipped"; }
+    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...meta } = entry.meta;
+    this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
+      handoff_redeliveries: String(next.redeliveries), handoff_holder: holder }, undefined, epoch);
+    return "redelivered";
+  }
+
+  /**
+   * M-4446: a redelivered unwritten record is about to be pasted: it goes now, in the paste's tick, so a crash after
+   * this paste can never send it a second time. (A record recordQueuedHandoff moved onto the transcript is no longer
+   * unwritten: that one is judged by its transcript as before.)
+   */
+  private settleUnwrittenRedelivery(verdict: DeliveryVerdict): void {
+    const id = verdict.trackHandoff?.id;
+    if (!id) return;
+    try { if (this.handoffStore().get(id)?.unwritten) this.handoffStore().remove(id); }
+    catch (err) { this.logger.warn({ err, handoff: id }, "Could not remove a kept message record before its paste"); }
+  }
+
+  /** M-4446: people's messages a stop could not carry to the next CLI: marked ❌, and their person told at once. */
+  private tellUnsentHumans(metas: Array<Record<string, string>>): void {
+    const messages = metas.map(m => channelStatus(m)).filter((s): s is DeliveryStatus => !!s)
+      .map(s => ({ chatId: s.chatId, messageId: s.messageId, ...(s.threadId ? { threadId: s.threadId } : {}) }));
+    if (messages.length) this.emit("human_messages_unsent", { messages });
+  }
+
+  /**
    * #2770: a person's message a cancel dropped before it reached the CLI is told, not left as a silent "uncertain":
    * the messages dropped together go out as one `human_messages_cancelled` (the fleet marks each ❌ and says so once).
    * Agents' messages are not a person's, and a durable row (delivery_id) is retried by the outbox: neither is ❌'d. A
@@ -9879,6 +10181,9 @@ export class Daemon extends EventEmitter {
    */
   private noteCancelledHuman(meta: Record<string, string>): void {
     if (meta.from_instance || meta.delivery_id || !meta.chat_id || !meta.message_id) return;
+    // M-4446 (Fable #5184 P2): a redelivery a stop dropped is no cancel while its record is still on file: the next CLI
+    // sends it. Its record gone (a paste was attempted, or the store cannot be read), the person is told as before.
+    if (meta.handoff_redelivery && this.deliveryWritesStopping && this.redeliveryOnFile(meta.handoff_redelivery)) return;
     this.cancelledHumans.push({ chatId: meta.chat_id, messageId: meta.message_id, ...(meta.thread_id ? { threadId: meta.thread_id } : {}) });
     if (this.cancelledHumansTimer) clearTimeout(this.cancelledHumansTimer);
     this.cancelledHumansTimer = setTimeout(() => {
@@ -10166,8 +10471,20 @@ export class Daemon extends EventEmitter {
     }
     const ownedHubReply=this.hubReplyInputs.capture(hubReplyInputId,content,meta);
     if(hubReplyInputId&&!ownedHubReply){this.logger.warn("Hub reply input unavailable or already submitted");return;}
+    // M-4399 PR3 (Prism #5172): withdrawn while on its way here (or waiting for wake): it never enters the queue, and the
+    // reply route registered for it (captured above, with its ownership checks) is released, as after any unsent input.
+    if (isHubQuestionMeta(meta) && this.hubInputWithdrawn(meta.correlation_id)) {
+      if (ownedHubReply) this.hubReplyInputs.release(ownedHubReply.binding);
+      this.dropWithdrawnHubInput(meta.correlation_id, "arrival");
+      return;
+    }
     if(requestContextInputId&&!/^hub-input:[a-f0-9-]{36}$/.test(requestContextInputId))throw Error("Hub request input id is unavailable");
     if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+      // M-4446: arriving while a stop fences writes is no cancel: it is kept for the next CLI.
+      if (this.deliveryWritesStopping && this.keepsAcrossStop(content, meta, requestContextInputId, hubReplyInputId, hubContactInput)) {
+        this.keepUnwrittenHuman(content, meta);
+        return;
+      }
       this.logger.info("Pending channel delivery dropped by user cancel");
       this.deferDurableDelivery(meta, "delivery epoch changed before queue admission");
       this.noteCancelledHuman(meta);
@@ -10225,6 +10542,9 @@ export class Daemon extends EventEmitter {
     // dropped for age — only an explicit user Cancel invalidates queued work.
     const chatId = meta.chat_id;
     const messageId = meta.message_id;
+    const unwritten = this.keepsAcrossStop(content, meta, requestContextInputId, hubReplyInputId, hubContactInput)
+      ? { content, meta, kept: false } as { content: string; meta: Record<string, string>; verdict?: DeliveryVerdict; kept: boolean } : null;
+    if (unwritten) this.unwrittenHumans?.add(unwritten);
     const wasQueued = this.pasteQueueDepth > 0;
     this.pasteQueueDepth++;
     if (this.pasteQueueDepth > 3) {
@@ -10234,6 +10554,8 @@ export class Daemon extends EventEmitter {
       const queuedStatus = channelStatus(meta);
       if (queuedStatus) this.emit("message_queued", queuedStatus);
     }
+    const hubInput = isHubQuestionMeta(meta) ? meta.correlation_id : undefined;
+    this.trackHubInput(hubInput, 1);
     this.pasteLock = this.pasteLock.then(async () => {
       let durable: { deliveryId: string; attemptNo: number } | null = null;
       let verdict: DeliveryVerdict = { reached: false };
@@ -10246,9 +10568,13 @@ export class Daemon extends EventEmitter {
           if (meta.handoff_redelivery && !this.deliveryWritesStopping) { try { this.handoffStore().remove(meta.handoff_redelivery); } catch { /* the next CLI judges it */ } }
           return;
         }
+        // M-4399 PR3 (Prism #5172): a question withdrawn while queued ends here, before its pre-task command, any check that
+        // reports a failure, or a write (logged once, below); and again after the pre-task wait, which it also cancels.
+        if (this.hubInputWithdrawn(hubInput)) return;
         if (this.config.pre_task_command) {
-          await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch });
+          await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch, ...(hubInput ? { withdrawnWith: hubInput } : {}) });
           if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
+          if (this.hubInputWithdrawn(hubInput)) return;
         }
         // #2800: with this real message, in the same paste — never a paste or turn of its own: after its delivery marker
         // (transcript proof anchors on it), before the message. A person's message with a verified receipt is pasted
@@ -10264,6 +10590,7 @@ export class Daemon extends EventEmitter {
         // the previous turn's tool list.
         this.resetToolProgress();
         verdict = { reached: false, humanReceipt: this.humanReceiptAttempt(meta, formatted) };
+        if (unwritten) { unwritten.verdict = verdict; if (unwritten.kept) verdict.keptAcrossStop = true; }
         // #3030: a hand-off into the CLI's own queue stays on record until a turn takes it (redeliveries included).
         if (!content.startsWith("/raw ") || meta.from_instance) {
           const { handoff_redelivery: redeliveryOf, handoff_redeliveries: redeliveries, handoff_holder: _holder, ...kept } = meta;
@@ -10346,8 +10673,11 @@ export class Daemon extends EventEmitter {
       } finally {
         if(ownedHubReply&&!delivered)this.hubReplyInputs.release(ownedHubReply.binding);
         this.finishHumanReceipt(meta, verdict);
-        if (!delivered && !verdict.paneWriteStarted && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
+        if (unwritten) this.unwrittenHumans?.delete(unwritten);
+        if (!delivered && !verdict.paneWriteStarted && !unwritten?.kept && !this.isDeliveryEpochCurrent(deliveryEpoch)) this.noteCancelledHuman(meta);
         this.pasteQueueDepth--; this.noteInputsSettled();
+        if (hubInput && !delivered && !verdict.paneWriteStarted && this.hubInputWithdrawn(hubInput)) this.dropWithdrawnHubInput(hubInput, "paste-wait");
+        this.trackHubInput(hubInput, -1);
       }
     }).catch(err => {
       this.logger.warn({ err: (err as Error).message }, "pasteLock delivery error — chain continues");
@@ -10396,6 +10726,8 @@ export class Daemon extends EventEmitter {
       /** M-3660: false when the share opted out of the contact limit (the fleet's meta hub_contact_limit=off). */
       hubContactLimit?: boolean;
       hubAnswerOnly?: boolean;
+      /** M-4399 PR3: a write on behalf of this Hub question (its pre-task command): cancelled once the question is withdrawn. */
+      withdrawnWith?: string;
       /** Server-owned registered recovery/input key only; never derived from the text or correlation. */
       requestContextInputId?: string;
       requestContextRecovery?: { inputId: string; parent: RequestContextTurnSnapshot; current: () => boolean };
@@ -10417,7 +10749,8 @@ export class Daemon extends EventEmitter {
     if (opts?.durableAttempt) verdict.durableAttempt = true;
     const cancelled = () => (opts?.deliveryEpoch !== undefined && !this.isDeliveryEpochCurrent(opts.deliveryEpoch))
       || (!!opts?.roomContextGeneration && opts.roomContextGeneration !== this.roomConversationGeneration())
-      || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery());
+      || (!!opts?.hubReplyRecovery && !opts.hubReplyRecovery())
+      || this.hubInputWithdrawn(opts?.hubQuestion ?? opts?.withdrawnWith);
     if (cancelled() || this.stormWindow?.isStopped()) return false;
     const admittedReceiptId=opts?.humanMeta?.verification_id??opts?.humanVerificationId;
     const admittedInputId=opts?.requestContextInputId??(admittedReceiptId?`human:${admittedReceiptId}`:opts?.durableAttempt?`delivery:${opts.durableAttempt.deliveryId}:${opts.durableAttempt.attemptNo}`:null);
@@ -11075,7 +11408,7 @@ export class Daemon extends EventEmitter {
     return active;
   }
 
-  private hasAutoDialogClaim(dialog: RuntimeDialog): boolean {
+  private hasAutoDialogClaim(dialog: RuntimeDialog, pane?: string): boolean {
     const key = dialog.autoResolutionKey;
     if (!key) return false;
     if (dialog.oncePerLaunch) {
@@ -11083,7 +11416,8 @@ export class Daemon extends EventEmitter {
       return claims !== null && claims.spawn === this.spawnGeneration && claims.attempt === this.launchAttempt
         && claims.keys.has(key);
     }
-    return this.autoResolvedDialogGeneration === this.spawnGeneration && this.autoResolvedDialogKey === key;
+    return this.autoResolvedDialogGeneration === this.spawnGeneration && this.autoResolvedDialogKey === key
+      && this.sameRequest(dialog, pane, this.autoResolvedDialogRequest);
   }
 
   /**
@@ -11091,11 +11425,11 @@ export class Daemon extends EventEmitter {
    * dialog that declares its keys safe to repeat, within its send budget, and once `afterMs` has passed since the last
    * send to it in this spawn.
    */
-  private retrySafeDue(dialog: RuntimeDialog): boolean {
+  private retrySafeDue(dialog: RuntimeDialog, pane?: string): boolean {
     const retry = dialog.retrySafe, key = dialog.autoResolutionKey;
     if (!retry || !key || dialog.oncePerLaunch || !dialog.verifyAfterKeys) return false;
     const sends = this.retrySafeSends;
-    if (!sends || sends.key !== key || sends.spawn !== this.spawnGeneration) return false;  // no send of ours to repeat
+    if (!sends || sends.key !== key || sends.spawn !== this.spawnGeneration || !this.sameRequest(dialog, pane, sends.request)) return false;  // no send of ours to repeat
     return sends.count < retry.max && performance.now() - sends.lastMono >= retry.afterMs;
   }
 
@@ -11104,22 +11438,39 @@ export class Daemon extends EventEmitter {
    * is spent, or `afterMs` has not passed). Holds even when the one-shot claim was released — a failed or uncertain key
    * ACK releases it — so the budget can never be bypassed (#3589 review).
    */
-  private retrySafeHeld(dialog: RuntimeDialog): boolean {
+  private retrySafeHeld(dialog: RuntimeDialog, pane?: string): boolean {
     const key = dialog.autoResolutionKey, sends = this.retrySafeSends;
-    if (!dialog.retrySafe || !key || !sends || sends.key !== key || sends.spawn !== this.spawnGeneration) return false;
-    return !this.retrySafeDue(dialog);
+    if (!dialog.retrySafe || !key || !sends || sends.key !== key || sends.spawn !== this.spawnGeneration || !this.sameRequest(dialog, pane, sends.request)) return false;
+    return !this.retrySafeDue(dialog, pane);
   }
 
   /** Count one send of a retrySafe dialog's keys (the first one included). */
-  private noteRetrySafeSend(dialog: RuntimeDialog): void {
+  private noteRetrySafeSend(dialog: RuntimeDialog, pane?: string): void {
     const key = dialog.autoResolutionKey;
     if (!dialog.retrySafe || !key) return;
-    const sends = this.retrySafeSends;
-    const same = sends !== null && sends.key === key && sends.spawn === this.spawnGeneration;
-    this.retrySafeSends = { key, spawn: this.spawnGeneration, count: (same ? sends!.count : 0) + 1, lastMono: performance.now() };
+    const sends = this.retrySafeSends, request = Daemon.requestOf(dialog, pane);
+    const same = sends !== null && sends.key === key && sends.spawn === this.spawnGeneration && this.sameRequest(dialog, pane, sends.request);
+    this.retrySafeSends = { key, spawn: this.spawnGeneration, count: (same ? sends!.count : 0) + 1, lastMono: performance.now(), ...(request !== undefined ? { request } : {}) };
   }
 
-  private claimAutoDialog(dialog: RuntimeDialog): void {
+  /**
+   * Prism #5165 P2: the request a one-shot claim or a retry budget belongs to — the backend's request identity on this
+   * screen — so a different request with the same route (another dangerous command painted straight over the first, no
+   * clear frame between) gets its own answer and its own budget. undefined: the dialog names no request (as before).
+   */
+  private static requestOf(dialog: RuntimeDialog, pane: string | undefined): string | undefined {
+    if (pane === undefined || !dialog.requestIdentity) return undefined;
+    try { return dialog.requestIdentity(pane) ?? undefined; } catch { return undefined; }
+  }
+  private sameRequest(dialog: RuntimeDialog, pane: string | undefined, recorded: string | undefined): boolean {
+    const now = Daemon.requestOf(dialog, pane);
+    return now === undefined || recorded === undefined || now === recorded;
+  }
+  private autoResolvedDialogRequest: string | undefined;
+  /** Prism #5165 P2: numbers each notice-owing key attempt (see pendingDialogNotice.unconfirmedAttempt). */
+  private dialogNoticeAttempt = 0;
+
+  private claimAutoDialog(dialog: RuntimeDialog, pane?: string): void {
     const key = dialog.autoResolutionKey;
     if (!key) return;
     if (dialog.oncePerLaunch) {
@@ -11132,6 +11483,7 @@ export class Daemon extends EventEmitter {
     }
     this.autoResolvedDialogGeneration = this.spawnGeneration;
     this.autoResolvedDialogKey = key;
+    this.autoResolvedDialogRequest = Daemon.requestOf(dialog, pane);
   }
 
   /** Whether a runtime prompt currently owns the pane's stdin. */
@@ -11187,7 +11539,7 @@ export class Daemon extends EventEmitter {
       // this spawn is not what the screen is waiting on any more — the entry
       // after it (typically a hold) describes it.
       if (dialog.verifyAfterKeys && dialog.autoResolutionKey
-        && this.hasAutoDialogClaim(dialog)
+        && this.hasAutoDialogClaim(dialog, pane)
         && dialogs.some(other => other !== dialog && Daemon.dialogMatches(other, pane))) continue;
       this.trackDialogParked(dialog, pane);
       this.trackRemoteCard(dialog, pane, probeMono);
@@ -13011,6 +13363,16 @@ export class Daemon extends EventEmitter {
         if (mode === "stale") { verdict.fenced = false; return false; }
         if (mode === "held") return this.failDelivery(verdict, status, "paste", "pane-in-tmux-mode");
       }
+      // M-4446: the last look before the paste, in the same tick as it: a stop that fenced writes kept this message for
+      // the next CLI (keepUnwrittenHumansForNextCli), so it is not written now. Past this line it may be in the pane,
+      // and a stop no longer keeps it.
+      if (verdict.keptAcrossStop) {
+        if (verdict.handoff && !verdict.trackHandoff?.id) this.dropQueuedHandoff(verdict);
+        verdict.fenced = !verdict.durableBeginCommitted;
+        return false;
+      }
+      verdict.pasteAttempted = true;
+      this.settleUnwrittenRedelivery(verdict);
       const pasteGeneration = this.spawnGeneration;
       beforePaste?.(formatted);
       const pasted = await this.sendDeliveryPaste(formatted, nativeOwner);

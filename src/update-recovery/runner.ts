@@ -166,6 +166,8 @@ export function runRecovery(home: string, attemptId: string, d: RunnerDeps): num
           self, liveness: d.liveness, isProcessAlive: pid => (d.liveness.exists ?? (() => true))(pid),
           proveWritersGone: () => d.hands!.proveWritersGone({ updater: read.attempt.updater, runner: self, helpers: [] }),
           plistArgs: plistProgramArguments, manager, waitTakeover: (nonce, exited) => d.hands!.waitTakeover(nonce, exited), io: d.io,
+          // S-261: the previous version takes the held work back before the attempt closes (as the abandon above).
+          handBack: a => d.hands!.waitHandedBack(() => handedBack(home, a.id, d.io)),
         });
         if (res.ok) { d.out(`AgEnD update attempt ${attemptId} is rolled back; the previous version runs again.`); return 0; }
         return refuse(`${res.reason}${res.manual ? " Run `agend update --resolve`." : " Run the recovery again."}`);

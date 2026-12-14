@@ -10,8 +10,8 @@ import { getLocale } from "./locale.js";
 
 const noticeName = z.string().refine(validSecretName);
 const notice = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("split"), name: noticeName, fields: z.array(z.string().regex(AGENT_SECRET_FIELD)).min(1).max(AGENT_SECRET_FIELD_LIMIT) }),
-  z.strictObject({ kind: z.literal("test"), name: noticeName, state: z.enum(["passed", "failed"]),
+  z.strictObject({ kind: z.literal("split"), name: noticeName, level: z.enum(["secret", "top_secret"]).optional(), fields: z.array(z.string().regex(AGENT_SECRET_FIELD)).min(1).max(AGENT_SECRET_FIELD_LIMIT) }),
+  z.strictObject({ kind: z.literal("test"), name: noticeName, level: z.enum(["secret", "top_secret"]).optional(), state: z.enum(["passed", "failed"]),
     command: z.string().max(200), exit: z.number().int(), at: z.number().int().nonnegative() }),
 ]);
 type Notice = z.infer<typeof notice>;
@@ -35,7 +35,10 @@ export function drainAgentSecretNotices(store: AgentSecretStore, deliver: (text:
     try { parsed = notice.safeParse(JSON.parse(encoded.toString("utf8"))); }
     catch { continue; }
     if (!parsed.success) continue;
-    deliver(format(store.instance, parsed.data));
+    const level = parsed.data.level;
+    const zh = getLocale() === "zh-TW";
+    const label = level === "secret" ? (zh ? "機密" : "Secret") : (zh ? "極機密" : "Top secret");
+    deliver(format(store.instance, parsed.data) + (level ? " · " + label : ""));
     unlinkSync(path);
   }
 }

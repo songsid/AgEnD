@@ -14,6 +14,8 @@ export interface ExplicitInstanceRemoval {
   /** M-4350: the caller saw that the agent's worktree has uncommitted changes and chose to discard them. Without it,
    *  a worktree with changes (or one whose state can't be read) refuses the whole removal before anything stops. */
   readonly discardChanges: boolean;
+  /** Present only on web delete dialogs. An empty value refuses a discard from an older client. */
+  readonly expectedWorktree?: string;
   /** M-4372 (#5104 review): a creator delete's grant, bound to the two agents' nonces. Asked again before every
    *  destructive step, the last time synchronously in the commit that removes the entry. */
   readonly stillGranted?: () => boolean;
@@ -21,9 +23,18 @@ export interface ExplicitInstanceRemoval {
 }
 
 export function authorizeExplicitInstanceRemoval(source: ExplicitInstanceRemovalSource,
-  opts: { discardChanges?: boolean; stillGranted?: () => boolean } = {}): ExplicitInstanceRemoval {
+  opts: { expectedWorktree?: string; discardChanges?: boolean; stillGranted?: () => boolean } = {}): ExplicitInstanceRemoval {
   return Object.freeze({ source, discardChanges: opts.discardChanges === true,
+    ...(opts.expectedWorktree !== undefined ? { expectedWorktree: opts.expectedWorktree } : {}),
     ...(opts.stillGranted ? { stillGranted: opts.stillGranted } : {}), [explicitRemovalBrand]: true as const });
+}
+
+/** A dashboard discard is never an unconditional grant, even for a stale or malformed client. */
+export function authorizeDashboardRemoval(discard: boolean, preview: unknown): ExplicitInstanceRemoval {
+  return authorizeExplicitInstanceRemoval("dashboard-confirmed", discard ? {
+    discardChanges: true,
+    expectedWorktree: typeof preview === "string" && /^[a-f0-9]{64}$/.test(preview) ? preview : "",
+  } : {});
 }
 
 /**

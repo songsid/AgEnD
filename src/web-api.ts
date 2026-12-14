@@ -90,6 +90,7 @@ import type { Schedule, ScheduleRetry } from "./scheduler/types.js";
 import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
 import { TASK_REF_SEPARATOR, cardsForRefs, taskReadWay, taskRefBlock, taskRefCodes, taskRefView } from "./chat-task-refs.js";
 import { readStatuslineModel, resolveInstanceContext } from "./topic-commands.js";
+import { contextFacts, readAutocompactCached } from "./context-window.js";
 import { z } from "zod";
 import { ONBOARDING_BACKENDS } from "./backend-signin-pending.js";
 import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
@@ -102,6 +103,8 @@ import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLI
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
 import { AgentSecretError, agentSecretDeletedLine, agentSecretSavedLine } from "./agent-secrets.js";
+import { hubSecretCleanup } from "./hub-secret-cleanup.js";
+import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { agentSecretStore } from "./agent-secret-target.js";
 import { readReplyPreview, ReplyPreviewError } from "./reply-preview-files.js";
 import { REMOTE_PREVIEW_REFUSAL } from "./reply-preview-spec.js";
@@ -115,7 +118,7 @@ import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
 import { commitTeamCreate, commitTeamUpdate } from "./outbound-handlers.js";
 import { parseMentionQuery, type MentionNames, type MentionQuery } from "./web-mentions.js";
-import { AgentProcessRunningError, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError } from "./instance-removal.js";
+import { AgentProcessRunningError, authorizeDashboardRemoval, UncommittedWorktreeError, WorktreeInUseError } from "./instance-removal.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { ExplicitInstanceRemoval } from "./instance-removal.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
@@ -681,8 +684,9 @@ export interface WebApiContext extends ClaudeCredentialApi {
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   emitSseEvent(event: string, data: unknown): void;
   /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
+  hubSecretProofs?(name: string): SecretProofs;
   agentSecretWritesHeld?(): boolean;
-  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string; ownerAdapter?: string; savedBy?: string }, value: unknown, level?: "secret" | "top_secret"): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" | "updating" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -882,6 +886,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   effortStrategyFor?(name: string): "runtime" | "restart" | "unsupported";
   /** Settings → Runtime & model's effort choices: the levels `model` (null: the running one) takes, and the effort in force. */
   effortOptionsFor?(name: string, model?: string | null): { levels: string[]; effort: string | null; source: "instance" | "fleet-default" | "unset" };
+  observedEffortFor?(name: string): string | null;
   readonly scheduler: {
     db: {
       listTasks(opts?: { assignee?: string; status?: string }): unknown[];
@@ -1962,7 +1967,7 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
   // in full before anything else happens.
   const keys = [...url.searchParams.keys()];
   let target: { machine: string; profile?: string; backend?: RuntimeDefaultLoginCli } | null = null;   // backend + profile (AGEND-124): a named Antigravity account on a computer
-  let account: { backend: string; profile: string } | null = null;
+  let account: { backend: string; profile: string; usage?: true } | null = null;
   if (keys.length) {
     const machine = url.searchParams.get("machine"), backend = url.searchParams.get("backend"), profile = url.searchParams.get("profile");
     const shape = keys.length === 2 && new Set(keys).size === 2 && profile && validCredentialProfileName(profile);
@@ -1972,7 +1977,9 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
     else if (keys.length === 2 && new Set(keys).size === 2 && computer && isRuntimeDefaultLoginCli(backend) && !profile) target = { machine: machine!, backend };
     // AGEND-124: `?machine=<id>&backend=<cli>&profile=<name>` is a NAMED account of a CLI other than Claude Code on that computer (the registry's `runtime.namedAccounts`: Antigravity): exactly these three keys.
     else if (keys.length === 3 && new Set(keys).size === 3 && computer && profile && validCredentialProfileName(profile) && isRuntimeDefaultLoginCli(backend) && MACHINE_ACCOUNT_CLIS.has(backend)) target = { machine: machine!, backend, profile };
-    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
+    else if (shape && backend !== null && STRUCTURED_PROFILE_BACKENDS.has(backend) && !machine) account = { backend, profile };
+    // M-4464: `?backend=claude-code&profile=<name>&usage=1` is that account's usage-only sign-in (its own folder; the account's own login is not touched): exactly these three keys.
+    else if (keys.length === 3 && new Set(keys).size === 3 && backend === "claude-code" && profile && validCredentialProfileName(profile) && url.searchParams.get("usage") === "1" && !machine) account = { backend, profile, usage: true };   // a CLI whose named account is signed in with these controls (registry: `host.structuredSignIn.named`)
     else { json(res, 404, { error: "not_found" }); return true; }
   }
   // Only the one that is asked for is looked up: the host's creates its checklist state, a computer's or a named account's does not need it.
@@ -2144,7 +2151,7 @@ function handleBackendLogin(req: IncomingMessage, res: ServerResponse, url: URL,
  * is ever run; `POST …/cancel` `{}` stops the running one. Every answer is no-store.
  */
 const HOST_INSTALL_STATUS: Readonly<Record<string, number>> = { not_allowed: 403, unsupported: 400, already: 409, not_installed: 409, up_to_date: 409, version_unreadable: 409, cli_self_updating: 409,
-  not_npm: 409, still_npm: 409, no_npm_copy: 409, npm_busy: 409, busy: 409, shutting_down: 503, failed: 500 };
+  not_npm: 409, still_npm: 409, no_npm_copy: 409, npm_busy: 409, codex_standalone_unverified: 409, codex_agents_running: 409, busy: 409, shutting_down: 503, failed: 500 };
 function handleHostInstall(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -3258,7 +3265,10 @@ export function handleWebRequest(
     const { levels, effort, source } = ctx.effortOptionsFor(instance, model || null);
     // `model`: the one saved for the agent (empty: it follows the default), so the page can tell a model it has not saved yet.
     const saved = (ctx.fleetConfig!.instances[instance] as { model?: unknown }).model;
-    json(res, 200, { instance, levels, effort, source, model: typeof saved === "string" ? saved : "" });
+    const savedModel = typeof saved === "string" ? saved : "";
+    // M-4466: with none set, the level the running CLI reports (for "Default (high)"); not for a model not saved yet.
+    const observed = !effort && (!model || model.trim() === savedModel.trim()) ? ctx.observedEffortFor?.(instance) ?? null : null;
+    json(res, 200, { instance, levels, effort, source, model: savedModel, ...(observed ? { observed } : {}) });
     return true;
   }
 
@@ -3795,8 +3805,8 @@ export function handleWebRequest(
     return true;
   }
   // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
-  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) {
-    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete" || path === "/ui/secrets/level" || path === "/ui/secrets/hub-delete" || path === "/ui/secrets/hub-mode"))) {
+    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/hub-delete" ? "hub-delete" : path === "/ui/secrets/hub-mode" ? "hub-mode" : path === "/ui/secrets/level" ? "level" : path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
     return true;
   }
 
@@ -4874,17 +4884,27 @@ export function handleWebRequest(
   // M-4350 (sub-topic chats §3): what a delete would discard, asked by the delete dialogs before they ask the person.
   const changesMatch = path.match(/^\/ui\/instances\/(.+)\/worktree-changes$/);
   if (method === "GET" && changesMatch) {
+    const admission = adminAdmissionOf(req, url, ctx);
+    if (!admission || guestRequestOf(req)) { json(res, 403, { error: "admin_required" }); return true; }
     const name = decodeURIComponent(changesMatch[1]);
     const config = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, name) ? ctx.fleetConfig.instances[name] : undefined;
     if (!config) { json(res, 404, { error: `Instance not found: ${name}` }); return true; }
-    void worktreeChanges(config, ctx.getInstanceDir(name)).then(
-      (w) => json(res, 200, w ? { worktree: true, changes: w.changes } : { worktree: false, changes: 0 }),
-      () => json(res, 200, { worktree: true, changes: null }));
+    const finish = (result: { worktree: boolean; changes: number | null; preview?: string }) => {
+      if (adminAdmissionOf(req, url, ctx) !== admission) { json(res, 403, { error: "admin_required" }); return; }
+      json(res, 200, result);
+    };
+    void worktreeChanges(config, ctx.getInstanceDir(name), undefined, true).then(
+      (w) => finish(w ? { worktree: true, changes: w.changes, preview: w.preview } : { worktree: false, changes: 0 }),
+      () => finish({ worktree: true, changes: null }));
     return true;
   }
 
   const deleteMatch = path.match(/^\/ui\/instances\/(.+)\/delete$/);
   if (method === "POST" && deleteMatch) {
+    // A confirmed Settings replay has its own execution permit, rechecked by permitWebContinuation.
+    const execution = isSettingsReplay(req) ? settingsRequestExecution(req) : undefined;
+    const admission = execution ? null : adminAdmissionOf(req, url, ctx);
+    if ((!execution && !admission) || guestRequestOf(req)) { json(res, 403, { error: "admin_required" }); return true; }
     const name = decodeURIComponent(deleteMatch[1]);
     if (!ctx.fleetConfig?.instances[name]) {
       json(res, 404, { error: `Instance not found: ${name}` });
@@ -4894,13 +4914,13 @@ export function handleWebRequest(
       try {
         const body = await parseBody(req);
         if (!permitWebContinuation(req, res, ctx)) return;
+        if (!execution && adminAdmissionOf(req, url, ctx) !== admission) { json(res, 403, { error: "admin_required" }); return; }
         if (body.confirm !== `delete ${name}`) {
           json(res, 400, { error: `Confirmation required: { "confirm": "delete ${name}" }` });
           return;
         }
-        const execution = settingsRequestExecution(req);
         // M-4350: the dialog showed the worktree's uncommitted changes and the person chose to delete anyway.
-        const authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: body.discard_changes === true });
+        const authorization = authorizeDashboardRemoval(body.discard_changes === true, body.worktree_preview);
         // The same removal as delete_instance: the agent, then its own topic (the user's default), said truthfully.
         let topic: TopicDeleteOutcome | null = null;
         if (ctx.removeInstanceAndTopic) {
@@ -4946,6 +4966,9 @@ export function handleWebRequest(
     // Context: aligned with /ctx — resolveInstanceContext, not statusline
     const { context } = resolveInstanceContext(ctx.dataDir, name, backend, { source: ctx.getPaneContextSource?.(name) });
     const context_pct = context; // null when unavailable, not 0
+    // M-4428: the window, the tokens in use and Claude's last automatic compaction (the status row's rule).
+    const contextWindow = context_pct == null ? {} : contextFacts(backend, { statusline,
+      autocompact: backend === "claude-code" ? readAutocompactCached(ctx.getInstanceDir(name)) : null });
     // Model: Claude Code has live statusline, others use the effective resolver (aligned with /ctx).
     const statuslineModel = backend === "claude-code" ? readStatuslineModel(ctx.dataDir, name) : null;
     const resolved = ctx.resolveInstanceModel?.(name);
@@ -4957,6 +4980,8 @@ export function handleWebRequest(
     const effortResolved = ctx.resolveInstanceEffort?.(name);
     const effort = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.effort ?? null);
     const effort_source = (effortStrategy === "unsupported" || isAgy) ? null : (effortResolved?.source ?? "unset");
+    // M-4466: none set, the level the CLI reports in use (Details shows it as that level (default)).
+    const effort_observed = effort_source === "unset" ? ctx.observedEffortFor?.(name) ?? null : null;   // a ClassicBot room's too (Prism on #5211)
 
     // The instance's other fleet.yaml fields this read shows (the context's type names only the ones it always needed).
     const more = config as { tags?: unknown; channel_id?: unknown; general_topic?: unknown };
@@ -4984,11 +5009,13 @@ export function handleWebRequest(
       ...(room ? { room: { name: room.name, channel_id: room.channel_id, adapter_id: room.adapter_id } } : {}),
       backend,
       context_pct,
+      ...contextWindow,
       model,
       model_source,
       ...(backend === "claude-code" ? { model_observation: ctx.modelObservationForInstance?.(name) ?? null } : {}),
       effort,
       effort_source,
+      ...(effort_observed ? { effort_observed } : {}),
       statusline,
       recent_activity: instanceActivity.slice(0, 20),
       // M-3522: the files the agent's CLI loads every session and their sizes (stat only), for the Details card.
@@ -5928,8 +5955,9 @@ const secretSavesByServer = new WeakMap<WebApiContext, Map<string, { at: number;
  * into an answer, a log, the chat's history, the channel, the search index or the receipt. The agent gets one line
  * (its name and path), delivered as the person, the line being all any of those keep.
  */
-function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete"): void {
+function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete" | "level" | "hub-mode" | "hub-delete"): void {
   const arrival = webAuthorityOf(req, url, ctx);
+  const priorPerson = op === "list" || op === "hub-delete" || op === "hub-mode" ? webPersonOf(req, url, ctx)?.key : undefined;
   const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
   void (async () => {
     let body: Record<string, unknown> = {};
@@ -5966,8 +5994,42 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       const code = err instanceof AgentSecretError ? err.code : "write";
       return [code === "exists" ? 409 : code === "refused" ? 403 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
     };
+    const proofs = () => ctx.hubSecretProofs?.(instance) ?? { directProof: false, roomProof: false };
+    const reception = hubReception(store, proofs);
+    const stillOwner = () => ctx.fleetConfig?.instances[instance] === cfg && !ctx.agentSecretWritesHeld?.() &&
+      confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance)).authority.kind === "web-verified" &&
+      webPersonOf(req, url, ctx)?.key === person.key;
+    const cleanup = () => hubSecretCleanup(ctx.dataDir, ctx.fleetConfig!.instances, instance, stillOwner);
+    if (op === "hub-delete" || op === "hub-mode") {
+      if (!priorPerson || priorPerson !== person.key) return answer(403, { error: "secret_not_verified" });
+      try {
+        if (op === "hub-delete") {
+          const { segment, name, revision } = body;
+          if (typeof segment !== "string" || typeof name !== "string" || typeof revision !== "string") return answer(400, { error: "invalid_body" });
+          cleanup().remove(segment, name, revision);
+          return answer(200, { ok: true });
+        }
+        const policy = reception.update(body.policy, stillOwner);
+        answer(200, { policy });
+      } catch (err) { answer(...refused(err)); }
+      return;
+    }
     if (op === "list") {
-      try { answer(200, { secrets: store.list(!held) }); } catch (err) { answer(...refused(err)); }
+      let hubReceptionView;
+      try {
+        const policy = reception.current();
+        const proof = proofs();
+        if (policy && (proof.directProof || policy.mode !== "off")) hubReceptionView = { policy, ...proof };
+      } catch { /* A malformed owner policy closes reception without hiding local secrets. */ }
+      let hubSecrets: ReturnType<ReturnType<typeof cleanup>["list"]> = [];
+      try {
+        if (!held && priorPerson === person.key) hubSecrets = cleanup().list();
+      } catch { /* A damaged sender partition must not block local secrets. */ }
+      try { answer(200, { ...(hubSecrets.length ? { hubSecrets } : {}), ...(hubReceptionView ? { hubReception: hubReceptionView } : {}), secrets: store.list(!held, true).map(row => {
+        if (row.state === "broken") return row;
+        const { savedBy, ...info } = row;
+        return { ...info, canLower: savedBy === person.key };
+      }) }); } catch (err) { answer(...refused(err)); }
       return;
     }
     const tell = async (line: string): Promise<boolean> => {
@@ -5989,6 +6051,13 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", text: line, ts, messageId, ...(person.bound ? { from: person.voterKey } : {}) });
       return delivered !== false;
     };
+    if (op === "level") {
+      let updated;
+      try { updated = store.changeLevel(body.name, body.revision, person.key, body.level, body.confirm === true); }
+      catch (err) { answer(...refused(err)); return; }
+      const told = await tell(agentSecretSavedLine(person.name, updated.name, updated.level));
+      answer(200, { updated: true, told }); return;
+    }
     if (op === "delete") {
       try { store.delete(body.name); } catch (err) { answer(...refused(err)); return; }
       const told = await tell(agentSecretDeletedLine(person.name, body.name as string));
@@ -6007,7 +6076,7 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       let saved: ReturnType<typeof store.put>;
       const level = body.level;
       if (level !== undefined && level !== "secret" && level !== "top_secret") return refused(new AgentSecretError("invalid_value"));
-      try { saved = store.put(body.name, value, { replace: body.replace === true, savedBy: person.key, level }); } catch (err) { return refused(err); }
+      try { saved = store.put(body.name, value, { replace: body.replace === true, expectedRevision: typeof body.revision === "string" ? body.revision : undefined, savedBy: person.key, level }); } catch (err) { return refused(err); }
       const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.level));
       return [200, { saved: true, name: saved.name, level: saved.level, told }];
     })();
@@ -6039,7 +6108,12 @@ function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, ur
     if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
     const person = webPersonOf(req, url, ctx);
     if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-    const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
+    if (body.level !== undefined && body.level !== "secret" && body.level !== "top_secret") {
+      answer(400, { error: "secret_request_invalid_value" }); return;
+    }
+    const out = await ctx.answerSecretRequest(String(body.id ?? ""), {
+      adapterId: "web", userId: person.userId, savedBy: person.key, ownerAdapter: webAccountOf(req, url, ctx)?.owner?.adapterId,
+    }, body.value, body.level);
     body.value = undefined;
     if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
     if (out.refused === "updating") {

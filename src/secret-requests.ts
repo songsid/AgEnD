@@ -16,9 +16,16 @@ const HOUR_MS = 60 * 60_000;
 export interface SecretRequestPerson { adapterId: string; userId: string; name: string }
 export interface SecretRequestPlace { adapterId: string; chatId: string; threadId?: string }
 export type SecretRequestState = "open" | "saved" | "expired";
-/** Where an ask is answered: the web chat's field, a Discord form, or a Telegram private chat (§4.2–§4.4). */
+/** Origin of the request. All answers use the verified web form. */
 export type SecretAskWhere = "web" | "discord" | "telegram";
-export interface SecretRequest {
+export interface SecretFormHints {
+  purpose?: string;
+  expects?: string[];
+  reason?: string;
+  level?: "secret" | "top_secret";
+}
+export interface SecretRequest extends SecretFormHints {
+  expectedRevision?: string;
   id: string;
   instance: string;
   name: string;
@@ -33,7 +40,7 @@ export interface SecretRequest {
   messageId?: string;
 }
 /** What a page shows of an ask: never more than this. */
-export interface SecretRequestView { id: string; name: string; for: string; replaces: boolean; state: SecretRequestState }
+export interface SecretRequestView extends SecretFormHints { id: string; name: string; for: string; replaces: boolean; state: SecretRequestState }
 export type SecretRequestRefusal = "pending" | "limit";
 export type SecretClaimRefusal = "gone" | "not_for_you";
 
@@ -46,7 +53,8 @@ export interface SecretRequestsDeps {
 }
 
 export function secretRequestView(r: SecretRequest): SecretRequestView {
-  return { id: r.id, name: r.name, for: r.person.name, replaces: r.replaces, state: r.state };
+  return { ...(r.purpose ? { purpose: r.purpose } : {}), ...(r.reason ? { reason: r.reason } : {}),
+    ...(r.expects ? { expects: r.expects } : {}), ...(r.level ? { level: r.level } : {}), id: r.id, name: r.name, for: r.person.name, replaces: r.replaces, state: r.state };
 }
 
 export class SecretRequests {
@@ -58,7 +66,7 @@ export class SecretRequests {
   constructor(private readonly deps: SecretRequestsDeps) { this.now = deps.now ?? Date.now; }
 
   /** A new ask, or why not: the person has one open from this agent, or the agent asked too often this hour. */
-  create(input: { instance: string; name: string; person: SecretRequestPerson; place: SecretRequestPlace; replaces: boolean }): SecretRequest | { refused: SecretRequestRefusal } {
+  create(input: SecretFormHints & { expectedRevision?: string; instance: string; name: string; person: SecretRequestPerson; place: SecretRequestPlace; replaces: boolean }): SecretRequest | { refused: SecretRequestRefusal } {
     const now = this.now();
     for (const r of this.open.values()) {
       if (r.instance === input.instance && r.person.adapterId === input.person.adapterId && r.person.userId === input.person.userId) return { refused: "pending" };
@@ -86,6 +94,14 @@ export class SecretRequests {
 
   bind(id: string, messageId: string): void { const r = this.open.get(id); if (r) r.messageId = messageId; }
   get(id: string): SecretRequest | undefined { return this.open.get(id); }
+
+  /** A removed instance's open forms cannot save into a future instance with the same name. */
+  forgetInstance(instance: string): SecretRequest[] {
+    const removed = [...this.open.values()].filter(r => r.instance === instance);
+    for (const r of removed) this.end(r.id);
+    this.asked.delete(instance);
+    return removed;
+  }
 
   /** Whether `actor` may answer ask `id` now: the open ask, or why not. Nothing changes (a Discord click asks this). */
   check(id: string, actor: { adapterId: string; userId: string }): SecretRequest | { refused: SecretClaimRefusal; request?: SecretRequest } {

@@ -128,8 +128,8 @@ describe("host lists, as they were", () => {
   // AGEND-136: the commands the dashboard's Update button runs, literally. `{version}` is filled with the newest AUDITED release (src/cli-audited.ts), never "latest".
   it("host.update: the update commands, each with the audited release in it", () => {
     expect(Object.fromEntries(hostIds("update").map(id => [id, hostFacts(id, "update")]))).toEqual({
-      "claude-code": { support: "yes", binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s {version}'" },
-      "codex": { support: "yes", binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release {version}" },
+      "claude-code": { support: "yes", binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s {version}'", nativeMigration: "install" },
+      "codex": { support: "yes", binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release {version}", nativeMigration: "select" },
       "kiro-cli": { support: "yes", binary: "kiro-cli", command: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version {version} --force" },
       "grok": { support: "yes", binary: "grok", command: "curl -fsSL https://x.ai/cli/install.sh | bash -s {version}" },
       "opencode": { support: "yes", binary: "opencode", command: "curl -fsSL https://opencode.ai/install | bash -s -- --version {version}" },

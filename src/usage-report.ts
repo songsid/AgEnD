@@ -11,6 +11,7 @@
  * row (`estimated`), on any total that includes one (`includes_estimates`, with the estimated part of the amount), in
  * the API, on the page and in the CSV. An estimate never mixes silently into a measured number.
  */
+import { agyModelPool } from "./usage/agy-pool.js";
 import { addSpeedInto, emptySpeed, speedBucketFloor, type HourTotals, type Ledger, type SpeedAgg } from "./cache-ledger.js";
 import { PRICES_CHECKED, ratesFor } from "./cache-prices.js";
 import { hourSources, localDate, type UsageDays } from "./usage-rollup.js";
@@ -24,6 +25,7 @@ export interface UsageHourRange {
   toMs: number;
   backend: string;
   profile: string;
+  pool?: string;
 }
 export type UsageRange = { kind: typeof USAGE_RANGES[number] } | { kind: "custom"; from: string; to: string } | UsageHourRange;
 const HOUR_MS = 3_600_000;
@@ -40,7 +42,10 @@ export function usageHourRange(query: URLSearchParams, now = Date.now()): UsageH
       toMs > now + HOUR_MS || toMs - fromMs > WEEK_MS || fromMs < now - 30 * 24 * HOUR_MS ||
       !backend || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(backend) ||
       !profile || profile.length > 128 || /[\u0000-\u001f\u007f]/.test(profile) || profile === "unknown" || profile === "unrecorded") return null;
-  return { kind: "hours", fromMs, toMs, backend, profile };
+  const pool = query.get("pool");
+  if (pool !== null && (backend !== "antigravity" || !pool.trim() || pool.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(pool) || query.getAll("pool").length !== 1)) return null;
+  return { kind: "hours", fromMs, toMs, backend, profile, ...(pool ? { pool } : {}) };
 }
 /** What every amount is, in words — the page, the CSV and the agent tool all carry it. */
 export const usageBasis = (checked = PRICES_CHECKED): string => `API-equivalent at list price (checked ${checked}) — not money spent`;
@@ -237,6 +242,7 @@ export function buildUsageReport(input: UsageInput): UsageReport {
   const inRange = (date: string) => date >= from && date <= to;
   const hours = input.range.kind === "hours" ? input.range : undefined;
   const firstHour = hours ? Math.floor(hours.fromMs / HOUR_MS) * HOUR_MS : 0;
+  const datesByHour = new Map<number, string>();
   const slices: Slice[] = [];
   const notMeasured: UsageReport["notMeasured"] = [];
   const shared: UsageReport["shared"] = [];
@@ -259,11 +265,19 @@ export function buildUsageReport(input: UsageInput): UsageReport {
       const h = Number(hk);
       if (hours && (h < firstHour || h >= hours.toMs)) continue;
       if (h <= i.days.checkpoint) continue;                 // already in the rollup: counted once (§5.2)
-      const date = localDate(h, input.zone);
+      let date = datesByHour.get(h);
+      if (date === undefined) {
+        date = localDate(h, input.zone);
+        datesByHour.set(h, date);
+      }
       if (!inRange(date)) continue;
       for (const src of hourSources(hour)) {
         if (hours && (src.backend !== hours.backend || src.profile !== hours.profile)) continue;
-        for (const [mk, tot] of Object.entries(src.m)) slices.push({ ...base, backend: src.backend, writesReported: !WRITES_UNREPORTED.has(src.backend) || writesSeen, date, zone: input.zone, profile: src.profile, ...splitKey(mk), tot, reasoning: src.r[mk] ?? 0, cost: src.c[mk] ?? 0, speed: src.s[mk] });
+        for (const [mk, tot] of Object.entries(src.m)) {
+          const key = splitKey(mk);
+          if (hours?.pool && agyModelPool(key.model) !== hours.pool) continue;
+          slices.push({ ...base, backend: src.backend, writesReported: !WRITES_UNREPORTED.has(src.backend) || writesSeen, date, zone: input.zone, profile: src.profile, ...key, tot, reasoning: src.r[mk] ?? 0, cost: src.c[mk] ?? 0, speed: src.s[mk] });
+        }
       }
     }
   }

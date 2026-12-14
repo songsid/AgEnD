@@ -4,6 +4,7 @@
  * and `launchctl` on PATH are stubs; npm's prefix is a scratch directory — nothing real is installed or restarted.
  */
 import { spawnSync } from "node:child_process";
+import { readUpdateProgress } from "../src/update-marker.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,8 @@ interface Case {
   pathNode: string;
   /** A chat-started /update: the fleet wrote the progress marker before spawning `agend update`. */
   chat?: boolean;
+  /** Another updater's in-progress record on this home, with no receipt for this run. */
+  foreign?: boolean;
   /** The npm prefix is not writable: nvm's npm installs, on the Node 22 nvm selects (this version, and its npm's answer). */
   nvm?: { node: string; manifest: Record<string, unknown> | null };
 }
@@ -104,16 +107,25 @@ exec '${process.execPath}' "$@"
     writeFileSync(join(home, ".nvm", "nvm.sh"), `nvm() { case "$1" in install) echo "nvm install $2" >> '${log}'; return 0;; use) PATH='${nvmBin}':"$PATH"; export PATH;; esac; }\n`);
   }
   const marker = join(agendHome, "update-in-progress.json");
-  if (c.chat) writeFileSync(marker, JSON.stringify({ startedAt: Date.now(), pid: 1, progress: { stage: "starting", target: { adapterId: "tg", chatId: "c", messageId: "m" } } }));
+  // The fleet's launch names its receipt (the record's startedAt; Prism #5177): a refused updater fails only that record.
+  // `foreign`: a record that isn't this launch's (another updater's) — never written.
+  const startedAt = Date.now();
+  // The record's writer: the launching fleet (a pid no process has, #4858), which holds fleet.lock for a chat launch — a
+  // launch's receipt is written while its writer is still that fleet.
+  const LAUNCHER = 4_200_027;
+  if (c.chat || c.foreign) writeFileSync(marker, JSON.stringify({ startedAt, pid: LAUNCHER, progress: { stage: "starting", target: { adapterId: "tg", chatId: "c", messageId: "m" } } }));
+  if (c.chat) writeFileSync(join(agendHome, "fleet.lock"), JSON.stringify({ pid: LAUNCHER, nonce: "a".repeat(32), createdAt: new Date().toISOString(), role: "fleet" }) + "\n");
   const r = spawnSync(process.execPath, [join(pkg, "dist", "cli.js"), "update"], {
-    env: { ...process.env, AGEND_ALLOW_TEST_FLEET_CONTROL: "1", AGEND_INSTANCE_NAME: "", HOME: home, AGEND_HOME: agendHome, PATH: `${bin}:/usr/bin:/bin`, npm_config_prefix: home },
+    env: { ...process.env, AGEND_ALLOW_TEST_FLEET_CONTROL: "1", AGEND_INSTANCE_NAME: "", HOME: home, AGEND_HOME: agendHome, PATH: `${bin}:/usr/bin:/bin`, npm_config_prefix: home,
+      ...(c.chat ? { AGEND_UPDATE_LAUNCH_RECEIPT: String(startedAt) } : {}) },
     encoding: "utf8", timeout: 60_000,
   });
   const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
   return {
     r, calls, out: `${r.stdout}\n${r.stderr}\n${calls.join("\n")}`,
     installs: calls.filter(x => / install -g /.test(x)),
-    marker: existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")) : null,
+    // As every reader sees it: a launch's receipt-scoped outcome projected onto its record (Prism #5177).
+    marker: existsSync(marker) ? (readUpdateProgress(agendHome) ?? JSON.parse(readFileSync(marker, "utf8"))) : null,
   };
 }
 const pinsFor = (id: string | null) => (id ? { [`@songsid/agend-node-${id}`]: "22.23.3" } : {});
@@ -146,6 +158,13 @@ describe("#1441 B: cross-minor beta → next beta, decided before anything is to
     expect(marker.progress.stage).toBe("failed");
     expect(marker.progress.failedStage).toBe("starting");                     // it never reached "downloading"
     expect(marker.progress.error).toMatch(/^Not updated: v2\.3\.0-beta\.1 needs Node >=24; .*Nothing was changed\.$/);
+  });
+
+  it("Prism #5177: the same refusal with another updater's record on the home (no receipt for this run): that record isn't written", { timeout: 60_000 }, () => {
+    const { r, installs, marker, out } = update({ manifest: { version: "2.3.0-beta.1", engines: { node: ">=24" }, optionalDependencies: {} }, pathNode: "20.19.0", foreign: true });
+    expect(r.status, out).toBe(1);
+    expect(installs).toEqual([]);
+    expect(marker.progress, out).toEqual({ stage: "starting", target: { adapterId: "tg", chatId: "c", messageId: "m" } });
   });
 
   it("the registry answers for another version than the one being installed: not a verdict — installs as before", { timeout: 60_000 }, () => {

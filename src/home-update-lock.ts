@@ -24,8 +24,15 @@ const NAME = "home update lock";
 export const homeUpdateLockPath = (home: string): string => join(home, HOME_UPDATE_LOCK_FILE);
 
 /** `agend update`: take the home lock for this update of the install under `installPrefix`. */
-export function acquireHomeUpdateLock(home: string, update: { spec: string; installPrefix: string }, deps: InstallLockDeps) {
-  return acquireInstallLock(home, { spec: update.spec, agendHome: home, installPrefix: update.installPrefix }, deps, { file: HOME_UPDATE_LOCK_FILE, name: NAME });
+export function acquireHomeUpdateLock(home: string, update: { spec: string; installPrefix?: string }, deps: InstallLockDeps) {
+  // No installPrefix (a checkout, Prism #5177): the record names none, and a fleet start beside it is admitted with a note.
+  return acquireInstallLock(home, { spec: update.spec, agendHome: home, ...(update.installPrefix !== undefined ? { installPrefix: update.installPrefix } : {}) }, deps, { file: HOME_UPDATE_LOCK_FILE, name: NAME });
+}
+
+/** Prism #5177: does this process hold the home update lock right now (the lock file's live holder is this pid)? */
+export function holdsHomeUpdateLock(home: string, pid: number, deps: Pick<InstallLockDeps, "processStart" | "exists" | "startTicks" | "bootId">): boolean {
+  const holder = homeUpdateLockHolder(home, deps);
+  return holder.state === "live" && holder.record.pid === pid;
 }
 
 export type HomeLockHolder =

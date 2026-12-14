@@ -23,7 +23,8 @@ import { scanJsonl } from "./cache-scan.js";
 import { addSpeed, addTurn, claudeLine, codexLine, codexRebuild, emptyLedger, grokLine, museLine, KEEP_DAYS, pruneLedger, reviveLedger, type FileCursor, type Ledger, type TranscriptKind } from "./cache-ledger.js";
 import { analyzeLedger, type InstanceAnalysis } from "./cache-analysis.js";
 import { PRICES_CHECKED, PRICE_SOURCES } from "./cache-prices.js";
-import { addCoverage, carryPruned, foldHours, pruneDays, readDays, readLifetime, writeDays, type UsageDays, type UsageLifetime } from "./usage-rollup.js";
+import { addCoverage, carryPruned, emptyDays, foldHours, pruneDays, readDays, readLifetime, writeDays, type UsageDays, type UsageLifetime } from "./usage-rollup.js";
+import type { UsageHourRange } from "./usage-report.js";
 import { officeLevels, type OfficeLevel } from "./office-levels.js";
 import type { KiroScanInput, KiroScanOutput } from "./kiro-usage-scan.js";
 import type { KiroHistoryInput, KiroHistoryOutput } from "./kiro-history-scan.js";
@@ -68,7 +69,7 @@ export interface CacheServiceOptions {
   /** One OpenCode scan (default: on a worker thread, kiro-usage-run.ts; tests run it in-process). */
   opencodeScan?(input: OpencodeScanInput): Promise<OpencodeScanOutput>;
   /** #2122 §10 step 6: Antigravity's conversation databases' directory; absent: Antigravity is not read. */
-  antigravityDir?(): string;
+  antigravityDir?(profile: string): string;
   /**
    * agy's version as AgEnD's cached CLI probe recorded it (never a probe from here); null: not known yet. Only a version
    * the field map is checked on is read (antigravityUsageSupported).
@@ -330,7 +331,8 @@ export class CacheService {
     for (const i of insts) {
       const kind = kindOf(i.backend);
       if (!kind) continue;
-      const keys = kind === "claude" ? [`claude|${this.o.claudeKey(i.workingDirectory)}`] : (await cwdKeys(i.workingDirectory)).map((k) => `${kind}|${k}`);
+      const source = kind === "antigravity" ? `antigravity:${i.profile ?? "default"}` : kind;
+      const keys = kind === "claude" ? [`claude|${this.o.claudeKey(i.workingDirectory)}`] : (await cwdKeys(i.workingDirectory)).map((k) => `${source}|${k}`);
       for (const k of keys) groups.set(k, [...(groups.get(k) ?? []), i.name]);
     }
     const out = new Map<string, string[]>();
@@ -426,7 +428,7 @@ export class CacheService {
     const kiro = await this.kiroPass(insts.filter((i) => kindOf(i.backend) === "kiro" && !shared.has(i.name)), cutoff, budget);
     budget -= kiro.read;
     await this.opencodePass(insts.filter((i) => kindOf(i.backend) === "opencode" && !shared.has(i.name)), cutoff);
-    await this.antigravityPass(insts.filter((i) => kindOf(i.backend) === "antigravity" && !shared.has(i.name)), cutoff);
+    await this.antigravityPass(insts, shared, cutoff);
     behindBytes += kiro.behindBytes; behindFiles += kiro.behindSources;
     for (const inst of insts) {
       // Warm ledger reads can resolve in microtasks. Let pending I/O run between complete instances.
@@ -471,6 +473,8 @@ export class CacheService {
       const spans = kind === "codex" && inst.profileTimelinePath ? await readProfileTimeline(inst.profileTimelinePath) : null;
       const profileOf = spans && spans.length ? (t: number) => profileAt(spans, t) : inst.profile;
       if (!this.unread.has(inst.name)) for (const [path, cursor] of Object.entries(ledger.files)) {
+        // Only the Antigravity directory scan can retire a database cursor, even after a backend switch.
+        if (cursor.kind === "antigravity") continue;
         if (!listed.has(path) && !(cursor.kind === "claude" && (cursor.profileSwitchAt ?? 0) >= cutoff)) {
           delete ledger.files[path]; this.dirty.add(inst.name);
         }
@@ -704,21 +708,57 @@ export class CacheService {
   }
 
   /** Antigravity database → its signature and workspace, as the last scan saw them (antigravity-usage-scan.ts). */
-  private antigravityIndex: AntigravityScanInput["index"] = Object.create(null);
+  private readonly antigravityIndexes = new Map<string, AntigravityScanInput["index"]>();
   /**
-   * #2122 §10 step 6: one Antigravity scan for these instances (on a worker thread), its generations added to their
+   * #2122 §10 step 6: one Antigravity scan per configured account (on a worker thread), its generations added to their
    * ledgers. As the Kiro pass: a failed scan reads nothing and covers no one, and keeps every cursor.
    */
-  private async antigravityPass(insts: CacheInstance[], cutoff: number): Promise<void> {
-    const dir = this.o.antigravityDir?.();
-    if (!insts.length || !dir || !this.reads("antigravity")) return;
+  private async antigravityPass(insts: CacheInstance[], shared: Map<string, string[]>, cutoff: number): Promise<void> {
+    if (!this.o.antigravityDir || !insts.some(i => i.backend === "antigravity") || !this.reads("antigravity")) return;
+    const groups = new Map<string, CacheInstance[]>();
+    for (const inst of insts) {
+      if (inst.backend !== "antigravity" || shared.has(inst.name)) continue;
+      const profile = inst.profile ?? "default";
+      const dir = this.o.antigravityDir(profile);
+      if (!groups.has(dir)) groups.set(dir, []);
+      groups.get(dir)!.push(inst);
+    }
+    for (const dir of this.antigravityIndexes.keys()) if (!groups.has(dir)) this.antigravityIndexes.delete(dir);
+    if (!groups.size) return;
+    // A generation belongs to one database even when the workspace changes hands. Rebuild the
+    // high-water marks from the same durable ledgers as the counts, including former owners.
+    const consumed = new Map<string, AntigravityScanInput["instances"][number]["cursors"]>();
+    for (const dir of groups.keys()) consumed.set(dir, Object.create(null));
+    for (const inst of insts) {
+      const ledger = await this.ledgerFor(inst);
+      for (const [key, f] of Object.entries(ledger.files)) {
+        if (f.kind !== "antigravity" || !key.startsWith("agy:") || f.sig === undefined) continue;
+        const cursors = consumed.get(dirname(key.slice(4)));
+        if (cursors && (!cursors[key] || (f.after ?? -1) > cursors[key]!.after)) {
+          cursors[key] = { sig: f.sig, after: f.after ?? -1 };
+        }
+      }
+    }
+    for (const [dir, group] of groups) {
+      if (this.closing || this.stopped) break;
+      // Never attribute another account through an alias, or prune cursors during an outage.
+      if (await realpath(dir).catch(() => null) !== resolve(dir)) {
+        for (const i of group) this.unread.add(i.name);
+        continue;
+      }
+      await this.scanAntigravityDirectory(dir, group, cutoff, consumed.get(dir)!);
+    }
+  }
+
+  private async scanAntigravityDirectory(dir: string, insts: CacheInstance[], cutoff: number,
+    cursors: AntigravityScanInput["instances"][number]["cursors"]): Promise<void> {
     const ledgers = new Map<string, Ledger>();
-    const input: AntigravityScanInput = { dir, cutoff, index: this.antigravityIndex, instances: [] };
+    const input: AntigravityScanInput = { dir, cutoff, index: this.antigravityIndexes.get(dir) ?? Object.create(null), instances: [] };
+    // A profile switch must retain the other directory's cursor for the switch back.
+    const belongs = (key: string) => key.startsWith("agy:") && dirname(key.slice(4)) === dir;
     for (const inst of insts) {
       const ledger = await this.ledgerFor(inst);
       ledgers.set(inst.name, ledger);
-      const cursors: AntigravityScanInput["instances"][number]["cursors"] = Object.create(null);
-      for (const [k, f] of Object.entries(ledger.files)) if (f.kind === "antigravity" && f.sig !== undefined) cursors[k] = { sig: f.sig, after: f.after ?? -1 };
       input.instances.push({ name: inst.name, cwds: await cwdKeys(inst.workingDirectory), cursors });
     }
     let out: AntigravityScanOutput;
@@ -729,7 +769,7 @@ export class CacheService {
       for (const i of insts) this.unread.add(i.name);
       return;
     }
-    this.antigravityIndex = out.index;
+    this.antigravityIndexes.set(dir, out.index);
     const byName = new Map(insts.map((i) => [i.name, i]));
     for (const r of out.instances) {
       await yieldToEventLoop();
@@ -737,8 +777,8 @@ export class CacheService {
       if (!inst || !ledger) continue;
       if (r.failed) this.unread.add(r.name);
       else {
-        const live = new Set(r.live);
-        for (const [k, f] of Object.entries(ledger.files)) if (f.kind === "antigravity" && !live.has(k)) { delete ledger.files[k]; this.dirty.add(r.name); }
+        // A database may still exist but belong to a different workspace in this pass.
+        for (const [k, f] of Object.entries(ledger.files)) if (f.kind === "antigravity" && belongs(k) && !out.index[k.slice(4)]) { delete ledger.files[k]; this.dirty.add(r.name); }
       }
       for (const u of r.updates) {
         const cur: FileCursor = ledger.files[u.key] ??= { kind: "antigravity", ino: 0, offset: 0 };
@@ -999,7 +1039,7 @@ export class CacheService {
    * #2122: what the usage report reads — each instance's ledger and rollup as they are now, or why it has none. Never
    * reads a transcript (a catch-up is started, not waited for).
    */
-  async usageData(): Promise<{ scanning: CacheReport["scanning"]; instances: Array<{ inst: CacheInstance; status: InstanceReport["status"]; with?: string[]; ledger: Ledger; days: UsageDays }> }> {
+  async usageData(hours?: UsageHourRange): Promise<{ scanning: CacheReport["scanning"]; instances: Array<{ inst: CacheInstance; status: InstanceReport["status"]; with?: string[]; ledger: Ledger; days: UsageDays }> }> {
     this.start();
     void this.kick();
     const insts = this.o.instances();
@@ -1012,8 +1052,23 @@ export class CacheService {
       // and prunes it from the ledger later, so both copies hold it (the report counts it once, by the checkpoint) or
       // one does — never neither. Copies, so a pass that runs while the next instance is loaded changes nothing here.
       const live = this.ledgers.get(inst.name)!;
-      const ledger: Ledger = { ...emptyLedger(), hours: structuredClone(live.hours), ...(live.writesSeen ? { writesSeen: true } : {}) };   // what the report reads
-      const days = structuredClone(this.rollups.get(inst.name)!);
+      const rollup = this.rollups.get(inst.name)!;
+      const ledger = emptyLedger();
+      if (live.writesSeen) ledger.writesSeen = true;
+      let days: UsageDays;
+      if (hours) {
+        // Hour reports use the checkpoint but never the daily rows. Keep only the requested whole hours in the snapshot.
+        const hourMs = 3_600_000;
+        const first = Math.floor(hours.fromMs / hourMs) * hourMs;
+        for (const [key, hour] of Object.entries(live.hours)) {
+          const h = Number(key);
+          if (h >= first && h < hours.toMs && h > rollup.checkpoint) ledger.hours[key] = structuredClone(hour);
+        }
+        days = { ...emptyDays(), checkpoint: rollup.checkpoint };
+      } else {
+        ledger.hours = structuredClone(live.hours);
+        days = structuredClone(rollup);
+      }
       // `status` is about collecting now; what it measured before (another backend, a directory it did not share yet)
       // is in `ledger` and `days` either way.
       const kind = kindOf(inst.backend), others = shared.get(inst.name);

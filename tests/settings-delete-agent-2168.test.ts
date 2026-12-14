@@ -47,6 +47,8 @@ describe("a deleted agent is one line in its confirmation, whatever its config h
       expect(discard.summary.slice(1)).toEqual(["fleet.instances.indexer: deleted, discarding uncommitted worktree changes"]);
       expect(discard.summary_i18n![1]!.parts.at(-1)).toEqual({ key: "settings_confirm.summary.deleted_discarding", args: [] });
       expect(discard.fingerprint).not.toBe(keep.fingerprint);
+      const reviewed = (preview: string) => prepareSettingsEffect(method, path, { ...base, discard_changes: true, worktree_preview: preview }, { config: config() as any, classic: {} }).diff!;
+      expect(reviewed("a".repeat(64)).fingerprint).not.toBe(reviewed("b".repeat(64)).fingerprint);
     });
   it("a change that keeps the agent is still walked field by field: an unknown free-text field is refused as before", () => {
     expect(() => prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/indexer", { custom_secretish: "x" }, { config: config() as any, classic: {} }))
@@ -168,6 +170,17 @@ describe("confirmed, Settings' DELETE removes the agent the way delete_instance 
     const [name, , opts] = h.removeWithTopic.mock.calls[0]!;
     expect([name, opts.deleteTopic, opts.execution instanceof SettingsExecution]).toEqual(["indexer", true, true]);
     expect(Object.keys(h.cfg.instances)).toEqual(["keep"]);
+  });
+  it("M-4459 binds the reviewed state to held DELETE identity and replay", async () => {
+    const h = harness(), url = "/api/settings/fleet/instances/indexer?discard_changes=1&worktree_preview=";
+    const first = await h.request("DELETE", url + "a".repeat(64), "k1");
+    const other = await h.request("DELETE", url + "b".repeat(64), "k1");
+    expect(other.body.pending_change?.id).not.toBe(first.body.pending_change.id);
+    const fresh = await h.request("DELETE", url + "b".repeat(64), "k2");
+    expect(fresh.status).toBe(202);
+    expect(fresh.body.pending_change.id).not.toBe(first.body.pending_change.id);
+    await h.store.decide(first.body.pending_change.id, "confirm", { label: "F", current: () => true });
+    expect(h.remove.mock.calls[0]![1]).toMatchObject({ expectedWorktree: "a".repeat(64) });
   });
   it("M-4350: ?discard_changes=1 reaches the removal as the person's choice; without it the removal is told to keep work", async () => {
     for (const [target, discard] of [["/api/settings/fleet/instances/indexer?discard_changes=1", true], ["/api/settings/fleet/instances/indexer", false]] as const) {

@@ -11,6 +11,7 @@
  *         launch's own re-proof) an update in progress.
  * Every probe is bounded and read-only; a check that can't be evaluated is absent, never passing.
  */
+import { timingSafeEqual } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import type { PreflightCheck } from "./update-readiness.js";
 import { serviceDefinitionAgendHome, systemdWords } from "./service-installer.js";
@@ -40,7 +41,7 @@ export interface HostDeps {
   /** Bytes free to this user on the filesystem holding `path` (statfs), or null. */
   freeBytes(path: string): Promise<number | null>;
   /** Who holds an owned lock file (home-update-lock.ts lockHolderAt). */
-  lockHolder(path: string): { state: "free" | "unreadable" } | { state: "live" | "stale" | "unknown"; record: { pid: number } };
+  lockHolder(path: string): { state: "free" | "unreadable" } | { state: "live" | "stale" | "unknown"; record: { pid: number; token?: string } };
   /** An AgEnD update in progress for this home (its progress marker). */
   updateInProgress(home: string): boolean;
   /** The in-progress marker's identity (null: none or unreadable) — which launch it is, and whose (S-252). */
@@ -259,13 +260,21 @@ export async function checkSpace(d: HostDeps, home: string, install: { prefix: s
   return { id: "P6", ok: true };
 }
 
+/** Constant-time equality of two lock tokens; false when either is missing or not a lock token. */
+function sameToken(a: string | undefined, b: string | undefined): boolean {
+  if (typeof a !== "string" || typeof b !== "string" || !/^[0-9a-f]{32,}$/.test(a) || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
 /** P8: a rehearsal or test marker, or another live update. `localOnly`: a launch's own re-proof (its own marker is not another update). */
 /**
  * `ownLaunch` (S-252): the `startedAt` of the marker the fleet wrote for the launch asking now (a web press or a claimed
  * idle update writes it before spawning its updater). That one marker is not another update; any other marker, a held
  * lock or an unresolved journal still is.
  */
-export async function checkQuiet(d: HostDeps, home: string, install: { prefix: string } | null, localOnly: boolean, ownLaunch?: number): Promise<PreflightCheck> {
+export async function checkQuiet(d: HostDeps, home: string, install: { prefix: string } | null, localOnly: boolean, ownLaunch?: number,
+  /** Prism #5177: the home update lock's token the asking updater presented — its own lock, held since it began, isn't another update. */
+  ownHomeLock?: string): Promise<PreflightCheck> {
   if (d.env.AGEND_REHEARSAL === "1" || d.env.AGEND_E2E === "1") return { id: "P8", ok: false, code: "rehearsal", detail: { path: d.env.AGEND_REHEARSAL === "1" ? "AGEND_REHEARSAL" : "AGEND_E2E" } };
   const marker = join(home, ".no-auto-update");
   if (await d.exists(marker)) return { id: "P8", ok: false, code: "rehearsal", detail: { path: marker } };
@@ -274,7 +283,10 @@ export async function checkQuiet(d: HostDeps, home: string, install: { prefix: s
     // A lock that exists but can't be read or parsed (also between its creation and its record being written) is
     // another updater as far as anyone can tell (Prism #4489 3). Only a fleet start's admission fails open on it.
     if (holder.state === "unreadable") return { id: "P8", ok: false, code: "update-running", detail: { path } };
-    if ((holder.state === "live" || holder.state === "unknown") && holder.record.pid !== d.pid) return { id: "P8", ok: false, code: "update-running", detail: { path } };
+    // The asking updater's own home lock (it presents the token only its holder can read; live, and the same token) is not
+    // another update. Any other holder of either lock still is.
+    const askers = path === join(home, ".update.lock") && holder.state === "live" && sameToken(holder.record.token, ownHomeLock);
+    if ((holder.state === "live" || holder.state === "unknown") && holder.record.pid !== d.pid && !askers) return { id: "P8", ok: false, code: "update-running", detail: { path } };
   }
   // M-3770 2.1a: an open, unknown or manual-recovery attempt in the journal is another update as far as anyone can tell.
   const journal = d.journalState(home);

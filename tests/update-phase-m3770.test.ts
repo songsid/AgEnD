@@ -72,9 +72,9 @@ describe("M-3770 2.5 wiring part 1: which update path", () => {
     expect(targetUpdateTx(run({ status: 0, stdout: "not json" }), "npm", "@songsid/agend", "2.5.0")).toBe(0);
   });
 
-  it("no release declares updateTx before the flip (S-261): this package's own is 0, so selection keeps Phase 1", () => {
+  it("S-261 flipped it: this package declares updateTx 1, the lowest this updater drives", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(updateTxOf(pkg)).toBe(0);
+    expect(updateTxOf(pkg)).toBe(1);
     expect(MIN_UPDATE_TX).toBe(1);
   });
 });

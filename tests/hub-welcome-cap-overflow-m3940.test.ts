@@ -1,6 +1,7 @@
 // M-3940: a Hub with every link feature on built a 33-name welcome. Members up to 2.4.0-beta.31 refuse more than 32
 // (the Hub's own encoder refused it first), so every full member fell back to its legacy offer for the rest of its run:
 // Needs you → Close this question answered "unsupported", and Fleet updates, asker names and direct posts were off.
+import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../src/hub/question-withdraw-model.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {randomUUID} from "node:crypto";
 import { hubRig } from "./helpers/hub-rig.js";
@@ -27,8 +28,9 @@ const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected
   agentPicturesV1: true, agentCharactersV1: true,
   features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY,
     HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY] });
-const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true });
-const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY);
+// M-4399: today's Fleet can stop a withdrawn Hub turn (question-withdraw-v1); a 2.4.0-beta.31 member could not.
+const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true, withdraw: true });
+const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_QUESTION_WITHDRAW_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY);
 
 const helloSizes = () => {
   const original = protocol.parseMemberFrame, sizes: number[] = [];
@@ -73,7 +75,7 @@ it.each([["a fixed member", memberFull], ["a 2.4.0-beta.31 member", memberBeta31
 
 it("keeps an older member's welcome at 32 names and gives a fixed member all of them", () => {
   expect(hubWelcomeCapabilities(hubFull, memberBeta31)).toHaveLength(protocol.HUB_WELCOME_MAX);
-  expect(hubWelcomeCapabilities(hubFull, memberBeta31)).toEqual(hubFull.filter(c=>c!==HUB_NO_REPLY_RECEIPT_CAPABILITY&&c!==HUB_ROOM_FILE_COUNT_CAPABILITY).slice(0, protocol.HUB_WELCOME_MAX));
+  expect(hubWelcomeCapabilities(hubFull, memberBeta31)).toEqual(hubFull.filter(c=>c!==HUB_NO_REPLY_RECEIPT_CAPABILITY&&c!==HUB_ROOM_FILE_COUNT_CAPABILITY&&c!==HUB_QUESTION_WITHDRAW_CAPABILITY).slice(0, protocol.HUB_WELCOME_MAX));
   expect(hubWelcomeCapabilities(hubFull, memberFull)).toEqual(hubFull);
 });
 

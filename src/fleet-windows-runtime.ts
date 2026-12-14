@@ -45,6 +45,7 @@ export interface FleetWindowsRuntimeHost {
   projectRequestContextOutput?(instance:string,task:NativeExecutionResult,completion:ReturnType<FleetWindowsRuntime["requestContextCompletion"]>):Pick<NativeHistoryMessage,"replyTo"|"requestProvenance">|null;
   warn?(message: string,error: unknown): void;
   removed?(name: string,config: InstanceConfig): void;
+  commitRemoval?(name: string, persist: () => void): void;
   machineAvailable?(machineId: string): boolean;
   paneCurrent?(name: string): boolean;
   verifyLocalWorkspace?(cwd: string): void;
@@ -323,7 +324,8 @@ export class FleetWindowsRuntime {
         }
         this.host.save();
       };
-      if(transaction)transaction.mutate(persist);else persist();
+      const commit = () => this.host.commitRemoval ? this.host.commitRemoval(name, persist) : persist();
+      if(transaction)transaction.mutate(commit);else commit();
     }
     catch(error) { fleet.instances[name]=before;for(const report of reports)report.reports_to=name;fleet.teams=teams;this.store.restore(snapshot);throw error; }
     transaction?.complete();

@@ -163,6 +163,9 @@ export class RuntimePanePort implements Pane {
   private async mutate(make: (snapshot: RuntimePaneSnapshot, expectedSeq: number) => RuntimePaneRequest, proof?: PaneInputProof, input = true): Promise<boolean> {
     return this.serialize(async () => {
       this.inputNotSent = false;
+      // M-4399 PR2: the caller's authority, once this pane's queue is ours (the wait for it may have outlived it). A call that
+      // carries it also carries its proof, so nothing below awaits before the request: this one check is at the boundary.
+      if (proof?.current && !proof.current()) { this.inputNotSent = true; this.error = "Pane input withheld: its caller is no longer current"; return false; }
       this.outputLog?.nudge(); // S-351: the pane's answer is on its way, so the output log reads at the fast pace again.
       try {
         if (!this.endpoint.online() || this.closing || this.record.snapshot?.state !== "running" || this.record.pending || this.record.pendingClose) throw Error("Pane input needs reconciliation");

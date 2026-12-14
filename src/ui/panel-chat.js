@@ -22,6 +22,8 @@ import { useLease } from "/assets/app-ctx.js";
 import * as paneContext from "/assets/app-ctx.js";
 import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { machineName } from "/assets/machine-name.js";
+import { contextWindowLines } from "/assets/context-window.js";
+import { effortShown } from "/assets/effort-shown.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
 import { InstanceSwitch } from "/assets/instance-switch.js";
@@ -41,13 +43,13 @@ register("nativecli", {
   "zh-TW": { unverified:"尚未驗證", unverifiedHint:"{0} {1}：AgEnD 還沒在 Windows 面板中測試過這個版本。它仍然可以執行；遇到 AgEnD 認不得的畫面時，會停下來在「需要你」等你處理。" },
 });
 /**
- * The effort chip's text: the effort set, else "auto" (the CLI's own default) for a backend that takes an effort
- * setting (`effort_supported`, sent by the daemon since the always-shown chip), else none. An older daemon sends no
- * `effort_supported`: the chip then shows only for a set effort, as it always did. Kept here, not in the shared
- * instance-nav.js: a tab opened before an upgrade gets this panel with its old shell.
+ * The effort chip's text: the effort set; else the level the CLI reports in use, marked as the default (M-4466,
+ * 「high（預設）」); else "auto" (the CLI's own default) for a backend that takes an effort setting (`effort_supported`,
+ * sent by the daemon since the always-shown chip); else none. An older daemon sends neither: the chip then shows only
+ * for a set effort, as it always did. `word` dresses a level ("high" → "High").
  */
-export function effortChip(inst) {
-  return inst.effort || (inst.effort_supported === true ? "auto" : "");
+export function effortChip(inst, word) {
+  return effortShown(inst, word);
 }
 function nativeCliTag(inst) {
   if (inst.native_cli_verification !== "unverified") return null;
@@ -79,7 +81,7 @@ register("composerMenu", {
 register("secretAsk", {
   en: {
     group: "Ask for a secret", value: "Secret value for {0}", save: "Save", forWho: "Only {0} can answer.",
-    waitDiscord: "Waiting for {0} to answer in Discord.", waitTelegram: "Waiting for {0} to answer in Telegram.", saved: "{0} saved \"{1}\".", ended: "This ask ended.",
+    saved: "{0} saved \"{1}\".", ended: "This ask ended.",
     done: "Saved. The agent was told how to use it.", e_not_for_you: "This ask is for someone else.", e_gone: "This ask has ended.",
     e_invalid_value: "The value must be 1 to 4,000 characters.", e_not_verified: "Only a verified administrator can answer.",
     e_failed: "Couldn't save the secret. Try again.",
@@ -87,7 +89,7 @@ register("secretAsk", {
   },
   "zh-TW": {
     group: "索取機密", value: "{0} 的機密內容", save: "儲存", forWho: "只有 {0} 可以回覆。",
-    waitDiscord: "等待 {0} 在 Discord 回覆。", waitTelegram: "等待 {0} 在 Telegram 回覆。", saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
+    saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
     done: "已儲存，並已告訴 Agent 如何使用。", e_not_for_you: "這次索取的對象是其他人。", e_gone: "這次索取已結束。",
     e_invalid_value: "內容須為 1 到 4,000 個字元。", e_not_verified: "只有已驗證的管理員可以回覆。",
     e_failed: "無法儲存機密，請再試一次。",
@@ -850,6 +852,65 @@ function trimKept(current) {
 }
 const mountedThreads = new Map();
 const keptThreads = new Map();                 // name → { thread, list, sink, lang }
+
+// ── M-4432 (#5162): focus mode — only the messages meant for the person, per chat and per tab, nothing deleted. ──
+register("chatFocus", {
+  en: { onlyForYou: "Only messages for you", switchLabel: "Focus", lead: "Show only messages for you", hidden: "{0} hidden", showAll: "Show all" },
+  "zh-TW": { onlyForYou: "只看給你的訊息", switchLabel: "專注", lead: "只顯示給你的訊息", hidden: "已隱藏 {0} 則", showAll: "顯示全部" },
+});
+const FOCUS_KEY = "agend_chat_focus";
+export const focusStore = createStore({ on: null });
+/** M-4440: one focus state for every chat, kept in this browser (localStorage: another chat, a reload and a new tab keep it). */
+const readFocus = () => { try { return localStorage.getItem(FOCUS_KEY) === "1"; } catch { return false; } };
+export function focusOf() {
+  const { on } = focusStore.get(); return on !== null ? on : readFocus();
+}
+function applyFocus(on) {
+  focusStore.set({ on });
+  // The same rows through the other filter: the reader stays put, and rows that come back are not new (refilter). Every chat
+  // on screen (split view shows two); a kept one off screen is drawn through the filter when it is shown again.
+  for (const name of mountedThreads.keys()) keptThreads.get(name)?.thread.render(rowsOf(name), { refilter: true });
+}
+export function setFocus(on) {
+  try { if (on) localStorage.setItem(FOCUS_KEY, "1"); else localStorage.removeItem(FOCUS_KEY); } catch { /* storage blocked: this page only */ }
+  applyFocus(!!on);
+}
+/** Another tab's (or window's) switch: this page follows, through the same update, without writing it back. */
+const focusSynced = new WeakSet();
+function followFocus(win) {
+  if (!win || focusSynced.has(win) || typeof win.addEventListener !== "function") return;
+  focusSynced.add(win);
+  win.addEventListener("storage", (e) => {
+    if (e && e.key !== FOCUS_KEY && e.key !== null) return;
+    // Against what this page holds (never toggled here: nothing held yet, so the change is applied).
+    const held = focusStore.get().on, on = readFocus(); if (held === null || on !== held) applyFocus(on);
+  });
+}
+/**
+ * For the person: their own messages (sent, sending or failed), the agent's replies to them, and AgEnD's own lines to
+ * them. Not: tool and activity steps, and one agent's messages to another — marked by the server (`crossInstance`); a
+ * row from before that mark is known by what it always was: a status line with an instance link and an arrow label.
+ */
+export const forMe = (x) => {
+  if (!x || x.role === "activity") return false;
+  if (x.role !== "status") return true;
+  if (x.crossInstance === true) return false;
+  return !(Array.isArray(x.links) && x.links.length && / → /.test(String(x.text || "").split("\n")[0]));
+};
+/** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
+function FocusStrip({ name, hidden }) {
+  useStore(focusStore);
+  if (!focusOf()) return null;
+  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
+    <button type="button" class="btn btn-sm" onClick=${() => setFocus(false)}>${t("chatFocus.showAll")}</button></div>`;
+}
+/** The switch under the box (a phone's status line): the same state as the button and the strip. */
+function FocusSwitch({ name }) {
+  useStore(focusStore);
+  const on = focusOf();
+  return html`<button type="button" role="switch" class=${`focus-switch${on ? " on" : ""}`} aria-checked=${on ? "true" : "false"} title=${t("chatFocus.lead")}
+    onClick=${() => setFocus(!on)}><span>${t("chatFocus.switchLabel")}</span><span class="focus-track" aria-hidden="true"><span class="focus-knob"></span></span></button>`;
+}
 /** Tests only: let every kept thread go. */
 export function forgetKeptThreads() { for (const e of keptThreads.values()) letGo(e, true); keptThreads.clear(); }
 function letGo(e, own) { e.thread.dispose(own); e.list.remove(); }
@@ -862,14 +923,25 @@ function threadEntry(name, doc) {
   list.setAttribute("aria-live", "off");
   list.setAttribute("aria-label", t("chat.conversationWith", name));
   const e = { list, sink: null, lang: lang(), thread: null };
+  // M-4432: the button that turns focus on shows while nothing on screen is for the person (and focus is off) — looked
+  // at once per frame, after the thread's own scroll and draw reports.
+  let offerFrame = 0;
+  const askOffer = () => {
+    if (offerFrame) return;
+    offerFrame = (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(() => {
+      offerFrame = 0;
+      const th = e.thread; if (!th || !e.sink?.setOffer) return;
+      e.sink.setOffer(!focusOf() && th.hiddenCount > 0 && !th.inView((x) => forMe(x)));
+    });
+  };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
     setPreviewOptIn, copyText, download: downloadHtml, toggleWrap,
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
-    answerSecretRequest: guestPage() ? undefined : (id, value) => store.answerSecretRequest(name, id, value),   // M-4302 P2
+    openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
@@ -899,6 +971,8 @@ function threadEntry(name, doc) {
     // M-4350 PR 2: a sub-topic line's card (started, closed, a proposal with Start / Not now), and its buttons.
     statusCard: (x) => subTopicCardHtml(x, name),
     subTopicAction: (arg, el) => subTopicThreadAction(arg, el, name),
+    // M-4432: focus mode — its rule, whether it is on, and a jump to a row it hides (focus goes off, the row is shown).
+    focus: { rule: forMe, on: () => focusOf(), onUnhide: () => setFocus(false) },
   });
   e.thread = thread;
   return e;
@@ -936,7 +1010,7 @@ function follow(name, thread) {
   const sync = () => {
     if (activityShown() && !feed) {
       feed = observeActivity(name, {
-        changed: () => thread.render(rowsOf(name)),
+        changed: (liveSteps) => thread.render(rowsOf(name), { liveSteps }),
         streamOn: appStore.get().streamOn,
         polling: () => globalThis.document?.body?.dataset?.webTransport === "poll" || appStore.get().connection === "polling",
         wantThinking: () => activityPrefs.get().thinking,
@@ -952,7 +1026,11 @@ function follow(name, thread) {
   // the agent starting or stopping work redraws the live line (a turn with nothing to show yet is only a "Working…"
   // line, and the reply row that ends it may come first); a status poll that changes nothing here draws nothing.
   let wasBusy = agentBusy(name);
-  offs.push(store.subscribe((instance, kind) => {
+  // Only live receipts and this tab's send event trigger motion. History and redraws never do.
+  offs.push(store.onAgentReply((reply) => {
+    if (reply.instance === name) thread.enter?.(reply);
+  }));
+  offs.push(store.subscribe((instance, kind, sent) => {
     // A fleet-wide status poll says `null`; an activity event, the instance.
     if ((instance === null || instance === name) && wasBusy !== agentBusy(name)) {
       wasBusy = !wasBusy;
@@ -964,7 +1042,10 @@ function follow(name, thread) {
     else if (kind === "page") { thread.render(rowsOf(name), { keep: true }); wantEmojis(store.state.msgs[name]); }
     else if (kind === "progress") thread.progress();                       // an upload moved: its bar, in place
     // Sent while scrolled back past an unloaded newest end: the live chat again, then its end (M-3272).
-    else if (kind === "sent") { if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest()); else thread.jumpLatest(); }
+    else if (kind === "sent") {
+      if (store.pagingState(name).detached) void store.backToLatest(name).then(() => thread.jumpLatest());
+      else { thread.jumpLatest(); if (sent) thread.enter?.(sent); }
+    }
   }));
   offs.push(P() ? P().onChange(() => thread.refreshCards()) : () => {});
   offs.push(panelStore.subscribe(() => thread.refreshCards()));   // a card shows whether the panel has its block
@@ -977,8 +1058,12 @@ function Thread({ name, label = name, th, bindings }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
+  const [offer, setOffer] = useState(false);                                   // M-4432: nothing on screen is for the person
+  const [hidden, setHidden] = useState(0);                                     // M-4432: rows the focus rule hides (the thread counts)
+  const focusOn = useStore(focusStore).on ?? focusOf();
   const [empty, setEmpty] = useState(false);
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
+  const [ask, setAsk] = useState(null);
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
   useLayoutEffect(() => { keptThreads.get(name)?.list.setAttribute("aria-label",t("chat.conversationWith",label)); },[name,label]);
   useLayoutEffect(() => {
@@ -987,6 +1072,7 @@ function Thread({ name, label = name, th, bindings }) {
     // Kept only while it can be shown as it is: the same language, and this page's own document.
     if (e && (e.lang !== lang() || e.list.ownerDocument !== doc)) { letGo(e, true); keptThreads.delete(name); e = undefined; }
     const owner = {}; mountedThreads.set(name, owner);
+    followFocus(doc.defaultView ?? globalThis.window);                        // M-4440: focus is one state in this browser
     const kept = !!e;
     if (e) keptThreads.delete(name);
     else e = threadEntry(name, doc);
@@ -996,7 +1082,7 @@ function Thread({ name, label = name, th, bindings }) {
     const shownAt = now();
     const thread = e.thread, sc = scroller.current, ls = e.list;
     ls.setAttribute("aria-label",t("chat.conversationWith",label));
-    e.sink = { setJump, setEmpty };
+    e.sink = { setJump, setEmpty, setAsk, setOffer, setHidden };
     host.current.append(ls);
     thread.attach(sc);
     th.current = thread;
@@ -1086,7 +1172,10 @@ function Thread({ name, label = name, th, bindings }) {
     const linked = /^#m=([0-9a-f]{1,32}-\d{1,15})$/.exec(pane.hash || "");
     if (linked) void th.current?.jumpTo(linked[1]);
   }, [name, pane?.hash]);
-  return html`<${Fragment}><div class="scroller" ref=${scroller}>
+  return html`<${Fragment}>
+    ${ask?.name === name && html`<${SecretDialog} key=${ask.request.id} instance=${name} label=${label} request=${ask.request} onClose=${() => setAsk(null)} />`}
+    <${FocusStrip} name=${name} hidden=${hidden} />
+    <div class="scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}
@@ -1094,7 +1183,9 @@ function Thread({ name, label = name, th, bindings }) {
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
       <${Icon} name="down" size=${16} /><span class="jump-text">${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</span>${
-        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}</div>
+        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}${
+      /* M-4432: nothing on screen is for the person (and focus is off): the way into focus mode, above 最新. */
+      offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
   </${Fragment}>`;
 }
 
@@ -1128,7 +1219,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${QuickActions} name=${name} inst=${inst} lease=${lease} />
     ${s.waking[name] ? html`<p class="send-waking" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus>${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${t(supportsInstanceFeature(inst,"commands") ? touchScreen() ? "chat.composerHintTouch" : "chat.composerHint" : touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`}
   </div></div></div>`;
 }
@@ -1423,7 +1514,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
       : commands ? html`<button type="button" class="chat-meta-left chat-meta-model" title=${t("chat.chipModel", label)} aria-label=${t("chat.chipModel", label)}
           onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}><span>${label}${tail}</span><span class="chev" aria-hidden="true">⌄</span></button>`
       : html`<span class="chat-meta-left" data-composer-focus><span data-composer-focus>${label}${tail}</span></span>`}
-    <span class="chat-meta-right" data-composer-focus>${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
+    <span class="chat-meta-right" data-composer-focus><${FocusSwitch} name=${name} />${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
       onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
@@ -1739,13 +1830,13 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
 function ComposerTools({ name, inst, lease, short = false }) {
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
-  const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortWord(effortChip(inst)) : null;
+  const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortChip(inst, effortWord) : null;
   const full = modelLabel(inst?.model || modelText(inst || {}));
   const model = short ? shortModelName(full) : full;
   const pickLabel = effort ? `${full} · ${effort}` : full;   // the whole name is its title and accessible name
   return html`<span class="composer-tools">
     ${pct != null && pct >= 50 ? html`<button type="button" class=${`ctx-ring${pct >= 70 ? " warn" : ""}`} ref=${(el) => el?.style?.setProperty("--pct", String(pct))}
-      title=${t("chat.chipContext", pct)} aria-label=${t("chat.chipContext", pct)} onClick=${() => run("ctx")}><span class="ctx-dial" aria-hidden="true"><span class="ctx-pct">${pct}</span></span></button>` : null}
+      title=${[t("chat.chipContext", pct), ...contextWindowLines(inst, backendLabel(inst.backend))].join("\n")} aria-label=${t("chat.chipContext", pct)} onClick=${() => run("ctx")}><span class="ctx-dial" aria-hidden="true"><span class="ctx-pct">${pct}</span></span></button>` : null}
     ${supportsInstanceFeature(inst, "commands") ? html`<button type="button" class="composer-pick" title=${t("chat.chipModel", pickLabel)} aria-label=${t("chat.chipModel", pickLabel)}
       onClick=${(e) => { if (inst?.runtime === "windows") navigate(sectionPath("agents")); else { noteModelMenuAnchor(e.currentTarget); run("model"); } }}><b>${model}</b><span class="chev" aria-hidden="true">⌄</span></button>` : null}
   </span>`;
@@ -1841,7 +1932,7 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDelet
     try {
       // #5149: a Windows agent takes the same typed POST route (the public gateway routes no bare DELETE); 2.5's
       // discard-changes choice is for a worktree, which a Windows agent never had.
-      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed, ...(inst?.runtime !== "windows" && discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
+      res = await confirmedWrite(`/ui/instances/${encodeURIComponent(name)}/delete`, { method: "POST", body: { confirm: typed, ...(inst?.runtime !== "windows" && discards(worktree) ? { discard_changes: true, worktree_preview: worktree.preview } : {}) }, label: t("chat.deleteTitle", name),
         displayOutcome: outcome,
         onPending: () => { handedOver = true; if (lease.current()) { setBusy(false); onClose(); } } });
       if (!res.ok) error = refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()

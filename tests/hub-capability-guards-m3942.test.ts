@@ -1,5 +1,6 @@
 // M-3942 (Fable's #4620 follow-ups): the welcome trim keeps a protected set, both capability lists fail at mount when
 // they outgrow what the other side reads, and a link running on the legacy offer says so once.
+import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../src/hub/question-withdraw-model.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { hubRig } from "./helpers/hub-rig.js";
 import * as protocol from "../src/hub/protocol.js";
@@ -25,8 +26,9 @@ const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected
   agentPicturesV1: true, agentCharactersV1: true,
   features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY,
     HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY] });
-const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true });
-const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
+// M-4399: today's Fleet can stop a withdrawn Hub turn (question-withdraw-v1); a 2.4.0-beta.31 member could not.
+const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true, withdraw: true });
+const memberBeta31 = memberFull.filter(c => c !== protocol.HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_QUESTION_WITHDRAW_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
 // What a beta.31 member can be given: it never offers the no-reply receipt marker (M-3949), so the Hub never echoes it.
 const protectedBeta31 = HUB_WELCOME_PROTECTED.filter(c => c !== HUB_NO_REPLY_RECEIPT_CAPABILITY);
 

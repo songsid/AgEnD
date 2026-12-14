@@ -25,7 +25,7 @@ describe("hubEntryToMessages", () => {
   it("a question and its answer: the asker's own (with its stage), then the agent's under the exposure's name", () => {
     const m = S.hubEntryToMessages({ messageId: "m", sequence: 3, askedAt: Date.UTC(2026, 10, 6, 9), receipt: { stage: "answered", at: Date.UTC(2026, 10, 6, 10) }, question: "Q?", answer: "A." }, room, { me: "Alex", reason });
     expect(m).toEqual([
-      { boot: "hub", id: 6, role: "user", sender: "Alex", ts: "2026-11-06T09:00:00.000Z", text: "Q?", delivery: "delivered" },
+      { boot: "hub", id: 6, role: "user", clientId: "m", sender: "Alex", ts: "2026-11-06T09:00:00.000Z", text: "Q?", delivery: "delivered" },
       { boot: "hub", id: 7, role: "agent", sender: "Sales numbers", ts: "2026-11-06T10:00:00.000Z", text: "A.", roomMessage: "m:answer", shareablePreview: true },
     ]);
   });
@@ -75,6 +75,38 @@ describe("createHubChatStore", () => {
       ask: async (...a: unknown[]) => { calls.push(["ask", ...a]); return { ok: true, receipt: { messageId: "m9", stage: "queued", at: 5 } }; } };
   }
   const room = { id: "11111111-2222-4333-8444-555555555555", exposureName: "Sales numbers", features: [] };
+  it("M-4397 skips every initial history page and announces a polled answer just once", async () => {
+    const t = fakeTimers();
+    const past = Array.from({ length: S.PAGE }, (_, i) => ({ sequence: i + 1, messageId: "m" + i, answer: "old", receipt: { stage: "answered" } }));
+    const q = { messageId: "pending", sequence: S.PAGE + 2, question: "Q" };
+    const a = { ...q, answer: "A", receipt: { stage: "answered" } };
+    const c = client([past, [{ ...a, messageId: "older", sequence: S.PAGE + 1 }, q], [q], [a], [a]].map(entries => ({ ok: true, entries })));
+    const s = S.createHubChatStore(room, { client: c, timers: t, doc: null });
+    const notices: unknown[] = [];
+    const arrivals: unknown[] = [];
+    s.subscribe((batch: unknown[] = [], rows: unknown[] = []) => { notices.push(...batch); arrivals.push(...rows); });
+    await flush();
+    for (let n = 0; n < 2; n++) { t.run(); await flush(); }
+    expect(notices).toEqual([]);
+    for (let n = 0; n < 2; n++) { t.run(); await flush(); }
+    expect(notices).toEqual([{ sender: room.exposureName, reply: true }]);
+    expect(arrivals).toEqual([{ boot: "hub", id: q.sequence * 2 + 1 }]);
+    s.stop();
+  });
+  it("animates a local send once and skips answers recovered after a failed poll", async () => {
+    const t = fakeTimers(), q = { sequence: 1, messageId: "m9", question: "hello", answer: "backlog" };
+    const c = client([{ ok: true, entries: [] }, { ok: false, code: "unreachable" }, { ok: true, entries: [q] }]);
+    const s = S.createHubChatStore(room, { client: c, timers: t, doc: null });
+    const rows: unknown[] = [];
+    s.subscribe((_: unknown, arrivals: unknown[] = []) => rows.push(...arrivals));
+    await flush();
+    await s.send("hello");
+    await s.send("hello");
+    t.run(); await flush(); t.run(); await flush();
+    expect(s.messages().at(-1).text).toBe("backlog");
+    expect(rows).toEqual([{ boot: "hub", id: 2 }]);
+    s.stop();
+  });
   it("qualifies a definite refusal until a fresh room check, without closing on unknown", async () => {
     const t = fakeTimers(), c = client([{ ok: true, entries: [], room }]);
     c.ask = async () => ({ ok: false, code: "denied" }) as any;
@@ -167,9 +199,9 @@ describe("createHubChatStore", () => {
     expect([c2.calls.length, t2.pending()]).toEqual([0, [S.POLL_MS]]);
     h.stop();
   });
-  it("a full page reads on from its last entry: an old settled-for-good (uncertain) or still-open entry never pins the read (#3246 review)", async () => {
+  it("M-4460 a full page reads on from its last entry: a settled or uncertain entry never pins the read (#3246 review)", async () => {
     const page = (from: number, n: number, stage = "answered") => Array.from({ length: n }, (_, i) => ({ messageId: `m${from + i}`, sequence: from + i, receipt: { stage: from + i === 1 ? stage : "answered", at: 1 }, question: "q", answer: "a" }));
-    for (const [first, expected] of [["uncertain", [0, 100, 150]], ["queued", [0, 100, 51]]] as const) {   // queued: the tail leaves one slot for an unseen row (150 - PAGE + 1)
+    for (const [first, expected] of [["cancelled", [0, 100, 150]], ["uncertain", [0, 100, 51]], ["queued", [0, 100, 51]]] as const) {   // queued: the tail leaves one slot for an unseen row (150 - PAGE + 1)
       const t = fakeTimers(), afters: number[] = [];
       const answers = [{ ok: true, entries: page(1, 100, first) }, { ok: true, entries: page(101, 50) }, { ok: true, entries: [] }];
       const c = { read: async (_id: string, after: number) => { afters.push(after); return answers.shift() ?? { ok: true, entries: [] }; } };

@@ -6,6 +6,7 @@ import { AgentSecretStore } from "./agent-secret-store.js";
 
 interface LocalAgentEntry {
   working_directory?: unknown;
+  agent_nonce?: string;
   runtime?: unknown;
   machine_id?: unknown;
 }

@@ -17,6 +17,7 @@ describe("M-3770 §5.1: the scope", () => {
       [".update-journal", "journal"], [".update-journal/attempts/x/attempt.json", "journal"], ["update-in-progress.json", "journal"],
       ["agent-secrets", "user-state"], ["agent-secrets/a/token.enc", "user-state"],
       ["secret-keys", "user-state"], ["secret-keys/agent-secrets.key", "user-state"],
+      ["secret-migrations", "user-state"], ["secret-migrations/receipt", "user-state"],
       ["workspaces", "user-state"], ["workspaces/a/file", "user-state"], ["credential-profiles/claude-code/p/.claude.json", "user-state"], ["cx/x", "user-state"],
       ["cache/a", "cache"], ["cache-codex-rollouts.json", "cache"], ["usage-last-good.json", "cache"], ["search.db", "cache"], ["search.db-wal", "cache"],
       ["fleet.log", "log"], ["instances/a/output.log", "log"], ["daemon.log", "log"], ["profiles/cpu.cpuprofile", "log"],

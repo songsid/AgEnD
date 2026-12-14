@@ -89,3 +89,12 @@ it("close removes all owned observers/listeners/preview and late events cannot c
   manager.close(); expect(observe).toBeNull(); expect(p.document.querySelector(".ws-drop-overlay")).toBeNull(); expect(p.window.listenerCount()).toBeLessThan(baseline);
   fire(root, "drop", { clientX: 110, clientY: 300 }); expect(drop).not.toHaveBeenCalled();
 });
+it("a new drag replaces a detached source and a refused drop announces no change", () => {
+  manager.dragStart("beta", event({ dataTransfer: transfer(), target: header }), "b");
+  header.remove();
+  expect(manager.dragStart("delta", event({ dataTransfer: transfer() }))).toBe(true);
+  drop.mockReturnValueOnce(false);
+  fire(root, "drop", { clientX: 110, clientY: 300 });
+  expect(drop).toHaveBeenCalledExactlyOnceWith("delta", "a", "left");
+  expect(manager.store.get().announcement).toBe("");
+});

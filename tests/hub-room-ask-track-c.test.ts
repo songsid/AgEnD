@@ -485,3 +485,44 @@ it("S-230 room final input survives dispatch cleanup but not a link or question 
  expect(input.stillCurrent()).toBe(false);expect(input.inputCurrent?.()).toBe(true);await f.report();expect(input.inputCurrent?.()).toBe(false);f.adapter.close();f.db.close();expect(input.inputCurrent?.()).toBe(false);expect(input.stillCurrent()).toBe(false);
  const g=member();g.adapter.accept(g.ask,g.link);await g.adapter.settled();const pending=g.inputs[0]!;expect(pending.inputCurrent?.()).toBe(true);g.adapter.connected({...g.link});expect(pending.inputCurrent?.()).toBe(false);g.adapter.connected(g.link);expect(pending.inputCurrent?.()).toBe(true);g.retire();expect(pending.inputCurrent?.()).toBe(false);g.adapter.close();
 });
+
+describe("M-4399 PR3: a withdrawn room question still waiting on this Fleet", () => {
+  const state = (f: ReturnType<typeof member>, id: string) => (f.db.prepare("SELECT state FROM hub_room_asks WHERE message_id=?").get(id) as { state: string } | undefined)?.state;
+  it("only that ask ends held (no answer, no reminder), its policy wait closed; it is never delivered; another ask is unchanged", async () => {
+    const f = member(), ends: string[] = [];
+    let missing = true;
+    f.options.sharingPolicyMissing = () => missing;
+    f.options.endPolicyWait = id => ends.push(id);
+    const other = { ...example(), exposureId: f.ask.exposureId };
+    f.adapter.accept(f.ask, f.link); f.adapter.accept(other, f.link);
+    await f.adapter.settled();
+    expect([state(f, f.ask.messageId), state(f, other.messageId)]).toEqual(["queued", "queued"]);
+    expect(f.adapter.withdrawQueued(f.ask.messageId, "another-room")).toBe(false);   // the room is checked
+    expect(f.adapter.withdrawQueued(f.ask.messageId, f.ask.roomId)).toBe(true);
+    expect(state(f, f.ask.messageId)).toBe("held");
+    expect(ends).toEqual([f.ask.messageId]);
+    expect(f.adapter.withdrawnTurn(f.ask.messageId, f.ask.roomId)).toBeNull();
+    expect(f.adapter.withdrawQueued(f.ask.messageId, f.ask.roomId)).toBe(false);     // once
+    missing = false;
+    f.adapter.accept(f.ask, f.link); f.adapter.accept(other, f.link);                // a replay re-admits only the other one
+    await f.adapter.settled();
+    expect(f.inputs).toHaveLength(1);                                                // only the other ask reached the agent
+    expect([state(f, f.ask.messageId), state(f, other.messageId)]).toEqual(["held", "delivered"]);
+    f.adapter.close();
+  });
+  it("handed over but dropped from the agent's queue: that row ends held; a wrong room or id changes nothing", async () => {
+    const f = member();
+    f.adapter.accept(f.ask, f.link);
+    await f.adapter.settled();
+    expect(state(f, f.ask.messageId)).toBe("delivered");
+    const cid = f.inputs[0]!.correlationId;
+    expect(f.adapter.withdrawQueued(f.ask.messageId, f.ask.roomId)).toBe(false);     // past the queue: not this path
+    f.adapter.withdrawDropped(f.ask.messageId, "another-room", cid);
+    f.adapter.withdrawDropped(f.ask.messageId, f.ask.roomId, "hub-room-other");
+    expect(state(f, f.ask.messageId)).toBe("delivered");
+    f.adapter.withdrawDropped(f.ask.messageId, f.ask.roomId, cid);
+    expect(state(f, f.ask.messageId)).toBe("held");
+    expect(f.adapter.replyWarning("existing-agent")).toBeUndefined();               // nothing owed for it
+    f.adapter.close();
+  });
+});

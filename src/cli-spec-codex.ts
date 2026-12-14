@@ -8,7 +8,7 @@ export const CODEX_SPEC = {
       binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
       unattended: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
     }),
-    update: yes({ binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release {version}" }),
+    update: yes({ binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release {version}", nativeMigration: "select" }),
     chatLogin: yes({ aliases: [], mode: "device-code" }),
     dashboardSignIn: yes({ named: true }),
     structuredSignIn: yes({ argv: ["codex", "login", "--device-auth"], rank: 2, ends: "success-line", screen: "login-flow", answer: "code", named: false }),

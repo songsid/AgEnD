@@ -1,5 +1,6 @@
 export type RoomPresence = "online" | "idle" | "working" | "paused" | "offline" | "later";
 export type RoomSystemEvent = { kind: "direct-reopened" | "room-created" | "member-joined" | "admin-joined" | "poll-closed" | "app-rate-limited"; name: string }
+  | { kind: "secret-sent"; name: string; agent: string }
   | { kind:"purpose-changed";name:string;purpose:string }
   | { kind: "office-changed"; name: string; enabled: boolean }
   | { kind: "office-style-changed"; name: string; style: string }

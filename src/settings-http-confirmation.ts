@@ -168,7 +168,7 @@ export class SettingsHttpConfirmation {
     // M-4350 (#5082 review): a DELETE has no body here; Settings' agent delete says it discards uncommitted worktree work
     // in its query. It is part of what is confirmed (the preview says it) and of the request's identity (a same-key retry
     // with the other intent is another request).
-    if (method === "DELETE" && url.searchParams.get("discard_changes") === "1") body = { discard_changes: true };
+    if (method === "DELETE" && url.searchParams.get("discard_changes") === "1") body = { discard_changes: true, worktree_preview: url.searchParams.get("worktree_preview") };
     // M-2921 (O1): a reconnect is a start (for the saved address) — the same private-session rule, presentation and direct consent.
     const companyStart = this.options.directCompanyJoin === true && method === "POST"
       && (url.pathname === "/api/hub/member/company-join/start" || url.pathname === "/api/hub/member/company-join/reconnect");

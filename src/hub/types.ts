@@ -132,14 +132,14 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
+  | HubFrame<"secret.ready", { generation: string; now: number }>
+  | HubFrame<"secret.result", import("./secret-transfer.js").SecretResult>
   | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>
   | HubFrame<"agent.intro", import("./agent-intro-model.js").HubAgentIntro>
   | HubFrame<"agent.pictures", import("./agent-pictures-model.js").HubAgentPictures>
   | HubFrame<"agent.picture", import("./agent-pictures-model.js").HubAgentPictureChunk>
   | HubFrame<"agent.catalog", import("./agent-catalog-model.js").HubAgentCatalog>
-  | HubFrame<"exposure.request-result", import("./agent-catalog-model.js").HubExposureRequestResult>
-  | HubFrame<"exposure.undo", import("./agent-catalog-model.js").HubExposureUndo>
   | HubFrame<"room.context-state", import("./room-context-model.js").HubRoomContextRequest>
   | HubFrame<"room.context-input", import("./room-context-model.js").HubRoomContextInput>
   | HubFrame<"room.list", HubRoomListRequest>
@@ -176,14 +176,13 @@ export type HubPairingNoticeStatus = HubPairingNotice & { reviewed?: true };
 /** #3429 option B: an issuer-signed member-address relocation (member-origin.ts). */
 export interface HubRelocation { v: 1; from: string; to: string; spkiSha256: Sha256; revision: Epoch; signature: string }
 export type HubServerFrame =
+  | HubFrame<"secret.request", import("./secret-transfer.js").SecretPacket>
+  | HubFrame<"secret.sync", import("./secret-authority.js").SecretSnapshot>
   | HubFrame<"question.close-result", import("./question-close-model.js").HubQuestionCloseResult>
   | HubFrame<"agent.intro-result", import("./agent-intro-model.js").HubAgentIntroResult>
   | HubFrame<"agent.pictures-result", import("./agent-pictures-model.js").HubAgentPicturesResult>
   | HubFrame<"agent.picture-result", import("./agent-pictures-model.js").HubAgentPictureResult>
   | HubFrame<"agent.catalog-refresh", Record<string, never>>
-  | HubFrame<"exposure.request", import("./agent-catalog-model.js").HubExposureRequest>
-  | HubFrame<"exposure.request-ack", { ok: true }>
-  | HubFrame<"exposure.undo-result", { ok: true }>
   | HubFrame<"room.context-state-result", import("./room-context-model.js").HubRoomContextResult>
   | HubFrame<"room.context-input-result", import("./room-context-model.js").HubRoomContextInputResult>
   | HubFrame<"room.list-result", HubRoomListResult>
@@ -204,7 +203,6 @@ export type HubServerFrame =
   | HubFrame<"receipt", HubReceipt> // acknowledgment of durably retained member evidence
   | HubFrame<"reconcile", HubReconcileReply>
   | HubFrame<"authorize.result", HubAuthorizationResult>
-  | HubFrame<"revoke", HubRevocation>
   | HubFrame<"error", HubProtocolError>
   | HubFrame<"attachment.chunk", HubAttachmentChunk>
   | HubFrame<"attachment.ack", { id: string; offset: number }>
@@ -213,6 +211,7 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
   | HubFrame<"pairing.notice-reviewed", { id: string }>
   | HubFrame<"hub.restarting", { version: string; expectedBy: number }>
+  | HubFrame<"question.withdraw", import("./question-withdraw-model.js").HubQuestionWithdraw>
   | HubFrame<"relocate", HubRelocation>
   | HubFrame<"owner.result", import("./owner-manage-model.js").HubOwnerResult>;
 export interface HubServerTransport {
