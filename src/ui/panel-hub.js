@@ -772,6 +772,10 @@ async function refreshRoomsAfterWrite() {
 async function removeChat(room) {
   const result = await hubClient().updateRoom(room.id, room.assistant ? { assistantChatHidden: true } : { hideChatGrant: room.grantId });
   if (!result.ok) { toast(errText(result), false); return; }
+  // M-4523 (Carbon on #5287): its unsent files and draft go with it (through the namespaces: an older module a tab kept
+  // has neither call).
+  const who = signedInAs();
+  if (who) for (const kind of ["room", "ask"]) { hubRoomThread.forgetHubRoomFiles?.(`${kind}\n${who}\n${room.id}`); hubComposer.clearHubDraft?.(`${kind}\n${who}\n${room.id}`); }
   await refreshRoomsAfterWrite();
   if (roomParam() === room.id) navigate("/ui/hub");
 }

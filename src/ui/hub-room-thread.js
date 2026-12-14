@@ -985,6 +985,8 @@ function makeOutbox(key = "") {
 export const hubOutboxTiming = { postMs: 60_000, stallMs: 90_000 };
 /** Tests only: the outboxes kept now, by their room key. */
 export function hubOutboxesForTests() { return outboxes; }
+/** Carbon on #5287: a chat removed from the list (panel-hub.js removeChat) — its unsent files go (never a held reload). */
+export function forgetHubRoomFiles(key) { outboxes.get(key)?.setFiles([]); }
 function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(key); outboxes.set(key, o); } return o; }
 const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
 /**
@@ -1182,7 +1184,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const id = store.detail()?.me?.id || meId;
     if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)
     const r = await m.leaveRoom(client, roomId, id);
-    if (r.ok) onLeft(); else setLeaveError(r.text);
+    // Carbon on #5287: left — the room's draft and its files go with it (nothing can send them now).
+    if (r.ok) { setFiles([]); roomComposer.clearHubDraft?.(draftKey); onLeft(); } else setLeaveError(r.text);
   };
   // M-4169: this visit's read, and nothing else; until it answers the list's row names the room and the page holds its
   // frame (`waiting`). Removed from the room, or refused it: none of the read is shown and the box is closed.
@@ -1193,6 +1196,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const waiting = !read && !gone && !store.closed();
   const readFailed = waiting && !!store.readError();
   const closed = gone || store.closed();
+  // Carbon on #5287: a room closed to me (archived, removed) can't send its files, and its box hides their chips: they go.
+  useEffect(() => { if (closed && filesRef.current.length) setFiles([]); }, [closed]);
   const room = detail?.room || listed || {}, group = room.kind === "group";
   // The purpose card: this visit's read; while it is out, the list's row as it is now (its purpose and my own role there).
   const card = detail ? { purpose: detail.room?.purpose, role: detail.me?.role } : waiting && listed?.kind === "group" ? { purpose: listed.purpose, role: listed.role } : null;
@@ -1563,7 +1568,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
           withdraw=${!files.length && store.myOpenQuestion?.() ? { busy: withdrawing, onClick: () => { void withdrawQuestion(); } } : null} />
       </div></div>`}

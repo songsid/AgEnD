@@ -253,18 +253,35 @@ let draftMarkSig = "";
 /** Something to send: words (not only spaces), a reply, or files — never a bare "files were left behind" (Neon on #5287). */
 const holdsDraft = (d, files) => !!((d?.text || "").trim() || d?.reply || files > 0);
 /** `force`: a draft changed from outside its box (a refusal or a reload put words back): the rows read it again. */
+/**
+ * Carbon on #5287: the rooms whose box is on screen now (a split view shows two) — their rows show no mark (the box
+ * shows the draft), and typing there never redraws the list. Counted per key: a room shown in two panes is one.
+ */
+const shownDrafts = new Map();
+export function showingHubDraft(key) {
+  if (!key) return () => {};
+  shownDrafts.set(key, (shownDrafts.get(key) || 0) + 1); draftMarksChanged(true);
+  return () => { const n = (shownDrafts.get(key) || 0) - 1; if (n > 0) shownDrafts.set(key, n); else shownDrafts.delete(key); draftMarksChanged(true); };
+}
 function draftMarksChanged(force = false) {
-  const sig = [...new Set([...hubDrafts.keys(), ...draftFiles.keys()])].filter((k) => holdsDraft(hubDrafts.get(k), draftFiles.get(k) || 0)).sort().join("\u0000");
+  const sig = [...new Set([...hubDrafts.keys(), ...draftFiles.keys()])].filter((k) => !shownDrafts.has(k) && holdsDraft(hubDrafts.get(k), draftFiles.get(k) || 0)).sort().join("\u0000");
   if (sig === draftMarkSig && !force) return;
   draftMarkSig = sig;
   for (const fn of [...draftMarkSubs]) { try { fn(); } catch { /* one list's failure stops no other */ } }
 }
 export function watchHubDraftMarks(fn) { draftMarkSubs.add(fn); return () => draftMarkSubs.delete(fn); }
-/** A room's draft as the chat list shows it (`roomId` under the page's sign-in now), or null: { text, files }. */
+/**
+ * A room's draft as the chat list shows it (`roomId` under the page's sign-in now), or null: { text, files }. A room
+ * (`room`) or an older Hub's one-to-one question (`ask`, Carbon on #5287); none while its box is on screen.
+ */
 export function hubRoomDraft(roomId) {
   if (!hubSession || !roomId) return null;
-  const key = `room\n${hubSession}\n${roomId}`, d = hubDrafts.get(key), files = draftFiles.get(key) || 0;
-  return holdsDraft(d, files) ? { text: String(d?.text || ""), files } : null;
+  for (const kind of ["room", "ask"]) {
+    const key = `${kind}\n${hubSession}\n${roomId}`, d = hubDrafts.get(key), files = draftFiles.get(key) || 0;
+    if (shownDrafts.has(key)) return null;
+    if (holdsDraft(d, files)) return { text: String(d?.text || ""), files };
+  }
+  return null;
 }
 export function hubDraft(key) { return key ? hubDrafts.get(key) || null : null; }
 // M-4461: only an in-flight send needs a slot. Never reuse a token after deleting its room's entry.
@@ -416,7 +433,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   draftMarksChanged(true);
   return true;
 }
-export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
+export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -425,7 +442,12 @@ export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", sto
   const [filesLost, setFilesLost] = useState(() => !!saved?.filesLost);
   useEffect(() => { if (canSendEmpty) setFilesLost(false); }, [canSendEmpty]);
   // …and once it has been seen: leaving the room drops it from the draft (Neon on #5287: never a note that can't go).
-  const lostSeen = useRef(false); lostSeen.current = filesLost;
+  // Carbon on #5287: seen only where it was drawn — not behind the office, a closed room's banner, a paused share or a
+  // box still held for the room's read (which may yet close it).
+  const lostSeen = useRef(false);
+  if (!filesLost) lostSeen.current = false; else if (!hidden && !closed && !blockedNote && !waiting) lostSeen.current = true;
+  // The box on screen: its room's row in the list shows no 「草稿」 (the box shows it), a split view's second pane too.
+  useLayoutEffect(() => showingHubDraft(draftKey), [draftKey]);
   useEffect(() => () => {
     if (!lostSeen.current) return;
     const d = hubDraft(draftKey);
@@ -588,7 +610,7 @@ export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", sto
         ? { hidden: false, stop: true, disabled: !!withdraw.busy, label: t("hubWithdrawButton.label"), title: t("hubWithdrawButton.title"), onClick: () => withdraw.onClick() }
         : { hidden: false, disabled: (!value.trim() && !canSendEmpty) || busy || waiting, label: t("chat.send"), onClick: () => { void send(); } }} />
   </div>
-  ${filesLost ? html`<p class="note hub-draft-files-lost" role="status">${t("hubDraftFiles.lost")}</p>` : null}
+  ${filesLost && !waiting ? html`<p class="note hub-draft-files-lost" role="status">${t("hubDraftFiles.lost")}</p>` : null}
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
   ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and a group room's @agent hint after it. */ ""}
   <div class=${`composer-row${group ? " hub-hints" : ""}`}><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span>${group ? html`<span class="hint hub-room-hint">${hroom("composerHint")}</span>` : null}</div>`;

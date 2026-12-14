@@ -11,7 +11,7 @@ import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { createHubRoomsFixture, FIXTURE_ME } from "./support/hub-rooms-fixture.js";
 
-let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, composer: any, reload: any;
+let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, composer: any, reload: any, thread: any;
 const mounted: AppPage[] = [];
 const g = globalThis as any;
 const until = async (fn: () => unknown, n = 300) => { for (let i = 0; i < n && !fn(); i++) await settle(5); expect(!!fn()).toBe(true); };
@@ -20,7 +20,7 @@ beforeAll(async () => {
   g.fetch = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
   store = await import("/assets/app-store.js"); router = await import("/assets/app-nav.js"); shell = await import("/assets/app-shell.js");
   i18n = await import("/assets/app-i18n.js"); client = await import("/ui/js/hub-client.js"); hubPanel = await import("/ui/js/panel-hub.js");
-  composer = await import("/ui/js/hub-room-composer.js"); reload = await import("/assets/page-reload.js");
+  composer = await import("/ui/js/hub-room-composer.js"); reload = await import("/assets/page-reload.js"); thread = await import("/ui/js/hub-room-thread.js");
   pg.restore();
 });
 const realES = g.EventSource, realFetch = g.fetch;
@@ -254,5 +254,69 @@ describe("M-4523 item 13: pins", () => {
     await until(() => pg.root.querySelector(".hub-room-pins-btn"));
     fire(pg.root.querySelector(".hub-room-pins-btn") as any, "click"); await settle(4);
     expect(pg.document.querySelector(".hub-room-pins-dlg .chat-pin-meta strong")?.textContent).toBe(name);
+  });
+});
+
+describe("M-4523, Carbon on #5287", () => {
+  // Unsent work only (the page's own focus and dialogs aside).
+  const idle = () => reload.pageIdle({ querySelector: () => null, activeElement: null });
+  it("a box on screen (a split view's second pane too) shows no mark, and typing there never redraws the list; closed, it does", () => {
+    composer.forgetHubDrafts(); composer.setHubDraftSession(SESSION);
+    const key = `room\n${SESSION}\nroom-b`;
+    let heard = 0; const off = composer.watchHubDraftMarks(() => { heard++; });
+    try {
+      const hide = composer.showingHubDraft(key);
+      heard = 0;
+      composer.keepHubDraft(key, { text: "H", bindings: [] });
+      composer.keepHubDraft(key, { text: "Hello world", bindings: [] });
+      expect(heard, "typing in a shown room: the list is never redrawn").toBe(0);
+      expect(composer.hubRoomDraft("room-b")).toBeNull();
+      hide();                                                            // the pane closes
+      expect(heard).toBeGreaterThan(0);
+      expect(composer.hubRoomDraft("room-b")).toEqual({ text: "Hello world", files: 0 });
+    } finally { off(); composer.forgetHubDrafts(); composer.setHubDraftSession(null); }
+  });
+
+  it("an older Hub's one-to-one question (an ask draft) is marked too", () => {
+    composer.forgetHubDrafts(); composer.setHubDraftSession(SESSION);
+    try {
+      composer.keepHubDraft(`ask\n${SESSION}\nchat-7`, { text: "still asking" });
+      expect(composer.hubRoomDraft("chat-7")).toEqual({ text: "still asking", files: 0 });
+    } finally { composer.forgetHubDrafts(); composer.setHubDraftSession(null); }
+  });
+
+  it("a room that closes to me drops its unsent files: no chip it can't remove, no reload held for them", async () => {
+    composer.forgetHubDrafts();
+    const { pg, fx } = await hubAt("room-weekly");
+    await attach(pg);
+    expect(idle(), "a file waiting holds a quiet reload").toBe(false);
+    await open(pg, "room-rd");
+    fx.rooms.find((r: any) => r.id === "room-weekly")!.archived = true;   // archived meanwhile
+    router.navigate("/ui/hub?room=room-weekly");
+    await until(() => pg.root.querySelector('.hub-room-page[data-room="room-weekly"] .hub-banner'));
+    await until(() => idle());
+    await until(() => !row(pg, "room-weekly")?.querySelector(".hub-room-draft"));
+  });
+
+  it("a chat removed from the list (or its files forgotten) holds nothing", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-weekly");
+    await attach(pg);
+    await open(pg, "room-rd");
+    await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    thread.forgetHubRoomFiles(`room\n${SESSION}\nroom-weekly`);
+    await until(() => !row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    expect(idle()).toBe(true);
+  });
+
+  it("the files note is kept when it was never drawn (a closed room's banner stands in the box's place)", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-rd");
+    composer.keepHubDraft(`room\n${SESSION}\nroom-archived`, { text: "", bindings: [], filesLost: true });
+    await open(pg, "room-archived").catch(() => {});
+    router.navigate("/ui/hub?room=room-archived");
+    await until(() => pg.root.querySelector('.hub-room-page[data-room="room-archived"] .hub-banner'));
+    await open(pg, "room-rd");
+    expect(composer.hubDraft(`room\n${SESSION}\nroom-archived`)?.filesLost).toBe(true);
   });
 });
