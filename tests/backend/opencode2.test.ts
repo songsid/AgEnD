@@ -213,3 +213,18 @@ describe("OpenCode 2 host backend", () => {
     expect(active(pane + "  shift+tab agents   ctrl+p commands")).toEqual([]);
   });
 });
+
+it("recognizes the two interrupt frames, never the pre-spinner frame (2.5.1)", () => {
+  // All three synthetic-session captures share the same wrapped text. The
+  // logger elided blank rows, so also replay with unused viewport space.
+  const { wire, body, frames } = JSON.parse(readFileSync(
+    new URL("../fixtures/opencode2-submission-4519.json", import.meta.url), "utf8",
+  )) as { wire: string[]; body: string[]; frames: [string, string][] };
+  const backend = new OpenCode2Backend(fixture().dir);
+  for (const gap of [0, 17]) {
+    const rows = [...body.slice(0, -5), ...Array(gap).fill(""), ...body.slice(-5)];
+    expect(frames.map(([top, footer]) =>
+      backend.confirmsHumanSubmission([top, ...rows, footer].join("\n"), wire.join("\n")),
+    )).toEqual([false, true, true]);
+  }
+});

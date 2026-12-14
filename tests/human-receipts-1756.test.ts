@@ -368,6 +368,10 @@ describe("OpenCode 2 human receipts (M-4519)", () => {
 
   it.each([
     ["quoted output", (wire: string) => wire + "\n" + oc2Busy("other")],
+    ["older bubble above a gap without a spinner", (wire: string) =>
+      oc2Busy(wire, Array(17).fill("")).replace("⬝⬝⬝⬝⬝■■■ esc interrupt", "/tmp/work")],
+    ["quoted output above a gap", (wire: string) =>
+      oc2Busy("other").replace("  ┃  other", "  ┃  other\n  ┃\n" + wire + "\n".repeat(17))],
     ["intervening output", (wire: string) => oc2Busy(wire, ["", "  assistant output", ""])],
     ["older bubble", (wire: string) => oc2Busy(wire) + "\n" + oc2Busy("other")],
     ["draft", (wire: string) => oc2Busy(wire).replace("  ┃\n  ┃  Build", "  ┃  draft\n  ┃  Build")],
