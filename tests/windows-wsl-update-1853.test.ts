@@ -52,13 +52,15 @@ interface StageOpts {
 }
 
 const STAGES: [string, StageOpts][] = [
-  ["update-2.6.1", { versions: ["2.6.1.0"], codes: [0] }],
-  ["update-3.0.0", { versions: ["3.0.0.0"], codes: [0] }],
+  ["update-2.6.1", { versions: ["2.6.1.0", "3.0.1.0"], codes: [0] }],
+  ["update-3.0.0", { versions: ["3.0.0.0", "3.0.1.0"], codes: [0] }],
   ["skip-3.0.1", { versions: ["3.0.1.0"] }],
   ["skip-newer", { versions: ["3.1.0.0"] }],
-  ["old-1.2.5", { versions: ["1.2.5.0"], codes: [0] }],
-  ["none-store-ok", { versions: [null], codes: [0] }],
-  ["store-fails-web-ok", { versions: [null], codes: [1, 0] }],
+  ["old-1.2.5", { versions: ["1.2.5.0", "3.0.1.0"], codes: [0] }],
+  ["none-store-ok", { versions: [null, "3.0.1.0"], codes: [0] }],
+  ["store-fails-web-ok", { versions: [null, "3.0.1.0"], codes: [1, 0] }],
+  ["store-stale", { versions: ["2.6.1.0", "2.6.1.0", "3.0.1.0"], codes: [0, 0] }],
+  ["both-stale", { versions: ["2.6.1.0"], codes: [0, 0] }],
   ["usable", { versions: ["1.2.5.0", "3.0.1.0"], codes: [1, 1] }],
   ["rate-limit-wsl", { versions: [null], codes: [1, 1], lines: ["Error: API rate limit exceeded for 118.0.0.1. (403)"] }],
   ["msi-rate-limited", { versions: [null], codes: [1, 1], lookupError: "The remote server returned an error: (403) Forbidden.", backupDownloadError: true }],
@@ -67,8 +69,8 @@ const STAGES: [string, StageOpts][] = [
   ["msi-reboot", { versions: [null], codes: [1, 1], msi: 3010 }],
   ["msi-launch-error", { versions: [null], codes: [1, 1], msiLaunchError: true }],
   ["msi-verify", { versions: [null], codes: [1, 1], verify: 1 }],
-  ["version-1.9.9", { versions: ["1.9.9.0"], codes: [0] }],
-  ["version-garbage", { versions: ["garbage"], codes: [0] }],
+  ["version-1.9.9", { versions: ["1.9.9.0", "3.0.1.0"], codes: [0] }],
+  ["version-garbage", { versions: ["garbage", "3.0.1.0"], codes: [0] }],
   ["backup-x64", { versions: [null], codes: [1, 1], githubDownloadError: true }],
   ["backup-arm64", { versions: [null], codes: [1, 1], arch: "arm64", redirect: "https://github.com/microsoft/WSL/releases/tag/3.0.5", githubDownloadError: true }],
   ["bad-redirect", { versions: [null], codes: [1, 1], redirect: "https://example.invalid/microsoft/WSL/releases/tag/3.0.5" }],
@@ -159,6 +161,52 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
       }
       cases.push(stageCase(batch, name, o));
     }
+    for (const status of [302, 308]) {
+      cases.push({ name: "redirect-" + status, body: `
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$server = [PowerShell]::Create()
+try {
+  $listener.Start()
+  $uri = "http://127.0.0.1:" + $listener.LocalEndpoint.Port + "/latest"
+  $pending = $server.AddScript({
+    param($listener, $status)
+    $client = $listener.AcceptTcpClient()
+    try {
+      $stream = $client.GetStream()
+      $stream.ReadTimeout = 5000
+      $reader = [IO.StreamReader]::new($stream)
+      if ($reader.ReadLine() -notlike 'HEAD /latest *') { throw 'expected HEAD' }
+      while ($reader.ReadLine()) {}
+      $reply = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status Redirect\`r\`nLocation: /microsoft/WSL/releases/tag/3.1.7\`r\`nContent-Length: 0\`r\`nConnection: close\`r\`n\`r\`n")
+      $stream.Write($reply, 0, $reply.Length)
+    } finally { $client.Dispose() }
+  }).AddArgument($listener).AddArgument(${status}).BeginInvoke()
+  $factory = \${function:New-InstallDownloadRequest}
+  function New-InstallDownloadRequest {
+    $request = & $factory $uri
+    $request.Proxy = $null
+    if (${status} -eq 302) { return $request }
+    # Exercise the exception response on runtimes that normally return 308 directly.
+    Add-Type -TypeDefinition @'
+public class RedirectRequest {
+  public System.Net.HttpWebRequest Request;
+  public string Method { set { Request.Method = value; } }
+  public int Timeout { set { Request.Timeout = value; } }
+  public bool AllowAutoRedirect { set { Request.AllowAutoRedirect = value; } }
+  public System.Net.WebResponse GetResponse() {
+    var response = Request.GetResponse();
+    throw new System.Net.WebException("redirect", null, System.Net.WebExceptionStatus.ProtocolError, response);
+  }
+}
+'@
+    $wrapper = [RedirectRequest]::new()
+    $wrapper.Request = $request
+    return $wrapper
+  }
+  Get-LatestWslReleaseTag
+  $server.EndInvoke($pending)
+} finally { $listener.Stop(); $server.Dispose() }` });
+    }
     results = runBatch(batch, buildBatch(text, "", cases), { TMPDIR: batch }, 60_000);
   });
   afterAll(() => { if (batch) rmSync(batch, { recursive: true, force: true }); });
@@ -168,6 +216,13 @@ describe.skipIf(!pwsh)("with pwsh: the WSL update stage", { timeout: 90_000 }, (
   const backup = (arch: string) => `download https://storage.songagend.org/installer/wsl/3.0.5/wsl.3.0.5.0.${arch}.msi`;
   const update = "wsl.exe --update | wsl.exe --update --web-download";
 
+  it.each([302, 308])("reads the tag from a real HTTP %i response without following it", status => {
+    expect(caseOut(results, "redirect-" + status).trim()).toBe("3.1.7");
+  });
+  it("checks the installed version after exit zero from both update paths", () => {
+    expect(caseOut(results, "store-stale")).toContain(`RESULT=updated LOG=${update}\n`);
+    expect(caseOut(results, "both-stale")).toContain(`RESULT=updated LOG=${update} | ${lookup} | ${source("3.1.7", "x64")} | verify Authenticode | msiexec`);
+  });
   it("skips 3.0.1 and newer and explains why", () => {
     for (const [name, version] of [["skip-3.0.1", "3.0.1.0"], ["skip-newer", "3.1.0.0"]]) {
       const out = caseOut(results, name);

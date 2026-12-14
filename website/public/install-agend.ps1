@@ -1391,8 +1391,15 @@ function Get-LatestWslReleaseTag {
     $request.AllowAutoRedirect = $false
     $request.Method = 'HEAD'
     $request.Timeout = 30000
-    $response = $request.GetResponse()
+    $response = $null
     try {
+        try {
+            $response = $request.GetResponse()
+        } catch [System.Net.WebException] {
+            # Some runtimes expose a redirect as a protocol error. Validate the same response either way.
+            $response = $_.Exception.Response
+            if ($null -eq $response) { throw }
+        }
         $location = $response.Headers['Location']
         if ([int]$response.StatusCode -notin @(301, 302, 303, 307, 308) -or -not $location) { throw 'WSL release redirect missing' }
         $target = [Uri]::new($latest, $location)
@@ -1403,7 +1410,7 @@ function Get-LatestWslReleaseTag {
         }
         return $tag.Groups[1].Value
     } finally {
-        $response.Dispose()
+        if ($null -ne $response) { $response.Dispose() }
     }
 }
 # 固定這份 Microsoft MSI 的雜湊，不信任備用站提供的 manifest。
@@ -1448,14 +1455,13 @@ function Invoke-WslUpdateStage {
     if ($installed) { Write-Info ("WSL {0} 低於 3.0.1，正在更新 WSL，以避免啟動問題和 CPU 使用率過高。" -f $installed) }
     else { Write-Info "無法判斷已安裝的 WSL 版本。正在更新 WSL，以符合 AgEnD 的最低版本要求（3.0.1）。" }
     $code = Invoke-Watched -Label "更新 WSL 核心元件" -Usually "通常需要 1–5 分鐘" -UpperMinutes 8 -Encoding utf16 -File "wsl.exe" -Arguments @("--update")
-    if ($code -ne 0) {
-        # Microsoft Store 被擋（公司電腦常見）時，改從 GitHub 下載同一個更新。
-        Write-Warn "從 Microsoft Store 更新失敗，改從 GitHub 下載..."
-        $code = Invoke-Watched -Label "從 GitHub 更新 WSL" -Usually "通常需要 1–5 分鐘" -UpperMinutes 8 -OnLine $watch -Encoding utf16 -File "wsl.exe" -Arguments @("--update", "--web-download")
-    }
-    if ($code -eq 0) { Write-Ok "WSL 核心已更新"; return 'updated' }
+    # An up-to-date Store channel may still be below the required version.
+    if ($code -eq 0 -and (Test-WslCurrent (Get-InstalledWslVersion))) { Write-Ok "WSL 核心已更新"; return 'updated' }
+    Write-Warn "從 Microsoft Store 更新失敗，改從 GitHub 下載..."
+    $code = Invoke-Watched -Label "從 GitHub 更新 WSL" -Usually "通常需要 1–5 分鐘" -UpperMinutes 8 -OnLine $watch -Encoding utf16 -File "wsl.exe" -Arguments @("--update", "--web-download")
     $now = Get-InstalledWslVersion
     if (Test-WslCurrent $now) {
+        if ($code -eq 0) { Write-Ok "WSL 核心已更新"; return 'updated' }
         Write-Warn ("WSL 更新沒有完成，但這台電腦已經有可以用的 WSL {0}，繼續安裝。" -f $now)
         if ($seen.RateLimited) { Write-DownloadFailure 'ratelimit' }
         return 'usable'
