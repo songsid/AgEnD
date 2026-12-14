@@ -77,6 +77,36 @@ describe("OpenCode major at admission", () => {
     expect(() => backend.buildCommand(config)).toThrow(types.UnsupportedCliError);
   });
 
+  it.runIf(process.platform === "linux")("keeps the snapshot's v2 verdict without a scope until the executable changes", async () => {
+    const { backend, path, dir } = fixture();
+    let banner = "opencode v2.5.1";
+    const spawn = vi.spyOn(probes, "spawnProbeCommand").mockImplementation((command, args) => ({
+      answer: Promise.resolve(command === "systemd-run" ? null : args.includes("--version") ? banner : "ok"),
+      exited: Promise.resolve(), kill() {},
+    }));
+    expect(await availability.probeBackendVersion("opencode", path)).toBe("2.5.1");
+    const logger: any = { child: () => logger, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const daemon: any = new Daemon("probe", { backend: "opencode", working_directory: dir } as any, dir, false, backend, undefined, logger);
+    daemon.buildBackendConfig = () => ({ instanceDir: dir, workingDirectory: dir, instructions: "test", mcpServers: {} });
+    daemon.prepareWhatsNew = vi.fn(() => { throw Error("too late"); });
+    const prepare = vi.spyOn(backend, "prepareLaunch").mockResolvedValue();
+    const write = vi.spyOn(backend, "writeConfig").mockImplementation(() => {});
+    await expect(daemon.trySpawn()).rejects.toThrow(t("opencode.installed2"));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, "opencode.json"))).toBe(false);
+    expect(spawn.mock.calls.filter(([, args]) => args.includes("--version"))).toHaveLength(1);
+
+    // A real v1 replacement at the same path must not inherit the refusal.
+    renameSync(path, path + ".old");
+    writeFileSync(path, "synthetic", { mode: 0o755 });
+    banner = "1.19.6";
+    await backend.assertLaunchSupported();
+    expect(await availability.probeBackendVersion("opencode", path)).toBe("1.19.6");
+    await backend.assertLaunchSupported();
+    expect(spawn.mock.calls.filter(([, args]) => args.includes("--version"))).toHaveLength(2);
+  });
+
   it("retains non-npm 1.x launches without a systemd user scope", async () => {
     const { backend, path, dir } = fixture();
     const spawn = vi.spyOn(probes, "spawnProbeCommand").mockImplementation(command => ({

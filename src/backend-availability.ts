@@ -306,6 +306,17 @@ function canRunNetless(): Promise<boolean> {
 export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
   DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", NO_UPDATE_NOTIFIER: "1", CI: "1",
 };
+// The availability store and its instance daemons share a Fleet process.
+// Remember only positive v2 evidence, by file (including aliases), never an
+// admission. A replacement at the same path must get its own verdict.
+const observedOpenCode2 = new Set<string>();
+async function openCodeFile(path: string): Promise<string | null> {
+  try {
+    const s = await stat(path, { bigint: true });
+    return s.isFile() ? [s.dev, s.ino, s.size, s.ctimeNs].join(":") : null;
+  } catch { return null; }
+}
+
 /**
  * The version, without letting any CLI change anything or reach the network (the leader's rule, #2078):
  * 1. what is on disk (staticBackendVersion) — every OS, every backend;
@@ -314,9 +325,16 @@ export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
  * 3. else unknown — never a networked `--version`. No version is no "too old" claim: the backend stays selectable.
  */
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
-  const known = await staticBackendVersion(backend, path);
+  const legacy = backend === "opencode";
+  const known = await staticBackendVersion(backend, path, legacy);
   if (known || STATIC_VERSION_FILES[backend]) return known;
+  // Legacy availability can already obtain a netless banner without a
+  // user scope. Launch must not repeat that probe without the memory cap.
+  const file = legacy ? await openCodeFile(path) : null;
   const line = await offlineVersionLine(path, backend === "opencode2");
+  if (file && /^opencode v2\.\d+\.\d+$/.test(line ?? "") && file === await openCodeFile(path)) {
+    observedOpenCode2.add(file);
+  }
   if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
   return parseVersion(line);
 }
@@ -325,6 +343,8 @@ export async function probeBackendVersion(backend: string, path: string): Promis
 export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
   const known = await staticBackendVersion("opencode", path, true);
   if (known) return known.startsWith("1.") ? 1 : 2;
+  const file = await openCodeFile(path);
+  if (file && observedOpenCode2.has(file)) return 2;
   const line = await offlineVersionLine(path, true);
   if (!line) return null;
   if (/^opencode v2\.\d+\.\d+$/.test(line)) return 2;
