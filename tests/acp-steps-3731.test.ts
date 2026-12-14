@@ -443,6 +443,19 @@ describe("a step's `tool` is a name, never the CLI's display text", () => {
     }
   });
 
+  it("a permission request is named the same way: the recorded requests of grok and agy give the tool the CLI named, not its title", () => {
+    const named = (file: string) => {
+      const s = store();
+      s.beginTurn("1", "go", undefined, WIRE);
+      const p = JSON.parse(readFileSync(join(FIX, file), "utf8")).params as { toolCall: unknown; options: { optionId: string; name: string; kind: string }[] };
+      s.apply({ kind: "permission", requestId: "1", tool: p.toolCall, options: p.options.map(o => ({ id: o.optionId, name: o.name, kind: o.kind })) });
+      return s.snapshot(undefined, { thoughts: false }).steps.find(x => x.kind === "permission")!.tool;
+    };
+    expect(named("grok-1.0.92-agend-tool-permission.json")).toBe("agend_acp__reply");               // `use_tool`: the MCP tool it names
+    expect(named("agy-1.5.9-agend-acp-tool-permission.json")).toBe("mcp_agend_acp_list_decisions");  // its title is "Run mcp_agend_acp_list_decisions"
+    expect(of(run("run_terminal_command").live, "permission").tool).toBe("run_terminal_command");
+  });
+
   it("each kind's label when the CLI names nothing, and AgEnD's reply and the plan keep their names", () => {
     const s = store();
     s.beginTurn("1", "go", undefined, WIRE);

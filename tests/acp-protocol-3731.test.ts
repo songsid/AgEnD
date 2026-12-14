@@ -25,12 +25,12 @@ const clients: AcpClient[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "acp-3731-")); dirs.push(d); return d; };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (cond: () => boolean, ms = 5000, what = "condition") => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(15); } };
+/** Wait until `cond` holds or `ms` pass, and say which: the test then asserts on what happened, rather than timing out. */
+const settle = async (cond: () => boolean, ms = 5000): Promise<boolean> => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) return false; await sleep(15); } return true; };
 /**
  * Whether `pid` still runs. A process that was killed but not yet reaped (a zombie: in a container with no init, nothing reaps an orphan) has
  * ended: on Linux its state in /proc/<pid>/stat says so. Elsewhere, whether a signal can reach it.
  */
-/** Wait until `cond` holds or `ms` pass, and say which: the test then asserts on what happened, rather than timing out. */
-const settle = async (cond: () => boolean, ms = 5000): Promise<boolean> => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) return false; await sleep(15); } return true; };
 const alive = (pid: number): boolean => {
   if (process.platform === "linux") {
     try { const stat = readFileSync(`/proc/${pid}/stat`, "utf8"); return !/^[ZX]$/.test(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] ?? ""); } catch { return false; }
