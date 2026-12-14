@@ -33320,6 +33320,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.fleetConfig?.instances[instanceName]) {
       (this.fleetConfig.instances[instanceName] as { effort?: string }).effort = applied;
       this.saveFleetConfig();
+    } else if (!this.classicChannels?.setEffortByInstance(instanceName, applied)) {
+      return t("effort.persist_failed", instanceName);
     }
 
     // M-3180: a CLI with a verified in-session switch (CLI_RUNTIME_SWITCH) — typed when it can be, confirmed, else restarted.
