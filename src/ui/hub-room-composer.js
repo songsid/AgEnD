@@ -250,9 +250,12 @@ export function noteHubDraftFiles(key, n) {
  */
 const draftMarkSubs = new Set();
 let draftMarkSig = "";
-function draftMarksChanged() {
-  const sig = [...new Set([...hubDrafts.keys(), ...draftFiles.keys()])].sort().join("\u0000");
-  if (sig === draftMarkSig) return;
+/** Something to send: words (not only spaces), a reply, or files — never a bare "files were left behind" (Neon on #5287). */
+const holdsDraft = (d, files) => !!((d?.text || "").trim() || d?.reply || files > 0);
+/** `force`: a draft changed from outside its box (a refusal or a reload put words back): the rows read it again. */
+function draftMarksChanged(force = false) {
+  const sig = [...new Set([...hubDrafts.keys(), ...draftFiles.keys()])].filter((k) => holdsDraft(hubDrafts.get(k), draftFiles.get(k) || 0)).sort().join("\u0000");
+  if (sig === draftMarkSig && !force) return;
   draftMarkSig = sig;
   for (const fn of [...draftMarkSubs]) { try { fn(); } catch { /* one list's failure stops no other */ } }
 }
@@ -261,7 +264,7 @@ export function watchHubDraftMarks(fn) { draftMarkSubs.add(fn); return () => dra
 export function hubRoomDraft(roomId) {
   if (!hubSession || !roomId) return null;
   const key = `room\n${hubSession}\n${roomId}`, d = hubDrafts.get(key), files = draftFiles.get(key) || 0;
-  return d || files ? { text: String(d?.text || ""), files } : null;
+  return holdsDraft(d, files) ? { text: String(d?.text || ""), files } : null;
 }
 export function hubDraft(key) { return key ? hubDrafts.get(key) || null : null; }
 // M-4461: only an in-flight send needs a slot. Never reuse a token after deleting its room's entry.
@@ -304,7 +307,9 @@ const MAX_RESTORED_WRITES = 64;
 export function hubDraftsSessionChanged(was, next) {
   if (was) {
     const login = was.split("\n")[0], drafts = [];
-    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && (d.text || "").trim()) drafts.push([p[0], p.slice(3).join("\n"), d]); }
+    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && (d.text || "").trim() && !draftFiles.has(k)) drafts.push([p[0], p.slice(3).join("\n"), d]); }
+    // M-4523 (Neon on #5287): a draft with files is parked too, saying its files were left behind (as a reload's is).
+    for (const k of draftFiles.keys()) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was) drafts.push([p[0], p.slice(3).join("\n"), { ...(hubDrafts.get(k) || { text: "", bindings: [] }), filesLost: true }]); }
     parked = drafts.length ? { login, drafts } : parked && parked.login === login ? parked : null;
     forgetHubDrafts();
   }
@@ -357,6 +362,7 @@ registerDraftSource({
       keepHubDraft(key, next);
       for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(next); } catch { /* one box's failure stops no other */ } }
     }
+    draftMarksChanged(true);   // M-4523 (Neon on #5287): a row already marked shows the words put back
   },
   // Parked drafts count only while signed out — what `save` keeps then (signed in, they're back in hubDrafts or dropped).
   unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || (!hubSession && !!parked?.drafts.length), files: false }),
@@ -388,6 +394,7 @@ export function putBackHubDraft(key, put) {
   };
   keepHubDraft(key, draft);
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
+  draftMarksChanged(true);
   return true;
 }
 /**
@@ -399,12 +406,14 @@ export function clearHubDraft(key) {
   keepHubDraft(key, null);
   const empty = { text: "", bindings: [], reply: null, retry: null, cleared: true };
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(empty); } catch { /* one box's failure stops no other */ } }
+  draftMarksChanged(true);
   return true;
 }
 export function restoreHubDraft(key, draft, since, epoch) {
   if (!key || epoch !== draftEpoch || !since || draftVersions.get(key) !== since) return false;
   keepHubDraft(key, draft);
   for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(draft); } catch { /* one box's failure stops no other */ } }
+  draftMarksChanged(true);
   return true;
 }
 export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
@@ -415,6 +424,13 @@ export function RoomComposer({ pane = null, bubbleRef = null, draftKey = "", sto
   // M-4523: this draft's files were left behind by a reload — said under the box until files are attached again or it is sent.
   const [filesLost, setFilesLost] = useState(() => !!saved?.filesLost);
   useEffect(() => { if (canSendEmpty) setFilesLost(false); }, [canSendEmpty]);
+  // …and once it has been seen: leaving the room drops it from the draft (Neon on #5287: never a note that can't go).
+  const lostSeen = useRef(false); lostSeen.current = filesLost;
+  useEffect(() => () => {
+    if (!lostSeen.current) return;
+    const d = hubDraft(draftKey);
+    if (d?.filesLost) { const { filesLost: _gone, ...rest } = d; keepHubDraft(draftKey, rest); }
+  }, [draftKey]);
   const bindings = useRef(saved?.bindings ? saved.bindings.map((b) => ({ ...b })) : []), edit = useRef({ input: null, key: null, ime: null, composing: false });
   // M-4394: back in a room — the message its draft replied to comes back with it (unless the page already set one).
   useEffect(() => { if (saved?.reply && !reply) onReply(saved.reply); }, [draftKey]);

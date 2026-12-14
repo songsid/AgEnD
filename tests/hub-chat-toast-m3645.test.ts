@@ -26,7 +26,8 @@ describe("a Hub chat's toasts (M-3645)", () => {
 
   it("a confirmation is one line and the newest only; an error or a source's details keep every line and stay", () => {
     expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }");
-    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(:last-child) { display: none; }");
+    // M-4523 (Neon on #5287): a toast with an action (Undo) is never hidden by a later confirmation during its window.
+    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(.toast-with-action):not(:last-child) { display: none; }");
     expect(CSS, "an error never gives way").not.toMatch(/\.hub-chat-head\) \.toasts > \.toast(\.err)?:not\(:last-child\)/);
   });
 

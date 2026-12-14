@@ -116,6 +116,34 @@ describe("M-4523 item 5: a room's files stay with its draft", () => {
   });
 });
 
+describe("M-4523 item 5, Neon on #5287", () => {
+  it("the note goes once it has been seen and the room left (never a note that can't go)", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-rd");
+    composer.keepHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "", bindings: [], filesLost: true });
+    await open(pg, "room-weekly");
+    await until(() => pg.root.querySelector(".hub-room-page .hub-draft-files-lost"));
+    await open(pg, "room-rd"); await open(pg, "room-weekly");
+    expect(pg.root.querySelector(".hub-room-page .hub-draft-files-lost")).toBeNull();
+    expect(composer.hubDraft(`room\n${SESSION}\nroom-weekly`)?.filesLost).toBeFalsy();
+  });
+
+  it("the same login signing in again: a draft with files comes back saying its files were left behind (a files-only one too)", () => {
+    composer.forgetHubDrafts();
+    const a = "ann\ncsrf-1", b = "ann\ncsrf-2";
+    composer.keepHubDraft(`room\n${a}\nr1`, { text: "see file", bindings: [] });
+    composer.noteHubDraftFiles(`room\n${a}\nr1`, 1);
+    composer.noteHubDraftFiles(`room\n${a}\nr2`, 1);
+    composer.keepHubDraft(`room\n${a}\nr3`, { text: "words only", bindings: [] });
+    composer.hubDraftsSessionChanged(a, b);
+    expect(composer.hubDraft(`room\n${b}\nr1`)).toMatchObject({ text: "see file", filesLost: true });
+    expect(composer.hubDraft(`room\n${b}\nr2`)).toMatchObject({ text: "", filesLost: true });
+    expect(composer.hubDraft(`room\n${b}\nr3`)).toMatchObject({ text: "words only" });
+    expect(composer.hubDraft(`room\n${b}\nr3`)?.filesLost).toBeUndefined();
+    composer.forgetHubDrafts();
+  });
+});
+
 describe("M-4523 item 12: the chat list marks a room's draft", () => {
   it.each([["en", "Draft"], ["zh-TW", "草稿"]])("%s: a room left with words shows the mark and its words; the open room and an empty one show none", async (lang, mark) => {
     composer.forgetHubDrafts();
@@ -141,6 +169,27 @@ describe("M-4523 item 12: the chat list marks a room's draft", () => {
     composer.keepHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "restored words", bindings: [] });
     await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
     expect(row(pg, "room-weekly").querySelector(".inst-alt").textContent).toBe("restored words");
+  });
+
+  it("Neon on #5287: only spaces, or a bare 'files left behind', is no draft — no mark", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-rd");
+    await until(() => row(pg, "room-weekly"));
+    composer.keepHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "  \n ", bindings: [] });
+    composer.keepHubDraft(`room\n${SESSION}\nroom-helper`, { text: "", bindings: [], filesLost: true });
+    await settle(10);
+    expect(row(pg, "room-weekly").querySelector(".hub-room-draft")).toBeNull();
+    expect(row(pg, "room-helper").querySelector(".hub-room-draft")).toBeNull();
+  });
+
+  it("Neon on #5287: a row already marked (a file) shows words put back from outside its box (a refused send) at once", async () => {
+    composer.forgetHubDrafts();
+    const { pg } = await hubAt("room-weekly");
+    await attach(pg);
+    await open(pg, "room-rd");
+    await until(() => row(pg, "room-weekly").querySelector(".hub-room-draft"));
+    composer.putBackHubDraft(`room\n${SESSION}\nroom-weekly`, { text: "urgent note", bindings: [] });
+    await until(() => row(pg, "room-weekly").querySelector(".inst-alt").textContent === "urgent note");
   });
 
   it("a room left with a file and no words shows the mark before its own line", async () => {

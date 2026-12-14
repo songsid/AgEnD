@@ -2488,7 +2488,8 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
    down the thread; an error or a source's details keep every line. */
 .shell:has(.hub-chat-head) .toasts { top: calc(var(--header-h, 52px) + var(--s-2)); bottom: auto; }
 .shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(:last-child) { display: none; }
+/* M-4523 (Neon on #5287): a toast with an action (Undo) stays for its whole window — a later confirmation never hides it. */
+.shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(.toast-with-action):not(:last-child) { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .shell:has(.hub-chat-head) .toasts { top: calc(env(safe-area-inset-top) + var(--header-h, 52px) + var(--s-2)); } }
 .op-line { display: flex; align-items: center; justify-content: center; gap: var(--s-2); }
 .op-line.ok { color: var(--ok); }
