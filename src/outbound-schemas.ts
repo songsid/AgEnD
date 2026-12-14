@@ -358,7 +358,8 @@ const PackPathArg = z.string().min(1).max(1024);
 const PackSourceArgs = z.object({
   dir: PackPathArg.optional().describe("A folder in your working directory or the fleet's shared folder (<AgEnD home>/shared): its manifest.json and the PNGs the manifest names, at those paths"),
   manifest: z.record(z.string(), z.unknown()).optional().describe("The manifest itself (format 1), with files: each picture's path"),
-  files: z.record(z.string().min(1).max(200), PackPathArg).optional().describe("With manifest: { \"<name the manifest uses>\": \"<path to that PNG>\" } — every picture it names, nothing else"),
+  files: z.record(z.string().min(1).max(200), PackPathArg).optional().describe("With manifest, map each picture name and the optional fontFile to its local path."),
+  fontFile: z.string().min(1).max(200).optional().describe("Optional Test Room dialogue font, a relative .woff2 file name (one per pack, up to 2 MiB)"),
   name: z.string().min(1).max(60).optional().describe("The pack's name in the style picker (default: its id)"),
 }).strict();
 const PackBatchArgs = PackSourceArgs.extend({

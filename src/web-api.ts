@@ -1580,19 +1580,16 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
       let bytes: Buffer | null = null;
       try {
         const suite = optedIn ? ctx.sceneAssetSuites?.get(store, first.person, meta) : undefined;
-        if (font) {
-          const member = suite?.catalog && suite.byName.get(name);
-          if (member) bytes = ctx.sceneAssetLibrary?.font(first.person, meta.id, member, name) ?? null;
-        } else if (suite) {
+        if (suite) {
           const member = suite.byName.get(name);
-          if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.picture(first.person, meta.id, member, name) ?? null;
+          if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.[font ? "font" : "picture"](first.person, meta.id, member, name) ?? null;
           else if (member) {
             const pack = sceneOfficeMember(ctx, member);
-            if (pack) bytes = ctx.officeSkins?.picture(member.id, pack.files[name]!) ?? null;
+            if (pack) bytes = font ? ctx.officeSkins?.font(member.id, name) ?? null : ctx.officeSkins?.picture(member.id, pack.files[name]!) ?? null;
           }
           if (!bytes) { json(res, 404, { error: "unavailable", ...(member ? { missing: member.label } : {}) }); return true; }
         } else if (suite !== null && meta.packSet && ctx.packSets) {
-          const file = ctx.packSets.file(meta.packSet, name);
+          const file = ctx.packSets.file(meta.packSet, name, font ? "font" : "picture");
           if (!file.ok) { json(res, 404, { error: file.error, message: file.message }); return true; }
           bytes = file.bytes;
         }

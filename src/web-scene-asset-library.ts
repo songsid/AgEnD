@@ -4,18 +4,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSyn
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { PACK_DIGEST, PACK_ID, SCENE_LIBRARY_PACKS, sceneAssetSuite, type SceneAssetMember } from "./scene-asset-suite.js";
-import { checkSkinUpload, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
+import { checkSkinUpload, fontHeader, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
 import type { SceneMeta, SceneStore } from "./web-scenes.js";
-
-// Reject oversized or mislabeled containers before storage. The browser validates
-// the actual font tables through FontFace before registering the face.
-function fontHeader(b: Buffer): boolean {
-  return b.length > 48 && b.length <= SCENE_FONT_BYTES && b.readUInt32BE(0) === 0x774f4632 &&
-    [0x00010000, 0x4f54544f].includes(b.readUInt32BE(4)) && b.readUInt32BE(8) === b.length &&
-    b.readUInt16BE(12) > 0 && b.readUInt16BE(12) <= 128 && b.readUInt16BE(14) === 0 &&
-    b.readUInt32BE(16) >= 12 + 16 * b.readUInt16BE(12) && b.readUInt32BE(16) <= 16 * 1024 * 1024 &&
-    b.readUInt32BE(20) > 0 && b.readUInt32BE(20) <= b.length - 48;
-}
 
 const SCENE = /^[0-9a-f]{12}$/;
 const OWNER = /^[0-9a-f]{32}$/;
@@ -193,30 +183,10 @@ export class SceneAssetLibrary {
   /** The dashboard must pass the current owner's scene metadata after reading the upload. */
   put(person: string, scene: SceneMeta, body: unknown) {
     if (scene.features?.assetCatalog !== true || !SCENE.test(scene.id)) return { ok: false as const, status: 404, error: "scene_library_disabled" };
-    // Only private scene packs can have a font. Keep Office uploads image-only.
-    let font: { name: string; bytes: Buffer } | undefined;
-    if (body && typeof body === "object" && "fontFile" in body) {
-      const { fontFile, files, ...rest } = body as Record<string, unknown>;
-      const invalid = { ok: false as const, status: 400, error: "skin_invalid" };
-      if (!sceneFontName(fontFile) || !files || typeof files !== "object" || Array.isArray(files) ||
-          Object.keys(files).length > SKIN_LIMITS.files) return invalid;
-      const { [fontFile]: encoded, ...images } = files as Record<string, unknown>;
-      if (typeof encoded !== "string" || encoded.length > Math.ceil(SCENE_FONT_BYTES / 3) * 4) return invalid;
-      const bytes = Buffer.from(encoded, "base64");
-      if (!fontHeader(bytes) || bytes.toString("base64") !== encoded) return invalid;
-      font = { name: fontFile, bytes };
-      body = { ...rest, files: images };
-    }
     const checked = checkSkinUpload(body, person, Date.now(), SCENE_LIBRARY_LIMITS);
     if (!checked.ok) return checked;
-    const { record, pictures } = checked;
+    const { record, pictures, font } = checked;
     const files = Object.fromEntries(Object.entries(record.files).map(([name, file]) => [name, file.id]));
-    if (font) {
-      if (record.bytes + font.bytes.length > SCENE_LIBRARY_LIMITS.packBytes)
-        return { ok: false as const, status: 413, error: "skin_too_large" };
-      files[font.name] = contentId(font.bytes);
-      record.sha = contentId(Buffer.from(JSON.stringify({ manifest: record.manifest, files })));
-    }
     const manifest = JSON.stringify({ id: record.id, sha: record.sha, name: record.name, files });
     const entry = { owner: ownerKey(person), scene: scene.id, id: record.id, sha: record.sha,
       bytes: [...pictures.values()].reduce((sum, bytes) => sum + bytes.length, Buffer.byteLength(manifest) + (font?.bytes.length ?? 0)) };

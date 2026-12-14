@@ -967,7 +967,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     },
     dialogueFont: async (token, name, signal) => {
       const dialogue = activeDialogue;
-      if (!dialogue || features.assetCatalog !== true || dialogue.token !== token ||
+      if (!dialogue || (features.assetCatalog !== true && features.multiPack !== true && !scene.packSet) || dialogue.token !== token ||
           dialogue.dock?.mode !== "face" || dialogue.dock.style?.fontFile !== name || !allowAsset()) return null;
       const r = await f(assetPath(name) + "&kind=font", {
         credentials: "same-origin", mode: "same-origin", redirect: "error", signal,
@@ -1430,7 +1430,7 @@ export function TestRoomView({ org, app }) {
     const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
     if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
     runRef.current = createRun({
-      scene: { id: sc.id, name: sc.name, sha256: full.data.sha256, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, features: full.data.features },
+      scene: { id: sc.id, name: sc.name, sha256: full.data.sha256, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, packSet: full.data.packSet, features: full.data.features },
       members: liveMembers,
       preview: P, fetch: (u, o) => fetch(u, o), mount: (frame) => holder.current?.appendChild(frame),
       emit: onEvent, gate: gestureGate({ navigator: globalThis.navigator, document: globalThis.document }),

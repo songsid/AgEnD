@@ -54,7 +54,7 @@ export function sceneAssetSuite(html: string, catalogEnabled: boolean, multiPack
     const label = typeof part.label === "string" && part.label.trim().length ? part.label.slice(0, 50) : fallback;
     const member = { id: part.id, sha: part.sha, versionTag: part.versionTag, files: part.files as string[], label };
     for (const name of member.files) {
-      if (typeof name !== "string" || (!skinFileNameOk(name) && !(catalog && sceneFontName(name))) || byName.has(name)) return false;
+      if (typeof name !== "string" || (!skinFileNameOk(name) && !sceneFontName(name)) || byName.has(name)) return false;
       if (name !== member.versionTag && (name.startsWith("meta/") ||
           (supplemental && !name.startsWith(`battle/${scope}/`)) ||
           (kind?.[1] === "char" && !name.startsWith(`chars/${kind[2]}/`)) ||
