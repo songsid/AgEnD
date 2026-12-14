@@ -30083,7 +30083,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ): Promise<boolean> {
     const claimed = this.consumeNonceCallback(
       LOGIN_CALLBACK_PREFIX,
-      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z-]*)$/),
+      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z0-9-]*)$/),
       data,
       callbackAdapterId,
       receivingAdapter,
