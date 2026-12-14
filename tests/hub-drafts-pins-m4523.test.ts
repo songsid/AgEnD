@@ -31,11 +31,13 @@ const PINS = ["rooms-v1", "attachments-v1", "room-pins-v1"];
 const SESSION = `${FIXTURE_ME.login}\nfixture-csrf`;
 const json = (status: number, body: unknown) => ({ ok: status < 400, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
 /** The Hub page at `roomId`; room-weekly takes files, and `failPosts` refuses that many of its posts (503) first. */
-async function hubAt(roomId: string, { lang = "en", features, failPosts = 0, before }: { lang?: string; features?: string[]; failPosts?: number; before?: (fx: any) => void } = {}) {
+async function hubAt(roomId: string, { lang = "en", features, failPosts = 0, before, hold }: { lang?: string; features?: string[]; failPosts?: number; before?: (fx: any) => void; hold?: (path: string, init?: any) => Promise<unknown> | null } = {}) {
   const fx = createHubRoomsFixture(features ? { features } : {}), posts: any[] = [];
   before?.(fx);
   g.fetch = async (url: string, init?: any) => {
     const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+    const held = hold?.(path, init);
+    if (held) return held;
     if (path === "/hub/v1/rooms/room-weekly/files" && init?.method === "POST") return json(200, { file: { id: FILE_ID, name: "agenda.txt", size: 26, mime: "text/plain", url: `/hub/v1/rooms/room-weekly/files/${FILE_ID}` } });
     if (path === "/hub/v1/rooms/room-weekly/messages" && init?.method === "POST") {
       posts.push(JSON.parse(init.body));
@@ -318,5 +320,75 @@ describe("M-4523, Carbon on #5287", () => {
     await until(() => pg.root.querySelector('.hub-room-page[data-room="room-archived"] .hub-banner'));
     await open(pg, "room-rd");
     expect(composer.hubDraft(`room\n${SESSION}\nroom-archived`)?.filesLost).toBe(true);
+  });
+});
+
+describe("M-4523, Prism on #5287", () => {
+  const idle = () => reload.pageIdle({ querySelector: () => null, activeElement: null });
+  const weekly = `room\n${SESSION}\nroom-weekly`;
+
+  it("a room the Hub removes while I'm elsewhere releases its files and draft; another room's draft stays", async () => {
+    composer.forgetHubDrafts();
+    const { pg, fx } = await hubAt("room-weekly");
+    await attach(pg);
+    await type(box(pg), "for the weekly room");
+    await open(pg, "room-rd");
+    composer.keepHubDraft(`room\n${SESSION}\nroom-helper`, { text: "unrelated", bindings: [] });
+    expect(composer.hubRoomDraft("room-weekly")).toMatchObject({ files: 1 });
+    fx.emit("room.changed", { roomId: "room-weekly", removed: true });
+    await until(() => composer.hubRoomDraft("room-weekly") === null);
+    expect(composer.hubDraft(weekly)).toBeNull();
+    // (its files' count is gone: the same setFiles releases their reload hold; the missed-event test checks the hold itself)
+    expect(composer.hubDraft(`room\n${SESSION}\nroom-helper`)?.text).toBe("unrelated");
+  });
+
+  it("…and the same after a missed event, from the next list read; an ordinary switch keeps it", async () => {
+    composer.forgetHubDrafts();
+    const { pg, fx } = await hubAt("room-weekly");
+    await attach(pg);
+    await open(pg, "room-rd");
+    await hubPanel.refreshRooms();                                       // a list read with the room still there: kept
+    expect(composer.hubRoomDraft("room-weekly")).toMatchObject({ files: 1 });
+    fx.rooms.splice(fx.rooms.findIndex((r: any) => r.id === "room-weekly"), 1);   // gone, its event missed
+    await hubPanel.refreshRooms();
+    await until(() => composer.hubRoomDraft("room-weekly") === null);
+    expect(idle()).toBe(true);
+  });
+
+  it("Remove from list answered after the session was renewed (same login, new CSRF) leaves the new session's draft and its files note alone", async () => {
+    composer.forgetHubDrafts();
+    let release: ((r: unknown) => void) | null = null;
+    const { pg, fx } = await hubAt("room-rd", { hold: (path, init) => path === "/hub/v1/rooms/room-assistant" && init?.method === "PATCH"
+      ? new Promise((r) => { release = r; }) : null });
+    await until(() => row(pg, "room-assistant"));
+    fire(row(pg, "room-assistant"), "contextmenu"); await settle(5);
+    const remove = [...pg.document.querySelectorAll(".hub-room-context [role^=menuitem]")].find((b: any) => (b.textContent || "").trim() === "Remove from list") as any;
+    expect(remove).toBeTruthy();
+    fire(remove, "click");
+    await until(() => release !== null);
+    const now = fx.handle({ method: "GET", path: "/hub/v1/session" })!.body as any;
+    hubPanel.setHubSessionForTests({ ...now, ok: true, csrf: "fixture-csrf-2" });   // renewed
+    const fresh = `room\n${FIXTURE_ME.login}\nfixture-csrf-2\nroom-assistant`;
+    composer.keepHubDraft(fresh, { text: "typed after the renewal", bindings: [], filesLost: true });
+    release!(json(200, { room: { id: "room-assistant" } }));
+    await settle(30);
+    expect(composer.hubDraft(fresh)).toMatchObject({ text: "typed after the renewal", filesLost: true });
+  });
+
+  it("a files-only note survives save after save, and a session renewal, until it is seen — and is never a draft mark", () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub", storage: { agend_tour_done: "1" } });
+    try {
+      sessionStorage.removeItem("agend.reload.v1"); reload.takeCarried();   // nothing carried from another test
+      composer.forgetHubDrafts(); composer.setHubDraftSession("ann\ncsrf-a");
+      composer.keepHubDraft("room\nann\ncsrf-a\nr-note", { text: "", bindings: [], filesLost: true });   // as a reload's restore leaves it
+      for (let i = 0; i < 2; i++) {
+        reload.keepForNextPage();
+        expect(JSON.parse(sessionStorage.getItem("agend.reload.v1")!).drafts.hub.v["room\nr-note"]).toMatchObject({ filesLost: true });
+        reload.takeCarried();
+      }
+      expect(composer.hubRoomDraft("r-note"), "a bare note is no draft").toBeNull();
+      composer.hubDraftsSessionChanged("ann\ncsrf-a", "ann\ncsrf-b");
+      expect(composer.hubDraft("room\nann\ncsrf-b\nr-note")).toMatchObject({ filesLost: true });
+    } finally { reload.takeCarried(); composer.forgetHubDrafts(); composer.setHubDraftSession(null); pg.restore(); }
   });
 });

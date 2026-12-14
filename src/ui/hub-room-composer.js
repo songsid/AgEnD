@@ -324,7 +324,8 @@ const MAX_RESTORED_WRITES = 64;
 export function hubDraftsSessionChanged(was, next) {
   if (was) {
     const login = was.split("\n")[0], drafts = [];
-    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && (d.text || "").trim() && !draftFiles.has(k)) drafts.push([p[0], p.slice(3).join("\n"), d]); }
+    // Prism on #5287: a draft whose only content is the unseen files note is parked too (until it is seen).
+    for (const [k, d] of hubDrafts) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was && d && ((d.text || "").trim() || d.filesLost) && !draftFiles.has(k)) drafts.push([p[0], p.slice(3).join("\n"), d]); }
     // M-4523 (Neon on #5287): a draft with files is parked too, saying its files were left behind (as a reload's is).
     for (const k of draftFiles.keys()) { const p = k.split("\n"); if (p.length >= 4 && `${p[1]}\n${p[2]}` === was) drafts.push([p[0], p.slice(3).join("\n"), { ...(hubDrafts.get(k) || { text: "", bindings: [] }), filesLost: true }]); }
     parked = drafts.length ? { login, drafts } : parked && parked.login === login ? parked : null;
@@ -351,7 +352,8 @@ registerDraftSource({
     const out = {};
     if (!hubSession && parked) for (const [kind, id, d] of parked.drafts) out[`${kind}\n${id}`] = d;   // no CSRF: none stored
     else {
-      for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
+      // Prism on #5287: …and a draft whose only content is the unseen files note, until it is seen.
+      for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && ((d.text || "").trim() || d.filesLost)) out[`${c[0]}\n${c[1]}`] = d; }
       // M-4523: a draft with files goes too, saying its files were left behind (a reload carries no file).
       for (const k of draftFiles.keys()) { const c = carriedKey(k); if (c) out[`${c[0]}\n${c[1]}`] = { ...(hubDrafts.get(k) || { text: "", bindings: [] }), filesLost: true }; }
     }
