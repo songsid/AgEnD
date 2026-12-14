@@ -10,6 +10,7 @@ import { page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { guestStatus } from "../src/web-guest-access.js";
 import { usageRowBackend } from "../src/usage/providers.js";
+import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
 
 const pct = (label: string, used: number) => ({ type: "percent", label, used, windowMs: 168 * 3_600_000 });
 const PROVIDERS = [
@@ -433,4 +434,51 @@ it.each(["reading", "stale", "empty"])("keeps a result on reorder but removes it
     : mode === "stale" ? { ...a, stale: true } : { ...a, metrics: [] };
   tick(); await settle(20);
   expect(status()).toBeUndefined();
+});
+
+describe("provider instructions on usage cards", () => {
+  const keys = USAGE_I18N_KEYS.filter(key => /^usage\.(hint|error)\./.test(key));
+  it.each(["en", "zh-TW"] as const)("renders every hint and error key in %s with only commands in code", async lang => {
+    expect(keys).toContain("usage.error.token_rejected");
+    expect(keys).toContain("usage.hint.claude_api_key");
+    const args = ["agy", "2", "3"];
+    const providers = keys.map(key => ({
+      id: key, name: key, metrics: [],
+      ...(key.startsWith("usage.error.")
+        ? { status: "error", error: "fallback", errorI18n: { key, args } }
+        : { status: "ok", hint: "fallback", hintI18n: { key, args } }),
+    }));
+    const p = await mount(lang, false, [], providers);
+    const cards = [...p.root.querySelectorAll(".u-provider")];
+    expect(cards).toHaveLength(keys.length);
+    for (const key of keys) {
+      const card = cards.find(el => el.querySelector(".u-head strong")?.getAttribute("title") === key)!;
+      const line = card.querySelector(key.startsWith("usage.error.") ? ".u-err" : ".note")!;
+      const text = args.reduce((s, a, i) => s.replaceAll(`{${i}}`, a), i18n.t(`view.${key}`));
+      expect(line.textContent, key).toBe(text.replaceAll("`", ""));
+      expect([...line.querySelectorAll("code")].map(el => el.textContent), key)
+        .toEqual(text.split("`").filter((_: string, i: number) => i % 2));
+    }
+  });
+
+  it("keeps fallback text inert, including markup and an unmatched backtick", async () => {
+    const hint = "Try `<img src=x>` or `grok login` and keep `";
+    const p = await mount("en", false, [], [
+      { ...PROVIDERS[0], metrics: [], status: "no-credentials", hint },
+      { ...PROVIDERS[1], metrics: [], status: "error", transient: true, error: hint },
+      { ...PROVIDERS[2], stale: true, cachedAt: new Date().toISOString(), staleCause: "error", hint },
+    ]);
+    expect(p.root.querySelectorAll(".u-provider code")).toHaveLength(6);
+    expect(p.root.querySelector(".u-provider .note img")).toBeNull();
+    expect(p.root.querySelector(".u-stale-detail")?.textContent).toBe("Try <img src=x> or grok login and keep `");
+    expect(p.root.querySelector(".u-stale")?.getAttribute("title")).toBe("Try <img src=x> or grok login and keep `");
+  });
+
+  it("formats the compact error and keeps its native tooltip plain", async () => {
+    const p = await mount("zh-TW", true, [], [{ ...PROVIDERS[0], status: "error", metrics: [],
+      error: "fallback", errorI18n: { key: "usage.error.token_rejected", args: ["agy"] } }]);
+    const note = p.root.querySelector(".u-crow-note")!;
+    expect(note.querySelector("code")?.textContent).toBe("agy");
+    expect(note.getAttribute("title")).toBe("Token 已被拒絕。請執行一次 agy 以更新登入。");
+  });
 });
