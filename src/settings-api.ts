@@ -377,7 +377,7 @@ export interface SettingsApiContext extends AppShellContext {
   /** Generic provider API-key verifier registry (#861). */
   /** S-340: Settings → AgEnD connectors (connector-settings.ts); absent before the Fleet is loaded. */
   connectors?(): import("./connector-settings.js").ConnectorSettings | null;
-  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, a verified admin); asked at each check. */
+  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, an admin with the settings role); asked at each check. */
   connectorsOverLink?(req: IncomingMessage): boolean;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
@@ -804,8 +804,8 @@ export function handleSettingsRequest(
   }
 
   // ── M-4320 (#5053): the Muse door's owner tokens ──
-  // Local dashboard only (the one-time secret never crosses a tunnel), verified
-  // admin session, re-checked after the body. Binding and revocation live in
+  // Local dashboard only (the one-time secret never crosses a tunnel), an admin
+  // cookie session (not a web-verified one), re-checked after the body. Binding and revocation live in
   // muse-door-tokens.ts (verifier-only file); the secret is shown once, at create.
   if (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke") {
     if (gatewayRequestContext(req)) { json(res, 403, { error: "muse_door_local_only" }, true); return true; }
@@ -1035,7 +1035,7 @@ export function handleSettingsRequest(
   // ── S-340: AgEnD connectors ──
   // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's). What changes fleet.yaml or
   // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
-  // fixed link and only for a verified admin (connectorsOverLink), asked again after the body and the work.
+  // fixed link and only for an admin with the settings role (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
     const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
     if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
@@ -1346,7 +1346,7 @@ export function handleSettingsRequest(
     // M-3278 (decision 7933bf90): the public link's admin session too (each method asks for an admin below).
     if (method === "GET") {
       if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
-      // v2 reads pairing for the direct owner or the fixed link's verified admin. Company join keeps its own session.
+      // v2 reads pairing for the direct owner or the fixed link's admin with the settings role. Company join keeps its own session.
       if (!pilot && url.searchParams.has("v")) {
         if (url.searchParams.get("v") !== "2" || [...url.searchParams.keys()].length !== 1) { json(res, 400, { ok: false, error: invalid }); return true; }
         const link = gatewayRequestContext(req);

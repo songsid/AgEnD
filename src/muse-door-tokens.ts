@@ -1,6 +1,6 @@
 /**
- * M-4320 (#5053): the Fleet's Muse door — bearer tokens that bind one verified
- * owner to Muse's custom connector.
+ * M-4320 (#5053): the Fleet's Muse door — bearer tokens that bind one admin
+ * (the signed-in admin session that created it) to Muse's custom connector.
  *
  * Verifier-only storage (openab-sb auth hygiene, src/auth.rs): the file holds
  * `sha256:` verifiers, never a usable token. A presented bearer is hashed once
@@ -19,7 +19,7 @@ export interface MuseDoorTokenRecord {
   verifier: string;
   /** Admin-chosen label, e.g. "my Muse". */
   label: string;
-  /** The verified admin (person id) this token is bound to at creation. */
+  /** The admin (person id) this token is bound to at creation. */
   personId: string;
   /** Display name of that admin, frozen at creation for attribution. */
   personLabel: string;
@@ -124,7 +124,7 @@ export class MuseDoorTokens {
 
   list(): MuseDoorTokenRecord[] { return this.read().tokens; }
 
-  /** Create a token bound to a verified admin. Returns the record plus the one-time secret. */
+  /** Create a token bound to an admin. Returns the record plus the one-time secret. */
   create(label: string, personId: string, personLabel: string): { record: MuseDoorTokenRecord; secret: string } {
     if (typeof label !== "string" || label.length < 1 || label.length > 64) throw new MuseDoorTokenError("token label is not valid");
     if (typeof personId !== "string" || personId.length < 1 || personId.length > 128) throw new MuseDoorTokenError("token owner is not valid");

@@ -115,27 +115,29 @@ Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway r
 - **Turning it back on** (from `false`, by `true` or by removing the key) is a held Settings change like any other, judged on the value in force, and it can't be proposed over the public link. Since AGEND-122 a signed-in admin confirms it with Apply now from wherever they reach the dashboard (see [Sensitive Settings](#sensitive-settings-need-a-second-confirmation)), or with the confirming admin's own authenticator code while their own switch is on — but never over a link while a code is asked. Every confirmation from another device posts a Notice, because a change that opens a link is the one that lets the internet in. "On the AgEnD computer" means a loopback request with a loopback Host and no forwarding header. A local port-forward (`ssh -L`, an IDE's port forwarding) arrives exactly like that, so it counts as this computer. Whoever can create one already has the host, so this is consistent with the threat model. The quick-link option follows the same rule.
 - **Turning it off** applies at once. Every receipt from a named-link session then reads as none (`downgraded: named_link_off`). Turning it back on moves the revocation epoch, so those receipts never come back.
 - **`loopback_only`** still wins.
-- **Risk accepted by turning it on.** Cloudflare terminates TLS and sees the traffic, including the session cookie. A stolen cookie of an authorized named-link session can be replayed from anywhere until one of these ends it:
+- **Risk accepted by turning it on.** Cloudflare terminates TLS and sees the traffic, including the session cookie. A stolen cookie of a named-link admin session can be replayed from anywhere until one of these ends the session:
   - the configured public-session idle or absolute limit;
-  - `max_session_hours`;
   - **Not me** on the notice card;
   - `/web revoke`;
-  - the option turned off.
-- **A named-link session is never the authority that confirms a held Settings change itself.**
+  - a rotated web token (`agend web-token rotate`).
+
+  Turning the option off ends the session's authorization and its Apply now at once. `max_session_hours` ends only its authorization (what its messages carry to agents): the session stays signed in, with its admin pages and the Apply now below, until one of the above.
+- **Confirming held Settings changes (AGEND-122).** A named-link admin session confirms a held change with Apply now while this option is on and `loopback_only` is off, unless the confirming admin's code is asked (see [Sensitive Settings](#sensitive-settings-need-a-second-confirmation)). This is the settings role, asked of the session on every request. It doesn't depend on the session's authorization, and it ends when the account is no longer an admin of its connection. Settings that were never proposable over a public link still can't be proposed over it.
 
 **Web authority over the temporary public link (#1939 §0.3), on by default since #2819.** A session on the temporary public link that `/web` opens (a quick tunnel, `*.trycloudflare.com`) can be authorized with the account's Confirm card too, unless `web.verified_authority.quick_link: false` is set. Nothing is granted by the default itself: each session still needs its account's Confirm in the DM.
 - **Which requests count.** Every gateway request that is not named, known from the listener alone; no header can set or change it. The session must belong to the current exposure, and every quick URL is a new one.
 - **Turning it back on** (from `false`, by `true` or by removing the key) is a held Settings change like any other, and it can't be changed over the public link: a signed-in admin confirms it with Apply now from any device, or with the confirming admin's own authenticator code while their own switch is on, and a confirmation from another device posts a Notice (see [Sensitive Settings](#sensitive-settings-need-a-second-confirmation)). It is judged on the value in force (the key unset means the default, on; a value other than `true` or `false` is off). A session that arrived over the temporary link can only confirm while this option is on; the same holds for the named link and `named_link`. Every time it goes on, the first time too, the revocation epoch moves in the same write: every authorization given so far ends, and browsers confirm again. That includes the first start after updating to #2819 on a fleet that never set the key.
 - **Turning it off** applies at once. Every receipt from a quick-link session then reads as none (`downgraded: quick_link_off`), and those sessions' authorizations are dropped. Turning it back on moves the revocation epoch, so those receipts never come back.
 - **`loopback_only`** still wins.
-- **Risk accepted while it is on.** The quick URL is a public internet address: anyone who has it reaches the sign-in page. The barrier is the same as the named link's: a sign-in code sent privately to an allowed account, then that account's Confirm for the session. Cloudflare's quick-tunnel service terminates TLS and sees the traffic, including the session cookie; AgEnD starts the quick tunnel with no front authentication. A stolen cookie of an authorized quick-link session can be replayed from anywhere until one of these ends it:
+- **Risk accepted while it is on.** The quick URL is a public internet address: anyone who has it reaches the sign-in page. The barrier is the same as the named link's: a sign-in code sent privately to an allowed account, then that account's Confirm for the session. Cloudflare's quick-tunnel service terminates TLS and sees the traffic, including the session cookie; AgEnD starts the quick tunnel with no front authentication. A stolen cookie of a quick-link admin session can be replayed from anywhere until one of these ends the session:
   - the configured public-session idle or absolute limit;
-  - `max_session_hours`;
   - **Not me** on the notice card;
   - `/web revoke`;
   - Close, or the link's expiry;
-  - the option turned off.
-- **A quick-link session is never the authority that confirms a held Settings change itself.**
+  - a rotated web token (`agend web-token rotate`).
+
+  Turning the option off ends the session's authorization and its Apply now at once. `max_session_hours` ends only its authorization: the session keeps its admin pages and Apply now until one of the above.
+- **Confirming held Settings changes (AGEND-122).** A quick-link admin session confirms a held change with Apply now on the same terms as the named link's above, with this option in place of `named_link`.
 
 **Signing in does not protect all local HTTP reads.** `/view` and its GET APIs, including `/api/pane/<instance>`, profiles, avatars and sort order, are public to anyone who can reach the listener with an allowed `Host`. The listener binds `127.0.0.1`, but that still includes:
 - other local users and processes;
