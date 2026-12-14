@@ -75,6 +75,7 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
     const text = talkTextOf(m);
     if (text === null) return null;
     const r = { key: `${m.boot}-${m.id}`, role: m.role, text, ts: m.ts };
+    if (m.role === "user" && m.attachments?.some?.(file => file.kind === "photo")) r.hasImage = true;
     if (typeof m.messageId === "string" && m.messageId) r.messageId = m.messageId;
     if (m.role === "user" && typeof m.clientId === "string" && m.clientId) r.clientId = m.clientId;   // the live copy's only
     if (typeof m.character === "string" && m.character) r.character = m.character;   // a Test Room character's conversation
@@ -123,8 +124,10 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
     /** `extra`: more body fields for the send (the Test Room's `scene: {session}`); none: the body is as it always was. */
     async send(name, text, extra) {
       const words = String(text || "").trim();
-      if (!words) return false;
+      const hasImage = !!(extra?.scene && extra.attachments?.length);
+      if (!words && !hasImage) return false;
       const th = thread(name), clientId = rid(), mine = { key: `c-${clientId}`, role: "user", text: words, pending: true, clientId, local: true };
+      if (hasImage) mine.hasImage = true;
       const character = extra && extra.scene && extra.scene.character;
       if (typeof character === "string" && character) mine.character = character;
       th.msgs.push(mine); keep(th); changed(name);

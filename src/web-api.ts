@@ -6163,7 +6163,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const caller = testRoomCaller(req, new URL(req.url ?? "/", "http://localhost"), ctx);
         if ("status" in caller) { json(res, caller.status, { error: caller.error }); return; }
         if (!ctx.testRoom) { json(res, 404, { error: "test_room_not_kept" }); return; }
-        if (attachments.length || replyTo) { json(res, 400, { error: "scene_text_only" }); return; }
+        if (replyTo || (attachments.length && fromScene.interaction !== undefined)) { json(res, 400, { error: "scene_text_only" }); return; }
         if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
         if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
         // Checked before the input is counted: a character the scene does not declare, or with its switch off, sends nothing.
@@ -6172,9 +6172,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         if (fromScene.character !== undefined && !character) { json(res, meta ? 400 : 410, { error: meta ? "character" : "session_ended" }); return; }
         // talkCharacter: while the agent's turn on a person's message is open, a message to another of its characters (or
         // to none) waits — its replies are filed by that turn's character (fleet-manager.ts), never by a later message's.
-        if (meta?.features?.talkCharacter === true) {
+        if (attachments.length || meta?.features?.talkCharacter === true) {
           const busy = ctx.sceneTurnCharacter?.(instance);
-          if (busy !== undefined && busy !== (character?.id ?? null)) { json(res, 409, { error: "character_busy" }); return; }
+          if (busy !== undefined && (attachments.length || busy !== (character?.id ?? null))) { json(res, 409, { error: "character_busy" }); return; }
         }
         const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
         if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
@@ -6258,6 +6258,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const taken = ctx.webFiles?.takeForMessage(instance, attachments);
         if (!taken || !taken.ok) { json(res, 400, { error: taken && !taken.ok ? taken.error : "files are not available here" }); return; }
         files = taken.entries;
+        // Only the dashboard dialogue may attach images. Use the upload sniffer's verdict, never the extension.
+        if (room && files.some(file => file.kind !== "photo")) {
+          ctx.webFiles?.release(files);
+          json(res, 400, { error: "scene_images_only" }); return;
+        }
       }
       // The same tags and meta a Telegram photo/document produces, so the agent needs nothing new.
       const delivery = attachmentDelivery(typed, files);

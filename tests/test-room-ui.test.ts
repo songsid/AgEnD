@@ -1215,7 +1215,7 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
   const members = [{ id: "atlas", name: "Atlas" }];
   const log = [{ kind: "line", agent: "atlas", text: "(pat to Gate guard)", character: "guard" }];
   const dialogueOf = (dialogue: unknown) => p.mount(h(R.Dialogue, { members, focus: "atlas", setFocus() {}, talk, log, canWrite: true,
-    draft: "", setDraft() {}, onSend() {}, dialogue }));
+    dialogue }));
 
   it("the plain dialogue: everything with the switch off; with it on, one character's conversation under that character's name", async () => {
     await dialogueOf(null);
@@ -1229,6 +1229,173 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     text = p.root.querySelector(".tr-log").textContent;
     expect(text).toContain("hi there");
     for (const other of ["bread?", "two coins", "halt!", "(pat to Gate guard)"]) expect(text).not.toContain(other);
+  });
+
+  const png = () => new File(["pixels"], "art.png", { type: "image/png" });
+  it("an image-only message stays in its character's history after reload", async () => {
+    const bodies: unknown[] = [];
+    const live = TK.createTalk({ fetch: async (path: string, init: RequestInit) => {
+      if (path === "/ui/send") bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ sent: true }) };
+    } });
+    expect(await live.send("atlas", "", R.sceneSendOf("s", "clerk", ["picture"]))).toBe(true);
+    expect(bodies[0]).toMatchObject({ message: "", scene: { session: "s", character: "clerk" }, attachments: ["picture"] });
+    expect(live.thread("atlas").msgs[0].hasImage).toBe(true);
+    const history = TK.createTalk({ fetch: async () => ({ ok: true, json: async () => ({ messages: [
+      { role: "user", boot: "b", id: 1, character: "clerk", text: "", attachments: [{ kind: "photo" }] },
+    ] }) }) });
+    await history.open("atlas");
+    for (const character of ["clerk", "guard"]) {
+      await p.mount(h(R.Dialogue, { members, focus: "atlas", talk: history, log, canWrite: true,
+        dialogue: { byCharacter: true, character } }));
+      expect(p.root.querySelector(".tr-log").textContent.includes("Image attached")).toBe(character === "clerk");
+    }
+  });
+
+  it.each(["upload", "empty", "edited", "agent", "session", "token"])("isolates a plain image caption across a switch during %s", async timing => {
+    const original = g.fetch, sent: unknown[] = [];
+    let upload!: () => void, refuse!: () => void;
+    const delayed = { ...talk, send(...args: unknown[]) {
+      sent.push(args);
+      return new Promise<boolean>(resolve => { refuse = () => resolve(false); });
+    } };
+    const mount = (other: boolean) => p.mount(h(R.Dialogue, {
+      members, focus: other && timing === "agent" ? "bob" : "atlas", talk: delayed, log, canWrite: true,
+      session: other && timing === "session" ? "other" : "first",
+      dialogue: timing === "agent" ? null : { token: other && timing === "token" ? 2 : 1, byCharacter: true,
+        character: other && timing !== "session" && timing !== "token" ? "guard" : "clerk" },
+    }));
+    const edit = async (value: string) => {
+      const field = p.root.querySelector("textarea");
+      field.value = value;
+      fire(field, "input");
+      await settle();
+    };
+    g.fetch = () => new Promise(resolve => {
+      upload = () => resolve({ ok: true, json: async () => ({ kind: "photo", id: "picture" }) });
+    });
+    try {
+      await mount(false);
+      await edit("clerk caption");
+      fire(p.root.querySelector("textarea"), "paste", { clipboardData: { files: [png()] } });
+      await settle();
+      fire(p.root.querySelector(".tr-compose"), "submit");
+      await settle();
+      if (timing !== "upload") {
+        upload(); await settle();
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toMatchObject(["atlas", "clerk caption", { attachments: ["picture"] }]);
+      }
+      await mount(true);
+      expect(p.root.querySelector("textarea").value).toBe("");
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+      if (timing === "edited") await edit("guard caption");
+      if (timing === "upload") upload(); else refuse();
+      await settle();
+      expect(sent).toHaveLength(timing === "upload" ? 0 : 1);
+      expect(p.root.querySelector("textarea").value).toBe(timing === "edited" ? "guard caption" : "");
+    } finally { g.fetch = original; }
+  });
+
+  it.each(["face", "plain"])("uses raw working even when Needs you wins in %s, including during upload", async kind => {
+    const original = g.fetch, sent: unknown[] = [];
+    let finish!: () => void, uploads = 0;
+    const submit = async (...args: unknown[]) => { sent.push(args); return true; };
+    const mount = (state: string) => {
+      const props = { exec: { atlas: state }, talk: { ...talk, send: submit }, onSend: submit, onClose() {},
+        dialogue: { agent: "atlas", name: "Clerk", token: 42, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2 } } };
+      return p.mount(kind === "face" ? h(SceneDockedDialogue, props) : h(R.Dialogue, { ...props,
+        members: [{ id: "atlas", name: "Atlas", state: "needs" }], focus: "atlas", log, canWrite: true, session: "s" }));
+    };
+    const drop = async () => {
+      fire(p.root.querySelector("textarea"), "drop", { dataTransfer: { files: [png()] } });
+      await settle();
+    };
+    g.fetch = () => new Promise(resolve => {
+      uploads++;
+      finish = () => resolve({ ok: true, json: async () => ({ kind: "photo", id: "picture" }) });
+    });
+    try {
+      await mount("working"); await drop();
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+      expect(uploads).toBe(0);
+      await mount("idle"); await drop();
+      expect(p.root.querySelector(".tr-picture")).toBeTruthy();
+      fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+      await settle();
+      await mount("working");
+      finish(); await settle();
+      expect(sent).toEqual([]);
+      await mount("idle");
+      fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+      await settle();
+      finish(); await settle();
+      expect(sent).toHaveLength(1);
+    } finally { g.fetch = original; }
+  });
+
+  it("face drop previews locally, removal cancels, and image-only paste sends upload ids once", async () => {
+    const original = g.fetch, sent: unknown[] = [], uploads: unknown[] = [];
+    g.fetch = async (path: string, init: RequestInit) => {
+      uploads.push([path, init.body]);
+      return { ok: true, json: async () => ({ id: "photo1", kind: "photo" }) };
+    };
+    try {
+      await p.mount(h(SceneDockedDialogue, { talk, onSend: async (...args: unknown[]) => { sent.push(args); return true; }, onClose() {},
+        dialogue: { agent: "atlas", name: "Clerk", token: 10, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2 } } }));
+      const image = png();
+      fire(p.root.querySelector(".tr-dock-face"), "drop", { dataTransfer: { files: [image] } });
+      await settle();
+      expect(p.root.querySelector(".tr-picture img")).toBeTruthy();
+      fire(p.root.querySelector(".tr-picture button"), "click");
+      await settle();
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+      fire(p.root.querySelector("textarea"), "paste", { clipboardData: { files: [image] } });
+      await settle();
+      expect(uploads).toEqual([]);
+      fire(p.root.querySelector(".tr-compose"), "submit", { isTrusted: true });
+      await settle();
+      expect(uploads).toEqual([["/ui/upload?instance=atlas", image]]);
+      expect(sent).toEqual([["", ["photo1"]]]);
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+    } finally { g.fetch = original; }
+  });
+
+  it("plain composer refuses busy and unsupported drops, checks file limits and discards a late upload on switch", async () => {
+    const sent: unknown[] = [];
+    const mount = (scope: number, state = "idle", supported = true) => p.mount(h(R.Dialogue, {
+      members: [{ id: "atlas", name: "Atlas", state }], focus: "atlas", setFocus() {}, talk: { ...talk, send: (ids: unknown) => sent.push(ids) }, log, session: String(scope), exec: { atlas: state }, supported,
+      canWrite: true,
+    }));
+    const drop = async (...files: unknown[]) => {
+      fire(p.root.querySelector(".tr-dialogue"), "drop", { dataTransfer: { files } });
+      await settle();
+    };
+    await mount(1, "working");
+    await drop(png());
+    expect(p.root.querySelector(".tr-pictures").textContent).toContain("Wait for the character");
+    await mount(1, "idle", false);
+    await drop(png());
+    expect(p.root.querySelector(".tr-picture")).toBeNull();
+    await mount(1);
+    await drop(new File(["text"], "text.txt", { type: "text/plain" }));
+    expect(p.root.querySelector(".tr-pictures").textContent).toContain("PNG");
+    await drop({ type: "image/png", size: 51 * 1024 * 1024 });
+    expect(p.root.querySelector(".tr-picture")).toBeNull();
+    await drop(...Array.from({ length: 6 }, png));
+    expect(p.root.querySelectorAll(".tr-picture")).toHaveLength(5);
+    const original = g.fetch;
+    let finish!: (value: unknown) => void;
+    g.fetch = () => new Promise(resolve => { finish = resolve; });
+    try {
+      fire(p.root.querySelector(".tr-compose"), "submit");
+      await settle();
+      await mount(2);
+      finish({ ok: true, json: async () => ({ kind: "photo", id: "late" }) });
+      await settle();
+      expect(sent).toEqual([]);
+      expect(p.root.querySelector(".tr-picture")).toBeNull();
+    } finally { g.fetch = original; }
   });
 
   it("removes overrides when a face dock is re-anchored without a style", async () => {
