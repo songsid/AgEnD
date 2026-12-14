@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMBED_DOWNLOAD_MAX_BYTES, downloadEmbedImage, nonPublicAddress } from "../src/channel/embed-download.js";
+import { EMBED_DOWNLOAD_MAX_BYTES, downloadEmbedImage, nonPublicAddress, pinnedDispatcher } from "../src/channel/embed-download.js";
+import { createServer } from "node:http";
 import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 
 const dirs: string[] = [];
@@ -91,6 +92,36 @@ describe("downloadEmbedImage", () => {
     await expect(downloadEmbedImage("https://img.example/slow.png", dest, { timeoutMs: 50, fetchImpl: fetchImpl as never, lookup: lookupOf({ "img.example": [PUBLIC] }) }))
       .rejects.toThrow(/image download failed/);
     expect(readdirSync(d)).toEqual([]);
+  });
+});
+
+describe("DNS rebinding (Fable #5308): the connection is pinned to public addresses", () => {
+  it("a host that answers the check with a public address and the connection with 127.0.0.1 is refused; nothing reaches the local server", async () => {
+    let hits = 0;
+    const server = createServer((_req, res) => { hits++; res.writeHead(200, { "content-type": "image/png" }); res.end(Buffer.from([1])); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port, d = dir(), dest = join(d, "r.png");
+    let lookups = 0;
+    try {
+      await expect(downloadEmbedImage(`http://rebind.example:${port}/a.png`, dest, {
+        lookup: async () => [PUBLIC],                                     // the check sees a public address
+        dispatcher: pinnedDispatcher(async () => { lookups++; return ["127.0.0.1"]; }),   // the connection would get loopback
+      })).rejects.toThrow();
+      expect(lookups).toBeGreaterThan(0);
+      expect(hits).toBe(0);
+      expect(readdirSync(d)).toEqual([]);
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+  });
+  it("the pinned lookup connects when every address is public, and refuses a mixed answer", async () => {
+    // Through the agent's own connect option (undici keeps it as given): call it as net.connect would.
+    const agentLookup = (addresses: string[]) => new Promise<{ err: Error | null; address?: unknown }>((resolve) => {
+      const opts = (pinnedDispatcher(async () => addresses) as any);
+      const sym = Object.getOwnPropertySymbols(opts).find((x) => String(x) === "Symbol(options)");
+      const lookup = opts[sym!]?.connect?.lookup;
+      lookup("img.example", { all: false }, (err: Error | null, address?: unknown) => resolve({ err, address }));
+    });
+    expect(await agentLookup([PUBLIC])).toEqual({ err: null, address: PUBLIC });
+    expect((await agentLookup([PUBLIC, "10.0.0.1"])).err?.message).toMatch(/not a public address/);
   });
 });
 

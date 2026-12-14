@@ -8,10 +8,13 @@
  * (at most MAX_REDIRECTS), each target checked the same way; one timeout covers the whole download; the body is streamed
  * to `dest` with a byte cap above Discord's own upload ceiling, so a real image is never refused for its size; a refused
  * or failed download leaves no file. Errors never quote the URL.
+ * The connection itself is pinned (Fable #5308): its own name lookup refuses a non-public address, so a host that answers
+ * the check with a public address and the connection with a private one (DNS rebinding) is refused too.
  */
 import { createWriteStream, unlinkSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Agent } from "undici";
 
 /** Above Discord's largest upload (500 MB with Nitro): no image a person could upload is refused for its size. */
 export const EMBED_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024;
@@ -41,10 +44,29 @@ export function nonPublicAddress(address: string): boolean {
 export interface EmbedDownloadOptions {
   fetchImpl?: typeof fetch;
   lookup?: (host: string) => Promise<readonly string[]>;
+  /** The connections' dispatcher; default: one pinned to public addresses (pinnedDispatcher). */
+  dispatcher?: Agent;
   maxBytes?: number;
   timeoutMs?: number;
 }
 const defaultLookup = async (host: string) => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
+
+/**
+ * An undici dispatcher whose connections resolve their host with `resolveAll` and refuse it when any address is not
+ * public, connecting to the first public one: the address checked is the address connected to.
+ */
+export function pinnedDispatcher(resolveAll: (host: string) => Promise<readonly string[]> = defaultLookup): Agent {
+  const lookup: LookupFunction = (hostname, options, callback) => {
+    const done = callback as unknown as (err: Error | null, address?: string | { address: string; family: number }[], family?: number) => void;
+    resolveAll(hostname).then((addresses) => {
+      if (!addresses.length || addresses.some(nonPublicAddress)) { done(new Error("image link refused (not a public address)")); return; }
+      const entries = addresses.map((address) => ({ address, family: isIP(address) }));
+      if ((options as { all?: boolean }).all) done(null, entries); else done(null, entries[0]!.address, entries[0]!.family);
+    }, () => done(new Error("image link refused (its host does not resolve)")));
+  };
+  return new Agent({ connect: { lookup } });
+}
+let sharedDispatcher: Agent | null = null;
 
 async function checkTarget(url: URL, lookup: (host: string) => Promise<readonly string[]>): Promise<void> {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("image link refused (not http or https)");
@@ -60,6 +82,7 @@ async function checkTarget(url: URL, lookup: (host: string) => Promise<readonly 
 /** Download the image at `url` to `dest` under the bounds above; on any refusal or failure, `dest` is removed. */
 export async function downloadEmbedImage(url: string, dest: string, opts: EmbedDownloadOptions = {}): Promise<void> {
   const fetchImpl = opts.fetchImpl ?? fetch, lookup = opts.lookup ?? defaultLookup;
+  const dispatcher = opts.dispatcher ?? (sharedDispatcher ??= pinnedDispatcher());
   const maxBytes = opts.maxBytes ?? EMBED_DOWNLOAD_MAX_BYTES;
   const signal = AbortSignal.timeout(opts.timeoutMs ?? EMBED_DOWNLOAD_TIMEOUT_MS);
   let target: URL;
@@ -67,7 +90,7 @@ export async function downloadEmbedImage(url: string, dest: string, opts: EmbedD
   let response: Response | undefined;
   for (let hop = 0; ; hop++) {
     await checkTarget(target, lookup);
-    try { response = await fetchImpl(target, { redirect: "manual", signal }); }
+    try { response = await fetchImpl(target, { redirect: "manual", signal, dispatcher } as RequestInit); }
     catch (err) { throw new Error(`image download failed (${(err as Error)?.name ?? "error"})`); }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
@@ -86,6 +109,7 @@ export async function downloadEmbedImage(url: string, dest: string, opts: EmbedD
   if (!reader) throw new Error("No response body");
   const out = createWriteStream(dest, { mode: 0o600 });
   const done = new Promise<void>((resolve, reject) => { out.once("finish", resolve); out.once("error", reject); });
+  done.catch(() => {});   // a write error (ENOSPC) is handled where it is awaited; never an unhandled rejection meanwhile
   let size = 0;
   try {
     for (;;) {
