@@ -272,7 +272,7 @@ it.each([true, false])("refreshes and requests renewal once on the warned accoun
   expect(button.getAttribute("aria-busy")).toBe("true");
   expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
   release(); await settle(20);
-  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=1", { id: "claude:Han2", renewIfDue: true }]]);
+  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=2", { id: "claude:Han2", renewIfDue: true }]]);
   expect(!!rowOf(p, "Han2")).toBe(compact);
   const result = p.root.querySelector(".u-account-result")!;
   expect(result.querySelector("button")).toBeFalsy();
