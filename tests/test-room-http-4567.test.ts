@@ -586,6 +586,46 @@ describe("scene dialogue admission", () => {
 
 describe("a conversation with one of an agent's characters (talkCharacter, off by default)", () => {
   const CAST = { ...MANIFEST, characters: [{ id: "clerk", label: "Shop clerk" }, { id: "guard", label: "Gate guard" }] };
+  const drawing = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+
+  it.each([
+    { mode: "the same character", talkCharacter: true },
+    { mode: "talkCharacter off", talkCharacter: false },
+  ])("refuses a photo during an active turn with $mode, then accepts it when idle", async ({ talkCharacter }) => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const delivered: unknown[] = [];
+      f.fm.instanceIpcClients.set("alpha", { connected: true, send: (m: unknown) => { delivered.push(m); return true; } });
+      const invoke = (method: string, path: string, data: unknown) => raw(f.port, method, path, alice.write, JSON.stringify(data));
+      const market = body(await invoke("POST", "/ui/scenes", { name: "Market", html: "<p>Market</p>", manifest: CAST }));
+      const settings = await invoke("PUT", `/ui/scenes/${market.id}/settings`, { features: { talkDock: true, talkCharacter } });
+      expect(settings.status, settings.body).toBe(200);
+      const { session } = body(await invoke("POST", "/ui/scene-sessions", { scene: market.id, boot: BOOT, members: ["alpha"] }));
+      const scene = talkCharacter ? { session, character: "clerk" } : { session };
+      const first = await invoke("POST", "/ui/send", { instance: "alpha", message: "price?", scene });
+      expect(first.status, first.body).toBe(200);
+      const turn = { messageId: body(first).messageId, generation: 1, serial: 1 };
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => turn });
+      expect(f.fm.sceneTurnCharacter("alpha")).toBe(talkCharacter ? "clerk" : null);
+
+      const upload = await raw(f.port, "POST", "/ui/upload?instance=alpha", { ...alice.write, "content-type": "image/png",
+        "x-agend-filename": "drawing.png", "content-length": String(drawing.length) }, drawing);
+      expect(upload.status, upload.body).toBe(200);
+      const send = () => invoke("POST", "/ui/send", { instance: "alpha", message: "", attachments: [body(upload).id], scene });
+      const before = delivered.length;
+      const busy = await send();
+      expect([busy.status, body(busy).error]).toEqual([409, "character_busy"]);
+      expect(delivered).toHaveLength(before);
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)?.messageId).toBe(turn.messageId);
+
+      f.fm.daemons.delete("alpha");
+      const idle = await send();
+      expect(idle.status, idle.body).toBe(200);
+      expect(delivered).toHaveLength(before + 1);
+    } finally { await f.stop(); }
+  });
+
   it("sends only chat photos from a live dialogue, under the selected character", async () => {
     const f = await fleet();
     try {
@@ -602,7 +642,7 @@ describe("a conversation with one of an agent's characters (talkCharacter, off b
         expect(result.status, result.body).toBe(200);
         return body(result).id;
       };
-      const photo = await upload(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
+      const photo = await upload(drawing);
       const doc = await upload(Buffer.from("not a picture"));
       const send = (attachments: string[], extra = {}) => invoke("POST", "/ui/send", { instance: "alpha", message: "",
         attachments, scene: { session, character: "clerk", ...extra } });
