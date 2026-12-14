@@ -1,3 +1,4 @@
+import {createReadStream} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {execFile} from '../child-process.js';
 import type {cpus,loadavg} from 'node:os';
@@ -6,6 +7,7 @@ import type {DiskReading,MonitoringPlatform,MonitoringProbe} from '../host-monit
 export const MONITOR_OUTPUT_BYTES = 32 * 1024;
 /** Kernel mount metadata can exceed helper stdout; keep its read separately bounded. */
 export const MONITOR_MOUNT_BYTES = 64 * 1024;
+const MAX_MOUNT_ROWS = 8192;
 export const MONITOR_DEADLINE_MS = 2_000;
 export const DISCOVERY_MS = 60 * 60 * 1000;
 export interface MonitorCommand { result: Promise<string | null>; stopped: Promise<void>; kill(): void }
@@ -46,13 +48,44 @@ export interface NativeMonitorOptions {
   memory: () => MemoryPressureSnapshot;
   platform?: MonitoringPlatform;
   run?: MonitorRunner;
-  readMounts?: () => Promise<string | null>;
+  readMounts?: () => Promise<string | null> | AsyncIterable<string>;
   now?: () => number;
   monotonic?: () => number;
   cpus?: typeof cpus;
   load?: typeof loadavg;
   /** Explicit mounted drive selection takes precedence over registration discovery. */
   wslDrive?: string;
+}
+
+/** Stream complete records. Never return a prefix: a later mount can make a path non-local.
+ * Keep only target ancestors and drive candidates, not unrelated container mounts. */
+export async function discoverMounts<T extends {path:string; drive?:string}>(
+  options: NativeMonitorOptions, parse: (line:string) => T[], cancelled: () => boolean,
+): Promise<T[]> {
+  const mounts: T[] = [];
+  let rows = 0;
+  function accept(line: string): boolean {
+    if (++rows > MAX_MOUNT_ROWS || Buffer.byteLength(line) > MONITOR_MOUNT_BYTES) return false;
+    const [mount] = parse(line);
+    if (!mount) return false;
+    const {path, drive} = mount;
+    if (drive || path === '/' || path === options.statePath || options.statePath.startsWith(path + '/')) mounts.push(mount);
+    return true;
+  }
+  try {
+    const source = options.readMounts ? await options.readMounts()
+      : createReadStream('/proc/self/mountinfo', { encoding:'utf8', highWaterMark:16 * 1024 });
+    if (source === null) return [];
+    let tail = '';
+    for await (const chunk of typeof source === 'string' ? [source] : source) {
+      if (cancelled()) return [];
+      const lines = (tail + chunk).split('\n');
+      tail = lines.pop()!;
+      if (Buffer.byteLength(tail) > MONITOR_MOUNT_BYTES || !lines.every(accept)) return [];
+    }
+    if (cancelled() || (tail && !accept(tail))) return [];
+    return mounts;
+  } catch { return []; }
 }
 
 export type MonitorCall=(file:string,args:string[],env?:Record<string,string>,cwd?:string)=>Promise<string|null>;

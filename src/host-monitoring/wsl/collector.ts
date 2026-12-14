@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {cpus,loadavg} from 'node:os';
 import {isAbsolute} from 'node:path';
 import type {HostMonitoringProvider,DiskReading,DiskVolume,MonitoringProbe} from '../../host-monitoring.js';
-import {MonitorProbeOwner,DISCOVERY_MS,MONITOR_MOUNT_BYTES,readMonitorKernelFile,type NativeMonitorOptions} from '../transport.js';
+import {MonitorProbeOwner,DISCOVERY_MS,discoverMounts,type NativeMonitorOptions} from '../transport.js';
 import {MonitorCpu,interpretMemory,parseMonitorDf,parseMonitorMounts,monitorMountFor,type MonitorMount} from './interpretation.js';
 // Constant read-only registry script; output contains a drive letter only, never the registered private path.
 export const WSL_BACKING_DRIVE_SCRIPT = String.raw`$ErrorActionPreference='Stop'; $p=$PWD.ProviderPath; $m=[regex]::Match($p,'^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(?:\\|$)',[System.Text.RegularExpressions.RegexOptions]::IgnoreCase); if (!$m.Success) {exit 2}; $n=$m.Groups[1].Value; if (!$n -or $n.Length -gt 128) {exit 2}; $ks=@(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'); if ($ks.Count -gt 64) {exit 2}; $ms=@($ks | Where-Object {$_.GetValue('DistributionName') -ceq $n}); if ($ms.Count -ne 1) {exit 2}; $b=$ms[0].GetValue('BasePath'); if ($b -match '^(?:\\\\\?\\)?([A-Za-z]):\\') {[Console]::WriteLine($Matches[1].ToUpperInvariant())} else {exit 2}`;
@@ -19,7 +19,10 @@ export class WslHostMonitoring implements HostMonitoringProvider{
   constructor(private readonly options:NativeMonitorOptions){this.now=options.now??Date.now;this.monotonic=options.monotonic??(()=>performance.now());this.owner=new MonitorProbeOwner(options.run,this.monotonic);}
   host():ReturnType<HostMonitoringProvider['host']>{if(this.owner.closed)return{cpu:{value:null},memory:{value:null}};const cpu=this.cpu.sample((this.options.cpus??cpus)(),(this.options.load??loadavg)());return{cpu:{value:cpu,...(cpu.usedPercent===null?{reason:'cpu_baseline_or_reset'}:{})},memory:interpretMemory(this.options.memory())};}
   disks():MonitoringProbe<DiskReading>{return this.owner.probe(async(call,cancelled)=>{
-   if(this.monotonic()-this.discoveryAt>=DISCOVERY_MS){this.discoveryAt=this.monotonic();this.mounts=parseMonitorMounts(await(this.options.readMounts??(()=>readMonitorKernelFile('/proc/self/mountinfo',MONITOR_MOUNT_BYTES)))());
+   if(!this.mounts.length || this.monotonic()-this.discoveryAt>=DISCOVERY_MS){
+    this.mounts=await discoverMounts(this.options,parseMonitorMounts,cancelled);
+    if(cancelled())return null;
+    this.discoveryAt=this.monotonic();
     this.backing=null;if(this.options.wslDrive&&/^[A-Z]$/.test(this.options.wslDrive))this.backing=this.options.wslDrive;
     else{const system=this.mounts.find(m=>m.drive==='C'&&m.local);if(system){const answer=await call(system.path.replace(/\/$/,'')+'/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',WSL_BACKING_DRIVE_SCRIPT],undefined,'/');if(answer&&/^[A-Z]\r?\n?$/.test(answer.trim()))this.backing=answer.trim();}}
    }
