@@ -1626,12 +1626,13 @@ export class DeliveryOutbox extends EventEmitter {
   /**
    * S-406 (Fable #5307): admit, and in the same SQLite transaction `then` — what this admission brings with it (the target's
    * inherited contact origin, whose store shares this database). Both or neither: a `then` that throws rolls the admission
-   * back, so a delivery never goes out without it; a refused admission runs no `then`. After the commit, the same notes as
-   * admit().
+   * back, so a delivery never goes out without it; a refused admission runs no `then`. Otherwise exactly admit().
    */
   admitWith(input: NewOutboxDelivery, then: (admitted: { delivery: OutboxDelivery; inserted: boolean }) => void): { delivery: OutboxDelivery; inserted: boolean } {
-    const admitted = this.db.transaction(() => { const a = this.admitInternal(input, true); then(a); return a; })();
-    if (admitted.inserted) { this.noteWorkingReferences([input.sourceInstance, input.targetInstance]); this.emit("request_context_admitted"); }
+    // A legacy admission (scoped false): it keeps admit()'s guard against reusing a request-context operation's identity
+    // (s222), and its working-reference notes (Fable #5307).
+    const admitted = this.db.transaction(() => { const a = this.admitInternal(input, false); then(a); return a; })();
+    if (admitted.inserted) this.emit("request_context_admitted");
     return admitted;
   }
 
