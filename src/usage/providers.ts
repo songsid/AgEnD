@@ -22,7 +22,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
  */
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
 import { getAgendHome } from "../paths.js";
@@ -98,7 +98,19 @@ export interface UsageMetric {
 /** Why a row shows its last known numbers instead of a live read. */
 export type UsageStaleCause = "expired" | "transient" | "error";
 
+// An in-memory file version follows object spreads but never JSON or the
+// persisted last-good cache. A replaced sign-in cannot inherit stale meters.
+const usageGrant = Symbol("usageGrant");
+function grantVersion(dir: string): string | undefined {
+  try {
+    const file = lstatSync(join(dir, ".credentials.json"), { bigint: true });
+    if (file.isFile() && file.nlink === 1n) return [file.dev, file.ino, file.ctimeNs].join(":");
+  } catch { /* signed out */ }
+  return undefined;
+}
+
 export interface ProviderUsage {
+  [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
   id: string;
@@ -136,6 +148,8 @@ export interface ProviderUsage {
   transient?: boolean;
   /** M-4298: a setup-token profile's numbers read through its usage-only sign-in (claude-usage-signin.ts). */
   via?: "usage-signin";
+  /** Internal only: a statusline fallback must still respect the usage endpoint's 429. */
+  retryAfterSec?: number;
   metrics: UsageMetric[];
 }
 
@@ -466,7 +480,7 @@ export async function getClaudeOAuthToken(storeHome?: string): Promise<string | 
  * login is cannot be proven from config files (a stale `.claude.json`, an env token), and a hidden quota in use is
  * worse than two rows of one subscription (Prism, #2237 review).
  */
-export interface ClaudeUsageScope { profile?: string; besideProfiles?: boolean; hostOnly?: boolean; hasChat?: boolean }
+export interface ClaudeUsageScope { statusChecked?: boolean; profile?: string; besideProfiles?: boolean; hostOnly?: boolean; hasChat?: boolean }
 
 /**
  * Exported for tests — the statusline/API preference order is the subject.
@@ -481,7 +495,7 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
  // M-4298: read through the profile's usage sign-in, while that sign-in is still in place and not another account's.
- if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile))return provider;
+ if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
  if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
@@ -505,7 +519,7 @@ export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Dat
  * M-4298: how a usage sign-in's `claude auth status --json` is run (keep-alive's own runner: that command only, in the
  * usage dir, with no competing credential in its environment). A test seam.
  */
-// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The hourly keep-alive
+// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The periodic keep-alive
 // (FleetManager's own runner) is outside that deadline and keeps its longer one.
 const readUsageSigninStatus: UsageSigninStatusRunner = async dir => {
  const { realRunners } = await import("../signin-keepalive.js");
@@ -516,9 +530,10 @@ export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner 
  usageSigninStatus = run ?? readUsageSigninStatus;
 }
 /** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
-function usageSigninReadable(profile:string):boolean{
- const dir=claudeUsageSigninDir(getAgendHome(),profile);
- return !!dir&&readUsageSigninLogin(dir).state==="ok"&&lastSeat(profile)!=="different";
+function usageSigninReadable(profile: string, provider: ProviderUsage): boolean {
+  const dir = claudeUsageSigninDir(getAgendHome(), profile);
+  if (!dir || readUsageSigninLogin(dir).state !== "ok" || lastSeat(profile) === "different") return false;
+  return !provider.stale || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
 }
 /**
  * M-4298: a setup-token profile's usage through its usage-only sign-in, or null (none, signed out, refused, or judged
@@ -528,21 +543,42 @@ function usageSigninReadable(profile:string):boolean{
 function renewInBackground(home:string,profile:string):void{
  try{void refreshUsageSignin(home,profile,usageSigninStatus).catch(()=>{});}catch{/* the read still answers */}
 }
-async function usageSigninUsage(profile:string,now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
+async function usageSigninUsage(profile:string, statusChecked = false, now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
  if(process.platform==="darwin")return null;
  const home=getAgendHome(),dir=claudeUsageSigninDir(home,profile);
  if(!dir)return null;
  const login=readUsageSigninLogin(dir);
  if(login.state!=="ok")return null;
- // M-4310 (Fable on #5030): a read never waits on a renewal. A due sign-in starts one (single-flight, shared with the
- // keeper) and this read shows the agents' own numbers; the next read uses the renewed token.
- if(usageSigninDue(login,now)){renewInBackground(home,profile);return null;}
- const auth=resolveClaudeAuth(await readClaudeCredentialsFile(dir),{},()=>null);
+ // A fast renewal keeps the first read after expiry out of the five-minute fallback cache.
+ // A keeper run may take 60s. Leave the full 10s GET inside the 16s provider deadline (#720).
+ const due = usageSigninDue(login, now);
+ if (due && !statusChecked) {
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   try {
+     await Promise.race([
+       refreshUsageSignin(home, profile, usageSigninStatus),
+       new Promise<void>(resolve => { timer = setTimeout(resolve, 4_000); }),
+     ]);
+   } catch { return null; }
+   finally { clearTimeout(timer); }
+ }
+ const version = grantVersion(dir);
+ const file = await readClaudeCredentialsFile(dir);
+ if (due && (!file?.expiresAt || file.expiresAt <= Date.now())) return null;
+ const auth=resolveClaudeAuth(file,{},()=>null);
  if(!auth||"error" in auth)return null;
  const read=await claudeApiUsage(auth.token,auth.plan,null);
  if(read.status!=="ok"||read.metrics.length===0){
+  // Preserve a temporary failure for withStaleFallback instead of turning
+  // it into a successful empty row. A live bound statusline still wins.
+  if (read.retryAfterSec || read.errorI18n?.key === "usage.error.unreachable"
+      || (read.errorI18n?.key === "usage.error.http" && Number(read.errorI18n.args?.[0]) >= 500)) {
+    const fallback = redactManagedClaudeUsage({ id: "claude:" + profile, profile, name: "Claude", status: "ok", metrics: [] });
+    if (fallback.metrics.length) return { ...fallback, retryAfterSec: read.retryAfterSec };
+    return { ...read, via: "usage-signin" };
+  }
   // Refused: one renewal, which blanks a login the server ended (the card then says sign in again). No second GET.
-  if(read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
+  if(!due && read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
  const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);
@@ -550,12 +586,12 @@ async function usageSigninUsage(profile:string,now:number=Date.now()):Promise<Om
   weekly&&typeof weekly.used==="number"?{usedPercent:weekly.used,resetsAtMs:weekly.resetsAt?Date.parse(weekly.resetsAt):null,observedAtMs:now}:null,
   agents?.sevenDay?{usedPercent:agents.sevenDay.usedPercent,resetsAtMs:agents.sevenDay.resetsAtMs,observedAtMs:agents.observedAtMs}:null,now);
  rememberSeat(profile,verdict);
- return verdict==="different"?null:{...read,via:"usage-signin"};
+ return verdict==="different"?null:{...read,via:"usage-signin",[usageGrant]:version};
 }
 export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
  if(claudeSubscriptionSuppressed(getAgendHome(),profile)){
-  const viaUsage=profile?await usageSigninUsage(profile):null;
+  const viaUsage=profile?await usageSigninUsage(profile, scope.statusChecked):null;
   if(viaUsage)return viaUsage;
   return redactManagedClaudeUsage({id:"claude"+(profile?":"+profile:""),name:"Claude",...(profile?{profile}:{}),status:"ok",metrics:[]});
  }
@@ -639,7 +675,7 @@ async function claudeApiUsage(token: string, plan: string | null, statusline: St
   }
   if (res.status === 429) {
     const retryAfterSec = parseInt(res.headers?.get?.("Retry-After") ?? "0", 10) || 60;
-    return orStatusline({ status: "error", plan, error: "Rate limited by Anthropic — try again later.", errorI18n: i18n("usage.error.rate_limited", "Anthropic"), hint: `retry-after:${retryAfterSec}`, metrics: [] });
+    return { ...orStatusline({ status: "error", plan, error: "Rate limited by Anthropic — try again later.", errorI18n: i18n("usage.error.rate_limited", "Anthropic"), hint: `retry-after:${retryAfterSec}`, metrics: [] }), retryAfterSec };
   }
   if (!res.ok) return orStatusline({ status: "error", plan, error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] });
 
@@ -1897,7 +1933,10 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
       name: `${provider.name} (${profile})`,
       profile,
       ...profileActivity(config, backendName, profile),
-      fetch: () => provider.fetch(homes[i], inUse.includes(profile) ? { profile, hasChat } : { profile, hostOnly: true, hasChat }),
+      fetch: (_home?: string, scope?: ClaudeUsageScope) => provider.fetch(homes[i], {
+        profile, hasChat, ...(!inUse.includes(profile) ? { hostOnly: true } : {}),
+        ...(scope?.statusChecked ? { statusChecked: true } : {}),
+      }),
     })),
   ];
 }
@@ -2133,15 +2172,18 @@ async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof
  * skipped (per the panel's contract: absent CLIs simply don't show). */
 export async function fetchAllUsage(
   config?: Parameters<typeof listConfiguredProfiles>[0],
+  accountId?: string,
+  statusChecked = false,
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
   // up on the next snapshot, not on the next restart. Callers that already hold
   // the config pass it; the rest get it read here, behind the same five-minute
   // cache as the snapshot itself.
-  const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS);
+  const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
+    .filter(p => accountId === undefined || p.id === accountId);
   const results = await Promise.all(providers.map(async (p): Promise<ProviderUsage> => {
     try {
-      const outcome = await withDeadline(p.fetch(), providerDeadlineMs);
+      const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.

@@ -74,8 +74,9 @@ describe("M-4452: the time + % column is as wide as the widest row's own", () =>
 
   it("the sidebar measures after every draw and when the list's width changes", () => {
     const src = readFileSync("src/ui/shared/instance-nav.js", "utf8");
-    expect(src).toContain("useLayoutEffect(() => { sizeMetaColumn(list.current); });");
-    expect(src).toMatch(/new ResizeObserver\(\(\) => sizeMetaColumn\(el\)\);\n\s+ro\.observe\(el\);\n\s+return \(\) => ro\.disconnect\(\);\n\s+\}, \[\]\);/);
+    expect(src).toContain("const measure = el => { sizeMetaColumn(el); updateEdge(el); };");
+    expect(src).toContain("useLayoutEffect(() => { measure(list.current); });");
+    expect(src).toMatch(/new ResizeObserver\(\(\) => measure\(el\)\);\n\s+ro\.observe\(el\);\n\s+return \(\) => ro\.disconnect\(\);\n\s+\}, \[\]\);/);
   });
 
   it("the CSS reads it everywhere the column is kept (compact, a narrow row), with today's sizes until measured", () => {
