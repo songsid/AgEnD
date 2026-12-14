@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { staticBackendVersion } from "../../src/backend-version-static.js";
 import { discoverOpenCode2 } from "../../src/backend/opencode2-probe.js";
 
 const spawn = vi.hoisted(() => vi.fn<(command: string, args: string[]) => string | null>());
@@ -32,6 +33,29 @@ describe("OpenCode 2 uses the #2078 version probe", () => {
       writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@opencode/cli", version: "2.5.1" }));
       expect(await discover(path)).toEqual({ path, version: "2.5.1" });
       expect(spawn).not.toHaveBeenCalled();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("rejects a shared opencode executable owned by a different 2.x npm package", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oc2-owner-"));
+    try {
+      const pkg = join(root, "node_modules", "other-cli");
+      mkdirSync(join(pkg, "bin"), { recursive: true });
+      const path = join(pkg, "bin", "opencode");
+      writeFileSync(path, "", { mode: 0o755 });
+      writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "other-cli", version: "2.5.1" }));
+      expect(await staticBackendVersion("opencode2", path)).toBeNull();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("does not infer OpenCode 2 from a non-npm releases directory", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oc2-layout-"));
+    try {
+      const dir = join(root, "releases", "2.5.1");
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "opencode");
+      writeFileSync(path, "", { mode: 0o755 });
+      expect(await staticBackendVersion("opencode2", path)).toBeNull();
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
