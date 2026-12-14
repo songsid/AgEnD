@@ -100,6 +100,21 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     await expect(linuxReadiness(policy, { ...request, permission: "full" as never })).rejects.toThrow("unsupported-permission");
   });
 
+  it("refuses a policy root below a symlinked parent even when the leaf is a real directory", async () => {
+    symlinkSync(join(home, "projects"), join(home, "alias"));
+    policy.roots[0].path = join(home, "alias", "repo");
+    request.workspace = { kind: "project", root: "src", relative: "" };
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("location-unavailable");
+    policy.roots[0].path = join(home, "projects", "repo");
+    expect((await linuxReadiness(policy, request)).cwd).toBe(policy.roots[0].path);
+  });
+
+  it("reports a group-writable CLI binary as missing", async () => {
+    chmodSync(policy.accounts[0].executable, 0o775);
+    expect((await linuxInventory(policy)).accounts[0].status).toBe("missing");
+    await expect(linuxReadiness(policy, request)).rejects.toThrow("missing");
+  });
+
   it("rejects unknown roots, missing folders, traversal, links and mutable components", async () => {
     const project = (relative: string, root = "src") =>
       linuxReadiness(policy, { ...request, workspace: { kind: "project", relative, root } });
