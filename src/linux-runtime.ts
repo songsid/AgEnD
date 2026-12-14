@@ -47,15 +47,18 @@ export function supportsLinuxTarget(
     || !Number.isSafeInteger(machine.generation) || machine.generation < 1 || machine.generation !== connection.generation
     || target.runtime !== LINUX_RUNTIME || !linuxMachineId(target.native_agent_id)
     || !linuxAdapters.includes(target.backend)) return false;
-  const hello = connection.hello;
+  return validLinuxHello(connection.hello, target.native_adapter);
+}
+
+export function validLinuxHello(hello: unknown, adapter?: LinuxRuntimeTarget["native_adapter"]): boolean {
   if (!hello || typeof hello !== "object" || Array.isArray(hello)) return false;
   const frame = hello as Record<string, unknown>;
-  if (frame.v !== RUNTIME_PROTOCOL_VERSION || frame.type !== "hello" || frame.platform !== machine.platform
+  if (frame.v !== RUNTIME_PROTOCOL_VERSION || frame.type !== "hello" || frame.platform !== LINUX_RUNTIME
     || typeof frame.bootId !== "string" || !frame.bootId.trim() || frame.bootId.length > 128) return false;
   try {
     const info = parseRuntimeInfo(frame.runtimeInfo);
     if (!info || !runtimeInfoCompatible(info) || !info.capabilities.includes("linux")) return false;
-    if (target.native_adapter === "pane") return frame.paneProtocol === RUNTIME_PANE_PROTOCOL && info.capabilities.includes("panes");
-    return target.native_adapter === undefined || target.native_adapter === "exec";
+    if (adapter === "pane") return frame.paneProtocol === RUNTIME_PANE_PROTOCOL && info.capabilities.includes("panes");
+    return adapter === undefined || adapter === "exec";
   } catch { return false; }
 }
