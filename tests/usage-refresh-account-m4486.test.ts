@@ -130,7 +130,7 @@ it.each(["revoked", "hidden", "vendor cooldown", "force floor"])(
   "rechecks %s after renewal and a concurrent full round", async mode => {
     const { rows } = await fixture();
     let live = true, shown = true;
-    const result = await refreshUsageAccount("one:a", () => shown ? ["one:a"] : [], () => live, async () => {
+    const result = await refreshUsageAccount("one:a", () => shown ? ["one:a"] : [], () => live, async (_row, current) => {
       vi.setSystemTime(Date.now() + 301_000);
       if (mode === "vendor cooldown") {
         rows[1]!.fetch.mockResolvedValueOnce({ status: "error", error: "rate limit", hint: "retry-after:90", metrics: [] } as any);
@@ -138,6 +138,7 @@ it.each(["revoked", "hidden", "vendor cooldown", "force floor"])(
       await getUsageSnapshot(mode === "force floor");
       live = mode !== "revoked";
       shown = mode !== "hidden";
+      expect(current()).toBe(live && shown);
       return "renewed" as const;
     });
     if (live && shown) expect(result?.plan).toBe("old");
@@ -151,10 +152,11 @@ it("does not carry a renewal across a change of fleet configuration", async () =
   vi.stubEnv("AGEND_HOME", home);
   try {
     const { rows } = await fixture();
-    const result = await refreshUsageAccount("one:a", () => ["one:a"], () => true, async () => {
+    const result = await refreshUsageAccount("one:a", () => ["one:a"], () => true, async (_row, current) => {
       writeFileSync(join(home, "fleet.yaml"), "instances: {}\n");
       vi.setSystemTime(Date.now() + 301_000);
       await getUsageSnapshot();
+      expect(current()).toBe(false);
       return "renewed" as const;
     });
     expect(result).toBeNull();

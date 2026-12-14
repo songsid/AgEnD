@@ -332,13 +332,21 @@ it.each([true, false])("replaces the no-meters hint from the renewal response wi
   const a = { ...PROVIDERS[1]!, renewOnRefresh: true, metrics: [], hint: "Saved credentials have no subscription meters." };
   const p = await mount("en", compact, INSTANCES, [a]);
   expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
-  const post = vi.fn(async () => ({ ok: true, json: async () => ({
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
     providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed",
   }) }));
   (globalThis as any).fetch = post;
   fire(p.root.querySelector(".u-account-refresh")!, "click");
   await settle(20);
   expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
   expect(p.root.textContent).not.toContain("no subscription meters");
   expect(p.root.textContent).toContain("60%");
+});
+
+it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {
+  const p = await mount("en", compact, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("add a usage sign-in in Settings");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
 });

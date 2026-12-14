@@ -424,7 +424,6 @@ function hasTransientEmpty(payload: UsagePayload): boolean {
 
 function json(res: ServerResponse, code: number, body: unknown): void {
   res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  if(body&&typeof body==="object"&&Array.isArray((body as UsagePayload).providers))body={...body,providers:(body as UsagePayload).providers.map(p => redactManagedClaudeUsage(p))};
   res.end(JSON.stringify(body));
 }
 
@@ -557,46 +556,59 @@ function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): U
  * record observations for other accounts. Serialize against the ordinary vendor round. */
 export async function refreshUsageAccount(
   id: string, active: () => Iterable<string>, current: () => boolean,
-  beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed">,
+  beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
 ): Promise<ProviderUsage | null> {
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
   let snapshot = cache;
-  const owns = () => {
+  const owns = (candidate = snapshot) => {
     configKeyMemo = null;
-    return current() && snapshot === cache && sameOwner(snapshot.owner,
+    return current() && candidate === cache && sameOwner(snapshot.owner, candidate.owner) && sameOwner(snapshot.owner,
       { configKey: usageConfigKey(), museRevision: museUsageRevision() });
   };
   if (!owns()) return null;
-  const visible = () => projectUsage(snapshot.payload, active()).providers.find(p => p.id === id);
+  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active()).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
   const now = Date.now();
   const vendor = id.split(":")[0]!;
   for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
-  const cooling = (at: number) => (lastForcedFetchStartedAt !== null && at - lastForcedFetchStartedAt < FORCE_FLOOR_MS)
-    || [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > at);
-  if (preparingVendors.has(vendor) || accountForcedAt.has(vendor) || cooling(now)) return row;
-
-  accountForcedAt.set(vendor, now);
+  const retryLimited = (at: number) =>
+    [...retryAfterUntil].some(([key, until]) => key.split(":")[0] === vendor && until > at);
+  const floorEnd = () => (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS;
+  const waitUntil = floorEnd();
+  if (preparingVendors.has(vendor) || accountForcedAt.has(vendor) || retryLimited(now)) return row;
+  // A forced full read throttles meter GETs. It didn't perform the user's
+  // explicit renewal, so allow that step and wait out the floor outside the slot.
+  if (now < waitUntil && !beforeRead) return row;
+  if (now >= waitUntil) accountForcedAt.set(vendor, now);
   // A slow sign-in check reserves only its vendor. Cached reads and other
   // vendors can proceed until we actually need the shared provider slot.
   let checked = false;
   if (beforeRead) {
     preparingVendors.add(vendor);
     try {
-      const outcome = await beforeRead(row, () => owns() && !!visible());
+      // A poll during status can replace the object without changing who
+      // owns the row. Check the live session and latest visibility before fallback.
+      const outcome = await beforeRead(row, () => {
+        const latest = cache;
+        return !!latest && owns(latest) && !!visible(latest);
+      });
       checked = !!outcome;
+      if (now < waitUntil && checked && outcome !== "skip-status") {
+        accountForcedAt.set(vendor, Date.now());
+        const remaining = waitUntil - Date.now();
+        if (outcome === "renewed" && remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      }
       // A full round or another account read may have started during renewal.
       while (accountRead || inflight) await (accountRead ?? inflight!.promise);
       // A background round can have read this account before the new grant
       // landed. Only a completed renewal may rejoin its replacement snapshot.
-      // Keep the original snapshot pinned throughout the authorization checks.
       if (outcome === "renewed" && cache && sameOwner(snapshot.owner, cache.owner)) snapshot = cache;
       if (!owns()) return null;
       const latest = visible();
       if (!latest) return null;
-      if (cooling(Date.now())) return latest;
+      if ((now < waitUntil && outcome !== "renewed") || Date.now() < floorEnd() || retryLimited(Date.now())) return latest;
     } finally {
       preparingVendors.delete(vendor);
     }
@@ -910,7 +922,10 @@ export function handleUsageRequest(
   // snapshot lives in this process, behind the same gate as every read, and goes when a request may not see it.
   getUsageSnapshot(usageForce(req, url), ctx.getActiveUsageProviderIds?.(), { allowStale: true })
     .then(payload => {
-      const providers = ctx.accountUsageForPanel?.(req, url, payload.providers) ?? payload.providers;
+      // Managed redaction rebuilds empty and statusline rows. Apply the
+      // session-only renewal warning last, outside the shared snapshot.
+      const safe = payload.providers.map(p => redactManagedClaudeUsage(p));
+      const providers = ctx.accountUsageForPanel?.(req, url, safe) ?? safe;
       json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
     })
     .catch(err => {

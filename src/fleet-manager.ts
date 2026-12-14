@@ -561,7 +561,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -29011,33 +29011,51 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
   /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
   private readonly usageSigninBusy = new Set<string>();
-  private usageRefreshProfile(row: import("./usage/providers.js").ProviderUsage): string | null {
-    return row.profile && row.id === `claude:${row.profile}` && this.usageSigninOffered(row.profile) ? row.profile : null;
+  private usageRefreshAction(row: import("./usage/providers.js").ProviderUsage) {
+    if (!row.profile || row.id !== `claude:${row.profile}` || process.platform === "darwin") return "read";
+    try { return usagePanelAction(this.dataDir, row.profile, this.claudeCredentialMetadata(row.profile)); }
+    catch { return "read"; }
+  }
+
+  private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
+    renewOnRefresh?: boolean; needsUsageSignin?: boolean;
+  } {
+    switch (this.usageRefreshAction(row)) {
+      case "renew": return { ...row, renewOnRefresh: true };
+      case "missing": return { ...row, needsUsageSignin: true };
+      default: return row;
+    }
   }
 
   /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
   accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    return rows.map(row => this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row);
+    return rows.map(row => this.usagePanelRow(row));
   }
 
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
     const row = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
-      // Older tabs that never displayed the cost can only request an ordinary usage read.
-      const profile = renewIfDue && this.usageRefreshProfile(target);
+      const profile = target.profile;
       if (!profile || !live()) return false;
-      const login = usageSigninView(this.dataDir, profile);
-      if (login.ended) result = "ended";
-      if (!login.canRenew) return false;
-      result = await this.renewUsageSignin(profile, live, false);
+      const action = this.usageRefreshAction(target);
+      if (action === "status") {
+        // No known expiry, so never arm a model fallback, even with a stale opt-in.
+        const outcome = await refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus);
+        result = outcome === "refreshed" ? "renewed" : outcome === "needs_sign_in" ? "ended" : "pending";
+      } else {
+        // Older tabs that never displayed the cost can only request an ordinary usage read.
+        if (action === "ended" && renewIfDue) result = "ended";
+        // Suppress the provider's automatic status run for an ineligible profile.
+        if (action !== "renew" || !renewIfDue) return target.id === `claude:${profile}` ? "skip-status" : false;
+        result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
+      }
       return result === "renewed" ? "renewed" : true;
     });
     if (!row || !allowed()) return null;
-    const display: import("./usage/providers.js").ProviderUsage & { renewOnRefresh?: boolean } =
-      this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row;
+    const display = this.usagePanelRow(row);
     return { ...usagePayloadForKeys({ providers: [display] }, generation), result };
   }
 

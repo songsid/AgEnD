@@ -470,9 +470,10 @@ export function UsageBody({ owner }) {
       aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p, renewIfDue); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
+  const addSignin = p => p.needsUsageSignin && tn("usageAddSignin") !== "view.usageAddSignin";
   const result = p => {
     const status = feedback.get(p.id);
-    if (!status) return null;
+    if (!status) return addSignin(p) ? html`<div class="u-account-result note">${tn("usageAddSignin")}</div>` : null;
     return html`<div class="u-account-result note" role="status">${tn(status.message)}</div>`;
   };
   const ordered = (providers) => {
@@ -507,7 +508,7 @@ export function UsageBody({ owner }) {
           : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
           : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
-            ${!p.stale && p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
+            ${addSignin(p) && !p.metrics?.length ? null : !p.stale && p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
       ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
