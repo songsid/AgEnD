@@ -56,7 +56,7 @@ it("2: a reused operationId returns the stored row, whatever kind the retry name
 it("3: the origin is inherited only by a delivery admitted now — not by a refused admission, not by a duplicate", () => {
   const f = fleet();
   f.store.inheritOrigin("room", origin(admin));
-  const refused = vi.spyOn(f.outbox, "admit").mockImplementationOnce(() => { throw Error("Durable delivery store is full"); });
+  const refused = vi.spyOn(f.outbox as any, "admitInternal").mockImplementationOnce(() => { throw Error("Durable delivery store is full"); });
   expect(() => f.admit("op-refused")).toThrow("full");
   expect(f.store.origin("peer") ?? null).toBeNull();
   refused.mockRestore();
@@ -81,6 +81,19 @@ function delivered(outbox: DeliveryOutbox, op: string, requiresReply = true) {
 }
 const obligation = (outbox: DeliveryOutbox, deliveryId: string) =>
   (outbox as any).db.prepare("SELECT state, expired_at FROM reply_obligations WHERE request_delivery_id=?").get(deliveryId) as { state: string; expired_at: string | null } | undefined;
+
+it("3 (Fable #5307): if inheriting the origin fails, nothing is admitted — no delivery goes out without its origin", () => {
+  const f = fleet();
+  f.store.inheritOrigin("room", origin(admin));
+  vi.spyOn(f.store, "inheritOrigin").mockImplementationOnce(() => { throw Error("origin write failed"); });
+  expect(() => f.admit("op-fail")).toThrow("origin write failed");
+  expect((f.outbox as any).db.prepare("SELECT COUNT(*) n FROM deliveries WHERE operation_id='op-fail'").get()).toEqual({ n: 0 });
+  expect(f.store.origin("peer") ?? null).toBeNull();
+  // The same operation once the origin can be written: admitted, and the origin with it.
+  const ok = f.admit("op-fail");
+  expect(ok.duplicate).toBe(false);
+  expect(f.store.origin("peer")?.people).toEqual([admin]);
+});
 
 it("4: not delivered for age / limit ends the ask's open reply obligation; unverifiable keeps it; nothing else moves", () => {
   const root = tmp(), outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-1");
