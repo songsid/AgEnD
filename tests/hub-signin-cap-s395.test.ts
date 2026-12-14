@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubSessions } from "../src/hub/sessions.js";
-import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 
 it("reserves the last login slot before directory work and admits new names after the window", async () => {
   let now = Date.now();
@@ -9,6 +9,7 @@ it("reserves the last login slot before directory work and admits new names afte
   try {
     r.addPerson("known");
     const sessions = new HubSessions(new HubCore(r.httpDeps, r.sql));
+    await sessions.signIn("known", "pw-known");
     const directory = vi.spyOn(r.directory, "signIn");
     const attempt = (name: string) => sessions.signIn(name, "wrong").then(() => "ok", e => e.code);
     const failures = sessions["failures"];
@@ -28,6 +29,7 @@ it("reserves the last login slot before directory work and admits new names afte
     expect(overflow).toBe("backpressure");
     expect(failures.size).toBe(4096);
     for (let i = 0; i < 16; i++) expect(await attempt("extra" + i)).toBe("backpressure");
+    await expect(sessions.signIn("known", "pw-known")).rejects.toMatchObject({ code: "backpressure" });
     expect(directory).toHaveBeenCalledTimes(4096);
     expect(failures.size).toBe(4096);
     for (let i = 0; i < 4; i++) expect(await attempt("LAST")).toBe("denied");
@@ -57,5 +59,78 @@ it("releases login reservations on directory errors, overload and successful sig
     await expect(sessions.signIn("known", "wrong")).rejects.toMatchObject({ code: "denied" });
     await sessions.signIn("known", "pw-known");
     expect(sessions["failures"].size).toBe(0);
+  } finally { await r.close(); }
+});
+
+it("keeps sign-in windows independent of a wall-clock correction", async () => {
+  let wall = Date.now(), elapsed = 0;
+  const r = await s3bRig({ now: () => wall });
+  try {
+    const deps = { ...r.httpDeps, signInClock: () => elapsed };
+    const sessions = new HubSessions(new HubCore(deps, r.sql));
+    const key = r.addPerson("known");
+    vi.spyOn(r.directory, "signIn").mockImplementation(async (_name, _password, reserve) =>
+      ({ ok: false, reason: reserve!(key) ? "invalid-credentials" : "backpressure" }));
+    const attempt = (name: string) => sessions.signIn(name, "test");
+    for (let i = 0; i < 5; i++) await expect(attempt("known")).rejects.toMatchObject({ code: "denied" });
+    wall -= 3_600_000;
+    elapsed += 299_999;
+    await expect(attempt("known")).rejects.toMatchObject({ code: "backpressure" });
+    await expect(attempt("alias")).rejects.toMatchObject({ code: "backpressure" });
+    elapsed++;
+    await expect(attempt("known")).rejects.toMatchObject({ code: "denied" });
+    expect(sessions["accountFailures"].size).toBe(1);
+  } finally { await r.close(); }
+});
+
+it("a refusal while all binds are pending cannot start a second lockout window", async () => {
+  let now = Date.now();
+  const r = await s3bRig({ now: () => now });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const pending: Promise<unknown>[] = [];
+  try {
+    const sessions = new HubSessions(new HubCore(r.httpDeps, r.sql));
+    const key = r.addPerson("known");
+    vi.spyOn(r.directory, "signIn").mockImplementation(async (_name, _password, reserve) => {
+      if (!reserve!(key)) return { ok: false, reason: "backpressure" };
+      await held;
+      return { ok: false, reason: "invalid-credentials" };
+    });
+    const attempt = (name: string) => sessions.signIn(name, "test").catch(error => error.code);
+    for (let i = 0; i < 5; i++) pending.push(attempt("alias" + i));
+    await vi.waitFor(() => expect([...sessions["accountFailures"].values()][0]?.pending).toBe(5));
+    now += 300_000;
+    expect(await attempt("known")).toBe("backpressure");
+    expect(await attempt("alias")).toBe("backpressure");
+    release();
+    expect(await Promise.all(pending)).toEqual(Array(5).fill("denied"));
+    expect(await attempt("known")).toBe("denied");
+  } finally { release(); await Promise.allSettled(pending); await r.close(); }
+});
+
+it("bounds resolved accounts separately when login slots expire before their binds", async () => {
+  let now = Date.now();
+  const r = await s3bRig({ now: () => now });
+  try {
+    const sessions = new HubSessions(new HubCore(r.httpDeps, r.sql));
+    const start = now;
+    const next = person();
+    const directory = vi.spyOn(r.directory, "signIn").mockImplementation(async (name, _password, reserve) => {
+      if (name === "user0") now++;
+      const admitted = reserve!(name === "new" ? next : person());
+      return { ok: false, reason: admitted ? "invalid-credentials" : "backpressure" };
+    });
+    const attempt = (name: string) => sessions.signIn(name, "test").catch(error => error.code);
+    for (let i = 0; i < 4096; i++) {
+      if (await attempt("user" + i) !== "denied") throw new Error("early refusal at " + i);
+    }
+    now = start + 300_000;
+    expect(await attempt("new")).toBe("backpressure");
+    expect(directory).toHaveBeenCalledTimes(4097);
+    expect(sessions["accountFailures"].size).toBe(4096);
+    now++;
+    expect(await attempt("new")).toBe("denied");
+    expect(sessions["accountFailures"].size).toBe(4096);
   } finally { await r.close(); }
 });

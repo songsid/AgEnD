@@ -128,7 +128,7 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   const config = Object.freeze({ hubId, name: "Team Hub", memberOrigin: "https://127.0.0.1:9", webOrigin, administrator: admin });
   const httpDeps: Parameters<typeof createHubHttp>[0] = { versionRegistry: opts.versionRegistry, uow, audit, directory, pairing, store, config, issuer, content, ...(attachments ? { attachments } : {}), ...(opts.preview ? { preview: opts.preview } : {}), ...(opts.groupHttp ? { groupHttp: opts.groupHttp } : {}), ...(opts.hubSettings ? { hubSettings: opts.hubSettings } : {}), ...(opts.selfUpdate ? { selfUpdate: opts.selfUpdate } : {}), ...(opts.management ? { management: opts.management } : {}), ...(opts.roleAdmin ? { roleAdmin: opts.roleAdmin } : {}), ...(opts.roomOffice ? { roomOffice: true } : {}), ...(opts.peopleIndex ? { peopleIndex: opts.peopleIndex } : {}),
     transport: () => (transportOn && enabled ? transport : null), refreshAuthorization: () => {},
-    current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), now: opts.now, ...(opts.log ? { log: opts.log } : {}) };
+    current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), now: opts.now, signInClock: opts.now, ...(opts.log ? { log: opts.log } : {}) };
   let http = createHubHttp(httpDeps, sql);
 
   const server: Server = createServer((req, res) => { if (!http.handle(req, res)) { res.writeHead(404); res.end("fleet-404"); } });

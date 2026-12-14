@@ -68,6 +68,8 @@ type Budgets = Map<string, AttemptBudget>;
 /** Reserve before awaiting the directory so concurrent attempts cannot overbook the last slot. */
 function reserveAttempt(budgets: Budgets, key: string, now: number) {
   let budget = budgets.get(key);
+  // A refusal must not restart an expired window while all its binds are still pending.
+  if (budget && budget.pending >= SIGNIN_PER_LOGIN) return undefined;
   if (budget && now - budget.since >= SIGNIN_WINDOW) {
     budget.since = now;
     budget.count = 0;
@@ -107,6 +109,7 @@ export class HubSessions {
   private signingIn = 0;
 
   constructor(private readonly core: HubCore) {}
+  private attemptTime(): number { return this.core.deps.signInClock?.() ?? performance.now(); }
   private get hubId() { return this.core.deps.config.hubId; }
   isAdmin(person: PersonKey): boolean { return personKeyString(person) === personKeyString(this.core.deps.config.administrator); }
 
@@ -119,7 +122,7 @@ export class HubSessions {
     const label = login.trim();
     const key = digest(label.toLowerCase()), now = this.core.now();
     if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
-    const loginAttempt = reserveAttempt(this.failures, key, now);
+    const loginAttempt = reserveAttempt(this.failures, key, this.attemptTime());
     if (!loginAttempt) throw new HubProtocolError("backpressure");
     this.signingIn++;
     let result: SignInResult | undefined;
@@ -127,7 +130,7 @@ export class HubSessions {
     try {
       result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
         if (account) return false; // a driver cannot reserve twice for one attempt
-        account = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.core.now());
+        account = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
         return account !== undefined;
       }));
     } finally {
