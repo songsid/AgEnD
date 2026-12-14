@@ -261,6 +261,7 @@ const TRANSIENT_ERROR_PATTERNS = [
 ];
 
 function isTransientFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return p.status === "error"
     && TRANSIENT_ERROR_PATTERNS.some(re => re.test(p.error ?? ""));
 }
@@ -275,6 +276,7 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
 function isExpiredFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
     || /expired|unauthori[sz]ed|\b401\b|\b403\b|invalid api key|token (?:was )?(?:rejected|revoked)/i.test(p.error ?? "");
 }
@@ -375,7 +377,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
-    if (p.status === "error" && /rate.?limit/i.test(p.error ?? "")) {
+    if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
       const retryAfterMatch = p.hint?.match(/^retry-after:(\d+)$/);
       if (retryAfterMatch) {

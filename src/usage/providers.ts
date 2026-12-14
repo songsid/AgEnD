@@ -1166,6 +1166,19 @@ function agyOptionalRead<T extends object>(base: string, token: string, method: 
   };
 }
 
+// A quota entitlement failure can occur with a valid login. Keep vendor messages and metadata out of the row.
+async function agyDenial(res: Response): Promise<"auth" | "subscription" | { reason: string }> {
+  const body = await res.json().catch(() => null) as { error?: { status?: unknown; details?: unknown } } | null;
+  const error = body?.error;
+  const reasons: string[] = Array.isArray(error?.details) ? error.details
+    .map(detail => detail?.reason)
+    .filter(reason => typeof reason === "string" && /^[A-Z][A-Z0-9_]{0,95}$/.test(reason)) : [];
+  const invalid = ["INVALID_TOKEN", "ACCESS_TOKEN_INVALID", "ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_REVOKED"];
+  if (error?.status === "UNAUTHENTICATED" || reasons.some(r => invalid.includes(r))) return "auth";
+  if (error?.status === "PERMISSION_DENIED" && reasons.includes("SUBSCRIPTION_REQUIRED")) return "subscription";
+  return { reason: reasons[0] ?? "HTTP 403" };
+}
+
 export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
   // Monotonic: the deadline the models' budget is measured against is a timer, which a wall-clock change does not move.
   const startedAt = performance.now();
@@ -1196,6 +1209,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
   }
   if ("error" in auth) return { status: "error", error: auth.error, errorI18n: auth.errorI18n, metrics: [] };
 
+  let denied: "subscription" | { reason: string } | undefined;
   for (const base of AGY_CLOUDCODE_URLS) {
     // Alongside the summary, not after it: one more round trip in the chain would push a slow-but-healthy pair past
     // the provider deadline. Cancelled when the summary fails (it never rejects).
@@ -1215,15 +1229,20 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
           signal: AbortSignal.timeout(LONGEST_SINGLE_FETCH_MS),
         });
       } catch { continue; }
-      if (res.status === 401 || res.status === 403) {
+      const denial = res.status === 403 ? await agyDenial(res) : undefined;
+      if (res.status === 401 || denial === "auth") {
         return { status: "error", error: "Token rejected. Run `agy` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "agy"), metrics: [] };
       }
-      if (!res.ok) continue; // try the other base
+      // Try the alternate endpoint, retaining the most specific denial if neither returns quota.
+      if (denial === "subscription") denied = denial;
+      else if (denial && denied !== "subscription" && (!denied || denied.reason === "HTTP 403")) denied = denial;
+      if (!res.ok) continue;
       let body: AgyQuotaSummary;
       try { body = await res.json() as typeof body; } catch { continue; }
       const budgetMs = providerDeadlineMs - (performance.now() - startedAt) - AGY_MODELS_DEADLINE_MARGIN_MS;
       const [modelList, assist] = await Promise.all([models.within(budgetMs), codeAssist.within(budgetMs)]);
       const metrics = agyPoolMetrics(agyUsageBuckets(body ?? {}, modelList));
+      if (denied && !metrics.length) continue; // An empty summary cannot resolve a previous permission denial.
       const plan = agyPlan(assist);
       return metrics.length
         ? { status: "ok", plan, metrics }
@@ -1232,6 +1251,14 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
       models.cancel();                                  // a base given up on, or a read already settled: nothing left to wait for
       codeAssist.cancel();
     }
+  }
+  if (denied === "subscription") {
+    return { status: "error", error: "A subscription is required to view Antigravity usage. Check this account's subscription or switch to a subscribed account.",
+      errorI18n: i18n("usage.error.agy_subscription_required"), metrics: [] };
+  }
+  if (denied) {
+    return { status: "error", error: `Google denied access to Antigravity usage (${denied.reason}). Check this account's permissions.`,
+      errorI18n: i18n("usage.error.agy_access_denied", denied.reason), metrics: [] };
   }
   return { status: "error", error: "Could not reach the Cloud Code quota endpoints.", errorI18n: i18n("usage.error.unreachable", "Cloud Code quota endpoints"), metrics: [] };
 }

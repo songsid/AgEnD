@@ -5,8 +5,20 @@
 // address, so a tab that has never loaded it fetches it, and usage-dialog.js (old or new) never needs it to be there. Everything it uses from the
 // shared modules is what those modules have always exported.
 import { html, useLayoutEffect, useRef } from "./app-html.js";
-import { t } from "./app-i18n.js";
+import { register, t } from "./app-i18n.js";
 import "./view-strings.js";
+
+// Register here so a tab with an older view dictionary can still render quota denials.
+register("view", {
+  "en": {
+    "usage.error.agy_subscription_required": "A subscription is required to view Antigravity usage. Check this account's subscription or switch to a subscribed account.",
+    "usage.error.agy_access_denied": "Google denied access to Antigravity usage ({0}). Check this account's permissions.",
+  },
+  "zh-TW": {
+    "usage.error.agy_subscription_required": "查看 Antigravity 用量需要訂閱。請確認這個帳號的訂閱狀態，或切換到已訂閱的帳號。",
+    "usage.error.agy_access_denied": "Google 拒絕查詢 Antigravity 用量（{0}）。請確認這個帳號的權限。",
+  },
+});
 
 export function tn(key, values = {}) {
   let s = t(`view.${key}`);
