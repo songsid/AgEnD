@@ -14,6 +14,14 @@ export class AcpVersionRefusedError extends Error {
   constructor(message: string) { super(message); this.name = "AcpVersionRefusedError"; }
 }
 
+/**
+ * `skipPermissions: false` on a CLI release that is not verified to ask for permission over ACP (`asksPermission`): it would run every tool
+ * unasked, so the instance is not started. A refusal like a version refusal: not retried until the configuration or the CLI changes.
+ */
+export class AcpPermissionsUnverifiedError extends AcpVersionRefusedError {
+  constructor(message: string) { super(message); this.name = "AcpPermissionsUnverifiedError"; }
+}
+
 /** The CLI is not signed in (`auth_required`). The instance stays stopped until a person signs in. */
 export class AcpAuthRequiredError extends Error {
   constructor(message: string) { super(message); this.name = "AcpAuthRequiredError"; }
@@ -200,6 +208,13 @@ export class AcpAdapter implements CliAdapter {
       this._agentVersion = verdict.version;
       this._versionVerified = verdict.verified;
       if (verdict.warning) this.opts.logger.warn({ version: verdict.version, unverified: unverifiedBehaviours(profile, verdict.version), minVersion: profile.minVersion }, verdict.warning);
+      // Asking a person needs a CLI that asks: on a release not verified to (agy 1.5.24 and later ask for nothing), `skipPermissions: false` cannot
+      // hold, so the instance is not started rather than run every tool unasked (must-fix 4's safe path for this behaviour).
+      if (this.opts.skipPermissions === false && behaviourGate(profile, "asksPermission", verdict.version) !== "verified") {
+        const range = profile.verified.asksPermission;
+        const asks = range ? (range.from === range.through ? range.from : `${range.from}–${range.through}`) : "no release";
+        throw new AcpPermissionsUnverifiedError(`${profile.label} ${verdict.version ?? "(no version reported)"} is not verified to ask for permission over ACP (verified: ${asks}), so skipPermissions: false cannot hold: the instance is not started. Remove skipPermissions: false (tools then run without asking, as in a terminal), or set cli_adapter to tmux for this instance.`);
+      }
       await this.openSession(client, init);
       ctx.admission?.();
     } catch (err) {

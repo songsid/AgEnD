@@ -43,6 +43,14 @@ const SHOWS: Record<GatedBehaviour, (profile: AcpProfile, file: string) => strin
     if (a1.frame.result.stopReason !== "end_turn" || a2.frame.result.stopReason !== "end_turn" || a2.t <= a1.t) return "not folded (first answered at once, second at the end)";
     return rows.some(r => r.dir === "out" && r.frame?.method === "session/cancel") ? "a cancel was sent" : null;
   },
+  asksPermission: (_p, file) => {
+    // The older recordings keep each frame as its raw line (`{dir, line}`), the newer ones parsed (`{dir, frame}`).
+    const rows = jsonl(file).map(r => r.frame || typeof (r as { line?: unknown }).line !== "string" ? r : { ...r, frame: JSON.parse((r as unknown as { line: string }).line) });
+    const ask = rows.find(r => r.dir === "in" && r.frame?.method === "session/request_permission");
+    if (!ask) return "no session/request_permission in it";
+    const answer = rows.find(r => r.dir === "out" && r.frame?.id === ask.frame.id && r.frame?.result);
+    return answer ? null : "the request was not answered";
+  },
   cancelAfterLoad: (_p, file) => {
     const rows = jsonl(file);
     const load = rows.find(r => r.dir === "out" && r.frame?.method === "session/load");
@@ -130,13 +138,13 @@ describe("the releases on hand when this was recorded (grok 1.0.92, agy 1.5.29),
     expect(checkVersion(GROK_PROFILE, { _meta: { agentVersion: "1.0.92" } })).toEqual({ ok: true, version: "1.0.92", verified: true });
   });
   it("agy 1.5.29: interjecting and the cancel after a resume are verified; its own tools are not (it asks for none), so they would ask", () => {
-    expect(GATED_BEHAVIOURS.map(b => behaviourGate(AGY_PROFILE, b, "1.5.29"))).toEqual(["unverified", "verified", "verified"]);
+    expect(GATED_BEHAVIOURS.map(b => behaviourGate(AGY_PROFILE, b, "1.5.29"))).toEqual(["unverified", "verified", "verified", "unverified"]);
     expect(checkVersion(AGY_PROFILE, { agentInfo: { version: "1.5.29" } })).toMatchObject({ ok: true, version: "1.5.29", verified: false, warning: expect.stringContaining("ownTool (verified 1.5.9)") });
   });
   it("a release newer than every fixture is unverified for each behaviour it has, and starts on the safe path; none is refused", () => {
-    expect(unverifiedBehaviours(GROK_PROFILE, "1.0.93")).toEqual(["ownTool", "interject"]);
-    expect(unverifiedBehaviours(AGY_PROFILE, "1.5.30")).toEqual(["ownTool", "interject", "cancelAfterLoad"]);
-    for (const [profile, init] of [[GROK_PROFILE, { _meta: { agentVersion: "1.0.93" } }], [AGY_PROFILE, { agentInfo: { version: "1.5.30" } }]] as const) {
+    expect(unverifiedBehaviours(GROK_PROFILE, "1.0.93")).toEqual(["ownTool", "interject", "asksPermission"]);
+    expect(unverifiedBehaviours(AGY_PROFILE, "1.5.31")).toEqual(["ownTool", "interject", "cancelAfterLoad", "asksPermission"]);
+    for (const [profile, init] of [[GROK_PROFILE, { _meta: { agentVersion: "1.0.93" } }], [AGY_PROFILE, { agentInfo: { version: "1.5.31" } }]] as const) {
       expect(checkVersion(profile, init)).toMatchObject({ ok: true, verified: false, warning: expect.stringMatching(/own tools ask, interjections wait in the queue/) });
     }
   });

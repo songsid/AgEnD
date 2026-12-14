@@ -93,9 +93,12 @@ export interface AcpProfile {
  *    Safe path: the message waits in the queue; nothing is interjected or cancelled.
  *  - `cancelAfterLoad`: agy 1.5.9 dropped the first `session/cancel` after `session/load`, so an interruption's cancel is asked again every
  *    2 s until the turn ends. Repeating a cancel is harmless whatever the release does, so its safe path is the same: keep asking.
+ *  - `asksPermission`: started without its own auto-approve flag, the CLI sends `session/request_permission` before it runs a tool, so
+ *    `skipPermissions: false` can hold (agy 1.5.24 and later run every tool without asking). Safe path: an instance with
+ *    `skipPermissions: false` is not started, and says why; with permissions skipped (the default) it changes nothing.
  */
-export type GatedBehaviour = "ownTool" | "interject" | "cancelAfterLoad";
-export const GATED_BEHAVIOURS: readonly GatedBehaviour[] = ["ownTool", "interject", "cancelAfterLoad"];
+export type GatedBehaviour = "ownTool" | "interject" | "cancelAfterLoad" | "asksPermission";
+export const GATED_BEHAVIOURS: readonly GatedBehaviour[] = ["ownTool", "interject", "cancelAfterLoad", "asksPermission"];
 
 /** A behaviour's verified releases, inclusive, and the fixtures (files under tests/fixtures/acp, named `<cli>-<version>-…`) that show it. */
 export interface VerifiedRange { readonly from: string; readonly through: string; readonly fixtures: readonly string[] }
@@ -171,6 +174,7 @@ export const GROK_PROFILE: AcpProfile = {
   verified: {
     ownTool: { from: "1.0.77", through: "1.0.92", fixtures: ["grok-1.0.77-agend-acp-tool-permission.json", "grok-1.0.92-agend-tool-permission.json"] },
     interject: { from: "1.0.92", through: "1.0.92", fixtures: ["grok-1.0.92-interject.jsonl"] },
+    asksPermission: { from: "1.0.77", through: "1.0.92", fixtures: ["grok-1.0.77-tool.jsonl", "grok-1.0.92-agend-tool.jsonl"] },
   },
   upgradeHint: "Update it (`grok update`), or set cli_adapter to tmux for this instance.",
   // --no-auto-update: as the terminal backend runs it (an update prompt on launch would corrupt readiness); the version policy is the floor above, not this flag.
@@ -209,12 +213,15 @@ export const AGY_PROFILE: AcpProfile = {
   binary: "agy",
   minVersion: "1.5.8",
   verified: {
-    // agy 1.5.24, 1.5.27, 1.5.28 and 1.5.29 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl),
+    // agy 1.5.24, 1.5.27, 1.5.28, 1.5.29 and 1.5.30 run the instance's own MCP tools without asking at all (tests/fixtures/acp/agy-1.5.2{4,7,8,9}-agend-tool-no-permission.jsonl, agy-1.5.30-…),
     // so there is no request whose shape could be checked (from 1.5.27 the call is also reported differently: `call_mcp_tool`, kind `execute`): the range stays at
     // the release that asked. A request on any other release asks a person.
     ownTool: { from: "1.5.9", through: "1.5.9", fixtures: ["agy-1.5.9-agend-acp-tool-permission.json"] },
-    interject: { from: "1.5.24", through: "1.5.29", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl"] },
-    cancelAfterLoad: { from: "1.5.24", through: "1.5.29", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl"] },
+    interject: { from: "1.5.24", through: "1.5.30", fixtures: ["agy-1.5.24-interject-fold.jsonl", "agy-1.5.27-interject-fold.jsonl", "agy-1.5.28-interject-fold.jsonl", "agy-1.5.29-interject-fold.jsonl", "agy-1.5.30-interject-fold.jsonl"] },
+    cancelAfterLoad: { from: "1.5.24", through: "1.5.30", fixtures: ["agy-1.5.24-cancel-after-load.jsonl", "agy-1.5.27-cancel-after-load.jsonl", "agy-1.5.28-cancel-after-load.jsonl", "agy-1.5.29-cancel-after-load.jsonl", "agy-1.5.30-cancel-after-load.jsonl"] },
+    // agy asked before running a tool on 1.5.8 and 1.5.9 (agy-1.5.8-tool.jsonl, agy-1.5.9-tool.jsonl); from 1.5.24 through 1.5.30 it asks for none
+    // (the *-agend-tool-no-permission.jsonl and *-interject-fold.jsonl fixtures run a shell tool and an MCP tool unasked), so the range ends at 1.5.9.
+    asksPermission: { from: "1.5.8", through: "1.5.9", fixtures: ["agy-1.5.8-tool.jsonl", "agy-1.5.9-tool.jsonl"] },
   },
   upgradeHint: "Update it (`agy update`), or set cli_adapter to tmux for this instance.",
   // --dangerously-skip-permissions: listed by `agy acp --help` ("Auto-approve all tool permission requests"); `skipPermissions`, as for the tmux backend.
@@ -229,7 +236,7 @@ export const AGY_PROFILE: AcpProfile = {
   },
   // agy folds a second `session/prompt` sent for the same session while the first runs into the running turn: the tool in progress is not cancelled, the first request is
   // answered `end_turn` at once and the work goes on, and the second request answers (`end_turn`) when everything is done (recorded on 1.5.24,
-  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28 and 1.5.29). Used only on a release in `verified.interject`.
+  // tests/fixtures/acp/agy-1.5.24-interject-fold.jsonl; the same on 1.5.27, 1.5.28, 1.5.29 and 1.5.30). Used only on a release in `verified.interject`.
   interject: { via: "prompt" },
   passEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY", /^GOOGLE_/, /^ANTIGRAVITY_/],
   // The same launch the terminal backend gives a named agy account (`--app_data_dir <folder relative to ~/.gemini>` right after the binary, and the registry's pin that keeps the sign-in in the folder's file).
@@ -281,7 +288,7 @@ export function checkVersion(profile: AcpProfile, initializeResult: unknown): Ve
   if (!unverified.length) return { ok: true, version, verified: true };
   const what = unverified.map(b => `${b} (verified ${profile.verified[b]!.from === profile.verified[b]!.through ? profile.verified[b]!.from : `${profile.verified[b]!.from}–${profile.verified[b]!.through}`})`).join(", ");
   const which = version === null || parseVersion(version) === null ? `reported ${version === null ? "no version" : `the version "${version}"`}: an unverified version` : `${version} is an unverified version`;
-  return { ok: true, version, verified: false, warning: `${profile.label} ${which} for ${what}: starting anyway, those take their safe path (own tools ask, interjections wait in the queue)` };
+  return { ok: true, version, verified: false, warning: `${profile.label} ${which} for ${what}: starting anyway, those take their safe path (own tools ask, interjections wait in the queue${unverified.includes("asksPermission") ? ", and an instance with skipPermissions: false is not started" : ""})` };
 }
 
 const COMMON_ENV: readonly (string | RegExp)[] = [
