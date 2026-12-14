@@ -261,9 +261,10 @@ describe("S-403 part 3: Go back keeps later withdrawals", () => {
   it("web-remote-access.json: never revives removed/replaced TOTP, turned-off outside, or revoked handles; keeps strict, lastStep, lockout; fails closed", () => {
     const root = scratch(), home = join(root, "home"), aside = join(root, "aside");
     mkdirSync(home); mkdirSync(aside);
-    const sHost = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
-    const sAdminA = "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU";
-    const sAdminB = "MZXW6YTBOI6W6YTBMZXW6YTBOI6W6YTB";
+    const sHost = "A".repeat(32);
+    const sAdminA = "B".repeat(32);
+    const sAdminB = "C".repeat(32);
+    const sReplaced = "D".repeat(32);
     writeFileSync(join(home, WEB_REMOTE_ACCESS_FILE), JSON.stringify({
       v: 1,
       totp: { secret: sHost, enrolledAt: 100, lastStep: 10 },
@@ -303,7 +304,7 @@ describe("S-403 part 3: Go back keeps later withdrawals", () => {
     // If host TOTP secret was replaced in current, old host secret is dropped (never revived).
     writeFileSync(join(aside, WEB_REMOTE_ACCESS_FILE), JSON.stringify({
       v: 1,
-      totp: { secret: "NBSWY3DPFQQHO33SNRSCC3DPFQQHO33S", enrolledAt: 200, lastStep: 60 },
+      totp: { secret: sReplaced, enrolledAt: 200, lastStep: 60 },
       outside: true, handles: ["h-kept"], wrong: 0, level: 0, pausedUntil: 0,
     }));
     keepWithdrawnCredentials(home, aside);
