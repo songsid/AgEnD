@@ -259,7 +259,7 @@ Any identified creator may set a new agent's `tool_set` through `create_instance
 | `topic_id` | number \| string | auto-created | Telegram topic ID or Discord thread ID |
 | `channel_id` | string | — | Bound channel adapter ID (for multi-channel) |
 | `general_topic` | boolean | `false` | Mark as General dispatcher instance |
-| `backend` | string | `"claude-code"` | CLI backend: `claude-code`, `codex`, `opencode`, `kiro-cli`, `antigravity`, `grok`, `muse` |
+| `backend` | string | `"claude-code"` | CLI backend: `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse` |
 | `kiro_ui` | `"legacy"` \| `"tui"` | `"legacy"`; new instances are written with `"tui"` (#2598) | Kiro-only launch mode. Every way of creating a kiro instance (`create_instance`, the web wizard, a new fleet from `agend setup` or `agend quickstart`, a General or topic the fleet creates) writes `tui` unless the fleet default names one. An existing entry that sets none stays `legacy`: move it with `migrate_kiro_instance`, never by editing this. `legacy` runs on kiro's v1 engine and `tui` on its v2 engine; both are pinned on every launch so a kiro-cli default or saved setting cannot move an instance to another engine (#1109). `"v3"` is refused by validation until Kiro's v3 interface can run unattended (#849). |
 | `model` | string | — | Model override (format depends on backend) |
 | `model_failover` | string[] | — | Ordered fallback models on rate limit |
@@ -285,7 +285,7 @@ Any identified creator may set a new agent's `tool_set` through `create_instance
 | `lightweight` | boolean | `false` | Skip non-essential subsystems |
 | `systemPrompt` | string | — | The agent's own instructions (the dashboard's **Agent instructions**, under the agent's Settings › Basic info; earlier called "System prompt" — the same field), written as Markdown, inline or `file:path`, delivered through the native route below. A relative file path resolves under the instance's `working_directory`; several parts are joined with commas — see [features](features.md#systemprompt-file-paths). |
 | `workflow` | string \| false | `"builtin"` | Workflow template: `"builtin"`, `"file:path"` (relative to the instance's `working_directory`), inline, or `false` |
-| `skipPermissions` | boolean | effectively `true` unless `false` | Permission bypass uses backend-specific flags; see [security boundaries](SECURITY.md). OpenCode: launched with `--auto` when its `--help` lists it (explicit `deny` rules still apply); an older OpenCode gets no launch switch and its prompts are answered "Allow once" at runtime |
+| `skipPermissions` | boolean | effectively `true` unless `false` | Permission bypass uses backend-specific flags; see [security boundaries](SECURITY.md). OpenCode 1.x: launched with `--auto` when its `--help` lists it (explicit `deny` rules still apply); an older OpenCode 1.x gets no launch switch and its prompts are answered "Allow once" at runtime. OpenCode 2 asks for permission before it runs shell commands or accesses files outside the project. AgEnD rejects dangerous commands it detects. |
 | `pre_task_command` | string | — | Raw command pasted before each user message |
 | `startup_timeout_ms` | number | `25000` | CLI startup timeout (ms) |
 | `log_level` | string | `"info"` | `"trace"`, `"debug"`, `"info"`, `"warn"`, `"error"` |
@@ -407,7 +407,8 @@ messaging contract. Full fleet guidance — role, workflow, selected decisions a
 | Claude Code | Instance `fleet-instructions.md`, loaded with additive `--append-system-prompt-file` |
 | Codex | Managed AgEnD marker block in the workspace's `AGENTS.md` |
 | Kiro CLI | The `prompt` of the instance's own agent, `.kiro/agents/agend-<instance>-<fleet>.json`; the steering file `.kiro/steering/agend-<instance>.md` on kiro-cli < 2.21 and for a resumed conversation (its switch to the instance's agent is suspended, #1800). On a resume AgEnD writes both files. A resumed conversation that was already saved as the instance's own agent reads the agent's `prompt`, not the steering file. |
-| OpenCode | Instance `fleet-instructions.md` appended to the project's `opencode.json` `instructions` array |
+| OpenCode 1.x | Instance `fleet-instructions.md` appended to the project's `opencode.json` `instructions` array |
+| OpenCode 2 | The agent’s `fleet-instructions.md` in its standalone session configuration |
 | Antigravity | Managed marker block in workspace `.agents/AGENTS.md` |
 | Grok / Muse | Managed marker block in workspace `AGENTS.md` |
 
