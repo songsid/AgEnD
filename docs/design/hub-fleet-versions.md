@@ -182,7 +182,8 @@ Fleet Settings → Hub, inside the Hub connection card, under "Shared agents":
   **Allow** / **Cancel** — 「允許」／「取消」.
 - When the Fleet does not run as a service, the switch is disabled with: "Not available: this AgEnD was started by
   hand, so a failed update could not be undone automatically." / 「無法使用：這個 AgEnD 是手動啟動的，更新失敗時無法自動復原。」
-- Only on the Fleet's own dashboard, like the rest of Hub settings; not over the public link.
+- On the Fleet's own dashboard, for an admin session, and over its public links too (the quick and the named link admit
+  `PUT /api/settings/hub/update-consent`). It applies at once; it is not a held Settings change.
 
 The Fleet tells the Hub whether the switch is on. Turning it off cancels a waiting request.
 
