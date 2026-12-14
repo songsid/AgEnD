@@ -26,7 +26,7 @@ import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
 import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
-import { setUsageProvidersForTests } from "../src/usage/providers.js";
+import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { t } from "../src/locale.js";
 import { realRunners as keepAliveRunners } from "../src/signin-keepalive.js";
@@ -247,7 +247,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     const panel = async (id = "claude:Han2") => {
       const h = renewable();
       vi.stubEnv("AGEND_HOME", h.fm.dataDir);
-      const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [] }));
+      const fetch = vi.fn(async (): Promise<Omit<ProviderUsage, "id" | "name">> => ({ status: "ok", metrics: [] }));
       setUsageProvidersForTests([{ id, name: "Demo", profile: "Han2", fetch }]);
       setUsageFetcherForTests(null);
       await getUsageSnapshot();
@@ -281,6 +281,26 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.status).toHaveBeenCalledOnce();
       expect(fetch).toHaveBeenCalledOnce();
       expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ profile: "Han2", statusChecked: true }));
+    });
+
+    it("reads the renewed account immediately when a background round cached the old hint during the press", async () => {
+      const h = await panel();
+      // The old snapshot will expire during the press. The background read
+      // finishes before the new grant is saved, and found no meters.
+      h.fallback.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 301_000);
+        await getUsageSnapshot();
+        h.save(Date.now() + 8 * 3_600_000);
+        h.fetch.mockResolvedValueOnce({ status: "ok", via: "usage-signin", plan: "Team",
+          metrics: [{ type: "percent", label: "Weekly", used: 82 }] });
+        return { code: 0 };
+      });
+      const result = await h.press();
+      expect(result).toMatchObject({ result: "renewed", providers: [{ id: "claude:Han2", plan: "Team", metrics: [{ used: 82 }] }] });
+      expect((await getUsageSnapshot()).providers[0]?.plan).toBe("Team");
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fetch).toHaveBeenCalledTimes(2);
     });
 
     it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {

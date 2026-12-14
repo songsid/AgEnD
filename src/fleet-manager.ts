@@ -29033,7 +29033,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (login.ended) result = "ended";
       if (!login.canRenew) return false;
       result = await this.renewUsageSignin(profile, live, false);
-      return true;
+      return result === "renewed" ? "renewed" : true;
     });
     if (!row || !allowed()) return null;
     const display = this.usageRefreshProfile(row) ? { ...row, renewOnRefresh: true } : row;

@@ -2173,6 +2173,13 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow-open:focus-visible { outline: none; }
 /* The name never gives way to the plan (#2415); the reset keeps its room on the right. */
 .icon-btn.u-account-refresh { flex: none; width: 26px; height: 26px; padding: 0; color: var(--text-3); }
+/* Keep the two controls together without overlapping the phone hit areas. */
+.u-agents-tip + .u-account-refresh { margin-inline-start: -3px; padding-inline-end: 6px; }
+.u-head .u-agents-tip + .u-account-refresh { margin-inline-start: -5px; }
+.u-crow.is-one .u-agents-tip + .u-account-refresh { margin-inline-start: 0; }
+@media (pointer: coarse) {
+  .u-agents-tip:has(+ .u-account-refresh) .info-tip-btn { width: 24px; margin-inline: -3px; }
+}
 .u-account-refresh[aria-busy="true"] { color: var(--accent); cursor: progress; }
 @keyframes usage-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: no-preference) {

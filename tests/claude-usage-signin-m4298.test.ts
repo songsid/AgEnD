@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentUsage } from "../src/usage/agent-output.js";
-import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { getUsageSnapshot, onUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, keepUsageSigninsAlive,
@@ -278,6 +278,48 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
   });
+
+  it("uses the observation age when projecting a managed statusline fallback", async () => {
+    rig();
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [] },
+    ] }));
+    expect((await getUsageSnapshot()).providers[0]?.hintI18n?.key).toBe("usage.hint.statusline_token_minutes");
+  });
+
+  it.skipIf(process.platform === "darwin").each([429, 503])("keeps the same login's meters marked stale during HTTP %i without a statusline", async status => {
+    const r = rig();
+    rmSync(join(r.home, "instances", "agent1", "statusline.json"));
+    login(r.usageDir);
+    vi.useFakeTimers({ now: Date.now() + 1000, toFake: ["Date"] });
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id: "claude:work", name: "Claude", profile: "work", ...await fetchClaudeUsage(undefined, { profile: "work" }) },
+    ] }));
+    stubApi(api(44));
+    const first = (await getUsageSnapshot()).providers[0]!;
+    expect(first.via).toBe("usage-signin");
+    const rejected = stubApi({}, status);
+    const cached = (await getUsageSnapshot(true)).providers[0]!;
+    expect(cached).toMatchObject({ stale: true, staleCause: "transient", via: "usage-signin", plan: first.plan });
+    expect(meters(cached)).toContain("Fable (weekly) 7");
+    expect(rejected).toHaveBeenCalledOnce();
+    rememberSeat("work", "different");
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    rememberSeat("work", "unknown");
+    rmSync(join(r.usageDir, ".credentials.json"));
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    login(r.usageDir, { access: "other-login" });
+    expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+    const observed: number[] = [];
+    const stop = onUsageSnapshot(snapshot => observed.push(snapshot.providers[0]!.metrics.length));
+    try {
+      vi.setSystemTime(Date.now() + 301_000);
+      await getUsageSnapshot(true);
+      expect(observed).toEqual([0]);
+    } finally { stop(); }
+  });
+
   it.skipIf(process.platform === "darwin")("keeps the vendor cooldown even when a 429 falls back to statusline meters", async () => {
     const r = rig(44); login(r.usageDir);
     stubApi({}, 429);
