@@ -413,6 +413,10 @@ describe("packUpload: what the upload sends from the picked files", () => {
     const manifest = file("manifest.json", "{}");
     const font = file("title.woff2", new Uint8Array([1, 2, 3]), "pack/fonts/title.woff2");
     expect((await E.packUpload([manifest, font])).body).toEqual({ manifest: {}, fontFile: "fonts/title.woff2", files: { "fonts/title.woff2": "AQID" } });
+    for (const name of ["Title Regular.woff2", "Title.WOFF2", "a/b/c/d/title.woff2"]) {
+      const invalid = file(name, new Uint8Array(1024));
+      expect((await E.packUpload([manifest, invalid])).error).toContain("Title-Regular.woff2");
+    }
     expect((await E.packUpload([manifest, font, font])).error).toContain("WOFF2");
     expect((await E.packUpload([manifest, { ...font, size: 2 * 1024 * 1024 + 1 }])).error).toContain("WOFF2");
     expect((await E.packUpload([file("idle.png", "x")])).error).toBe("no manifest.json among the files");

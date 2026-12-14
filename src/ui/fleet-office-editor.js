@@ -32,6 +32,7 @@ register("orge", {
     stayInArea: "Idle people stay in their own area", stayInAreaNote: "They stroll only within the area they sit in and never go to sit in another area.",
     styleUnknown: "{0} (not available here: drawn as Desks)",
     packs: "Skin packs", packsLead: "Choose the pack’s manifest.json and PNG or WebP files, or select its folder. You can include one WOFF2 font up to 2 MiB for Test Room.",
+    fontName: "Rename the font, for example Title-Regular.woff2. Names and folders can use letters, digits, hyphens and underscores, and must start with a letter or digit. Use up to 3 folders and 200 characters in total.",
     fontLimit: "Choose one WOFF2 font up to 2 MiB.",
     packsNone: "No skin packs yet.", upload: "Upload a skin pack", uploadFolder: "Upload a folder", uploading: "Uploading…", uploaded: "Skin pack “{0}” uploaded.",
     uploadFailed: "The skin pack was not uploaded: {0}", noManifest: "no manifest.json among the files", badManifest: "manifest.json is not JSON",
@@ -57,6 +58,7 @@ register("orge", {
     stayInArea: "待命只在自己的區域走動", stayInAreaNote: "待命的人只在自己座位所在的區域裡走動，不會到其他區域去坐。",
     styleUnknown: "{0}（這裡沒有：以辦公桌顯示）",
     packs: "外觀包", packsLead: "選取外觀包的 manifest.json 和 PNG 或 WebP 圖片，或選取整個資料夾。可以附上一個不超過 2 MiB 的 WOFF2 字型供測試間使用。",
+    fontName: "請將字型改名，例如 Title-Regular.woff2。檔名和資料夾名稱請用英文字母、數字、連字號或底線，開頭須為英文字母或數字。最多 3 層資料夾，完整路徑最多 200 個字元。",
     fontLimit: "請選擇一個不超過 2 MiB 的 WOFF2 字型。",
     packsNone: "還沒有外觀包。", upload: "上傳外觀包", uploadFolder: "上傳資料夾", uploading: "上傳中…", uploaded: "已上傳外觀包「{0}」。",
     uploadFailed: "外觀包沒有上傳：{0}", noManifest: "檔案中沒有 manifest.json", badManifest: "manifest.json 不是 JSON",
@@ -94,8 +96,9 @@ export async function packUpload(files) {
   try { manifest = JSON.parse(await man.file.text()); } catch { return { error: te("badManifest") }; }
   const fonts = named.filter(x => /\.woff2$/i.test(x.name));
   const font = fonts[0];
-  if (font && (fonts.length > 1 || !sceneFiles.sceneFontName?.(font.name) || font.file.size > sceneFiles.SCENE_FONT_BYTES))
+  if (font && (fonts.length > 1 || font.file.size > sceneFiles.SCENE_FONT_BYTES))
     return { error: te("fontLimit") };
+  if (font && !sceneFiles.sceneFontName?.(font.name)) return { error: te("fontName") };
   const out = {};
   for (const x of named) {
     if (x === man || (x !== font && !/\.(png|webp)$/i.test(x.name))) continue;

@@ -985,6 +985,68 @@ describe("plain dialogue compatibility", () => {
 });
 
 describe("docked dialogue bridge", () => {
+  it.each([true, false])("dashboard Run uses the fresh Office set selection with both suite flags off (selected=%s)", async selected => {
+    const NativeEvent = Event;
+    const p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" });
+    const g = globalThis as any;
+    const restore = { fetch: g.fetch, AgendPreview: g.AgendPreview, FontFace: g.FontFace,
+      addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+    const requests: string[] = [];
+    const scene = { id: "a1b2c3d4e5f6", name: "Room", sha256: "f".repeat(64), bytes: 10, updatedAt: 1,
+      features: { talkDock: true, talkAnchor: true, assetCatalog: false, multiPack: false }, manifest: { actions: [], state: [], interactions: [] } };
+    const dock = { mode: "face", left: .2, top: .7, width: .49, height: .2, style: { fontFile: "title.woff2" } };
+    let port: MessagePort | undefined;
+    try {
+      // Node builds MessageEvent lazily from the global Event constructor.
+      g.Event = NativeEvent;
+      g.navigator.userActivation = { isActive: true };
+      Object.assign(p.document, { visibilityState: "visible", hasFocus: () => true });
+      const win = new EventTarget();
+      g.addEventListener = win.addEventListener.bind(win);
+      g.removeEventListener = win.removeEventListener.bind(win);
+      g.FontFace = class { async load() { return this; } };
+      (p.document as any).fonts = Object.assign(new Set(), { addEventListener() {}, removeEventListener() {} });
+      g.AgendPreview = { availability: () => ({ ok: true }), mountScene(doc: Document) {
+        const frame = doc.createElement("iframe");
+        const target = { postMessage(_msg: unknown, _origin: string, [channel]: MessagePort[]) {
+          port = channel;
+          channel.onmessage = ({ data }) => {
+            if (data.type === "init") channel.postMessage({ v: 1, type: "talk.open", id: "atlas", dock });
+          };
+        } };
+        Object.defineProperty(frame, "contentWindow", { value: target });
+        queueMicrotask(() => win.dispatchEvent(Object.assign(new NativeEvent("message"), { source: target, origin: "null", data: { v: 1, type: "ready", ch: null, boot: "boot-1" } })));
+        return frame;
+      } };
+      const answers: Record<string, unknown> = {
+        "/ui/scene-sessions/example-session/dialogue": { ok: true },
+        "/ui/scenes": { scenes: [{ ...scene, packSet: selected ? null : "stale" }], agents: [{ name: "atlas" }] },
+        ["/ui/scenes/" + scene.id]: { ...scene, html: "", packSet: selected ? "example" : null },
+        "/ui/scene-sessions": { ok: true, scene, session: "example-session", members: ["atlas"], roster: [{ id: "atlas", name: "Atlas", state: "idle" }] },
+      };
+      g.fetch = async (url: string) => {
+        if (url.includes("/events?")) return new Promise(() => {});
+        if (url.includes("/asset?")) {
+          requests.push(url);
+          return new Response("wOF2", { headers: { "Content-Type": "font/woff2" } });
+        }
+        return { ok: true, json: async () => answers[url] ?? {} };
+      };
+      const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+      await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+      await expect.poll(() => p.root.querySelectorAll(".tr-scene").length).toBe(1);
+      fire(p.root.querySelector(".tr-scene"), "click"); await settle();
+      fire(p.root.querySelector(".tr-people input"), "change"); await settle();
+      fire(p.root.querySelector(".tr-actions .btn-primary"), "click");
+      await expect.poll(() => !!p.root.querySelector(".tr-face-tools")).toBe(true);
+      await settle();
+      expect(requests).toEqual(selected ? [`/ui/scenes/${scene.id}/asset?name=title.woff2&kind=font`] : []);
+    } finally {
+      port?.close();
+      await p.unmount(); p.restore(); Object.assign(g, restore);
+    }
+  });
+
   it.each(["assetCatalog", "multiPack", "packSet"])("reads the active face's same-origin font and refuses stale results (%s)", async source => {
     const g = globalThis as any;
     const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
