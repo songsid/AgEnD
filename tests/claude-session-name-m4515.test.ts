@@ -4,12 +4,12 @@
  * terminal title. Agents now launch with `--name <display name, else instance name>`: only on a claude whose `--help`
  * lists it (2.1.76+; 2.1.75 has none), and a resumed session keeps a title a person gave it.
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetCliHelpCache } from "../src/backend/launch-effort.js";
-import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, claudeSessionNameArg, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
+import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
 import { registerExecutableFixture } from "./support/process-guard.js";
 
 /** The option's row as 2.1.346 prints it (`claude --help`). */
@@ -34,13 +34,15 @@ const title = (customTitle: string) => ({ type: "custom-title", customTitle, ses
 const turn = (text: string) => ({ type: "user", message: { role: "user", content: text } });
 
 describe("the name", () => {
-  it("is the display name, else the instance name; one line, at most 80 characters", () => {
+  it("is the display name, else the instance name; one line, at most 60 columns (wide characters count two)", () => {
     expect(claudeSessionName({ instanceName: "rd-web", displayName: "織頁" })).toBe("織頁");
     expect(claudeSessionName({ instanceName: "rd-web" })).toBe("rd-web");
     expect(claudeSessionName({ instanceName: "rd-web", displayName: "  \n " })).toBe("rd-web");
     expect(claudeSessionName({ instanceName: "x", displayName: "a\nb\tc\u0007d e" })).toBe("a b c d e");
-    const long = "長".repeat(100);
-    expect([...claudeSessionName({ instanceName: "x", displayName: long })].length).toBe(80);
+    expect(claudeSessionName({ instanceName: "x", displayName: "長".repeat(100) })).toBe("長".repeat(30));
+    expect(claudeSessionName({ instanceName: "x", displayName: "a".repeat(100) })).toBe("a".repeat(60));
+    expect(claudeSessionName({ instanceName: "x", displayName: "a" + "長".repeat(30) })).toBe("a" + "長".repeat(29));
+    expect(claudeSessionName({ instanceName: "x", displayName: "e\u0301".repeat(70) })).toBe("e\u0301".repeat(60));
   });
 });
 
@@ -167,6 +169,30 @@ describe("the real builder", () => {
       expect(b.buildCommand(config(ws, { instanceDir: d, displayName: "織頁" }))).not.toContain("--name");
     } finally {
       if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  });
+});
+
+// The real 2.1.346 pane from the M-4515 rig: agent w launched by AgEnD with --name <its long CJK display name>, a web
+// message just delivered (unique-id-pane). The name is what the box's upper rule carries.
+describe("the box with the name as its title (live 2.1.346, rig rh-m4515)", () => {
+  const live = readFileSync(join(__dirname, "fixtures", "claude-2.1.346-named-box.pane.txt"), "utf8");
+  const rows = live.split("\n");
+  const top = rows.findIndex(r => / ─$/.test(r) && /^─+ \S/.test(r));
+  const cols = (s: string) => [...s].reduce((n, c) => n + (/[\u3000-\u9fff\uff00-\uffef]/.test(c) ? 2 : 1), 0);
+  /** The upper rule as Claude draws it for this title on a pane this wide: dashes, a space, the title, ` ─`. */
+  const rule = (title: string, width: number) => `${"─".repeat(width - cols(title) - 3)} ${title} ─`;
+
+  it("the captured rule is the agent's name, and the box under it is read", () => {
+    expect(rows[top]).toBe(rule("這是一個很長的中文顯示名稱用來測試對話標題在訊息框上緣會不會被截斷然後收據還能不能確認送達再多幾個字讓它更長", 120));
+    expect(readClaudeInputBox(live)).toEqual({ text: "", collapsedPastes: 0 });
+  });
+  it("the widest name AgEnD gives, branched, still leaves a full frame on a 120- and an 80-column pane", () => {
+    const name = claudeSessionName({ instanceName: "w", displayName: "長".repeat(100) });
+    for (const width of [120, 80]) {
+      const r = [...rows]; r[top] = rule(`${name} (Branch 12)`, width);
+      expect(/^(─+) /.exec(r[top]!)![1]!.length, String(width)).toBeGreaterThanOrEqual(4);
+      expect(readClaudeInputBox(r.join("\n")), String(width)).toEqual({ text: "", collapsedPastes: 0 });
     }
   });
 });
