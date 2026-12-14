@@ -187,6 +187,19 @@ describe("OpenCode 2 Fleet Usage (M-4530)", () => {
     } finally { s.db.close(); }
   });
 
+  it.each([0, 0.05])("keeps the daily amount and both flags when the first hour costs %s", async first => {
+    const s = store();
+    try {
+      s.v2("early", "s1", msg(T(9), { cost: first }), T(9));
+      s.v2("late", "s1", msg(T(10), { cost: first ? 0 : 0.05 }), T(10));
+      const report = (await snapshot(service(s)))("7d");
+      const expected = { amount: 0.05, requests: 2, flags: ["cost_reported", "not_priced"] };
+      expect(report.rows[0]).toMatchObject({ ...expected, priced: "partial" });
+      expect(report.daily).toHaveLength(1);
+      expect(report.daily[0]).toMatchObject(expected);
+    } finally { s.db.close(); }
+  });
+
   it("does not double count a directory shared with the original OpenCode reader", async () => {
     const s = store();
     try {
