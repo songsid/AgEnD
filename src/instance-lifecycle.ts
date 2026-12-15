@@ -413,6 +413,8 @@ export interface LifecycleContext {
   stopStatuslineWatcher(name: string): void;
   reactMessageStatus(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
   finishDeliveryStatus?(instanceName: string, chatId: string, messageId: string, status: DeliveryStatus, threadId?: string): void;
+  /** #3731: a person's message whose turn an earlier daemon never finished (its reply may be lost): tell them where it was written. */
+  noticeInterruptedTurn?(instanceName: string, message: { chatId: string; messageId: string; threadId?: string; adapterId?: string; startedAt: number }): void;
   /** #1005: the instance's own status emojis, for the instructions' "avoid these" line. */
   statusEmojiAvoidList?(instanceName: string): string[];
   startPersistedPausedInstance(name: string, transition?: TransitionHandle): Promise<void>;
@@ -1113,6 +1115,14 @@ export class InstanceLifecycle {
       }
       this.ctx.notifyInstanceTopic(name, t("delivery.cancelled_unsent", messages.length, name));
     }, this.ctx.logger, `daemon.human_messages_cancelled[${name}]`));
+    // #3731: an ACP turn an earlier daemon began and never finished (kill -9, OOM, a reboot): its reply may be lost. The person is told once,
+    // where the message was written; the runner removed the record first, so a second start says nothing.
+    daemon.on("human_turn_interrupted", safeHandler((data: { chatId: string; messageId: string; threadId?: string; adapterId?: string; startedAt: number }) => {
+      if (!data || typeof data.messageId !== "string") return;
+      this.ctx.eventLog?.insert(name, "turn_interrupted", { messageId: data.messageId });
+      this.ctx.logger.warn({ name, messageId: data.messageId }, "A message's turn was cut short by a daemon restart — telling the person");
+      this.ctx.noticeInterruptedTurn?.(name, data);
+    }, this.ctx.logger, `daemon.human_turn_interrupted[${name}]`));
     // M-4446: messages still waiting for the CLI when it stopped, that could not be carried to the next one. Each is
     // marked ❌ and the person is told once (a web-only fleet: a Notice in the web chat).
     daemon.on("human_messages_unsent", safeHandler((data: { messages: Array<{ chatId: string; messageId: string; threadId?: string }> }) => {

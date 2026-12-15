@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { t } from "../../locale.js";
 import { join } from "node:path";
 import { IpcServer } from "../../channel/ipc-bridge.js";
 import { daemonBudgetMs } from "../../channel/ipc-timeouts.js";
@@ -89,6 +90,33 @@ const OWN_TOOLS_ASK: ReadonlySet<string> = new Set(["create_instance", "delete_i
 
 
 const DEFAULT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000];
+/** The turn running now, kept in the instance directory until it ends: a daemon that dies (kill -9, OOM, a reboot) leaves it behind. */
+export const TURN_RECORD_FILE = "acp-turn.json";
+
+/**
+ * What `acp-turn.json` holds: AgEnD's own data about the message the running turn is for — never anything the CLI wrote. Read by the next
+ * start: a turn that began and never ended had its reply lost, and the person or instance that sent it is told so, once (must-fix 1).
+ */
+export interface TurnRecord {
+  readonly v: 1;
+  readonly turnId: string;
+  readonly startedAt: number;
+  readonly generation: number;
+  /** A person's message: where it was written (web: no chat id), to put the notice next to it. */
+  readonly person?: { readonly messageId: string; readonly chatId: string; readonly threadId?: string; readonly adapterId?: string };
+  /** Another instance's delivery: who sent it, and its outbox delivery when it was a durable one. */
+  readonly instance?: { readonly from: string; readonly deliveryId?: string };
+}
+
+export function readTurnRecord(dir: string): TurnRecord | null {
+  try {
+    const file = join(dir, TURN_RECORD_FILE);
+    if (!existsSync(file)) return null;
+    const r = JSON.parse(readFileSync(file, "utf8")) as Partial<TurnRecord>;
+    return r && r.v === 1 && typeof r.turnId === "string" && typeof r.startedAt === "number" ? r as TurnRecord : null;
+  } catch { return null; }
+}
+
 /** Both CLIs start the declared MCP server while the session opens, so seconds are enough; a loaded host needs room for a Node cold start. */
 const MCP_GRACE_MS = 45_000;
 const PROXY_TEXT_MAX = 12_000;
@@ -223,6 +251,7 @@ export class AcpRunner extends EventEmitter {
     admission?.();
     await this.openIpc();
     admission?.();
+    this.reportInterruptedTurn();
     try {
       if (this.pausedAt === null) await this.launch(admission);
       else { this.pauseWake = "paused"; this.log.info({ name: this.name }, "acp: started paused; the agent starts on the next message"); }
@@ -887,6 +916,7 @@ export class AcpRunner extends EventEmitter {
     const wire = item.raw ? content : this.format(content, meta);
     const t: NonNullable<AcpRunner["turn"]> = { item, startedAt: this.now(), text: "", outbound: false, consumed: false, deliveryId: attempt ? attempt.deliveryId : null, attemptNo: attempt ? attempt.attemptNo : 0, cancelled: false, ended: null };
     this.turn = t;
+    this.recordTurn(t);
     this.noteWorkActivity();
     this.steps.beginTurn(item.turnId, content, undefined, wire);
     this.setBusy(true);
@@ -918,6 +948,7 @@ export class AcpRunner extends EventEmitter {
 
   private endTurn(t: NonNullable<AcpRunner["turn"]>, _stopReason: string): void {
     if (this.turn === t) this.turn = null;
+    this.clearTurnRecord(t.item.turnId);
     // A turn that ends is activity too: a long one must not be followed by an idle pause a few seconds later (`auto_pause_after` counts from here).
     this.noteWorkActivity();
     this.setBusy(false);
@@ -1280,6 +1311,49 @@ export class AcpRunner extends EventEmitter {
       if (messages.length) this.emit("human_messages_cancelled", { messages });
     }, 500);
     this.cancelledHumansTimer.unref?.();
+  }
+
+  // ───────────────────────────────────────────────────────────────── a turn the daemon did not live to finish
+
+  /** Keep the running turn's message in the instance directory (AgEnD's own data only), so the next start can tell its sender if it never ends. */
+  private recordTurn(t: NonNullable<AcpRunner["turn"]>): void {
+    const meta = t.item.meta, status = statusOf(meta);
+    const person = !meta.from_instance && !meta.delivery_id && status
+      ? { messageId: status.messageId, chatId: status.chatId, ...(status.threadId ? { threadId: status.threadId } : {}), ...(meta.adapter_id ? { adapterId: meta.adapter_id } : {}) } : undefined;
+    const instance = meta.from_instance ? { from: meta.from_instance, ...(meta.delivery_id ? { deliveryId: meta.delivery_id } : {}) } : undefined;
+    if (!person && !instance) return;
+    const record: TurnRecord = { v: 1, turnId: t.item.turnId, startedAt: t.startedAt, generation: this.spawnGeneration, ...(person ? { person } : {}), ...(instance ? { instance } : {}) };
+    try {
+      const file = join(this.opts.instanceDir, TURN_RECORD_FILE);
+      writeFileSync(`${file}.tmp`, JSON.stringify(record), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    } catch (err) { this.log.warn({ name: this.name, error: (err as Error).message }, "acp: could not record the running turn (a daemon crash could not be reported for it)"); }
+  }
+
+  /** The turn ended, whichever way (its message has its own outcome then): its record goes, but only its own. */
+  private clearTurnRecord(turnId: string): void {
+    if (readTurnRecord(this.opts.instanceDir)?.turnId !== turnId) return;
+    try { rmSync(join(this.opts.instanceDir, TURN_RECORD_FILE), { force: true }); } catch { /* best effort */ }
+  }
+
+  /**
+   * At start: a turn an earlier daemon began and never ended (it was killed, ran out of memory, the host rebooted) lost its reply. Its record is
+   * removed first, so it is reported once however many times the instance starts again; then the person is told in the place the message
+   * was written (`human_turn_interrupted`), or the instance that sent it gets a notice from AgEnD through the outbox (idempotent by turn).
+   * The texts are AgEnD's own; nothing the CLI wrote is in the record.
+   */
+  private reportInterruptedTurn(): void {
+    const record = readTurnRecord(this.opts.instanceDir);
+    try { rmSync(join(this.opts.instanceDir, TURN_RECORD_FILE), { force: true }); } catch { /* best effort */ }
+    if (!record) return;
+    this.log.warn({ name: this.name, turnId: record.turnId, startedAt: record.startedAt, person: !!record.person, instance: record.instance?.from ?? null },
+      "acp: a turn an earlier daemon began never ended; telling its sender that the reply may be lost");
+    if (record.person) this.emit("human_turn_interrupted", { ...record.person, startedAt: record.startedAt });
+    if (record.instance) {
+      const text = t("acp.turn_interrupted_instance", this.name, new Date(record.startedAt).toISOString());
+      try { this.outbox?.admitSystemNotice(record.instance.from, `acp-turn-interrupted:${this.name}:${record.turnId}`, text); }
+      catch (err) { this.log.warn({ name: this.name, error: (err as Error).message }, "acp: could not tell the sending instance its message's turn was lost"); }
+    }
   }
 
   /** The agent is gone or going: a turn in flight cannot finish. */

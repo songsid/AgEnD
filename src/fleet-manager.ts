@@ -32699,6 +32699,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return runner && adapterOf(runner)?.id === "acp" ? runner as unknown as AcpRunner : null;
   }
 
+  /**
+   * #3731: a person's message whose ACP turn an earlier daemon began and never finished (kill -9, OOM, a reboot): its reply may be lost. A web
+   * message gets a status line in its chat, answering it; a chat platform's message gets a reply in its own chat and thread (else the instance's
+   * topic). AgEnD's own words only.
+   */
+  noticeInterruptedTurn(instanceName: string, m: { chatId: string; messageId: string; threadId?: string; adapterId?: string; startedAt: number }): void {
+    const at = new Date(m.startedAt).toISOString().slice(11, 16) + " UTC";
+    const text = t("acp.turn_interrupted", this.shownInstanceName(instanceName), at);
+    if (isWebMessageId(m.messageId)) {
+      const row = this.webChatHistory.findByMessageId(instanceName, m.messageId);
+      this.emitSseEvent("message", { instance: instanceName, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(), ...(row ? { replyTo: webChatReplyRef(row) } : {}) });
+      return;
+    }
+    const adapter = (m.adapterId ? this.worlds.get(m.adapterId)?.adapter : undefined) ?? this.getAdapterForInstance(instanceName) ?? undefined;
+    if (!adapter || !m.chatId) { this.notifyInstanceTopic(instanceName, text); return; }
+    void adapter.sendText(m.chatId, text, { ...(m.threadId ? { threadId: m.threadId } : {}), replyTo: m.messageId })
+      .catch(() => this.notifyInstanceTopic(instanceName, text));
+  }
+
   /** The reply for a terminal-only operation asked of an ACP instance. */
   private acpUnsupported(instanceName: string, operation: string): string {
     return t("acp.unsupported_command", operation, this.shownInstanceName(instanceName));
