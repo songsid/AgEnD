@@ -46,9 +46,11 @@ it("web-only CLI replies ignore stale channel destinations and keep previews on 
   writeFileSync(join(dir, "last-chat.json"), JSON.stringify({ chatId: "old", adapterId: "old" }));
   const sendText = vi.fn();
   fm.adapters.set("old", { sendText });
+  const capture = vi.spyOn(fm, "captureReplyPreview");
   const previews = [{ path: "src/app.ts", line: 2 }];
   expect(await call("reply", { text: "Change", previews })).toMatchObject({ chatId: "web" });
   expect(sendText).not.toHaveBeenCalled();
+  expect(capture).not.toHaveBeenCalled();
   expect(rows()).toHaveLength(1);
   expect(rows()[0]).toMatchObject({ text: "Change", previews });
 });
@@ -60,7 +62,24 @@ it("only an explicit reply from a registered web-only agent gets the dashboard d
   fm.isClassicInstance = () => true;
   expect(fm.captureWebOnlyReply("worker")).toBeUndefined();
   fm.isClassicInstance = () => false;
+  fm.worlds.set("chat", { groupId: "group" });
+  expect(fm.captureWebOnlyReply("worker")).toBeUndefined();
+  fm.worlds.clear();
   fm.fleetConfig.channels = [{ type: "discord", id: "configured" }];
   expect(fm.captureWebOnlyReply("worker")).toBeUndefined();
+  expect(rows()).toHaveLength(0);
+});
+
+it("an explicit restricted room route takes precedence over the web-only dashboard", async () => {
+  const { fm, call, rows } = fixture();
+  const room = { adapterId: "chat", chatId: "room", threadId: "thread" };
+  const sent = { chatId: room.chatId, messageId: "sent" };
+  const sendText = vi.fn(async () => sent);
+  fm.adapters.set(room.adapterId, { id: room.adapterId, type: "telegram", sendText });
+  // Isolate the endpoint guard from the separate Classic roster check.
+  expect(fm.captureWebOnlyReply("worker")).toBeDefined();
+  fm.restrictedClassicRouting = () => room;
+  expect(await call("reply", { text: "Room update" })).toEqual(sent);
+  expect(sendText).toHaveBeenCalledExactlyOnceWith("room", "Room update", expect.objectContaining({ threadId: "thread" }));
   expect(rows()).toHaveLength(0);
 });
