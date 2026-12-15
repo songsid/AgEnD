@@ -34,12 +34,13 @@ export function decorateCode(root) {
   const R = globalThis.AgendChatRender;
   const limit = R && Number.isFinite(R.CODE_FOLD_LINES) ? R.CODE_FOLD_LINES : 30;
   const lineCount = R && typeof R.lineCount === "function" ? R.lineCount : (c) => String(c).split("\n").length;
+  const wrapped = !!(root.classList?.contains("wrap-code") || root.closest?.(".wrap-code") || storedWrap());
   for (const pre of root.querySelectorAll("pre")) {
     if (pre.parentNode && pre.parentNode.classList && pre.parentNode.classList.contains("codeblock")) continue;
     const box = doc.createElement("div"); box.className = "codeblock";
     const head = doc.createElement("div"); head.className = "cb-head";
     const lang = doc.createElement("span"); lang.className = "cb-lang"; lang.textContent = pre.dataset.lang || "text";
-    const wrap = doc.createElement("button"); wrap.type = "button"; wrap.className = "chip-btn"; wrap.dataset.act = "toggleWrap"; wrap.textContent = t("chat.wrap");
+    const wrap = doc.createElement("button"); wrap.type = "button"; wrap.className = "chip-btn"; wrap.dataset.act = "toggleWrap"; wrap.setAttribute("aria-pressed", wrapped ? "true" : "false"); wrap.textContent = t("chat.wrap");
     const copy = doc.createElement("button"); copy.type = "button"; copy.className = "chip-btn"; copy.dataset.act = "copyCode"; copy.textContent = t("chat.copy");
     head.append(lang, wrap, copy);
     pre.replaceWith(box); box.append(head, pre);
@@ -70,6 +71,7 @@ async function onCodeClick(e) {
     const stream = el.closest(".tl") || el.closest(".md");
     if (!stream) return;
     const on = stream.classList.toggle("wrap-code");
+    for (const b of stream.querySelectorAll('.codeblock .cb-head [data-act="toggleWrap"]')) b.setAttribute("aria-pressed", on ? "true" : "false");
     try { localStorage.setItem("agend_code_wrap", on ? "1" : "0"); } catch { /* this page only */ }
   } else if (act === "toggleFold") {
     const box = el.closest(".codeblock");

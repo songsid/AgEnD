@@ -266,3 +266,9 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-chat-pair.right .hub-chat-head { padding-inline: var(--s-2); gap: var(--s-1); }
 .hub-split-choice { width: 100%; margin-top: var(--s-2); justify-content: flex-start; }
 .hub-split-choice small { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* M-4522 (Lumen #4): the waiting line's 「撤回」 is a word at every width — a text link at the end of the line (the Fleet's
+   Stop folds to an icon on a phone; a Hub question's Withdraw says what it does). Still a full tap target on touch. */
+.hub-dock .work-bar .btn-stop { flex: none; margin-left: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
+@media (max-width: 899px), (pointer: coarse) { .hub-dock .work-bar .btn-stop { min-height: var(--tap, 44px); min-width: var(--tap, 44px); } }
+.hub-dock .work-bar .btn-stop .icon { display: none; }
+.hub-dock .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }

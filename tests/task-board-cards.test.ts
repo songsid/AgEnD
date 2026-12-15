@@ -1129,7 +1129,7 @@ describe("round 7: a comment is formatted as the instance chat's window formats 
     expect(qa(".tl-comment")[1].className, "the person's card").toContain("person");
     i18n.setLang("zh-TW", { store: false });
     await mount(); await open();
-    expect([...qa(".codeblock")[0].querySelectorAll(".cb-head button")].map((x: any) => x.textContent), "in zh-TW").toEqual(["換行", "複製"]);
+    expect([...qa(".codeblock")[0].querySelectorAll(".cb-head button")].map((x: any) => x.textContent), "in zh-TW").toEqual(["自動換行", "複製"]);
     i18n.setLang("en", { store: false });
   });
   it("Copy puts the block's text on the clipboard and says so (then says Copy again); a failure says so", async () => {

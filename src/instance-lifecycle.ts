@@ -257,6 +257,9 @@ export interface CredentialHold { published(): void; release(): void; current(co
 export interface LifecycleContext {
   resetHubReception?(name: string, config: InstanceConfig): void;
   commitInstanceRemoval?(name: string, persist: () => void): void;
+  /** M-4539: throws when the removal's commit would refuse (the agent's secret store: writes held, its lock busy).
+   *  Asked before anything is stopped or discarded, so a refusal leaves the agent as it was. */
+  assertInstanceRemovable?(name: string): void;
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
   /**
    * #3292 (review P1): the credential this start will launch on, held against Keep sign-in alive from before the CLI reads
@@ -2754,8 +2757,12 @@ export class InstanceLifecycle {
     if (!config || config.general_topic) return;
     const expected = authorization.expectedWorktree;
     const state = await worktreeChanges(config, this.ctx.getInstanceDir(name), undefined, expected !== undefined);
-    if (expected !== undefined ? state?.preview !== expected : state && state.changes !== 0)
-      throw new UncommittedWorktreeError(name, state?.path ?? config.working_directory ?? "", state?.changes ?? null);
+    // M-4539 (Carbon, Fable on #5311): nothing uncommitted (a clean worktree, or none left) passes whatever was reviewed:
+    // there is nothing to lose, and a reviewed digest can't match a worktree with no changes. Changes refuse unless the
+    // person reviewed exactly these (a digest, never one that couldn't be made).
+    if (state === null || state.changes === 0) return;
+    if (expected === undefined || state.preview === undefined || state.preview !== expected)
+      throw new UncommittedWorktreeError(name, state.path ?? config.working_directory ?? "", state.changes);
   }
 
   /**
@@ -2809,10 +2816,10 @@ export class InstanceLifecycle {
     if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
     const expected = authorization?.expectedWorktree;
+    // M-4539 (Carbon, Fable on #5311): no changes pass whatever was reviewed; changes need exactly the reviewed digest.
     const reviewed = (state: { changes: number | null; preview?: string }) =>
-      expected === undefined ? state.changes === 0 : state.preview === expected;
+      state.changes === 0 || (expected !== undefined && state.preview !== undefined && state.preview === expected);
     const first = await worktreeChanges(config, instanceDir, undefined, expected !== undefined); check();
-    if (!first && expected !== undefined) throw refused(null);
     if (!first) return;                                                     // already gone
     if (!reviewed(first)) throw refused(first.changes);
     // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.
@@ -2950,6 +2957,8 @@ export class InstanceLifecycle {
     // is stopped, unless the caller was told and chose to discard it. Commits are safe either way (the branch stays).
     // FleetManager asks first too (refuseUncommittedWork), before its own clean-up; this is for every other caller.
     await this.refuseUncommittedWork(name, authorization); check();
+    // M-4539: the commit's own refusals (the secret store), asked before anything below stops, cleans up or discards.
+    this.ctx.assertInstanceRemovable?.(name);
 
     const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
     const keepWork = !!(config.worktree_source && config.working_directory && (!authorization.discardChanges || authorization.expectedWorktree !== undefined));
@@ -3003,6 +3012,8 @@ export class InstanceLifecycle {
       } else {
         // M-4372 (#5104 review r4): the discard can't be undone, so a creator delete commits to it here (its grant asked,
         // its clean-up done, a refusal of either before anything is discarded), outside the fallback below.
+        // M-4539: and the commit's own refusals once more, right before it (an update trial may have started meanwhile).
+        this.ctx.assertInstanceRemovable?.(name);
         commitTo();
         try {
           const { execFile: execFileCb } = await import("./child-process.js");

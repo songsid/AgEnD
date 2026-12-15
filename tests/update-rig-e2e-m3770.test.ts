@@ -93,6 +93,30 @@ function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean; hel
 }
 
 describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a detached fleet)", () => {
+  it.each(["2.4.4", "2.5.1"])("#5285: recheck Linux assignments before installing %s over 2.5.0", version => {
+    const r = rig();
+    const old = r.startFleet("old");
+    until(() => readFleetLockRecord(r.home)?.pid === old.pid);
+    const assigned = "instances: {worker: {runtime: linux}}\n";
+    // Simulate an assignment made after CLI preflight, while the old Fleet is draining.
+    r.env.progress = stage => {
+      if (stage === "stopping") writeFileSync(join(r.home, "fleet.yaml"), assigned);
+    };
+    const out = runTransactionUpdate({ ...r.input, target: { ...r.input.target, version } }, r.env);
+    expect(r.events()).toContain("old stopped");
+    if (version === "2.4.4") {
+      expect(out).toMatchObject({ ran: true, result: { ok: false, outcome: "rolled-back", reason: expect.stringContaining("paired Linux") } });
+      expect(r.npmCalls).toEqual([]);
+      expect(r.version()).toBe("2.5.0");
+      expect(readFileSync(join(r.home, "fleet.yaml"), "utf8")).toBe(assigned);
+    } else {
+      expect(out.ran && out.result.ok, JSON.stringify(out)).toBe(true);
+      expect(r.npmCalls).toHaveLength(1);
+      expect(r.version()).toBe(version);
+    }
+    expect(readCurrent(r.home).state).toBe("none");
+  });
+
   it("success: barrier held, the old fleet stopped, snapshot, install, the trial taken over by its nonce and proven, committed; the trial is the fleet now", () => {
     const r = rig();
     const old = r.startFleet("old");

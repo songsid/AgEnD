@@ -959,6 +959,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
    server takes it; failed, a straight red bar with Retry and Delete. Each file: a picture as itself (or a document mark),
    its name, a square-ended bar and its percentage, moved in place. */
 .msg.user.out .meta { align-items: center; gap: var(--s-2); }
+.msg.user.out .meta .tick { margin-left: 0; }
 .msg.out.out-queued .body, .msg.out.out-sending .body { color: var(--text-3); }
 .msg.out.out-queued .body .md, .msg.out.out-sending .body .md { opacity: .72; }
 .out-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-3); }
@@ -970,21 +971,25 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .out-pic { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r-md); flex: none; background: var(--surface-2); }
 .msg.out.out-queued .out-pic, .msg.out.out-sending .out-pic { opacity: .7; }
 .out-doc { width: 32px; height: 40px; flex: none; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
-.out-file-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px var(--s-2); min-width: 0; flex: 1; min-width: 140px; }
+.out-file-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--s-2); min-width: 140px; flex: 1; }
 .out-name { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .out-pct { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.out-bar { grid-column: 1 / -1; height: 3px; background: var(--border); overflow: hidden; }
-.out-fill { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .2s linear; }
+.out-bar { grid-column: 1 / -1; height: 6px; border-radius: var(--r-full); background: var(--border-strong, var(--border)); overflow: hidden; }
+.out-fill { display: block; height: 100%; border-radius: var(--r-full); background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .2s linear; }
+.out-file[data-state="uploading"][data-indeterminate="1"] .out-fill { width: 35%; transform: translateX(-100%); transition: none; animation: out-indet 1.2s ease-in-out infinite; }
+@keyframes out-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .out-file[data-state="done"] .out-bar, .out-file[data-state="done"] .out-pct { visibility: hidden; }
 .out-file[data-state="failed"] .out-fill { background: var(--danger); }
 .out-file[data-state="failed"] .out-pct { color: var(--danger); }
 .msg.out.out-sent .out-file .out-bar, .msg.out.out-sent .out-file .out-pct { visibility: hidden; }
+.out-cancel { display: flex; justify-content: flex-end; margin-top: var(--s-2); }
+@media (pointer: coarse), (max-width: 899px) { .out-cancel .btn { min-height: var(--tap); } }
 /* Hugs its words under the bubble's right edge, as the bubble does: the bar stays beside them, never across the row. */
 .out-note { --lbar-color: var(--danger); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); width: fit-content; max-width: 100%;
   margin: var(--s-2) 0 0 auto; padding: var(--s-1) 0 var(--s-1) calc(var(--s-2) + 3px); font-size: var(--fs-xs); color: var(--danger); }
 .out-error { overflow-wrap: anywhere; }
 .out-actions { display: inline-flex; gap: var(--s-1); }
-@media (prefers-reduced-motion: reduce) { .out-spin { animation: none; border-right-color: currentColor; opacity: .6; } .out-fill { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .out-spin { animation: none; border-right-color: currentColor; opacity: .6; } .out-fill { transition: none; } .out-file[data-state="uploading"][data-indeterminate="1"] .out-fill { animation: none; width: 25%; transform: none; opacity: .65; } }
 /* A person's click on a reply button: the bubble shows 🔘 and the button's label (never the value the agent was given);
    live, the label is a button that shows the reply its buttons were on. */
 .click-chip { display: flex; }
@@ -1153,6 +1158,11 @@ html.lb-open .scroller { overflow: hidden; }
 .codeblock pre { margin: 0; padding: var(--s-3); overflow-x: auto; white-space: pre; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.55; }
 .msg .md .codeblock pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
 .wrap-code .codeblock pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.codeblock .cb-head [data-act="toggleWrap"][aria-pressed="true"],
+.wrap-code .codeblock .cb-head [data-act="toggleWrap"] {
+  background: var(--accent-dim); color: var(--accent); font-weight: var(--fw-semibold);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 .codeblock.folded pre { max-height: 22.5em; overflow-y: hidden; mask-image: linear-gradient(to bottom, #000 70%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 .codeblock .cb-more { display: block; width: 100%; border: 0; background: var(--code-head); color: var(--text-2); cursor: pointer; font-size: var(--fs-xs); padding: 6px; }
 .codeblock .cb-more:hover { color: var(--text); }
