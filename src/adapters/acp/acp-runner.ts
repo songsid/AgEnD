@@ -21,7 +21,7 @@ import { AcpStepStore, type PermissionStepInfo } from "./steps.js";
 import { AcpLeftoverError } from "./child-record.js";
 import type { RemoteCardAction, RemoteCardOutcome } from "../../remote-card-answer.js";
 import type { RemoteCardOption, RemoteQuestionCard } from "../../backend/types.js";
-import { ownToolName } from "./profiles.js";
+import { cliList, cliText, ownToolName } from "./profiles.js";
 import { splitAcpModel } from "./model-id.js";
 import type { AdapterEvent } from "../types.js";
 import type { RequestContextAdmissionPort } from "../../request-context-admission.js";
@@ -777,9 +777,9 @@ export class AcpRunner extends EventEmitter {
       if (current === value) continue;
       const result = await this.adapter.setConfigOption(category, value);
       if (!result.ok) {
-        this.log.warn({ name: this.name, category, value, reason: result.reason, accepted: result.accepted }, "acp: a configured setting was not applied");
+        this.log.warn({ name: this.name, category, value, reason: result.reason, accepted: cliList(result.accepted) }, "acp: a configured setting was not applied");
         if (result.reason === "invalid" || result.reason === "failed") {
-          const message = `${category === "model" ? "model" : "effort"} "${value}" was not applied: ${result.message}${result.accepted.length ? ` (it offers: ${result.accepted.join(", ")})` : ""}. It runs on its own setting.`;
+          const message = `${category === "model" ? "model" : "effort"} "${value}" was not applied: ${cliText(result.message)}${result.accepted.length ? ` (it offers: ${cliList(result.accepted)})` : ""}. It runs on its own setting.`;
           this.emit("backend_launch_warning", { name: this.name, message });
           // The log line and the topic message are not where a person looks first: the chat says it too.
           if (generation === this.spawnGeneration) this.steps.error(`The configured ${message}`, { running: "keep" });
@@ -898,7 +898,7 @@ export class AcpRunner extends EventEmitter {
       stopReason = result.stopReason;
       this.proveConsumed(t, "prompt-response");
     } catch (err) {
-      const message = (err as Error).message;
+      const message = cliText((err as Error).message, 400);
       t.ended = "error";
       this.log.warn({ name: this.name, error: message }, "acp: the turn failed");
       if (!t.consumed) { this.finishDurable(t, attempt ? "uncertain" : null, `acp:${message.slice(0, 120)}`); this.finishHumanReceipt(item, false); }

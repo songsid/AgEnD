@@ -1,4 +1,5 @@
 import { credentialProfileLaunchAt } from "../../backend/credential-profile.js";
+import { bounded } from "../../log-steps.js";
 import type { AdapterCapabilities } from "../types.js";
 
 /**
@@ -282,13 +283,26 @@ export function checkVersion(profile: AcpProfile, initializeResult: unknown): Ve
   const version = profile.versionOf(initializeResult);
   const below = compareVersions(version, profile.minVersion);
   if (below !== null && below < 0) {
-    return { ok: false, message: `${profile.label} ${version} is older than ${profile.label} ${profile.minVersion}, the oldest release cli_adapter: acp works with. It is not started, and it does not fall back to tmux. ${profile.upgradeHint}` };
+    return { ok: false, message: `${profile.label} ${cliText(version, 40)} is older than ${profile.label} ${profile.minVersion}, the oldest release cli_adapter: acp works with. It is not started, and it does not fall back to tmux. ${profile.upgradeHint}` };
   }
   const unverified = unverifiedBehaviours(profile, version);
   if (!unverified.length) return { ok: true, version, verified: true };
   const what = unverified.map(b => `${b} (verified ${profile.verified[b]!.from === profile.verified[b]!.through ? profile.verified[b]!.from : `${profile.verified[b]!.from}–${profile.verified[b]!.through}`})`).join(", ");
-  const which = version === null || parseVersion(version) === null ? `reported ${version === null ? "no version" : `the version "${version}"`}: an unverified version` : `${version} is an unverified version`;
+  const which = version === null || parseVersion(version) === null ? `reported ${version === null ? "no version" : `the version "${cliText(version, 40)}"`}: an unverified version` : `${cliText(version, 40)} is an unverified version`;
   return { ok: true, version, verified: false, warning: `${profile.label} ${which} for ${what}: starting anyway, those take their safe path (own tools ask, interjections wait in the queue${unverified.includes("asksPermission") ? ", and an instance with skipPermissions: false is not started" : ""})` };
+}
+
+/**
+ * Text the CLI supplied (its version, an error message, its stderr tail, a value it offers), made fit for a message, a notice or a log line:
+ * one line, secrets masked with the steps' masking, at most `max` characters. Anything that is not a string is empty.
+ */
+export function cliText(text: unknown, max = 200): string {
+  return typeof text === "string" ? bounded(text.replace(/\s+/g, " ").trim(), max).text : "";
+}
+/** A list the CLI supplied (the values it offers), each item through `cliText`, at most `limit` of them. */
+export function cliList(values: readonly unknown[], limit = 20, max = 60): string {
+  const shown = values.slice(0, limit).map(v => cliText(v, max)).filter(Boolean);
+  return values.length > limit ? `${shown.join(", ")}, …` : shown.join(", ");
 }
 
 const COMMON_ENV: readonly (string | RegExp)[] = [

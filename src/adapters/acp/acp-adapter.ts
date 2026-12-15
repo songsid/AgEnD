@@ -4,7 +4,7 @@ import { AcpClient, AcpRpcError, AcpTransportError, type PermissionRequest } fro
 import { UnsupportedCliError } from "../../backend/types.js";
 import { UpdateTranslator } from "./translate.js";
 import { clearChildRecord, retireLeftover, writeChildRecord, type ProcessPorts } from "./child-record.js";
-import { behaviourGate, buildChildEnv, checkVersion, unverifiedBehaviours, type AcpProfile, type BehaviourGate, type GatedBehaviour } from "./profiles.js";
+import { behaviourGate, buildChildEnv, checkVersion, cliText, unverifiedBehaviours, type AcpProfile, type BehaviourGate, type GatedBehaviour } from "./profiles.js";
 import type {
   AdapterCapabilities, AdapterEvent, AdapterHealth, AdapterStartContext, CliAdapter, InstanceRunner,
   PermissionDecision, PromptAck, PromptRequest,
@@ -217,7 +217,7 @@ export class AcpAdapter implements CliAdapter {
       if (this.opts.skipPermissions === false && behaviourGate(profile, "asksPermission", verdict.version) !== "verified") {
         const range = profile.verified.asksPermission;
         const asks = range ? (range.from === range.through ? range.from : `${range.from}–${range.through}`) : "no release";
-        throw new AcpPermissionsUnverifiedError(`${profile.label} ${verdict.version ?? "(no version reported)"} is not verified to ask for permission over ACP (verified: ${asks}), so skipPermissions: false cannot hold: the instance is not started. Remove skipPermissions: false (tools then run without asking, as in a terminal), or set cli_adapter to tmux for this instance.`);
+        throw new AcpPermissionsUnverifiedError(`${profile.label} ${verdict.version === null ? "(no version reported)" : cliText(verdict.version, 40)} is not verified to ask for permission over ACP (verified: ${asks}), so skipPermissions: false cannot hold: the instance is not started. Remove skipPermissions: false (tools then run without asking, as in a terminal), or set cli_adapter to tmux for this instance.`);
       }
       await this.openSession(client, init);
       ctx.admission?.();
@@ -228,8 +228,11 @@ export class AcpAdapter implements CliAdapter {
       this.stopping = false;
       if (err instanceof AcpRpcError && err.authRequired) {
         this.emit({ kind: "auth_required" });
-        throw new AcpAuthRequiredError(`${profile.label} is not signed in (${err.message}). ${this.opts.signInHint?.(profile.label) ?? `Sign in to ${profile.label}, then restart the instance.`}`);
+        throw new AcpAuthRequiredError(`${profile.label} is not signed in (${cliText(err.message, 200)}). ${this.opts.signInHint?.(profile.label) ?? `Sign in to ${profile.label}, then restart the instance.`}`);
       }
+      // A failure's text can carry the CLI's own words (an error it answered, the end of its stderr): one line, masked, bounded before it
+      // becomes a launch warning, a notice or a log line. The refusals above build theirs from labels already.
+      if (err instanceof Error && !(err instanceof AcpVersionRefusedError)) err.message = cliText(err.message, 400);
       throw err;
     }
   }

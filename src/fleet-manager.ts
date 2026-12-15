@@ -562,6 +562,7 @@ import { adapterOf, cancelRunner, capabilitiesOf, processStatusOf, requestContex
 import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
 import type { AcpRunner } from "./adapters/acp/acp-runner.js";
 import { splitAcpModel } from "./adapters/acp/model-id.js";
+import { cliList, cliText } from "./adapters/acp/profiles.js";
 import { adapterAfterRuntimeChange } from "./adapters/config.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
@@ -34122,12 +34123,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (applied !== value) warn = t("effort.clamped", applied, value, backendName);
       value = applied;
     } else if (live.length && !splitAcpModel(value, live)) {
-      return t("model.unknown_name", value, live.join(", "));
+      return t("model.unknown_name", value, cliList(live));
     }
     if (runner) {
       const result = await runner.setSessionSetting(kind, value);
       if (!result.ok) {
-        return `${warn}${t("acp.setting_failed", this.shownInstanceName(instanceName), kind === "effort" ? "effort" : "model", value, result.message)}${result.accepted.length ? ` ${t("acp.setting_offered", result.accepted.join(", "))}` : ""}`;
+        return `${warn}${t("acp.setting_failed", this.shownInstanceName(instanceName), kind === "effort" ? "effort" : "model", value, cliText(result.message))}${result.accepted.length ? ` ${t("acp.setting_offered", cliList(result.accepted))}` : ""}`;
       }
     }
     const saved = kind === "effort"

@@ -19,7 +19,7 @@ import { selectAdapter, UnsupportedAdapterError } from "../src/adapters/select.j
 import { AcpAdapter, AcpPermissionsUnverifiedError, AcpVersionRefusedError } from "../src/adapters/acp/acp-adapter.js";
 import { UnsupportedCliError } from "../src/backend/types.js";
 import { AcpRunner } from "../src/adapters/acp/acp-runner.js";
-import { AGY_PROFILE, GROK_PROFILE, type AcpProfile } from "../src/adapters/acp/profiles.js";
+import { AGY_PROFILE, GROK_PROFILE, checkVersion, cliList, cliText, type AcpProfile } from "../src/adapters/acp/profiles.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
 import { AcpStepStore } from "../src/adapters/acp/steps.js";
 import { UpdateTranslator } from "../src/adapters/acp/translate.js";
@@ -166,6 +166,41 @@ describe("agy 1.5.27 and later call AgEnD's reply through call_mcp_tool (\"MCP T
     expect(rows.some((r: any) => r.frame?.params?.update?.title === "MCP Tool reply")).toBe(true);
     expect(tools.filter(s => s.cat === "message").map(s => [s.tool, s.anchor?.replyText])).toEqual([["mcp__agend__reply", "OK"]]);
   });
+});
+
+describe("every text the CLI supplies leaves one line, masked and bounded", () => {
+  const TOKEN = "xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ";
+  it("cliText and cliList: one line, the steps' masking, a bound", () => {
+    expect(cliText(`line one\n  ${TOKEN}\n${"x".repeat(500)}`, 80)).not.toMatch(/\n|xai-abc/);
+    expect(cliText(`a\n${TOKEN}`, 80)).toContain("[REDACTED]");
+    expect(cliText("y".repeat(500), 80).length).toBeLessThanOrEqual(81);
+    expect(cliText(undefined)).toBe("");
+    expect(cliList(["low", `hi\n${TOKEN}`, ...Array(30).fill("m")])).not.toMatch(/\n|xai-abc/);
+  });
+  it("a version the CLI reports with a token and a line break: the refusal, the version warning and the unverified-start warning are one line and masked", async () => {
+    const odd = `1.5.30\n${TOKEN}`;
+    const v = checkVersion(AGY_PROFILE, { agentInfo: { version: odd } }) as { warning: string };
+    expect(v.warning).not.toMatch(/\n|xai-abc/);
+    const old = checkVersion(AGY_PROFILE, { agentInfo: { version: `1.4.0 ${TOKEN}` } }) as { ok: false; message: string };
+    expect(old.message).not.toMatch(/xai-abc/);
+    const dir = tmp(), state = tmp();
+    const adapter = new AcpAdapter({ profile: { ...AGY_PROFILE, args: () => [FAKE] }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger, skipPermissions: false,
+      env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: odd },
+      makeRunner: a => new AcpRunner(a, { name: "w", config: { working_directory: dir, backend: "antigravity", cli_adapter: "acp", skipPermissions: false } as InstanceConfig, instanceDir: dir, topicMode: true, backend: "antigravity", logger }) });
+    const err = await adapter.start().then(() => null, (e: Error) => e);
+    expect(err).toBeInstanceOf(AcpPermissionsUnverifiedError);
+    expect(err!.message).not.toMatch(/\n|xai-abc/);
+  }, 15000);
+  it("a start that fails with the CLI's own words (its stderr) carries them one line and masked", async () => {
+    const dir = tmp();
+    const script = join(dir, "bad-agent.mjs");
+    writeFileSync(script, `process.stderr.write("fatal: bad key ${TOKEN}\\nmore lines\\n"); process.exit(3);`);
+    const adapter = new AcpAdapter({ profile: { ...AGY_PROFILE, args: () => [script] }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger,
+      env: { PATH: process.env.PATH }, makeRunner: a => new AcpRunner(a, { name: "w", config: { working_directory: dir, backend: "antigravity", cli_adapter: "acp" } as InstanceConfig, instanceDir: dir, topicMode: true, backend: "antigravity", logger }) });
+    const err = await adapter.start().then(() => null, (e: Error) => e);
+    expect(err).toBeTruthy();
+    expect(err!.message).not.toMatch(/\n|xai-abc/);
+  }, 15000);
 });
 
 describe("Needs you", () => {
