@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { Server as NetServer } from "node:net";
@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { LinuxToolChannel } from "../src/linux-runtime-tools.js";
 import { LinuxMachineStore } from "../src/linux-runtime-store.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
@@ -62,11 +63,13 @@ function hello(machineId: string, environment = "native") {
   return { v: 1, type: "hello", platform: "linux", environment, machineId, bootId: randomUUID(),
     runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec"] } };
 }
-async function connect(base: string, auth: string, id: string, environment = "native") {
+async function connect(base: string, auth: string, id: string, environment = "native", tools = false) {
   const ws = open(base, auth);
   await once(ws, "open");
   const welcome = once(ws, "message");
-  ws.send(JSON.stringify(hello(id, environment)));
+  const frame = hello(id, environment);
+  if (tools) frame.runtimeInfo.capabilities.push("linux-tools");
+  ws.send(JSON.stringify(frame));
   const [data] = await welcome;
   const message = JSON.parse(data.toString());
   expect(message).toMatchObject({ type: "welcome", v: 1, machineId: id });
@@ -312,5 +315,214 @@ describe("dormant Linux pairing on the existing Runtime transport", () => {
     expect(() => store.write([row, { ...row, id: randomUUID() }])).toThrow();
     expect(() => store.write([{ ...row, status: "revoked" }])).toThrow();
     expect(() => store.write([{ ...row, credentialHash: "bad" }])).toThrow();
+  });
+});
+
+describe("Fleet-granted Linux tools on the paired socket", () => {
+  async function setup(tools = true) {
+    const hub = make(), base = await listen(hub), { auth, id } = register(hub);
+    const { ws, generation } = await connect(base, auth, id, "native", tools);
+    const scope = { machineId: id, generation, agentId: randomUUID(), requestId: randomUUID() };
+    const call = { v: 1, type: "tool.call", ...scope, sequence: 1, body: {
+      op: "native-mcp", method: "tools/call", callId: "a".repeat(64),
+      params: { name: "task", arguments: { action: "mine" } },
+    } };
+    const controller = new AbortController();
+    const dispatch = vi.fn(async (_body: unknown, _signal: AbortSignal): Promise<unknown> => ({ tasks: [] }));
+    const grant = { signal: controller.signal, dispatch, tools: ["task", "get_web_theme"] };
+    const linux = hub.linux!;
+    return { linux, ws, scope, call, grant, controller, reconnect: () => connect(base, auth, id, "native", true) };
+  }
+  async function exchange(ws: WebSocket, frame: unknown) {
+    const response = once(ws, "message");
+    ws.send(JSON.stringify(frame));
+    return JSON.parse((await response)[0].toString());
+  }
+  async function denied(ws: WebSocket, frame: unknown) {
+    const end = once(ws, "close");
+    ws.send(JSON.stringify(frame));
+    expect((await end)[0]).toBe(1008);
+  }
+
+  it("requires opt-in on this peer and a separate live Fleet grant", async () => {
+    const old = await setup(false);
+    expect(() => old.linux.bindTools(old.scope, old.grant)).toThrow();
+    await denied(old.ws, old.call);
+    const { ws, scope, call, grant, linux } = await setup();
+    expect(() => linux.bindTools({ ...scope, generation: scope.generation + 1 }, grant)).toThrow();
+    expect(() => linux.bindTools({ ...scope, machineId: randomUUID() }, grant)).toThrow();
+    expect(() => linux.bindTools(scope, { ...grant, signal: AbortSignal.abort() })).toThrow();
+    await denied(ws, call);
+    expect(grant.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("relays list and call only to the bound policy and returns scoped results", async () => {
+    const { linux, ws, scope, call, grant } = await setup();
+    const close = linux.bindTools(scope, grant);
+    expect(() => linux.bindTools(scope, grant)).toThrow();
+    const body = { op: "native-mcp", method: "tools/list", params: {} };
+    grant.dispatch.mockResolvedValueOnce({ tools: [{ name: "task" }, { name: "web_appearance" }, { name: "reply" }] });
+    expect(await exchange(ws, { ...call, body })).toEqual({
+      ...scope, v: 1, type: "tool.result", sequence: 1, ok: true, result: { tools: [{ name: "task" }, { name: "web_appearance" }] },
+    });
+    const next = { ...call, sequence: 2 };
+    expect(await exchange(ws, next)).toEqual({
+      ...scope, v: 1, type: "tool.result", sequence: 2, ok: true, result: { tasks: [] },
+    });
+    expect(grant.dispatch.mock.calls.map(([request]) => request)).toEqual([body, call.body]);
+    close();
+    expect(() => linux.bindTools(scope, grant)).toThrow();
+    await denied(ws, { ...call, sequence: 3, body });
+    expect(grant.dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses tools outside the original member grant before dispatch, including composite actions", async () => {
+    const { linux, ws, scope, call, grant } = await setup();
+    linux.bindTools(scope, grant);
+    grant.tools.push("reply", "set_web_theme");
+    for (const [index, name] of ["reply", "web_appearance", "web_appearance"].entries()) {
+      const params = { name, arguments: { action: index === 2 ? "get_theme" : "set_theme" } };
+      const body = { ...call.body, callId: String(index).repeat(64), params };
+      const result = await exchange(ws, { ...call, sequence: index + 1, body });
+      if (index < 2) {
+        expect(result).toMatchObject({ ok: false, error: "tool-outside-turn-scope" });
+        expect(grant.dispatch).not.toHaveBeenCalled();
+      } else {
+        expect(result.ok).toBe(true);
+        expect(grant.dispatch).toHaveBeenCalledOnce();
+      }
+    }
+  });
+
+  it.each(["revoked", "disconnected", "channel closed"])("rejects a queued valid frame after %s", async action => {
+    const { scope, grant, controller, call } = await setup();
+    let current = true;
+    const channel = new LinuxToolChannel(scope.machineId, scope.generation, () => current, vi.fn());
+    channel.bind(scope, grant);
+    if (action === "revoked") controller.abort();
+    if (action === "disconnected") current = false;
+    if (action === "channel closed") channel.close();
+    expect(() => channel.receive(call)).toThrow("invalid-tool-scope");
+    expect(grant.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(["revoke", "disconnect"])("discards buffered frames from the original socket after %s", async action => {
+    const hub = make(), linux = hub.linux!, { id, auth } = register(hub);
+    const socket = Object.assign(new EventEmitter(), {
+      readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn(), terminate: vi.fn(),
+    });
+    linux.accept(auth)!(socket as unknown as WebSocket);
+    const frame = hello(id);
+    frame.runtimeInfo.capabilities.push("linux-tools");
+    const deliver = (message: unknown) => socket.emit("message", Buffer.from(JSON.stringify(message)), false);
+    deliver(frame);
+    const generation = JSON.parse(socket.send.mock.calls[0][0]).generation;
+    const scope = { machineId: id, generation, agentId: randomUUID(), requestId: randomUUID() };
+    const dispatch = vi.fn(async () => ({}));
+    linux.bindTools(scope, { tools: ["task"], signal: new AbortController().signal, dispatch });
+    const call = { ...scope, v: 1, type: "tool.call", sequence: 1, body: {
+      op: "native-mcp", method: "tools/call", callId: "a".repeat(64), params: { name: "task", arguments: {} },
+    } };
+    deliver(call);
+    expect(dispatch).toHaveBeenCalledOnce();
+    if (action === "revoke") linux.revoke(id);
+    else socket.emit("close");
+    deliver(call);
+    deliver({ ...call, sequence: 2, body: { ...call.body, callId: "b".repeat(64) } });
+    await Promise.resolve();
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(socket.send).toHaveBeenCalledOnce(); // welcome only
+  });
+
+  it("bounds outstanding calls and the total per turn", async () => {
+    const { scope, grant, call } = await setup();
+    const channel = new LinuxToolChannel(scope.machineId, scope.generation, () => true, vi.fn());
+    channel.bind(scope, grant);
+    grant.dispatch.mockResolvedValue({ tools: [] });
+    const list = (sequence: number) => channel.receive({ ...call, sequence,
+      body: { op: "native-mcp", method: "tools/list", params: {} } });
+    const pending = Array.from({ length: 16 }, (_, n) => list(n + 1));
+    expect(() => list(17)).toThrow("invalid-tool-scope");
+    await Promise.all(pending);
+    for (let n = 17; n <= 256; n++) await list(n);
+    expect(() => list(257)).toThrow("invalid-tool-scope");
+    expect(grant.dispatch).toHaveBeenCalledTimes(256);
+    channel.close();
+  });
+
+  it("never transfers a valid old call to a reconnected socket", async () => {
+    const { linux, ws, scope, grant, call, reconnect } = await setup();
+    linux.bindTools(scope, grant);
+    await exchange(ws, call);
+    const next = await reconnect();
+    await denied(next.ws, call);
+    expect(grant.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it.each(["machineId", "agentId", "requestId", "generation", "sequence", "extra"])(
+    "rejects mismatched %s before dispatch", async field => {
+      const { linux, ws, scope, call, grant } = await setup();
+      linux.bindTools(scope, grant);
+      await denied(ws, { ...call, [field]: field === "generation" ? scope.generation + 1 : field === "sequence" ? 2 : randomUUID() });
+      expect(grant.dispatch).not.toHaveBeenCalled();
+    });
+
+  it.each([{ method: "initialize" }, { op: "pane-mcp" }, { callId: "short" }, { endpoint: "fixture" },
+    { params: { name: "task", arguments: [] } }, { params: { name: "task", arguments: {}, agent: "other" } },
+    { method: "tools/list", params: {} }])("rejects malformed requests %j", async patch => {
+    const { linux, ws, scope, call, grant } = await setup();
+    linux.bindTools(scope, grant);
+    await denied(ws, { ...call, body: { ...call.body, ...patch } });
+    expect(grant.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(["sequence", "callId"])("reserves %s before the handler settles", async key => {
+    const { linux, ws, scope, call, grant } = await setup();
+    linux.bindTools(scope, grant);
+    grant.dispatch.mockImplementationOnce(async (_, signal) => once(signal, "abort"));
+    ws.send(JSON.stringify(call));
+    await denied(ws, key === "sequence" ? { ...call, body: { ...call.body, callId: "b".repeat(64) } }
+      : { ...call, sequence: 2 });
+    expect(grant.dispatch).toHaveBeenCalledTimes(1);
+    expect(grant.dispatch.mock.calls[0][1].aborted).toBe(true);
+  });
+
+  it.each(["abort", "revoke", "disconnect", "replace", "complete"])(
+    "drops a late result on %s", async action => {
+      const { linux, ws, scope, call, grant, controller, reconnect } = await setup();
+      const close = linux.bindTools(scope, grant);
+      const received = vi.fn();
+      ws.on("message", received);
+      let finish!: (value: unknown) => void;
+      grant.dispatch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      ws.send(JSON.stringify(call));
+      await vi.waitFor(() => expect(grant.dispatch).toHaveBeenCalledOnce());
+      const signal = grant.dispatch.mock.calls[0][1];
+      if (action === "abort") controller.abort();
+      if (action === "complete") close();
+      if (action === "revoke") linux.revoke(scope.machineId);
+      if (action === "disconnect") ws.terminate();
+      if (action === "replace") {
+        const next = await reconnect();
+        next.ws.on("message", received);
+        expect(() => linux.bindTools(scope, grant)).toThrow();
+        await denied(next.ws, { ...call, generation: next.generation });
+      }
+      await vi.waitFor(() => expect(signal.aborted).toBe(true));
+      finish({ text: "late" });
+      if (ws.readyState === ws.OPEN) await denied(ws, call);
+      expect(received).not.toHaveBeenCalled();
+    });
+
+  it("returns a bounded error for handler failure and oversized output", async () => {
+    const { linux, ws, scope, call, grant } = await setup();
+    linux.bindTools(scope, grant);
+    grant.dispatch.mockRejectedValueOnce(Error("fixture-private")).mockResolvedValueOnce({ tools: [{ name: "task", description: "x".repeat(1024 * 1024) }] });
+    for (const sequence of [1, 2]) {
+      const body = { op: "native-mcp", method: "tools/list", params: {} };
+      expect(await exchange(ws, { ...call, sequence, body })).toEqual({
+        v: 1, type: "tool.result", ...scope, sequence, ok: false,
+      });
+    }
   });
 });
