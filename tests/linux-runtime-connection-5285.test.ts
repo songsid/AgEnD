@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { linuxServiceWorker } from "../src/linux-runtime-connection.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
+import { scratchChat } from "./fixtures/linux-runtime-5285/chat.js";
 import { simulatedHost } from "./fixtures/linux-runtime-5285/host.js";
 
 it.each([
@@ -91,6 +92,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
         socket.end("HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
       } else if (!hub.handleUpgrade(req, socket, head)) socket.destroy();
     });
+    let chat: Awaited<ReturnType<typeof scratchChat>> | undefined;
     const active: ReturnType<Awaited<ReturnType<typeof install>>["run"]>[] = [];
     try {
       server.listen(0, "127.0.0.1");
@@ -114,8 +116,9 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
         'if (process.argv.slice(2).join(" ") === "login status") console.error("Logged in");' +
         'else if (require("node:fs").existsSync(process.env.HOME + "/hold")) {' +
         'require("node:fs").writeFileSync(process.env.HOME + "/running", "yes"); setTimeout(() => {}, 30000); }' +
-        'else { process.stdin.resume(); process.stdin.on("end", () => process.stdout.write(' +
-        JSON.stringify(recording) + ')); }', { mode: 0o700 });
+        'else { let text = ""; process.stdin.setEncoding("utf8").on("data", c => text += c).on("end", () => {' +
+        'require("node:fs").writeFileSync(process.env.HOME + "/last-prompt", text); process.stdout.write(' +
+        JSON.stringify(recording) + '); }); }', { mode: 0o700 });
       const file = join(folder, "fixture.json");
       writeFileSync(file, JSON.stringify({
         origin: "https://127.0.0.1:" + address.port, credential: result.credential,
@@ -124,8 +127,13 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       const waitReady = () => vi.waitFor(() => {
         expect(linux.inventory(machineId)?.accounts[0].status).toBe("ready");
       }, { timeout: 5000 });
+      chat = await scratchChat(dir, linux, machineId);
       const first = start();
       await waitReady();
+      expect((await chat.send("disabled")).status).toBe(503);
+      chat.enable();
+      expect((await chat.send("/raw test")).status).toBe(400);
+      expect((await chat.send("wrong assignment", randomUUID(), "other")).status).toBe(503);
       const generation = linux.list()[0].generation;
       links[0].destroy();
       await vi.waitFor(() => expect(linux.inventory(machineId)).toBeUndefined());
@@ -140,6 +148,20 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       }, chunk => { text.push(chunk.text); });
       expect(receipt.state).toBe("completed");
       expect(text).toEqual(["OK"]);
+      const clientId = randomUUID();
+      const sent = await chat.send("From Fleet chat", clientId);
+      expect(sent).toMatchObject({ status: 200, sent: true });
+      expect(await chat.send("From Fleet chat", clientId)).toMatchObject({ status: 200, repeated: true, messageId: sent.messageId });
+      await vi.waitFor(() => expect(chat!.history.list("paired", 10)).toHaveLength(2), { timeout: 4000 });
+      expect(readFileSync(join(home, "last-prompt"), "utf8")).toBe("From Fleet chat");
+      const [inbound] = chat.history.list("paired", 10);
+      expect(await chat.read()).toMatchObject([
+        { role: "user", text: "From Fleet chat", messageId: sent.messageId, delivery: "delivered" },
+        { role: "agent", text: "OK", replyTo: { boot: inbound.boot, id: inbound.id } },
+      ]);
+      expect(await chat.read("other")).toEqual([]);
+      expect(linux.dispatch!.receipt(machineId, { agentId: chat.agentId,
+        requestId: sent.messageId!.split(":")[1] })?.state).toBe("completed");
       // A service stop must drain the adapter before closing the journal.
       writeFileSync(join(home, "hold"), "");
       const held = { agentId, requestId: randomUUID() };
@@ -151,11 +173,14 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       expect((await pending).state).toBe("unknown");
       expect(await first.exited).toMatchObject({ code: 0, stdout: '{"ok":true}\n' });
       await vi.waitFor(() => expect(linux.inventory(machineId)).toBeUndefined());
+      expect((await chat.send("offline")).status).toBe(503);
       const second = start();
       await waitReady();
       expect(linux.dispatch!.receipt(machineId, held)?.state).toBe("cancelled");
       linux.revoke(machineId);
       expect(await second.exited).toMatchObject(unavailable);
+      expect((await chat.send("revoked")).status).toBe(503);
+      expect(chat.fallback).not.toHaveBeenCalled();
       expect(links).toHaveLength(3);
       const denied = await start().exited;
       expect(denied).toMatchObject(unavailable);
@@ -169,6 +194,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       expect(await start().exited).toMatchObject(unavailable);
       expect(links).toHaveLength(5);
     } finally {
+      chat?.close();
       for (const { child, exited } of active) {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
         await exited;
