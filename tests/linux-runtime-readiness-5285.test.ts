@@ -73,7 +73,7 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     const selected = { ...account, executable: launcher };
     policy.accounts = [selected];
     expect((await linuxInventory(policy)).accounts[0].status).toBe("missing");
-    policy.accounts = JSON.parse(JSON.stringify([enrollLinuxAccount(selected)]));
+    policy.accounts = JSON.parse(JSON.stringify([enrollLinuxAccount(selected, home)]));
     request = { ...request, backend: account.backend, name: account.name };
     expect((await linuxReadiness(policy, request)).binary).toBe(account.executable);
     const next = join(home, "next");
@@ -90,7 +90,7 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     symlinkSync(next, launcher);
     await check();
     expect(readdirSync(home)).not.toContain("probed");
-    expect(enrollLinuxAccount(selected).executable).toBe(next);
+    expect(enrollLinuxAccount(selected, home).executable).toBe(next);
   });
 
   it("rejects unsafe targets at enrollment and rechecks permissions on a pinned executable", async () => {
@@ -98,17 +98,17 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     const launcher = join(home, "launcher");
     symlinkSync(original.executable, launcher);
     const selected = { ...original, executable: launcher };
-    expect(() => enrollLinuxAccount({ ...original, executable: "relative" })).toThrow("unsafe-cli");
-    policy.accounts = [enrollLinuxAccount(selected)];
+    expect(() => enrollLinuxAccount({ ...original, executable: "relative" }, home)).toThrow("unsafe-cli");
+    policy.accounts = [enrollLinuxAccount(selected, home)];
     chmodSync(original.executable, 0o775);
-    expect(() => enrollLinuxAccount(selected)).toThrow("unsafe-cli");
+    expect(() => enrollLinuxAccount(selected, home)).toThrow("unsafe-cli");
     expect((await linuxInventory(policy)).accounts[0].reason).toBe("cli-unavailable");
   });
 
   it("discards a successful probe if the launcher changes during the probe", async () => {
     const launcher = join(home, "launcher");
     symlinkSync(policy.accounts[0].executable, launcher);
-    policy.accounts = [enrollLinuxAccount({ ...policy.accounts[0], executable: launcher })];
+    policy.accounts = [enrollLinuxAccount({ ...policy.accounts[0], executable: launcher }, home)];
     script('ln -sfn "$HOME/work" "$HOME/launcher" || exit 2\necho "Logged in using ChatGPT" >&2');
     expect((await linuxInventory(policy)).accounts[0].reason).toBe("rebind-required");
     expect(readdirSync(home)).not.toContain(".agend-linux-workspaces");

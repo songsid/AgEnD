@@ -1,6 +1,7 @@
 import { doctorProfiles } from "./linux-runtime-profile.js";
 import { installedWorker } from "./linux-runtime-binding.js";
-import { readFileSync } from "node:fs";
+import { dirname, basename, join } from "node:path";
+import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { diagnoseLinux, localHost, probeFleet, systemctl } from "./linux-runtime-host.js";
 import { commands, serviceCommand } from "./linux-runtime-service.js";
@@ -19,7 +20,20 @@ async function main(args: string[]) {
     const host = localHost();
     if (allowRoot && host.uid !== 0) return { ok: false, error: "invalid-command" };
     const base = diagnoseLinux(host, bundle.length, allowRoot);
-    const issues = base.checks.user ? doctorProfiles(userInfo().homedir, host.uid) : [];
+    const home = userInfo().homedir;
+    const issues: { backend: string; reason: string }[] = base.checks.user ? doctorProfiles(home, host.uid) : [];
+    // Only diagnose the profile containing this installed entry. doctor never
+    // enrolls a launcher or advances a version, and never scans other homes.
+    const dir = dirname(process.argv[1]);
+    const root = join(home, ".agend-linux-runtime");
+    if (base.checks.user && installedWorker?.diagnose && dirname(dir) === root && /^[a-f0-9]{32}$/.test(basename(dir))) {
+      for (const path of [root, dir]) {
+        const st = lstatSync(path);
+        if (!st.isDirectory() || realpathSync.native(path) !== path || st.uid !== host.uid || (st.mode & 0o077))
+          throw Error("unsafe-path");
+      }
+      issues.push(...installedWorker.diagnose(dir));
+    }
     const info = issues.length ? { ...base, ok: false, issues } : base;
     if (!profile) return info;
     const reachable = await probeFleet(profile);

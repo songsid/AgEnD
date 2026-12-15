@@ -3,9 +3,10 @@ import type { LinuxRuntimeTarget } from "./linux-runtime.js";
 import { linuxAdapters } from "./linux-runtime-identity.js";
 
 export type LinuxBackend = LinuxRuntimeTarget["backend"];
+const launcherReasons = ["cli-unavailable", "rebind-required", "rebind-required:downgrade", "rebind-required:outside-root"] as const;
 export interface LinuxInventory {
   accounts: { backend: LinuxBackend; name: string; status: "missing" | "unknown" | "signed-out" | "ready"; writable: boolean;
-    reason?: ProfileReason | "rebind-required" | "cli-unavailable" | "status-unknown" | "signed-out"; hint?: string }[];
+    reason?: ProfileReason | typeof launcherReasons[number] | "status-unknown" | "signed-out"; hint?: string }[];
   roots: { id: string; writable: boolean }[];
 }
 
@@ -29,7 +30,7 @@ export function validInventory(value: unknown): value is LinuxInventory {
     if (Object.hasOwn(row ?? {}, "reason")) {
       keys.push("reason");
       const reason = row.reason;
-      if (!(row.status === "missing" && (reason === "cli-unavailable" || reason === "rebind-required") ||
+      if (!(row.status === "missing" && launcherReasons.some(r => reason === r) ||
           row.status === "signed-out" && reason === "signed-out" ||
           row.status === "unknown" && (reason === "status-unknown" || profileReasons.some(r => r === reason)))) return false;
       if (reason === "credential-permissions") {
