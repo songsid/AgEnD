@@ -15,7 +15,7 @@ exports[`renders answer in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
 </div></div></body></html>",
@@ -51,7 +51,7 @@ exports[`renders answer in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
 </div></div></body></html>",
@@ -89,7 +89,7 @@ exports[`renders digest in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">Turn off emails for (Direct message)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
@@ -133,7 +133,7 @@ exports[`renders digest in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">關閉這類電子郵件通知 (一對一訊息)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
@@ -175,7 +175,7 @@ exports[`renders direct in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">Turn off emails for (Direct message)</a>
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
 </div></div></body></html>",
@@ -211,7 +211,7 @@ exports[`renders direct in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">關閉這類電子郵件通知 (一對一訊息)</a>
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
 </div></div></body></html>",
@@ -247,7 +247,7 @@ exports[`renders directAnswer in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
 </div></div></body></html>",
@@ -283,7 +283,7 @@ exports[`renders directAnswer in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
 </div></div></body></html>",
@@ -319,7 +319,7 @@ exports[`renders mention in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
 </div></div></body></html>",
@@ -355,7 +355,7 @@ exports[`renders mention in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
 </div></div></body></html>",
@@ -392,7 +392,7 @@ exports[`renders oneRoom in en 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
 <p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
@@ -432,7 +432,7 @@ exports[`renders oneRoom in zh-TW 1`] = `
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 <p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
 <p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
 <a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
@@ -469,7 +469,8 @@ exports[`renders test in en 1`] = `
 <a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">Open Hub</a>
 </div>
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
-<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+
+<p style="margin:0 0 6px">Hub address: <a href="https://hub.example.test">https://hub.example.test</a></p>
 
 <p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
 </div></div></body></html>",
@@ -497,7 +498,8 @@ exports[`renders test in zh-TW 1`] = `
 <a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">開啟 Hub</a>
 </div>
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
-<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+
+<p style="margin:0 0 6px">Hub 位址: <a href="https://hub.example.test">https://hub.example.test</a></p>
 
 <p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
 </div></div></body></html>",

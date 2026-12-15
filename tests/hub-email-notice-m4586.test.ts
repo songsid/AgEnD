@@ -18,6 +18,7 @@ for (const lang of ["en", "zh-TW"] as const) {
       const target = hub.webOrigin + "/ui/hub" + (label === "digest" || !events.length ? "" : "?room=" + events[0]!.room_id);
       expect(notice.text).toContain(target);
       expect(notice.html).toContain(`href="${target}"`);
+      expect(notice.html).toContain(`<a href="${hub.webOrigin}">${hub.webOrigin}</a>`);
       expect(notice.html).not.toMatch(/<(?:img|style|script|link|iframe)|url\(/i);
     });
   }
@@ -30,5 +31,5 @@ it("escapes all headings and details and confines every link to the configured o
   expect(subject).not.toMatch(/[\r\n]/);
   expect(html).toContain("&quot;&gt;&lt;img src=x&gt; &amp;");
   expect(html).not.toContain("<img");
-  expect([...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m => new URL(m[1]!).origin)).toEqual([hub.webOrigin, hub.webOrigin]);
+  expect([...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m => new URL(m[1]!).origin)).toEqual([hub.webOrigin, hub.webOrigin, hub.webOrigin]);
 });

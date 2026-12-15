@@ -53,9 +53,10 @@ export function renderNotice(hub: { name: string; webOrigin: string }, lang: key
     return { label: `${copy.unsubscribe} (${copy.kind[kind]})`, href: href.href };
   });
   const address = `${copy.address}: ${url.origin}`;
-  const footer = first ? [copy.why, copy.settings, address] : [address];
+  const footer = first ? [copy.why, copy.settings] : [];
+  const origin = escape(url.origin);
   const text = [first ? copy.intro : copy.testBody, lines.join("\n"), `${copy.open}: ${url}`,
-    footer.join("\n"), links.map(l => `${l.label}: ${l.href}`).join("\n"), copy.tail].filter(Boolean).join("\n\n");
+    [...footer, address].join("\n"), links.map(l => `${l.label}: ${l.href}`).join("\n"), copy.tail].filter(Boolean).join("\n\n");
   const html = `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(subject)}</title></head>
 <body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
@@ -68,6 +69,7 @@ ${(rows.length > 1 ? lines : [first ? copy.intro : copy.testBody]).map(l => `<p 
 </div>
 <div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
 ${footer.map(l => `<p style="margin:0 0 6px">${escape(l)}</p>`).join("\n")}
+<p style="margin:0 0 6px">${escape(copy.address)}: <a href="${origin}">${origin}</a></p>
 ${links.map(l => `<a style="display:block;color:#085ba6;padding:4px 0" href="${escape(l.href)}">${escape(l.label)}</a>`).join("\n")}
 <p style="margin:12px 0 0">${escape(copy.tail)}</p>
 </div></div></body></html>`;
