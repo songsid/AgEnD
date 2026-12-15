@@ -338,6 +338,17 @@ describe("the page: the composer's @ menu", () => {
     const p = await open();
     for (const [text, caret] of [["mail han@gen", 12], ["see `@gen` ok", 9], ["/model @gen", 11]] as const) { await p.type(text, caret); expect(p.menu(), text).toBeNull(); }
   });
+  it("a quota pause shows the sidebar warning and its accessible label", async () => {
+    const p = await open();
+    appStore.set({ instances: INSTANCES.map(i => i.name === "reviewer"
+      ? { ...i, backend: "opencode2", status: "paused", quota_paused: true }
+      : i) });
+    await p.type("找 @");
+    const row = p.options()[2];
+    expect(row.querySelector(".dot").className).toBe("dot warn");
+    expect(row.querySelector(".sr-only").textContent).toContain("Paused · usage limit");
+  });
+
   it("each group has a small heading (not an option); a person's row keeps the dot column; a paused agent is an empty ring", async () => {
     const p = await open();
     appStore.set({ instances: INSTANCES.map((i) => ({ ...i, state: "idle", backend: "claude-code", status: i.name === "reviewer" ? "paused" : i.status })) });

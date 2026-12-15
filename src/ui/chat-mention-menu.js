@@ -60,11 +60,12 @@ export function mentionRows({ instances = [], people = [], query = "", limit = M
 
 /**
  * The sidebar's dot for a status (instance-nav.js `dotState` → its DOT table): the same colour and shape the person sees beside
- * the agent there — paused an empty ring, stopped a solid grey dot. Kept here, not imported: a tab opened before an upgrade
+ * the agent there. Quota pauses show a warning, manual pauses an empty ring and stopped agents a solid grey dot.
+ * Keep this table local because a tab opened before an upgrade
  * keeps its old instance-nav.js, which does not export the table (tests pin the two together).
  */
 export const MENTION_DOT_CLASS = Object.freeze({
-  queued: "off", starting: "busy", needs: "warn", crashed: "bad", paused: "off hollow",
+  quota: "warn", queued: "off", starting: "busy", needs: "warn", crashed: "bad", paused: "off hollow",
   stopped: "off", stuck: "warn", working: "busy", idle: "ok",
 });
 export const mentionDotClass = (state) => (Object.hasOwn(MENTION_DOT_CLASS, state) ? MENTION_DOT_CLASS[state] : MENTION_DOT_CLASS.stopped);

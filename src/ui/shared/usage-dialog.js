@@ -79,7 +79,7 @@ const usageHint = meter.usageHint ?? (text => text);
 
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
 /** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
-export const USAGE_KEYS = 2;
+export const USAGE_KEYS = 3;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
