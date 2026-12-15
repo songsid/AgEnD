@@ -291,7 +291,7 @@ const ConfigUpdateSchema = z.object({
     access: z.record(z.string(), z.unknown()).optional(),
   }).strict().optional(),
   defaults: z.object({
-    backend: z.enum(["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"]).optional(),
+    backend: z.enum(["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "antigravity", "grok", "muse"]).optional(),
     model: z.string().max(128).optional(),
   }).strict().optional(),
   project_roots: z.array(z.string().min(1).max(1024)).max(64).optional(),
@@ -629,6 +629,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly daemons: Map<string, unknown>;
   /** #3212: the Accounts view (accounts-view.ts), for the local admin session only. */
   accountsView?(): Promise<unknown>;
+  accountTranscriptCopies?(action: import("./backend/claude-transcript-copies.js").CopyAction, current: () => boolean): Promise<unknown>;
   /** #3212 PR 2: + Add account / Remove (accounts-profiles.ts); `by` is the session's label, for the fleet log. */
   addAccountProfile?(backend: string, name: unknown, by: string, machine?: AccountMachine): AccountWriteResult | Promise<AccountWriteResult>;
   removeAccountProfile?(backend: string, name: unknown, confirm: unknown, by: string, machine?: AccountMachine, opts?: { cancelSignIn?: true }): Promise<AccountWriteResult & { keychainLeft?: true }>;
@@ -638,7 +639,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   setAccountKeepAlive?(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): { ok: true } | { ok: false; error: string };
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
-  /** M-4298: a usage-only Claude sign-in's Disconnect (false: there was none). */
+  /** Manual renewal must recheck the same admin before the optional model call. */
+  refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
+    providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
+    retryAfterSec?: number; inProgress?: true; updated?: true;
+  } | null>;
+  renewUsageSignin?(profile: string, current: () => boolean): Promise<"renewed" | "pending" | "ended" | null>;
   disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
@@ -1574,19 +1580,20 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
         json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true;
       }
       if (!name || name.length > 200) { json(res, 404, { error: "unavailable", message: "Ask for a file by its exact name." }); return true; }
+      const font = url.searchParams.get("kind") === "font";
       let bytes: Buffer | null = null;
       try {
         const suite = optedIn ? ctx.sceneAssetSuites?.get(store, first.person, meta) : undefined;
         if (suite) {
           const member = suite.byName.get(name);
-          if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.picture(first.person, meta.id, member, name) ?? null;
+          if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.[font ? "font" : "picture"](first.person, meta.id, member, name) ?? null;
           else if (member) {
             const pack = sceneOfficeMember(ctx, member);
-            if (pack) bytes = ctx.officeSkins?.picture(member.id, pack.files[name]!) ?? null;
+            if (pack) bytes = font ? ctx.officeSkins?.font(member.id, name) ?? null : ctx.officeSkins?.picture(member.id, pack.files[name]!) ?? null;
           }
           if (!bytes) { json(res, 404, { error: "unavailable", ...(member ? { missing: member.label } : {}) }); return true; }
         } else if (suite !== null && meta.packSet && ctx.packSets) {
-          const file = ctx.packSets.file(meta.packSet, name);
+          const file = ctx.packSets.file(meta.packSet, name, font ? "font" : "picture");
           if (!file.ok) { json(res, 404, { error: file.error, message: file.message }); return true; }
           bytes = file.bytes;
         }
@@ -1594,7 +1601,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
         json(res, 503, { error: "unavailable" }); return true;
       }
       if (!bytes) { json(res, 404, { error: "unavailable" }); return true; }
-      res.setHeader("Content-Type", skinPictureType(bytes));
+      res.setHeader("Content-Type", font ? "font/woff2" : skinPictureType(bytes));
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
       res.writeHead(200);
@@ -2349,9 +2356,36 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
     const now = who(); if ("error" in now) { json(res, now.status, { error: now.error }); return; }
     if (now.handle !== first.handle) { json(res, 409, { error: "accounts_session_changed" }); return; }
     let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "accounts_json" }); return; }
+    const current = () => {
+      const session = who();
+      return !res.destroyed && !("error" in session) && session.handle === first.handle;
+    };
+    if (url.pathname === "/ui/accounts/transcript-copies") {
+      const input = z.union([z.strictObject({ action: z.literal("list") }),
+        z.strictObject({ action: z.enum(["clean", "restore"]), id: z.string().uuid() })]).safeParse(body);
+      if (!input.success) { json(res, 400, { error: "accounts_args" }); return; }
+      const inventory = await ctx.accountTranscriptCopies?.(input.data, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, inventory ? 200 : 409, inventory ?? { error: "unavailable" });
+      return;
+    }
+    if (url.pathname === "/ui/accounts/usage-refresh") {
+      const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
+      if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
+      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
+      return;
+    }
     const profile = z.string().min(1).max(64);
-    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) })]).safeParse(body);
+    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) }), z.strictObject({ profile, renew: z.literal(true) })]).safeParse(body);
     if (!parsed.success) { json(res, 400, { error: "accounts_args" }); return; }
+    if ("renew" in parsed.data) {
+      const result = await ctx.renewUsageSignin?.(parsed.data.profile, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, result ? 200 : 409, result ? { ok: true, result } : { error: "usage_signin_unavailable" });
+      return;
+    }
     const ok = "disconnect" in parsed.data
       ? await ctx.disconnectUsageSignin!(parsed.data.profile, now.label)
       : ctx.setUsageSigninKeepAlive!(parsed.data.profile, parsed.data.keepAlive, now.label);
@@ -3281,6 +3315,7 @@ export function handleWebRequest(
       { name: "claude-code", binary: "claude" },
       { name: "codex", binary: "codex" },
       { name: "opencode", binary: "opencode" },
+      { name: "opencode2", binary: "opencode2" },
       { name: "kiro-cli", binary: "kiro-cli" },
       { name: "antigravity", binary: "agy" },
       { name: "grok", binary: "grok" },
@@ -3671,7 +3706,19 @@ export function handleWebRequest(
         const ws = await workspaceRoot(workDir, getAgendHome());
         // The session must still be the same one when the answer goes out (it may have ended while git ran).
         const answer = async () => {
-          if (op === "changes") return { kind: "json" as const, body: await workspaceChanges(ws) };
+          if (op === "changes") {
+            const task = () => {
+              const board = ctx.scheduler?.db.board;
+              if (!board || taskBoardOffIn(ctx.fleetConfig, instance)) return null;
+              const { hidden } = boardHiding(ctx, linkRestricted(req, url, ctx));
+              const card = board.inProgress(instance).find(c => !hidden(c));
+              return card ? { code: card.code, sha: board.reviewBase(card.uuid, instance, ws.root) } : null;
+            };
+            const start = task();
+            const body = await workspaceChanges(ws, p.get("base") ?? "head", start);
+            if (JSON.stringify(start) !== JSON.stringify(task())) throw new WorkspaceError("invalid");
+            return { kind: "json" as const, body };
+          }
           // M-3765: `ignored=1` lists what git ignores too (each marked); soul.md at the top is listed either way.
           if (op === "list") return { kind: "json" as const, body: await workspaceList(ws, p.get("path") ?? "", { showIgnored: p.get("ignored") === "1" }) };
           if (op === "file") return { kind: "json" as const, body: await workspaceFile(ws, p.get("path")) };
@@ -3895,7 +3942,13 @@ export function handleWebRequest(
       const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
       const name = (k: string): string => { const v = b[k]; return typeof v === "string" && v.length <= 128 && safeInstanceSegment(v) ? v : ""; };
       const done = (r: { error: string } | object): void => {
-        if ("error" in r && typeof r.error === "string") { json(res, 409, { error: r.error }); return; }
+        if ("error" in r && typeof r.error === "string") {
+          // A coded refusal (a cap, a missing title or message) carries its code and the idle child, so the page words it and links it.
+          const coded = r as { error: string; code?: unknown; limit?: unknown; idle?: unknown };
+          json(res, 409, { error: coded.error, ...(typeof coded.code === "string" ? { code: coded.code } : {}),
+            ...(typeof coded.limit === "number" ? { limit: coded.limit } : {}), ...(coded.idle && typeof coded.idle === "object" ? { idle: coded.idle } : {}) });
+          return;
+        }
         statusChanged(ctx);
         json(res, 200, { ok: true, ...r });
       };
@@ -4425,7 +4478,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
-  if (path === "/ui/accounts/claude-usage") return handleAccountUsageSignin(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh" || path === "/ui/accounts/transcript-copies") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 
@@ -6193,7 +6246,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const caller = testRoomCaller(req, new URL(req.url ?? "/", "http://localhost"), ctx);
         if ("status" in caller) { json(res, caller.status, { error: caller.error }); return; }
         if (!ctx.testRoom) { json(res, 404, { error: "test_room_not_kept" }); return; }
-        if (attachments.length || replyTo) { json(res, 400, { error: "scene_text_only" }); return; }
+        if (replyTo || (attachments.length && fromScene.interaction !== undefined)) { json(res, 400, { error: "scene_text_only" }); return; }
         if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
         if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
         // Checked before the input is counted: a character the scene does not declare, or with its switch off, sends nothing.
@@ -6202,9 +6255,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         if (fromScene.character !== undefined && !character) { json(res, meta ? 400 : 410, { error: meta ? "character" : "session_ended" }); return; }
         // talkCharacter: while the agent's turn on a person's message is open, a message to another of its characters (or
         // to none) waits — its replies are filed by that turn's character (fleet-manager.ts), never by a later message's.
-        if (meta?.features?.talkCharacter === true) {
+        if (attachments.length || meta?.features?.talkCharacter === true) {
           const busy = ctx.sceneTurnCharacter?.(instance);
-          if (busy !== undefined && busy !== (character?.id ?? null)) { json(res, 409, { error: "character_busy" }); return; }
+          if (busy !== undefined && (attachments.length || busy !== (character?.id ?? null))) { json(res, 409, { error: "character_busy" }); return; }
         }
         const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
         if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
@@ -6288,6 +6341,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const taken = ctx.webFiles?.takeForMessage(instance, attachments);
         if (!taken || !taken.ok) { json(res, 400, { error: taken && !taken.ok ? taken.error : "files are not available here" }); return; }
         files = taken.entries;
+        // Only the dashboard dialogue may attach images. Use the upload sniffer's verdict, never the extension.
+        if (room && files.some(file => file.kind !== "photo")) {
+          ctx.webFiles?.release(files);
+          json(res, 400, { error: "scene_images_only" }); return;
+        }
       }
       // The same tags and meta a Telegram photo/document produces, so the agent needs nothing new.
       const delivery = attachmentDelivery(typed, files);

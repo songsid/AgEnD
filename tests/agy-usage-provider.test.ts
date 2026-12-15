@@ -1,3 +1,4 @@
+import { getUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -212,6 +213,97 @@ describe("fetchAntigravityUsage asks for the models' quotas beside the summary (
     vi.stubEnv("GEMINI_HOME", home);
   }
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  function summaries(reply: (attempt: number) => Response) {
+    login();
+    let count = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.endsWith(":retrieveUserQuotaSummary") ? reply(++count) : new Response(null, { status: 404 })));
+    return () => count;
+  }
+  const denied = (reason: string, status = "PERMISSION_DENIED") => new Response(JSON.stringify({
+    error: { status, message: "private message", details: [{ metadata: "private metadata" }, { reason }] },
+  }), { status: 403 });
+
+  it("recognizes the subscription denial from both quota endpoints", async () => {
+    const count = summaries(() => denied("SUBSCRIPTION_REQUIRED"));
+    const row = await fetchAntigravityUsage();
+    expect(count()).toBe(2);
+    expect(row).toMatchObject({ status: "error", errorI18n: { key: "usage.error.agy_subscription_required" } });
+    expect(row.error).not.toContain("agy");
+  });
+  it("prefers a subscription requirement on the second endpoint over an earlier generic denial", async () => {
+    summaries(n => denied(n === 1 ? "OTHER_REASON" : "SUBSCRIPTION_REQUIRED"));
+    expect((await fetchAntigravityUsage()).errorI18n?.key).toBe("usage.error.agy_subscription_required");
+  });
+  it("shows the subscription requirement even when the alternate endpoint fails", async () => {
+    const count = summaries(n => n === 1 ? denied("SUBSCRIPTION_REQUIRED") : new Response(null, { status: 503 }));
+    const row = await fetchAntigravityUsage();
+    expect(count()).toBe(2);
+    expect(row.errorI18n?.key).toBe("usage.error.agy_subscription_required");
+    expect(row.error).toMatch(/subscription.*switch/);
+    expect(JSON.stringify(row)).not.toMatch(/private|test-token|Run .*agy/);
+  });
+  it("uses a working alternate quota endpoint after a denial", async () => {
+    summaries(n => n === 1 ? denied("SUBSCRIPTION_REQUIRED") : json(summary142));
+    expect((await fetchAntigravityUsage()).metrics).toHaveLength(2);
+  });
+  it("keeps the ordinary empty quota hint without a prior denial", async () => {
+    summaries(() => json({}));
+    expect(await fetchAntigravityUsage()).toMatchObject({ status: "ok", metrics: [], hintI18n: { key: "usage.hint.no_quota" } });
+  });
+  describe.each([false, true])("quota fallback with cached usage = %s", cached => {
+    afterEach(() => { vi.useRealTimers(); setUsageFetcherForTests(null); });
+    async function snapshot(failure: () => ReturnType<typeof fetchAntigravityUsage>) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let read = failure;
+      setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
+        providers: [{ id: "antigravity", name: "Antigravity", ...await read() }] }));
+      if (cached) {
+        summaries(() => json(summary142));
+        read = () => fetchAntigravityUsage();
+        expect((await getUsageSnapshot()).providers[0]!.metrics).toHaveLength(2);
+        vi.setSystemTime(Date.now() + 600_000);
+        read = failure;
+      }
+      return (await getUsageSnapshot()).providers[0]!;
+    }
+    it.each([
+      ["SUBSCRIPTION_REQUIRED", "usage.error.agy_subscription_required"],
+      ["RATE_LIMIT_POLICY_DENIED", "usage.error.agy_access_denied"],
+    ])("preserves %s when the alternate supplies no metrics", async (reason, key) => {
+      const row = await snapshot(() => {
+        summaries(n => n === 1 ? denied(reason) : reason === "SUBSCRIPTION_REQUIRED" ? json({}) : new Response(null, { status: 503 }));
+        return fetchAntigravityUsage();
+      });
+      if (cached) {
+        expect(row).toMatchObject({ status: "ok", staleCause: "error", hintI18n: { key } });
+        expect(row.metrics).toHaveLength(2);
+      } else {
+        expect(row).toMatchObject({ status: "error", errorI18n: { key } });
+        expect(row.transient).not.toBe(true);
+      }
+    });
+    it("keeps a real rate limit transient", async () => {
+      const row = await snapshot(async () => ({ status: "error", metrics: [], error: "Rate limited", hint: "retry-after:60" }));
+      if (cached) expect(row.staleCause).toBe("transient");
+      else expect(row).toMatchObject({ transient: true, errorI18n: { key: "usage.error.rate_limited_transient" } });
+    });
+  });
+  it.each(["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "NETWORK_RESTRICTED", "private reason", "X".repeat(100), ""])(
+    "only exposes a bounded reason code for 403 (%s)", async reason => {
+      summaries(() => reason ? denied(reason) : new Response("private HTML", { status: 403 }));
+      const row = await fetchAntigravityUsage();
+      const code = reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || reason === "NETWORK_RESTRICTED" ? reason : "HTTP 403";
+      expect(row.errorI18n).toEqual({ key: "usage.error.agy_access_denied", args: [code] });
+      expect(row.error).toContain(code);
+      expect(JSON.stringify(row)).not.toMatch(/private|test-token|Run .*agy/);
+    });
+  it.each([() => new Response(null, { status: 401 }), () => denied("INVALID_TOKEN"), () => denied("", "UNAUTHENTICATED")])(
+    "keeps explicit authentication failures actionable without retrying", async response => {
+      const count = summaries(response);
+      expect((await fetchAntigravityUsage()).errorI18n?.key).toBe("usage.error.token_rejected");
+      expect(count()).toBe(1);
+    });
   it("on the base that answers, both reads; the row has Gemini again", async () => {
     login();
     const calls: string[] = [];

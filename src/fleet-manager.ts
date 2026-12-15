@@ -204,6 +204,7 @@ import { hubReception, type SecretProofs } from "./hub-secret-policy.js";
 import { migrateAgentSecrets } from "./agent-secret-migration.js";
 import { drainAgentSecretNotices } from "./agent-secret-notice.js";
 import { AgentSecretStore } from "./agent-secret-store.js";
+import { workspaceHead, workspaceRoot } from "./agent-workspace.js";
 import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
 import { AGENT_SECRET_EXPECTED_LABEL, AGENT_SECRET_FIELD_LIMIT } from "./agent-secret-segments.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
@@ -475,7 +476,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -504,7 +505,7 @@ import { createRequire as createRequireForUpdate } from "node:module";
 import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
-import { installedChannel, updateNoticeKey } from "./update-check.js";
+import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
 import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
@@ -522,7 +523,8 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { cliUpdateView, versionOf } from "./cli-audited.js";
+import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
 import { BrowserBackendSignIns } from "./browser-backend-signins.js";
@@ -532,6 +534,7 @@ import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-regist
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
+import { compactionFromMessage, compactionText, webCompactionOf } from "./compaction-divider.js";
 import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt } from "./remote-card-prompt.js";
 import { recentChatContext } from "./log-tail.js";
 import { describeSignalSource, recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
@@ -574,7 +577,7 @@ import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
-import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -703,6 +706,7 @@ type ReconcileObserver = (
 import { kiroHome } from "./backend/kiro-kas-store.js";
 import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -1324,6 +1328,10 @@ const MODEL_OPEN_PROBE_COOLDOWN_MS = 60_000;
 export const RUNTIME_SWITCH_RESULT_MS = 12_000;
 /** M-3175: a codex switch may wait up to a minute for its pane to be idle, then up to 10 s for codex to record it. */
 export const CODEX_RUNTIME_SWITCH_RESULT_MS = 80_000;
+/** M-4467: how long a Claude effort change's reply waits for the session's answer before saying it applies at the next idle. */
+export const CLAUDE_EFFORT_REPLY_MS = 30_000;
+/** M-4467: how often a restart waiting for a Claude agent's next idle looks. */
+export const CLAUDE_EFFORT_IDLE_POLL_MS = 5_000;
 /** M-3180: a CLI_RUNTIME_SWITCH step's result; the fleet itself declines a model the CLI cannot vouch for, or a value that is not one command. */
 type CliSwitchResult = OwnSwitchOutcome | { outcome: "not_sent"; reason: "unknown_model" | "command"; version?: undefined };
 
@@ -4293,6 +4301,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     kind: "press" | "unattended";
   }): Promise<boolean> {
     if (this.shuttingDown || this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !input.control.current()) return false;
+    if (!this.newerUpdateTarget(input.version)) return false;
     const claim = { startedAt: Date.now() };
     const hubOwned = input.hub ? { id: input.id, claim } : null;
     if (hubOwned) this.hubUpdateOwned = hubOwned;
@@ -5753,6 +5762,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startupComplete = false;
   /** Coalesces one or more SIGHUPs into at most one follow-up reconciliation. */
   private reloadPending = false;
+  // One validated replay only. An unchanged sibling must not lose its already-created topic
+  // because another agent was edited while the platform was answering.
+  private reloadTopics?: {
+    adapter: ChannelAdapter | null;
+    channels: FleetConfig["channels"];
+    channel: FleetConfig["channel"];
+    targets: Map<string, { previous: InstanceConfig; expected: InstanceConfig; id?: string | number }>;
+  };
   /** A running reconciliation; only one may mutate lifecycle/config state at a time. */
   private reconcileInFlight: Promise<void> | null = null;
   /** Topology checks are serialized separately from config reconciliation. */
@@ -15643,6 +15660,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  private transcriptCopies?: ClaudeTranscriptCopies;
+  private copiesInFlight = 0;
+
+  private copyStore(): ClaudeTranscriptCopies {
+    return this.transcriptCopies ??= new ClaudeTranscriptCopies(this.dataDir, (agent, project, oldProfile) => {
+      if (this.copiesInFlight || !this.fleetConfig) return null;
+      const old = credentialProfileHome(this.dataDir, "claude-code", oldProfile);
+      const sameDirectory = (dir: string) => {
+        try { return realpathSync(dir) === old; } catch { return resolvePath(dir) === old; }
+      };
+      if (sameDirectory(claudeConfigDirFor(null))) return null;
+      const instances = this.cacheInstances().filter(i => i.backend === "claude-code" && i.workingDirectory
+        && claudeProjectKey(i.workingDirectory) === project);
+      const owner = instances.find(i => i.name === agent);
+      if (!owner?.claudeConfigDir || instances.some(i => i.claudeConfigDir && sameDirectory(i.claudeConfigDir))) return null;
+      // Config can lead a running agent during restart. Check launched profiles too.
+      for (const daemon of this.daemons.values()) {
+        const cfg = daemon.getConfigSnapshot();
+        if (isWindowsInstance(cfg) || (cfg.backend ?? "claude-code") !== "claude-code") continue;
+        if (resolveCredentialProfile(cfg.backend_options?.["claude-code"]) === oldProfile
+          && (!cfg.working_directory || claudeProjectKey(cfg.working_directory) === project)) return null;
+      }
+      return owner.claudeConfigDir;
+    });
+  }
+
+  accountTranscriptCopies(action: CopyAction, current: () => boolean): Promise<CopyInventory | null> {
+    return this.copyStore().run(action, () => !this.copiesInFlight && current());
+  }
+
   /**
    * #1753: a credential-profile switch, between the old CLI's stop and the new one's start. Where the backend can take
    * the conversation along (claude-code), copy it into the new profile and make it the one `--continue` picks; when that
@@ -15673,10 +15720,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { sessionId = readFileSync(join(this.getInstanceDir(name), "session-id"), "utf-8"); } catch { /* none: nothing to carry */ }
     const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
     let result: CarryResult;
+    this.copiesInFlight++;
     try {
       const workingDirectory = sw.workingDirectory ?? "";
       const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
-      const request = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      const sourceProfile = sw.from;
+      const request: import("./backend/claude-carry.js").CarryRequest = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      if (sw.backend === "claude-code" && sourceProfile && sw.to !== sourceProfile) {
+        request.recordSource = (path, project, session, before) =>
+          this.copyStore().remember(name, sourceProfile, project, session, path, before);
+      }
       result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
         ? await this.cacheServiceFor().withClaudeProfileSwitch({
           name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
@@ -15685,7 +15738,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         : await carryClaudeConversation(request);
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
-    }
+    } finally { this.copiesInFlight--; }
     // M-4238: Claude 2.1.339 asks, on the relaunch, whether to copy a carried conversation to the new account. Recorded
     // here, the switch AgEnD made lets that relaunch answer "Copy to <account> and continue" for exactly this account; with
     // no record (not carried, the account unknown) the question is held for a person.
@@ -18980,6 +19033,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "raw_paste_written") {
           // Board 003648ac: a web /compact's paste reached the pane (or never will): its watch starts, or ends as lost.
           if (typeof msg.id === "string") this.compactWatchService?.pasted(name, msg.id, msg.outcome === "written", { owner: msg.owner, checkpoint: msg.checkpoint, pane: msg.pane });
+        } else if (msg.type === "compaction") {
+          // M-4428 PR3: the agent's conversation was compacted — a line in its web chat (only its current daemon says so).
+          if (this.instanceIpcClients.get(name) === ipc) this.noteCompaction(name, msg);
         } else if (msg.type === "compact_pane_result") {
           // Board 907c7899: kiro's pane said how that /compact ended.
           if (typeof msg.id === "string") this.compactWatchService?.paneResult(name, msg.id, msg.owner, msg.outcome);
@@ -19542,8 +19598,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
         return Math.max(this.lastActivityMs(name), last);
       },
-      remove: async (name, discard, stillGranted) => {
-        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard, stillGranted }));
+      remove: async (name, discard, stillGranted, expectedWorktree) => {
+        // M-4539: a discard is checked against what the person reviewed (as the web delete dialog's is), never forced.
+        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention",
+          { discardChanges: discard, stillGranted, ...(discard ? { expectedWorktree: expectedWorktree ?? "" } : {}) }));
         this.markStatusDirty();
       },
       git: async (cwd, args) => {
@@ -21024,6 +21082,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
+      let failedPart: "message" | "file" | undefined;
       const respondAndRecord = (result: unknown, error?: string) => {
         if (secretAsk) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -21054,6 +21113,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // a routed-but-failed reply is not a delivered reply.
         // `statusOnly` is daemon-owned envelope metadata, not an MCP argument:
         // an agent cannot invent it to suppress the normal completion marker.
+        // A failed topic send still belongs in the agent's web history. Never mark it as a
+        // channel post, expose adapter errors or attach a discarded button/secret request.
+        if (failedPart && msg.statusOnly !== true && !classicChannelId && !restrictedRoute
+          && outAdapter !== WEB_ONLY_REPLY_SINK && replyIdentity && this.fleetConfig?.instances[instanceName]
+          && (!originatingCall || originatingCall.current()) && (!ownedReplyRoute || ownedReplyRoute.current())) {
+          const platform = outAdapter.type === "discord" ? "Discord" : "Telegram";
+          const warning = failedPart === "file" ? t("fleet.reply_files_incomplete", platform) : t("fleet.reply_not_delivered", platform);
+          const text = warning + "\n\n" + String(args.text ?? "");
+          void this.showWebReply(instanceName, { ...args, text }, senderSessionName, replyIdentity)
+            .catch(err => this.logger.warn({ err, instanceName }, "Failed to keep the reply in web chat"));
+          return;
+        }
         if (!error && result != null && msg.statusOnly !== true) {
           try {
             // #1920 §5.2: shown to the instance's guests only when it landed in the instance's own topic or room.
@@ -21085,7 +21156,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, replySendFailed: part => { failedPart = part; }, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
         ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
@@ -21172,20 +21243,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private afterReplyRouted(instanceName: string, args: Record<string, unknown>, senderSessionName?: string, buttons: ReplyButtonsView | null = null, inChannel = false, sentAs?: { adapterId: string; result: unknown }, identity: WebChatIdentity = this.webChatIdentity(instanceName), replyResult: unknown = sentAs?.result): Promise<void> {
-    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
-    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
-    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
-    // there. A reply elsewhere (another chat, the web-only sink) records none.
-    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
-    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
-      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
-    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
-    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
-      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
-    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
-    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
-    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
-    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // A reply is NOT proof the turn is over (#410) — but it is not proof of
     // more work either. Split the difference: an instance that is clearly
     // idle loses the button now; one that looks busy keeps it (re-posted
@@ -21206,6 +21263,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (isClassic) {
       ClassicChannelManager.logMessage(instanceName, "bot", args.text as string ?? "", new Date());
     }
+    return this.showWebReply(instanceName, args, senderSessionName, identity, { buttons, inChannel, sentAs, replyResult });
+  }
+
+  private async showWebReply(instanceName: string, args: Record<string, unknown>, senderSessionName: string | undefined,
+    identity: WebChatIdentity, delivery?: { buttons: ReplyButtonsView | null; inChannel: boolean;
+      sentAs?: { adapterId: string; result: unknown }; replyResult?: unknown }): Promise<void> {
+    const { buttons, inChannel, sentAs, replyResult } = delivery ?? {};
+    // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
+    const returned = replyResult && typeof replyResult === "object" ? (replyResult as { messageId?: unknown }).messageId : undefined;
+    // #2281: where the reply is, when it landed in the instance's own place — a web reply to it is then a native reply
+    // there. A reply elsewhere (another chat, the web-only sink) records none.
+    const sent = (sentAs?.result && typeof sentAs.result === "object" ? sentAs.result : {}) as { messageId?: unknown; chatId?: unknown; threadId?: unknown; buttonsMessageId?: unknown };
+    const post: WebChatPost | undefined = inChannel && sentAs && typeof sent.messageId === "string" && typeof sent.chatId === "string"
+      ? { adapterId: sentAs.adapterId, chatId: sent.chatId, ...(typeof sent.threadId === "string" && sent.threadId ? { threadId: sent.threadId } : {}), messageId: sent.messageId } : undefined;
+    // M-3491: a long reply's buttons ride its last part, a message of its own: a later `reply_to` may name that one.
+    const buttonsPost: WebChatPost | undefined = post && typeof sent.buttonsMessageId === "string" && sent.buttonsMessageId && sent.buttonsMessageId !== post.messageId
+      ? { ...post, messageId: sent.buttonsMessageId } : undefined;
+    // M-3491: what the reply quotes in the web chat — the kept message its `reply_to` names (a web id, the id an earlier
+    // reply returned, or a Discord/Telegram copy's id), taken now; an id the chat does not keep quotes nothing, as before.
+    const quotedRow = typeof args.reply_to === "string" && args.reply_to ? this.webChatHistory.findByReplyId(instanceName, args.reply_to) : undefined;
+    const quoted = quotedRow ? webChatReplyRef(quotedRow) : undefined;
     // Files the agent attached are shown in the web chat too, fetched by id, never by path. #1770: each is copied
     // first (web-reply-files.ts), and the copy is what the chat serves and keeps — so the message is shown once the
     // copies are done, and an instance's replies wait for the one before them: they reach the chat in order.
@@ -21222,7 +21300,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const current = () => this.webChatIdentityCurrent(instanceName, identity);
     const show = (attachments: WebChatAttachment[], reserved?: number) => {
       if (!current()) { this.webFiles.dropServed(attachments.map(a => a.id)); return; }
-      // The one place a delivered agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
+      // The one place an agent reply reaches the web chat: the server marks it `agent` (#1306) — the only
       // role that may get HTML preview cards. Never inferred from the sender name or the text.
       this.emitSseEvent("message", {
         instance: instanceName, sender: senderSessionName ?? instanceName, role: "agent",
@@ -21245,7 +21323,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const removal = this.webChatRemovalPending(instanceName, identity);
     if (!replyFiles.length && !before && !removal) { show([]); return Promise.resolve(); }
     // #1774: its place in the chat is now — a person's message sent while the files are copied comes after it.
-    const reserved = this.webChatHistory.reserve();
+    const reserved = this.webChatHistory.reserve(instanceName, Date.parse(ts));   // M-4428 PR3: and when it was said
     const done: Promise<void> = (before ?? Promise.resolve())
       .then(() => this.webReplyAttachments(instanceName, replyFiles, current))
       .then(async (attachments) => { await this.webChatRemovalPending(instanceName, identity); return attachments; })
@@ -23192,6 +23270,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   getSettingsConfigPath(): string { return this.configPath; }
 
+  /** M-4539 (LifecycleContext): a removal's commit would refuse now — its secret store's writes are held (an update
+   *  trial) or its write lock can't be had. Asked before anything is stopped or discarded. */
+  assertInstanceRemovable(name: string): void {
+    if (!validSecretName(name) || process.platform === "win32") return;
+    new AgentSecretStore(this.dataDir, name).assertRemovable(() => {
+      if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+    });
+  }
+
   commitInstanceRemoval(name: string, persist: () => void): void {
     if (validSecretName(name) && process.platform !== "win32") {
       const store = new AgentSecretStore(this.dataDir, name);
@@ -23229,6 +23316,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     clean("search",()=>this.searchIndex?.removeInstance(name));
     clean("files",()=>this.webFiles.forget(name));
     clean("compact",()=>this.compactWatchService?.forget(name));
+    clean("compactions",()=>this.compactionsTold.delete(name));
     clean("preferences",()=>this.webPrefs.forgetInstance(name));
     clean("pins",()=>{if(this.pinStore.forget(name))this.emitSseEvent("pins",{instance:name,rev:this.pinStore.rev()});});
     clean("appearance",()=>{this.themeStore.forget(name);this.webAppearance.forget(name);this.appearanceTools.forget(name);this.mods.forgetInstance(name);this.officeActsInstance?.forget(name);this.testRoomInstance?.endAgent(name);this.officePackToolsInstance?.forget(name);});
@@ -23243,6 +23331,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
     check();
+    // M-4539: the commit's own refusals (the secret store), before the clean-up below changes anything.
+    this.assertInstanceRemovable(name);
     // The lifecycle owns the worktree's reversible preparation. Its commit callback keeps cleanup after that check
     // and preserves the existing grant fence for creator deletes.
     const cleanUp = (): void => {
@@ -24477,6 +24567,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Drop event/activity rows older than the retention window. Best-effort. */
   private pruneEventLog(): void {
+    void this.copyStore().expire().catch(() => this.logger.warn("Claude transcript holding folder unavailable"));
     try {
       this.eventLog?.prune(FleetManager.EVENT_LOG_RETENTION_DAYS);
     } catch (err) {
@@ -25301,7 +25392,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (backend === "codex") return "unrecorded";
     if (backend === "kiro-cli") return this.credentialProfileOf(name, "kiro-cli") ?? "default";
     if (backend === "antigravity") return this.credentialProfileOf(name, backend) ?? "default";
-    if (backend === "grok" || backend === "muse" || backend === "opencode") return "default";
+    if (backend === "grok" || backend === "muse" || backend === "opencode" || backend === "opencode2") return "default";
     return undefined;
   }
   /** #2122 §10: a Kiro instance with a credential profile writes its classic store in that profile's home. */
@@ -28857,7 +28948,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get profileSignIns(): ProfileSignIns {
     return this.profileSignInsInstance ??= new ProfileSignIns({
       // M-4464: a usage sign-in only for a profile M-4298 offers one to (an AgEnD-saved setup-token); its own folder, so the setup-token's suppression does not apply.
-      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageDisconnecting.has(profile.toLowerCase()),
+      busy: (backend, profile, usage) => usage && backend === "claude-code" && this.usageSigninBusy.has(profile.toLowerCase()),
       allowed:(backend,profile,usage)=>usage?backend==="claude-code"&&this.usageSigninOffered(profile):backend!=="claude-code"||!claudeSubscriptionSuppressed(this.dataDir,profile),
       lock: this.loginWindow,
       current: owner => this.browserSignInOwnerCurrent(owner),
@@ -28890,7 +28981,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
         // M-4464: a usage sign-in changes only what Usage reads: no agent, model list or keep-alive of the profile's own login is touched.
         if (event.usage === true) {
-          if (event.phase === "done") this.usageAfterSignIn();
+          if (event.phase === "done") {
+            resetUsageSigninRetry(this.dataDir, event.profile);
+            this.usageAfterSignIn();
+          }
           this.needsYou?.poke();
           // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
           if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
@@ -29473,8 +29567,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
   /**
-   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): about once an hour, a due one not
-   * renewed in the last 23 hours gets `claude auth status` in its own dir — never a runner's dir, never a model request.
+   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): a due one gets `claude auth status` in its own dir — never a runner's dir, never a model request.
    */
   private usageSigninKeeper: ReturnType<typeof setTimeout> | null = null;
   private readonly usageSigninStatus: UsageSigninStatusRunner = dir => keepAliveRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
@@ -29484,11 +29577,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.usageSigninKeeper = setTimeout(() => {
         void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
           .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
-          .finally(() => { if (this.usageSigninKeeper) tick(60 * 60_000); });
+          .finally(() => { if (this.usageSigninKeeper) tick(USAGE_SIGNIN_CHECK_MS); });
       }, delay);
       this.usageSigninKeeper.unref?.();
     };
-    tick(3 * 60_000);
+    tick(USAGE_SIGNIN_CHECK_MS);
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */
@@ -29500,17 +29593,89 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
-  /** M-4464 (review): profiles (lower case) whose usage sign-in a Disconnect is removing: no usage sign-in of them starts, and no second Disconnect, until it is done. */
-  private readonly usageDisconnecting = new Set<string>();
+  /** Disconnect and manual renewal exclude each other and a new code-paste sign-in. */
+  private readonly usageSigninBusy = new Set<string>();
+  private usageRefreshAction(row: import("./usage/providers.js").ProviderUsage) {
+    if (!row.profile || row.id !== `claude:${row.profile}` || process.platform === "darwin") return "read";
+    try { return usagePanelAction(this.dataDir, row.profile, this.claudeCredentialMetadata(row.profile)); }
+    catch { return "read"; }
+  }
+
+  private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
+    renewOnRefresh?: boolean; needsUsageSignin?: boolean;
+  } {
+    switch (this.usageRefreshAction(row)) {
+      case "renew": return { ...row, renewOnRefresh: true };
+      case "missing": return { ...row, needsUsageSignin: true };
+      default: return row;
+    }
+  }
+
+  /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
+  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
+    const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
+    if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
+    return rows.map(row => this.usagePanelRow(row));
+  }
+
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
+    const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
+    let result: "renewed" | "pending" | "ended" | null = null;
+    const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
+      const profile = target.profile;
+      if (!profile || !live()) return false;
+      const action = this.usageRefreshAction(target);
+      if (action === "status") {
+        // No known expiry, so never arm a model fallback, even with a stale opt-in.
+        const outcome = await this.withUsageSigninReservation(profile,
+          () => refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus));
+        if (!outcome) return "skip-status";
+        result = outcome === "refreshed" ? "renewed" : outcome === "needs_sign_in" ? "ended" : "pending";
+      } else {
+        // Older tabs that never displayed the cost can only request an ordinary usage read.
+        if (action === "ended" && renewIfDue) result = "ended";
+        // Suppress the provider's automatic status run for an ineligible profile.
+        if (action !== "renew" || !renewIfDue) return target.id === `claude:${profile}` ? "skip-status" : false;
+        result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
+      }
+      return result === "renewed" ? "renewed" : true;
+    });
+    if (!refresh || !allowed()) return null;
+    const { row, ...feedback } = refresh;
+    const display = this.usagePanelRow(row);
+    return { ...usagePayloadForKeys({ providers: [display] }, generation), result, ...feedback };
+  }
+
+  private async withUsageSigninReservation<T>(profile: string, run: () => Promise<T>): Promise<T | null> {
+    const key = profile.toLowerCase();
+    if (!this.usageSigninOffered(profile) || this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return null;
+    this.usageSigninBusy.add(key);
+    try { return await run(); }
+    finally { this.usageSigninBusy.delete(key); }
+  }
+
+  async renewUsageSignin(profile: string, current: () => boolean, refreshPanel = true): Promise<"renewed" | "pending" | "ended" | null> {
+    return this.withUsageSigninReservation(profile, async () => {
+      const outcome = await renewUsageSigninNow(this.dataDir, profile, this.usageSigninStatus, {
+        current: () => current() && this.usageSigninOffered(profile),
+        fallback: dir => keepAliveRunners.claudeFallback(dir, dir, AbortSignal.timeout(30_000)),
+      });
+      if (outcome === "needs_sign_in") return "ended";
+      if (outcome === "transient") return "pending";
+      if (refreshPanel) this.usageAfterSignIn();
+      return "renewed";
+    });
+  }
+
   async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
     // M-4464 (Fable, Prism): not while a sign-in of this account runs, nor beside another Disconnect of it — and reserved before the logout is awaited, so a
     // usage sign-in cannot start in the meantime and have its folder removed from under it.
     const key = profile.toLowerCase();
-    if (this.usageDisconnecting.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
-    this.usageDisconnecting.add(key);
+    if (this.usageSigninBusy.has(key) || this.profileSignInsInstance?.signingIn("claude-code", profile)) return false;
+    this.usageSigninBusy.add(key);
     let done: boolean;
     try { done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000))); }
-    finally { this.usageDisconnecting.delete(key); }
+    finally { this.usageSigninBusy.delete(key); }
     if (done) {
       this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities();
       // M-4464 (Prism P2): the dialog's answer for this usage sign-in (its last read and a finished run) goes too, or Connect would still say signed in.
@@ -30473,7 +30638,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   ): Promise<boolean> {
     const claimed = this.consumeNonceCallback(
       LOGIN_CALLBACK_PREFIX,
-      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z-]*)$/),
+      promptCallbackPattern(LOGIN_CALLBACK_PREFIX, /([0-9a-f]+):([a-z][a-z0-9-]*)$/),
       data,
       callbackAdapterId,
       receivingAdapter,
@@ -30630,7 +30795,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // fresh login shell sees that, the fleet process's PATH may not.
         // #3009 (leader, cid-3017-3029-overlap): both lookups off the fleet's main thread — the login shell's own check,
         // then the installer's own directories through backend-availability's check (a killable child tests each one).
-        const installedAt = await this.locateInstalledCli(backend, info.binary);
+        const installedAt = backend === "opencode2"
+          ? (await this.verifiedOpenCode2Install())?.path
+          : await this.locateInstalledCli(backend, info.binary);
         if (handoff.cancelled || this.installHandoff !== handoff) return;
         if (!installedAt) {
           this.installHandoff = null;
@@ -30854,7 +31021,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.activeInstall = null;
         this.loginWindow.release(claim);
         let verified = false, version: string | null = null;
-        if (ok && updateCodex) {
+        if (ok && backend === "opencode2") {
+          // Never add this prefix to PATH. npm also puts a shared "opencode" there.
+          await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
+          const fresh = await this.verifiedOpenCode2Install();
+          if (fresh) {
+            verified = true;
+            version = fresh.version;
+          }
+        } else if (ok && updateCodex) {
           await this.backendAvailability.refresh([backend], { force: true }).catch(() => {});
           const fresh = await this.backendAvailability.freshVersion(backend).catch(() => null);
           if (fresh && fresh.path === updatedCodexPath) { verified = true; version = fresh.version; }
@@ -30973,6 +31148,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** A fresh login shell's answer for `binary`, else the installer's own directories (see locateBinaryOnLoginShell / locateInstalledBackend). */
   private async locateInstalledCli(backend: string, binary: string): Promise<string | null> {
+    if (backend === "opencode2") return await resolveBackendBinary(backend) ?? null;
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
@@ -30992,7 +31168,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return !!info && await this.hostInstallBinaryPresent(backend, info.binary);
   }
 
+  private async verifiedOpenCode2Install() {
+    const fresh = await this.backendAvailability.freshVersion("opencode2").catch(() => null);
+    return fresh?.path === managedOpenCode2Path() && fresh.version === auditedVersion("opencode2") ? fresh : null;
+  }
+
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
+    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
@@ -31038,6 +31220,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Put an installed binary's directory on the fleet's PATH (#1059), once. */
   private adoptBinaryDirectory(binaryPath: string, backend: string): void {
+    if (backend === "opencode2") return;
     const dir = dirname(binaryPath);
     const entries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     if (entries.includes(dir)) return;
@@ -31174,6 +31357,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Push an SSE event to all connected Web UI clients. */
+  /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
+  private compactionsTold = new Map<string, number>();
+  private noteCompaction(name: string, msg: Record<string, unknown>): void {
+    const c = compactionFromMessage(msg);
+    if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
+    this.compactionsTold.set(name, c.at);
+    const compaction = webCompactionOf(c)!;
+    // Prism on #5179: told after rows that came after it (a reply recorded before the transcript was read, or while Codex's
+    // size after was awaited) — it stands before the first of them (`before`; the page orders by it). Its own id is new.
+    const before = this.webChatHistory.firstRecordedAfter(name, c.at);
+    this.emitSseEvent("message", { instance: name, sender: "AgEnD", role: "status", text: compactionText(compaction, t), ts: new Date(c.at).toISOString(), compaction,
+      ...(before !== null ? { before } : {}) });
+  }
+
   emitSseEvent(event: string, data: unknown): void {
     // S-351: a status event is a change notice: the frame itself is built once per burst (markStatusDirty).
     if (event === "status") { this.markStatusDirty(); return; }
@@ -31189,7 +31386,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown; compaction?: unknown; before?: unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -31214,6 +31411,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         contactTicket: m.contactTicket,
         requestProvenance:m.requestProvenance,
         wrap:m.wrap,
+        compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
+        before: m.before,                                // … and the row it stands before
       });
       // A sending page's own id for its pending bubble rides on the live copy only: never recorded, never replayed.
       const clientId = typeof (data as { clientId?: unknown }).clientId === "string" ? (data as { clientId: string }).clientId : "";
@@ -31246,6 +31445,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private attachTaskBoard(db: SchedulerDb): void {
     this.taskBoardWaker?.stop();
     // #2303: each instance's cards at once, read at every claim (a fleet.yaml edit applies to the next one).
+    db.board.setReviewHeadReader(async name => {
+      const cfg = this.fleetConfig?.instances?.[name];
+      if (!cfg?.working_directory || cfg.runtime === "windows" || cfg.machine_id
+        || isGeneralInstance(this.fleetConfig, name) || resolveToolSet(cfg, name) === "coordinator") return null;
+      const root = cfg.working_directory.replace(/^~(?=$|\/)/, process.env.HOME ?? "~");
+      const ws = await workspaceRoot(root, getAgendHome());
+      const sha = await workspaceHead(ws.root);
+      return sha ? { root: ws.root, sha } : null;
+    });
     db.board.setCardLimit((name) => boardCardLimit(this.fleetConfig, name));
     // An instance with the task board switched off is handed no cards and sent no notices (read at each write and wake).
     db.board.setBoardOff((name) => taskBoardOffIn(this.fleetConfig, name));
@@ -31619,6 +31827,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Live-verified: OpenCode and Antigravity scan .agents/skills; Grok's
     // vendor-canonical location is .grok/skills.
     "opencode": [".agents", "skills"],
+    "opencode2": [".agents", "skills"],
     "grok": [".grok", "skills"],
     // Live-verified on muse 1.3.0: `muse skills list --source project` sees
     // .agents/skills and ignores .muse/skills.
@@ -32337,6 +32546,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Paste raw text directly to a classic instance's CLI (no [user:] wrapping) */
   /** #1690: our own runtime switches awaiting the daemon's outcome, by id. */
   private readonly runtimeSwitchWaiters = new Map<string, (result: OwnSwitchOutcome) => void>();
+  /** M-4467: a Claude agent's restart waiting for its next idle (the latest request per agent). */
+  private readonly claudeEffortRestarts = new Map<string, symbol>();
 
   /**
    * #1690: type `/model <model>` and wait for what it came to: the daemon answers claude's "Switch model?" for us (Yes
@@ -33711,6 +33922,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (strategy === "runtime") {
       if (!this.instanceIpcClients.get(instanceName)) return `${warn}${t("effort.not_running", instanceName)}`;
+      // M-4467: Claude Code's `/effort <level>` also saves the level as the credential profile's default, which moves every
+      // agent on that profile with no effort of its own: this session only, through its picker (claude-effort-session.ts).
+      if (backendName === "claude-code") return `${warn}${await this.applyClaudeEffortInSession(instanceName, applied, opts)}`;
       this.pasteRawToClassicInstance(instanceName, `/effort ${applied}`);
       return `${warn}${t("effort.runtime_success", instanceName, applied)}`;
     }
@@ -33729,6 +33943,65 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
     return `${warn}${t("effort.restart_success", instanceName, applied)}`;
+  }
+
+  /**
+   * M-4467: one Claude agent's effort, for its running session only — never the profile's default. The daemon changes it
+   * through the CLI's picker when the pane is idle (a turn is never interrupted) and says whether the CLI's statusline
+   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort (fleet.yaml holds it). A
+   * reply waits CLAUDE_EFFORT_REPLY_MS: an agent busy longer is told it takes effect at its next idle, and the change (or
+   * its restart) finishes then.
+   */
+  private async applyClaudeEffortInSession(instanceName: string, level: string, opts?: { current?: () => boolean }): Promise<string> {
+    const ipc = this.instanceIpcClients.get(instanceName);
+    if (!ipc) return t("effort.not_running", instanceName);
+    const pin = opts?.current ?? this.lifecyclePin(instanceName);
+    const saved = !!this.fleetConfig?.instances[instanceName];            // the launch carries it (a ClassicBot room's does not)
+    const id = `effort-${randomUUID()}`;
+    const outcome = new Promise<Record<string, unknown>>(resolve => {
+      this.runtimeSwitchWaiters.set(id, r => resolve(r as unknown as Record<string, unknown>));
+      if (!ipc.send({ type: "claude_effort_session", id, level })) { this.runtimeSwitchWaiters.delete(id); resolve({ outcome: "not_sent" }); }
+    });
+    // What came of it: the reply's words, or null when the restart waits for the agent's next idle.
+    const settle = async (r: Record<string, unknown>): Promise<string | null> => {
+      if (r.outcome === "switched") return t("effort.codex_switched", instanceName, level);
+      if (r.outcome !== "not_confirmed") return null;                     // replaced by a newer change, or the session went
+      this.logger.info({ instanceName, effort: level, result: r }, "Claude effort change not confirmed in its session: restart when idle");
+      if (!saved) return t("effort.not_applied", instanceName, level);
+      return await this.restartClaudeWhenIdle(instanceName, pin)
+        ? t("effort.codex_restarted", instanceName, level, t("cli_switch.unconfirmed", BACKEND_LABELS["claude-code"] ?? "Claude Code"))
+        : null;
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const quick = await Promise.race([outcome, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), CLAUDE_EFFORT_REPLY_MS); timer.unref?.(); })]);
+    clearTimeout(timer);
+    if (quick) return (await settle(quick)) ?? t("effort.when_idle", instanceName, level);
+    void outcome.then(settle).catch(err => this.logger.warn({ err: (err as Error).message, instanceName }, "Claude effort change failed"));
+    return t("effort.when_idle", instanceName, level);
+  }
+
+  /**
+   * M-4467: restart a Claude agent whose effort change its session did not confirm — now when it is idle (true), else at its
+   * next idle (false; checked every CLAUDE_EFFORT_IDLE_POLL_MS while the same lifecycle and the latest such request).
+   */
+  private async restartClaudeWhenIdle(instanceName: string, current: () => boolean): Promise<boolean> {
+    const token = Symbol(instanceName);
+    this.claudeEffortRestarts.set(instanceName, token);
+    const mine = () => this.claudeEffortRestarts.get(instanceName) === token && current();
+    const idle = () => this.getInstanceExecutionState(instanceName) === "idle";
+    const restart = async () => {
+      if (this.claudeEffortRestarts.get(instanceName) === token) this.claudeEffortRestarts.delete(instanceName);
+      await this.restartSingleInstance(instanceName, { ownerCurrent: current });
+    };
+    if (idle()) { await restart(); return true; }
+    void (async () => {
+      while (mine()) {
+        await new Promise(resolve => { const t = setTimeout(resolve, CLAUDE_EFFORT_IDLE_POLL_MS); t.unref?.(); });
+        if (!mine()) return;
+        if (idle()) { await restart(); return; }
+      }
+    })().catch(err => this.logger.warn({ err: (err as Error).message, instanceName }, "Claude effort restart failed"));
+    return false;
   }
 
   async applyModel(instanceName: string, model: string, opts?: { current?: () => boolean }): Promise<string> {
@@ -35354,6 +35627,66 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       }
       if (this.classicChannels.checkReload()) { this.observeHubAgentIncarnations(); this.reportClassicUnrecoverableIds(); }
+    }
+
+    // Bind hand-added agents before publishing routes or starting their daemons. A changed
+    // primary connection awaiting restart must never create topics through the previous bot.
+    const retry = this.reloadTopics;
+    this.reloadTopics = undefined;
+    const primary = this.fleetConfig!.channel;
+    const running = (this.startupFleetConfig ?? oldConfig)?.channel;
+    if (primary?.mode === "topic" && running?.type === primary.type && running.group_id === primary.group_id
+      && running.id === primary.id && running.bot_token_env === primary.bot_token_env) {
+      const fleet = this.fleetConfig!;
+      // A pre-bound sibling can be rebound while another agent waits for the platform.
+      // Validate the entire batch, but only ask the adapter for missing topics.
+      const added = Object.keys(fleet.instances).filter(name => !oldConfig?.instances[name] || retry?.targets.has(name));
+      const missing = new Set(added.filter(name => fleet.instances[name].topic_id == null));
+      if (missing.size) {
+        // No provisional topic may leak into another save while a later creation is pending.
+        const adapter = this.adapter;
+        const targets = added.map(name => [name, fleet.instances[name]] as const);
+        const bindings = (cfg: FleetConfig) => ({
+          channel: cfg.channel, channels: cfg.channels, instances: added.map(name => cfg.instances[name]),
+        });
+        const expected = structuredClone(bindings(fleet));
+        const pending = new Map<string, string | number>();
+        if (retry && retry.adapter === adapter && isDeepStrictEqual(retry.channel, fleet.channel)
+          && isDeepStrictEqual(retry.channels, fleet.channels)) {
+          for (const [name, saved] of retry.targets) {
+            if (saved.id != null && missing.has(name) && saved.previous === oldConfig?.instances[name]
+              && isDeepStrictEqual(saved.expected, saved.previous)
+              && isDeepStrictEqual(saved.expected, fleet.instances[name])) {
+              pending.set(name, saved.id);
+              missing.delete(name);
+            }
+          }
+        }
+        if (missing.size) {
+          for (const [name, id] of await this.topicCommands.createMissingTopics(missing)) pending.set(name, id);
+        }
+        const live = this.fleetConfig === fleet && this.adapter === adapter
+          && targets.every(([name, instance]) => fleet.instances[name] === instance)
+          && isDeepStrictEqual(expected, bindings(fleet));
+        const disk = live && bindings(loadFleetConfig(this.configPath));
+        if (!disk || !isDeepStrictEqual(expected, disk)) {
+          this.logger.warn({ added }, "Topic bindings changed during reload — deferring the batch");
+          // Only unchanged targets can carry an ID. A replacement is new work even if the name matches.
+          if (disk) {
+            this.reloadTopics = {
+              adapter, channel: expected.channel, channels: expected.channels,
+              targets: new Map(targets.map(([name, previous], i) => [name, {
+                previous, expected: expected.instances[i],
+                id: isDeepStrictEqual(expected.instances[i], disk.instances[i]) ? pending.get(name) : undefined,
+              }])),
+            };
+            this.reloadPending = true;
+          }
+          return {};
+        }
+        for (const [name, id] of pending) fleet.instances[name].topic_id = id;
+        if (pending.size) this.saveFleetConfig();
+      }
     }
 
     this.routing.rebuild(this.fleetConfig!);
@@ -37506,7 +37839,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         let current: string | null = null;
         try { current = this.runningAgendVersion(); } catch { /* unknown: the page compares nothing */ }
         const s = this.updateCheckState;
-        return { current, offer: s?.offer ?? null, hubRecommendation: this.hubRecommendedUpdate(), checkedAt: s?.checkedAt ?? null, checkFailed: s?.failed ?? false, preflight: this.updatePreflight };
+        const offer = current && s?.offer && this.semverGt(s.offer.version, current) ? s.offer : null;
+        return { current, offer, hubRecommendation: this.hubRecommendedUpdate(), checkedAt: s?.checkedAt ?? null, checkFailed: s?.failed ?? false, preflight: this.updatePreflight };
       },
       checkUpdateNow: allowLoginPath => this.checkUpdateNow(allowLoginPath),
       updateProgress: (): WebUpdateProgress | null => webProgressOf(readUpdateProgress(this.dataDir)),
@@ -37700,7 +38034,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const offer = pinned ? { version: pinned } : this.updateCheckState?.offer;
     if (!pinned && !this.updateCheckState?.offer?.installable) return { ok: false, status: 409, error: "nothing_to_install" };
-    if (!offer) return { ok: false, status: 409, error: "nothing_to_install" };
+    if (!offer || !this.newerUpdateTarget(offer.version)) return { ok: false, status: 409, error: "nothing_to_install" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
@@ -37767,29 +38101,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * fields compared as numbers). Sufficient for our X.Y.Z[-beta.N] scheme.
    */
   private semverGt(a: string, b: string): boolean {
-    const parse = (v: string) => {
-      const [core, pre] = v.replace(/^v/, "").split("-");
-      const nums = core.split(".").map(n => parseInt(n, 10) || 0);
-      return { nums: [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0], pre: pre ? pre.split(".") : [] };
-    };
-    const pa = parse(a), pb = parse(b);
-    for (let i = 0; i < 3; i++) {
-      if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] > pb.nums[i];
-    }
-    if (pa.pre.length === 0 && pb.pre.length === 0) return false;
-    if (pa.pre.length === 0) return true;   // a stable, b prerelease → a > b
-    if (pb.pre.length === 0) return false;  // a prerelease, b stable → a < b
-    const len = Math.max(pa.pre.length, pb.pre.length);
-    for (let i = 0; i < len; i++) {
-      const x = pa.pre[i], y = pb.pre[i];
-      if (x === undefined) return false; // a has fewer identifiers → a < b
-      if (y === undefined) return true;  // a has more identifiers → a > b
-      const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
-      if (xn && yn) { const dx = parseInt(x, 10), dy = parseInt(y, 10); if (dx !== dy) return dx > dy; }
-      else if (xn !== yn) return yn;     // numeric has lower precedence than alphanumeric
-      else if (x !== y) return x > y;    // both alphanumeric
-    }
-    return false; // identical
+    return (compareSemver(a, b) ?? 0) > 0;
+  }
+
+  private newerUpdateTarget(version: string): boolean {
+    try { return this.semverGt(version, this.runningAgendVersion()); }
+    catch { return false; }
   }
 
   // ── Health HTTP endpoint ─────────────────────────────────────────────

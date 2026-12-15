@@ -9,7 +9,7 @@
  * Fixtures only; every CLI/native effect is a stub.
  */
 import { createServer, request, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, renameSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,10 +21,12 @@ vi.mock("../src/structured-signin-transport.js", async (importOriginal) => {
 import { ProfileSignIns, type ProfileSignInDeps } from "../src/profile-signins.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { createStructuredSignInTransport, structuredSignInUsageEnvironment } from "../src/structured-signin-transport.js";
-import { claudeUsageSigninDir } from "../src/usage/claude-usage-signin.js";
+import { claudeUsageSigninDir, keepUsageSigninsAlive, refreshUsageSignin, rememberSeat } from "../src/usage/claude-usage-signin.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
+import { getUsageSnapshot, handleUsageRequest, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { t } from "../src/locale.js";
 import { realRunners as keepAliveRunners } from "../src/signin-keepalive.js";
@@ -222,6 +224,475 @@ describe("FleetManager: what a usage sign-in may touch", () => {
     expect(yes.deps.allowed!("claude-code", "Han2", true)).toBe(true);
     expect(await yes.deps.checkAuth("claude-code", "Han2", true)).toBe("invalid");
     expect(existsSync(join(yes.dir, "credential-profiles", "claude-code-usage")), "a probe makes no folder").toBe(false);
+  });
+  function renewable() {
+    const h = fleet(true);
+    vi.spyOn(h.fm, "claudeCredentialMetadata").mockReturnValue({ profile: "Han2", source: "managed", kind: "setup-token", state: "verified" });
+    const dir = claudeUsageSigninDir(h.dir, "Han2")!;
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, ".credentials.json");
+    const save = (expiresAt: number | undefined, refreshTokenExpiresAt?: number) => writeFileSync(file, JSON.stringify({ claudeAiOauth: {
+      accessToken: "synthetic", refreshToken: "synthetic-refresh", expiresAt, refreshTokenExpiresAt,
+    } }));
+    save(Date.now() - 1000);
+    const status = vi.spyOn(keepAliveRunners, "claudeStatus").mockResolvedValue({ code: 0, loggedIn: true });
+    const fallback = vi.spyOn(keepAliveRunners, "claudeFallback").mockResolvedValue({ code: 0 });
+    return { ...h, dir, file, save, status, fallback, renew: (current = () => true) => h.fm.renewUsageSignin("Han2", current) };
+  }
+  describe("the usage panel refresh", () => {
+    afterEach(() => {
+      rememberSeat("Han2", "unknown");
+      setUsageProvidersForTests(null);
+      setUsageFetcherForTests(null);
+      vi.unstubAllEnvs();
+    });
+    const panel = async (id = "claude:Han2") => {
+      const h = renewable();
+      vi.stubEnv("AGEND_HOME", h.fm.dataDir);
+      const fetch = vi.fn(async (): Promise<Omit<ProviderUsage, "id" | "name">> => ({ status: "ok", metrics: [] }));
+      setUsageProvidersForTests([{ id, name: "Demo", profile: "Han2", fetch }]);
+      setUsageFetcherForTests(null);
+      await getUsageSnapshot();
+      fetch.mockClear();
+      h.fm.getActiveUsageProviderIds = () => new Set([id]);
+      return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
+    };
+
+    it("reports a healthy login's full-round cooldown without renewing or reading twice", async () => {
+      const h = await panel();
+      h.save(Date.now() + 3_600_000);
+      await getUsageSnapshot(true);
+      h.fetch.mockClear();
+      await vi.advanceTimersByTimeAsync(13_000);
+      expect(await h.press(false)).toMatchObject({ result: null, retryAfterSec: 17 });
+      expect(h.fetch).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(17_000);
+      expect(await h.press(false)).not.toHaveProperty("retryAfterSec");
+      expect(h.fetch).toHaveBeenCalledOnce();
+      expect(h.status).not.toHaveBeenCalled();
+      expect(h.fallback).not.toHaveBeenCalled();
+    });
+
+    it("stops before the fallback and provider read if the usage panel is disabled during status", async () => {
+      const h = await panel();
+      h.status.mockImplementationOnce(async () => {
+        h.fm.fleetConfig.web = { usage_panel: false };
+        return { code: 0, loggedIn: true };
+      });
+      expect(await h.press()).toBeNull();
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it("passes the completed status check through the named Claude host row", async () => {
+      const h = renewable();
+      vi.stubEnv("AGEND_HOME", h.fm.dataDir);
+      const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [] }));
+      setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch }]);
+      setUsageFetcherForTests(null);
+      await getUsageSnapshot();
+      fetch.mockClear();
+      h.fm.getActiveUsageProviderIds = () => new Set(["claude:Han2"]);
+      expect(await h.fm.refreshAccountUsage("claude:Han2", 1, () => true, true)).toMatchObject({ result: "pending" });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ profile: "Han2", statusChecked: true }));
+    });
+
+    it.each(["status", "fallback"])("reads the renewed account when a background round caches the old hint during %s", async phase => {
+      const h = await panel();
+      // The old snapshot will expire during the press. The background read
+      // finishes before the new grant is saved, and found no meters.
+      const poll = async () => {
+        vi.setSystemTime(Date.now() + 301_000);
+        await getUsageSnapshot();
+      };
+      if (phase === "status") h.status.mockImplementationOnce(async () => {
+        await poll();
+        return { code: 0, loggedIn: true };
+      });
+      h.fallback.mockImplementationOnce(async () => {
+        if (phase === "fallback") await poll();
+        h.save(Date.now() + 8 * 3_600_000);
+        h.fetch.mockResolvedValueOnce({ status: "ok", via: "usage-signin", plan: "Team",
+          metrics: [{ type: "percent", label: "Weekly", used: 82 }] });
+        return { code: 0 };
+      });
+      const result = await h.press();
+      expect(result).toMatchObject({ result: "renewed", providers: [{ id: "claude:Han2", plan: "Team", metrics: [{ used: 82 }] }] });
+      expect((await getUsageSnapshot()).providers[0]?.plan).toBe("Team");
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("renews on a warned press inside the full-read floor and waits out the floor before fetching meters", async () => {
+      const h = await panel();
+      await getUsageSnapshot(true);
+      h.fetch.mockClear();
+      await vi.advanceTimersByTimeAsync(13_000);
+      h.fallback.mockImplementationOnce(async () => {
+        h.save(Date.now() + 3_600_000);
+        h.fetch.mockResolvedValueOnce({ status: "ok", via: "usage-signin", plan: "Team",
+          metrics: [{ type: "percent", label: "Weekly", used: 82 }] });
+        return { code: 0 };
+      });
+      const press = h.press();
+      await vi.advanceTimersByTimeAsync(16_999);
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fetch).not.toHaveBeenCalled();
+      expect((await getUsageSnapshot()).providers[0]?.metrics).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await press).toMatchObject({ result: "renewed", providers: [{ plan: "Team" }] });
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each([0, 18_000])("limits pending renewal started inside the full-read floor even if fallback takes %i ms", async delay => {
+      const h = await panel();
+      await getUsageSnapshot(true);
+      h.fetch.mockClear();
+      await vi.advanceTimersByTimeAsync(13_000);
+      // A slow fallback can finish after the full-read floor. The pending
+      // press still gets no meter read, and its own cooldown starts at completion.
+      h.fallback.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + delay);
+        return { code: 0 };
+      });
+      expect(await h.press()).toMatchObject({ result: "pending" });
+      expect(h.fetch).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await h.press()).toMatchObject({ result: null });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each(["oauth", "missing", "expired", "ended", "due", "healthy", "unknown expiry", "different seat", "other account",
+      "needs replacement", "disconnected"])("advertises and rechecks the dual login for %s", async mode => {
+      const h = await panel();
+      if (mode === "missing") rmSync(h.file);
+      if (mode === "ended") h.save(Date.now() - 2000, Date.now() - 1000);
+      if (mode === "due") h.save(Date.now() + 120_000);
+      if (mode === "healthy") h.save(Date.now() + 600_000);
+      if (mode === "unknown expiry") h.save(undefined);
+      if (mode === "different seat") rememberSeat("Han2", "different");
+      if (mode === "oauth") h.fm.claudeCredentialMetadata.mockReturnValue({ source: "subscription" });
+      if (["needs replacement", "disconnected", "other account"].includes(mode)) {
+        h.fm.claudeCredentialMetadata.mockReturnValue({ source: "managed", kind: "setup-token",
+          profile: mode === "other account" ? "Other" : "Han2",
+          state: mode === "disconnected" ? "not-connected" : mode === "needs replacement" ? "needs-replacement" : "verified" });
+      }
+      const session = h.fm.webSessions.create({ tier: "admin", surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+      const row = await new Promise<{ renewOnRefresh?: boolean; needsUsageSignin?: boolean }>(resolve => {
+        const req = { method: "GET", headers: { cookie: "agend_session=" + session.sessionId } };
+        const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
+        handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
+          new URL("http://localhost/api/ai-usage?keys=1"), h.fm);
+      });
+      const due = mode === "expired" || mode === "due";
+      expect(row.renewOnRefresh).toBe(due ? true : undefined);
+      expect(row.needsUsageSignin).toBe(mode === "missing" ? true : undefined);
+      const result = await h.press(true); // Even a stale or forged opt-in must pass the live check.
+      expect(h.fallback).toHaveBeenCalledTimes(due ? 1 : 0);
+      expect(h.status).toHaveBeenCalledTimes(due || mode === "unknown expiry" ? 1 : 0);
+      if (mode === "ended") expect(result.result).toBe("ended");
+      expect(result.providers[0].renewOnRefresh).toBe(due ? true : undefined);
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["seat", "token"])("rechecks a changed %s after status before spending quota", async mode => {
+      const h = await panel();
+      h.status.mockImplementationOnce(async () => {
+        if (mode === "seat") rememberSeat("Han2", "different");
+        else h.fm.claudeCredentialMetadata.mockReturnValue(null);
+        return { code: 0, loggedIn: true };
+      });
+      const result = await h.press();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(result.providers[0]).not.toHaveProperty("renewOnRefresh");
+    });
+
+    it.each([["success", "renewed"], ["blanked", "ended"], ["error", "pending"]])(
+      "reserves the profile during a free status check and releases it after %s", async (mode, expected) => {
+        const h = await panel();
+        h.save(undefined);
+        const logout = vi.spyOn(keepAliveRunners, "claudeLogout").mockResolvedValue(undefined as never);
+        let release!: () => void;
+        const wait = new Promise<void>(resolve => { release = resolve; });
+        h.status.mockImplementationOnce(async () => {
+          await wait;
+          if (mode === "error") throw new Error("offline");
+          if (mode === "blanked") writeFileSync(h.file, JSON.stringify({ claudeAiOauth: {} }));
+          else h.save(Date.now() + 3_600_000);
+          return { code: 0, loggedIn: true };
+        });
+        const press = h.press(false);
+        await vi.advanceTimersByTimeAsync(0);
+        try {
+          expect(h.status).toHaveBeenCalledOnce();
+          expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(false);
+          expect(logout).not.toHaveBeenCalled();
+          await expect(h.service.begin(h.owner, USAGE)).rejects.toThrow("signin_busy");
+        } finally { release(); }
+        expect(await press).toMatchObject({ result: expected });
+        expect(h.fallback).not.toHaveBeenCalled();
+        expect(await h.fm.disconnectUsageSignin("Han2", "tab")).toBe(true);
+        expect(logout).toHaveBeenCalledOnce();
+      });
+
+    it.each(["connect", "disconnect"])("skips free status while %s owns the profile", async mode => {
+      const h = await panel();
+      h.save(undefined);
+      let release!: () => void;
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      vi.spyOn(keepAliveRunners, "claudeLogout").mockImplementation(async () => { await wait; return { code: 0 }; });
+      vi.spyOn(h.service, "signingIn").mockReturnValue(mode === "connect");
+      const disconnect = mode === "disconnect" ? h.fm.disconnectUsageSignin("Han2", "tab") : null;
+      try {
+        expect(await h.press(false)).toMatchObject({ result: null });
+        expect(h.status).not.toHaveBeenCalled();
+        expect(h.fallback).not.toHaveBeenCalled();
+      } finally { release(); await disconnect; }
+    });
+
+    it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
+      const h = await panel();
+      const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));
+      const view = (tier: string) => {
+        const session = h.fm.webSessions.create({ tier, surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+        return h.fm.accountUsageForPanel({ method: "GET", headers: { cookie: "agend_session=" + session.sessionId } },
+          new URL("http://localhost/api/ai-usage"), rows);
+      };
+      expect(view("admin").map((row: any) => row.renewOnRefresh)).toEqual([true, undefined, undefined]);
+      expect(view("read")).toEqual(rows);
+      expect(rows[0]).not.toHaveProperty("renewOnRefresh");
+    });
+
+    it("checks status, attempts one bounded fallback, then reads this row once and floors repeated clicks", async () => {
+      const h = await panel();
+      h.fallback.mockImplementationOnce(async () => { h.save(Date.now() + 3_600_000); return { code: 0 }; });
+      expect(await h.press()).toMatchObject({ result: "renewed" });
+      await h.press();
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).toHaveBeenCalledOnce();
+      expect(h.fallback.mock.calls[0]![0]).toBe(h.dir);
+      expect(h.status.mock.invocationCallOrder[0]!).toBeLessThan(h.fallback.mock.invocationCallOrder[0]!);
+      expect(h.fallback.mock.invocationCallOrder[0]!).toBeLessThan(h.fetch.mock.invocationCallOrder[0]!);
+      expect(h.fetch).toHaveBeenCalledOnce();
+      expect(h.usageRead).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { expiry: "in two minutes", offset: 120_000, checks: 1, requests: 1, result: "renewed" },
+      { expiry: "at five minutes", offset: 300_000, checks: 1, requests: 1, result: "renewed" },
+      { expiry: "outside the window", offset: 300_001, checks: 0, requests: 0, result: null },
+      { expiry: "unknown", offset: undefined, checks: 1, requests: 0, result: "pending" },
+    ])("limits quota use when expiry is $expiry", async ({ offset, checks, requests, result }) => {
+      const h = await panel();
+      h.save(offset === undefined ? undefined : Date.now() + offset);
+      h.fallback.mockImplementationOnce(async () => { h.save(Date.now() + 3_600_000); return { code: 0 }; });
+      expect(await h.press()).toMatchObject({ result });
+      expect(h.status).toHaveBeenCalledTimes(checks);
+      expect(h.fallback).toHaveBeenCalledTimes(requests);
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["healthy", "unwarned", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
+      const h = await panel(mode === "other CLI" ? "codex:Han2" : "claude:Han2");
+      if (mode === "healthy") h.save(Date.now() + 3_600_000);
+      if (mode === "other mode") h.fm.claudeCredentialMetadata.mockReturnValue(null);
+      if (mode === "missing") rmSync(h.file);
+      if (mode === "ended") h.save(0);
+      expect(await h.press(mode !== "unwarned")).toMatchObject({ result: mode === "ended" ? "ended" : null });
+      expect(h.status).not.toHaveBeenCalled();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["rotated", "revoked", "pending"])("checks the file and session after status (%s)", async mode => {
+      const h = await panel();
+      let live = true;
+      h.status.mockImplementationOnce(async () => {
+        if (mode === "rotated") h.save(Date.now() + 3_600_000);
+        if (mode === "revoked") live = false;
+        return { code: 0, loggedIn: true };
+      });
+      const result = await h.press(true, () => live);
+      if (mode === "revoked") expect(result).toBeNull();
+      else expect(result.result).toBe(mode === "pending" ? "pending" : "renewed");
+      expect(h.fallback).toHaveBeenCalledTimes(mode === "pending" ? 1 : 0);
+    });
+  });
+
+  it("backs off only confirmed unchanged status across keeper and reads, capped at one hour", async () => {
+    const h = renewable();
+    const run = h.fm.usageSigninStatus;
+    await keepUsageSigninsAlive(h.fm.dataDir, run);
+    let calls = 1;
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      vi.setSystemTime(Date.now() + minutes * 60_000 - 1);
+      await refreshUsageSignin(h.fm.dataDir, "Han2", run);
+      expect(h.status).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(Date.now() + 1);
+      await keepUsageSigninsAlive(h.fm.dataDir, run);
+      expect(h.status).toHaveBeenCalledTimes(++calls);
+    }
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.each(["manual", "sign-in", "renewed", "unconfirmed"])("resets the retry interval after %s", async mode => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(2);
+    if (mode === "manual") {
+      expect(await h.renew()).toBe("pending");
+    } else if (mode === "sign-in") {
+      h.deps.changed!({ backend: "claude-code", profile: "Han2", usage: true, phase: "done" }, h.owner, true);
+      await check();
+    } else {
+      vi.setSystemTime(Date.now() + 120_000);
+      if (mode === "renewed") h.status.mockImplementationOnce(async () => {
+        h.save(Date.now() + 8 * 3600_000);
+        return { code: 0, loggedIn: true };
+      });
+      else h.status.mockResolvedValueOnce({ code: 0, loggedIn: null });
+      await check();
+      if (mode === "renewed") vi.setSystemTime(Date.now() + 8 * 3600_000);
+    }
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(mode === "sign-in" ? 4 : 5);
+  });
+  it.each([null, 1])("never sends a model request after status returns %s", async code => {
+    const h = renewable();
+    h.status.mockResolvedValueOnce({ code, loggedIn: true });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a changed but still expired grant is neither renewed nor eligible for fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => { h.save(Date.now() - 1); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a blanked login with the same expiry is no longer due", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file, JSON.stringify({ claudeAiOauth: { expiresAt: Date.now() - 1000, accessToken: "", refreshToken: "" } }));
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a profile withdrawn during status cannot use the fallback", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.fm.usageSigninOffered.mockReturnValue(false);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a replacement file with identical dates cannot inherit the press", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      writeFileSync(h.file + ".new", readFileSync(h.file));
+      renameSync(h.file + ".new", h.file);
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("pending");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("refuses a hardlink created while status runs even when expiry advances", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => {
+      h.save(Date.now() + 3600_000);
+      linkSync(h.file, h.file + ".link");
+      return { code: 0, loggedIn: true };
+    });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it.skipIf(process.platform === "win32").each(["hardlink", "directory"])("refuses a linked %s before status", async kind => {
+    const h = renewable();
+    if (kind === "hardlink") linkSync(h.file, h.file + ".link");
+    else {
+      renameSync(h.dir, h.dir + "-real");
+      symlinkSync(h.dir + "-real", h.dir);
+    }
+    expect(await h.renew()).toBe("ended");
+    expect(h.status).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("a different due expiry found by the keeper starts a fresh retry schedule", async () => {
+    const h = renewable();
+    const check = () => keepUsageSigninsAlive(h.fm.dataDir, h.fm.usageSigninStatus);
+    await check();
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    h.save(Date.now() - 1);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + 120_000);
+    await check();
+    expect(h.status).toHaveBeenCalledTimes(4);
+  });
+  it("manual renewal tries status first and one fixed fallback in the usage folder, then checks the file", async () => {
+    const h = renewable();
+    h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3600_000); return { code: 0 }; });
+    expect(await h.renew()).toBe("renewed");
+    expect(h.status).toHaveBeenCalledWith(h.dir, h.dir, expect.any(AbortSignal));
+    expect(h.fallback).toHaveBeenCalledWith(h.dir, h.dir, expect.any(AbortSignal));
+    expect(h.status.mock.invocationCallOrder[0]).toBeLessThan(h.fallback.mock.invocationCallOrder[0]!);
+    expect(h.fallback).toHaveBeenCalledOnce();
+    expect(h.usageRead).toHaveBeenCalledOnce();
+    await h.renew();
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(h.fallback).toHaveBeenCalledOnce();
+  });
+  it("no fallback after status renews, after revocation or on a blanked grant", async () => {
+    const h = renewable();
+    h.status.mockImplementationOnce(async () => { h.save(Date.now() + 3600_000); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("renewed");
+    h.save(Date.now() - 1);
+    let allowed = true;
+    h.status.mockImplementationOnce(async () => { allowed = false; return { code: 0, loggedIn: true }; });
+    expect(await h.renew(() => allowed)).toBe("pending");
+    h.status.mockImplementationOnce(async () => { h.save(0); return { code: 0, loggedIn: true }; });
+    expect(await h.renew()).toBe("ended");
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+  it("one press excludes a concurrent press and disconnect, and a zero exit with no rotation is still pending", async () => {
+    const h = renewable();
+    const first = h.renew();
+    expect(await h.renew()).toBeNull();
+    expect(await h.fm.disconnectUsageSignin("Han2", "test")).toBe(false);
+    expect(await first).toBe("pending");
+    expect(h.status).toHaveBeenCalledOnce();
+    expect(h.fallback).toHaveBeenCalledOnce();
+    expect(h.usageRead).not.toHaveBeenCalled();
+    expect(await h.renew()).toBe("pending");
+    expect(h.status).toHaveBeenCalledTimes(2);
+  });
+  it.skipIf(process.platform === "win32")("manual renewal refuses a linked credential file", async () => {
+    const h = renewable();
+    rmSync(h.file);
+    const other = join(temp(), "other");
+    writeFileSync(other, JSON.stringify({ claudeAiOauth: { accessToken: "test", refreshToken: "test", expiresAt: 1 } }));
+    symlinkSync(other, h.file);
+    expect(await h.renew()).toBe("ended");
+    expect(h.status).not.toHaveBeenCalled();
+    expect(h.fallback).not.toHaveBeenCalled();
   });
   it("Disconnect drops the dialog's answer for that usage sign-in only (Prism P2)", async () => {
     const h = fleet(true);

@@ -1,3 +1,4 @@
+import { sceneFontName } from "./test-room-features.js";
 // The uploaded scene chooses a position and bounded presentation data. Only the dashboard owns chat and its input.
 const TOKEN = /^[a-z0-9_-]{1,64}$/i;
 const FILE = /^(?:[a-z0-9][a-z0-9-]*\/){0,3}[a-z0-9][a-z0-9-]*\.(?:png|webp)$/;
@@ -6,13 +7,25 @@ const fields = (value, keys) => !!value && typeof value === "object" && !Array.i
 const text = (value, max) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, max) : "";
 
 // Keep the scene out of arbitrary CSS, including URLs, functions and external fonts.
+function faceColor(value, translucent = true) {
+  if (typeof value !== "string") return false;
+  if (/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(value)) return true;
+  // Alpha must be at least 0x40 (short hex repeats the nibble). Keep body text opaque.
+  return translucent && /^#(?:[a-f0-9]{3}[4-9a-f]|[a-f0-9]{6}[4-9a-f][a-f0-9])$/i.test(value);
+}
+
 function faceStyle(style) {
-  const colors = ["color", "background", "edge", "primary"];
-  const ranges = { maxSize: [12, 40], radius: [0, 24], inputInset: [0, .5] };
-  if (!fields(style, [...colors, ...Object.keys(ranges), "font"])) return null;
+  const colors = ["color", "background", "edge", "primary", "hover", "marker", "historyBackground"];
+  const ranges = { maxSize: [12, 40], radius: [0, 24], inputInset: [0, .5], leading: [1.2, 2], edgeWidth: [0, 3] };
+  if (!fields(style, [...colors, ...Object.keys(ranges), "fontFile", "font", "disabled"])) return null;
   for (const [key, value] of Object.entries(style)) {
     if (colors.includes(key)) {
-      if (typeof value !== "string" || !/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(value)) return null;
+      if (!faceColor(value, key !== "color")) return null;
+    } else if (key === "disabled") {
+      if (!fields(value, ["background", "color"]) || !Object.keys(value).length ||
+          !Object.values(value).every(v => faceColor(v))) return null;
+    } else if (key === "fontFile") {
+      if (!sceneFontName(value)) return null;
     } else if (key === "font") {
       if (!["serif", "sans-serif", "monospace", "system-ui", "cursive"].includes(value)) return null;
     } else {
@@ -20,7 +33,7 @@ function faceStyle(style) {
       if (!Number.isFinite(value) || value < min || value > max) return null;
     }
   }
-  return { ...style };
+  return style.disabled ? { ...style, disabled: { ...style.disabled } } : { ...style };
 }
 
 export function parseDialogueDock(value, features) {

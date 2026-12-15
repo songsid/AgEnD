@@ -358,7 +358,8 @@ const PackPathArg = z.string().min(1).max(1024);
 const PackSourceArgs = z.object({
   dir: PackPathArg.optional().describe("A folder in your working directory or the fleet's shared folder (<AgEnD home>/shared): its manifest.json and the PNGs the manifest names, at those paths"),
   manifest: z.record(z.string(), z.unknown()).optional().describe("The manifest itself (format 1), with files: each picture's path"),
-  files: z.record(z.string().min(1).max(200), PackPathArg).optional().describe("With manifest: { \"<name the manifest uses>\": \"<path to that PNG>\" } — every picture it names, nothing else"),
+  files: z.record(z.string().min(1).max(200), PackPathArg).optional().describe("With manifest, map each picture name and the optional fontFile to its local path."),
+  fontFile: z.string().min(1).max(200).optional().describe("Optional Test Room dialogue font, a relative .woff2 file name (one per pack, up to 2 MiB)"),
   name: z.string().min(1).max(60).optional().describe("The pack's name in the style picker (default: its id)"),
 }).strict();
 const PackBatchArgs = PackSourceArgs.extend({
@@ -618,7 +619,7 @@ export const CreateInstanceArgs = z.object({
   model: z.string().optional().describe(
     "Model to use. Claude: sonnet, opus, haiku, opusplan, best, Fable, sonnet[1m], opus[1m]. Codex: gpt-4o, o3. Omit for default.",
   ),
-  backend: z.enum(["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"]).optional()
+  backend: z.enum(["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "antigravity", "grok", "muse"]).optional()
     .describe("CLI backend to use. Defaults to claude-code."),
   backend_options: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe(
     "Options by backend. Host credential_profile: \"default\" uses the shared login. Codex provider: {codex:{provider:\"glm\"}}.",

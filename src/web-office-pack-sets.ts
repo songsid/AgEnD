@@ -142,7 +142,7 @@ export function parsePackSet(raw: unknown): PackSet | PackSetRefusal {
 }
 
 /** The packs a set is checked against, as the pack store keeps them. */
-export interface PackSetSkins { readonly dir: string; records(): { packs: SkinRecord[]; readable: boolean }; picture(id: string, file: string): Buffer | null }
+export interface PackSetSkins { readonly dir: string; records(): { packs: SkinRecord[]; readable: boolean }; picture(id: string, file: string): Buffer | null; font?(id: string, name: string): Buffer | null }
 
 /**
  * The sets, kept with the packs (`<web-office-skins>/pack-sets.json`, a name the pack store never reads as a pack) and
@@ -225,12 +225,12 @@ export class PackSetStore {
   }
 
   /** `asset.get`: a file of the set by its exact name, from the live store, checked again now. */
-  file(setId: string, name: string): { ok: true; pack: string; bytes: Buffer } | { ok: false; error: "unavailable"; message: string } {
+  file(setId: string, name: string, kind: "picture" | "font" = "picture"): { ok: true; pack: string; bytes: Buffer } | { ok: false; error: "unavailable"; message: string } {
     const set = this.get(setId);
     if (!set) return { ok: false, error: "unavailable", message: `No pack set "${setId}".` };
     const found = resolvePackFile(set, this.packs(), name);
     if (!found.ok) return found;
-    const bytes = this.skins.picture(found.pack, found.file.id);
+    const bytes = kind === "font" ? this.skins.font?.(found.pack, name) : this.skins.picture(found.pack, found.file.id);
     return bytes ? { ok: true, pack: found.pack, bytes } : { ok: false, error: "unavailable", message: `"${name}" could not be read.` };
   }
 }

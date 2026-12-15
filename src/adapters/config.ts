@@ -3,6 +3,11 @@
  * the runtime (the setup host must not be able to reach the daemon).
  */
 
+/** Only enabled locations may reach local workspace selection. */
+export function runtimeProblem(value: unknown): string | null {
+  return value === undefined || value === "wsl" || value === "windows" ? null : "must be wsl or windows";
+}
+
 /** The adapters `cli_adapter` may name. An id is added together with the code that implements it. */
 export type CliAdapterId = "tmux" | "acp";
 

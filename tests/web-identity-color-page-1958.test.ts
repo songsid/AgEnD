@@ -11,6 +11,8 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 
+const { contrastRatio, THEME_DEFAULTS } = await import("../src/web-theme.js");
+
 const S = await import("../src/web-identity-palette.js");
 const SC = await import("../src/web-identity-color.js");
 
@@ -54,6 +56,27 @@ describe("the page's resolver is the server's", () => {
     expect(C.AUTO_PALETTE).toEqual(S.AUTO_PALETTE.map((p) => ({ ...p })));
     expect([C.PLACEMENTS, C.DEFAULT_PLACEMENTS]).toEqual([[...S.PLACEMENTS], [...S.DEFAULT_PLACEMENTS]]);
   });
+  it("matches the light name swatches below and above the saturation cap", () => {
+    expect(C.identityOf({ color: { auto: "auto:sea" } }).nameLight).toBe("#215c74");
+    expect(C.identityOf({ color: { person: "preset:orange" } }).nameLight).toBe("#923b00");
+  });
+  for (const [tier, palette] of [["preset", S.IDENTITY_PALETTE], ["auto", S.AUTO_PALETTE]] as const) {
+    for (const { id, light, dark } of palette) {
+      it(`keeps ${tier}:${id} names at 7:1 on both light backgrounds without changing the base or dark colors`, () => {
+        const key = `${tier}:${id}`;
+        const color = tier === "auto" ? { auto: key } : { person: key };
+        for (const sidebar of [false, true]) {
+          const row = C.identityOf({ color }, { sidebar });
+          expect([row.color, row.light, row.dark, row.nameDark]).toEqual([key, light, dark, SC.readableShade(dark, "dark")]);
+          for (const bg of [THEME_DEFAULTS.light.bg, SC.SIDEBAR_BG.light]) {
+            expect(contrastRatio(row.nameLight, bg), bg).toBeGreaterThanOrEqual(7);
+          }
+        }
+        // A custom hex matching a preset still belongs to the person.
+        expect(C.identityOf({ color: { person: light } }).nameLight).toBe(SC.readableShade(light, "light"));
+      });
+    }
+  }
   it("the same readable shades, colour values and resolution, on a spread of inputs", () => {
     // #757575 reads on the light page but not on the light sidebar; #808080 on the dark sidebar but not the dark page.
     const hexes = ["#ffff00", "#000080", "#777777", "#0a62c2", "#33aaff", "#aa2244", "#ffffff", "#000000", "#757575", "#808080"];
@@ -108,7 +131,7 @@ describe("the sidebar row", () => {
     expect(cls("alpha")).toEqual(["id-bar", "id-name", "id-ring", "idc"]);
     expect([prop("alpha", "--id-light"), prop("alpha", "--id-dark")]).toEqual(["#3f7286", "#92c2d4"]);
     expect(cls("beta")).toEqual(["id-name", "idc"]);
-    expect([prop("beta", "--id-light"), prop("beta", "--id-name-light")]).toEqual(["#cf222e", "#b01d27"]);
+    expect([prop("beta", "--id-light"), prop("beta", "--id-name-light")]).toEqual(["#cf222e", "#ab131e"]);
     for (const bg of ["#ffffff", "#f9f9f9", "#ececec", "#c2ddfa"]) expect(C.contrast(prop("beta", "--id-name-light"), bg)).toBeGreaterThanOrEqual(4.5);
     expect(cls("gamma")).toEqual(["id-ring", "idc"]);
     expect(prop("gamma", "--id-dark")).toBe("#d2a8ff");                       // the agent's preset, while themes are shown

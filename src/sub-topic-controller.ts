@@ -21,10 +21,10 @@ import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
-  activeSince, capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
-  type HandoffMessage, type SubTopicNote, type SubTopicRecord,
+  type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles, present } from "./sub-topic-files.js";
 import { WEB_CHAT_FILE } from "./web-chat-store.js";
@@ -70,8 +70,10 @@ export interface SubTopicHost {
   wake(name: string): Promise<void>;
   lastActive(name: string): number;
   /** Delete a child by the clean-only rule; throws UncommittedWorktreeError (and the other refusals) as a delete does.
-   *  `stillGranted` is asked through the removal itself (its stop, its worktree check, its delete), as a creator's delete is. */
-  remove(name: string, discard: boolean, stillGranted: () => boolean): Promise<void>;
+   *  `stillGranted` is asked through the removal itself (its stop, its worktree check, its delete), as a creator's delete is.
+   *  A discard names what the person reviewed (`expectedWorktree`, the card's digest; "" when none could be made): the
+   *  worktree is checked against it, and anything else there keeps it all (M-4539). */
+  remove(name: string, discard: boolean, stillGranted: () => boolean, expectedWorktree?: string): Promise<void>;
   /** `git -C <cwd> <args>`: stdout, or throws. */
   git(cwd: string, args: string[]): Promise<string>;
   event(instance: string, kind: "sub_topic_started" | "sub_topic_closed" | "sub_topic_archived" | "sub_topic_reopened" | "sub_topic_deleted", data: Record<string, unknown>): void;
@@ -104,6 +106,9 @@ export interface SubTopicProposal { id: string; parent: string; title: string; b
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
 export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; changes: number | null; since: number;
+  /** M-4539: the digest of the worktree as this card shows it (worktree-changes' discard preview). Discard removes only
+   *  that: a worktree changed since keeps everything, and the card is made again from what is there now. */
+  preview?: string;
   /** The archived child this choice is about: its start and archive times (a reopened or replaced child is another). */
   identity: string;
   /** This card's own id: a click names it, so an old card's click never answers a newer card for the same name. */
@@ -223,30 +228,33 @@ export class SubTopicController {
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
-  async start(input: SubTopicStart): Promise<{ child: string } | { error: string }> {
+  async start(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
     if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
     const title = cleanTitle(input.title);
-    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
+    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" };
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
-    const capped = capRefusal(this.host.instances(), input.parent, this.active);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), input.parent, this.active);
+    if (capped) return capped;
     // The history it starts from, up to the chosen message, read now: never past that point, and never a message that is gone.
     let history: HandoffMessage[] | undefined;
     if (input.summary === undefined) {
       const upTo = this.host.history(input.parent, input.branchMessage);
-      if (!upTo) return { error: "That message is no longer in the chat." };
+      if (!upTo) return { error: "That message is no longer in the chat.", code: "sub_topic_message_gone" };
       history = handoffWindow(upTo);
     }
     // Its nonce, else (an agent from before nonces) its very entry: a removed and re-made parent is another, whatever its folder.
     const pin = parentConfig.agent_nonce;
     const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (pin ? now.agent_nonce === pin : now === parentConfig);
+    // The cap refusal met at the commit, kept whole: its code and idle child go back to the page.
+    let admitCap: SubTopicCapRefusal | null = null;
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
-      return capRefusal(this.host.instances(), input.parent, this.active);
+      admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
+      return admitCap?.error ?? null;
     };
 
     const instances = this.host.instances();
@@ -299,7 +307,7 @@ export class SubTopicController {
         if (copied.length) this.setRecord(name, r => { r.copied = copied; });
       },
     });
-    if ("error" in created) return created;
+    if ("error" in created) { const cap = admitCap as SubTopicCapRefusal | null; return cap && cap.error === created.error ? cap : created; }
 
     if (!samePinned(this.config(input.parent))) return { child: name };
     const handoff = handoffText({
@@ -343,7 +351,7 @@ export class SubTopicController {
   }
   proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent && this.proposal(p.id)); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
-  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | { error: string }> {
+  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | SubTopicRefusal> {
     const p = this.proposals.get(id);
     if (!p || !this.proposal(id) || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
@@ -426,7 +434,7 @@ export class SubTopicController {
     const now = this.record(child);
     if (!now || now.state !== "closing" || closeIdentity(now) !== closePin) return;
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
-    const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
+    const text = `Sub-topic archived: ${r.title}\n${conclusion ?? "It was archived without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.parentCurrent(config)) {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
@@ -454,14 +462,14 @@ export class SubTopicController {
   }
 
   // ── reopen ──────────────────────────────────────────────────────────────────
-  async reopen(child: string): Promise<{ ok: true } | { error: string }> {
+  async reopen(child: string): Promise<{ ok: true } | SubTopicRefusal> {
     const config = this.config(child), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
     if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
-    const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
+    if (capped) return capped;
     this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
@@ -523,12 +531,12 @@ export class SubTopicController {
    * Delete by the clean-only rule; uncommitted work holds it for a person's choice (Needs you). Only the archived child
    * `identity` names (its start and archive): a reopened or replaced one is left alone. Reopen waits while it runs.
    */
-  private async deleteChild(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
+  private async deleteChild(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean, expected?: string): Promise<{ ok: true } | { error: string }> {
     if (this.removing.has(name)) return { error: `${name} is being deleted` };
     this.removing.add(name);
-    try { return await this.deleteNow(name, discard, identity, stillAdmitted); } finally { this.removing.delete(name); }
+    try { return await this.deleteNow(name, discard, identity, stillAdmitted, expected); } finally { this.removing.delete(name); }
   }
-  private async deleteNow(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
+  private async deleteNow(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean, expected?: string): Promise<{ ok: true } | { error: string }> {
     const config = this.config(name), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${name}` };
     // Asked now and all through the removal: the same archived child (a Settings removal or a replacement meanwhile
@@ -536,7 +544,7 @@ export class SubTopicController {
     const stillGranted = (): boolean => { const now = this.record(name); return !!now && now.state === "archived" && identityOf(now) === identity && (!stillAdmitted || stillAdmitted()); };
     if (!stillGranted()) return { error: `${name} changed; it was not deleted` };
     try {
-      await this.host.remove(name, discard, stillGranted);
+      await this.host.remove(name, discard, stillGranted, ...(discard ? [expected ?? ""] : []));
       this.pendingDeletes.delete(name);
       this.host.event(name, "sub_topic_deleted", { parent: config.parent, title: r.title });
       this.host.needsYouChanged();
@@ -544,9 +552,9 @@ export class SubTopicController {
     } catch (err) {
       const e = err as UncommittedLike;
       if (e?.code === "uncommitted_changes") {
-        const files = r.branch ? await this.commitPaths(config, name) : [];
+        const { files, preview } = await this.reviewed(config, name, !!r.branch);
         if (!stillGranted()) return { error: e.message };
-        this.pendingDeletes.set(name, { ...(files.length ? { files } : {}), child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity, id: randomBytes(9).toString("base64url") });
+        this.pendingDeletes.set(name, { ...(files.length ? { files } : {}), ...(preview ? { preview } : {}), child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity, id: randomBytes(9).toString("base64url") });
         this.host.needsYouChanged();
         return { error: e.message };
       }
@@ -559,6 +567,18 @@ export class SubTopicController {
   pendingDeletions(): SubTopicPendingDelete[] {
     for (const name of this.pendingDeletes.keys()) if (!this.record(name)) this.pendingDeletes.delete(name);
     return [...this.pendingDeletes.values()];
+  }
+
+  /**
+   * What the card shows: the worktree's discard digest (M-4539), then the files a commit would take (with a branch). The
+   * digest is read first: a file that appears in between is listed but not in the digest, so a Discard then keeps it all.
+   */
+  private async reviewed(config: InstanceConfig, child: string, branch: boolean): Promise<{ files: string[]; preview?: string }> {
+    const { worktreeChanges } = await import("./worktree-changes.js");
+    // A worktree that can't be previewed (a nested repository) gets no digest: its Discard then keeps everything.
+    const preview = (await worktreeChanges(config, this.host.instanceDir(child), undefined, true).catch(() => null))?.preview;
+    const files = branch ? await this.commitPaths(config, child) : [];
+    return { files, ...(preview ? { preview } : {}) };
   }
 
   private async commitPaths(config: InstanceConfig, child: string): Promise<string[]> {
@@ -609,13 +629,16 @@ export class SubTopicController {
           if (!granted()) return { error: `${child} changed: its work is staged in ${dir}, not committed, and nothing was deleted` };
           await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`, "--only", "--", ...specs]);
         } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
-        this.pendingDeletes.delete(child);
+        // The card stays until the removal is done: a removal that fails another way leaves it as it was (M-4539).
         const result = await this.deleteNow(child, false, pending.identity, stillAdmitted);
-        return this.pendingDeletes.has(child) ? { error: "private_worktree_files" } : result;
+        const now = this.pendingDeletes.get(child);
+        return now && now !== pending ? { error: "private_worktree_files" } : result;
       } finally { this.removing.delete(child); }
     }
-    this.pendingDeletes.delete(child);
-    return this.deleteChild(child, true, pending.identity, stillAdmitted);
+    // M-4539: Discard removes the worktree the person reviewed on this card, checked against its digest. Changed since,
+    // nothing is removed and the card is made again from what is there now; any other failure leaves the card as it was.
+    // The card goes only once the removal is done.
+    return this.deleteChild(child, true, pending.identity, stillAdmitted, pending.preview ?? "");
   }
 }
 

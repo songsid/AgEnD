@@ -17,6 +17,9 @@ import { describe, expect, it } from "vitest";
 import { literalListCounts, literalLists } from "./support/cli-literal-lists.js";
 
 const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, number>> }> = [
+  { why: "#5285 restricts Linux exec and pane launches to the two approved adapters independently of Windows Runtime capabilities", files: {
+    "src/linux-runtime-identity.ts": 1,
+  } },
   { why: "Windows agents: which CLIs run a persistent pane or a General workspace, and what a Windows agent may be asked (a different family from sign-in and accounts)", files: {
     "src/agent-runtime-change.ts": 2, "src/native-instance-input.ts": 3, "src/native-mcp.ts": 1, "src/native-pane-manager.ts": 6, "src/runtime-pane-host.ts": 1, "src/runtime-pane-native.ts": 6,
     "src/runtime-pane-protocol.ts": 3, "src/runtime-pane-transcript-protocol.ts": 2, "src/runtime-pane-transcript.ts": 1, "src/runtime-general-protocol.ts": 3, "src/general-binding.ts": 5,
@@ -51,6 +54,9 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
   { why: "the audited releases of each CLI (AGEND-136): a ledger of facts per CLI id that the Windows pane gate and the Update button read, kept as one table keyed by id (a Record<CliId, …> the compiler completes)", files: { "src/cli-audited.ts": 1 } },
   { why: "code for Kiro that compares its id with the default backend's", files: { "src/kiro-engine-status.ts": 1, "src/kiro-migrate.ts": 2 } },
   { why: "quota notices (which backends have one)", files: { "src/quota-notice-config.ts": 1, "src/ui/settings-quota-notice.js": 1 } },
+  { why: "#5269: shared OpenCode executable names, major-specific version parsers and the shared UI mark", files: {
+    "src/backend-availability.ts": 1, "src/backend/opencode2-probe.ts": 1, "src/ui/cli-picker.js": 1,
+  } },
   { why: "fleet-manager.ts: Windows General workspaces, Kiro-only paths, effort and display switches, and its backend tables", files: { "src/fleet-manager.ts": 10 } },
   // M-3522: the instructions file each CLI reads, moved out of fleet-manager.ts (one table, used there and by the Details size card).
   { why: "the project instructions file each CLI reads from its working directory", files: { "src/instruction-file-sizes.ts": 1 } },

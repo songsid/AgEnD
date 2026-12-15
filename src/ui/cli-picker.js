@@ -12,6 +12,7 @@ const PRODUCTS = {
   grok: { label: "Grok", mark: "grok" },
   "kiro-cli": { label: "Kiro", mark: "kiro" },
   kiro: { label: "Kiro", mark: "kiro" },
+  opencode2: { label: "OpenCode 2", mark: "opencode" },
   opencode: { label: "OpenCode", mark: "opencode" },
   muse: { label: "Muse", mark: "muse" },
 };

@@ -51,6 +51,8 @@ An admitted user can ask an agent to read files, change code or run commands, su
 
 ## Permission bypass (`skipPermissions`)
 
+OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode.
+
 For Claude Code, **bypass is enabled by default**: AgEnD passes `--dangerously-skip-permissions` unless `skipPermissions` is explicitly `false`. The flag bypasses Claude's tool permission prompts, so an admitted chat request can lead to host actions without an individual approval.
 
 Set `skipPermissions: false` to omit that flag and use Claude Code's own permission configuration. AgEnD does **not** generate a shell allowlist or a destructive-command denylist. Configure restrictions in the CLI's supported user/project settings, and use OS isolation when you need a host boundary.

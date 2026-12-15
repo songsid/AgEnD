@@ -16,6 +16,14 @@ register("hubPreviewShare", {
     once: "The link is shown only once. Copy it before closing this window.",
     sharer: "Shared by {0}",
     created: "Created {0}",
+    invalid: "The Hub couldn't recognize this page. Reload the chat and open the preview again.",
+    gone: "This page is no longer available to share. Open the original reply and try again.",
+    denied: "You don't have permission to share this page. Ask a Hub administrator for access.",
+    signin: "Sign in to the Hub again to share this page.",
+    duration: "The Hub couldn't use this duration. Choose a shorter time and try again.",
+    empty: "This page is empty. Choose a page with content.",
+    busy: "Sharing is temporarily unavailable. Try again later.",
+    offline: "Couldn't reach the Hub. Check your connection and try again.",
     failed: "The page couldn't be shared.",
     stopFailed: "The link couldn't be stopped. Try again.",
     origin: "Preview address",
@@ -29,6 +37,14 @@ register("hubPreviewShare", {
     once: "連結只會顯示這一次，請在關閉視窗前複製。",
     sharer: "由 {0} 分享",
     created: "建立於 {0}",
+    invalid: "Hub 無法辨識這個頁面。請重新載入對話，再開啟預覽。",
+    gone: "這個頁面已無法分享。請開啟原本的回覆再試一次。",
+    denied: "你沒有分享這個頁面的權限。請向 Hub 管理員申請權限。",
+    signin: "請重新登入 Hub 再分享這個頁面。",
+    duration: "Hub 無法使用這個分享時間。請選擇較短的時間再試一次。",
+    empty: "這個頁面是空的。請選擇有內容的頁面。",
+    busy: "目前暫時無法分享。請稍後再試。",
+    offline: "無法連上 Hub。請檢查網路連線再試一次。",
     failed: "無法分享這個頁面。",
     stopFailed: "無法停止這個分享連結，請再試一次。",
     origin: "預覽位址",
@@ -93,6 +109,19 @@ export function PreviewSharingAdmin({ client }) {
   return html`<${AudienceAdminCard} client=${client} policy=${policy} words=${words}/><${SharedPreviewPages} client=${client} admin=${true}/>`;
 }
 
+function shareRefusal(code) {
+  switch (code) {
+    case "too_many": case "too_large": return tp(`e_${code}`);
+    case "invalid": case "duration": case "empty": return words(code);
+    case "not-found": case "expired": return words("gone");
+    case "denied": case "revoked": return words("denied");
+    case "unauthenticated": case "signed-out": case "csrf": return words("signin");
+    case "backpressure": case "unavailable": case "stale": return words("busy");
+    case "unreachable": return words("offline");
+    default: return words("failed");
+  }
+}
+
 function HubShareDialog({ preview, onClose, reload }) {
   const [minutes, setMinutes] = useState(60);
   const [busy, setBusy] = useState(false);
@@ -111,7 +140,7 @@ function HubShareDialog({ preview, onClose, reload }) {
       let made;
       try { made = await client.createPreviewShare(scope, { ...input, minutes }); } catch { made = { ok: false }; }
       if (made.ok) setResult(made);
-      else setError(["too_many", "too_large"].includes(made.code) ? tp(`e_${made.code}`) : words("failed"));
+      else setError(shareRefusal(made.code));
     }
     setBusy(false); reload();
   };

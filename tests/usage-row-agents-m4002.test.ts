@@ -5,11 +5,12 @@
  * (list_instances' account label), matched with the usage row's `backend` and `profile`. A guest's frame keeps neither.
  * /api/ai-usage is a scripted fake: no server, no vendor call.
  */
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { guestStatus } from "../src/web-guest-access.js";
 import { usageRowBackend } from "../src/usage/providers.js";
+import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
 
 const pct = (label: string, used: number) => ({ type: "percent", label, used, windowMs: 168 * 3_600_000 });
 const PROVIDERS = [
@@ -118,7 +119,7 @@ describe("the bubble", () => {
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
-    expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip"]);
+    expect([...head.children].map((c: any) => c.className.split(" ")[0])).toEqual(["u-crow-open", "pill", "info-tip", "icon-btn"]);
     expect((await open(grok)).textContent).toContain(lang === "en" ? "No agents use this account" : "此帳號目前沒有 Agent");
   });
   it("running first, then paused, then stopped, by name in each; twelve names, then \"and N more\"; the title counts the running", async () => {
@@ -259,4 +260,252 @@ describe("an agent whose account the fleet could not work out (Prism on #4659)",
 it("each usage row names its CLI from the usage spec's provider id", () => {
   expect(["claude", "claude:Han2", "codex:wii", "grok", "muse", "kiro", "antigravity:x", "nope"].map(usageRowBackend))
     .toEqual(["claude-code", "claude-code", "codex", "grok", "muse", "kiro-cli", "antigravity", null]);
+});
+
+it.each([
+  ["en", "Refresh usage for Claude (Han2). If its usage sign-in has expired or is about to, AgEnD renews it, which may use a little of your quota."],
+  ["zh-TW", "重新整理 Claude (Han2) 的用量。如果用量登入已過期或快到期，AgEnD 會一併更新，可能會用掉少量額度。"],
+] as const)("discloses quota use before expiry in both the tooltip and accessible label (%s)", async (lang, warning) => {
+  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[1], renewOnRefresh: true }]);
+  const button = p.root.querySelector(".u-account-refresh")!;
+  expect(button.getAttribute("title")).toBe(warning);
+  expect(button.getAttribute("aria-label")).toBe(warning);
+});
+
+it.each([true, false])("refreshes and requests renewal once on the warned account (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1], renewOnRefresh: true };
+  const p = await mount("en", compact, INSTANCES, [a]);
+  const button = p.root.querySelector(".u-account-refresh")!;
+  expect(button.getAttribute("title")).toContain("may use a little of your quota");
+  expect(button.getAttribute("aria-label")).toBe(button.getAttribute("title"));
+  const calls: unknown[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(done => { release = done; });
+  (globalThis as any).fetch = async (url: string, opts: RequestInit) => {
+    calls.push([url, JSON.parse(String(opts.body))]);
+    await wait;
+    return { ok: true, json: async () => ({ providers: [a], result: "pending" }) };
+  };
+  fire(button, "click"); await settle();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
+  release(); await settle(20);
+  expect(calls).toEqual([["/ui/accounts/usage-refresh?keys=2", { id: "claude:Han2", renewIfDue: true }]]);
+  expect(!!rowOf(p, "Han2")).toBe(compact);
+  const result = p.root.querySelector(".u-account-result")!;
+  expect(result.querySelector("button")).toBeFalsy();
+  expect(p.root.textContent).not.toContain("little of your quota");
+  expect(result.textContent).toContain("Renewal is still pending");
+});
+
+it.each([true, false])("keeps brief renewal feedback on the right account across other presses and stale polls (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, renewOnRefresh: true }, b = PROVIDERS[2]!;
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
+  intervals.mockRestore();
+  const posts: unknown[] = [];
+  let fail = false;
+  let providers: unknown[] = [a, b];
+  (globalThis as any).fetch = async (url: string, opts: RequestInit) => {
+    if (url.startsWith("/api/ai-usage")) return { ok: true, json: async () => ({ providers, fetchedAt: new Date().toISOString() }) };
+    const body = JSON.parse(String(opts.body));
+    posts.push(body);
+    const target = body.id === a.id ? a : b;
+    return { ok: !fail, json: async () => ({ providers: [target], result: target === a ? "pending" : null }) };
+  };
+  const refresh = async (index: number) => {
+    fire(p.root.querySelectorAll(".u-account-refresh")[index]!, "click"); await settle(20);
+  };
+  const pending = () => expect(p.root.textContent).toContain("Renewal is still pending");
+  await refresh(0);
+  pending();
+  await refresh(1);
+  pending();
+  expect(posts).toEqual([{ id: a.id, renewIfDue: true }, { id: b.id }]);
+  fail = true;
+  await refresh(1);
+  pending();
+  fail = false;
+  const poll = async (rows: unknown[]) => {
+    providers = rows;
+    tick(); await settle(20);
+  };
+  await poll([b, { ...a, via: "usage-signin", stale: true }]);
+  pending();
+  const buttons = p.root.querySelectorAll(".u-account-refresh");
+  expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
+  expect(buttons[1]!.getAttribute("title")).toContain("quota");
+  await refresh(1);
+  expect(posts.at(-1)).toEqual({ id: a.id, renewIfDue: true });
+  await poll([b, { ...a, via: "usage-signin" }]);
+  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
+  await refresh(1);
+  pending();
+  await poll([b]);
+  await poll([a, b]);
+  expect(p.root.querySelector(".u-account-result")).toBeFalsy();
+});
+
+it.each([true, false])("replaces the no-meters hint from the renewal response without a poll (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, renewOnRefresh: true, metrics: [], hint: "Saved credentials have no subscription meters." };
+  const p = await mount("en", compact, INSTANCES, [a]);
+  expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
+    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed",
+  }) }));
+  // The renewed meter starts a local rolling-window read. Keep that separate from the account refresh and reject a panel poll.
+  const read = (globalThis as any).fetch;
+  const windows: string[] = [];
+  (globalThis as any).fetch = (url: string, init: RequestInit) => {
+    if (!url.startsWith("/ui/usage-report?")) return post(url, init);
+    windows.push(url);
+    return read(url, init);
+  };
+  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  await settle(20);
+  expect(windows).toHaveLength(1);
+  expect(post).toHaveBeenCalledOnce();
+  expect(post.mock.calls[0]![0]).toBe("/ui/accounts/usage-refresh?keys=2");
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
+  expect(p.root.textContent).not.toContain("no subscription meters");
+  expect(p.root.textContent).toContain("60%");
+});
+
+it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {
+  const p = await mount("en", compact, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("add a usage sign-in in Settings");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
+});
+
+it("renders the local usage hint with the retained view dictionary", async () => {
+  // A tab opened before this feature has the shared dictionary but no new hint.
+  expect(i18n.t("view.usageAddSignin")).toBe("view.usageAddSignin");
+  const p = await mount("zh-TW", false, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
+  expect(p.root.textContent).toContain("新增用量登入");
+  expect(p.root.textContent).not.toContain("usageAddSignin");
+});
+
+it.each([true, false])("reports ordinary account presses even when meters do not change (compact %s)", async compact => {
+  const row = PROVIDERS[1]!;
+  const p = await mount("en", compact, INSTANCES, [row]);
+  const status = () => p.root.querySelector(".u-account-result")?.textContent;
+  let release!: () => void;
+  const wait = new Promise<void>(done => { release = done; });
+  let answer: object = { updated: true };
+  (globalThis as any).fetch = async () => {
+    await wait;
+    return { ok: true, json: async () => ({ providers: [row], result: null, ...answer }) };
+  };
+  const click = async () => { fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20); };
+  await click();
+  expect(status()).toBe("Updating…");
+  release(); await settle(20);
+  expect(status()).toBe("Usage updated.");
+  answer = { retryAfterSec: 17 }; await click();
+  expect(status()).toBe("Try refreshing again in 17 seconds.");
+  answer = { retryAfterSec: 1 }; await click();
+  expect(status()).toBe("Try refreshing again in 1 second.");
+  answer = { inProgress: true }; await click();
+  expect(status()).toBe("Another refresh is in progress.");
+  answer = { providers: [{ ...row, observedAt: new Date(2026, 1, 3, 4, 58).toISOString() }] }; await click();
+  expect(status()).toMatch(/Showing the reading from .*2026.*04:58/);
+  answer = { providers: [{ ...row, stale: true }] }; await click();
+  expect(status()).toContain("Couldn't refresh");
+});
+
+it("shows the local observation time instead of the later cache write in zh-TW", async () => {
+  const row = PROVIDERS[1]!;
+  const p = await mount("zh-TW", true, INSTANCES, [row]);
+  const at = new Date();
+  at.setHours(4, 58, 42, 993);
+  const saved = { ...row, stale: true, observedAt: at.toISOString(), cachedAt: new Date(at.getTime() + 950_000).toISOString() };
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [saved], result: null }) });
+  fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+  expect(p.root.querySelector(".u-account-result")?.textContent).toBe("顯示的是 04:58 的用量。");
+});
+
+it.each(["en", "zh-TW"] as const)("makes no claim of a recent read on sibling cooldown or failed 429 (%s)", async lang => {
+  const a = PROVIDERS[1]!, b = PROVIDERS[2]!;
+  const p = await mount(lang, true, INSTANCES, [a, b]);
+  const blocked = { ...a, status: "error", error: "Rate limited", metrics: [] };
+  (globalThis as any).fetch = async (_url: string, opts: RequestInit) => {
+    const first = JSON.parse(String(opts.body)).id === a.id;
+    return { ok: true, json: async () => ({ providers: [first ? blocked : b], retryAfterSec: first ? 90 : 89 }) };
+  };
+  for (const button of p.root.querySelectorAll(".u-account-refresh")) {
+    fire(button, "click"); await settle(20);
+  }
+  expect([...p.root.querySelectorAll(".u-account-result")].map(el => el.textContent)).toEqual(
+    [90, 89].map(n => lang === "en" ? `Try refreshing again in ${n} seconds.` : `請在 ${n} 秒後再重新整理。`));
+});
+
+it.each(["reading", "stale", "empty"])("keeps a result on reorder but removes it on a superseding %s poll", async mode => {
+  const a = { ...PROVIDERS[1]!, observedAt: "2026-01-01T04:58:00Z" }, b = PROVIDERS[2]!;
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const p = await mount("en", false, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
+  intervals.mockRestore();
+  let replacement: object = { ...a };
+  (globalThis as any).fetch = async (url: string) => ({ ok: true, json: async () => url.startsWith("/api/ai-usage")
+    ? { providers: [b, replacement], fetchedAt: new Date().toISOString() }
+    : { providers: [a], updated: mode !== "reading" } });
+  fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+  const status = () => p.root.querySelector(".u-account-result")?.textContent;
+  const initial = status();
+  expect(initial).toContain(mode === "reading" ? "Showing the reading" : "Usage updated");
+  tick(); await settle(20);
+  expect(status()).toBe(initial);
+  replacement = mode === "reading" ? { ...a, observedAt: "2026-01-02T04:58:00Z" }
+    : mode === "stale" ? { ...a, stale: true } : { ...a, metrics: [] };
+  tick(); await settle(20);
+  expect(status()).toBeUndefined();
+});
+
+describe("provider instructions on usage cards", () => {
+  const keys = USAGE_I18N_KEYS.filter(key => /^usage\.(hint|error)\./.test(key));
+  it.each(["en", "zh-TW"] as const)("renders every hint and error key in %s with only commands in code", async lang => {
+    expect(keys).toContain("usage.error.token_rejected");
+    expect(keys).toContain("usage.hint.claude_api_key");
+    const args = ["agy", "2", "3"];
+    const providers = keys.map(key => ({
+      id: key, name: key, metrics: [],
+      ...(key.startsWith("usage.error.")
+        ? { status: "error", error: "fallback", errorI18n: { key, args } }
+        : { status: "ok", hint: "fallback", hintI18n: { key, args } }),
+    }));
+    const p = await mount(lang, false, [], providers);
+    const cards = [...p.root.querySelectorAll(".u-provider")];
+    expect(cards).toHaveLength(keys.length);
+    for (const key of keys) {
+      const card = cards.find(el => el.querySelector(".u-head strong")?.getAttribute("title") === key)!;
+      const line = card.querySelector(key.startsWith("usage.error.") ? ".u-err" : ".note")!;
+      const text = args.reduce((s, a, i) => s.replaceAll(`{${i}}`, a), i18n.t(`view.${key}`));
+      expect(line.textContent, key).toBe(text.replaceAll("`", ""));
+      expect([...line.querySelectorAll("code")].map(el => el.textContent), key)
+        .toEqual(text.split("`").filter((_: string, i: number) => i % 2));
+    }
+  });
+
+  it("keeps fallback text inert, including markup and an unmatched backtick", async () => {
+    const hint = "Try `<img src=x>` or `grok login` and keep `";
+    const p = await mount("en", false, [], [
+      { ...PROVIDERS[0], metrics: [], status: "no-credentials", hint },
+      { ...PROVIDERS[1], metrics: [], status: "error", transient: true, error: hint },
+      { ...PROVIDERS[2], stale: true, cachedAt: new Date().toISOString(), staleCause: "error", hint },
+    ]);
+    expect(p.root.querySelectorAll(".u-provider code")).toHaveLength(6);
+    expect(p.root.querySelector(".u-provider .note img")).toBeNull();
+    expect(p.root.querySelector(".u-stale-detail")?.textContent).toBe("Try <img src=x> or grok login and keep `");
+    expect(p.root.querySelector(".u-stale")?.getAttribute("title")).toBe("Try <img src=x> or grok login and keep `");
+  });
+
+  it("formats the compact error and keeps its native tooltip plain", async () => {
+    const p = await mount("zh-TW", true, [], [{ ...PROVIDERS[0], status: "error", metrics: [],
+      error: "fallback", errorI18n: { key: "usage.error.token_rejected", args: ["agy"] } }]);
+    const note = p.root.querySelector(".u-crow-note")!;
+    expect(note.querySelector("code")?.textContent).toBe("agy");
+    expect(note.getAttribute("title")).toBe("Token 已被拒絕。請執行一次 agy 以更新登入。");
+  });
 });

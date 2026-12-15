@@ -177,6 +177,12 @@ export function createChatStore(deps) {
   function take(m, extra, touched) {
     if (!m || typeof m.instance !== "string") return;
     liveReplies.message(m, extra);
+    // Even while scrolled back, a late echo proves the server accepted a lost POST.
+    if (m.role === "user" && m.clientId) {
+      for (const attempt of reviews.values()) {
+        if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.markAccepted();
+      }
+    }
     // M-3272: scrolled back past what was unloaded at the newest end — the live message waits (the next page down, or
     // Jump to latest, brings it) and nothing is drawn below the reader meanwhile.
     const paging = s.paging[m.instance];
@@ -407,7 +413,10 @@ export function createChatStore(deps) {
     const ids = new Set((s.msgs[name] || []).map((m) => m.messageId).filter(Boolean)), clients = new Set(clientId ? [clientId] : []);
     const kept = list.filter((e) => !((e.messageId && ids.has(e.messageId)) || clients.has(e.clientId)));
     if (kept.length === list.length) return false;
-    for (const e of list) if (!kept.includes(e)) for (const f of e.files) freeUrl(f.url);
+    for (const e of list) if (!kept.includes(e)) {
+      e.finishReview?.(true); // The stream may beat the HTTP response.
+      for (const f of e.files) freeUrl(f.url);
+    }
     s.outgoing[name] = kept;
     return true;
   }
@@ -433,11 +442,12 @@ export function createChatStore(deps) {
     });
   }
   /** Upload one file, its progress told as it goes (XHR: fetch cannot report an upload's progress). */
-  async function uploadFile(target, file, onProgress) {
+  async function uploadFile(target, file, onProgress, signal) {
+    if (signal && signal.aborted) { const err = new Error("aborted"); err.name = "AbortError"; throw err; }
     const url = `/ui/upload?instance=${encodeURIComponent(target)}`;
     const X = deps.XMLHttpRequest;
     if (!X) {                                                            // no XHR given (a test): the whole file at once
-      const r = await deps.fetch(url, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-Agend-Filename": encodeURIComponent(file.name || "file") }, body: file });
+      const r = await deps.fetch(url, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-Agend-Filename": encodeURIComponent(file.name || "file") }, body: file, ...(signal ? { signal } : {}) });
       let body = {};
       try { body = await r.json(); } catch { /* not JSON */ }
       if (!r.ok || !body || typeof body.id !== "string") throw new Error(body && body.error ? `${file.name}: ${body.error}` : `${file.name}: upload failed (${r.status})`);
@@ -446,14 +456,19 @@ export function createChatStore(deps) {
     }
     // The CSRF header the page's fetch adds (agend-auth.js), added here too; a 401 ends the session as fetch's would.
     const csrf = globalThis.AgendAuth && typeof globalThis.AgendAuth.csrf === "function" ? await globalThis.AgendAuth.csrf().catch(() => null) : null;
+    if (signal && signal.aborted) { const err = new Error("aborted"); err.name = "AbortError"; throw err; }
     return new Promise((resolve, reject) => {
       const xhr = new X();
+      const onAbort = () => { try { xhr.abort(); } catch { /* already closed */ } };
+      const clean = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
       xhr.open("POST", url);
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.setRequestHeader("X-Agend-Filename", encodeURIComponent(file.name || "file"));
       if (csrf) xhr.setRequestHeader("X-Agend-CSRF", csrf);
       if (xhr.upload && onProgress) xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress(ev.loaded, ev.total); };
       xhr.onload = () => {
+        clean();
         let body = {};
         try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* not JSON */ }
         if (xhr.status === 401) globalThis.AgendAuth?.unauthorized?.();
@@ -463,30 +478,57 @@ export function createChatStore(deps) {
       // #4979: a browser does not send a file it can no longer read (changed after it was attached, moved, deleted); its
       // request fails as a dropped connection would. Reading one byte of it tells the two apart. Retry sends the same
       // copy, so the words point to Put back and attaching the current file.
-      const cutOff = () => { fileUnreadable(file).then((changedFile) => reject(new Error(`${file.name}: ${t(changedFile ? "chatUpload.fileUnreadable" : "chat.uploadNoConnection")}`))); };
+      const cutOff = () => { clean(); fileUnreadable(file).then((changedFile) => reject(new Error(`${file.name}: ${t(changedFile ? "chatUpload.fileUnreadable" : "chat.uploadNoConnection")}`))); };
       xhr.onerror = cutOff;
-      xhr.onabort = cutOff;
+      xhr.onabort = () => {
+        if (signal && signal.aborted) { clean(); const err = new Error("aborted"); err.name = "AbortError"; reject(err); return; }
+        cutOff();
+      };
       xhr.send(file);
     });
   }
+  const uploadAborts = new Map();
+  // A review uses the same ordered queue, without taking the composer draft, quote or files.
+  // A missing response is ambiguous. Keep the batch identity independently of its
+  // temporary bubble so the next send can use the server's clientId deduplication.
+  const reviews = new Map();
+  function forgetReview(owner) { reviews.delete(owner); }
+  function sendReview(target, owner, format, accepted, currentHead, locate) {
+    const { clientId, rows, head, positions } = owner.begin(newClientId(), currentHead, locate);
+    const text = format(rows, head, positions);
+    const attempt = { target, clientId, markAccepted() {
+      if (reviews.get(owner) !== attempt) return; // edited, discarded or already settled
+      reviews.delete(owner);
+      accepted?.();
+    } };
+    reviews.set(owner, attempt);
+    return new Promise(resolve => enqueue(target, { text, clientId, resolve(ok) {
+      if (ok) attempt.markAccepted();
+      resolve(ok);
+    } }));
+  }
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
-  function send(target) {
-    const txt = (s.drafts[target] || "").trim();
-    const files = (s.pendingFiles[target] || []).slice();
+  function send(target) { return enqueue(target, null); }
+  function enqueue(target, review) {
+    const txt = review ? review.text : (s.drafts[target] || "").trim();
+    const files = review ? [] : (s.pendingFiles[target] || []).slice();
     if ((!txt && !files.length) || !target) return;
-    const quote = s.replies[target];
+    const quote = review ? null : s.replies[target];
     const e = {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
-      ts: new Date().toISOString(), clientId: newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
+      ts: new Date().toISOString(), clientId: review?.clientId ?? newClientId(), replyTo: quote ? { boot: quote.boot, id: quote.id, sender: quote.sender, text: quote.text, media: quote.media } : undefined,
       quote, outgoing: { state: "queued" },
       files: files.map((f) => ({ file: f, name: f.name || "file", size: f.size || 0, type: f.type || "", url: objectUrl(f), loaded: 0, total: f.size || 0, state: "waiting", id: null })),
     };
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
-    editDraft(target);
-    s.drafts[target] = "";
-    s.pendingFiles[target] = [];
-    if (quote) delete s.replies[target];
+    if (review) e.finishReview = review.resolve;
+    else {
+      editDraft(target);
+      s.drafts[target] = "";
+      s.pendingFiles[target] = [];
+      if (quote) delete s.replies[target];
+    }
     changed(target, "msgs");
     changed(target);
     changed(target, "sent", { boot: e.boot, id: e.id });          // your own message: the thread goes to the bottom
@@ -507,24 +549,32 @@ export function createChatStore(deps) {
     s.waking[target] = s.instanceStatus[target] === "paused";
     changed(target, "msgs"); changed(target);
     let r;
+    const ac = e.files.length && typeof AbortController === "function" ? new AbortController() : null;
+    if (ac) uploadAborts.set(e.clientId, ac);
     try {
       for (const f of e.files) {
         if (f.id) continue;                                              // uploaded by an earlier try
+        if (!(s.outgoing[target] || []).includes(e)) return;
         f.state = "uploading"; f.loaded = 0; changed(target, "progress");
         let last = 0;
         const body = await uploadFile(target, f.file, (loaded, total) => {
           f.loaded = loaded; f.total = total || f.total;
           const at = deps.now ? deps.now() : Date.now();
           if (at - last > 60 || loaded >= f.total) { last = at; changed(target, "progress"); }
-        });
+        }, ac?.signal);
         f.id = body.id; f.state = "done"; f.loaded = f.total; changed(target, "progress");
       }
+      if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
+      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled while uploading
+      if (e.files.length) changed(target, "msgs");                       // hide Cancel once files are uploaded
       const body = { instance: target, message: e.text, clientId: e.clientId };
       const ids = e.files.map((f) => f.id);
       if (ids.length) body.attachments = ids;
       if (e.quote) body.replyTo = { boot: e.quote.boot, id: e.quote.id };
       r = await api("POST", "/ui/send", body);
     } catch (err) {
+      if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
+      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled meanwhile
       const f = e.files.find((x) => x.state === "uploading");
       if (f) f.state = "failed";
       // The browser's own words for a request that never reached the server (Chrome, Firefox, Safari): the page's.
@@ -534,6 +584,7 @@ export function createChatStore(deps) {
     if (!(s.outgoing[target] || []).includes(e)) return;                // deleted meanwhile
     if (r && !r.error && r.sent !== false) {
       e.outgoing = { state: "sent" };
+      e.finishReview?.(true);
       if (typeof r.messageId === "string") e.messageId = r.messageId;
       settleOutgoing(target);
       changed(target, "msgs"); changed(target);
@@ -553,6 +604,11 @@ export function createChatStore(deps) {
     e.outgoing = { state: "failed", error: localized && localized !== key ? localized : (r && r.error ? r.error : t("chat.disconnected")) };
     changed(target, "msgs"); changed(target);
     deps.toast(e.outgoing.error, false);
+    if (e.finishReview) {
+      // Keep the editable comments instead of also offering a second Retry on the bubble.
+      deleteOutgoing(target, e.clientId);
+      e.finishReview(false);
+    }
   }
   function canResend(target, message) {
     return message?.instance === target && message.role === "user" && message.delivery === "failed"
@@ -583,6 +639,18 @@ export function createChatStore(deps) {
     const list = s.outgoing[target] || [];
     const e = list.find((x) => x.clientId === clientId);
     if (!e || e.outgoing.state !== "failed") return;
+    for (const f of e.files) freeUrl(f.url);
+    s.outgoing[target] = list.filter((x) => x !== e);
+    changed(target, "msgs"); changed(target);
+  }
+  /** M-4524: cancel an uploading send before it posts (abort its XHR and drop its bubble). */
+  function cancelOutgoing(target, clientId) {
+    const list = s.outgoing[target] || [];
+    const e = list.find((x) => x.clientId === clientId);
+    if (!e || (e.outgoing.state !== "queued" && e.outgoing.state !== "sending")) return;
+    if (!e.files.some((f) => f.state !== "done")) return;
+    const ac = uploadAborts.get(clientId);
+    if (ac) { uploadAborts.delete(clientId); try { ac.abort(); } catch { /* already aborted */ } }
     for (const f of e.files) freeUrl(f.url);
     s.outgoing[target] = list.filter((x) => x !== e);
     changed(target, "msgs"); changed(target);
@@ -1028,7 +1096,7 @@ export function createChatStore(deps) {
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest,
-    uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
+    uploadFile, send, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name),

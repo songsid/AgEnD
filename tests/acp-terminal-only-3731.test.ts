@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, beforeAll } from "vitest";
 import { IpcClient } from "../src/channel/ipc-bridge.js";
 import { AcpAdapter } from "../src/adapters/acp/acp-adapter.js";
 import { AcpStepStore } from "../src/adapters/acp/steps.js";
@@ -423,6 +423,8 @@ describe("the fleet answers terminal-only commands for an ACP instance instead o
     };
     return new TopicCommands(ctx as never);
   };
+  // The fleet module is large: loaded once up front, so a loaded machine never turns these into timeouts.
+  beforeAll(async () => { await import("../src/fleet-manager.js"); }, 120_000);
   const fleetManager = async (acp: boolean, backend = "grok", runner?: unknown) => {
     const { FleetManager } = await import("../src/fleet-manager.js");
     const fm = Object.create(FleetManager.prototype) as any;

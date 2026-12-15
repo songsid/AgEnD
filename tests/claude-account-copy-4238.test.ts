@@ -171,26 +171,36 @@ describe("M-4238 the real 2.1.339 account question", () => {
     daemon.emit("dialog_answer_logged", events[0]);
     expect(insert).toHaveBeenCalledWith("worker", "claude_account_copied", { to: "profile-b" });
     expect(LOG_EVENT_TYPES.has("claude_account_copied")).toBe(true);
-    // M-4417 (Prism #5144): the logged answer says nothing in the chat; only the screen's proof does.
+    // Logging an answer never sends a chat notice.
     daemon.emit("dialog_answer_logged", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
     expect(ctx.notifyInstanceTopic).not.toHaveBeenCalled();
   });
 });
 
-describe("M-4417 (Prism #5144) the chat line: after proof, and the account only in the agent's own topic", () => {
-  function lifecycle(instance: Record<string, unknown>, classic = false, route?: "web" | "topic" | "classic" | "fallback" | "none") {
-    const notifyInstanceTopic = vi.fn();
+describe("M-4505 Claude account copies stay in the Log tab", () => {
+  it.each([
+    ["topic", { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true }],
+    ["topic", { account: CROSS, recorded: false }],
+    ["classic", { account: CROSS, recorded: false }],
+    ["web", { account: CROSS, recorded: false }],
+    ["fallback", { account: CROSS, recorded: false }],
+    ["none", { recorded: false }],
+  ] as const)("logs a confirmed copy once without notifying %s", (route, detail) => {
+    const notifyInstanceTopic = vi.fn(), insert = vi.fn();
     const ctx = {
-      fleetConfig: { instances: { worker: { backend: "claude-code", ...instance } }, defaults: {} },
-      logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert: vi.fn() }, isPlannedRestart: () => false, notifyInstanceTopic,
-      isClassicInstance: () => classic, ...(route ? { instanceNoticeRoute: () => route } : {}), webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
+      fleetConfig: { instances: { worker: { backend: "claude-code", topic_id: 42 } }, defaults: {} },
+      logger: { info() {}, warn() {}, error() {}, debug() {} }, eventLog: { insert }, isPlannedRestart: () => false, notifyInstanceTopic,
+      isClassicInstance: () => route === "classic", instanceNoticeRoute: () => route,
+      webhookEmit: vi.fn(), clearCancelButton: vi.fn(), checkModelFailover() {}, restartSingleInstance: async () => {},
       getInstanceDir: (n: string) => `/nonexistent/${n}`,
     } as unknown as LifecycleContext;
     const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle: vi.fn() });
     new InstanceLifecycle(ctx).attachIncidentHandlers("worker", daemon as any);
-    daemon.emit("dialog_answer_confirmed", { name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } });
-    return String(notifyInstanceTopic.mock.calls.at(-1)?.[1] ?? "");
-  }
+    daemon.emit("dialog_answer_confirmed", { name: "worker", event: "claude_account_copied", detail });
+    expect(insert.mock.calls).toEqual([["worker", "claude_account_copied", detail]]);
+    expect(notifyInstanceTopic).not.toHaveBeenCalled();
+  });
+
   it("no fresh proof: the Log tab says the answer was given but the copy not confirmed; nothing in the chat", () => {
     const notifyInstanceTopic = vi.fn(), insert = vi.fn();
     const ctx = {
@@ -205,21 +215,6 @@ describe("M-4417 (Prism #5144) the chat line: after proof, and the account only 
     expect(insert).toHaveBeenCalledWith("worker", "claude_account_copy_unconfirmed", { account: CROSS, recorded: false });
     expect(notifyInstanceTopic).not.toHaveBeenCalled();
     expect(LOG_EVENT_TYPES.has("claude_account_copy_unconfirmed")).toBe(true);
-  });
-
-  it("the notice really goes to the agent's own fleet topic: the account is named", () => {
-    expect(lifecycle({ topic_id: 42 }, false, "topic")).toContain(`AgEnD copied it to ${CROSS} and continued there`);
-  });
-  it.each([
-    ["a ClassicBot room", { topic_id: 42 }, true, "classic"],
-    ["no topic (the fleet-wide fallback)", {}, false, "fallback"],
-    ["a topic id with no group: routed to the fleet-wide fallback", { topic_id: 42 }, false, "fallback"],
-    ["the web chat (a web-only fleet)", {}, false, "web"],
-    ["a context that cannot say where it posts", { topic_id: 42 }, false, undefined],
-  ] as const)("%s: the line without the account", (_n, instance, classic, route) => {
-    const text = lifecycle(instance, classic, route);
-    expect(text).toContain("the account Claude Code uses now");
-    expect(text).not.toContain(CROSS);
   });
 });
 
@@ -359,13 +354,13 @@ describe("M-4238 one key per screen through the real daemon", () => {
     daemon.submitSystemPaste = vi.fn(async () => true);
     vi.spyOn(daemon, "paneLiveness").mockResolvedValue("alive");
     const logged: unknown[] = [];
-    // M-4417 (Prism #5144): an answer with a proof is reported once proved (the Log tab's line and the chat's).
+    // M-4417 (Prism #5144): an answer with a proof is reported once proved (the Log tab's line).
     daemon.on("dialog_answer_confirmed", (e: unknown) => logged.push(e));
     // Fable #5144: and never as a plain "logged" answer (that is the Log tab's "copied" line without proof).
     const plain: unknown[] = [], unconfirmed: unknown[] = [];
     daemon.on("dialog_answer_logged", (e: unknown) => plain.push(e));
     daemon.on("dialog_answer_unconfirmed", (e: unknown) => unconfirmed.push(e));
-    return { daemon, dir, state, keys, logged, plain, unconfirmed };
+    return { daemon, dir, state, keys, logged, plain, unconfirmed, logger };
   }
   async function startupScan(daemon: any, budgetMs: number) {
     let verdict: boolean | undefined;
@@ -394,15 +389,17 @@ describe("M-4238 one key per screen through the real daemon", () => {
 
   it("startup: the captured walk gets exactly Down, Down, Enter, Up, Enter; logged once, record spent", async () => {
     vi.useFakeTimers();
-    const { daemon, dir, state, keys, logged } = rig({ advance: true });
+    const { daemon, dir, state, keys, logged, logger } = rig({ advance: true });
     await startupScan(daemon, 30_000);
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: ACCOUNT, recorded: true }),
+      "Answered a CLI dialog: claude_account_copied");
     expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
   });
 
-  it("M-4417 (Prism #5144): the chat's proof — confirmed once \"Copied to <account>.\" shows; none when Enter leaves the dialog open", async () => {
+  it("M-4417 (Prism #5144): the Log tab's proof — confirmed once \"Copied to <account>.\" shows; none when Enter leaves the dialog open", async () => {
     vi.useFakeTimers();
     const ok = rig({ advance: true });
     const confirmed: unknown[] = [];

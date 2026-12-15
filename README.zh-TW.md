@@ -6,6 +6,7 @@
   <p align="center">
     <a href="https://songsid.github.io/AgEnD"><img src="https://img.shields.io/badge/Website-songsid.github.io/AgEnD-blue" alt="Website"></a>
     <a href="https://www.npmjs.com/package/@songsid/agend"><img src="https://img.shields.io/npm/v/@songsid/agend" alt="npm"></a>
+    <a href="https://www.npmjs.com/package/@songsid/agend"><img src="https://img.shields.io/npm/dm/@songsid/agend" alt="npm downloads"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
     <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D%2022.14.0-green.svg" alt="Node.js >= 22.14.0"></a>
   </p>
@@ -51,7 +52,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 🚀 **Fleet 管理** — 一個 bot、N 個專案。每個 Telegram forum topic 或 Discord 頻道，就是一個獨立的 agent session。
 
-🔄 **多後端支援** — Claude Code、Codex、OpenCode、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
+🔄 **多後端支援** — Claude Code、Codex、OpenCode 1.x、OpenCode 2、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
 
 💬 **網頁聊天與儀表板** — 傳 `/web`，用一次性登入碼登入：在這台電腦上，或透過臨時公開連結從手機登入。每個 agent 的網頁聊天和它的頻道是同一段對話，可以傳檔案、預覽圖片與 HTML、按 Stop 中止，也支援回覆按鈕和投票。旁邊還有每個終端機的即時 **View**、fleet 頁面和設定；fleet 也可以只靠瀏覽器運作。詳見[網頁 dashboard 指南](docs/web-dashboard.zh-TW.md)。
 
@@ -183,7 +184,17 @@ graph LR
 
 **也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode 與 Muse 只能安裝；Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
 
-**已測試的 CLI 版本（AgEnD 2.3.0）**：Claude Code 2.1.308、Grok CLI 1.0.67 經過與 AgEnD 的完整檢查。Muse 1.4.12-R6909.1 以隔離的 echo/mock 檢查了輸入框、提示列與信任對話；空輸入框灰色提示的測試畫面是重建的。Kiro CLI 到 2.33.0；更新的 kiro-cli 仍可啟動，但會提醒尚未測試。Codex 0.163.0（檢查了套件、復原與額度處理）。Antigravity（agy）1.3.6。OpenCode 1.18.34。新的 CLI 版本每天都會檢查，所以更新的版本可能已經可以用；不過新版本可能改變畫面，AgEnD 只在實際測過後才列出支援的版本。
+**AgEnD 2.4.4 已檢查的 CLI 版本**
+
+| CLI | 版本 |
+| --- | --- |
+| Claude Code | 2.1.346 |
+| Codex | 0.177.3 |
+| Kiro CLI | 3.10.2 |
+| Antigravity (agy) | 1.5.30 |
+| Grok CLI | 1.0.106 |
+| Muse | 1.4.28-R10562.1 |
+| OpenCode | 1.19.6 |
 
 ## 系統需求
 

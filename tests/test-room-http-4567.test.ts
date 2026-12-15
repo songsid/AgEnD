@@ -5,7 +5,7 @@
  * the host page's gesture header for an in-game interaction.
  */
 import { request, type IncomingHttpHeaders, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 interface Res { status: number; headers: IncomingHttpHeaders; body: string }
-function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<Res> {
+function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string | Buffer): Promise<Res> {
   return new Promise((resolve, reject) => {
     const r = request({ host: "127.0.0.1", port, method, path, headers }, res => {
       const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c));
@@ -492,12 +492,88 @@ describe("scene split assets and private catalog", () => {
     stand: { src: marker, frames: 1, w: 1, h: 1, row: 0, col: 0, fps: 0 },
   } } }, files: { [asset]: pixel, [marker]: pixel } };
 
-  function markup(sha: string, catalog = false) {
-    const files = [asset, marker];
+  function markup(sha: string, catalog = false, files = [asset, marker]) {
     return `<script id="content" type="application/json">${JSON.stringify({ artwork: { packId: "example-common",
       atlas: asset, versionTag: marker, files, packageSet: { ...(catalog ? { version: 2 } : {}), legacyId: "example",
         members: [{ id: "example-common", label: "Shared", sha, versionTag: marker, files }] } } })}</script>`;
   }
+
+  it.each([false, true])("serves only the selected Office member's font (multiPack=%s)", async multiPack => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const invoke = (method: string, path: string, data?: unknown) =>
+        raw(f.port, method, path, method === "GET" ? alice.read : alice.write, data === undefined ? undefined : JSON.stringify(data));
+      const fontFile = "fonts/title.woff2";
+      const files = { ...bundle.files, [fontFile]: readFileSync("src/ui/shared/fonts/inter.woff2").toString("base64") };
+      const saved = f.fm.officeSkins.add({ ...bundle, files, fontFile }, "test");
+      const sha = saved.pack.sha;
+      expect(f.fm.packSets.put({ id: "example", name: "Example", members: [{ pack: "example-common", sha }] }).ok).toBe(true);
+      const html = markup(sha, false, Object.keys(files));
+      const path = "/ui/scenes/" + body(await invoke("POST", "/ui/scenes", { html, manifest: {}, name: "Room" })).id;
+      const version = body(await invoke("GET", path)).sha256;
+      const base = path + "/asset?name=" + encodeURIComponent(fontFile) + (multiPack ? "&v=" + version : "");
+      const url = base + "&kind=font";
+      expect((await invoke("GET", url)).status).toBe(404);
+      await invoke("PUT", path + "/settings", multiPack ? { features: { multiPack: true } } : { packSet: "example" });
+      const served = await invoke("GET", url);
+      expect(served.status).toBe(200);
+      expect(served.headers["content-type"]).toBe("font/woff2");
+      expect(served.headers["x-content-type-options"]).toBe("nosniff");
+      expect(served.headers["content-security-policy"]).toContain("sandbox");
+      expect(served.body.startsWith("wOF2")).toBe(true);
+      expect((await invoke("GET", base)).status).toBe(404);
+      expect((await invoke("GET", url.replace(encodeURIComponent(fontFile), encodeURIComponent(asset)))).status).toBe(404);
+      if (multiPack) expect((await invoke("GET", url.replace(version, "old"))).status).toBe(409);
+      f.fm.officeSkins.remove("example-common");
+      const changed = Buffer.from(files[fontFile], "base64");
+      changed[50] = changed[50]! ^ 1;
+      const replaced = f.fm.officeSkins.add({ ...bundle, files: { ...files, [fontFile]: changed.toString("base64") }, fontFile }, "test");
+      expect(replaced.ok).toBe(true);
+      expect(replaced.pack.sha).not.toBe(sha);
+      expect((await invoke("GET", url)).status).toBe(404);
+    } finally { await f.stop(); }
+  });
+
+  it("serves a private font only on the owner’s current pinned scene and only as a font", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const invoke = (method: string, path: string, data?: unknown, who = alice) =>
+        raw(f.port, method, path, method === "GET" ? who.read : who.write, data === undefined ? undefined : JSON.stringify(data));
+      const fontFile = "fonts/title.woff2";
+      const files = { ...bundle.files, [fontFile]: readFileSync("src/ui/shared/fonts/inter.woff2").toString("base64") };
+      const upload = { ...bundle, files, fontFile };
+      expect(f.fm.officeSkins.add(upload, "test").ok).toBe(true);
+      const create = async (sha: string) => {
+        const html = markup(sha, true, Object.keys(files));
+        const path = "/ui/scenes/" + body(await invoke("POST", "/ui/scenes", { html, manifest: {}, name: "Room" })).id;
+        await invoke("PUT", path + "/settings", { features: { assetCatalog: true } });
+        return path;
+      };
+      const put = (path: string) => invoke("POST", path + "/asset-library", upload);
+      const seed = await create("0".repeat(32));
+      const sha = body(await put(seed)).sha;
+      expect(sha).toMatch(/^[0-9a-f]{32}$/);
+      const path = await create(sha);
+      const version = body(await invoke("GET", path)).sha256;
+      const base = path + "/asset?name=" + encodeURIComponent(fontFile);
+      const url = base + "&kind=font&v=" + version;
+      expect((await invoke("GET", url)).status).toBe(404);
+      expect((await put(path)).status).toBe(200);
+      expect((await invoke("GET", base + "&kind=font")).status).toBe(409);
+      expect((await invoke("GET", base + "&v=" + version)).status).toBe(404);
+      expect((await invoke("GET", url, undefined, bob)).status).toBe(404);
+      const served = await invoke("GET", url);
+      expect(served.status).toBe(200);
+      expect(served.headers["content-type"]).toBe("font/woff2");
+      expect(served.headers["x-content-type-options"]).toBe("nosniff");
+      expect(served.body.startsWith("wOF2")).toBe(true);
+      await invoke("PUT", path + "/settings", { features: { assetCatalog: false } });
+      expect((await invoke("GET", url)).status).toBe(404);
+    } finally { await f.stop(); }
+  });
 
   it("separates all-off, fleet suite and owner-only catalog while preserving pinned bytes", async () => {
     const f = await fleet();
@@ -586,6 +662,82 @@ describe("scene dialogue admission", () => {
 
 describe("a conversation with one of an agent's characters (talkCharacter, off by default)", () => {
   const CAST = { ...MANIFEST, characters: [{ id: "clerk", label: "Shop clerk" }, { id: "guard", label: "Gate guard" }] };
+  const drawing = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+
+  it.each([
+    { mode: "the same character", talkCharacter: true },
+    { mode: "talkCharacter off", talkCharacter: false },
+  ])("refuses a photo during an active turn with $mode, then accepts it when idle", async ({ talkCharacter }) => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const delivered: unknown[] = [];
+      f.fm.instanceIpcClients.set("alpha", { connected: true, send: (m: unknown) => { delivered.push(m); return true; } });
+      const invoke = (method: string, path: string, data: unknown) => raw(f.port, method, path, alice.write, JSON.stringify(data));
+      const market = body(await invoke("POST", "/ui/scenes", { name: "Market", html: "<p>Market</p>", manifest: CAST }));
+      const settings = await invoke("PUT", `/ui/scenes/${market.id}/settings`, { features: { talkDock: true, talkCharacter } });
+      expect(settings.status, settings.body).toBe(200);
+      const { session } = body(await invoke("POST", "/ui/scene-sessions", { scene: market.id, boot: BOOT, members: ["alpha"] }));
+      const scene = talkCharacter ? { session, character: "clerk" } : { session };
+      const first = await invoke("POST", "/ui/send", { instance: "alpha", message: "price?", scene });
+      expect(first.status, first.body).toBe(200);
+      const turn = { messageId: body(first).messageId, generation: 1, serial: 1 };
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => turn });
+      expect(f.fm.sceneTurnCharacter("alpha")).toBe(talkCharacter ? "clerk" : null);
+
+      const upload = await raw(f.port, "POST", "/ui/upload?instance=alpha", { ...alice.write, "content-type": "image/png",
+        "x-agend-filename": "drawing.png", "content-length": String(drawing.length) }, drawing);
+      expect(upload.status, upload.body).toBe(200);
+      const send = () => invoke("POST", "/ui/send", { instance: "alpha", message: "", attachments: [body(upload).id], scene });
+      const before = delivered.length;
+      const busy = await send();
+      expect([busy.status, body(busy).error]).toEqual([409, "character_busy"]);
+      expect(delivered).toHaveLength(before);
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)?.messageId).toBe(turn.messageId);
+
+      f.fm.daemons.delete("alpha");
+      const idle = await send();
+      expect(idle.status, idle.body).toBe(200);
+      expect(delivered).toHaveLength(before + 1);
+    } finally { await f.stop(); }
+  });
+
+  it("sends only chat photos from a live dialogue, under the selected character", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const delivered: any[] = [];
+      f.fm.instanceIpcClients.set("alpha", { connected: true, send: (m: any) => { delivered.push(m); return true; } });
+      const invoke = (method: string, path: string, data: unknown) => raw(f.port, method, path, alice.write, JSON.stringify(data));
+      const scene = body(await invoke("POST", "/ui/scenes", { name: "Market", html: "<p>Market</p>", manifest: CAST }));
+      await invoke("PUT", `/ui/scenes/${scene.id}/settings`, { features: { talkDock: true, talkCharacter: true } });
+      const session = body(await invoke("POST", "/ui/scene-sessions", { scene: scene.id, boot: BOOT, members: ["alpha"] })).session;
+      const upload = async (data: Buffer) => {
+        const result = await raw(f.port, "POST", "/ui/upload?instance=alpha", { ...alice.write, "content-type": "image/png",
+          "x-agend-filename": "drawing.png", "content-length": String(data.length) }, data);
+        expect(result.status, result.body).toBe(200);
+        return body(result).id;
+      };
+      const photo = await upload(drawing);
+      const doc = await upload(Buffer.from("not a picture"));
+      const send = (attachments: string[], extra = {}) => invoke("POST", "/ui/send", { instance: "alpha", message: "",
+        attachments, scene: { session, character: "clerk", ...extra } });
+      expect((await send([photo], { interaction: "pat" })).status).toBe(400);
+      expect((await send([photo], { character: "unknown" })).status).toBe(400);
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => ({ messageId: "busy", generation: 1, serial: 1 }) });
+      expect((await send([photo])).status).toBe(409);
+      f.fm.daemons.delete("alpha");
+      expect((await send([photo, doc])).status).toBe(400);
+      expect(delivered).toHaveLength(0);
+      const result = await send([photo]);
+      expect(result.status, result.body).toBe(200);
+      expect(delivered.at(-1).content).toContain("Shop clerk");
+      expect(delivered.at(-1).content).toContain("[📷 Image:");
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)).toMatchObject({ role: "user", character: "clerk", attachments: [{ kind: "photo", id: photo }] });
+      expect((await send([photo])).status).toBe(400);
+    } finally { await f.stop(); }
+  });
+
   it("off: a send or dialogue naming a character is refused and a plain send is as before; on: the agent is told the character and both sides of its turn keep it", async () => {
     const f = await fleet();
     try {

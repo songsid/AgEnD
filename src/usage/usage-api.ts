@@ -34,6 +34,7 @@ export interface UsageApiContext {
   readonly logger: Logger;
   /** Providers used by running or paused fleet/Classic instances. */
   getActiveUsageProviderIds?(): ReadonlySet<string>;
+  accountUsageForPanel?(req: IncomingMessage, url: URL, rows: ProviderUsage[]): ProviderUsage[];
 }
 
 /**
@@ -143,6 +144,9 @@ type UsageOwner = { configKey: string | null; museRevision: number };
 const sameOwner = (a: UsageOwner, b: UsageOwner) =>
   a.configKey !== null && a.configKey === b.configKey && a.museRevision === b.museRevision;
 let inflight: { promise: Promise<UsagePayload>; owner: UsageOwner } | null = null;
+const accountForcedAt = new Map<string, number>();
+const preparingVendors = new Set<string>();
+let accountRead: Promise<void> | null = null;
 let lastForcedFetchStartedAt: number | null = null;
 /**
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
@@ -164,6 +168,9 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   cache = null;
   configKeyMemo = null;
   inflight = null;
+  accountForcedAt.clear();
+  preparingVendors.clear();
+  accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
   lastGoodFile = null;
@@ -254,6 +261,7 @@ const TRANSIENT_ERROR_PATTERNS = [
 ];
 
 function isTransientFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return p.status === "error"
     && TRANSIENT_ERROR_PATTERNS.some(re => re.test(p.error ?? ""));
 }
@@ -268,6 +276,7 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
 function isExpiredFailure(p: ProviderUsage): boolean {
+  if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
     || /expired|unauthori[sz]ed|\b401\b|\b403\b|invalid api key|token (?:was )?(?:rejected|revoked)/i.test(p.error ?? "");
 }
@@ -324,7 +333,12 @@ function ageMetric(m: UsageMetric, now: number): UsageMetric {
 function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage | null {
   const good = lastGood.get(p.id);
   if (!good || now - good.at >= LAST_KNOWN_MAX_MS) return null;
-  try { return lastKnownRow(p, good, now, cause, hint); } catch { return null; }   // never break the read: the error row stands
+  try {
+    const row = lastKnownRow(p, good, now, cause, hint);
+    // Check the grant before caching or notifying observers, as well as at display time.
+    if (p.via === "usage-signin" && (row.via !== p.via || redactManagedClaudeUsage(row, now) !== row)) return null;
+    return row;
+  } catch { return null; }   // never break the read: the error row stands
 }
 function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: UsageStaleCause, hint: Pick<ProviderUsage, "hint" | "hintI18n">): ProviderUsage {
   const { hint: _hint, hintI18n: _hintI18n, profile: _profile, defaultLogin: _defaultLogin, noAgents: _noAgents, backend: _backend, ...row } = good.provider;
@@ -349,7 +363,8 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
   const now = Date.now();
   loadLastGood(now);
   let changed = false;
-  const providers = payload.providers.map(p => {
+  const providers = payload.providers.map(({ retryAfterSec, ...p }) => {
+    if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
     if (p.status === "ok" && p.metrics.length > 0) {
       lastGood.set(p.id, { at: now, provider: p });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
@@ -362,7 +377,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
-    if (p.status === "error" && /rate.?limit/i.test(p.error ?? "")) {
+    if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
       const retryAfterMatch = p.hint?.match(/^retry-after:(\d+)$/);
       if (retryAfterMatch) {
@@ -411,11 +426,11 @@ function hasTransientEmpty(payload: UsagePayload): boolean {
 
 function json(res: ServerResponse, code: number, body: unknown): void {
   res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  if(body&&typeof body==="object"&&Array.isArray((body as UsagePayload).providers))body={...body,providers:(body as UsagePayload).providers.map(redactManagedClaudeUsage)};
   res.end(JSON.stringify(body));
 }
 
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
+  while (accountRead) await accountRead;
   // A user's first force refresh must work even immediately after an automatic
   // fetch (notably when Kiro refreshed its token just after that fetch). Only
   // repeated force requests are floored to protect vendor endpoints.
@@ -423,7 +438,8 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   // Within a Retry-After window, even a force refresh must use the cache.
   const anyBackoffActive = retryAfterUntil.size > 0
     && [...retryAfterUntil.values()].some(until => until > now);
-  const effectiveForce = !anyBackoffActive && force && (
+  const accountCooling = [...accountForcedAt.values()].some(at => now - at < FORCE_FLOOR_MS);
+  const effectiveForce = !anyBackoffActive && !accountCooling && force && (
     lastForcedFetchStartedAt === null
     || now - lastForcedFetchStartedAt >= FORCE_FLOOR_MS
   );
@@ -509,7 +525,9 @@ export async function refreshUsageAfterSignIn(onFetched?: () => void): Promise<b
     await usage(true, false).catch(() => undefined);
     if (cache !== before) { try { onFetched?.(); } catch { /* the page reads again on its own */ } return true; }   // a new snapshot was stored: a vendor read really ran
     // Not fetched: inside the floor or a Retry-After window. Only the floor ends by itself within seconds.
-    const now = Date.now(), floorLeft = lastForcedFetchStartedAt === null ? 0 : FORCE_FLOOR_MS - (now - lastForcedFetchStartedAt);
+    const now = Date.now();
+    const lastForce = Math.max(lastForcedFetchStartedAt ?? -Infinity, ...accountForcedAt.values());
+    const floorLeft = FORCE_FLOOR_MS - (now - lastForce);
     const backoff = [...retryAfterUntil.values()].some(until => until > now);
     if (floorLeft > 0 && !backoff && !signInRefreshTimer) {
       signInRefreshTimer = setTimeout(() => { signInRefreshTimer = null; void refreshUsageAfterSignIn(onFetched); }, floorLeft + 250);
@@ -528,8 +546,107 @@ export function clearUsageSignInRefreshForTests(): void { if (signInRefreshTimer
  * second entry point that bypassed it would defeat that.
  */
 export async function getUsageSnapshot(force = false, providerIds?: Iterable<string>, opts: { allowStale?: boolean } = {}): Promise<UsagePayload> {
-  const payload=withCapacity(filterUsageProviders(reageStale(await usage(force, opts.allowStale === true), Date.now()), providerIds, { hostLogins: true }));
-  return {...payload,providers:payload.providers.map(redactManagedClaudeUsage)};
+  return projectUsage(await usage(force, opts.allowStale === true), providerIds);
+}
+
+function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): UsagePayload {
+  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true }));
+  return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
+}
+
+/** Refresh only a visible login. A partial read cannot advance the snapshot clock or
+ * record observations for other accounts. Serialize against the ordinary vendor round. */
+export async function refreshUsageAccount(
+  id: string, active: () => Iterable<string>, current: () => boolean,
+  beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
+): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true } | null> {
+  const pressedAt = Date.now();
+  while (accountRead || inflight) await (accountRead ?? inflight!.promise);
+  if (!cache) return null;
+  let snapshot = cache;
+  const owns = (candidate = snapshot) => {
+    configKeyMemo = null;
+    return current() && candidate === cache && sameOwner(snapshot.owner, candidate.owner) && sameOwner(snapshot.owner,
+      { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+  };
+  if (!owns()) return null;
+  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active()).providers.find(p => p.id === id);
+  const row = visible();
+  if (!row) return null;
+  const now = Date.now();
+  const vendor = id.split(":")[0]!;
+  for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
+  const retryEnd = () => {
+    let end = -Infinity;
+    for (const [key, until] of retryAfterUntil) if (key.split(":")[0] === vendor) end = Math.max(end, until);
+    return end;
+  };
+  const floorEnd = () => (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS;
+  const limited = (row: ProviderUsage) => {
+    const end = Math.max(floorEnd(), (accountForcedAt.get(vendor) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
+    return { row, retryAfterSec: Math.max(1, Math.ceil((end - Date.now()) / 1000)) };
+  };
+  const waitUntil = floorEnd();
+  if (preparingVendors.has(vendor)) return { row, inProgress: true };
+  if (accountForcedAt.has(vendor) || retryEnd() > now) return limited(row);
+  // A forced full read throttles meter GETs. It didn't perform the user's
+  // explicit renewal, so allow that step and wait out the floor outside the slot.
+  if (now < waitUntil && !beforeRead) return limited(row);
+  if (now >= waitUntil) accountForcedAt.set(vendor, now);
+  // A slow sign-in check reserves only its vendor. Cached reads and other
+  // vendors can proceed until we actually need the shared provider slot.
+  let checked = false;
+  if (beforeRead) {
+    preparingVendors.add(vendor);
+    try {
+      // A poll during status can replace the object without changing who
+      // owns the row. Check the live session and latest visibility before fallback.
+      const outcome = await beforeRead(row, () => {
+        const latest = cache;
+        return !!latest && owns(latest) && !!visible(latest);
+      });
+      checked = !!outcome;
+      if (now < waitUntil && checked && outcome !== "skip-status") {
+        accountForcedAt.set(vendor, Date.now());
+        const remaining = waitUntil - Date.now();
+        if (outcome === "renewed" && remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      }
+      // A full round or another account read may have started during renewal.
+      while (accountRead || inflight) await (accountRead ?? inflight!.promise);
+      // A background round can have read this account before the new grant
+      // landed. Only a completed renewal may rejoin its replacement snapshot.
+      if (outcome === "renewed" && cache && sameOwner(snapshot.owner, cache.owner)) snapshot = cache;
+      if (!owns()) return null;
+      const latest = visible();
+      if (!latest) return null;
+      if ((now < waitUntil && outcome !== "renewed") || Date.now() < floorEnd() || retryEnd() > Date.now()) return limited(latest);
+    } finally {
+      preparingVendors.delete(vendor);
+    }
+    accountForcedAt.set(vendor, Date.now());
+  }
+  const read = Promise.resolve().then(async () => {
+    if (!owns() || !visible()) return;
+    const result = await fetchAllUsage(undefined, id, checked);
+    if (!owns()) return;
+    const [fresh] = withStaleFallback(result).providers;
+    snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
+      p.id !== id ? [p] : fresh ? [fresh] : []) };
+    const until = retryAfterUntil.get(id);
+    if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
+  });
+  accountRead = read.catch(() => {}).finally(() => { accountRead = null; });
+  await read;
+  const final = owns() && visible();
+  if (!final) return null;
+  const completedAt = Date.now();
+  if (retryEnd() > completedAt) return limited(final);
+  // A statusline can be served again on a successful read. Its own observation
+  // clock wins. Only a direct meter response can use the fetch completion time.
+  const observed = final.observedAt === undefined ? completedAt : Date.parse(final.observedAt);
+  const updated = final.status === "ok" && final.metrics.length > 0 && !final.stale && !final.transient
+    && observed > pressedAt && observed <= completedAt;
+  return updated ? { row: final, updated: true } : { row: final };
 }
 
 // ── #3066 §1: the measured capacity of each weekly quota, attached when served (never cached or persisted) ──
@@ -824,7 +941,13 @@ export function handleUsageRequest(
   // #1585: the panel opens from the last snapshot at once (refreshing behind it); never a browser or proxy cache — the
   // snapshot lives in this process, behind the same gate as every read, and goes when a request may not see it.
   getUsageSnapshot(usageForce(req, url), ctx.getActiveUsageProviderIds?.(), { allowStale: true })
-    .then(payload => json(res, 200, usagePayloadForKeys(payload, usageKeysGeneration(url))))
+    .then(payload => {
+      // Managed redaction rebuilds empty and statusline rows. Apply the
+      // session-only renewal warning last, outside the shared snapshot.
+      const safe = payload.providers.map(p => redactManagedClaudeUsage(p));
+      const providers = ctx.accountUsageForPanel?.(req, url, safe) ?? safe;
+      json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
+    })
     .catch(err => {
       ctx.logger.debug({ err }, "ai-usage fetch failed");
       json(res, 500, { error: String((err as Error)?.message ?? err) });

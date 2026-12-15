@@ -21,8 +21,9 @@ import { attemptDir, defaultJournalIo, journalDir, openAttempt, readAttemptRecor
 import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from "./update-package-restore.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { REPLACED_DIR, restoreHome } from "./update-restore.js";
-import { isAgentSecretUserState } from "./update-snapshot-scope.js";
+import { preserveOnRestore } from "./update-snapshot-scope.js";
 import { carrySchedulerRuns } from "./update-goback-scheduler.js";
+import { linuxAssignmentRefusal } from "./linux-runtime-downgrade.js";
 import { accessPlanRefusal, keepWithdrawnFleetAccess } from "./update-goback-fleet-access.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
@@ -105,6 +106,9 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
   const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
   if (hubRefusal) return hubRefusal;
+  const tree = join(e.snapshotDir, SNAPSHOT_DIR);
+  const linux = linuxAssignmentRefusal(home, tree);
+  if (linux) return accessPlanRefusal(tree, home) ?? linux;
   const pre = readAttemptPreimage(e.preimage.dir, e.preimage.manifestSha256);
   if (!pre.ok) return `the package from before the update doesn't verify: ${pre.reason}`;
   if (e.unitPreimage !== null && !existsSync(e.unitPreimage)) return "the service definition from before the update is missing";
@@ -212,7 +216,7 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   const before = new Map(manifest.entries.map(e => [e.rel, e]));
   const now = new Map(live.entries.map(e => [e.rel, e]));
   for (const rel of new Set([...before.keys(), ...now.keys()])) {
-    if (isAgentSecretUserState(rel)) continue;
+    if (preserveOnRestore(rel)) continue;
     const b = before.get(rel), n = now.get(rel);
     // Prism #4896 r2: a mode alone is a change too (the restore puts the saved mode back).
     if (!b || !n || b.type !== n.type || b.mode !== n.mode) { changed.add(top(rel)); continue; }
@@ -281,7 +285,7 @@ export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true
   const b = new Map(before.entries.map(e => [e.rel, e])), a = new Map(after.entries.map(e => [e.rel, e]));
   const changed = new Set<string>();
   for (const rel of new Set([...b.keys(), ...a.keys()])) {
-    if (isAgentSecretUserState(rel)) continue;
+    if (preserveOnRestore(rel)) continue;
     const x = b.get(rel), y = a.get(rel);
     if (!x || !y || x.type !== y.type || x.mode !== y.mode) { changed.add(top(rel)); continue; }
     if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));
@@ -344,8 +348,9 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
         if (!packageProof.ok) return { ok: false, reason: packageProof.reason };
       }
       // S-368: fleet.yaml's access can't fail closed by removal: Go back goes on only when it can be compared.
-      const access = accessPlanRefusal(join(kept.snapshotDir, SNAPSHOT_DIR), home);
-      if (access) return { ok: false, reason: access };
+      const tree = join(kept.snapshotDir, SNAPSHOT_DIR);
+      const refusal = accessPlanRefusal(tree, home) ?? linuxAssignmentRefusal(home, tree);
+      if (refusal) return { ok: false, reason: refusal };
       const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
       // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
       // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).

@@ -44,6 +44,8 @@ Change the operator's appearance preferences. Controls marked **This device** ap
 
 ## Agents
 
+**high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
 Find an agent to change its settings or lifecycle. Fleet administrators can create and manage agents. Runtime and Status filters start at **All**. Search narrows the list and **Clear filters** restores it.
 
 - **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
@@ -74,6 +76,10 @@ Fleet administrators use the host's account cards and the separate rows for pair
 - **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
 
 ![AI accounts & keys tab in the example Fleet](/AgEnD/assets/settings-guide/accounts.en.png)
+
+## AgEnD connectors
+
+On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
 ## Shared agent settings
 

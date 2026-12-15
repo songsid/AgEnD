@@ -2,7 +2,7 @@
 // (/assets/): View's anonymous reader opens it too. It reads /api/ai-usage every 60 s while open (passive, #1374).
 // #1673: its body (UsageBody) is also the wide screen's right rail (header-tools.js UsageRail) — one read, one view.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./app-html.js";
-import { t } from "./app-i18n.js";
+import { register, t } from "./app-i18n.js";
 import { createLease, useLease } from "./app-ctx.js";
 import { createStore, guestPage, useStore } from "./app-store.js";
 import { onPrefsChanged, prefInForce, savePref } from "./app-prefs.js";
@@ -13,17 +13,62 @@ import { Icon } from "./ui-icons.js";
 import { AgentsTip } from "./usage-agents.js";
 import { accountUsageQuery, accountWindows } from "./usage-window.js";
 import "./view-strings.js";
+import * as meter from "./usage-meter.js";
 import { CompactMeter, level, resetClock, resetText, tn, usageClock, usageDuration, usageText, windowTag } from "./usage-meter.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, timeText } from "./clock-text.js";
 // What this file exported before the meter moved out of it (#3321), for what imports it from here.
 export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
+
+// Register these messages here so a tab retaining the older shared view dictionary can render it.
+register("usagePanel", {
+  en: {
+    updated: "Usage updated.",
+    wait: "Try refreshing again in {0} seconds.",
+    waitOne: "Try refreshing again in 1 second.",
+    inProgress: "Another refresh is in progress.",
+    reading: "Showing the reading from {0}.",
+    usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
+  },
+  "zh-TW": {
+    updated: "用量已更新。",
+    wait: "請在 {0} 秒後再重新整理。",
+    waitOne: "請在 1 秒後再重新整理。",
+    inProgress: "另一次重新整理正在進行中。",
+    reading: "顯示的是 {0} 的用量。",
+    usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。",
+  },
+});
+
+// A poll can replace the meters under the same account ID while a notice is visible.
+function readingKey(row) {
+  return JSON.stringify([row.observedAt, row.cachedAt, row.status, row.stale, row.transient, row.metrics]);
+}
+
+function refreshNotice(answer, row) {
+  const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
+  if (renewal) return { message: renewal };
+  if (answer.inProgress) return { message: "usagePanel.inProgress" };
+  if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
+  if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
+  const observed = new Date(row.observedAt ?? row.cachedAt ?? NaN);
+  if (Number.isFinite(observed.getTime()) && row.metrics?.length) {
+    const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const value = observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
+      : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
+    return { message: "usagePanel.reading", value, reading: readingKey(row) };
+  }
+  return { message: "view.usageRefreshFailed" };
+}
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
 
+// A tab open across an upgrade may still have the previous meter module.
+const usageHint = meter.usageHint ?? (text => text);
+
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
 /** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
-export const USAGE_KEYS = 1;
+export const USAGE_KEYS = 2;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
@@ -219,7 +264,7 @@ function rowNote(p) {
  * Numbers not current, a failed read or no login: one muted line in place of the bars, what is wrong as its tooltip.
  * Pressed, it opens its full card.
  */
-export function CompactRow({ p, onExpand, one = false, reportFor }) {
+export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
   const title = providerTitle(p), failed = p.status === "error" || p.status === "no-credentials";
   // Last known numbers (stale, e.g. an expired token) show as the others do (the user, 2026-10-23; the full card has since
   // #2386), with a small "cached at 07:47" on the name line; a window that reset since is left out (compactSlots).
@@ -231,7 +276,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor }) {
   const metrics = failed ? [] : one ? (binding ? [binding] : []) : pools ? pools.flatMap((x) => x.metrics) : compactMetrics(p);
   const note = rowNote(p), stale = p.stale ? staleNote(p) : null;
   const say = stale ? stale.mark : note || tn("usage.no_data");
-  const detail = stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say;
+  const detail = usageHint(stale ? [stale.mark, stale.detail].filter(Boolean).join(" — ") : say, true);
   const name = title.profile || title.base;
   const models = !pools && metrics.some((m) => m.scope === "model");
   // M-4002: the row is a box whose click opens the full card (the name's button is that action for a keyboard and a screen
@@ -240,12 +285,12 @@ export function CompactRow({ p, onExpand, one = false, reportFor }) {
   return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
-      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />
-      ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : stale.mark}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
+      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />${refresh}
+      ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : usageHint(stale.mark)}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
       : metrics.length ? metrics.map((m, j) => html`<${CompactMeter} key=${j} m=${m} tag=${m.scope === "model" ? modelTag(m) : undefined} />`)
-      : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${say}</span>`}
+      : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${usageHint(say)}</span>`}
   </div>`;
 }
 // ── M-3241 (the user): a provider of two or more logins folds — −/+ on its header cycles every window of each login →
@@ -386,8 +431,21 @@ export function UsageBody({ owner }) {
   const [expanded, setExpanded] = useState(() => new Set());
   useEffect(() => { setExpanded(new Set()); }, [compact]);
   const toggleOne = (id) => setExpanded((was) => { const next = new Set(was); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const [busy, setBusy] = useState(null);
+  const active = useMemo(() => ({ current: null }), [lease]);
+  const [feedback, setFeedback] = useState(() => new Map());
+  const updateRow = (id, notice) => {
+    setFeedback(old => new Map(old).set(id, notice));
+    lease.timeout(() => setFeedback(old => {
+      if (old.get(id) !== notice) return old;
+      const next = new Map(old);
+      next.delete(id);
+      return next;
+    }), 6_000);
+  };
   // Refresh (force) supersedes a read on its way; the minute's tick waits for it.
   const load = async (force) => {
+    if (active.current) return;
     const token = reads.begin(force);
     if (!token) return;
     try {
@@ -397,7 +455,14 @@ export function UsageBody({ owner }) {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
-      if (reads.live(token)) { setData(d); setFailed(false); }
+      if (reads.live(token)) {
+        setData(d); setFailed(false);
+        setFeedback(old => new Map([...old].filter(([id, notice]) => {
+          const row = d.providers.find(item => item.id === id);
+          return row && (!notice.reading || notice.reading === readingKey(row)) && notice.message !== "view.usageRefreshFailed" &&
+            (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
+        })));
+      }
     } catch {
       if (!reads.live(token)) return;
       setData((had) => (had && Array.isArray(had.providers) ? had : null));   // the last numbers stay; none: the error
@@ -405,7 +470,7 @@ export function UsageBody({ owner }) {
     }
     finally { reads.end(token); }
   };
-  useEffect(() => { load(false); lease.interval(() => load(false), 60_000); }, [lease]);
+  useEffect(() => { setBusy(null); setFeedback(new Map()); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
   // #1585: the server answered with the last snapshot while it fetches a fresh one — read again shortly (the same
   // cache: no vendor call of its own) so the fresh numbers replace it without waiting for the minute's tick.
   useEffect(() => {
@@ -414,6 +479,48 @@ export function UsageBody({ owner }) {
     return () => clearTimeout(timer);
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
+  const request = async (p, renewIfDue) => {
+    if (active.current) return;
+    const token = reads.begin(true);
+    if (!token) return;
+    active.current = p.id;
+    setBusy(p.id);
+    try {
+      const r = await lease.fetch(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: p.id, ...(renewIfDue ? { renewIfDue: true } : {}) }),
+      });
+      if (!reads.live(token)) return;
+      if (!r.ok) throw new Error("usage");
+      const answer = await r.json();
+      if (!reads.live(token)) return;
+      const row = answer.providers?.[0];
+      if (row?.id !== p.id) throw new Error("usage");
+      setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
+      updateRow(p.id, refreshNotice(answer, row));
+    } catch {
+      if (reads.live(token)) updateRow(p.id, { message: "view.usageRefreshFailed" });
+    } finally {
+      reads.end(token);
+      active.current = null;
+      if (lease.current()) setBusy(null);
+    }
+  };
+  const refresh = p => {
+    if (!showReports || !p.id) return null;
+    // A tab with an older dictionary must never authorize an undisclosed quota cost.
+    const warning = tn("usageRefreshAndRenew", { account: p.name });
+    const renewIfDue = p.renewOnRefresh === true && warning !== "view.usageRefreshAndRenew";
+    const label = renewIfDue ? warning : tn("usageRefreshAccount", { account: p.name });
+    return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
+      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p, renewIfDue); }}>
+      <${Icon} name="refresh" size=${15} /></button>`;
+  };
+  const result = p => {
+    const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
+    if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
+    return html`<div class="u-account-result note" role="status">${t(status.message, status.value)}</div>`;
+  };
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));
     return providers.map((p, i) => ({ p, i })).sort((a, b) => {
@@ -434,27 +541,27 @@ export function UsageBody({ owner }) {
   else {
     const providers = ordered(data.providers);
     const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"}>
-        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} />` : null}
+        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} />${refresh(p)}` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
             <button type="button" class="icon-btn" disabled=${i === 0} aria-label=${tn("usageMoveUp")} title=${tn("usageMoveUp")} onClick=${() => move(key(p), -1, data.providers)}><${Icon} name="up" size=${14} /></button>
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
-        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} /></div>` : null}
-        ${p.stale ? html`<p class="note u-stale" title=${staleNote(p).detail || null}>${staleNote(p).mark}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${staleNote(p).detail}</p>` : null}` : null}
-        ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
-          : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
-          : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : null}`
+        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} />${refresh(p)}</div>` : null}
+        ${p.stale ? html`<p class="note u-stale" title=${usageHint(staleNote(p).detail, true) || null}>${usageHint(staleNote(p).mark)}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${usageHint(staleNote(p).detail)}</p>` : null}` : null}
+        ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
+          : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
+          : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
-            ${!p.stale && p.hint ? html`<p class="note">${usageText(p.hint, p.hintI18n)}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
-      </section>`;
+            ${p.needsUsageSignin && !p.metrics?.length ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
+      ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
-        <button type="button" class="btn btn-sm" onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
+        <button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
   }
   return content;
 }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { LinuxPairings } from "./linux-runtime-pairing.js";
 import { readBoundedWebBody } from "./web-body.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { validateNativeTask, validWindowsDirectory, type NativeTaskInput } from "./windows-cli-worker.js";
@@ -202,6 +203,9 @@ const interrupted = (command: { operation: RuntimeOperation }): "failed" | "unce
 interface Pending { machineId: string; generation: number; resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
 export interface RuntimeCoordinatorEvent { type: "machine" | "task" | "pane"; machineId: string; task?: WindowsCliTask; pane?: RuntimePaneSnapshot }
 export interface RuntimeCoordinatorOptions {
+  /** Internal opt-in only. Never inferred from a request, configuration or persisted record. */
+  linuxPairing?: true;
+  linuxDispatch?: true;
   /** Internal dormant rollout seam, not a remote configuration knob. */
   requestContextProtocol?: 1;
   changed?(event?: RuntimeCoordinatorEvent): void;
@@ -283,6 +287,7 @@ export class RuntimeCoordinator {
   /** `enroll-hello` sessions: the fresh private key made for one request, kept in memory only for two minutes and spent by its one `enroll` (or dropped). Keyed by the caller's nonce. */
   private readonly hellos = new Map<string, { privateKey: KeyObject; ephemeral: string; tid: string; expiresAt: number }>();
   private readonly throttledAt = new Map<string, number>();
+  readonly linux?: LinuxPairings;
   constructor(private readonly home: string, private readonly options: RuntimeCoordinatorOptions = {}) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     this.path = join(home, "runtime-machines.json");
@@ -342,7 +347,9 @@ export class RuntimeCoordinator {
       catch { delete row.machine.updateReport; } // A damaged diagnostic never prevents normal Runtime admission.
     }
     this.save();
+    if (options.linuxPairing === true) this.linux = new LinuxPairings(home, () => this.now(), options.linuxDispatch);
     this.heartbeat = setInterval(() => {
+      this.linux?.heartbeat();
       for (const connection of this.connections.values()) {
         if (!connection.alive) { connection.ws.terminate(); continue; }
         connection.alive = false; connection.ws.ping();
@@ -576,6 +583,10 @@ export class RuntimeCoordinator {
     this.limits.set(key, row); return ++row.count <= limit;
   }
   private requestRateKey(path: string, input: unknown, req: IncomingMessage): string {
+    if (this.linux && record(input) && input.platform === "linux") {
+      const action = path === RUNTIME_PAIR_PATH ? "pair" : path === RUNTIME_CLAIM_PATH ? "claim" : path === RUNTIME_ROTATE_PATH ? "rotate" : null;
+      if (action) return this.linux.rateKey(action, input, req.headers.authorization) ?? `invalid:${req.socket.remoteAddress ?? "unknown"}`;
+    }
     if (path === RUNTIME_ROTATE_PATH) {
       const row = this.credentialOwner(req.headers.authorization);
       if (row) return `rotate:${row.machine.id}`;
@@ -628,6 +639,20 @@ export class RuntimeCoordinator {
         if (url.pathname === RUNTIME_ENROLL_PATH || url.pathname === RUNTIME_ENROLL_HELLO_PATH) this.noteThrottled(key, url.pathname === RUNTIME_ENROLL_PATH ? "enroll" : "hello", req.socket.remoteAddress);
         answer(429, { error: "Too many runtime pairing requests" }); return;
       }
+      if (this.linux && record(value) && value.platform === "linux") {
+        if (url.pathname === RUNTIME_PAIR_PATH) { answer(201, this.linux.pair(value)); return; }
+        if (url.pathname === RUNTIME_CLAIM_PATH) {
+          const result = this.linux.claim(value);
+          answer(result.status === "pending" ? 202 : 200, result);
+          return;
+        }
+        if (url.pathname === RUNTIME_ROTATE_PATH) {
+          const result = this.linux.rotate(req.headers.authorization, value);
+          if (!result) answer(401, { error: "Runtime credential was refused" });
+          else answer(200, result);
+          return;
+        }
+      }
       if (url.pathname === RUNTIME_ROTATE_PATH) {
         if (!this.credentialOwner(req.headers.authorization)) { answer(401, { error: "Runtime credential was refused" }); return; }
         answer(200, this.rotateCredential(req.headers.authorization, value)); return;
@@ -649,7 +674,9 @@ export class RuntimeCoordinator {
     if (url.pathname !== RUNTIME_CONNECT_PATH) return false;
     const refuse = () => { socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); };
     const auth = req.headers.authorization;
-    if (this.closed || req.method !== "GET" || url.search || !privateTransport(req) || typeof auth !== "string" || !/^Bearer [a-f0-9]{64}$/i.test(auth)) { refuse(); return true; }
+    if (this.closed || req.method !== "GET" || url.search || !privateTransport(req)) { refuse(); return true; }
+    const linux = this.linux?.accept(auth);
+    if (linux) { this.server.handleUpgrade(req, socket, head, linux); return true; }
     const row = this.credentialOwner(auth);
     if (!row) { refuse(); return true; }
     this.server.handleUpgrade(req, socket, head, ws => this.attach(ws, row)); return true;
@@ -1118,6 +1145,7 @@ export class RuntimeCoordinator {
   close(): void {
     if (this.closed) return;
     this.closed = true; clearInterval(this.heartbeat);
+    this.linux?.close();
     for (const activity of this.machineActivity.values()) activity.close();
     for (const connection of this.connections.values()) { clearTimeout(connection.helloTimer); this.rejectPending(connection, "Runtime coordinator stopped; reconcile before retrying"); connection.ws.terminate(); }
     this.connections.clear();

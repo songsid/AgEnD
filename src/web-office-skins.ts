@@ -5,6 +5,7 @@
  *
  *   <dataDir>/web-office-skins/<pack-id>/pack.json      { version: 1, id, name, sha, bytes, uploaded_at, by, manifest,
  *                                                         files: { <src>: { id, bytes, width, height } } }   (0600)
+ *   <dataDir>/web-office-skins/<pack-id>/<id>.woff2      optional Test Room font
  *   <dataDir>/web-office-skins/<pack-id>/<id>.png        each picture, metadata stripped; id = sha of the kept bytes
  *                                                      (named .png whatever it is: served by its signature, skinPictureType)
  *
@@ -20,13 +21,14 @@
  * pictures beside the old and swaps pack.json in one rename (put). The manifest is checked by the
  * page's own module (checkSkinPack) — the page and the host agree on every rule — and then the pictures: each is a PNG
  * or a WebP (its signature, its size header, walked to its end), within the per-file and per-pack caps and the side and pixel caps; every
- * STRIP's picture is exactly frames·w × h; the background and the foreground are 16:9; every file the manifest names is sent and nothing
- * else. What is read back is checked again (a pack a tightened rule refuses is not offered; its files stay on disk).
+ * STRIP's picture is exactly frames·w × h; the background and the foreground are 16:9; the manifest names every picture. An optional
+ * fontFile names one WOFF2 file. What is read back is checked again (a pack a tightened rule refuses is not offered; its files stay on disk).
  */
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { SCENE_FONT_BYTES, sceneFontName } from "./ui/test-room-features.js";
 import { imageSize, MEDIA_MIME, sniffMedia, stripMetadata } from "./web-image-meta.js";
 import { canvasOf, checkSkinPack, own, packImages, packStrips, stripSheets, type CheckedPack } from "./ui/fleet-office-pack.js";
 
@@ -73,6 +75,16 @@ const SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
+// Reject oversized or mislabeled containers before storage. The browser validates
+// the actual font tables through FontFace before registering the face.
+export function fontHeader(b: Buffer): boolean {
+  return b.length > 48 && b.length <= SCENE_FONT_BYTES && b.readUInt32BE(0) === 0x774f4632 &&
+    [0x00010000, 0x4f54544f].includes(b.readUInt32BE(4)) && b.readUInt32BE(8) === b.length &&
+    b.readUInt16BE(12) > 0 && b.readUInt16BE(12) <= 128 && b.readUInt16BE(14) === 0 &&
+    b.readUInt32BE(16) >= 12 + 16 * b.readUInt16BE(12) && b.readUInt32BE(16) <= 16 * 1024 * 1024 &&
+    b.readUInt32BE(20) > 0 && b.readUInt32BE(20) <= b.length - 48;
+}
+
 export interface SkinFile { id: string; bytes: number; width: number; height: number }
 export interface SkinRecord {
   version: 1; id: string; name: string; sha: string; bytes: number; uploaded_at: number; by: string;
@@ -80,7 +92,7 @@ export interface SkinRecord {
 }
 export interface SkinSummary { id: string; name: string; sha: string; bytes: number; files: number; uploaded_at: number }
 export type SkinRefusal = { ok: false; status: 400 | 404 | 409 | 413 | 503; error: string; detail?: string };
-export type SkinChecked = { ok: true; record: SkinRecord; pack: CheckedPack; pictures: Map<string, Buffer> } | SkinRefusal;
+export type SkinChecked = { ok: true; record: SkinRecord; pack: CheckedPack; pictures: Map<string, Buffer>; font?: { name: string; id: string; bytes: Buffer } } | SkinRefusal;
 
 const hash32 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex").slice(0, 32);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -172,13 +184,13 @@ export const CARD_BG_MAX = { w: 1024, h: 1024 };
 export const FRAME_MAX = { w: 512, h: 512 };
 
 /**
- * An upload, as the page sends it: { manifest, files: { <src>: <base64> }, name? }. Every rule, or a refusal naming
+ * An upload, as the page sends it: { manifest, files: { <src>: <base64> }, name?, fontFile? }. Every rule, or a refusal naming
  * where it broke. Pure (no I/O); `by` and `now` are kept in the record.
  */
 export function checkSkinUpload(body: unknown, by: string, now: number,
   budget: { packBytes: number; packPixels: number } = SKIN_LIMITS): SkinChecked {
   if (!isObj(body)) return refuse(400, "skin_invalid", "an object: { manifest, files, name? }");
-  const extra = Object.keys(body).find(k => !["manifest", "files", "name"].includes(k));
+  const extra = Object.keys(body).find(k => !["manifest", "files", "name", "fontFile"].includes(k));
   if (extra !== undefined) return refuse(400, "skin_invalid", `unknown key "${extra}"`);
   const manifestText = JSON.stringify(body.manifest ?? null);
   if (Buffer.byteLength(manifestText) > SKIN_LIMITS.manifestBytes) return refuse(413, "skin_manifest_too_large", `at most ${SKIN_LIMITS.manifestBytes / 1024} KiB`);
@@ -195,7 +207,9 @@ export function checkSkinUpload(body: unknown, by: string, now: number,
   if (!isObj(body.files)) return refuse(400, "skin_invalid", "files: { <file name>: <base64> }");
   const sent = Object.keys(body.files);
   if (sent.length > SKIN_LIMITS.files) return refuse(400, "skin_too_many_files", `at most ${SKIN_LIMITS.files}`);
+  if ("fontFile" in body && !sceneFontName(body.fontFile)) return refuse(400, "skin_invalid");
   for (const src of sent) {
+    if (src === body.fontFile) continue;
     if (!skinFileNameOk(src)) return refuse(400, "skin_file_name", `${src}: letters, digits, . _ - and /, no hidden or empty part, ending .png or .webp`);
     if (!named.includes(src)) return refuse(400, "skin_file_unused", `${src}: the manifest does not name it`);
   }
@@ -217,11 +231,23 @@ export function checkSkinUpload(body: unknown, by: string, now: number,
     pictures.set(id, pic.kept);
     sizes.set(src, { width: pic.width, height: pic.height });
   }
+  let font;
+  if (sceneFontName(body.fontFile)) {
+    const encoded = own(body.files, body.fontFile);
+    if (typeof encoded !== "string" || encoded.length > Math.ceil(SCENE_FONT_BYTES / 3) * 4) return refuse(400, "skin_invalid");
+    const bytes = Buffer.from(encoded, "base64");
+    if (!fontHeader(bytes) || bytes.toString("base64") !== encoded) return refuse(400, "skin_invalid");
+    total += bytes.length;
+    if (total > budget.packBytes) return refuse(413, "skin_too_large");
+    font = { name: body.fontFile, id: hash32(bytes), bytes };
+    // Keep the font in the version and disk budget, outside the manifest's image dimensions.
+    files[font.name] = { id: font.id, bytes: bytes.length, width: 0, height: 0 };
+  }
   const bad = sizesAgree(pack, sizes);
   if (bad) return bad;
   const manifest = JSON.parse(manifestText) as Record<string, unknown>;
   const sha = hash32(JSON.stringify({ manifest, files: Object.fromEntries(Object.entries(files).map(([k, f]) => [k, f.id])) }));
-  return { ok: true, record: { version: 1, id: pack.id, name, sha, bytes: total, uploaded_at: now, by, manifest, files }, pack, pictures };
+  return { ok: true, record: { version: 1, id: pack.id, name, sha, bytes: total, uploaded_at: now, by, manifest, files }, pack, pictures, ...(font ? { font } : {}) };
 }
 
 /** A record read back: the same rules as an upload's (the pictures' sizes as recorded), or null. */
@@ -231,7 +257,13 @@ function recordOk(raw: unknown, dirName: string): { record: SkinRecord; pack: Ch
   if (!checked.ok || checked.pack.id !== dirName || !isObj(raw.files)) return null;
   const files = raw.files as Record<string, SkinFile>, sizes = new Map<string, { width: number; height: number }>();
   const named = packImages(checked.pack);
-  if (Object.keys(files).length !== named.length) return null;
+  const fonts = Object.keys(files).filter(sceneFontName);
+  if (fonts.length > 1 || Object.keys(files).length !== named.length + fonts.length || Object.keys(files).length > SKIN_LIMITS.files) return null;
+  for (const name of fonts) {
+    const f = files[name];
+    if (!isObj(f) || typeof f.id !== "string" || !FILE_ID.test(f.id) || !Number.isSafeInteger(f.bytes) ||
+        f.bytes <= 48 || f.bytes > SCENE_FONT_BYTES || f.width !== 0 || f.height !== 0) return null;
+  }
   for (const src of named) {
     const f = own<SkinFile>(files, src);
     if (!skinFileNameOk(src) || !isObj(f) || !FILE_ID.test(String(f.id)) || !Number.isSafeInteger(f.bytes) || !Number.isSafeInteger(f.width) || !Number.isSafeInteger(f.height)) return null;
@@ -346,8 +378,23 @@ export class OfficeSkinStore {
   picture(id: string, file: string): Buffer | null {
     const s = this.load();
     const p = s === "unreadable" ? undefined : s.packs.get(id);
-    if (!p || !FILE_ID.test(file) || !Object.values(p.record.files).some(f => f.id === file)) return null;
+    if (!p || !FILE_ID.test(file) || !Object.entries(p.record.files).some(([name, f]) => f.id === file && !sceneFontName(name))) return null;
     try { return readFileSync(join(this.dir, id, `${file}.png`)); } catch { return null; }
+  }
+
+  /** Only a declared font on the current version, addressed by its exact pack name. */
+  font(id: string, name: string): Buffer | null {
+    const s = this.load();
+    if (s === "unreadable" || !sceneFontName(name)) return null;
+    const file = s.packs.get(id)?.record.files[name];
+    if (!file || !FILE_ID.test(file.id)) return null;
+    try {
+      const path = join(this.dir, id, file.id + ".woff2");
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size !== file.bytes || stat.size > SCENE_FONT_BYTES) return null;
+      const bytes = readFileSync(path);
+      return fontHeader(bytes) && hash32(bytes) === file.id ? bytes : null;
+    } catch { return null; }
   }
 
   /** Keep an upload (POST /ui/office-skins). A pack the fleet keeps is never replaced here: its id taken is a 409 (delete it first). */
@@ -370,6 +417,8 @@ export class OfficeSkinStore {
   put(checked: Extract<SkinChecked, { ok: true }>, opts: { replace: boolean }): { ok: true; rev: string; pack: SkinSummary; replaced: SkinSummary | null } | SkinRefusal {
     const s = this.load();
     if (s === "unreadable") return refuse(503, "skins_unreadable");
+    const assets = new Map([...checked.pictures].map(([id, bytes]) => [id + ".png", bytes]));
+    if (checked.font) assets.set(checked.font.id + ".woff2", checked.font.bytes);
     const r = checked.record, current = s.packs.get(r.id), previous = s.previous.get(r.id);
     // Case-insensitively too: on a case-insensitive disk "Cozy" and "cozy" are one directory.
     const clash = [...s.packs.keys(), ...s.previous.keys()].find(k => k.toLowerCase() === r.id.toLowerCase() && k !== r.id);
@@ -386,7 +435,7 @@ export class OfficeSkinStore {
       try {
         mkdirSync(this.dir, { recursive: true, mode: 0o700 });
         mkdirSync(tmp, { mode: 0o700 });
-        for (const [id, bytes] of checked.pictures) writeFileSync(join(tmp, `${id}.png`), bytes, { mode: 0o600, flag: "wx" });
+        for (const [file, bytes] of assets) writeFileSync(join(tmp, file), bytes, { mode: 0o600, flag: "wx" });
         atomicWriteFileSync(join(tmp, "pack.json"), text, { mode: 0o600 });
         this.hooks.beforeSwap?.(r.id);
         renameSync(tmp, home);
@@ -407,8 +456,8 @@ export class OfficeSkinStore {
       s.away.delete(r.id);
     }
     try {
-      for (const [id, bytes] of checked.pictures) {
-        const at = join(home, `${id}.png`);
+      for (const [file, bytes] of assets) {
+        const at = join(home, file);
         if (existsSync(at)) continue;                                                 // the same bytes (named by their sha)
         writeFileSync(at, bytes, { mode: 0o600, flag: "wx" });
         written.push(at);
@@ -433,7 +482,7 @@ export class OfficeSkinStore {
     const ids = new Set(keep.flatMap(r => [...pictureIds(r)]));
     let names: string[] = [];
     try { names = readdirSync(dir); } catch { return; }
-    for (const n of names) if (/^[0-9a-f]{32}\.png$/.test(n) && !ids.has(n.slice(0, 32))) { try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ } }
+    for (const n of names) if (/^[0-9a-f]{32}\.(?:png|woff2)$/.test(n) && !ids.has(n.slice(0, 32))) { try { rmSync(join(dir, n), { force: true }); } catch { /* next time */ } }
   }
 
   /**

@@ -163,6 +163,38 @@ describe("a Hub room's HTML page in the side panel", () => {
     expect(resolve(open, thread.find(message => message.roomMessage === R2))).toBeNull();
   });
 
+  it.each(["en", "zh-TW"])("explains Hub share refusals in the open dialog (%s)", async lang => {
+    const pg = page();
+    mounted.push(pg);
+    i18n.setLang(lang, { store: false });
+    const { HubShareButton } = await import("/ui/js/hub-preview-sharing.js");
+    let code = "invalid";
+    const api = {
+      previewShares: async () => ({ ok: true, canShare: true, shares: [] }),
+      createPreviewShare: async () => ({ ok: false, code }),
+    };
+    await pg.mount(h(HubShareButton, { preview: { client: api, scope: "test", input: {}, key: "file" }, Icon: () => null }));
+    await until(() => $(pg, "button.btn-sm"));
+    await press($(pg, "button.btn-sm"));
+    for (const [refusal, en, zh] of [
+      ["invalid", "recognize this page", "辨識這個頁面"],
+      ["not-found", "original reply", "原本的回覆"],
+      ["denied", "permission", "權限"],
+      ["unauthenticated", "Sign in", "重新登入"],
+      ["duration", "shorter", "較短"],
+      ["empty", "empty", "空的"],
+      ["unavailable", "later", "稍後"],
+      ["unreachable", "connection", "網路連線"],
+      ["too_many", "10", "10"],
+      ["too_large", "8 MB", "8 MB"],
+      ["unexpected-code", "couldn't be shared", "無法分享這個頁面"],
+    ] as const) {
+      code = refusal;
+      await press($(pg, ".dlg-actions .btn-primary"));
+      expect($(pg, '[role="alert"]').textContent, refusal).toContain(lang === "en" ? en : zh);
+    }
+  });
+
   it("Open in panel: the room's panel where the rail was, without Share; Reply about this page fills the composer once; info brings the rail back", async () => {
     const pg = await openRoom();
     expect($(pg, ".hub-chat > .u-rail")).toBeTruthy();

@@ -38,9 +38,10 @@ import type { WorkingStateObservation, WorkingStateReason } from "./working-stat
 import { agendVersion, planWhatsNew, readWhatsNewRecord, recordWhatsNew, type WhatsNewAudience, withWhatsNew } from "./agent-whats-new.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { checkoutTarget, readCheckouts, releaseCandidate, reposRoot, verifyWorktree, writeCheckouts } from "./repo-worktree-guard.js";
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, chmodSync, renameSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlinkSync, rmSync, appendFileSync, statSync, lstatSync, chmodSync, renameSync } from "node:fs";
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
 import { AutocompactRecorder, type AutocompactPoint } from "./context-window.js";
+import type { Compaction } from "./compaction-divider.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
 import { proveKiroSessionId } from "./kiro-session-proof.js";
@@ -130,6 +131,8 @@ import type { RuntimeTranscriptReference } from "./runtime-pane-transcript-proto
 import { checkpointCodexPane } from "./codex-pane-ownership.js";
 import { codexAppliedFromRollout, codexRunningVersion, codexSupportsInlineModel, codexSwitchAnswerCount, codexSwitchFromPane, readFrom } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitchBefore, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
+import { runClaudeEffortSession } from "./claude-effort-session.js";
+import { statuslineEffort } from "./topic-commands.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -1695,6 +1698,8 @@ export class Daemon extends EventEmitter {
    * (if any) is answered. Every delivery is held meanwhile: the dialog's default cursor is Yes, a stray Enter confirms it.
    */
   private ownSwitch: { id: string; kind: "model"; requested: string } | null = null;
+  /** M-4467: the one effort change waiting to be applied to this Claude session (a newer one replaces it). */
+  private claudeEffortSessionPending: { id: string; level: string } | null = null;
   /**
    * The runtime dialog the monitor is answering, and how many of its answers in a row did nothing (the dialog was
    * still on screen right after the keys). Not the on-screen duration: a burst of FRESH prompts, each answered, has a
@@ -7454,6 +7459,8 @@ export class Daemon extends EventEmitter {
     } else if (msg.type === "raw_paste") {
       this.handleRawPasteIpcMessage(msg);
       this.holdRoutedInput(this.pasteLock);   // M-4418: until the paste lock it joined (its wake and write) settles
+    } else if (msg.type === "claude_effort_session") {
+      this.handleClaudeEffortSession(msg);
     } else if (msg.type === "config_update") {
       this.applyConfigUpdate(msg.config);
     } else if (msg.type === "steer") {
@@ -8785,6 +8792,10 @@ export class Daemon extends EventEmitter {
       // The window in force when it was written, only when the monitor's statusline reads show it; the point is shown
       // only while that conversation reports that window.
       this.autocompactRecorder.note(point, monitor.autocompactWindow(point));
+    });
+    // M-4428 PR3: the web chat's compaction line — what the CLI recorded (Codex records no trigger: none is named).
+    monitor.on("compaction", (c: Compaction) => {
+      if (this.transcriptMonitor === monitor && ownsLaunch()) this.broadcastFleetMessage({ type: "compaction", at: c.at, trigger: c.trigger, pre: c.pre, post: c.post });
     });
     for (const event of ["tool_use", "tool_result", "assistant_text"] as const) monitor.on(event, touch);
     monitor.on("api_error",(_text:string,_status:number|null,at:number|null)=>{if(at!==null&&this.transcriptMonitor===monitor&&ownsLaunch())this.noteHubAnswerFailure(at);});
@@ -11815,7 +11826,7 @@ export class Daemon extends EventEmitter {
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
-      // M-4417 (Prism #5144): an answer with a proof is put on the Log tab and in the chat only once proved, against the
+      // M-4417 (Prism #5144): the Log tab records a confirmed copy only after proof against the
       // baseline taken on the answering pane BEFORE its final key (takeAnswerBaseline). No baseline: no proof.
       if (dialog.answerConfirmed) {
         const base = this.answerProofBaseline;
@@ -15270,6 +15281,7 @@ export class Daemon extends EventEmitter {
       workingDirectory: this.config.working_directory,
       instanceDir: this.instanceDir,
       instanceName: this.name,
+      ...(this.config.display_name ? { displayName: this.config.display_name } : {}),
       mcpServers: isCliMode ? {} : {
         "agend": {
           // The Node this daemon runs on (#1450 C5): the CLIs start the MCP server with it, not a `node` from PATH.
@@ -16293,6 +16305,69 @@ export class Daemon extends EventEmitter {
   }
 
   /**
+   * M-4467: the fleet asks for this Claude session's effort to change, for this session only (claude-effort-session.ts),
+   * never as the profile's default. Waits for an idle pane (a turn is never interrupted: the change waits for the next
+   * idle), then runs under the paste lock so no delivery types into the picker. A newer request replaces a waiting one.
+   * The answer is a runtime_switch_result with the request's id.
+   */
+  private handleClaudeEffortSession(msg: Record<string, unknown>): void {
+    const id = typeof msg.id === "string" && /^effort-[0-9a-f-]{8,64}$/.test(msg.id) ? msg.id : null;
+    const level = typeof msg.level === "string" && /^[a-z]{2,16}$/.test(msg.level) ? msg.level : null;
+    if (!id) return;
+    if (!level) { this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_sent", reason: "command" }); return; }
+    const before = this.claudeEffortSessionPending;
+    this.claudeEffortSessionPending = { id, level };
+    if (before) this.broadcastFleetMessage({ type: "runtime_switch_result", id: before.id, outcome: "not_sent", reason: "superseded" });
+    void this.applyClaudeEffortSessionWhenIdle(id, level);
+  }
+
+  private async applyClaudeEffortSessionWhenIdle(id: string, level: string): Promise<void> {
+    const tmux = this.tmux, owner = launchIdentity(this.interactionOwner());
+    const mine = () => this.claudeEffortSessionPending?.id === id;
+    const current = () => mine() && !!tmux && this.tmux === tmux && owner === launchIdentity(this.interactionOwner());
+    const gone = () => {
+      if (!mine()) return;                                                 // replaced: that one was answered already
+      this.claudeEffortSessionPending = null;
+      this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_sent", reason: "gone" });
+    };
+    // The next idle, off the paste lock (deliveries go on meanwhile); checked again under it.
+    for (;;) {
+      if (!current()) { gone(); return; }
+      if (await this.isPaneAuthoritativelyIdle().catch(() => false)) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    this.pasteLock = this.pasteLock.then(async () => {
+      if (!current()) { gone(); return; }
+      if (!await this.isPaneAuthoritativelyIdle().catch(() => false)) { void this.applyClaudeEffortSessionWhenIdle(id, level); return; }
+      const statusFile = join(this.instanceDir, "statusline.json"), settingsFile = join(this.claudeConfigDir(), "settings.json");
+      const result = await runClaudeEffortSession(level, {
+        capture: () => tmux!.capturePane(),
+        type: (text) => tmux!.sendKeys(text),
+        key: (key) => tmux!.sendSpecialKey(key),
+        statuslineLevel: () => { try { return statuslineEffort(JSON.parse(readFileSync(statusFile, "utf-8"))); } catch { return null; } },
+        readProfileSettings: () => { try { return readFileSync(settingsFile); } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; throw err; } },
+        // The same file (its inode and mode kept), or no file when there was none; never through a symlink (Fable on #5217).
+        writeProfileSettings: (bytes) => {
+          if (lstatSync(settingsFile, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("settings.json is a symlink: not written through");
+          if (bytes === null) unlinkSync(settingsFile); else writeFileSync(settingsFile, bytes);
+        },
+        erase: (count) => tmux!.deleteBackward(count),
+        current,
+        sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => performance.now(),
+        warn: (fields, message) => this.logger.warn({ ...fields, settingsFile }, message),
+      });
+      if (!mine()) return;
+      this.claudeEffortSessionPending = null;
+      this.logger.info({ level, ...result }, "Claude effort change for this session");
+      this.broadcastFleetMessage({ type: "runtime_switch_result", id, ...result });
+    }).catch(err => {
+      this.logger.warn({ err: (err as Error).message }, "Claude effort change failed");
+      if (mine()) { this.claudeEffortSessionPending = null; this.broadcastFleetMessage({ type: "runtime_switch_result", id, outcome: "not_confirmed", reason: "picker", restored: false }); }
+    });
+  }
+
+  /**
    * Poll the authoritative pane check until it reports idle or the budget runs
    * out. Each poll is a fresh capture, so a turn that ends mid-wait is seen.
    */
@@ -16457,8 +16532,14 @@ export class Daemon extends EventEmitter {
 
     // A compatibility refusal is not a failed resume: no configuration, pin, history or pane may change.
     if (this.backend?.assertLaunchSupported) {
-      this.backend.assertLaunchSupported(backendConfig);
-      this.emit("kiro_compatibility_hold", null);
+      const check = this.backend.assertLaunchSupported(backendConfig);
+      if (check) {
+        await check;
+        admit();
+        this.assertSessionOomAdmission();
+        if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while the launch was being prepared");
+      }
+      if (this.backend.binaryName === "kiro-cli") this.emit("kiro_compatibility_hold", null);
     }
 
     // #1633: decided before prev-instructions is first written — its absence is what says "never launched before".

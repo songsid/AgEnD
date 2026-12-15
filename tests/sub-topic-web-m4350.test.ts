@@ -19,10 +19,12 @@ async function rig(revokeAfterDispatch = false) {
   const token = "a".repeat(48), sessions = new WebSessionStore();
   const admin = sessions.create({ tier: "admin", surface: "local", label: "admin", tokenEpoch: tokenEpoch(token) });
   const calls: any[] = [];
+  const capped = { error: "dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 3,
+    idle: { child: "dev-sub2", title: "T2", parent: "dev" } };
   const ctl = {
-    start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 3 open sub-topics." } : { child: "dev-sub1" }; },
+    start: async (input: any) => { calls.push(["start", input]); return input.title === "full" ? { error: "dev already has 3 open sub-topics." } : input.title === "capped" ? capped : { child: "dev-sub1" }; },
     close: (child: string) => { calls.push(["close", child]); return { ok: true }; },
-    reopen: async (child: string) => { calls.push(["reopen", child]); return { ok: true }; },
+    reopen: async (child: string) => { calls.push(["reopen", child]); return child === "dev-sub9" ? capped : { ok: true }; },
     answer: async (id: string, parent: string, action: string, person: string) => { calls.push(["answer", id, parent, action, person]); return {}; },
     resolvePendingDelete: async (child: string, action: string) => { calls.push(["pending", child, action]); return { ok: true }; },
     proposalsOf: (parent: string) => parent === "dev" ? [{ id: "p1", parent, title: "Idea", brief: "", summary: "", at: 1, state: "pending" }] : [],
@@ -71,6 +73,13 @@ describe("sub-topic web routes", () => {
     const r = await rig();
     const full = await r.call("/ui/sub-topics/start", { parent: "dev", title: "full" });
     expect([full.status, await full.json()]).toEqual([409, { error: "dev already has 3 open sub-topics." }]);
+    // M-4521: a coded refusal keeps its code, limit and idle child, for the page's words and its Open (start and reopen).
+    const coded = { error: "dev already has 3 open sub-topics. Archive one first. The one idle longest is T2.", code: "sub_topic_cap_agent", limit: 3,
+      idle: { child: "dev-sub2", title: "T2", parent: "dev" } };
+    const capped = await r.call("/ui/sub-topics/start", { parent: "dev", title: "capped" });
+    expect([capped.status, await capped.json()]).toEqual([409, coded]);
+    const reopen = await r.call("/ui/sub-topics/reopen", { child: "dev-sub9" });
+    expect([reopen.status, await reopen.json()]).toEqual([409, coded]);
     expect((await r.call("/ui/sub-topics/start", { parent: "nobody", title: "x" })).status).toBe(404);
     expect((await r.call("/ui/sub-topics/close", {})).status).toBe(400);
     expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", id: "c1", action: "burn" })).status).toBe(400);

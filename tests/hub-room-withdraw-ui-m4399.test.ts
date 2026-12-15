@@ -25,10 +25,10 @@ it("words a withdrawn answer in a group room, and the question's progress and re
   const a = { id: "a", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "not-answered", reasonCode: "asker-withdrawn" };
   const view = thread.toThreadMessages([q, a], { meId: "me", ids: new Map() });
   expect(view.find((m: any) => m.roomMessage === "q")).toMatchObject({ text: "Keep me", delivery: "cancelled" });
-  // Leader copy PASS (#5172): my question's reason is a short status; the sentence shows once, on the answer line.
-  expect(view.find((m: any) => m.progressOf === "q" && m.text === "Withdrawn")).toBeTruthy();
+  // M-4522 (Lumen #6): one withdrawal is the ⊘ and one line under the question — no agent-style card for the ended answer.
+  expect(view.find((m: any) => m.progressOf === "q" && m.text === "You withdrew this question")).toBeTruthy();
   expect(view.filter((m: any) => m.text === "You withdrew this question").length).toBe(1);
-  expect(view.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "You withdrew this question" });
+  expect(view.find((m: any) => m.roomMessage === "a")).toBeUndefined();
   expect(thread.askState({ total: 3, answered: 1, working: 1, later: 0, withdrawn: 1 }).line).toBe("Answered 1 · Working 1 · Withdrawn 1");
   expect(thread.askState({ total: 2, answered: 0, working: 0, later: 0, withdrawn: 2 })).toMatchObject({ line: "Withdrawn 2" });
   expect(thread.askReason("withdrawn")).toBe("The person who asked withdrew this question");
@@ -73,7 +73,9 @@ it("picks my newest open question (never someone else's, never an app's for me) 
   expect(c.calls).toEqual(["q1"]);
   c.answer({ ok: true, withdrawn: 1 }); expect(await done).toMatchObject({ ok: true });
   expect(st.myOpenQuestion()).toBeNull();
-  expect(st.messages().find((m: any) => m.roomMessage === "a1")).toMatchObject({ text: "You withdrew this question" });
+  // M-4522: the ended answer is not drawn; the question's own line says it at once (before the Hub's next read).
+  expect(st.messages().find((m: any) => m.roomMessage === "a1")).toBeUndefined();
+  expect(st.messages().find((m: any) => m.progressOf === "q1")).toMatchObject({ text: "You withdrew this question" });
   // A refusal changes nothing here.
   const c2 = roomClient(rows()), st2 = thread.createRoomStore("r", { client: c2.client, meId: "me" });
   await until(() => st2.loaded());
@@ -107,7 +109,7 @@ it("the composer: Send is Withdraw while my question is open and the box is empt
   const buttons = () => [...p.root.querySelectorAll(".composer-box button")] as any[];
   const withdrawBtn = () => buttons().find((b) => b.textContent.includes("Withdraw") || b.getAttribute("aria-label") === "Withdraw");
   expect(withdrawBtn()).toBeTruthy();
-  expect(withdrawBtn().getAttribute("title")).toBe("Withdraw your question (Esc)");
+  expect(withdrawBtn().getAttribute("title")).toBe("Withdraw your latest question (Esc)");
   fire(withdrawBtn(), "click"); await settle(5);
   expect(withdrawn).toBe(1);
   const box = p.root.querySelector("#msgIn") as any;
@@ -297,13 +299,15 @@ it("PR3 (leader copy PASS): someone else's withdrawn question keeps \"the person
   const q = { id: "q", roomId: "r", at: 1, author: other, text: "Bob's", mentions: ["notes"], ask: { total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn" } };
   const a = { id: "a", roomId: "r", at: 2, author: agent, text: "", mentions: [], answerTo: "q", stage: "not-answered", reasonCode: "asker-withdrawn" };
   const view = thread.toThreadMessages([q, a], { meId: "me", ids: new Map() });
-  expect(view.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "Withdrawn by the person who asked" });
+  // M-4522: the line is under the question (the ended answer is not drawn); someone else's says "the person who asked".
+  expect(view.find((m: any) => m.roomMessage === "a")).toBeUndefined();
+  expect(view.find((m: any) => m.progressOf === "q")).toMatchObject({ text: "Withdrawn by the person who asked" });
   expect(view.some((m: any) => m.text === "You withdrew this question")).toBe(false);
   const zh = await load("zh-TW");
   const mine = zh.thread.toThreadMessages([{ id: "q", roomId: "r", at: 1, author: me, text: "我的", mentions: ["notes"], ask: { total: 1, answered: 0, working: 0, later: 0, withdrawn: 1, reason: "withdrawn" } }, a], { meId: "me", ids: new Map() });
-  expect(mine.map((m: any) => m.text)).toEqual(expect.arrayContaining(["已撤回", "你已撤回這個問題"]));
+  expect(mine.map((m: any) => m.text)).toEqual(["我的", "你已撤回這個問題"]);
   const theirs = zh.thread.toThreadMessages([{ ...q, text: "Bob 的" }, a], { meId: "me", ids: new Map() });
-  expect(theirs.find((m: any) => m.roomMessage === "a")).toMatchObject({ text: "提問的人已撤回" });
+  expect(theirs.map((m: any) => m.text)).toEqual(["Bob 的", "提問的人已撤回"]);
 });
 
 it("M-4460 offers withdrawal on an uncertain direct question and keeps its text", async () => {

@@ -4,11 +4,32 @@
  * value is always listed — marked when the CLI does not list it — and "Other…" types a name it does not list.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { BackendAvailabilityStore } from "../src/backend-availability.js";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { backendChoices, modelChoices, OTHER_MODEL } from "/ui/js/settings-catalog.js";
 
 const words = { notInstalled: "not installed", notSignedIn: "not signed in", tooOld: (v: string) => `needs ${v}`, unchecked: "unchecked", removed: (v: string) => `${v} removed` };
+
+it("keeps the saved 1.x selection when only 2.x is installed, and offers both with separate executables", async () => {
+  const ids = ["opencode", "opencode2"];
+  let separate = false;
+  const store = new BackendAvailabilityStore(ids, {
+    resolve: async id => separate && id === "opencode" ? "/bin/legacy" : "/bin/shared",
+    signature: async (_, path) => path,
+    version: async (_, path) => path === "/bin/legacy" ? "1.19.6" : "2.5.1",
+    auth: async () => "unknown",
+  });
+  const choices = (current: string) => backendChoices(ids, store.snapshot().map(r => ({ name: r.backend, state: r.state })), current, words);
+  await store.refresh();
+  expect(store.get("opencode")).toMatchObject({ state: "not_installed", path: null, version: null });
+  expect(choices("opencode2")).toMatchObject([{ value: "opencode", disabled: true }, { value: "opencode2", disabled: false }]);
+  expect(choices("opencode")[0]).toMatchObject({ value: "opencode", disabled: false });
+  separate = true;
+  await store.refresh();
+  expect(store.snapshot().map(r => r.state)).toEqual(["usable", "usable"]);
+  expect(choices("opencode2").every((o: any) => !o.disabled)).toBe(true);
+});
 
 describe("the backend options", () => {
   const rows = [{ name: "claude-code", state: "usable" }, { name: "codex", state: "not_signed_in" }, { name: "kiro-cli", state: "too_old", minVersion: "2.21.0" },

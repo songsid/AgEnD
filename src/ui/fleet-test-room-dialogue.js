@@ -2,10 +2,13 @@
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import "/assets/chat-render.js";
+import "/assets/chat-strings.js";
 import { drawMarkdown } from "/assets/chat-thread.js";
 
 register("sceneDialogue", {
   en: {
+    image: "Image attached", imageType: "Choose a PNG, JPEG, GIF or WebP image.",
+    imageWait: "Wait for the character to reply before attaching an image.", imageFailed: "Couldn't send the image. Try again.",
     phone: "Messages with {0}", face: "Conversation with {0}", close: "Close conversation", history: "History",
     closeHistory: "Close history", placeholder: "Write a message…", send: "Send", next: "Next part", reveal: "Show this part",
     me: "You", pending: "Sending", failed: "Send failed", busy: "Still answering another character — try again after that reply", empty: "No messages yet.", loading: "Loading messages…",
@@ -15,6 +18,8 @@ register("sceneDialogue", {
     gesture: "(You did “{0}” to {1}.)",
   },
   "zh-TW": {
+    image: "已附上圖片", imageType: "請選擇 PNG、JPEG、GIF 或 WebP 圖片。",
+    imageWait: "請等角色回覆後再附上圖片。", imageFailed: "無法傳送圖片，請再試一次。",
     phone: "與 {0} 的手機聊天", face: "與 {0} 對話", close: "關閉對話", history: "紀錄",
     closeHistory: "關閉紀錄", placeholder: "輸入訊息…", send: "送出", next: "下一段", reveal: "顯示這一段全文",
     me: "你", pending: "傳送中", failed: "傳送失敗", busy: "對方還在回覆另一個角色，等回完再試", empty: "目前沒有訊息。", loading: "讀取訊息中…",
@@ -26,26 +31,101 @@ register("sceneDialogue", {
 });
 const label = (key, ...values) => t(`sceneDialogue.${key}`, ...values);
 
-function DockComposer({ disabled, input, onSend }) {
+function Picture({ file, remove, disabled }) {
+  const img = useRef(null);
+  useLayoutEffect(() => {
+    const url = URL.createObjectURL(file);
+    img.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return html`<span class="tr-picture"><img ref=${img} alt=${file.name} />
+    <button class="btn btn-sm" type="button" disabled=${disabled} onClick=${remove}
+      aria-label=${t("chat.removeFile") + " " + file.name}>×</button></span>`;
+}
+
+// Each conversation owns its local files. Invalidate a pending upload before it can send after a switch.
+export function useSceneImages(agent, scope, disabled, working, supported = true) {
+  const [files, setFiles] = useState([]), [error, setError] = useState(""), [pending, setPending] = useState(false);
+  const current = useRef(null);
+  useLayoutEffect(() => {
+    current.current = { sending: false };
+    setFiles([]); setError(""); setPending(false);
+    return () => { current.current = null; };
+  }, [agent, scope]);
+  const refusal = !supported ? t("chat.runtimeNoAttachments") : disabled || working ? label("imageWait") : "";
+  const guard = useRef("");
+  guard.current = refusal;
+  const add = event => {
+    const list = event.clipboardData || event.dataTransfer;
+    if (!list?.files?.length) return;
+    event.preventDefault();
+    if (refusal || current.current.sending) { setError(refusal || label("imageWait")); return; }
+    const images = [...list.files].filter(file => /^image\/(png|jpeg|gif|webp)$/i.test(file.type));
+    const render = globalThis.AgendChatRender;
+    const { kept, rejected } = render.checkFiles(files, images);
+    const why = rejected.length && render.fileRejection(rejected[0].reason);
+    setError(why ? t(why.key, ...why.values) : images.length !== list.files.length ? label("imageType") : "");
+    setFiles(kept);
+  };
+  const send = async submit => {
+    const ticket = current.current;
+    if (!ticket || ticket.sending) return false;
+    if (!files.length) return submit([]);
+    if (refusal) { setError(refusal); return false; }
+    ticket.sending = true;
+    setPending(true); setError("");
+    try {
+      const ids = [];
+      for (const file of files) {
+        if (ticket !== current.current || guard.current) throw new Error();
+        const r = await fetch("/ui/upload?instance=" + encodeURIComponent(agent), {
+          method: "POST", credentials: "same-origin", body: file,
+          headers: { "Content-Type": file.type, "X-Agend-Filename": encodeURIComponent(file.name || "image") },
+        });
+        const entry = await r.json();
+        if (!r.ok || entry.kind !== "photo" || !entry.id) throw new Error();
+        ids.push(entry.id);
+      }
+      if (ticket !== current.current || guard.current || !await submit(ids)) throw new Error();
+      if (ticket === current.current) setFiles([]);
+      return true;
+    } catch {
+      if (ticket === current.current) setError(guard.current || label("imageFailed"));
+      return false;
+    } finally {
+      ticket.sending = false;
+      if (ticket === current.current) setPending(false);
+    }
+  };
+  const tray = files.length || error ? html`<div class="tr-pictures">
+    ${files.map((file, i) => html`<${Picture} file=${file} disabled=${pending} remove=${() => {
+      setFiles(items => items.filter((_, n) => n !== i)); setError("");
+    }} />`)}
+    ${error && html`<small role="alert">${error}</small>`}
+  </div>` : null;
+  return { add, send, tray, pending, attached: files.length > 0, over: e => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); } };
+}
+
+function DockComposer({ disabled, input, onSend, images }) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
   const send = async event => {
     event.preventDefault();
     const text = draft.trim();
-    if (!event.isTrusted || !text || disabled || sending.current) return;
+    if (!event.isTrusted || (!text && !images?.attached) || disabled || sending.current) return;
     sending.current = true;
     setPending(true);
-    try { if (await onSend(text)) setDraft(""); }
+    try { if (await (images ? images.send(ids => onSend(text, ids)) : onSend(text))) setDraft(""); }
     finally { sending.current = false; setPending(false); }
   };
   const key = event => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) void send(event);
   };
   return html`<form class="tr-compose tr-dock-compose" onSubmit=${send}>
-    <textarea class="tr-input" ref=${input} rows="1" value=${draft} disabled=${disabled || pending}
+    <textarea class="tr-input" ref=${input} rows="1" value=${draft} onPaste=${images?.add} disabled=${disabled || pending}
       aria-label=${label("placeholder")} placeholder=${label("placeholder")} onInput=${event => setDraft(event.currentTarget.value)} onKeyDown=${key}></textarea>
-    <button class="btn btn-sm btn-primary" type="submit" disabled=${disabled || pending || !draft.trim()}>${label("send")}</button>
+    <button class="btn btn-sm btn-primary" type="submit" disabled=${disabled || pending || (!draft.trim() && !images?.attached)}>${label("send")}</button>
   </form>`;
 }
 
@@ -106,23 +186,33 @@ function AgentText({ text }) {
 /** A message's line. `rich`: an agent's own message (from the thread), drawn as Markdown; anything else stays plain text. */
 function messageLine(message, rich = false) {
   if (rich && message.role === "agent") return html`<${AgentText} text=${message.text} />`;
-  return html`<span>${message.text}${message.pending ? html` <small>(${label("pending")})</small>` :
+  return html`<span>${message.text}${message.hasImage ? html` <small>${label("image")}</small>` : null}${message.pending ? html` <small>(${label("pending")})</small>` :
     message.failed ? html` <small>(${label(message.reason === "character_busy" ? "busy" : "failed")})</small>` : null}</span>`;
 }
 
-function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
+function FaceDialogue({ talk, dialogue, family, messages, input, onSend, onClose, working, supported }) {
   const [replies, setReplies] = useState([]), [offset, setOffset] = useState(0);
   const [end, setEnd] = useState(0), [shown, setShown] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const panel = useRef(null), probe = useRef(null), history = useRef(null), opener = useRef(null);
-  const read = useRef(false);
+  const read = useRef(null);
   const reply = replies[0];
-  const style = dialogue.dock.style;
+  const declared = dialogue.dock.style;
+  // Once the composer is available, a late font must not move the last words
+  // onto a new page and interrupt a draft or upload. Use it on the next reply.
+  const defer = reply && read.current?.reply === reply && read.current.file === declared?.fontFile && !read.current.family;
+  const activeFamily = defer ? null : family;
+  const style = useMemo(() => {
+    if (!activeFamily) return declared;
+    return { ...declared, font: declared.font ? activeFamily + ", " + declared.font : activeFamily };
+  }, [declared, activeFamily]);
   // Apply only protocol-checked values, before measuring text on open or re-anchor.
   useLayoutEffect(() => {
     const box = panel.current.parentNode;
-    for (const key of ["color", "font", "background", "edge", "primary", "radius", "maxSize", "inputInset"]) {
-      const value = style?.[key];
+    const values = { ...style, disabledBackground: style?.disabled?.background, disabledColor: style?.disabled?.color };
+    for (const key of ["color", "font", "background", "edge", "primary", "radius", "maxSize", "inputInset",
+      "hover", "marker", "historyBackground", "edgeWidth", "disabledBackground", "disabledColor"]) {
+      const value = values[key];
       const prop = "--tr-face-" + key;
       if (value === undefined) box.style.removeProperty(prop);
       else box.style.setProperty(prop, key === "inputInset" ? value * 100 + "%" :
@@ -153,7 +243,7 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
       if (!height) return;
       const size = parseFloat(getComputedStyle(ruler).fontSize);
       const lines = Math.max(1, Math.floor(height / (size * 1.2)));
-      const lineHeight = Math.min(size * 2, height / lines);
+      const lineHeight = Math.min(size * (style?.leading ?? 2), height / lines);
       area.style.setProperty("--tr-leading", Math.floor(lineHeight * 64) / 64 + "px");
       setEnd(pageEnd(chars, offset, text => {
         ruler.textContent = text.trim();
@@ -174,7 +264,17 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
 
   const complete = end > offset && shown >= end;
   const ready = !reply || (complete && end === chars.length && replies.length === 1);
-  read.current = Boolean(reply && ready);
+  const images = useSceneImages(dialogue.agent, dialogue.token, !ready || historyOpen, working, supported);
+  useLayoutEffect(() => {
+    const box = panel.current.parentNode;
+    box.addEventListener("dragover", images.over);
+    box.addEventListener("drop", images.add);
+    return () => {
+      box.removeEventListener("dragover", images.over);
+      box.removeEventListener("drop", images.add);
+    };
+  }, [images]);
+  read.current = reply && ready ? { reply, file: declared?.fontFile, family: activeFamily } : null;
   useEffect(() => {
     if (historyOpen || end <= offset || complete) return;
     if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setShown(end); return; }
@@ -221,7 +321,8 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
       </button>
       <span class="sr-only" aria-live="polite">${chars.slice(offset, end).join("").trim()}</span>
     </div>
-    <${DockComposer} disabled=${!ready} input=${input} onSend=${onSend} />
+    ${images.tray}
+    <${DockComposer} images=${images} disabled=${!ready} input=${input} onSend=${onSend} />
     ${historyOpen ? html`<dialog class="tr-dock-history" ref=${history} aria-label=${label("history")} onClose=${() => {
       setHistoryOpen(false); opener.current?.focus();
     }}>
@@ -340,9 +441,42 @@ export function characterThread(thread, dialogue) {
   return { ...thread, msgs: thread.msgs.filter(m => (m.character || "") === want) };
 }
 
-export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
+let fontSerial = 0;
+
+// Only the host chooses a family identifier. The scene supplies neither CSS nor a font URL.
+function useSceneFont(token, file, readFont) {
+  const [loaded, setLoaded] = useState(null);
+  useLayoutEffect(() => {
+    setLoaded(null);
+    if (!file || !readFont || !document.fonts || typeof FontFace !== "function") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let registered;
+    async function load() {
+      const bytes = await readFont(file, signal);
+      if (!bytes || signal.aborted) return;
+      const family = "AgendSceneFont" + ++fontSerial;
+      const face = await new FontFace(family, bytes).load();
+      if (signal.aborted) return;
+      document.fonts.add(face);
+      registered = face;
+      setLoaded({ token, file, family });
+    }
+    void load().catch(() => {}); // Keep the generic fallback on rejection, cancellation or missing assets.
+    return () => {
+      controller.abort();
+      if (registered) document.fonts.delete(registered);
+    };
+  }, [token, file]);
+  return loaded && loaded.token === token && loaded.file === file ? loaded.family : null;
+}
+
+export function SceneDockedDialogue({ dialogue, talk, exec, supported, readFont, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
+  const family = useSceneFont(dialogue.token, dock.style?.fontFile, readFont);
+  const styleKeys = Object.keys(dock.style ?? {});
+  if (family && !dock.style.font) styleKeys.push("font");
   useEffect(() => {
     const off = talk.subscribe(id => { if (id === agent) render(i => i + 1); });
     void talk.open(agent);
@@ -358,12 +492,13 @@ export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, scene
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };
-  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? Object.keys(dock.style).join(" ") : null} ref=${box} role="dialog"
+  return html`<section class=${`tr-docked-dialogue tr-dock-${dock.mode}`} data-face-style=${dock.style ? styleKeys.join(" ") : null}
+    data-face-disabled=${dock.style?.disabled ? Object.keys(dock.style.disabled).join(" ") : null} ref=${box} role="dialog"
     aria-label=${label(phone ? "phone" : "face", dialogue.name)} onKeyDown=${onKey}>
     ${phone
       ? html`<${PhoneDialogue} dialogue=${dialogue} thread=${thread} input=${input} onClose=${onClose}
           onSend=${onSend} onAction=${onAction} readPicture=${readPicture} canAct=${canAct} sceneCloses=${sceneCloses} />`
-      : html`<${FaceDialogue} talk=${talk} dialogue=${dialogue} messages=${thread.msgs} input=${input}
+      : html`<${FaceDialogue} working=${exec?.[agent] === "working"} supported=${supported} talk=${talk} dialogue=${dialogue} family=${family} messages=${thread.msgs} input=${input}
           onClose=${onClose} onSend=${onSend} />`}
   </section>`;
 }

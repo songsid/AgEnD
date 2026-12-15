@@ -9,7 +9,7 @@ import { isWindowsInstance, nativeCredentialProfile } from "./native-instance-re
 export const AgentRuntimeChangeInput = z.object({
   requestId:z.string().uuid(), expectedRevision:z.string().regex(/^[a-f0-9]{64}$/),
   runtime:z.enum(["wsl","windows"]), machineId:z.string().uuid().optional(),
-  backend:z.enum(["claude-code","codex","opencode","kiro-cli","antigravity","grok","muse"]),
+  backend:z.enum(["claude-code","codex","opencode","opencode2","kiro-cli","antigravity","grok","muse"]),
   model:z.string().max(160).default(""), directory:z.string().max(1024).default(""),
   sandbox:z.enum(["read-only","workspace-write"]).default("read-only"),
   adapter:z.enum(["exec","pane"]).default("exec"), startNewConversation:z.literal(true),

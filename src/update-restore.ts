@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { classify, isAgentSecretUserState } from "./update-snapshot-scope.js";
+import { classify, isAgentSecretUserState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
 import { keepWithdrawnWebSignins } from "./update-restore-web-signin.js";
 import { keepWithdrawnCredentials } from "./update-restore-credentials.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
@@ -154,8 +154,8 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   const intact = verifySnapshot(source, sourceManifest);
   if (!intact.ok) return { ok: false, manual: true, reason: `the snapshot doesn't verify: ${intact.reason}` };
   // An older updater may have copied the store during a re-update. Respect the current exclusion on restore too.
-  const manifest = { ...sourceManifest, entries: sourceManifest.entries.filter(e => !isAgentSecretUserState(e.rel)) };
-  const skippedSecretEntries = sourceManifest.entries.length - manifest.entries.length;
+  const manifest = { ...sourceManifest, entries: sourceManifest.entries.filter(e => !preserveOnRestore(e.rel)) };
+  const skippedSecretEntries = sourceManifest.entries.filter(e => isAgentSecretUserState(e.rel)).length;
   const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
   let hubOwner: { release(): void } | undefined;
   // Current and asided files matter on resume, even when there is no Hub data in the old snapshot.
@@ -204,6 +204,9 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
       try { header = JSON.parse(lines[0]!) as Header; }
       catch { throw new Manual("restore.log's header can't be read"); }   // a damaged header: manual, never a crash (Fable #4525 nit)
       if (header.schema !== 1 || header.manifestSha256 !== manifestSha256) throw new Manual("restore.log's header doesn't match this snapshot");
+      if (header.units.some(unit => isLinuxPairingState(unit.rel)) || header.containers.some(isLinuxPairingState)) {
+        throw new Manual("the previous restore planned changes to paired Linux computers");
+      }
       if (header.units.some(unit => isAgentSecretUserState(unit.rel)) || header.containers.some(isAgentSecretUserState)) {
         throw new Manual("the previous restore planned changes to the agent secret store");
       }

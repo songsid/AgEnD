@@ -11,6 +11,7 @@ import type { TranscriptCheckpoint, TranscriptSource } from "./transcript-source
 import { validateRuntimeTranscriptReference, type RuntimeTranscriptReference } from "./runtime-pane-transcript-protocol.js";
 import { LOOKS_PER_POLL, isClaudeAssistantHead, lastLineBoundary, readNewLines, readWholeLine, resolveLongLines } from "./transcript-jsonl.js";
 import { StatuslineWindows, autocompactPointOf, type AutocompactPoint } from "./context-window.js";
+import { claudeCompactionOf } from "./compaction-divider.js";
 
 /**
  * How far before this monitor's attach boundary a record read from a file's start may still be this run's own: the CLI
@@ -381,6 +382,9 @@ export class TranscriptMonitor extends EventEmitter {
     if (Number.isFinite(at) && at > this.seenThrough) this.seenThrough = at;
     if (!history && entry.type === "system" && entry.subtype === "compact_boundary" && entry.isSidechain !== true) {
       this.emit("context_reset");
+      // M-4428 PR3: the chat's compaction line — live records only (history read at a start was told when it happened).
+      const compaction = claudeCompactionOf(entry);
+      if (compaction) this.emit("compaction", compaction);
     }
     // M-4428: where Claude last compacted on its own — history too (a real past compaction; the keeper keeps the newest).
     // Its window is only what this monitor's statusline reads show (autocompactWindow), never today's by default.

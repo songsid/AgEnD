@@ -23,6 +23,7 @@ import * as paneContext from "/assets/app-ctx.js";
 import { backendLabel, dotLabel, dotState, modelText, namesOf, namesStore, navStore as instanceNavStore, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { machineName } from "/assets/machine-name.js";
 import { contextWindowLines } from "/assets/context-window.js";
+import { compactionLine } from "/assets/compaction-divider.js";
 import { effortShown } from "/assets/effort-shown.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
@@ -60,6 +61,15 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
 import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
   SubTopicChildLine, SubTopicChip, subTopicCardHtml, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
+// M-4521's exports, through the namespace: a tab that loaded an older sub-topics.js (Agent details imports it) still links
+// this module, and gets the older menu (Neon on #5294).
+import * as subTopics from "./sub-topics.js";
+const hasSubTopics = (key) => key in subTopics && typeof subTopics[key] === "function";
+/** Whether the chat header hides the sub-topic chip (app.css .ws-pane-head and the narrow rules): a narrow screen, a
+ *  Split Chat pane, or a pop-out window. */
+export const chipHidden = (pane) => narrowScreen() || !!pane || new URLSearchParams(location.search).get("presentation") === "popout";
+const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTopics.isSubTopicMenuItem(item) : false);
+const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
@@ -173,7 +183,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     // #3153 P1: the folder it works in, read-only — an admin only (M-3278: over the public link too), and not an
     // agent on another machine (the server also refuses General and coordinators: their folder is the fleet's own).
     inst.runtime === "windows" || inst.machine_id || inst.general_topic === true ? null
-      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => openWorkspace({ key: `ws:${name}`, instance: name }) },
+      : { key: "workspace", label: t("chat.wsOpen"), icon: "file", onSelect: () => showChanges(name) },
     // M-3271: the pinned list — here too, for a phone (its header shows ← title ⋯ only) and a narrow pane.
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: onPins } : null,
     colorMenuItem(name, inst),
@@ -219,7 +229,8 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
         modelText: `${shortModelName(modelLabel(inst.model || modelText(inst)))}${supportsInstanceFeature(inst, "effort") && effortChip(inst) ? ` · ${effortChip(inst)}` : ""}`,
         onBackend: () => (inst.runtime === "windows" ? navigate(sectionPath("agents")) : run("backend")), backendText: backendLabel(inst.backend),
       } : {}) };
-    return html`<${AgentSheetButton} items=${items} name=${name} inst=${inst} current="chat" navKey=${navKey} chat=${chat}
+    // M-4521 (item 3): the sub-topic items are rows of their own on the sheet, never folded under Appearance.
+    return html`<${AgentSheetButton} items=${items.filter((i) => !isSubTopicMenuItem(i))} extra=${items.filter(isSubTopicMenuItem)} name=${name} inst=${inst} current="chat" navKey=${navKey} chat=${chat}
       verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} />`;
   }
   const waiting = needsCount(app);
@@ -240,6 +251,8 @@ import "/assets/chat-strings.js";
 import { confirmedWrite } from "./settings-confirm.js";
 import { createChatStore } from "./chat-store.js";
 import { registerDraftSource } from "/assets/page-reload.js";
+import { purgeReviewDrafts, reviewDrafts } from "./workspace-review-drafts.js";
+import { reviewCard } from "./workspace-review.js";
 import { createThread, msgKey } from "/assets/chat-thread.js";
 import { ComposerInput, WorkBarView, touchScreen } from "/assets/chat-composer.js";
 import { SecretDialog, sx } from "./agent-secrets.js";
@@ -395,6 +408,69 @@ const P = () => globalThis.AgendPreview;
 /** The page's chat store (boot creates it). Exported for the tests. */
 export let store = null;
 
+// Keep the live editor across panel mounts, and restore the signed-in admin’s drafts before showing Changes.
+const reviews = new Map();
+function discardReview(name, removed = false) {
+  const review = reviews.get(name);
+  reviews.delete(name);
+  if (removed) purgeReviewDrafts(name);
+  for (const batch of review?.branches.values() || []) {
+    batch.forget();
+    batch.drafts.discard();
+    batch.clearSteps?.();
+  }
+}
+function showChanges(name) {
+  if (guestPage()) return;
+  if (typeof store?.sendReview !== "function") {
+    // A long-lived tab may have cached a chat store from before review sends.
+    openWorkspace({ key: `ws:${name}`, instance: name });
+    return;
+  }
+  if (!reviews.has(name)) {
+    const review = { branches: new Map() };
+    reviews.set(name, review);
+    review.ready = (async () => {
+      let handle;
+      try { handle = await globalThis.AgendAuth?.sessionHandle?.(); } catch { /* page only */ }
+      if (reviews.get(name) !== review) return;
+      // Pin one editor and its send callbacks to the branch returned with this diff.
+      // A refresh may switch branches while the previous branch's POST is in flight.
+      review.forBranch = (branch, comparison) => {
+        const source = !comparison || comparison.base === "head" ? "head"
+          : comparison.base + ":" + (comparison.base === "task" ? comparison.task.code + ":" : "") + comparison.sha;
+        const base = comparison?.workspace ? comparison.workspace + ":" + source : source;
+        const key = JSON.stringify([branch, base]);
+        if (!review.branches.has(key)) {
+          const drafts = reviewDrafts(handle, name, base, branch);
+          const steps = new Map();
+          review.branches.set(key, {
+            step(head) {
+              if (!steps.has(head)) {
+                const owner = reviewDrafts(handle, name, "next:" + base + ":" + head, branch);
+                steps.set(head, {
+                  owner, open: owner.notes.size > 0,
+                  edit(value) { store.forgetReview(owner); owner.edit({}, value); },
+                  send: (format, accepted) => store.sendReview(name, owner, format, accepted, head?.slice(0, 8)),
+                });
+              }
+              return steps.get(head);
+            },
+            clearSteps() {
+              for (const { owner } of steps.values()) { store.forgetReview(owner); owner.discard(); }
+            },
+            drafts, notes: drafts.notes, busy: () => agentBusy(name),
+            send: (format, accepted, head, locate) => store.sendReview(name, drafts, format, accepted, head, locate),
+            forget: () => store.forgetReview(drafts),
+          });
+        }
+        return review.branches.get(key);
+      };
+    })();
+  }
+  openWorkspace({ key: `ws:${name}`, instance: name, review: reviews.get(name) });
+}
+
 /**
  * AGEND-181/197: the thread's rows with the activity block put in — each turn's steps above the reply they produced, the
  * turn in progress at the end — for an admin session, when this browser shows activity. Else the rows. (Which agents have
@@ -463,6 +539,17 @@ export function boot({ stream, boot: bootData, deps = {} }) {
   store.attach(stream);
   // M-4381 PR2: a reload keeps each chat's unsent text, and a quiet one waits while there is any.
   registerDraftSource(store.draftSource());
+  // A removed agent's draft must not follow a later agent that takes its name.
+  let roster = appStore.get().instances;
+  appStore.subscribe(({ ready, instances }) => {
+    if (!ready || roster === instances || guestPage()) return;
+    const live = new Set(instances.map(i => i.name));
+    for (const { name } of roster) if (!live.has(name)) discardReview(name, true);
+    roster = instances;
+  });
+  globalThis.AgendAuth?.onSessionEnd?.(() => {
+    for (const name of reviews.keys()) discardReview(name);
+  });
   // #1306: what the server said about previews for this load. The page-wide message and storage listeners this adds
   // belong to the app, once (they are never per mount).
   // #1554: its words in the page's language (chat.pv*); a key the dictionary does not have keeps preview.js's English.
@@ -556,7 +643,9 @@ const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof 
   : namesOf(it).primary || name;
 const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${secondary}>${primary}</span>` : primary);
 /** #2478: who the composer writes to — the display name, else the instance's name (a long id made the box two lines). */
-const composerLabel = (inst, name) => (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
+const composerLabel = (inst, name) => subTitleOf(inst) || (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
+/** M-4521 (item 2): a sub-topic's title — its name in the header, the composer, the thread and the tab; "" for any other agent. */
+const subTitleOf = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 /** #2478: a touch screen (a coarse pointer) — Return is a new line there and only the Send button sends. Asked each time. */
 
 const deletingChats = createStore([]);
@@ -582,7 +671,7 @@ export function ChatPanel({ route, navKey }) {
     return () => store.setCurrent(null); // old cached store: the legacy single-panel path
   }, [name, !!inst]);
   useEffect(() => { shown.current?.focus(pane?.focused !== false); }, [name, !!inst, pane?.focused]);
-  useEffect(() => { if (pane?.focused !== false) setTitle(inst?.runtime === "windows" ? inst.display_name || name : name || t("app.chat")); }, [name, navKey, inst?.runtime, inst?.display_name, pane?.focused]);
+  useEffect(() => { if (pane?.focused !== false) setTitle(inst?.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name || t("app.chat")); }, [name, navKey, inst?.runtime, inst?.display_name, inst?.sub_topic?.title, pane?.focused]);
   if (!name) {
     // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
     // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
@@ -688,9 +777,11 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     if (img && img.style && theme && theme.background) img.style.setProperty("--th-bg-opacity", String(theme.background.opacity));
   }, [themeKey]);
   useEffect(() => {
-    setWrap(codeWrapNow());                              // shown again: the choice as it is now
-    const set = codeWrapListeners(); set.add(setWrap);
-    return () => set.delete(setWrap);
+    const on = codeWrapNow();
+    setWrap(on); thread.current?.syncWrap?.(on);          // shown again: the choice as it is now
+    const onWrap = (v) => { setWrap(v); thread.current?.syncWrap?.(v); };
+    const set = codeWrapListeners(); set.add(onWrap);
+    return () => set.delete(onWrap);
   }, []);
   // First visit to this instance's chat on this page: its history (a navigation — it counts as use). Back again: nothing.
   // #2188: left before it answered (passing through on the way to another chat) — the read is aborted.
@@ -726,8 +817,13 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   })), [lease]);
   const items = [...chatAgentMenuItems({ name, inst, wide, pinCount, onPins: openPins, onDelete: () => setDialog("delete"),
     onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() }),
-    // M-4350 PR 2: its archived sub-topics (only when there are some).
-    ...archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics"))];
+    // M-4350 PR 2: its archived sub-topics (only when there are some). M-4521: a child's Back and Archive; a parent's
+    // open sub-topics and New sub-topic on a narrow screen, where the header's chip doesn't fit.
+    // In a Split Chat pane and a pop-out window (any width) the header hides the chip, as a narrow screen does (Neon and
+    // Prism on #5294): a pop-out has no pane, so it is known by its presentation, as the composer's width watch knows it.
+    ...(hasSubTopics("subTopicMenuItems")
+      ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
+      : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
   const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
@@ -760,7 +856,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<div class="windows-agent-blocked" role="alert"><p>${t("chat.nativeBlocked")}</p><button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button></div>` : null}
-        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : name} th=${thread} />
+        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name} th=${thread} firstLine=${subTopicFirstLine(inst)} />
         <${SubTopicNotice} name=${name} inst=${inst} />
         ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
@@ -935,18 +1031,23 @@ function threadEntry(name, doc) {
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine,
+    // M-4521: a sub-topic's own replies show its title, never its id (an older chat-thread.js ignores this).
+    senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; }, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
-    setPreviewOptIn, copyText, download: downloadHtml, toggleWrap,
+    setPreviewOptIn, copyText, download: downloadHtml, toggleWrap, codeWrap: codeWrapNow,
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
     openSecretRequest: guestPage() ? undefined : request => e.sink?.setAsk({ name, request }),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
+    reviewCard: guestPage() ? undefined : (text, escape) => reviewCard(text, name, escape),
+    openReview: () => showChanges(name),
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),
     retryOutgoing: (clientId) => store.retryOutgoing(name, clientId),              // a failed send's Retry and Delete
     deleteOutgoing: (clientId) => store.deleteOutgoing(name, clientId),
+    ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
     startReply: (x) => { store.startReply(name, x); composerField(name)?.focus(); },
@@ -1054,7 +1155,7 @@ function follow(name, thread) {
 
 /** The thread's view: Preact owns the scroller and the jump pill; the kept list (chat-thread.js) is put inside it. */
 export { JUMP_IDLE_MS };
-function Thread({ name, label = name, th, bindings }) {
+function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
@@ -1178,7 +1279,7 @@ function Thread({ name, label = name, th, bindings }) {
     <div class="scroller" ref=${scroller}>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
-      : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}
+      : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
     </div><div class="jump-dock">${jump.show ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
@@ -1951,6 +2052,7 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => leaveDelet
       toast(error || outcome(res?.body), !error);
       if (dialogCurrent) { setBusy(false); if (!error) onClose(); }
     }
+    if (res?.ok) discardReview(name, true);
     if (error || !res?.ok || navStore.get().seq !== requestedFrom.seq) return;
     const originalChat = requestedFrom.route?.panel === "chat" && requestedFrom.route.instance === name;
     if (dialogCurrent || originalChat) onDeleted();
@@ -1993,16 +2095,16 @@ export function SidebarChatMenu({ inst, context, onClose, favorite = null }) {
       modelText: `${shortModelName(modelLabel(inst.model || modelText(inst)))}${supportsInstanceFeature(inst, "effort") && effortChip(inst) ? ` · ${effortChip(inst)}` : ""}`,
       onBackend: () => inst.runtime === "windows" ? navigate(sectionPath("agents")) : run("backend"), backendText: backendLabel(inst.backend) } : {}) };
   return html`${phase === "menu" ? narrowScreen()
-    ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${inst.display_name || name}
+    ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${subTitleOf(inst) || inst.display_name || name}
         verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} onUsage=${() => setPhase("usage")} onClose=${dismiss} />`
-    : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", inst.display_name || name)} />` : null}
+    : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", subTitleOf(inst) || inst.display_name || name)} />` : null}
     ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss} />` : null}
     ${phase === "pins" ? html`<${PinsDialog} name=${name} onClose=${dismiss} onJump=${pin => { dismiss(); navigate(`${chatPath(name)}#m=${encodeURIComponent(pin.key)}`); }} />` : null}
     ${phase === "usage" ? html`<${UsageDialog} owner=${`chat:${name}`} onClose=${dismiss} />` : null}
-    ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}
+    ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", subTitleOf(inst) || inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}
     ${phase === "command" && command ? usesModelMenu(command)
       ? html`<${CommandCard} name=${name} lease=${lease} />`
-      : html`<${Dialog} title=${inst.display_name || name} onClose=${() => { store.dismissCommand(name); dismiss(); }}><${CommandCard} name=${name} lease=${lease} /></${Dialog}>` : null}`;
+      : html`<${Dialog} title=${subTitleOf(inst) || inst.display_name || name} onClose=${() => { store.dismissCommand(name); dismiss(); }}><${CommandCard} name=${name} lease=${lease} /></${Dialog}>` : null}`;
 }
 
 SidebarChatMenu.contextVersion = Menu.contextVersion === 1 && AgentSheet.sidebarTargetVersion === 1 ? 1 : 0;

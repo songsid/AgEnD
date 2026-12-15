@@ -33,6 +33,21 @@ describe("manifest.json is the detectors' source (drift)", () => {
     without.backends.claude!.literals = without.backends.claude!.literals.filter((l) => l.text !== "Do you want to proceed");
     expect(manifestKeys(without)).not.toEqual(manifestKeys(buildManifest()));
   });
+  it("watches both OpenCode packages independently with the same pane detectors", () => {
+    const m = committed();
+    expect(m.channels?.opencode).toEqual({ package: "opencode-ai", backend: "opencode" });
+    expect(m.channels?.opencode2).toEqual({ package: "@opencode/cli", backend: "opencode" });
+    expect(manifestKeys({ ...m, channels: {} })).not.toEqual(manifestKeys(m));
+    const dir = scratch();
+    const old = join(dir, "old.bin"), next = join(dir, "new.bin");
+    writeFileSync(old, "Ask anything" + pad(8192));
+    writeFileSync(next, "No prompt" + pad(8192));
+    const check = (channel: string) => execFileSync("python3", ["-I", PRECHECK, channel, old, next], { encoding: "utf8" });
+    const one = check("opencode"), two = check("opencode2");
+    expect(two).toContain("precheck opencode2 (");
+    expect(two).toContain("Ask anything");
+    expect(two.replace("precheck opencode2 (", "precheck opencode (")).toEqual(one);
+  });
   it("covers all seven backends, each with literals on its known surfaces", () => {
     const m = committed();
     expect(Object.keys(m.backends).sort()).toEqual(BACKENDS);

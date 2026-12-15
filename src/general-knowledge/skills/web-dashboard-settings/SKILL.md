@@ -6,6 +6,12 @@ roles: [general, worker, classic]
 
 ## Settings
 
+On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+
+Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
+
+**high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
 **Chat & connections → Connect your app** copies a setup prompt for the person's Claude Code, Codex or another MCP app.
 `agend connect` is a local stdio server with only list agents, send ordinary messages, read answers and read the task board.
 It has no administrative or approval tools. Messages have the separate `@app` origin with an inline warning. Same-OS-user
@@ -18,7 +24,7 @@ send is never retried automatically, and an operation ID no longer retained afte
 **Chat & connections → Retry now** retries a disconnected connection without a fleet restart; a running login is reused. Startup retries continue with a five-minute cap. An admin's, over the public link too (M-3278). It changes no token or binding; refresh to read the later result.
 
 Sections (`/settings/<section>`, #2347), in two groups. **You**: **Preferences**, **Look**. **Fleet**: **Agents**,
-**Runtime** (Windows computers), **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
+**Runtime** (Windows computers), **AI accounts & keys**, **AgEnD connectors**, **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
 **Access & security** (request-based approvals: `concepts`), **Hub**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
 `web`, `windows-cli`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub` skill. **Search settings** (top of the sections, **/**;
 also Ctrl K → Settings) finds a setting by name, `fleet.yaml` key or synonym in either language and goes to the field.
@@ -61,7 +67,7 @@ host command where the dashboard cannot), the web
 temporary public link** where allowed), titled **Connect an AI account: <CLI · account>**, then the provider's link and **authorization code** (授權碼) to finish on the
 provider's official website, or **Open the authorization terminal** + its one-time access code (this browser only, no DM). While it runs every admin page shows
 "Connecting your X account (started on <device>)" with **Open**; another browser sees no code and may **Cancel connecting**. Ends
-when the browser session ends. A missing CLI is not installed here (the dialog says the install command). opencode:
+when the browser session ends. A missing CLI is not installed here (the dialog says the install command). `opencode` (1.x) and `opencode2` (OpenCode 2):
 no dashboard sign-in. Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
 accounts sign in with named browser controls instead (#2599): Kiro's account method, Start URL and region and Claude's
 code are entered in the browser, Codex shows its link and device code. A **named** Claude Code account signs in the same
@@ -85,6 +91,8 @@ install and an npm copy is still on the computer (also after a restart). This of
 
 **Managed Claude credentials (M-3419)** (subscription login, setup-token, an Anthropic API key, **Get a token for me**):
 see the `concepts` skill, "managed Claude credentials".
+
+In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. Fleet Usage keeps the totals already counted.
 
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity

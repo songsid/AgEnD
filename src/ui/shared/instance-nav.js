@@ -39,6 +39,9 @@ register("subTopicNav", {
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
+/** M-4521 (Lumen's walk, item 2): a sub-topic's title, its name everywhere on the page; "" for any other row. The
+ *  instance name stays in Agent details only. */
+const subTopicTitle = (it) => (subTopicParent(it) && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
@@ -104,7 +107,7 @@ export function modelText(it, raw = it && it.model) {
   if (it.model_source === "cli-default") { const m = /^(.*) \(default\)$/.exec(raw); if (m) return tn("modelCliDefault", { model: m[1] }); }
   return raw;
 }
-const BACKEND_LABELS = { "claude-code": "Claude Code", "kiro-cli": "Kiro CLI", codex: "Codex", grok: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", muse: "Muse" };
+const BACKEND_LABELS = { "claude-code": "Claude Code", "kiro-cli": "Kiro CLI", codex: "Codex", grok: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode", opencode2: "OpenCode 2", muse: "Muse" };
 export function backendLabel(backend) { return BACKEND_LABELS[backend] || backend || "Unknown"; }
 export function runtimeLabel(runtime) { return runtime === "windows" ? "Windows" : runtime === "wsl" ? "WSL / Linux" : runtime || ""; }
 /** Missing capabilities preserve the existing Linux UI; native runtimes expose only implemented controls. */
@@ -132,7 +135,8 @@ export function normalizeFilter(query) { return String(query == null ? "" : quer
 /** Case-insensitive substring on name (incl. display name), model and backend. */
 export function instanceMatchesFilter(it, needle, labelOf) {
   if (!needle) return true;
-  const fields = [nameOf(it), it.display_name, it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
+  // M-4521 (Prism on #5294): a sub-topic is found by the title it is shown by, as well as its id.
+  const fields = [nameOf(it), it.display_name, subTopicTitle(it), it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
   return fields.some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
 }
 /**
@@ -168,7 +172,8 @@ export function instanceTooltip(it) {
   const line = (key, value) => tn(key, { value });
   const lines = [];
   const name = nameOf(it);
-  if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
+  if (subTopicTitle(it)) lines.push(subTopicTitle(it));
+  else if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
   else lines.push(name);
   lines.push(line("tooltipBackend", backendLabel(it.backend)));
   if (it.runtime) lines.push(`Runtime: ${runtimeLabel(it.runtime)}`);
@@ -354,6 +359,8 @@ export function firstCharacter(text) {
 }
 /** What a row is called: the display name when it has one, else the instance name (shown on hover and in Details). */
 export function labelOf(it) {
+  const sub = subTopicTitle(it);
+  if (sub) return sub;
   const d = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   return d || nameOf(it);
 }
@@ -434,13 +441,15 @@ onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set
  */
 export function namesOf(it, primary = namesStore.get().primary) {
   const real = nameOf(it);
+  const sub = subTopicTitle(it);
+  if (sub) return { primary: sub, secondary: "" };
   const nick = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   if (!nick || nick === real) return { primary: real, secondary: "" };
   return primary === "instance" ? { primary: real, secondary: nick } : { primary: nick, secondary: real };
 }
 
 /** #1722: the CLI on the avatar's corner — a letter, so it reads without colour (its name is in the row's text too). */
-const CLI_MONOGRAM = { "claude-code": "C", codex: "X", "kiro-cli": "K", grok: "G", antigravity: "A", opencode: "O", muse: "M" };
+const CLI_MONOGRAM = { "claude-code": "C", codex: "X", "kiro-cli": "K", grok: "G", antigravity: "A", opencode: "O", opencode2: "O2", muse: "M" };
 // One path segment under /ui/img/<kind>/ — no further slash or backslash, and not a dot segment ("." / ".." or their
 // %2e spellings, which a browser resolves too): the picture can only ever be one of those routes (#1642 review).
 const sameOrigin = (src) => typeof src === "string"
@@ -555,6 +564,26 @@ export function activityText(it, replyMins, agentMins) {
 }
 /** How strong the highlight is: 1 just after a reply, down to 0 at REPLY_FRESH_MIN minutes. */
 export function replyFade(mins) { return mins == null || mins >= REPLY_FRESH_MIN ? 0 : 1 - mins / REPLY_FRESH_MIN; }
+/**
+ * M-4452 (the user 12-12): the time + % column as wide as the widest row's own time and %, not the 8.6em kept for the
+ * longest possible ("yesterday 100%"): the column sits right before the ★ (the name takes the rest), and every row's time
+ * still starts at the same x. Measured from what each row shows (its children, left-aligned, so the column's own width
+ * never feeds back), set on the list as --inst-meta-w; until measured, or with nothing to measure, the CSS keeps 8.6em.
+ */
+export function sizeMetaColumn(listEl) {
+  if (!listEl || !listEl.querySelectorAll || !listEl.style || typeof listEl.style.setProperty !== "function") return;
+  let widest = 0;
+  for (const meta of listEl.querySelectorAll(".inst-meta")) {
+    const shown = [...meta.children].filter(k => typeof k.getClientRects === "function" && k.getClientRects().length > 0);
+    if (!shown.length) continue;
+    const first = shown[0].getBoundingClientRect(), last = shown[shown.length - 1].getBoundingClientRect();
+    widest = Math.max(widest, last.right - first.left);
+  }
+  const value = widest > 0 ? `${Math.ceil(widest)}px` : "";
+  const now = typeof listEl.style.getPropertyValue === "function" ? listEl.style.getPropertyValue("--inst-meta-w") : null;
+  if (now === value) return;
+  if (value) listEl.style.setProperty("--inst-meta-w", value); else listEl.style.removeProperty("--inst-meta-w");
+}
 /** The highlight's strength on the row, through the CSSOM (style-src has no 'unsafe-inline'). */
 function paintReply(el, fade) {
   if (!el) return;
@@ -692,7 +721,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   });
   const styledMenus = typeof getComputedStyle === "function" && getComputedStyle(document.documentElement).getPropertyValue?.("--agent-menu-version")?.trim() === "1";
   const names = useStore(namesStore);   // #1722: which name leads
-  const compact = useStore(sidebarDensityStore).value === "compact";
+  const density = useStore(sidebarDensityStore);
+  const compact = density.value === "compact";
   const compactName = useStore(compactNameStore).value;
   useIdentityColors();                  // #1958: repaint when the host's colour settings or the themes switch change
   const filterRef = useRef(null);
@@ -772,6 +802,20 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const pinned = shown.active && active && byName.has(active) ? active : null;
   const listed = pinned ? shown.groups.map((x) => ({ ...x, names: x.names.filter((n) => n !== pinned) })).filter((x) => x.names.length) : shown.groups;
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
+  // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
+  // list's width changes (a narrow row shows the short time).
+  const updateEdge = el => {
+    if (el) el.toggleAttribute("data-more-below", el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 1);
+  };
+  const measure = el => { sizeMetaColumn(el); updateEdge(el); };
+  useLayoutEffect(() => { measure(list.current); });
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || typeof ResizeObserver !== "function") return undefined;
+    const ro = new ResizeObserver(() => measure(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const backends = [...new Set(items.map((it) => it.backend).filter((b) => typeof b === "string" && b))].sort((a, b) => backendLabel(a).localeCompare(backendLabel(b)));
   const toggle = (g) => { const c = new Set(navStore.get().collapsed); if (c.has(g)) c.delete(g); else c.add(g); setCollapsed(c); };
   // From the store, not this render's copy: two clicks before the next render must both count.
@@ -841,6 +885,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // #1722: both names, the preferred one first; one line when there is no other.
     const preferred = namesOf(it, compact && compactName ? compactName : names.primary);
     const label = compact && compactName ? preferred.primary : it.runtime === "windows" ? it.display_name || preferred.primary : preferred.primary;
+    // Only squeeze the prefix. Keep the actual ID intact for copying, titles and assistive text.
+    const splitId = compact && density.layout === "desk" && label === name && /^[A-Za-z0-9._-]{8,}$/.test(name);
     const secondary = it.runtime === "windows" ? backendLabel(it.backend) : preferred.secondary;
     const facet = facetOf(name);
     const waiting = own(awaiting, name) ? awaiting[name] : null;
@@ -855,9 +901,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     // M-3674/M-3707: the time is the newer of that reply and the last turn another agent started (a busy agent no longer
     // reads "33 天前"); the highlight and "Recent" stay the reply's.
     const amins = viewOnly ? null : agentTurnAge(byName.get(name), now), act = activityText(byName.get(name) || {}, mins, amins);
-    // M-4428: the share follows the time where the user asked for it — compact rows and the phone's detailed list; the
-    // desk's detailed rows keep their % column on the first line (and their second line as it was).
-    const metaRow = compact || drawerLayout(), share = metaRow ? ctxText(it) : "";
+    // Detailed rows share one layout: name and context above the secondary label and time.
+    const when = act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null;
+    const share = compact ? ctxText(it) : "";
     const two = !!secondary || !!act || !!share;
     // Prism on #5167: a compact row's link is named by its names alone (aria-label); its time and share are its
     // description — one time, and the share in the tooltip's own words (「上下文：99%」).
@@ -888,18 +934,18 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
-      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${label}</span>
-          ${!compact ? html`<span class="v-meta">${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
+      <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
+          ${!compact ? html`<span class=${`v-meta${it.runtime !== "windows" && nearAutocompact(it) ? " near" : ""}`}>${it.runtime === "windows" ? "Windows" : it.context_pct != null ? `${Math.round(it.context_pct)}%` : ""}</span>` : null}</span>
         ${two ? html`<span class="inst-line inst-line2">${!compact ? html`<span class="inst-alt" title=${secondary || undefined}>${secondary || ""}</span>` : null}
-          ${metaRow && (act || share) ? html`<span class="inst-meta">
-            ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}
+          ${compact && (act || share) ? html`<span class="inst-meta">
+            ${when}
             ${act && compact ? html`<span class=${`inst-when inst-when-short${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${shortWhen(act.text)}</span>` : null}
             ${share ? html`<span class=${`inst-ctx${nearAutocompact(it) ? " near" : ""}`}>${share}</span>` : null}</span>`
-            : act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
+            : when}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
         ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
@@ -917,7 +963,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const stacked = (!viewOnly && facetOpen.status) || (facetOpen.cli && backends.length > 1);
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
-    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list}>
+    <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
     <div class="inst-head"><h2 class="side-label">${tn("instancesLabel")}</h2>
       ${canStar && items.length ? html`<${SortMenu} sort=${nav.sort} />`
         : recent ? html`<span class="chip-btn nav-sort-btn on nav-sort-static"><${Icon} name="sort" size=${12} /><span>${tn("sortRecent")}</span></span>` : null}

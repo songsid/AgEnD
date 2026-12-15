@@ -5,8 +5,12 @@
 import { html } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import "/assets/view-strings.js";   // the usage panel's own words (`view.usage.metric.*`)
+import * as meter from "/assets/usage-meter.js";
 import { CompactMeter, usageClock, usageText } from "/assets/usage-meter.js";
 import { assetUrl } from "/assets/asset-url.js";
+
+// A tab open across an upgrade may still have the previous meter module.
+const usageHint = meter.usageHint ?? (text => text);
 
 /**
  * The pool's name in the page's language from the usage panel's own reference (`labelI18n`), else the label the server sent. Text only; a reference that does not name a
@@ -72,6 +76,6 @@ export function UsageBlock({ groups, stale, tagOf, label, staleText, staleInfo }
       </div>`;
     }) : groups[0].windows.map((w, j) => html`<${UsageWindow} key=${j} w=${w} tag=${tagOf(w)} />`)}
     ${stale ? (() => { const why = staleParts(staleInfo);
-      return html`<small class="s-usage-stale" title=${why.detail || undefined}>${staleText}${why.cause ? html` <span class="s-usage-stale-cause">${why.cause}</span>` : null}${why.detail ? html`<span class="s-usage-stale-detail">${why.detail}</span>` : null}</small>`; })() : null}
+      return html`<small class="s-usage-stale" title=${usageHint(why.detail, true) || undefined}>${staleText}${why.cause ? html` <span class="s-usage-stale-cause">${why.cause}</span>` : null}${why.detail ? html`<span class="s-usage-stale-detail">${usageHint(why.detail)}</span>` : null}</small>`; })() : null}
   </div>`;
 }

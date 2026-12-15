@@ -119,6 +119,8 @@ export interface CliBackendConfig {
   workingDirectory: string;
   instanceDir: string;
   instanceName: string;
+  /** M-4515: the agent's display name (`instances.<name>.display_name`), when it has one. */
+  displayName?: string;
   mcpServers: Record<string, McpServerEntry>;
   /**
    * S-341: "Only AgEnD connectors" (`instances.<name>.only_agend_connectors`): the CLI loads only `mcpServers`, none
@@ -1088,7 +1090,7 @@ export interface CliBackend {
    */
   checkOnlyAgendConnectors?(config: CliBackendConfig, cwd: string): Promise<import("../agend-connectors-only.js").ConnectorsOnlyStatus>;
   /** Read-only admission, before any launch preparation or configuration writes. Throws to refuse. */
-  assertLaunchSupported?(config: CliBackendConfig): void;
+  assertLaunchSupported?(config: CliBackendConfig): void | Promise<void>;
 
   /**
    * Optional (#906): after a launch that resumed a conversation, the agent it must run as and how to tell from the

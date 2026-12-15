@@ -14,16 +14,13 @@ afterEach(() => {
 
 describe("usage i18n key parity", () => {
   it("defines every semantic key in both server locales and both View locales", async () => {
-    // The View's strings are the app's view.* namespace (#1408 step 2): view-strings.js holds the en and zh-TW tables.
-    const strings = readFileSync(join(process.cwd(), "src/ui/shared/view-strings.js"), "utf8");
-    const enStart = strings.search(/"en": \{/);
-    const zhStart = strings.indexOf('"zh-TW": {', enStart);
-    const zhEnd = strings.indexOf("\n});", zhStart);
-    expect(enStart).toBeGreaterThanOrEqual(0);
-    expect(zhStart).toBeGreaterThan(enStart);
-    expect(zhEnd).toBeGreaterThan(zhStart);
-    const enView = strings.slice(enStart, zhStart);
-    const zhView = strings.slice(zhStart, zhEnd);
+    // Some keys register with their renderer so a tab can keep an older view dictionary.
+    const [enView, zhView] = ['"en"', '"zh-TW"'].map(lang => ["view-strings.js", "usage-meter.js"].map(file => {
+      const strings = readFileSync(join(process.cwd(), "src/ui/shared", file), "utf8");
+      const start = strings.indexOf(lang + ": {");
+      expect(start).toBeGreaterThanOrEqual(0);
+      return strings.slice(start, strings.indexOf(lang === '"en"' ? '"zh-TW": {' : "\n});", start));
+    }).join("\n"));
 
     for (const locale of ["en", "zh-TW"] as const) {
       setLocale(locale);
@@ -39,6 +36,7 @@ describe("usage i18n key parity", () => {
     try {
       const page = await import("/assets/app-i18n.js");
       await import("/assets/view-strings.js");
+      await import("/assets/usage-meter.js");
       for (const lang of ["en", "zh-TW"] as const) {
         page.setLang(lang);
         for (const key of USAGE_I18N_KEYS) expect(page.t(`view.${key}`), `page ${lang}: ${key}`).not.toBe(`view.${key}`);

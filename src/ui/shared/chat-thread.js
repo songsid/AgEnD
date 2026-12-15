@@ -10,7 +10,13 @@ import "./chat-render.js";
 import "./preview.js";
 import { HTML_PREVIEW_MAX, loadHtmlAttachment, sizeLabel } from "./html-attachment.js";
 import { chatTime, chatTimeFull, dayKey, onDayChange } from "./chat-time.js";
+import { register, t as i18nT } from "./app-i18n.js";
 import { textLinkSegments } from "/assets/app-route.js";
+
+register("chatUploadCancel", {
+  en: { label: "Cancel upload" },
+  "zh-TW": { label: "取消上傳" },
+});
 
 const R = () => globalThis.AgendChatRender;
 /** #1589: the public link plays no media in the page (its page says so: <body data-public-link="1">); #2547: its text cards show. */
@@ -147,6 +153,9 @@ export function clearRenderedMarkdown() { mdCache.clear(); }
  * key the side panel shows, or null; open(spec, { run }); version(); claim(); claims() } — without it a card has no "Open in panel".
  */
 export function createThread(list, scroller, opts) {
+  // M-4521 (the rig at 008e91f1): the name a row's author shows by. The page may pass `senderLabel` (a sub-topic's chat:
+  // its own replies by its title); without it, or when it gives nothing, the row's sender as recorded.
+  const senderOf = (x) => { try { const v = opts.senderLabel ? opts.senderLabel(x) : null; return typeof v === "string" && v ? v : x.sender; } catch { return x.sender; } };
   const nodes = new Map();          // key → { html, node }
   // The store emits one sent event per local id and one live receipt per boot/id.
   // Keep only in-flight animations. A fast ack can replace the pending bubble
@@ -236,11 +245,22 @@ export function createThread(list, scroller, opts) {
 
   const TICKS = () => ({ queued: tr("chat.tick_queued"), processing: tr("chat.tick_processing"), delivered: tr("chat.tick_delivered"), failed: tr("chat.tick_failed"), cancelled: tr("chat.tick_cancelled") });
 
+  function reviewHtml(x) {
+    if (x.role !== "user" || !opts.reviewCard) return "";
+    const content = opts.reviewCard(x.text, escAttr);
+    if (!content) return "";
+    return `<div class="ws-review-card">${content}<button type="button" data-trust="thread-control" class="btn btn-sm" data-act="openReview">${escAttr(tr("review.open"))}</button></div>`;
+  }
+
   function msgHtml(x) {
     // #1770: the label ("17:38", "Yesterday 17:38", "10/11 17:38") depends on today, so it is not part of the html a node
     // is kept by: it is written into the node (timeLabels) — crossing midnight relabels in place and reloads no preview.
     const time = x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : `<span class="time"></span>`;
     if (x.outgoing) return outgoingHtml(x);
+    // M-4428 PR3: a compaction line, in the page's words (the Fleet chat's opts.compactionLine); a page without them draws
+    // the row's own text as any status line.
+    const compaction = x.role === "status" && typeof opts.compactionLine === "function" ? opts.compactionLine(x) : null;
+    if (compaction) return compactionHtml(compaction, x);
     if (x.role === "status") return statusHtml(x, time);
     const u = opts.isUser(x);
     // renderMarkdown escapes the whole text before it adds any tag of its own (chat-render.js).
@@ -264,7 +284,7 @@ export function createThread(list, scroller, opts) {
     // M-3339: a contact request's badge (聯絡申請 #R… / 已准轉交 #R…) — escaped HTML from the Fleet chat's hook; a Hub passes none.
     const contact = typeof opts.contactBadge === "function" && x.contactTicket ? String(opts.contactBadge(x) || "") : "";
     // M-3092 (Hub rooms): another person's message, a bubble on the left (`msg-person`); the fleet never sets x.person.
-    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(x.sender)}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : `<div class="md">${renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
+    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}</div>${quoteHtml(x.replyTo)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, opts.mentionLabels?.(), x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
   }
   /** M-3127: a room's words for its reaction controls (opts.reactText(key)), English when the page gives none. */
   function reactText(k, ...a) {
@@ -323,17 +343,25 @@ export function createThread(list, scroller, opts) {
     const files = (x.files || []).map((f, i) => {
       const pic = f.url ? `<img class="out-pic" src="${escAttr(f.url)}" alt="${escAttr(f.name)}">` : `<span class="out-doc" aria-hidden="true"></span>`;
       return `<div class="out-file" data-i="${escAttr(i)}">${pic}<div class="out-file-info"><span class="out-name">${escAttr(f.name)}</span>`
+        + `<span class="out-pct"></span>`
         + `<span class="out-bar" role="progressbar" aria-label="${escAttr(trf("chat.uploadingFile", f.name))}" aria-valuemin="0" aria-valuemax="100"><span class="out-fill"></span></span>`
-        + `<span class="out-pct"></span></div></div>`;
+        + `</div></div>`;
     }).join("");
+    const uploading = going && Array.isArray(x.files) && x.files.some((f) => f.state !== "done");
+    const cancelLabel = i18nT("chatUploadCancel.label");
+    const cancel = uploading && typeof opts.cancelOutgoing === "function"
+      ? `<div data-trust="thread-control" class="out-cancel"><button type="button" class="btn btn-sm" data-act="cancelOut" data-arg="${escAttr(x.clientId)}" aria-label="${escAttr(cancelLabel)}" title="${escAttr(cancelLabel)}">${escAttr(tr("chat.cancel"))}</button></div>` : "";
     const failed = st === "failed" ? `<div data-trust="thread-control" class="out-note lbar" role="alert"><span class="out-error">${escAttr(trf("chat.notSentBecause", x.outgoing.error || ""))}</span>`
       + `<span class="out-actions"><button type="button" class="btn btn-sm btn-primary" data-act="retryOut" data-arg="${escAttr(x.clientId)}">${escAttr(tr("chat.retrySend"))}</button>`
       + `<button type="button" class="btn btn-sm" data-act="putBackOut" data-arg="${escAttr(x.clientId)}">${escAttr(tr("chat.putBack"))}</button>`
       + `<button type="button" class="btn btn-sm" data-act="deleteOut" data-arg="${escAttr(x.clientId)}">${escAttr(tr("chat.deleteUnsent"))}</button></span></div>` : "";
-    const state = going ? `<span class="out-state" role="status"><span class="out-spin" aria-hidden="true"></span>${escAttr(tr("chat.sending"))}</span>` : "";
+    const outFailedLabel = () => { const v = i18nT("chat.tick_failed"); return v && v !== "chat.tick_failed" ? v : tr("chat.tick_failed"); };
+    const failedMeta = st === "failed"
+      ? `${x.ts ? `<span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span>` : ""}${R().deliveryHtml("failed", { failed: outFailedLabel() })}` : "";
+    const state = going ? `<span class="out-state" role="status"><span class="out-spin" aria-hidden="true"></span>${escAttr(tr("chat.sending"))}</span>` : failedMeta;
     return `<div class="msg user out out-${st}" data-out="${escAttr(x.clientId)}"${going ? ' aria-busy="true"' : ""} tabindex="-1"><div class="meta"><span class="sender">${escAttr(x.sender)}</span>${state}</div>`
-      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, opts.mentionLabels?.(), opts.taskRefs)}</div>` : ""}`
-      + `${files ? `<div class="out-files">${files}</div>` : ""}</div>${failed}</div>`;
+      + `${quoteHtml(x.replyTo)}<div class="body">${x.text ? reviewHtml(x) || `<div class="md">${renderedMarkdown(x.text, false, opts.emojis, opts.mentions, opts.mentionLabels?.(), opts.taskRefs)}</div>` : ""}`
+      + `${files ? `<div class="out-files">${files}</div>` : ""}</div>${cancel}${failed}</div>`;
   }
   /** The pending bubbles' upload bars and percentages, as their files stand now (in place: CSSOM, no redraw). */
   function progress() {
@@ -344,12 +372,16 @@ export function createThread(list, scroller, opts) {
         const f = x.files[Number(el.dataset.i)];
         if (!f) continue;
         const pct = f.state === "done" ? 100 : f.total > 0 ? Math.min(100, Math.floor((f.loaded / f.total) * 100)) : 0;
+        const indet = f.state === "uploading" && pct === 0;
         el.dataset.state = f.state;
+        if (indet) el.dataset.indeterminate = "1"; else delete el.dataset.indeterminate;
         const bar = el.querySelector(".out-bar"), fill = el.querySelector(".out-fill"), label = el.querySelector(".out-pct");
         if (bar) bar.setAttribute("aria-valuenow", String(pct));
-        if (fill) fill.style.transform = `scaleX(${pct / 100})`;
+        if (fill) fill.style.transform = indet ? "" : `scaleX(${pct / 100})`;
         if (label) { const text = f.state === "failed" ? tr("chat.uploadFailed") : f.state === "waiting" ? tr("chat.uploadWaiting") : `${pct}%`; if (label.textContent !== text) label.textContent = text; }
       }
+      const cancel = v.node.querySelector(".out-cancel");
+      if (cancel) cancel.hidden = !x.files.some((f) => f.state !== "done");
     }
   }
 
@@ -362,7 +394,7 @@ export function createThread(list, scroller, opts) {
     if (!q || typeof q !== "object" || typeof q.boot !== "string" || typeof q.id !== "number") return "";
     const words = q.hidden ? tr("chat.replyHidden")
       : (typeof q.text === "string" && q.text) || (q.media === "photo" ? tr("chat.replyPhoto") : q.media === "document" ? tr("chat.replyFile") : "");
-    const who = !q.hidden && typeof q.sender === "string" && q.sender ? `<span class="quote-sender">${escAttr(q.sender)}</span> ` : "";
+    const who = !q.hidden && typeof q.sender === "string" && q.sender ? `<span class="quote-sender">${escAttr(senderOf({ role: "agent", sender: q.sender }))}</span> ` : "";
     return `<button type="button" data-trust="thread-control" class="msg-quote" data-act="jumpQuote" data-arg="${escAttr(`${q.boot}-${q.id}`)}" title="${escAttr(tr("chat.replyJump"))}"><span class="quote-mark">${REPLY}</span> ${who}<span class="quote-text">${escAttr(words)}</span></button>`;
   }
   /**
@@ -377,6 +409,17 @@ export function createThread(list, scroller, opts) {
       : `<span class="click-text">${inner}</span>`}</div>`;
   }
 
+  /**
+   * M-4428 PR3: where the conversation was compacted — one centred line between dashed rules, the time in it (relabelled
+   * at midnight as every row's: .meta .time). Read-only: no tools, no menu (no data-key).
+   */
+  function compactionHtml(line, x) {
+    const time = x.ts ? `<span class="meta"><span class="time" data-ts="${escAttr(x.ts)}" title="${escAttr(chatTimeFull(x.ts))}"></span></span>` : "";
+    // " · " between the parts; tight after a full-width bracket (「對話已壓縮（/compact）· 14:02」, as the copy was passed).
+    const head = `<span class="cl-head">${escAttr(line.head)}</span>${time || line.sizes ? (/[）」]$/.test(line.head) ? "· " : " · ") : ""}`;
+    const rest = [time, line.sizes ? `<span class="cl-sizes">${escAttr(line.sizes)}</span>` : ""].filter(Boolean).join(" · ");
+    return `<div class="msg compact-line"><span class="cl-text"><span class="cl-icon" aria-hidden="true">🗜</span> ${head}${rest}</span></div>`;
+  }
   /**
    * #1672: a status line (another instance's message, a daemon notice) is muted, read-only plain text — never Markdown,
    * a preview card, a button or a person's bubble. Checked before isUser, which reads the sender: a fleet name need not
@@ -503,14 +546,20 @@ export function createThread(list, scroller, opts) {
     return node;
   }
 
+  const isWrapped = () => (typeof opts.codeWrap === "function" ? !!opts.codeWrap() : !!(list.classList.contains("wrap-code") || list.closest?.(".wrap-code")));
+  /** M-4524: keep every code block's Wrap button aria-pressed in sync with the thread's wrap state. */
+  function syncWrap(on = isWrapped()) {
+    const pressed = on ? "true" : "false";
+    for (const b of list.querySelectorAll('.codeblock .cb-head [data-act="toggleWrap"]')) b.setAttribute("aria-pressed", pressed);
+  }
   // Code blocks: a header (language, Wrap, Copy); a long one is folded until opened. Built from nodes.
   function decorateCode(root) {
-    const doc = list.ownerDocument;
+    const doc = list.ownerDocument, pressed = isWrapped() ? "true" : "false";
     for (const pre of root.querySelectorAll(".md pre")) {
       const box = doc.createElement("div"); box.className = "codeblock";
       const head = doc.createElement("div"); head.className = "cb-head"; head.setAttribute("data-trust", "thread-control");
       const lang = doc.createElement("span"); lang.className = "cb-lang"; lang.textContent = pre.dataset.lang || "text";
-      const wrap = doc.createElement("button"); wrap.type = "button"; wrap.className = "chip-btn"; wrap.dataset.act = "toggleWrap"; wrap.textContent = tr("chat.wrap");
+      const wrap = doc.createElement("button"); wrap.type = "button"; wrap.className = "chip-btn"; wrap.dataset.act = "toggleWrap"; wrap.setAttribute("aria-pressed", pressed); wrap.textContent = tr("chat.wrap");
       const copy = doc.createElement("button"); copy.type = "button"; copy.className = "chip-btn"; copy.dataset.act = "copyCode"; copy.textContent = tr("chat.copy");
       head.append(lang, wrap, copy);
       pre.replaceWith(box); box.append(head, pre);
@@ -1211,6 +1260,7 @@ export function createThread(list, scroller, opts) {
     }
     const act = el.dataset.act;
     if (act === "copyMsg") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) copyFrom(el, x.text); }
+    else if (act === "openReview") opts.openReview?.();
     else if (act === "copyCode") { const pre = el.closest(".codeblock")?.querySelector("pre"); if (pre) copyFrom(el, pre.textContent); }
     else if (act === "statusAction") opts.statusAction?.(el.dataset.arg);
     else if (act === "subTopic") void opts.subTopicAction?.(el.dataset.arg, el);   // M-4350 PR 2: a sub-topic card's button
@@ -1225,7 +1275,7 @@ export function createThread(list, scroller, opts) {
         return;
       }
       el.textContent = !folded ? tr("chat.showLess") : el.dataset.lines ? trf("chat.showAll", el.dataset.lines) : tr("chat.showMore");
-    } else if (act === "toggleWrap") opts.toggleWrap();
+    } else if (act === "toggleWrap") { opts.toggleWrap(); syncWrap(); }
     else if (act === "replyButton") {
       const m = /^([0-9a-f]{32}):(\d{1,2})$/.exec(el.dataset.arg || "");
       if (m && opts.clickReplyButton) opts.clickReplyButton(m[1], Number(m[2]));
@@ -1242,6 +1292,7 @@ export function createThread(list, scroller, opts) {
     else if (act === "retryOut") opts.retryOutgoing?.(el.dataset.arg);                 // a failed send, again
     else if (act === "putBackOut") opts.putBackOutgoing?.(el.dataset.arg);              // back in the composer, to change it
     else if (act === "deleteOut") opts.deleteOutgoing?.(el.dataset.arg);
+    else if (act === "cancelOut") opts.cancelOutgoing?.(el.dataset.arg);                // abort an uploading send
   }
   /**
    * #2272: show the message a reply quotes, flashed — drawn now, or after the chat reads back the longest history the
@@ -1300,6 +1351,7 @@ export function createThread(list, scroller, opts) {
     if (ro) ro.disconnect();
     ro = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : null;
     if (ro) { ro.observe(list); ro.observe(sc); }
+    syncWrap();
   }
   /** `own`: only this thread's previews stop (a thread let go while another chat is in view); else every one, as leaving. */
   function dispose(own = false) {
@@ -1322,5 +1374,5 @@ export function createThread(list, scroller, opts) {
     if (!button) return false;
     openPicker(button); return true;
   }
-  return { render, enter, progress, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
+  return { render, enter, progress, syncWrap, onScroll, onClick, jumpLatest, reveal, jumpTo, messageOf, rove, refreshCards, park, attach, dispose, nodes, pickReaction, inView, get unseen() { return unseen; }, get hiddenCount() { return wouldHide; } };
 }

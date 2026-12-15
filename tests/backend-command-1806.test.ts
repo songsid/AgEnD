@@ -170,7 +170,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); rmSync(dataDir, { recursive: true, force: true }); });
 
-const INSTALLED = new Set(["claude-code", "codex", "kiro-cli", "opencode"]);
+const INSTALLED = new Set(["claude-code", "codex", "kiro-cli", "opencode", "opencode2"]);
 
 function fleet(instance: Record<string, unknown> = {}, opts: { status?: string; busy?: boolean } = {}) {
   const fm = new FleetManager(dataDir);
@@ -396,7 +396,7 @@ describe("the Telegram flow", () => {
     // #2072: every backend, never a removed or test-only one; one this host cannot run says why.
     const na = t("backend.reason_not_installed");
     expect((f.promptUser.mock.calls[0][2] as Array<{ label: string }>).map(b => b.label))
-      .toEqual(["✓ claude-code", "codex", "opencode", "kiro-cli", `antigravity — ${na}`, `grok — ${na}`, `muse — ${na}`]);
+      .toEqual(["✓ claude-code", "codex", "opencode", "opencode2", "kiro-cli", `antigravity — ${na}`, `grok — ${na}`, `muse — ${na}`]);
     await click(f, "codex");
     await click(f, "GPT-5.5");
     expect(f.any.saveFleetConfig).not.toHaveBeenCalled();
@@ -601,9 +601,9 @@ describe("the web chat", () => {
     const run = (args: string, confirm?: string) => f.fm.webCommand({ instance: "worker", command: "backend", args, ...(confirm ? { confirm } : {}) }, { publicLink: true });
     const first = await run("");
     const na = t("backend.reason_not_installed");
-    expect(first.body.choices).toMatchObject({ current: "claude-code", options: [{ id: "claude-code" }, { id: "codex" }, { id: "opencode" }, { id: "kiro-cli" },
+    expect(first.body.choices).toMatchObject({ current: "claude-code", options: [{ id: "claude-code" }, { id: "codex" }, { id: "opencode" }, { id: "opencode2" }, { id: "kiro-cli" },
       { id: "antigravity", disabled: na }, { id: "grok", disabled: na }, { id: "muse", disabled: na }] });
-    expect(first.body.choices!.options.slice(0, 4).every((o: { disabled?: string }) => !o.disabled)).toBe(true);
+    expect(first.body.choices!.options.slice(0, 5).every((o: { disabled?: string }) => !o.disabled)).toBe(true);
     expect(first.body.choices!.prompt).toBe(t("backend.menu", "claude-code · opus"));
     const second = await run("codex");
     expect(second.body.choices!.options.map(o => o.id)).toEqual(["codex default", "codex gpt-5.5"]);

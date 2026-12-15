@@ -179,9 +179,11 @@ instances:
     // #1690: claude-code's runtime /model waits for the daemon's word — answered here as switched.
     (fm.instanceIpcClients as Map<string, any>).set("worker", { send: vi.fn((msg: any) => {
       if (msg.runtime_switch) queueMicrotask(() => (fm as any).runtimeSwitchWaiters.get(msg.runtime_switch.id)?.({ outcome: "switched", confirmed: false }));
+      // M-4467: claude-code's effort goes through the daemon's picker for this session only — answered here as switched.
+      if (msg.type === "claude_effort_session") queueMicrotask(() => (fm as any).runtimeSwitchWaiters.get(msg.id)?.({ outcome: "switched", restored: false }));
       return true;
     }) });
-    expect(await fm.applyEffort("worker", "high")).toContain("runtime");
+    expect(await fm.applyEffort("worker", "high")).toContain("in its running session");
     expect(await fm.applyModel("worker", "opus")).toContain("runtime");
     const saved = yaml.load(readFileSync(path, "utf8")) as any;
     expect(saved.instances.worker).toEqual({

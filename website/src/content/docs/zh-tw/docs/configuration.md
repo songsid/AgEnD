@@ -145,7 +145,7 @@ instances:
 | 欄位 | 型別 | 預設 | 作用 |
 |---|---|---|---|
 | `working_directory` | string | 自動建立 | 專案的絕對路徑 |
-| `backend` | string | `claude-code` | `claude-code`、`codex`、`opencode`、`kiro-cli`、`antigravity`、`grok`、`muse` |
+| `backend` | string | `claude-code` | `claude-code`、`codex`、`opencode`、`opencode2`、`kiro-cli`、`antigravity`、`grok`、`muse` |
 | `model` | string | — | 覆寫模型；格式依後端而定 |
 | `model_failover` | string[] | — | 遇到 rate limit 時依序退回的模型 |
 | `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`。只要安裝的 CLI 吃這個設定，每次啟動都會帶上，並夾到它接受的範圍；否則沿用 CLI 自己的設定，並在 Log 分頁說明原因。可在聊天用 `/effort` 改 |

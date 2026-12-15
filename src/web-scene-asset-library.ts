@@ -1,9 +1,10 @@
+import { SCENE_FONT_BYTES, sceneFontName } from "./ui/test-room-features.js";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { PACK_DIGEST, PACK_ID, SCENE_LIBRARY_PACKS, sceneAssetSuite, type SceneAssetMember } from "./scene-asset-suite.js";
-import { checkSkinUpload, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
+import { checkSkinUpload, fontHeader, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
 import type { SceneMeta, SceneStore } from "./web-scenes.js";
 
 const SCENE = /^[0-9a-f]{12}$/;
@@ -137,7 +138,7 @@ export class SceneAssetLibrary {
       if (!value || value.id !== entry.id || value.sha !== entry.sha || typeof value.name !== "string" ||
           !value.files || typeof value.files !== "object" || Array.isArray(value.files) ||
           Object.keys(value.files).length > SKIN_LIMITS.files ||
-          !Object.entries(value.files).every(([name, id]) => skinFileNameOk(name) && typeof id === "string" && PACK_DIGEST.test(id))) return null;
+          !Object.entries(value.files).every(([name, id]) => (skinFileNameOk(name) || sceneFontName(name)) && typeof id === "string" && PACK_DIGEST.test(id))) return null;
       return value;
     } catch (error) { if (missingFile(error)) return null; throw error; }
   }
@@ -149,17 +150,27 @@ export class SceneAssetLibrary {
       member.files.every(name => Object.hasOwn(pack.files, name));
   }
 
-  picture(person: string, scene: string, member: SceneAssetMember, name: string): Buffer | null {
+  picture(person: string, scene: string, member: SceneAssetMember, name: string) {
+    return skinFileNameOk(name) ? this.file(person, scene, member, name) : null;
+  }
+
+  font(person: string, scene: string, member: SceneAssetMember, name: string) {
+    return sceneFontName(name) ? this.file(person, scene, member, name) : null;
+  }
+
+  private file(person: string, scene: string, member: SceneAssetMember, name: string): Buffer | null {
     const entry = this.lookup(person, scene, member.id, member.sha);
     const pack = entry && this.kept(entry);
     if (!entry || !pack || !member.files.includes(name) || !Object.hasOwn(pack.files, name) ||
         Object.keys(pack.files).length !== member.files.length || !member.files.every(file => Object.hasOwn(pack.files, file))) return null;
     const id = pack.files[name]!;
     try {
-      const path = join(this.path(entry), id + ".png");
-      if (statSync(path).size > SKIN_LIMITS.fileBytes) return null;
+      const font = sceneFontName(name);
+      const path = join(this.path(entry), id + (font ? ".woff2" : ".png"));
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > (font ? SCENE_FONT_BYTES : SKIN_LIMITS.fileBytes)) return null;
       const bytes = readFileSync(path);
-      return contentId(bytes) === id ? bytes : null;
+      return contentId(bytes) === id && (!font || fontHeader(bytes)) ? bytes : null;
     } catch (error) { if (missingFile(error)) return null; throw error; }
   }
 
@@ -174,11 +185,11 @@ export class SceneAssetLibrary {
     if (scene.features?.assetCatalog !== true || !SCENE.test(scene.id)) return { ok: false as const, status: 404, error: "scene_library_disabled" };
     const checked = checkSkinUpload(body, person, Date.now(), SCENE_LIBRARY_LIMITS);
     if (!checked.ok) return checked;
-    const { record, pictures } = checked;
+    const { record, pictures, font } = checked;
     const files = Object.fromEntries(Object.entries(record.files).map(([name, file]) => [name, file.id]));
     const manifest = JSON.stringify({ id: record.id, sha: record.sha, name: record.name, files });
     const entry = { owner: ownerKey(person), scene: scene.id, id: record.id, sha: record.sha,
-      bytes: [...pictures.values()].reduce((sum, bytes) => sum + bytes.length, Buffer.byteLength(manifest)) };
+      bytes: [...pictures.values()].reduce((sum, bytes) => sum + bytes.length, Buffer.byteLength(manifest) + (font?.bytes.length ?? 0)) };
     const key = entryKey(entry);
     const index = this.entries();
     this.recoverUnpublished(index);
@@ -205,6 +216,7 @@ export class SceneAssetLibrary {
       // An interrupted writer might have left an unindexed directory. It is never served and can be replaced.
       rmSync(destination, { recursive: true, force: true });
       for (const [id, bytes] of pictures) writeFileSync(join(staging, id + ".png"), bytes, { mode: 0o600 });
+      if (font) writeFileSync(join(staging, files[font.name] + ".woff2"), font.bytes, { mode: 0o600 });
       writeFileSync(join(staging, "pack.json"), manifest, { mode: 0o600 });
       renameSync(staging, destination);
       created = true;

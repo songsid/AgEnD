@@ -47,7 +47,7 @@ async function grokInstalledVersion(real: string): Promise<string | null> {
  * the package.json of the npm package that owns the binary (under node_modules), else a version segment of the real
  * path in a layout we know (claude's `…/versions/2.1.302`, codex's `…/releases/0.162.1-<target>/`), else grok's `.metadata_version` beside its download. Null when none says.
  */
-export async function staticBackendVersion(backend: string, path: string): Promise<string | null> {
+export async function staticBackendVersion(backend: string, path: string, verifyOpenCode = false): Promise<string | null> {
   const file = STATIC_VERSION_FILES[backend];
   if (file) { try { return parseRelease(await readFile(file(path), "utf8")); } catch { return null; } }
   let real: string;
@@ -60,11 +60,21 @@ export async function staticBackendVersion(backend: string, path: string): Promi
   if (nm >= 0 && parts[nm + 1]) {
     const pkgDir = parts.slice(0, nm + (parts[nm + 1]!.startsWith("@") ? 3 : 2)).join("/");
     try {
-      const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as { version?: unknown };
+      const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+      // A shared executable name or a generic releases/<version> directory
+      // cannot establish OpenCode 2 identity. Only trust its npm package.
+      if (verifyOpenCode && pkg.name === "opencode-ai" && typeof pkg.version === "string" && /^1\.\d+\.\d+$/.test(pkg.version)) {
+        return pkg.version;
+      }
+      if (backend === "opencode2" || verifyOpenCode) {
+        return pkg.name === "@opencode/cli" && typeof pkg.version === "string" && /^2\.\d+\.\d+$/.test(pkg.version)
+          ? pkg.version : null;
+      }
       if (typeof pkg.version === "string") return parseVersion(pkg.version);
     } catch { /* no package.json there */ }
     return null;
   }
+  if (backend === "opencode2" || verifyOpenCode) return null;
   // The versioned layouts we know: claude's …/versions/<v>, codex's …/releases/<v>-<target>/…. Only a segment whose
   // parent is one of those names — never any version-looking directory on the way.
   for (let i = parts.length - 1; i > 0; i--) {

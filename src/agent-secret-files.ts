@@ -95,11 +95,26 @@ export function secretDirectory(path: string, create: boolean): boolean {
       writeSecretBytes(join(path, SECRETS_MARKER), Buffer.alloc(0), false);
       syncSecretDirectory(dirname(path));
     }
+  } else if (leftoverFolder(path)) {
+    if (!create) return false;   // a read finds nothing there yet; only a write finishes it
+    try { writeSecretBytes(join(path, SECRETS_MARKER), Buffer.alloc(0), false); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   }
   if (!checkedSecretPath(path, "directory") || readSecretBytes(join(path, SECRETS_MARKER), 0) === null) {
     throw new AgentSecretError("folder");
   }
   return true;
+}
+
+/**
+ * M-4540 (Neon audit #3): a create that died between mkdir and its marker left an owner-only folder with nothing in it
+ * (at most that marker's own temp file). Only such a folder is read as not there yet and gets its marker on the next
+ * write; one holding anything else is never adopted (it stays an error).
+ */
+function leftoverFolder(path: string): boolean {
+  if (checkedSecretPath(join(path, SECRETS_MARKER), "file")) return false;
+  const temp = new RegExp(`^\\.${SECRETS_MARKER.replace(/[.]/g, "\\.")}\\.[0-9a-f]{24}\\.tmp$`);
+  return readdirSync(path).every((name) => temp.test(name));
 }
 
 /** Publishes a complete owner-only file. Creation uses hard linking so a competing writer can't replace it. */
