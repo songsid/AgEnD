@@ -29365,6 +29365,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  claudeSetupTokenNotifier(actor: CredentialActor, browser: string): SetupTokenOwner["notify"] {
+    const adapter = this.adapters.get(actor.adapterId);
+    if (!adapter?.sendDirect || (adapter.type !== "discord" && adapter.type !== "telegram")) return;
+    return async (phase, profile) => {
+      const message = t(phase === "started" ? "web.claude_token_started" : "web.claude_token_saved",
+        profile ?? t("web.claude_token_default"), browser, new Date().toISOString());
+      // Keep the original recipient and adapter. Never fall back to a room.
+      const send = () => withinBudget(adapter.sendDirect!(actor.userId, message,
+        { disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 5_000);
+      if (phase === "started") {
+        await send();
+        return;
+      }
+      try { await send(); } catch {
+        try { await send(); } catch { this.logger.warn("Claude token replacement completion DM unavailable"); }
+      }
+    };
+  }
+
   private claudeSetupTokensInstance: ClaudeSetupTokens | null = null;
   claudeSetupTokenOperation(owner: SetupTokenOwner, request: SetupTokenRequest) {
     this.claudeSetupTokensInstance ??= new ClaudeSetupTokens({ lock:this.loginWindow,

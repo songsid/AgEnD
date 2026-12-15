@@ -92,6 +92,8 @@ install and an npm copy is still on the computer (also after a restart). This of
 **Managed Claude credentials (M-3419)** (subscription login, setup-token, an Anthropic API key, **Get a token for me**):
 see the `concepts` skill, "managed Claude credentials".
 
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
+
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity
 card offers, and what it means:

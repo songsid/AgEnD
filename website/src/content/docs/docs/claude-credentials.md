@@ -25,7 +25,9 @@ In **Settings → AI accounts & keys → Accounts → Claude Code**, choose **Su
 <span id="oauth"></span>
 ## Get a setup token
 
-In the local dashboard on the AgEnD computer, verify your administrator session and choose **Token from setup-token → Get a token for me**. AgEnD opens a private sign-in session. Choose **Open sign-in page** and sign in on Claude’s website; if prompted, paste the **Authorization code** back into AgEnD. The token goes directly into encrypted storage and is never displayed. The flow expires after 10 minutes; you can retry or paste a token instead. Saving makes no model request.
+In the local dashboard on the AgEnD computer, verify your administrator session and choose **Token from setup-token → Get a token for me**. AgEnD opens a private sign-in session. Choose **Open sign-in page** and sign in on Claude’s website; if prompted, paste the **Authorization code** back into AgEnD. The token goes directly into encrypted storage and is never displayed. The flow expires after 10 minutes; you can retry or paste a token on the local dashboard. Saving makes no model request.
+
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
 
 To obtain a token yourself instead:
 
@@ -38,7 +40,7 @@ To obtain a token yourself instead:
 2. Complete the official sign-in flow. Copy the resulting token privately. The command prints it; it does not save it for you.
 3. On the computer running AgEnD, open the **local dashboard** and use a verified administrator session. Under the Claude Code account controls, choose **Token from setup-token**, paste it and choose **Save credential**.
 
-A public dashboard link cannot save credentials. Do not send the token in chat or include it in screenshots. The command above is the manual alternative to **Get a token for me**. See the [official CLI reference](https://code.claude.com/docs/en/cli-reference).
+Do not send the token in chat or include it in screenshots. The command above is the manual alternative to **Get a token for me**. See the [official CLI reference](https://code.claude.com/docs/en/cli-reference).
 
 <span id="api"></span>
 ## Get an API key
