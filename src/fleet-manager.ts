@@ -12417,9 +12417,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * (never the agent's JSON-RPC id). Null: applied; else why it was not.
    */
   answerAcpPermission(name: string, stepId: string, decision: "allow" | "deny" | "cancel"): string | null {
-    const runner = this.acpRunnerOf(name);
-    if (!runner) return `"${name}" is not running over ACP`;
-    return runner.answerPermissionByUser(stepId, decision);
+    const runner = this.lifecycle.daemons.get(name);
+    if (!runner || adapterOf(runner)?.id !== "acp") return `"${name}" is not running over ACP`;
+    return (runner as unknown as AcpRunner).answerPermissionByUser(stepId, decision);
   }
   private subagentReader = new SubagentService(name => this.lifecycle.daemons.get(name)?.subagentSource() ?? null);
   subagentRuns(name: string) { return this.subagentReader.read(name); }
@@ -27689,7 +27689,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Classic rooms may include people outside the fleet. Keep their generic parked notice; the full CLI dialog
     // and its approval live only on the existing admin dashboard, never in that room or an assumed-private General.
     const privateDashboard = requiresAdmin && this.classicChannels?.getChannelIdByInstance(instanceName) !== undefined;
-    const place = privateDashboard ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : this.remoteCardPlace(instanceName);
+    // An ACP agent's permission request with no chat place of its own (a sub-topic child on a chat fleet has no topic: its chat is its web
+    // sub-chat) is put to the dashboard, where Needs you lists it under the child: never the parent's group, and never left unanswerable.
+    const place = privateDashboard ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : this.remoteCardPlace(instanceName)
+      ?? (card.kind === "question" && card.acpPermission ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : null);
     if (!place) {
       this.logger.warn({ instanceName }, "A card is waiting on screen but the instance has no place to post it — the parked notice stands");
       return;
