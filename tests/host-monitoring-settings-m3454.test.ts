@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { loadFleetConfigSource } from '../src/config.js';
 import { validateFleetConfig } from '../src/config-validator.js';
 
-describe('host monitoring opt-in configuration', () => {
-  it('normalizes missing settings to two explicit false values in effective configuration', () => {
-    for (const source of ['', 'instances: {}', 'monitoring: {}\ninstances: {}']) {
-      expect((loadFleetConfigSource(source) as any).monitoring).toEqual({enabled:false,agent_footprint:false});
+describe('host monitoring configuration', () => {
+  it('defaults host monitoring on and agent sampling off when unset', () => {
+    for (const source of ['', 'instances: {}', 'monitoring: {}\ninstances: {}', 'monitoring: {enabled: true}\ninstances: {}']) {
+      expect((loadFleetConfigSource(source) as any).monitoring).toEqual({enabled:true,agent_footprint:false});
     }
   });
   it('preserves an explicit off independently of the saved agent preference', () => {
@@ -56,7 +56,7 @@ describe('settings persistence and staged confirmation agreement',()=>{
     const r=await api(fleet,{enabled:true},{available:true});expect(r.status).toBe(200);expect(fleet.monitoring).not.toHaveProperty('wsl_drive');
     expect(()=>prepareSettingsEffect('PUT',route,{enabled:true},{config:fleet,classic:{},hostMonitoringAvailable:()=>true})).not.toThrow();
     for(const drive of ['/mnt/e','e','EE',null,true])expect(parseMonitoringSettings({wsl_drive:drive})).toEqual({error:'invalid_monitoring_settings'});
-    expect(monitoringConfig({wsl_drive:'E'})).toEqual({enabled:false,agent_footprint:false});
+    expect(monitoringConfig({wsl_drive:'E'})).toEqual({enabled:true,agent_footprint:false});
   });
   it('classifies only validated boolean changes as an immediate settings operation',()=>{
     expect(isSettingsMutation('PUT',route)).toBe(true);

@@ -10,7 +10,7 @@ register('hostMonitoring', {
   en: { open:'View host health',title:'Host monitoring', enabled:'Monitor this computer', agents:'Include agent footprint',
     hint:'Samples every 30–60 seconds with a background history worker; keeps up to 64 MiB locally. Memory and writes vary by computer.',
     agentHint:'Optional: samples agent CPU and memory every minute, up to 128 agents and 4096 processes on this computer. Above either limit, the sample is unavailable. Cost grows with agent and process counts; reads known file metadata without scanning workspaces.',
-    off:'Off by default. While off, there is no monitoring collector, timer or history file.',
+    off:'Host monitoring is on by default. Turning it off stops sampling and removes the history.',
     agentUnavailable:'Agent footprint is not available in this version of AgEnD.',
     stopTitle:'Turn off host monitoring?', stopBody:'This stops monitoring and its alerts, and removes the recorded host history. Turning it on again starts a new history.', stop:'Turn off',
     drive:'Windows drive holding this WSL distribution', auto:'Identify automatically', refresh:'Refresh drive list', driveHint:'If automatic identification is unavailable, choose the drive that holds this distribution’s virtual disk. Mounted local drives are listed from the latest sample while monitoring is on; Refresh reads that sample without starting a probe.',
@@ -20,7 +20,7 @@ register('hostMonitoring', {
   'zh-TW': { open:'查看主機狀態',title:'主機監測', enabled:'監測這台電腦', agents:'包含 Agent 資源用量',
     hint:'每 30–60 秒取樣並在背景保存歷史，本機資料最多 64 MiB。記憶體與寫入量依電腦而異。',
     agentHint:'選用：每分鐘讀取 Agent 的 CPU 和記憶體用量，每次最多 128 個 Agent、全機 4096 個行程。超過任一上限時，該次讀數會顯示無法取得。Agent 與行程越多，耗用的資源越多；只讀已知檔案的資訊，不掃描工作區。',
-    off:'預設關閉。關閉時不會取樣、啟動監測計時器或建立歷史檔案。',
+    off:'主機監測預設開啟。關閉後會停止取樣並刪除歷史紀錄。',
     agentUnavailable:'這個 AgEnD 版本尚未提供 Agent 資源用量。',
     stopTitle:'關閉主機監測？', stopBody:'這會停止監測與通知，並移除已記錄的主機歷史。重新開啟時會建立新的歷史。', stop:'關閉',
     drive:'這個 WSL 發行版本的 Windows 磁碟', auto:'自動辨識', refresh:'重新整理磁碟清單', driveHint:'無法自動辨識時，請選擇存放這個發行版本虛擬磁碟的磁碟。監測開啟後會依最新取樣列出已掛載的本機磁碟；重新整理只讀取該取樣，不會啟動探測。',
@@ -42,7 +42,7 @@ export function HostMonitoringSettings({ ctx }) {
   return available ? html`<${AvailableHostMonitoringSettings} ctx=${ctx} />` : null;
 }
 function AvailableHostMonitoringSettings({ ctx }) {
-  const base = { enabled:ctx.fleet.monitoring?.enabled === true, agent_footprint:ctx.fleet.monitoring?.agent_footprint === true,
+  const base = { enabled:ctx.fleet.monitoring?.enabled ?? true, agent_footprint:ctx.fleet.monitoring?.agent_footprint === true,
     ...(typeof ctx.fleet.monitoring?.wsl_drive === 'string' ? {wsl_drive:ctx.fleet.monitoring.wsl_drive} : {}) };
   const [form, setForm] = useDraft(ctx, 'host-monitoring', () => base);
   const [health,setHealth] = useState(null), [reading,setReading] = useState(false);

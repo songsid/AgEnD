@@ -48,12 +48,12 @@ export class HostMonitoringRuntime {
       if(!committed.enabled){this.options.alerts?.configure(false);this.options.history?.configure(false);}
       const values=raw.monitoring as Partial<HostMonitoringConfig> | undefined;
       const missing=HOST_MONITORING_KEYS.filter(k=>!Object.hasOwn(values ?? {},k));
-      if (missing.length) this.options.pin(missing.map(key=>({path:['monitoring',key],value:false})));
+      if (missing.length) this.options.pin(missing.map(key=>({path:['monitoring',key],value:committed[key]})));
       this.pinned=true;this.failure=null;
       if (!this.options.supported()) {this.collector?.setRuntimeActive(false);return;}
       this.options.alerts?.configure(committed.enabled);this.options.history?.configure(committed.enabled);
       if(this.options.history?.blocked()){this.collector?.setRuntimeActive(false);return;}
-      // No factory, buffer or timer is created for a default-off installation.
+      // No factory, buffer or timer is created when monitoring is disabled.
       if (committed.enabled) this.collector ??= new HostMonitoring({factory:this.options.factory,onSnapshot:snapshot=>{if(this.options.footprint)snapshot.footprint=this.options.footprint.snapshot();this.options.history?.ingest(snapshot);this.options.alerts?.ingest(snapshot);}});
       const drive = this.options.drive?.();
       if (this.collector && this.appliedDrive !== drive) this.collector.configure({...committed,enabled:false});
