@@ -948,11 +948,16 @@ export const forMe = (x) => {
   if (x.crossInstance === true) return false;
   return !(Array.isArray(x.links) && x.links.length && / → /.test(String(x.text || "").split("\n")[0]));
 };
-/** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
-function FocusStrip({ name, hidden }) {
+/**
+ * On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all.
+ * M-4563 (the user 12-15): it shows and fades with 最新, on the same trigger — `shown` is 最新 drawn and not idle
+ * (jump-idle.js) — floating over the top of the thread, so it never moves a row. Faded, it stays in the page and the tab
+ * order, and keyboard focus shows it again (as 最新); the switch under the box turns focus off too.
+ */
+export function FocusStrip({ name, hidden, shown = true }) {
   useStore(focusStore);
   if (!focusOf()) return null;
-  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
+  return html`<div class=${`focus-strip${shown ? "" : " is-idle"}`} role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
     <button type="button" class="btn btn-sm" onClick=${() => setFocus(false)}>${t("chatFocus.showAll")}</button></div>`;
 }
 /** The switch under the box (a phone's status line): the same state as the button and the strip. */
@@ -1215,7 +1220,8 @@ function Thread({ name, label = name, th, bindings }) {
     const linked = /^#m=([0-9a-f]{1,32}-\d{1,15})$/.exec(pane.hash || "");
     if (linked) void th.current?.jumpTo(linked[1]);
   }, [name, pane?.hash]);
-  return html`<${Fragment}><${FocusStrip} name=${name} hidden=${hidden} /><div class="scroller" ref=${scroller}>
+  return html`<${Fragment}><div class="scroller" ref=${scroller}>
+    <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}
