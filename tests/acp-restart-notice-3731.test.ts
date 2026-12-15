@@ -50,7 +50,7 @@ async function boot(dir: string, outbox?: { admitSystemNotice: (...a: unknown[])
   fleet.on("message", (m: any) => { if (m.type === "fleet_outbound") fleet.send({ type: "fleet_outbound_response", fleetRequestId: m.fleetRequestId, result: { messageId: "r1" } }); });
   return { runner, fleet, interrupted, state };
 }
-const web = (text: string, id: string) => ({ type: "fleet_inbound", content: text, meta: { message_id: id, user: "alice", user_id: "u1", source: "web" } });
+const web = (text: string, id: string) => ({ type: "fleet_inbound", content: text, meta: { message_id: id, user: "alice", user_id: "u1", source: "web", ts: "2026-12-15T06:58:37.000Z" } });
 const fromInstance = (text: string) => ({ type: "fleet_inbound", content: text, meta: { from_instance: "lead", from_display: "Lead", message_id: "i-1", source: "agend" } });
 const stopRunner = async (r: AcpRunner) => { await r.stop(); runners.splice(runners.indexOf(r), 1); };
 
@@ -60,7 +60,7 @@ describe("the running turn is recorded until it ends", () => {
     h.fleet.send(web("work #slow", "web-0001"));
     await settle(() => readTurnRecord(dir) !== null);
     const record = readTurnRecord(dir);
-    expect(record).toMatchObject({ v: 1, person: { messageId: "web-0001", chatId: "" } });
+    expect(record).toMatchObject({ v: 1, person: { messageId: "web-0001", chatId: "", ts: "2026-12-15T06:58:37.000Z" } });
     expect(Object.keys(record!).sort()).toEqual(["generation", "person", "startedAt", "turnId", "v"]);
     expect(JSON.stringify(record)).not.toMatch(/thinking|slowly/);              // nothing the agent wrote
     await h.runner.adapter.cancel();                                           // the turn ends (here: Stop)
@@ -97,7 +97,7 @@ describe("a turn an earlier daemon never finished", () => {
     const written = JSON.parse(await leftBehind(dir, web("work #slow", "web-0003")));
     const b = await boot(dir);
     await settle(() => b.interrupted.length > 0);
-    expect(b.interrupted).toEqual([{ messageId: "web-0003", chatId: "", startedAt: written.startedAt }]);
+    expect(b.interrupted).toEqual([{ messageId: "web-0003", chatId: "", ts: "2026-12-15T06:58:37.000Z", startedAt: written.startedAt }]);
     expect(existsSync(join(dir, TURN_RECORD_FILE))).toBe(false);
     await stopRunner(b.runner);
     const c = await boot(dir);
@@ -139,7 +139,7 @@ describe("the fleet tells the person", () => {
   function fleet() {
     const fm = Object.create(FleetManager.prototype) as any;
     const row = { boot: "b", id: 7, role: "user", sender: "alice", text: "work please", ts: "2026-12-15T00:00:00.000Z", instance: "worker" };
-    fm.webChatHistory = { findByMessageId: (_i: string, id: string) => (id === "web-0003" ? row : null) };
+    fm.webChatHistory = { findByMessageId: (_i: string, id: string) => (id === "web-0003" ? row : undefined), list: () => [row] };
     fm.emitSseEvent = vi.fn();
     fm.notifyInstanceTopic = vi.fn();
     fm.shownInstanceName = (n: string) => n;
@@ -157,6 +157,13 @@ describe("the fleet tells the person", () => {
     expect(event).toBe("message");
     expect(data).toMatchObject({ instance: "worker", role: "status", sender: "AgEnD", replyTo: { boot: "b", id: 7 } });
     expect(data.text).toMatch(/AgEnD restarted while worker was working on your message from 06:58 UTC\. Its reply may be lost/);
+  });
+  it("after a restart the web chat keeps the row but not its message id: the notice still answers it, found by its timestamp", () => {
+    setLocale("en");
+    const { fm } = fleet();
+    fm.noticeInterruptedTurn("worker", { chatId: "", messageId: "web-gone", ts: "2026-12-15T00:00:00.000Z", startedAt: Date.parse("2026-12-15T00:00:01Z") });
+    expect(fm.emitSseEvent.mock.calls[0][1]).toMatchObject({ role: "status", replyTo: { boot: "b", id: 7 } });
+    expect(fm.emitSseEvent.mock.calls[0][1].text).toMatch(/from 00:00 UTC/);
   });
   it("a chat platform's message: a reply in its own chat and thread", async () => {
     setLocale("zh-TW");

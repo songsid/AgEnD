@@ -32715,11 +32715,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * message gets a status line in its chat, answering it; a chat platform's message gets a reply in its own chat and thread (else the instance's
    * topic). AgEnD's own words only.
    */
-  noticeInterruptedTurn(instanceName: string, m: { chatId: string; messageId: string; threadId?: string; adapterId?: string; startedAt: number }): void {
-    const at = new Date(m.startedAt).toISOString().slice(11, 16) + " UTC";
+  noticeInterruptedTurn(instanceName: string, m: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void {
+    const when = m.ts && Number.isFinite(Date.parse(m.ts)) ? Date.parse(m.ts) : m.startedAt;
+    const at = new Date(when).toISOString().slice(11, 16) + " UTC";
     const text = t("acp.turn_interrupted", this.shownInstanceName(instanceName), at);
     if (isWebMessageId(m.messageId)) {
-      const row = this.webChatHistory.findByMessageId(instanceName, m.messageId);
+      // A restart keeps the row but not its web message id: found by its own timestamp then.
+      const row = this.webChatHistory.findByMessageId(instanceName, m.messageId)
+        ?? (m.ts ? this.webChatHistory.list(instanceName).find(r => r.role === "user" && r.ts === m.ts) : undefined);
       this.emitSseEvent("message", { instance: instanceName, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(), ...(row ? { replyTo: webChatReplyRef(row) } : {}) });
       return;
     }

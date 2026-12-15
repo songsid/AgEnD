@@ -103,7 +103,9 @@ export interface TurnRecord {
   readonly startedAt: number;
   readonly generation: number;
   /** A person's message: where it was written (web: no chat id), to put the notice next to it. */
-  readonly person?: { readonly messageId: string; readonly chatId: string; readonly threadId?: string; readonly adapterId?: string };
+  readonly person?: { readonly messageId: string; readonly chatId: string; readonly threadId?: string; readonly adapterId?: string;
+    /** When the fleet took the message (its own timestamp): a web chat row keeps it across a restart, where it does not keep the message id. */
+    readonly ts?: string };
   /** Another instance's delivery: who sent it, and its outbox delivery when it was a durable one. */
   readonly instance?: { readonly from: string; readonly deliveryId?: string };
 }
@@ -1319,7 +1321,8 @@ export class AcpRunner extends EventEmitter {
   private recordTurn(t: NonNullable<AcpRunner["turn"]>): void {
     const meta = t.item.meta, status = statusOf(meta);
     const person = !meta.from_instance && !meta.delivery_id && status
-      ? { messageId: status.messageId, chatId: status.chatId, ...(status.threadId ? { threadId: status.threadId } : {}), ...(meta.adapter_id ? { adapterId: meta.adapter_id } : {}) } : undefined;
+      ? { messageId: status.messageId, chatId: status.chatId, ...(status.threadId ? { threadId: status.threadId } : {}), ...(meta.adapter_id ? { adapterId: meta.adapter_id } : {}),
+          ...(typeof meta.ts === "string" && /^[\dTZ:.+-]{10,40}$/.test(meta.ts) ? { ts: meta.ts } : {}) } : undefined;
     const instance = meta.from_instance ? { from: meta.from_instance, ...(meta.delivery_id ? { deliveryId: meta.delivery_id } : {}) } : undefined;
     if (!person && !instance) return;
     const record: TurnRecord = { v: 1, turnId: t.item.turnId, startedAt: t.startedAt, generation: this.spawnGeneration, ...(person ? { person } : {}), ...(instance ? { instance } : {}) };
