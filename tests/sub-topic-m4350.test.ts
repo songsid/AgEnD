@@ -960,6 +960,18 @@ describe("M-4572 (GrokCore on M-4571): the sweep keeps going, a close never stay
     expect(h.calls.lines.filter(l => l.meta.child === "gone-sub2")).toEqual([]);
   });
 
+  it("Prism on #5364 (1b): an orphan's close replaced mid-sweep by another orphaned close is left alone (the sweep's pin is the first close)", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }),
+      "gone-sub2": child("gone2", { state: "closing", closing_at: new Date(T0 + HOUR).toISOString() }) } });
+    const hold = holdOrphan(h);
+    const sweep = h.ctl.sweep();
+    await hold.reached;
+    h.instances["gone-sub2"] = child("gone3", { title: "Other", state: "closing", started_at: new Date(T0 + 2 * HOUR).toISOString(), closing_at: new Date(T0 + 3 * HOUR).toISOString() });
+    hold.open();
+    await sweep;
+    expect(h.instances["gone-sub2"]!.sub_topic).toMatchObject({ title: "Other", state: "closing" });
+  });
+
   it("Prism on #5364 (2): a sub-topic closed and reopened mid-sweep is not archived again from the sweep's first read", async () => {
     const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }), "dev-sub2": child("dev", { title: "B" }) } });
     h.state.now = idleNow;
