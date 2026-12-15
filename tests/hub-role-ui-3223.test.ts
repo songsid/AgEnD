@@ -173,8 +173,8 @@ it("allows an AD-group recipient for a room-only member role without weakening m
 });
 
 it.each([
-  ["en", "You can’t change your own role assignments or use this change to grant yourself more access.", "You don’t have permission to make these changes."],
-  ["zh-TW", "你不能變更自己的角色指派，或透過這項變更增加自己的權限。", "你沒有權限進行這些變更。"],
+  ["en", "This change would raise your own permissions. Ask a Hub administrator to make it for you.", "You don’t have permission to make these changes."],
+  ["zh-TW", "這項變更會增加你自己的權限。請交由 Hub 管理員代為變更。", "你沒有權限進行這些變更。"],
 ])("distinguishes self-access and authority refusals in %s", async (lang, selfTarget, denied) => {
   const p = page();
   pages.push(p);
