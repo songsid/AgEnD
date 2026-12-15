@@ -196,6 +196,11 @@ requires them. **STARTTLS if offered** (支援時使用 STARTTLS（預設）) is
 requires a secure connection. Save the settings and use **Send test email** (寄送測試郵件) to check delivery
 to your own directory email address. Delivery failures that persist after retries appear in **Settings → Notifications**.
 
+Under **Notification email language**, choose **Always Traditional Chinese** or **Always English** for everyone.
+Switch back to **Follow each person's Hub language (default)** to use each person's saved language again.
+The change applies to the next email.
+在「電子郵件通知語言」選擇「一律使用繁體中文」或「一律使用英文」，就能統一寄送語言。切回「跟隨每個人的 Hub 語言（預設）」就會再使用每個人儲存的語言。設定從下一封郵件開始生效。
+
 When email is enabled, open **Settings → Email** (設定 → 電子郵件).
 Mentions and one-to-one messages start on. Turn on **Answers to my questions** (我的問題有回覆)
 if you also want those emails. A one-to-one message from your own agent doesn't send you email, and neither does
@@ -205,8 +210,8 @@ by anyone else, do. You can turn everything off there. To stop one kind from an 
 in that email. That option depends on the mail relay signing both unsubscribe headers with DKIM.
 
 The Hub waits until activity has been unread for 15 minutes. Reading it on any device cancels the pending
-notice. The Hub combines notices and sends at most one email in 30 minutes per person. Emails use your
-Hub language and the email address from the organization directory. They say who and where, with an
+notice. The Hub combines notices and sends at most one email in 30 minutes per person. Emails use the
+email address from the organization directory. They say who and where, with an
 **Open Hub** link. The message itself stays in the Hub. The administrator can see a count of notices
 skipped because the directory has no email address.
 
