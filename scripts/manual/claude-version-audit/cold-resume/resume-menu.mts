@@ -32,6 +32,10 @@ const CASES: Record<string, { v: string; width: number; flags: Record<string, un
   "328-menu": { v: "328", width: 160, flags: { tengu_gleaming_fair_reuse: true } },
   "329-menu": { v: "329", width: 160, flags: { tengu_gleaming_fair_reuse: true } },
   "329-menu-80": { v: "329", width: 80, flags: { tengu_gleaming_fair_reuse: true } },
+  // M-4594 (2.1.347 audit): the resume picker's footer (RESUME_DIALOG_FOOTER), on both versions of the pair.
+  "346-menu": { v: "346", width: 160, flags: { tengu_gleaming_fair_reuse: true } },
+  "347-menu": { v: "347", width: 160, flags: { tengu_gleaming_fair_reuse: true } },
+  "347-menu-80": { v: "347", width: 80, flags: { tengu_gleaming_fair_reuse: true } },
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 

@@ -635,3 +635,19 @@ The binaries were 2.1.341 (sha256 `7ed575937424744e244f16560d71438c1f4e77f3d1487
   - `danger-enter-swallowed` from `132-danger-fast`;
   - new: `trust-home-repo`, `add-dir-dialog`, `read-outside-prompt`, `usage-limit-pause` (+ `usage-limit-transcript.jsonl`), `teleport-api-key`, `teleport-loading`, `context-limit`, `prod-first-footer`.
 - **Shipped ledger:** not in this PR; 2.1.346 is marked audited after the merge.
+
+## 2.1.346 → 2.1.347 (M-4594, 2026-12-15)
+
+The binaries were 2.1.346 (sha256 `b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06`) and 2.1.347 (sha256 `4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9`), both copied from the host's `~/.local/share/claude/versions/`. The host had already self-updated to 2.1.347; its 25 running Claude agents restarted on it with no "Startup scan exhausted", "Idle footer not recognised" or unknown-screen warning. The precheck said MAJOR (hard=4).
+- **Runs** (`OLD=346 NEW=347 PORT=18347`, one rig slot): `pass1.sh`, `auto-mode-screens.sh`, `signin-screens.sh`, `m4447-screens.sh` (inside `unshare -rn`) and the cold-resume rig with new `347-*` cases in `live.mts` and `resume-menu.mts`.
+- **Read alike:** the 27 pass1 screens, the 17 m4447 screens and the sign-in screens classify identically on both versions.
+- **The precheck's flags:**
+  - "Esc to cancel" (1 → 0): its one whole-string occurrence was `/ship` prose. Live footers are composed; "to cancel" is still there 22 times.
+  - "Continue the task without browser tools (": a model-facing tool result (Claude in Chrome setup), not a screen; already in 2.1.346 (9 times).
+  - "No, cancel login…" (beside the login email form), "Continue this session in the cloud?", "No, and no files are sent.", "No, keep my current model", "No, keep the limit": the same counts on both versions.
+  - The auto-mode-blocked allow prompt (changelog: ctrl+x y / ctrl+x o) needs the server-side check to block a call; behind a gateway auto mode says it can't check actions instead (captured, held as before). AgEnD launches with bypass permissions, so it never runs auto mode itself.
+- **Changed, and read now:** the auto-mode nudge paints its own footer, "enter to confirm · esc to decline", under its options (the string is in 2.1.346's binary too; earlier captures were 2.1.334/2.1.335, without it). The strict reader did not read past it, so the nudge was held as an unrecognised shape. `AUTO_NUDGE_FOOTER` takes that footer too: Down on Yes, Enter on No, as before.
+- **Changed, read by nothing:** the trust dialog's prose gains "Files here can run code and change settings without asking."
+- **Cold-resume prompt, live:** `347-lookup`, `347-nolookup`, `347-summary-lookup`, `347-summary-noidle` PASS 4/4 (seen, Escape, history kept, gone). The resume menu (`resume-menu.mts`) was not shown on 2.1.346 or 2.1.347 in this rig (its flag no longer reaches it offline); its strings and flag names have the same counts.
+- **Fixtures:** `tests/fixtures/claude-2.1.347-*.pane.txt` (33), held by `tests/claude-2.1.347-screens.test.ts`; the busy-queued and cut MCP prompt captures are registered in the queued-input and MCP-tool sweeps.
+- **Shipped ledger:** not in this PR; 2.1.347 is marked audited after the merge.
