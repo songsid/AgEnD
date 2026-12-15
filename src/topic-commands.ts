@@ -1318,6 +1318,7 @@ export class TopicCommands {
 
   /** sendClear, saying whether the command was handed to the daemon (board 003648ac: the web chat's card then leaves). */
   clearInstance(instanceName: string): { sent: boolean; text: string } {
+    if (this.runsAcp(instanceName)) return { sent: false, text: t("acp.unsupported_command", "/clear", instanceName) };
     const backend = this.effectiveBackend(instanceName);
     const cmd = clearCommandForBackend(backend);
     if (!cmd) return { sent: false, text: t("clear.unsupported") };
@@ -1337,6 +1338,7 @@ export class TopicCommands {
 
   /** Send a backend-appropriate session-save command to a fleet-topic instance. */
   async sendSave(instanceName: string, filename: string): Promise<string> {
+    if (this.runsAcp(instanceName)) return t("acp.unsupported_command", "/save", instanceName);
     const classicBackend = this.ctx.classicChannels?.getChannelIdByInstance(instanceName)
       ? this.ctx.classicChannels.getBackendByInstance(instanceName, this.ctx.fleetConfig?.defaults?.backend)
       : undefined;

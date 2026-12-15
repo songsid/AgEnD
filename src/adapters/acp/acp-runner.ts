@@ -305,7 +305,7 @@ export class AcpRunner extends EventEmitter {
   /** Exactly the text the agent is given for this message. */
   humanReceiptWire(content: string, meta: Record<string, string>, _kind: string): string { return this.format(content, receiptWireMeta(meta)); }
   /**
-   * A button of a permission card posted in the chat (AGEND-279): option `n` is what `choices` of that card says (allow once, deny,
+   * A button of a permission card posted in the chat: option `n` is what `choices` of that card says (allow once, deny,
    * cancel the turn), applied exactly as the web's buttons apply it. A request that is no longer waiting is `stale`.
    */
   async answerRemoteCard(identity: string, action: RemoteCardAction): Promise<RemoteCardOutcome> {
