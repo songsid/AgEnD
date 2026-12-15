@@ -5,6 +5,11 @@
  * past it. This schema reads every decimal integer of 16 or more digits as its own text (a leading `+` dropped), wherever
  * it is written and whether its int tag is implied or explicit (`!!int`), and is otherwise js-yaml's default schema in
  * its own order.
+ *
+ * M-4565: without js-yaml's implicit timestamp type. AgEnD writes its times (a sub-topic's started_at, archived_at, …)
+ * as ISO text, unquoted; that type read them back as Date objects, so a later string comparison threw (every sub-topic
+ * sweep failed once a parent had two archived sub-topics) and a record's identity changed across a reload. A time now
+ * reads back as the text that was written. An explicit `!!timestamp` is still a Date.
  */
 import yaml from "js-yaml";
 
@@ -22,11 +27,11 @@ const intKeepingLongIds = new yaml.Type("tag:yaml.org,2002:int", {
   construct: (data: unknown) => typeof data === "string" && LONG_INTEGER.test(data) ? data.replace(/^\+/, "") : types.int.construct(data),
 });
 
-// DEFAULT_SCHEMA is FAILSAFE + [null, bool, int, float] + [timestamp, merge]; this int stands in for js-yaml's.
-// A quoted value is a string already and never reaches an implicit type.
+// DEFAULT_SCHEMA is FAILSAFE + [null, bool, int, float] + [timestamp, merge]; this int stands in for js-yaml's, and the
+// timestamp is explicit only (M-4565). A quoted value is a string already and never reaches an implicit type.
 export const ID_SAFE_SCHEMA = yaml.FAILSAFE_SCHEMA.extend({
-  implicit: [types.null, types.bool, intKeepingLongIds, types.float, types.timestamp, types.merge],
-  explicit: [types.binary, types.omap, types.pairs, types.set],
+  implicit: [types.null, types.bool, intKeepingLongIds, types.float, types.merge],
+  explicit: [types.timestamp, types.binary, types.omap, types.pairs, types.set],
 });
 
 /** js-yaml's load with long platform IDs kept as text (M-4386). */
