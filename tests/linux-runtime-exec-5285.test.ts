@@ -1,3 +1,8 @@
+import { once } from "node:events";
+import { WebSocket, WebSocketServer } from "ws";
+import { LinuxTurnWorker } from "../src/linux-runtime-worker.js";
+import { LinuxPairings } from "../src/linux-runtime-pairing.js";
+import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,8 +100,15 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     turns = new LinuxTurns(home, policy.machineId);
     output.length = 0;
   });
-  afterEach(() => {
-    turns.close();
+  let server: WebSocketServer | undefined, fleet: LinuxPairings | undefined;
+  const sockets: WebSocket[] = [];
+  afterEach(async () => {
+    for (const socket of sockets.splice(0)) socket.terminate();
+    fleet?.close();
+    fleet = undefined;
+    if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    server = undefined;
+    await vi.waitFor(() => turns.close(), { timeout: 4500 });
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
   });
@@ -255,4 +267,265 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     expect(output.map(c => c.text)).toEqual(["OK"]);
     expect(turns.reconcile(1, [])).toEqual([]);
   });
+  async function loopback() {
+    server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("missing-loopback");
+    return async () => {
+      const accepted = once(server!, "connection");
+      const socket = new WebSocket("ws://127.0.0.1:" + address.port);
+      sockets.push(socket);
+      await once(socket, "open");
+      const [peer] = await accepted;
+      return { socket, peer: peer as WebSocket };
+    };
+  }
+
+  async function paired() {
+    const connect = await loopback();
+    const dir = file("fleet");
+    mkdirSync(dir, { mode: 0o700 });
+    const linux = fleet = new LinuxPairings(dir, Date.now, true);
+    const pair = linux.pair({ platform: "linux", name: "fixture", environment: "native", code: linux.issue().code });
+    const machine = pair.machineId;
+    linux.approve(machine, runtimeClaimFingerprint(pair.claimSecret));
+    const claimed = linux.claim({ platform: "linux", machineId: machine, claimSecret: pair.claimSecret });
+    if (claimed.status !== "approved") throw Error("fixture-approval");
+    turns.close();
+    policy.machineId = machine;
+    turns = new LinuxTurns(home, machine);
+    const worker = new LinuxTurnWorker(turns, policy);
+    const dispatch = linux.dispatch!;
+    async function attach() {
+      const { socket, peer } = await connect();
+      linux.accept("Bearer linux." + claimed.credential)!(peer);
+      const frames: string[] = [];
+      peer.on("message", data => frames.push(JSON.parse(data.toString()).type));
+      const stop = worker.attach(socket, "native");
+      await vi.waitFor(() => expect(frames).toContain("turn.ready"), { timeout: 4000 });
+      const generation = linux.list()[0].generation;
+      return { stop, frames, peer, socket, generation, start: () =>
+        dispatch.start(machine, generation, input, chunk => { output.push(chunk); }) };
+    }
+    return { attach, dispatch, machine };
+  }
+
+  it.each(["codex", "claude-code"] as const)("streams the pinned %s fixture over the paired turn channel", async backend => {
+    input.selection.backend = policy.accounts[0].backend = backend;
+    const { attach, dispatch, machine } = await paired();
+    expect(existsSync(file("probed"))).toBe(false);
+    const { frames, start, generation } = await attach();
+    expect((await start()).state).toBe("completed");
+    expect(frames).toEqual(["hello", "inventory", "turn.ready", "turn.accepted", "turn.text", "turn.end"]);
+    expect(output).toEqual([{ agentId: input.agentId, requestId: input.requestId, generation, sequence: 1, text: "OK" }]);
+    expect(dispatch.receipt(machine, input)?.state).toBe("completed");
+    expect(start).toThrow();
+    expect(readFileSync(file("launches"), "utf8")).toBe("1");
+  });
+
+  async function workerLink(generation = 1) {
+    // Raw frames bypass Fleet dispatch, which normally fills in the default permission.
+    input.selection.permission = "read-only";
+    const { socket, peer } = await (await loopback())();
+    const frames: string[] = [];
+    peer.on("message", data => frames.push(JSON.parse(data.toString()).type));
+    new LinuxTurnWorker(turns, policy).attach(socket, "native");
+    const send = (type: string, body: object = {}) =>
+      peer.send(JSON.stringify({ v: 1, machineId: policy.machineId, generation, type, ...body }));
+    const welcome = once(socket, "message");
+    send("welcome");
+    await welcome;
+    const waitReady = () => vi.waitFor(() => expect(frames).toContain("turn.ready"), { timeout: 3000 });
+    return { send, socket, frames, waitReady };
+  }
+
+  const turnId = () => ({ agentId: input.agentId, requestId: input.requestId });
+
+  it("rejects a start during the inventory probe even if the journal is already reconciled", async () => {
+    const { socket, frames } = await workerLink();
+    // Isolate transport readiness from the independent journal guard.
+    turns.reconcile(1, []);
+    const closed = once(socket, "close");
+    // Deliver both frames in the same tick so the async probe cannot finish between them.
+    const header = { v: 1, machineId: policy.machineId, generation: 1 };
+    for (const frame of [{ type: "turn.sync", pending: [] }, { type: "turn.start", input }])
+      socket.emit("message", Buffer.from(JSON.stringify({ ...header, ...frame })), false);
+    await closed;
+    expect(frames).not.toContain("turn.accepted");
+    turns.connect(policy.machineId, 2);
+    expect(turns.reconcile(2, [turnId()])).toEqual([]);
+    expect(existsSync(file("launches"))).toBe(false);
+  });
+
+  it("ignores a late cancel and completes another turn on the same link", async () => {
+    const { attach, machine } = await paired();
+    const { peer, generation, start, frames } = await attach();
+    expect((await start()).state).toBe("completed");
+    const ended = turnId();
+    peer.send(JSON.stringify({ v: 1, type: "turn.cancel", machineId: machine, generation, ...ended }));
+    input.requestId = randomUUID();
+    expect((await start()).state).toBe("completed");
+    expect(turns.reconcile(generation, [ended])).toEqual([{ ...ended, state: "completed" }]);
+    expect(frames.filter(type => type === "turn.end")).toHaveLength(2);
+  });
+
+  it("keeps a previous generation's unknown receipt silent during reconnect sync", async () => {
+    ready();
+    const lost = await turns.start(1, input, async () => { throw Error("stop-unconfirmed"); });
+    expect(lost.state).toBe("unknown");
+    turns.disconnect(1);
+    const { send, frames, waitReady } = await workerLink(2);
+    send("turn.sync", { pending: [turnId()] });
+    await waitReady();
+    expect(frames).toEqual(["hello", "inventory", "turn.ready"]);
+    expect(turns.reconcile(2, [turnId()])).toEqual([lost]);
+  });
+
+  it("does not end a still-running receipt during sync", async () => {
+    const { send, frames, waitReady } = await workerLink();
+    turns.reconcile(1, []);
+    let finish!: () => void;
+    const run = turns.start(1, input, () => new Promise(resolve => { finish = () => resolve("completed"); }));
+    try {
+      send("turn.sync", { pending: [turnId()] });
+      await waitReady();
+      expect(frames).toEqual(["hello", "inventory", "turn.ready"]);
+      expect(turns.reconcile(1, [turnId()])[0].state).toBe("running");
+    } finally { finish(); await run; }
+  });
+
+  it.each([32, 33])("limits pending sync and starts with %i unresolved requests", async count => {
+    const { send, socket, waitReady, frames } = await workerLink();
+    const closed = once(socket, "close");
+    const pending = Array.from({ length: count }, () => ({ agentId: randomUUID(), requestId: randomUUID() }));
+    send("turn.sync", { pending });
+    if (count === 32) {
+      await waitReady();
+      send("turn.start", { input });
+    }
+    await closed;
+    expect(frames.includes("turn.ready")).toBe(count === 32);
+    turns.connect(policy.machineId, 2);
+    expect(turns.reconcile(2, [turnId()])).toEqual([]);
+  });
+
+  it("accepts another start after reporting 32 completed receipts", async () => {
+    ready();
+    const pending = Array.from({ length: 32 }, () => ({ agentId: randomUUID(), requestId: randomUUID() }));
+    for (const id of pending) await turns.start(1, id, async () => "completed" as const);
+    const { send, frames, waitReady } = await workerLink(2);
+    send("turn.sync", { pending });
+    await waitReady();
+    expect(frames.filter(type => type === "turn.end")).toHaveLength(32);
+    send("turn.start", { input });
+    await vi.waitFor(() => expect(frames.filter(type => type === "turn.end")).toHaveLength(33), { timeout: 3000 });
+    expect(turns.reconcile(2, [turnId()])[0].state).toBe("completed");
+  });
+
+  it("replays only the durable outcome when the first terminal frame is lost", async () => {
+    const { attach, dispatch, machine } = await paired();
+    const first = await attach();
+    const send = first.socket.send.bind(first.socket);
+    const intercept = vi.spyOn(first.socket, "send").mockImplementation(data => {
+      if (JSON.parse(String(data)).type === "turn.end") first.stop();
+      else send(data);
+    });
+    try {
+      expect((await first.start()).state).toBe("unknown");
+      expect(dispatch.busy(input.agentId)).toBe(true);
+    } finally { intercept.mockRestore(); }
+    const second = await attach();
+    expect(second.frames).toEqual(["hello", "turn.end", "inventory", "turn.ready"]);
+    expect(dispatch.receipt(machine, input)?.state).toBe("completed");
+    expect(output.map(c => c.text)).toEqual(["OK"]);
+    expect(readFileSync(file("launches"), "utf8")).toBe("1");
+  });
+
+  it("keeps an unresolved ID reserved when no target receipt exists", async () => {
+    const { attach, dispatch, machine } = await paired();
+    const first = await attach();
+    const send = first.peer.send.bind(first.peer);
+    const intercept = vi.spyOn(first.peer, "send").mockImplementation(data => {
+      if (JSON.parse(String(data)).type === "turn.start") first.stop();
+      else send(data);
+    });
+    try { expect((await first.start()).state).toBe("unknown"); }
+    finally { intercept.mockRestore(); }
+    const second = await attach();
+    expect(second.frames).toEqual(["hello", "inventory", "turn.ready"]);
+    expect(dispatch.receipt(machine, input)?.state).toBe("unknown");
+    expect(second.start).toThrow();
+    expect(existsSync(file("launches"))).toBe(false);
+  });
+
+  it("cancels a running fixture and reports only its confirmed stop", async () => {
+    input.prompt = "wait";
+    const { attach, dispatch, machine } = await paired();
+    const { start } = await attach();
+    const result = start();
+    await vi.waitFor(() => expect(output).toHaveLength(1), { timeout: 3000 });
+    dispatch.cancel(machine, input);
+    expect(dispatch.busy(input.agentId)).toBe(true);
+    expect((await result).state).toBe("cancelled");
+    expect(dispatch.busy(input.agentId)).toBe(false);
+  });
+
+  it("reconciles the aborted generation on reconnect without a second launch", async () => {
+    input.prompt = "wait";
+    const { attach, dispatch, machine } = await paired();
+    const first = await attach();
+    const result = first.start();
+    await vi.waitFor(() => expect(output).toHaveLength(1), { timeout: 3000 });
+    first.stop();
+    expect((await result).state).toBe("unknown");
+    const next = await attach();
+    first.stop(); // stale cleanup must not drop the replacement
+    await vi.waitFor(() => expect(dispatch.receipt(machine, input)?.state).toBe("cancelled"));
+    expect(next.frames).not.toContain("turn.accepted");
+    expect(next.start).toThrow();
+    expect(readFileSync(file("launches"), "utf8")).toBe("1");
+    input.requestId = randomUUID();
+    input.prompt = "next";
+    expect((await next.start()).state).toBe("completed");
+  });
+
+  it("chunks a long reply on Unicode boundaries within the wire budget", async () => {
+    const text = "x".repeat(1023) + "🍵" + "".repeat(3000);
+    const path = file("codex.jsonl");
+    writeFileSync(path, readFileSync(path, "utf8").replace('"OK"', JSON.stringify(text)));
+    const { attach } = await paired();
+    expect((await (await attach()).start()).state).toBe("completed");
+    expect(output.map(chunk => chunk.sequence)).toEqual([1, 2, 3, 4]);
+    expect(output[0].text.endsWith("🍵")).toBe(true);
+    expect(output.map(chunk => chunk.text).join("")).toBe(text);
+  });
+
+  it.each(["early", "stale", "wrong-machine", "unknown-field", "path", "wrong-agent", "binary"])(
+    "refuses %s input before any turn launch", async kind => {
+      const connect = await loopback(), { socket, peer } = await connect();
+      const worker = new LinuxTurnWorker(turns, policy);
+      const closed = once(socket, "close");
+      worker.attach(socket, "native");
+      const header = { v: 1, machineId: policy.machineId, generation: 1 };
+      const send = (type: string, body: object = {}) => peer.send(JSON.stringify({ ...header, type, ...body }));
+      send("welcome");
+      if (kind !== "early") {
+        const frames: string[] = [];
+        peer.on("message", data => frames.push(JSON.parse(data.toString()).type));
+        send("turn.sync", { pending: [] });
+        await vi.waitFor(() => expect(frames).toContain("turn.ready"), { timeout: 3000 });
+      }
+      input.selection.permission = "read-only";
+      if (kind === "unknown-field") Object.assign(input.selection, { executable: "/fixture" });
+      if (kind === "wrong-agent") input.selection.agentId = randomUUID();
+      if (kind === "path") input.selection.workspace = { kind: "project", root: "work", relative: "../other" };
+      const patch = kind === "stale" ? { generation: 2 } : kind === "wrong-machine" ? { machineId: randomUUID() } : {};
+      if (kind === "binary") peer.send(Buffer.from(JSON.stringify({ ...header, type: "turn.start", input })));
+      else send("turn.start", { input, ...patch });
+      await closed;
+      expect(existsSync(file("launches"))).toBe(false);
+      turns.connect(policy.machineId, 2);
+      expect(turns.reconcile(2, [input])).toEqual([]);
+    });
 });
