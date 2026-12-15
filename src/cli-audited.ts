@@ -30,7 +30,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.340: isolated audit (M-4285, #5018): the mv prompt under accept-edits is held for a person (tests/claude-2.1.340-screens.test.ts).
   // 2.1.341: isolated audit (M-4359, #5086): the dialogs' lower-case key hint rows are read (tests/claude-2.1.341-screens.test.ts, tests/claude-hint-key-case-m4359.test.ts).
   // 2.1.346: isolated audit (M-4447, #5186): no detector change; the precheck's screens captured live. Windows x64 installs pin it (M-4449).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346"]),
+  // 2.1.347: isolated audit (M-4594, #5367) restored detection of the auto-mode nudge. Windows x64 installs pin it (M-4595).
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
