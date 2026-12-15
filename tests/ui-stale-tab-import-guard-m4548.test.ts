@@ -22,7 +22,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { basename, join, posix, relative } from "node:path";
 import ts from "typescript";
 import { parse as parseYaml } from "yaml";
@@ -64,11 +64,36 @@ export interface SkewViolation {
   kind: "import" | "reexport";
 }
 
+export interface UnknownAbsoluteSpecifier {
+  importer: string;
+  line: number;
+  specifier: string;
+}
+
 export interface SkewScanResult {
   tag: string;
   scannedFiles: number;
   violations: SkewViolation[];
   staleAllowlist: AllowlistEntry[];
+  unknownAbsoluteSpecifiers: UnknownAbsoluteSpecifier[];
+}
+
+export interface MultiBaselineScanResult {
+  previousTag: string;
+  stableTag: string;
+  baselines: SkewScanResult[];
+  scannedFiles: number;
+  staleAllowlist: AllowlistEntry[];
+  unknownAbsoluteSpecifiers: UnknownAbsoluteSpecifier[];
+}
+
+const KNOWN_NON_UI_ABSOLUTE_PREFIXES = ["/ui/vendor/"] as const;
+const STABLE_TAG_RE = /^v\d+\.\d+\.\d+$/;
+
+/** True when a `/...` specifier belongs to a known non-`src/ui/` third-party vendor mount. */
+function isKnownNonUiAbsoluteSpecifier(specifier: string): boolean {
+  const bare = specifier.split(/[?#]/, 1)[0] ?? "";
+  return KNOWN_NON_UI_ABSOLUTE_PREFIXES.some(prefix => bare.startsWith(prefix));
 }
 
 /** Resolve a browser module specifier from `fromRel` (repo-relative POSIX path) to a `src/ui/...` path, or null. */
@@ -134,16 +159,33 @@ export function parseModuleExports(source: string, fileName: string): { names: S
   return { names, reexportAll };
 }
 
-/** Parse all static named/default imports and static named re-exports targeting `src/ui/**`. */
+/** Parse static imports/re-exports targeting `src/ui/**`, plus any unrecognized `/...` absolute specifiers. */
 export function parseStaticUiImports(source: string, fromRel: string): StaticImportRef[] {
+  return parseStaticUiModuleSpecifiers(source, fromRel).refs;
+}
+
+function parseStaticUiModuleSpecifiers(
+  source: string,
+  fromRel: string,
+): { refs: StaticImportRef[]; unknownAbsolute: UnknownAbsoluteSpecifier[] } {
   const sf = ts.createSourceFile(fromRel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const refs: StaticImportRef[] = [];
+  const unknownAbsolute: UnknownAbsoluteSpecifier[] = [];
+  const checkUnknownAbsolute = (specifier: string, line: number) => {
+    if (specifier.startsWith("/") && !isKnownNonUiAbsoluteSpecifier(specifier)) {
+      unknownAbsolute.push({ importer: fromRel, line, specifier });
+    }
+  };
   for (const st of sf.statements) {
-    if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && st.importClause) {
+    if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
       const specifier = st.moduleSpecifier.text;
-      const target = resolveUiModuleSpecifier(specifier, fromRel);
-      if (!target) continue;
       const line = sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1;
+      const target = resolveUiModuleSpecifier(specifier, fromRel);
+      if (!target) {
+        checkUnknownAbsolute(specifier, line);
+        continue;
+      }
+      if (!st.importClause) continue;
       if (st.importClause.name) {
         refs.push({ specifier, target, name: "default", line, kind: "import" });
       }
@@ -153,23 +195,22 @@ export function parseStaticUiImports(source: string, fromRel: string): StaticImp
           refs.push({ specifier, target, name: (el.propertyName ?? el.name).text, line, kind: "import" });
         }
       }
-    } else if (
-      ts.isExportDeclaration(st)
-      && st.moduleSpecifier
-      && ts.isStringLiteral(st.moduleSpecifier)
-      && st.exportClause
-      && ts.isNamedExports(st.exportClause)
-    ) {
+    } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
       const specifier = st.moduleSpecifier.text;
-      const target = resolveUiModuleSpecifier(specifier, fromRel);
-      if (!target) continue;
       const line = sf.getLineAndCharacterOfPosition(st.getStart(sf)).line + 1;
-      for (const el of st.exportClause.elements) {
-        refs.push({ specifier, target, name: (el.propertyName ?? el.name).text, line, kind: "reexport" });
+      const target = resolveUiModuleSpecifier(specifier, fromRel);
+      if (!target) {
+        checkUnknownAbsolute(specifier, line);
+        continue;
+      }
+      if (st.exportClause && ts.isNamedExports(st.exportClause)) {
+        for (const el of st.exportClause.elements) {
+          refs.push({ specifier, target, name: (el.propertyName ?? el.name).text, line, kind: "reexport" });
+        }
       }
     }
   }
-  return refs;
+  return { refs, unknownAbsolute };
 }
 
 /** Find the previous reachable `v*` release tag in `cwd`; fails closed if none is reachable. */
@@ -207,6 +248,41 @@ export function findPreviousReleaseTag(cwd: string): string {
       `(${err instanceof Error ? err.message : String(err)})`,
     );
   }
+}
+
+/**
+ * M-4559: Find the latest reachable stable release tag (`vX.Y.Z` without a `-...` prerelease suffix).
+ * Stable users jump `vX.Y.Z -> vX.Y.(Z+1)` directly across betas, and beta tabs can stay open across
+ * multiple betas, so exports added in beta N and first named-imported in beta N+1 must still be caught.
+ * If HEAD itself is tagged with a stable tag, compares against the prior stable tag via `HEAD~1`.
+ * Fails closed if no stable `vX.Y.Z` tag is reachable.
+ */
+export function findPreviousStableTag(cwd: string): string {
+  const headStableTags = execFileSync("git", ["tag", "--points-at", "HEAD", "--list", "v*", "--sort=-v:refname"], {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).split(/\r?\n/).filter(t => STABLE_TAG_RE.test(t));
+
+  let ref = "HEAD";
+  if (headStableTags.length > 0) {
+    try {
+      execFileSync("git", ["rev-parse", "--verify", "HEAD~1"], {
+        cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      });
+      ref = "HEAD~1";
+    } catch {
+      // Initial commit has no parent; fall through to HEAD.
+    }
+  }
+  const merged = execFileSync("git", ["tag", "--merged", ref, "--list", "v*", "--sort=-v:refname"], {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).split(/\r?\n/).filter(t => STABLE_TAG_RE.test(t));
+
+  if (merged.length > 0) return merged[0]!;
+  if (headStableTags.length > 0 && ref === "HEAD~1") return headStableTags[0]!;
+  throw new Error(
+    `No reachable stable vX.Y.Z release tag found from ${ref} in ${cwd}. ` +
+    `This guard requires git history and stable release tags (CI: fetch-depth: 0; local: git fetch --tags --unshallow).`,
+  );
 }
 
 /** Batch-read UTF-8 blobs at `<tag>:<rel>` in one git process (missing paths return undefined). */
@@ -253,26 +329,38 @@ function listUiModules(repoDir: string): string[] {
   return out;
 }
 
-/** Scan `src/ui/**` in `repoDir` against `tag` (default: previous reachable `v*` release tag). */
-export function scanUiStaleTabImports(
-  repoDir: string,
-  opts: { tag?: string; allowlist?: readonly AllowlistEntry[] } = {},
-): SkewScanResult {
-  const tag = opts.tag ?? findPreviousReleaseTag(repoDir);
-  const allowlist = opts.allowlist ?? ALLOWLIST;
-  const files = listUiModules(repoDir);
+interface ParsedUiTree {
+  files: string[];
+  perFileRefs: Map<string, StaticImportRef[]>;
+  unknownAbsoluteSpecifiers: UnknownAbsoluteSpecifier[];
+}
 
+function parseUiTree(repoDir: string): ParsedUiTree {
+  const files = listUiModules(repoDir);
+  const perFileRefs = new Map<string, StaticImportRef[]>();
+  const unknownAbsoluteSpecifiers: UnknownAbsoluteSpecifier[] = [];
+  for (const rel of files) {
+    const parsed = parseStaticUiModuleSpecifiers(readFileSync(join(repoDir, rel), "utf8"), rel);
+    perFileRefs.set(rel, parsed.refs);
+    unknownAbsoluteSpecifiers.push(...parsed.unknownAbsolute);
+  }
+  return { files, perFileRefs, unknownAbsoluteSpecifiers };
+}
+
+function scanTreeAgainstTag(
+  repoDir: string,
+  tree: ParsedUiTree,
+  tag: string,
+  allowlist: readonly AllowlistEntry[],
+): { result: SkewScanResult; usedAllowKeys: Set<string> } {
   // List every src/ui file that existed at `tag` in one git call.
   const taggedList = execFileSync("git", ["ls-tree", "-r", "--name-only", tag, "--", "src/ui"], {
     cwd: repoDir, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   });
   const existedAtTag = new Set(taggedList.split(/\r?\n/).filter(Boolean));
 
-  const perFileRefs = new Map<string, StaticImportRef[]>();
   const neededAtTag = new Set<string>();
-  for (const rel of files) {
-    const refs = parseStaticUiImports(readFileSync(join(repoDir, rel), "utf8"), rel);
-    perFileRefs.set(rel, refs);
+  for (const refs of tree.perFileRefs.values()) {
     for (const r of refs) {
       if (existedAtTag.has(r.target)) neededAtTag.add(r.target);
     }
@@ -306,6 +394,8 @@ export function scanUiStaleTabImports(
     if (cached) return cached;
     const parsed = parsedExportsCache.get(rel);
     if (!parsed) return null;
+    // Cycle breaker: in a 3+ module `export *` cycle, the deepest node caches a conservative subset
+    // (safe direction: possible false alarm on that rare cycle, never a missed skew violation).
     if (visiting.has(rel)) return new Set(parsed.names);
     visiting.add(rel);
     const all = new Set(parsed.names);
@@ -326,17 +416,17 @@ export function scanUiStaleTabImports(
   const allowKey = (importer: string, target: string, name: string) => `${importer}\0${target}\0${name}`;
   const allowMap = new Map<string, AllowlistEntry>();
   for (const entry of allowlist) allowMap.set(allowKey(entry.importer, entry.target, entry.name), entry);
-  const usedAllow = new Set<string>();
+  const usedAllowKeys = new Set<string>();
 
   const violations: SkewViolation[] = [];
-  for (const [rel, refs] of perFileRefs) {
+  for (const [rel, refs] of tree.perFileRefs) {
     for (const ref of refs) {
       const oldExports = exportsAtTag(ref.target);
       if (!oldExports) continue; // Brand-new module since `tag`: an older tab cannot hold a stale copy.
       if (oldExports.has(ref.name)) continue;
       const key = allowKey(rel, ref.target, ref.name);
       if (allowMap.has(key)) {
-        usedAllow.add(key);
+        usedAllowKeys.add(key);
         continue;
       }
       violations.push({
@@ -350,8 +440,59 @@ export function scanUiStaleTabImports(
     }
   }
 
-  const staleAllowlist = allowlist.filter(e => !usedAllow.has(allowKey(e.importer, e.target, e.name)));
-  return { tag, scannedFiles: files.length, violations, staleAllowlist };
+  const staleAllowlist = allowlist.filter(e => !usedAllowKeys.has(allowKey(e.importer, e.target, e.name)));
+  return {
+    result: {
+      tag,
+      scannedFiles: tree.files.length,
+      violations,
+      staleAllowlist,
+      unknownAbsoluteSpecifiers: tree.unknownAbsoluteSpecifiers,
+    },
+    usedAllowKeys,
+  };
+}
+
+/** Scan `src/ui/**` in `repoDir` against `tag` (default: previous reachable `v*` release tag). */
+export function scanUiStaleTabImports(
+  repoDir: string,
+  opts: { tag?: string; allowlist?: readonly AllowlistEntry[] } = {},
+): SkewScanResult {
+  const tag = opts.tag ?? findPreviousReleaseTag(repoDir);
+  const allowlist = opts.allowlist ?? ALLOWLIST;
+  const tree = parseUiTree(repoDir);
+  return scanTreeAgainstTag(repoDir, tree, tag, allowlist).result;
+}
+
+/**
+ * M-4559: Scan `src/ui/**` against BOTH the previous reachable `v*` tag AND the latest reachable
+ * stable `vX.Y.Z` tag (deduplicated when they are the same tag). Parses `src/ui/**` once.
+ */
+export function scanUiStaleTabImportsAllBaselines(
+  repoDir: string,
+  opts: { allowlist?: readonly AllowlistEntry[] } = {},
+): MultiBaselineScanResult {
+  const previousTag = findPreviousReleaseTag(repoDir);
+  const stableTag = findPreviousStableTag(repoDir);
+  const tags = previousTag === stableTag ? [previousTag] : [previousTag, stableTag];
+  const allowlist = opts.allowlist ?? ALLOWLIST;
+  const tree = parseUiTree(repoDir);
+  const usedAcrossBaselines = new Set<string>();
+  const baselines: SkewScanResult[] = [];
+  for (const tag of tags) {
+    const { result, usedAllowKeys } = scanTreeAgainstTag(repoDir, tree, tag, allowlist);
+    baselines.push(result);
+    for (const k of usedAllowKeys) usedAcrossBaselines.add(k);
+  }
+  const staleAllowlist = allowlist.filter(e => !usedAcrossBaselines.has(`${e.importer}\0${e.target}\0${e.name}`));
+  return {
+    previousTag,
+    stableTag,
+    baselines,
+    scannedFiles: tree.files.length,
+    staleAllowlist,
+    unknownAbsoluteSpecifiers: tree.unknownAbsoluteSpecifiers,
+  };
 }
 
 /** Build an actionable failure message documenting the namespace-import fix pattern and ALLOWLIST. */
@@ -395,6 +536,7 @@ function makeTempRepo(): { dir: string; git: (...args: string[]) => string; writ
   const env = {
     ...process.env,
     GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: devNull,
     GIT_AUTHOR_NAME: "Test",
     GIT_AUTHOR_EMAIL: "test@example.invalid",
     GIT_COMMITTER_NAME: "Test",
@@ -415,21 +557,37 @@ afterEach(() => {
   for (const d of scratchDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-describe("M-4548: UI stale-tab static-import skew guard", () => {
-  let cachedLive: SkewScanResult | undefined;
-  const liveScan = () => (cachedLive ??= scanUiStaleTabImports(REPO_ROOT));
+describe("M-4548 / M-4559: UI stale-tab static-import skew guard", () => {
+  let cachedLive: MultiBaselineScanResult | undefined;
+  const liveScan = () => (cachedLive ??= scanUiStaleTabImportsAllBaselines(REPO_ROOT));
 
-  it("src/ui has no static named/default imports missing from the previous release tag", () => {
+  it("src/ui has no static named/default imports missing from either the previous release tag or the latest stable tag", () => {
     const res = liveScan();
     expect(res.scannedFiles).toBeGreaterThan(100);
-    expect(res.tag).toMatch(/^v\d+\.\d+\.\d+/);
-    if (res.violations.length > 0) {
-      throw new Error(formatViolations(res.tag, res.violations));
+    expect(res.previousTag).toMatch(/^v\d+\.\d+\.\d+/);
+    expect(res.stableTag).toMatch(STABLE_TAG_RE);
+    const messages = res.baselines
+      .filter(b => b.violations.length > 0)
+      .map(b => formatViolations(b.tag, b.violations));
+    if (messages.length > 0) {
+      throw new Error(messages.join("\n\n"));
     }
-    expect(res.violations).toEqual([]);
+    expect(messages).toEqual([]);
   });
 
-  it("ALLOWLIST has no stale entries (every entry must correspond to a real skew against the previous release tag)", () => {
+  it("src/ui has no unrecognized absolute `/...` import specifiers that would blind the guard", () => {
+    const res = liveScan();
+    if (res.unknownAbsoluteSpecifiers.length > 0) {
+      const list = res.unknownAbsoluteSpecifiers.map(u => `  - ${u.importer}:${u.line} "${u.specifier}"`).join("\n");
+      throw new Error(
+        `Unrecognized absolute module specifier(s) in src/ui/ (outside /assets/, /ui/js/, /ui/vendor/):\n${list}\n` +
+        "Register the new route prefix in resolveUiModuleSpecifier (or KNOWN_NON_UI_ABSOLUTE_PREFIXES if third-party vendor) in tests/ui-stale-tab-import-guard-m4548.test.ts.",
+      );
+    }
+    expect(res.unknownAbsoluteSpecifiers).toEqual([]);
+  });
+
+  it("ALLOWLIST has no stale entries (every entry must suppress a real skew against the previous or stable baseline)", () => {
     const res = liveScan();
     expect(res.staleAllowlist).toEqual([]);
   });
@@ -552,8 +710,77 @@ describe("M-4548: UI stale-tab static-import skew guard", () => {
 
     // HEAD is tagged v1.0.1 -> compares against previous tag v1.0.0 and catches `v2`!
     expect(findPreviousReleaseTag(r.dir)).toBe("v1.0.0");
+    expect(findPreviousStableTag(r.dir)).toBe("v1.0.0");
     const res = scanUiStaleTabImports(r.dir);
     expect(res.tag).toBe("v1.0.0");
     expect(res.violations.map(v => v.name)).toEqual(["v2"]);
+  });
+
+  it("M-4559: an export added in beta N and first statically imported in beta N+1 fails against the previous stable tag", () => {
+    const r = makeTempRepo();
+    // Stable release v1.0.0: helper.js only exports oldFn.
+    r.write("src/ui/shared/helper.js", "export function oldFn() {}\n");
+    r.write("src/ui/panel.js", 'import { oldFn } from "/assets/helper.js";\nexport const x = oldFn;\n');
+    r.git("add", "-A");
+    r.git("commit", "-qm", "v1.0.0 stable");
+    r.git("tag", "v1.0.0");
+
+    // Beta N (v1.1.0-beta.1): adds betaFn export to helper.js, not yet imported anywhere.
+    r.write("src/ui/shared/helper.js", "export function oldFn() {}\nexport function betaFn() {}\n");
+    r.git("add", "-A");
+    r.git("commit", "-qm", "v1.1.0-beta.1 adds betaFn");
+    r.git("tag", "v1.1.0-beta.1");
+
+    // Beta N+1 work (committed after v1.1.0-beta.1): panel.js statically imports betaFn.
+    r.write("src/ui/panel.js", 'import { oldFn, betaFn } from "/assets/helper.js";\nexport const x = [oldFn, betaFn];\n');
+    r.git("add", "-A");
+    r.git("commit", "-qm", "beta N+1 imports betaFn");
+
+    expect(findPreviousReleaseTag(r.dir)).toBe("v1.1.0-beta.1");
+    expect(findPreviousStableTag(r.dir)).toBe("v1.0.0");
+
+    // Single-tag scan against v1.1.0-beta.1 alone misses it (betaFn already existed at beta.1).
+    expect(scanUiStaleTabImports(r.dir, { tag: "v1.1.0-beta.1" }).violations).toEqual([]);
+
+    // Dual-baseline guard catches it against stable tag v1.0.0!
+    const multi = scanUiStaleTabImportsAllBaselines(r.dir);
+    expect(multi.previousTag).toBe("v1.1.0-beta.1");
+    expect(multi.stableTag).toBe("v1.0.0");
+    expect(multi.baselines.map(b => b.tag)).toEqual(["v1.1.0-beta.1", "v1.0.0"]);
+    expect(multi.baselines[0]!.violations).toEqual([]);
+    expect(multi.baselines[1]!.violations).toEqual([
+      { importer: "src/ui/panel.js", line: 1, specifier: "/assets/helper.js", target: "src/ui/shared/helper.js", name: "betaFn", kind: "import" },
+    ]);
+
+    // Switching to namespace import with feature check passes BOTH baselines.
+    r.write("src/ui/panel.js", 'import * as helper from "/assets/helper.js";\nexport const x = [helper.oldFn, helper.betaFn?.()];\n');
+    const fixed = scanUiStaleTabImportsAllBaselines(r.dir);
+    expect(fixed.baselines.every(b => b.violations.length === 0)).toBe(true);
+  });
+
+  it("M-4559: findPreviousStableTag fails closed when only prerelease tags exist, and flags unknown `/...` absolute specifiers", () => {
+    const r = makeTempRepo();
+    r.write("src/ui/shared/a.js", "export const a = 1;\n");
+    r.write("src/ui/panel.js", [
+      'import { a } from "/assets/a.js";',
+      'import "/ui/vendor/libavoid-0.4.5/libavoid.js";',
+      'import { mystery } from "/hub/js/unmapped.js";',
+      'import * as extra from "/custom-route/mod.js?v=1";',
+      "export const out = [a, mystery, extra];",
+      "",
+    ].join("\n"));
+    r.git("add", "-A");
+    r.git("commit", "-qm", "beta only");
+    r.git("tag", "v1.0.0-beta.1");
+
+    // Only a prerelease tag exists: findPreviousStableTag must fail closed.
+    expect(() => findPreviousStableTag(r.dir)).toThrow(/No reachable stable vX\.Y\.Z release tag/);
+
+    // Unknown absolute `/...` routes (outside /assets/, /ui/js/, /ui/vendor/) are reported so the guard can't go blind.
+    const scan = scanUiStaleTabImports(r.dir, { tag: "v1.0.0-beta.1" });
+    expect(scan.unknownAbsoluteSpecifiers).toEqual([
+      { importer: "src/ui/panel.js", line: 3, specifier: "/hub/js/unmapped.js" },
+      { importer: "src/ui/panel.js", line: 4, specifier: "/custom-route/mod.js?v=1" },
+    ]);
   });
 });
