@@ -76,3 +76,28 @@ describe('M-4276 WSL update notice',()=>{
   expect(p.root.querySelector('[data-wsl-update]')).toBeNull();
  });
 });
+
+it.each(['enable','dismiss'])('offers a stored off without a write, then sends only %s',async suggestion=>{
+ ctx.fleet.monitoring={enabled:false};ctx.schema.host_monitoring_suggestion=true;ctx.reload=vi.fn();
+ const writes:any[]=[];
+ globalThis.fetch=vi.fn(async(url,options)=>{
+  if(options?.method==='PUT')writes.push([url,JSON.parse(options.body)]);
+  return {ok:true,status:200,json:async()=>({ok:true})};
+ }) as any;
+ await p.mount(h(Component,{ctx}));await settle(8);
+ const buttons=p.root.querySelectorAll('[data-monitoring-suggestion] button');
+ expect(buttons.map((b:any)=>b.textContent)).toEqual(['Turn on',"Don't show again"]);
+ expect(input('hostMonitoringEnabled').checked).toBe(false);
+ expect(writes).toEqual([]);expect(staged.size).toBe(0);
+ fire(buttons[suggestion==='enable'?0:1],'click');await settle(12);
+ expect(writes).toEqual([['/api/settings/fleet/monitoring',{suggestion}]]);
+ expect(ctx.reload).toHaveBeenCalledOnce();expect(staged.size).toBe(0);
+ expect(p.root.querySelector('[data-monitoring-suggestion]')).toBeNull();
+});
+it('links the single Needs you suggestion to the monitoring controls without reporting an alert',async()=>{
+ const app=await import('/assets/app-store.js'),N=await import('/ui/js/panel-needs.js');
+ app.appStore.set({ready:true,needsLoaded:true,proposals:[],instances:[],needs:[{id:'host:monitoring-suggestion',type:'host',instance:'',reason:'host_health',since:0}]});
+ await p.mount(h(N.NeedsPanel,{route:{panel:'needs'},navKey:'needs:|1|en'}));await settle(6);
+ expect(p.root.querySelector('a.n-detail')?.getAttribute('href')).toContain('notifications#host-monitoring');
+ expect(p.root.textContent).toContain('Turn on host monitoring');
+});

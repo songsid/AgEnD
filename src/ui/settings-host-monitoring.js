@@ -1,3 +1,5 @@
+import { confirmedWrite } from './settings-confirm.js';
+import { hostAlertText } from './host-alerts.js';
 import {monitoringHelp} from './host-monitoring-help.js';
 import {HostAlertSettings} from './settings-host-alerts.js';
 import { html, useEffect, useRef, useState } from '/assets/app-html.js';
@@ -7,7 +9,7 @@ import { useDraft, syncStage } from './settings-draft.js';
 import { fleetPath } from '/assets/app-route.js';
 import { hostMonitoringVisible } from './settings-capabilities.js';
 register('hostMonitoring', {
-  en: { open:'View host health',title:'Host monitoring', enabled:'Monitor this computer', agents:'Include agent footprint',
+  en: { turnOn:'Turn on',dismiss:"Don't show again", open:'View host health',title:'Host monitoring', enabled:'Monitor this computer', agents:'Include agent footprint',
     hint:'Samples every 30–60 seconds with a background history worker; keeps up to 64 MiB locally. Memory and writes vary by computer.',
     agentHint:'Optional: samples agent CPU and memory every minute, up to 128 agents and 4096 processes on this computer. Above either limit, the sample is unavailable. Cost grows with agent and process counts; reads known file metadata without scanning workspaces.',
     off:'Host monitoring is on by default. Turning it off stops sampling and removes the history.',
@@ -17,7 +19,7 @@ register('hostMonitoring', {
     wslUpdateTitle:'WSL update recommended',
     wslUpdate:'This computer runs WSL {0}. Before 3.0.1, WSL can slowly use more and more CPU while AgEnD runs Windows programs, until WSL restarts. When you’re ready, run {1} in Windows PowerShell or Command Prompt. Updating stops WSL, and AgEnD with it, until they start again.',
     wslCheck:'On WSL, AgEnD also checks the WSL version at startup and once a day for the update notice, even while monitoring is off.', },
-  'zh-TW': { open:'查看主機狀態',title:'主機監測', enabled:'監測這台電腦', agents:'包含 Agent 資源用量',
+  'zh-TW': { turnOn:'開啟',dismiss:'不再顯示', open:'查看主機狀態',title:'主機監測', enabled:'監測這台電腦', agents:'包含 Agent 資源用量',
     hint:'每 30–60 秒取樣並在背景保存歷史，本機資料最多 64 MiB。記憶體與寫入量依電腦而異。',
     agentHint:'選用：每分鐘讀取 Agent 的 CPU 和記憶體用量，每次最多 128 個 Agent、全機 4096 個行程。超過任一上限時，該次讀數會顯示無法取得。Agent 與行程越多，耗用的資源越多；只讀已知檔案的資訊，不掃描工作區。',
     off:'主機監測預設開啟。關閉後會停止取樣並刪除歷史紀錄。',
@@ -54,6 +56,19 @@ function AvailableHostMonitoringSettings({ ctx }) {
     finally {if(live.current&&request===seq.current)setReading(false);}
   };
   useEffect(()=>{live.current=true;void refresh();return()=>{live.current=false;seq.current++;};},[]);
+  const [decision,setDecision] = useState('idle');
+  const decide = async suggestion => {
+    setDecision('saving');
+    try {
+      const result = await confirmedWrite('/api/settings/fleet/monitoring', {
+        method:'PUT', body:{suggestion}, label:copy('title'),
+      });
+      if (!result.ok) { setDecision('failed'); return; }
+      setDecision('done');
+      await ctx.reload();
+    } catch { setDecision('failed'); }
+  };
+  const saving = decision === 'saving' || decision === 'done';
   const agentsAvailable = ctx.schema?.host_monitoring_agents === true;
   useEffect(() => {
     const changed = form.enabled !== base.enabled || form.agent_footprint !== base.agent_footprint || (form.wsl_drive ?? '') !== (base.wsl_drive ?? '');
@@ -72,7 +87,14 @@ function AvailableHostMonitoringSettings({ ctx }) {
     <input class="s-ui-toggle" type="checkbox" role="switch" id=${id} checked=${form[key === 'agents' ? 'agent_footprint':'enabled']} disabled=${disabled} aria-describedby=${`${id}-hint`} onChange=${e=>change(e.target.checked, e.target)} /></div>`;
   return html`<section class="card s-group" id="host-monitoring"><div class="s-group-head"><h3>${copy('title')}</h3><a class="btn btn-sm" href=${fleetPath('host-health')}>${copy('open')}</a></div><p class="note" data-monitoring-platform-help>${monitoringHelp(ctx.schema?.host_monitoring_platform??health?.platform,'settings')}</p>
     ${typeof health?.wslUpdate?.version === 'string' ? html`<${WslUpdateNotice} version=${health.wslUpdate.version} />` : null}
-    ${row('hostMonitoringEnabled','enabled','hint',false,setEnabled)}
+    ${ctx.schema.host_monitoring_suggestion && !base.enabled && !form.enabled && decision !== 'done' ? html`
+      <div class="s-info" data-monitoring-suggestion>
+        <span>${hostAlertText('suggest')}</span>
+        <button type="button" class="btn btn-sm btn-primary" disabled=${saving} onClick=${()=>decide('enable')}>${copy('turnOn')}</button>
+        <button type="button" class="btn btn-sm" disabled=${saving} onClick=${()=>decide('dismiss')}>${copy('dismiss')}</button>
+        ${decision === 'failed' ? html`<span role="alert">${hostAlertText('error')}</span>` : null}
+      </div>` : null}
+    ${row('hostMonitoringEnabled','enabled','hint',saving,setEnabled)}
     ${row('hostMonitoringAgents','agents','agentHint',!agentsAvailable || !form.enabled,checked=>setForm(f=>({...f,agent_footprint:checked})))}
     ${health?.platform === 'wsl' || base.wsl_drive ? html`<div class="field"><label for="hostMonitoringDrive">${copy('drive')}</label>
       <select id="hostMonitoringDrive" value=${form.wsl_drive ?? ''} onChange=${e=>setForm(f=>({...f,wsl_drive:e.target.value}))}>

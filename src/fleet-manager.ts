@@ -2594,7 +2594,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     writeHostAlertSettings(this.dataDir,next);this.hostAlertConfig=next;this.hostAlertSettingsFailed=false;this.hostAlerts?.configure(this.fleetConfig?.monitoring?.enabled===true,next);return this.hostAlertSettings();
   }
   hostAlertAction(key:string,revision:number,actor:string,snoozeMs?:number):Promise<boolean>{return this.hostAlerts?.act(key,revision,actor,snoozeMs)??Promise.resolve(false);}
+  // Fleet-local receipt, separate from the backwards-compatible YAML and disposable history.
+  private monitoringSuggestionFile(): string { return join(this.dataDir, 'host-monitoring-suggestion-dismissed'); }
+  hostMonitoringSuggested(): boolean {
+    return this.hostMonitoringAvailable() && this.fleetConfig?.monitoring?.enabled === false && !existsSync(this.monitoringSuggestionFile());
+  }
+  private recordMonitoringDecision(): void {
+    atomicWriteFileSync(this.monitoringSuggestionFile(), '1\n', { mode: 0o600 });
+  }
+  dismissHostMonitoringSuggestion(): void {
+    this.recordMonitoringDecision();
+    this.needsYou?.poke();
+  }
   private hostNeedsYouItems(): import('./needs-you.js').NeedsYouItem[] {
+    if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
+      instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
     if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:'Host alerts unavailable. Open Host health.',since:0}];
     return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:`${record.level}: ${record.kind}`,since:record.openedAt,hostAlert:record}));
@@ -2616,7 +2630,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!validMonitoringDrive(nextDrive)) throw Error('invalid_monitoring_drive');
       writeHostMonitoringDrive(this.dataDir, nextDrive);
     }
+    // Persist before enabling so a successful choice survives a later YAML opt-out.
+    let recorded = false;
     try {
+      if (patch.enabled === true && this.hostMonitoringSuggested()) {
+        this.recordMonitoringDecision();
+        recorded = true;
+      }
       this.fleetConfig.monitoring = monitoringConfig({ ...monitoringConfig(previous), ...patch });
       this.saveFleetConfig([
         ...Object.entries(this.fleetConfig.monitoring).map(([key, value]) => ({ path: ['monitoring', key], value })),
@@ -2624,9 +2644,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ]);
     } catch (error) {
       this.fleetConfig.monitoring = previous;
+      if (recorded) rmSync(this.monitoringSuggestionFile(), { force: true });
       if (change) writeHostMonitoringDrive(this.dataDir, oldDrive ?? '');
       throw error;
     }
+    // A manual opt-out is already a decision. Never block turning off.
+    if (previous?.enabled && this.hostMonitoringSuggested()) {
+      try { this.recordMonitoringDecision(); }
+      catch (error) { this.logger.warn({error}, 'Could not record monitoring opt-out'); }
+    }
+    this.needsYou?.poke();
     return this.hostMonitoringSettings();
   }
 

@@ -19,7 +19,12 @@ export function monitoringConfig(value?: unknown): HostMonitoringConfig {
   // A saved false may be an explicit opt-out or a default pinned by an older Fleet. Honor both.
   return { enabled: v?.enabled ?? true, agent_footprint: v?.agent_footprint === true };
 }
-export function parseMonitoringSettings(body: unknown): { patch: Partial<HostMonitoringConfig> } | { error: string } {
+export function parseMonitoringSettings(body: unknown): { patch: Partial<HostMonitoringConfig>; suggestion?: 'enable' | 'dismiss' } | { error: string } {
+  // Actions are mutually exclusive with edits and never become YAML keys.
+  if (body && typeof body === 'object' && Object.keys(body).length === 1 && Object.hasOwn(body, 'suggestion')) {
+    const { suggestion } = body as { suggestion: unknown };
+    if (suggestion === 'enable' || suggestion === 'dismiss') return { suggestion, patch: suggestion === 'enable' ? {enabled:true} : {} };
+  }
   if (monitoringProblem(body) || !Object.keys(body as object).length) return { error: 'invalid_monitoring_settings' };
   return { patch: { ...body as Partial<HostMonitoringConfig> } };
 }
