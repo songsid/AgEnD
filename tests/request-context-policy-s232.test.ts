@@ -6,9 +6,9 @@ import {captureRequestContextCall,type RequestContextCallAdmission} from "../src
 import {assertSharingPolicyAnswer,assertRequestContextOperation,assertRequestHubContactImage,REQUEST_CONTEXT_POLICY_COPY,RequestContextPolicyError} from "../src/request-context-policy.js";
 import {requestContextDigest} from "../src/request-context-store.js";
 import type {RequestContextV1} from "../src/request-context-protocol.js";
-function fixture(ingress:RequestContextV1["ingress"]="hub",audience:"hub"|"room"="hub"){
+function fixture(ingress:RequestContextV1["ingress"]="hub",audience:"hub"|"room"="hub", derived=false){
  const id=randomUUID(),room=randomUUID();let live=true;
- const context:RequestContextV1={ref:{version:1,contextId:id,rootContextId:id},rootEvidenceRef:"fixture",ingress,initiatingActor:ingress==="hub"?{kind:"person",platform:"hub",hubId:"demo-hub",id:"directory/demo-person"}:{kind:"person",platform:"discord",userId:"demo-person"},source:{instance:"demo-source",incarnation:"v1"},sourceAudience:{kind:audience,ref:room}};
+ const context:RequestContextV1={ref:{version:1,contextId:derived ? randomUUID() : id,rootContextId:id,...(derived ? {parentContextId:id} : {})},rootEvidenceRef:"fixture",ingress,initiatingActor:ingress==="hub"?{kind:"person",platform:"hub",hubId:"demo-hub",id:"directory/demo-person"}:{kind:"person",platform:"discord",userId:"demo-person"},source:{instance:"demo-source",incarnation:"v1"},sourceAudience:{kind:audience,ref:room}};
  const lease=captureRequestContextCall({token:randomUUID(),inputId:"admitted",context,wireSha256:requestContextDigest("input"),owner:{instance:"demo-source",incarnation:"v1",workGeneration:"work",daemonBootId:"boot",spawnGeneration:1,launchFenceEpoch:0,deliveryEpoch:0}},()=>live);
  const admission:RequestContextCallAdmission={coverage:"covered",lease};
  return {context,room,admission,live:(value:boolean)=>{live=value;},call:(tool:string,args:Record<string,unknown>={})=>assertRequestContextOperation({instance:"demo-source",tool,args,admission})};
@@ -110,4 +110,14 @@ it("a policy-bound answer can report only to the original Hub question", () => {
  for (const tool of ["reply", "task", "create_schedule", "send_to_instance", "hub_offer_policy"]) {
   expect(() => assertSharingPolicyAnswer(cid, tool, route)).toThrow();
  }
+});
+
+it("only a live root Hub request can leave an owner note under request-context policy", () => {
+  const hub = fixture();
+  expect(hub.call("hub_owner_note", { text: "summary" }).kind).toBe("ordinary");
+  hub.live(false);
+  expect(() => hub.call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.stale);
+  expect(() => fixture("owner").call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
+  expect(() => fixture("hub", "room", true).call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
+  expect(() => assertSharingPolicyAnswer("hub-q", "hub_owner_note", { text: "summary" })).toThrow();
 });

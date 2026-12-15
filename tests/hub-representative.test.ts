@@ -1085,6 +1085,7 @@ it("M3935 an ended unanswered first input fails visibly and the next question st
   await f.admission.admit(q2);await until(()=>f.deliveries.length===2,"second waiting for idle");
   const cid=f.deliveries[0]!.correlationId;
   const fleet:any=Object.create(FleetManager.prototype);
+  fleet.ownerNoteTurns=new Map();
   fleet.hubAnswerTurns=new Map([["rep",cid]]);fleet.hubQuestionEnded=(agent:string,c:string|null)=>f.rep.turnEnded(agent,c);
   fleet.contactWindows=()=>({async answered(){},async closeAgent(){}});fleet.logger={warn(){}};
   fleet.hubTurnSignal("rep",{type:"hub_question_turn_ended",correlationId:cid});
