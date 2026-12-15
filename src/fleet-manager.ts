@@ -2546,6 +2546,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hostAlertSettingsFailed = false;
   /** M-4276: the WSL version, read at start and once a day (each wsl.exe run is itself a Windows program WSL < 3.0.1 can spin on). */
   private wslVersionWatch: WslVersionWatch | null = null;
+  private hostMonitoringStart: NodeJS.Timeout | null = null;
+  private cancelHostMonitoringStart(): void {
+    if (this.hostMonitoringStart) clearTimeout(this.hostMonitoringStart);
+    this.hostMonitoringStart = null;
+  }
   private startHostMonitoringRuntime(): void {
     if (!this.wslVersionWatch && isWsl()) this.wslVersionWatch = new WslVersionWatch();
     this.wslVersionWatch?.start();   // once: later starts (and every single-instance start) find it running
@@ -14492,7 +14497,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // CLI single-instance cold starts bypass startAll. Start diagnostics before
     // any lifecycle/wake work; a shutdown must not revive the stopped sampler.
-    if (!this.shuttingDown) { this.memoryPressure?.start(); this.startHostMonitoringRuntime(); }
+    if (!this.shuttingDown) {
+      this.memoryPressure?.start();
+      // Only a standalone CLI start owns diagnostics. Fleet starts (including
+      // agents launched during boot) share the deferred start below.
+      if (!this.startupMemoryDeadline && !this.startupComplete) this.startHostMonitoringRuntime();
+    }
     // Any start supersedes a pending automatic retry (it would otherwise fire
     // into a running instance — harmless, but noisy — or race this start).
     this.cancelStartupRetry(name);
@@ -17181,6 +17191,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Start all instances from fleet config */
   async startAll(configPath: string): Promise<void> {
+    this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
@@ -17204,6 +17215,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch (err) { this.logger.warn({ err: (err as Error).message }, "SQLite write attribution could not be installed"); }
     try {
       await this.startAllWithinDeadline(configPath, deadline);
+      // Wait until chat startup, the dashboard, update recovery and READY have
+      // finished before opening history or taking even the first disk sample.
+      if (this.startupMemoryDeadline === deadline && this.startupComplete && !this.shuttingDown) {
+        this.hostMonitoringStart = setTimeout(() => {
+          this.hostMonitoringStart = null;
+          if (!this.startupComplete || this.shuttingDown) return;
+          try {
+            this.startHostMonitoringRuntime();
+            if (this.hostMonitoringSuggested()) this.needsYou?.poke();
+          } catch (err) {
+            this.logger.warn({ err }, "Host monitoring could not start");
+          }
+        }, 5_000);
+        this.hostMonitoringStart.unref();
+      }
     } finally {
       deadline.stop();
       if (this.startupMemoryDeadline === deadline) {
@@ -17277,7 +17303,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Must run before the first General/CLI spawn: pressure can hold startup.
     // Logs remain available even before the adapters and health listener exist.
     this.memoryPressure.start();
-    this.startHostMonitoringRuntime();
     // #2910: a web-only fleet's agents run in topic mode too (their cross-instance tools work; the dashboard is their place).
     const topicMode = daemonTopicMode(fleet);
 
@@ -34617,6 +34642,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.requestContextCollectionTimer = undefined;
     this.requestContextAdmission?.changed();
     try { this.updateCard?.close(); } catch { /* stopping */ }
+    this.cancelHostMonitoringStart();
     this.hostMonitor?.stop(); this.wslVersionWatch?.stop();
     this.stopQuotaObserver?.(); this.stopQuotaObserver = null;
     const quotaNoticesStopped = this.quotaNotices?.stop();
