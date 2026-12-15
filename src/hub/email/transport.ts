@@ -6,8 +6,9 @@ export interface HubSmtpSettings {
   security: "starttls" | "required" | "tls" | "none";
   user: string;
   sender: string;
+  senderName?: string;
 }
-export interface HubEmailMessage { to: string; subject: string; text: string; listUnsubscribe?: string }
+export interface HubEmailMessage { to: string; subject: string; text: string; html?: string; listUnsubscribe?: string }
 export type HubEmailFailure = "authentication" | "connection" | "directory" | "sender" | "recipient" | "tls" | "relay";
 
 export function emailFailure(error: unknown): HubEmailFailure {
@@ -31,7 +32,7 @@ export async function sendHubEmail(settings: HubSmtpSettings, password: string, 
   });
   try {
     const { listUnsubscribe, ...mail } = message;
-    await transport.sendMail({ ...mail, from: settings.sender,
+    await transport.sendMail({ ...mail, from: { name: settings.senderName ?? "", address: settings.sender },
       ...(listUnsubscribe ? { headers: {
         "List-Unsubscribe": `<${listUnsubscribe}>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

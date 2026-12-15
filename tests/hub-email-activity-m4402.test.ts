@@ -65,9 +65,15 @@ it("loads SMTP settings from a retained server response without the activity fie
 it.each(["en", "zh-TW"] as const)("shows and saves the Hub notification language in %s", async locale => {
   const p = mounted = page();
   setLang(locale, { store: false });
-  const emailAdmin = async () => ({ ...settings, language: "en" });
+  const emailAdmin = async () => ({ ...settings, language: "en", senderName: "", defaultSenderName: "Studio (AgEnD Hub)" });
   const saveEmailAdmin = vi.fn(async (_scope, value) => ({ ...value, ok: true }));
   await p.mount(h(HubEmailAdmin, { client: { emailAdmin, saveEmailAdmin }, scope: "session" }));
+  await settle(20);
+  const name = p.root.querySelector("#hub-email-senderName");
+  expect(p.root.textContent).toContain(locale === "en" ? "Sender display name" : "寄件者顯示名稱");
+  expect(name.getAttribute("placeholder")).toBe("Studio (AgEnD Hub)");
+  name.value = " Studio Notices ";
+  fire(name, "input");
   await settle(20);
   const select = p.root.querySelector("#hub-email-language");
   expect(select?.value).toBe("en");
@@ -79,5 +85,5 @@ it.each(["en", "zh-TW"] as const)("shows and saves the Hub notification language
   fire(p.root.querySelector("form"), "submit");
   await settle(20);
   const { ok, ...config } = settings;
-  expect(saveEmailAdmin).toHaveBeenCalledWith("session", { ...config, language: "zh-TW" });
+  expect(saveEmailAdmin).toHaveBeenCalledWith("session", { ...config, language: "zh-TW", senderName: "Studio Notices" });
 });

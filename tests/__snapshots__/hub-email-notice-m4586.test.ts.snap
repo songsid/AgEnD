@@ -1,0 +1,513 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renders answer in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Sam answered your question in Art</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Sam answered your question in Art</h1>
+<p style="margin:4px 0">You have unread activity on your Hub.</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Sam answered your question in Art",
+  "text": "You have unread activity on your Hub.
+
+Answer to your question · Sam · Art
+
+Open Hub: https://hub.example.test/ui/hub?room=art
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Answer to your question): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders answer in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Sam 在「Art」回答了你的問題</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Sam 在「Art」回答了你的問題</h1>
+<p style="margin:4px 0">你的 Hub 有未讀動態。</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Sam 在「Art」回答了你的問題",
+  "text": "你的 Hub 有未讀動態。
+
+你的問題有回覆 · Sam · Art
+
+開啟 Hub: https://hub.example.test/ui/hub?room=art
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (你的問題有回覆): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders digest in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Unread activity in 2 chats</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Unread activity in 2 chats</h1>
+<p style="margin:4px 0">Direct message · Atlas · Atlas</p>
+<p style="margin:4px 0">Mention · Sam · Art</p>
+<p style="margin:4px 0">Answer to your question · Sam · Art</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">Turn off emails for (Direct message)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Unread activity in 2 chats",
+  "text": "You have unread activity on your Hub.
+
+Direct message · Atlas · Atlas
+Mention · Sam · Art
+Answer to your question · Sam · Art
+
+Open Hub: https://hub.example.test/ui/hub
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Direct message): https://hub.example.test/hub/email/unsubscribe#fixture-direct
+Turn off emails for (Mention): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+Turn off emails for (Answer to your question): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders digest in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] 2 個聊天有未讀動態</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">2 個聊天有未讀動態</h1>
+<p style="margin:4px 0">一對一訊息 · Atlas · Atlas</p>
+<p style="margin:4px 0">提及你 · Sam · Art</p>
+<p style="margin:4px 0">你的問題有回覆 · Sam · Art</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">關閉這類電子郵件通知 (一對一訊息)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] 2 個聊天有未讀動態",
+  "text": "你的 Hub 有未讀動態。
+
+一對一訊息 · Atlas · Atlas
+提及你 · Sam · Art
+你的問題有回覆 · Sam · Art
+
+開啟 Hub: https://hub.example.test/ui/hub
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (一對一訊息): https://hub.example.test/hub/email/unsubscribe#fixture-direct
+關閉這類電子郵件通知 (提及你): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+關閉這類電子郵件通知 (你的問題有回覆): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders direct in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Atlas sent you a direct message</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Atlas sent you a direct message</h1>
+<p style="margin:4px 0">You have unread activity on your Hub.</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=dm">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">Turn off emails for (Direct message)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Atlas sent you a direct message",
+  "text": "You have unread activity on your Hub.
+
+Direct message · Atlas · Atlas
+
+Open Hub: https://hub.example.test/ui/hub?room=dm
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Direct message): https://hub.example.test/hub/email/unsubscribe#fixture-direct
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders direct in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Atlas 傳送了一對一訊息給你</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Atlas 傳送了一對一訊息給你</h1>
+<p style="margin:4px 0">你的 Hub 有未讀動態。</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=dm">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-direct">關閉這類電子郵件通知 (一對一訊息)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Atlas 傳送了一對一訊息給你",
+  "text": "你的 Hub 有未讀動態。
+
+一對一訊息 · Atlas · Atlas
+
+開啟 Hub: https://hub.example.test/ui/hub?room=dm
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (一對一訊息): https://hub.example.test/hub/email/unsubscribe#fixture-direct
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders directAnswer in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Atlas answered your question</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Atlas answered your question</h1>
+<p style="margin:4px 0">You have unread activity on your Hub.</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=dm">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Atlas answered your question",
+  "text": "You have unread activity on your Hub.
+
+Answer to your question · Atlas · Atlas
+
+Open Hub: https://hub.example.test/ui/hub?room=dm
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Answer to your question): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders directAnswer in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Atlas 回答了你的問題</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Atlas 回答了你的問題</h1>
+<p style="margin:4px 0">你的 Hub 有未讀動態。</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=dm">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Atlas 回答了你的問題",
+  "text": "你的 Hub 有未讀動態。
+
+你的問題有回覆 · Atlas · Atlas
+
+開啟 Hub: https://hub.example.test/ui/hub?room=dm
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (你的問題有回覆): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders mention in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Sam mentioned you in Art</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Sam mentioned you in Art</h1>
+<p style="margin:4px 0">You have unread activity on your Hub.</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Sam mentioned you in Art",
+  "text": "You have unread activity on your Hub.
+
+Mention · Sam · Art
+
+Open Hub: https://hub.example.test/ui/hub?room=art
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Mention): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders mention in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Sam 在「Art」提及你</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Sam 在「Art」提及你</h1>
+<p style="margin:4px 0">你的 Hub 有未讀動態。</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Sam 在「Art」提及你",
+  "text": "你的 Hub 有未讀動態。
+
+提及你 · Sam · Art
+
+開啟 Hub: https://hub.example.test/ui/hub?room=art
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (提及你): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders oneRoom in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Unread activity in Art</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Unread activity in Art</h1>
+<p style="margin:4px 0">Mention · Sam · Art</p>
+<p style="margin:4px 0">Answer to your question · Sam · Art</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">You&#39;re receiving this email because email notifications are on for your account on this Hub.</p>
+<p style="margin:0 0 6px">To change your notifications, open Settings → Email in the Hub.</p>
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">Turn off emails for (Mention)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">Turn off emails for (Answer to your question)</a>
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Unread activity in Art",
+  "text": "You have unread activity on your Hub.
+
+Mention · Sam · Art
+Answer to your question · Sam · Art
+
+Open Hub: https://hub.example.test/ui/hub?room=art
+
+You're receiving this email because email notifications are on for your account on this Hub.
+To change your notifications, open Settings → Email in the Hub.
+Hub address: https://hub.example.test
+
+Turn off emails for (Mention): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+Turn off emails for (Answer to your question): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders oneRoom in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] 「Art」有未讀動態</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">「Art」有未讀動態</h1>
+<p style="margin:4px 0">提及你 · Sam · Art</p>
+<p style="margin:4px 0">你的問題有回覆 · Sam · Art</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub?room=art">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。</p>
+<p style="margin:0 0 6px">如要調整通知，請到 Hub 的「設定」→「電子郵件」。</p>
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-mention">關閉這類電子郵件通知 (提及你)</a>
+<a style="display:block;color:#085ba6;padding:4px 0" href="https://hub.example.test/hub/email/unsubscribe#fixture-answer">關閉這類電子郵件通知 (你的問題有回覆)</a>
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] 「Art」有未讀動態",
+  "text": "你的 Hub 有未讀動態。
+
+提及你 · Sam · Art
+你的問題有回覆 · Sam · Art
+
+開啟 Hub: https://hub.example.test/ui/hub?room=art
+
+你在這個 Hub 的電子郵件通知已開啟，因此收到這封信。
+如要調整通知，請到 Hub 的「設定」→「電子郵件」。
+Hub 位址: https://hub.example.test
+
+關閉這類電子郵件通知 (提及你): https://hub.example.test/hub/email/unsubscribe#fixture-mention
+關閉這類電子郵件通知 (你的問題有回覆): https://hub.example.test/hub/email/unsubscribe#fixture-answer
+
+這是自動通知，請勿回覆。",
+}
+`;
+
+exports[`renders test in en 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Hub email test</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Hub email test</h1>
+<p style="margin:4px 0">Your Hub can send email.</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">Open Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">Hub address: https://hub.example.test</p>
+
+<p style="margin:12px 0 0">This is an automatic notice. Please don&#39;t reply.</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Hub email test",
+  "text": "Your Hub can send email.
+
+Open Hub: https://hub.example.test/ui/hub
+
+Hub address: https://hub.example.test
+
+This is an automatic notice. Please don't reply.",
+}
+`;
+
+exports[`renders test in zh-TW 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[Studio Hub] Hub 電子郵件測試</title></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
+<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">Studio Hub</div>
+<div style="padding:24px">
+<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">Hub 電子郵件測試</h1>
+<p style="margin:4px 0">你的 Hub 可以寄送電子郵件。</p>
+<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="https://hub.example.test/ui/hub">開啟 Hub</a>
+</div>
+<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
+<p style="margin:0 0 6px">Hub 位址: https://hub.example.test</p>
+
+<p style="margin:12px 0 0">這是自動通知，請勿回覆。</p>
+</div></div></body></html>",
+  "subject": "[Studio Hub] Hub 電子郵件測試",
+  "text": "你的 Hub 可以寄送電子郵件。
+
+開啟 Hub: https://hub.example.test/ui/hub
+
+Hub 位址: https://hub.example.test
+
+這是自動通知，請勿回覆。",
+}
+`;
