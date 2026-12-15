@@ -19,6 +19,8 @@ const cleanup: Array<() => void> = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "acpl-")); dirs.push(d); return d; };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (cond: () => boolean, ms = 6000, what = "condition") => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(20); } };
+/** Waits for an outcome, then the test asserts it: a missing outcome fails on its assertion, never on a wait that runs out. */
+const settle = async (cond: () => boolean, ms = 6000) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 25)); };
 const alive = (pid: number) => hostProcesses.alive(pid);
 afterEach(async () => {
   for (const c of cleanup.splice(0)) { try { c(); } catch { /* gone */ } }
@@ -121,7 +123,8 @@ describe.skipIf(process.platform === "win32")("with real processes", () => {
     const tool = toolPid(state)!;
     expect(alive(tool)).toBe(true);
     await a.stop();
-    await until(() => !alive(tool) && !alive(pid), 6000, "the group to stop");
+    await settle(() => !alive(tool) && !alive(pid), 6000);
+    expect(!alive(tool) && !alive(pid), "the group to stop").toBe(true);
     expect(readChildRecord(dir)).toBeNull();
   });
 
@@ -137,7 +140,8 @@ describe.skipIf(process.platform === "win32")("with real processes", () => {
     const fresh = adapter(dir, state);                                      // the daemon that starts again, on the same instance directory
     await fresh.start();
     cleanup.push(() => void fresh.stop());
-    await until(() => !alive(oldPid) && !alive(tool), 6000, "the leftover to be stopped");
+    await settle(() => !alive(oldPid) && !alive(tool), 6000);
+    expect(!alive(oldPid) && !alive(tool), "the leftover to be stopped").toBe(true);
     expect(fresh.pid).not.toBe(oldPid);
     expect(alive(fresh.pid!)).toBe(true);
     expect(readChildRecord(dir)?.pid).toBe(fresh.pid);                    // the old child's exit did not remove the new record
@@ -166,7 +170,8 @@ describe.skipIf(process.platform === "win32")("with real processes", () => {
     const tool = toolPid(state)!;
     expect(readFileSync(`/proc/${tool}/stat`, "utf8").split(") ")[1]!.split(" ")[2]).toBe(String(tool));   // its own group, not the agent's
     await a.stop();
-    await until(() => !alive(tool), 6000, "the setsid tool to stop");
+    await settle(() => !alive(tool), 6000);
+    expect(!alive(tool), "the setsid tool to stop").toBe(true);
     const s2 = tmp(), old = adapter(dir, s2);                                // and when a killed daemon left it running
     await old.start();
     const oldPid = old.pid!;
@@ -177,7 +182,8 @@ describe.skipIf(process.platform === "win32")("with real processes", () => {
     const fresh = adapter(dir, s2);
     await fresh.start();
     cleanup.push(() => void fresh.stop());
-    await until(() => !alive(oldPid) && !alive(tool2), 6000, "the leftover and its setsid tool");
+    await settle(() => !alive(oldPid) && !alive(tool2), 6000);
+    expect(!alive(oldPid) && !alive(tool2), "the leftover and its setsid tool").toBe(true);
     await fresh.stop();
   });
 
@@ -189,7 +195,8 @@ describe.skipIf(process.platform === "win32")("with real processes", () => {
     await until(() => !!toolPid(state), 4000, "the tool process");
     const tool = toolPid(state)!;
     process.kill(a.pid!, "SIGKILL");                                       // only the agent process: its tool would be orphaned
-    await until(() => !alive(tool), 6000, "the tool to go with it");
+    await settle(() => !alive(tool), 6000);
+    expect(!alive(tool), "the tool to go with it").toBe(true);
     expect(readChildRecord(dir)).toBeNull();
   });
 });

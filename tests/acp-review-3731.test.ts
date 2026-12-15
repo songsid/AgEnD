@@ -30,6 +30,8 @@ const clients: IpcClient[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "acpv-")); dirs.push(d); return d; };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (cond: () => boolean, ms = 6000, what = "condition") => { const end = Date.now() + ms; while (!cond()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(15); } };
+/** Waits for an outcome, then the test asserts it: a missing outcome fails on its assertion, never on a wait that runs out. */
+const settle = async (cond: () => boolean, ms = 6000) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 25)); };
 afterEach(async () => {
   for (const c of clients.splice(0)) await c.close().catch(() => undefined);
   await Promise.all(runners.splice(0).map(r => r.stop().catch(() => undefined)));
@@ -166,7 +168,8 @@ describe("must-fix 1: a person's message after admission ends visibly, and its r
     h.fleet.send({ type: "fleet_inbound", content: "waits", meta: m.meta });
     await until(() => h.runner.inboxOrder().length === 1, 2000, "it to wait");
     await h.runner.stop();
-    await until(() => (h.ev.message_failed ?? []).some(s => s.messageId === "m4"), 4000, "the failure");
+    await settle(() => (h.ev.message_failed ?? []).some(s => s.messageId === "m4"), 4000);
+    expect((h.ev.message_failed ?? []).map(s => s.messageId), "the person's message ends failed").toContain("m4");
     expect(r.state(m.id)?.state).toBe("uncertain");
   });
 
