@@ -1,4 +1,5 @@
 /** Real role authority, sessions, SQLite and audit; directory is inert and owned. No live Hub/account. */
+import {indexedPicker} from "./helpers/hub-indexed-picker.js";
 import {expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
 import {personKeyString} from "../src/hub/identity.js";
@@ -23,6 +24,20 @@ it("presents a second admin and grants a request-owned admin proof without recur
  expect(await w.ctx.ctx.requireAdmin()).toMatchObject({kind:"directory",person:w.admin});expect(w.ctx.ctx.isCurrent?.()).toBe(true);
  w.policy.assignments=[];w.save(w.policy);expect(w.ctx.ctx.isCurrent?.()).toBe(false);
  const fresh=await w.browser(w.admin);await expect(fresh.ctx.requireAdmin()).rejects.toMatchObject({code:"denied"});
+});
+it("#5359 keeps delegated roles.assign search and paste inside the index without hub.admin",async()=>{
+ const w=await world(),exact=await indexedPicker(w.directory);
+ w.policy.roles.push({id:"assigner",name:"Assigner",kind:"custom",permissions:["roles.assign"],defaultMaxFleets:0});
+ w.policy.assignments.push({id:"assigner",roleId:"assigner",subject:{kind:"person",person:w.other},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:w.root,assignedAt:0});
+ w.save(w.policy);
+ const {ctx}=await w.browser(w.other),miss={kind:"person",q:"outside"},list={entries:["xming","outside"]};
+ expect(await w.control.search(ctx,{kind:"person",q:"xming"})).toMatchObject([{login:"xming"}]);
+ expect.soft(await w.control.search(ctx,miss)).toEqual([]);
+ expect.soft(await w.control.resolve(ctx,list)).toMatchObject({resolved:[{match:"exact",candidates:[{login:"xming"}]},{match:"none",candidates:[]}]});
+ expect(exact).not.toHaveBeenCalled();
+ const admin=(await w.browser(w.admin)).ctx;
+ expect(await w.control.search(admin,miss)).toMatchObject([{login:"outside",fromDirectory:true}]);
+ expect(await w.control.resolve(admin,list)).toMatchObject({resolved:[{match:"exact"},{candidates:[{fromDirectory:true}]}]});
 });
 it("metadata audit permission is distinct from assigning or editing roles",async()=>{
  const w=await world();w.policy.roles.push({id:"auditor",name:"Auditor",kind:"custom",permissions:["audit.view"],defaultMaxFleets:0});

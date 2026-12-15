@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { indexedPicker } from "./helpers/hub-indexed-picker.js";
 import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubPeopleIndex, withHubPeopleIndex } from "../src/hub/directory/people-index.js";
@@ -75,12 +76,7 @@ describe("the places' routes take a pasted list", () => {
     r = await s3bRig(); const key = r.addPerson("member", "Member");
     const admin = await r.signIn("admin"), member = await r.signIn("member");
     await r.call(admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [personKeyString(key)], teams: [] });
-    const exact = vi.fn(async (entries: readonly string[]) => ({ ok: true as const, rows: entries.map(entry =>
-      entry === "disabled" ? { entry, match: "none" as const, people: [], accountUnavailable: true as const } :
-      { entry, match: "exact" as const, people: [{ person: { realm: "corp", objectId: uuidOf(8) }, login: entry, displayName: "Outside", fromDirectory: true as const }] }) }));
-    const wrapped = withHubPeopleIndex({ ...r.directory, searchGrantPeople: async () => ({ ok: false as const, reason: "unknown" as const }),
-      exactGrantPeople: exact }, await index());
-    r.directory.searchGrantPeople = wrapped.searchGrantPeople; r.directory.resolveGrantPeople = wrapped.resolveGrantPeople;
+    const exact = await indexedPicker(r.directory);
     await r.restartHttp();
     const url = "/hub/v1/rooms/candidates", search = url + "?kind=person&q=";
     expect((await r.call(member, "GET", search + "outside")).json).toEqual({ candidates: [] });
@@ -147,6 +143,12 @@ describe("the places' routes take a pasted list", () => {
     expect(await find({ kind: "person", entries: ["alex"] }, otherLink)).toMatchObject({ ok: false, code: "not-found" });
     for (const bad of [{ kind: "group", entries: ["x"] }, { kind: "person", entries: ["x"], q: "al" }, { kind: "person" }])
       expect(await find(bad), JSON.stringify(bad)).toMatchObject({ ok: false, code: "invalid" });
+    // #5359: owning the exposure permits index search but grants no Hub admin authority.
+    const exact = await indexedPicker(r.directory);
+    expect(await find({ kind: "person", q: "xming" })).toMatchObject({ ok: true, value: { people: [{ login: "xming" }] } });
+    expect(await find({ kind: "person", q: "outside" })).toMatchObject({ ok: true, value: { ok: true, people: [] } });
+    expect(await find({ kind: "person", entries: ["outside"] })).toMatchObject({ ok: true, value: { resolved: [{ match: "none", candidates: [] }] } });
+    expect(exact).not.toHaveBeenCalled();
     // The directory's resolve changing under a running list is refused (Fable, #4652: the fence was untested).
     (r.directory as any).resolveGrantPeople = vi.fn(async (entries: readonly string[]) => { (r!.directory as any).resolveGrantPeople = async () => ({ ok: false, reason: "unsupported" });
       return { ok: true, rows: entries.map(entry => ({ entry, match: "possible", people: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] })) }; });
@@ -158,6 +160,20 @@ describe("the places' routes take a pasted list", () => {
     for (let n = 0; n < 25; n++) expect(await find({ kind: "person", q: "Al" })).toMatchObject({ ok: true, value: { ok: true } });
     expect(await find({ kind: "person", entries: fifty })).toMatchObject({ ok: true, value: { ok: true } });
     expect(await find({ kind: "person", entries: ["one"] })).toMatchObject({ ok: true, value: { ok: false, reason: "limited" } });
+  });
+  it("#5359 keeps a non-admin team creator's suggestions inside the index", async () => {
+    r = await s3bRig();
+    const creator = r.addPerson("creator"), exact = await indexedPicker(r.directory);
+    r.httpDeps.uow.atomic(tx => { HUB_TEAMS_MIGRATION.up(r!.sql(tx)); HUB_TEAM_MANAGEMENT_MIGRATION.up(r!.sql(tx)); });
+    const core = new HubCore(r.httpDeps, r.sql), sessions = new HubSessions(core), teams = createHubTeams(core);
+    const context = async (login: string) => sessions.context({ headers: { cookie: (await r!.signIn(login)).cookie } } as IncomingMessage);
+    const admin = await context("admin"), member = await context("creator");
+    await teams.saveSettings(admin, { revision: (await teams.settings(admin)).revision, creators: [{ kind: "person", id: personKeyString(creator) }] });
+    expect(await teams.suggestions(member, { kind: "person", q: "xming" })).toMatchObject([{ login: "xming" }]);
+    const miss = { kind: "person", q: "outside" };
+    expect(await teams.suggestions(member, miss)).toEqual([]);
+    expect(exact).not.toHaveBeenCalled();
+    expect(await teams.suggestions(admin, miss)).toMatchObject([{ login: "outside", fromDirectory: true }]);
   });
   it("teams: suggestions take entries for an admin or the team's lead, never for others, and count as one search", async () => {
     r = await s3bRig(); const lead = r.addPerson("lead"), member = r.addPerson("member"); r.addPerson("other");
