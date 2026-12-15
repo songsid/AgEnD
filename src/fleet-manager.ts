@@ -15685,11 +15685,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       const workingDirectory = sw.workingDirectory ?? "";
       const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
-      const targetProfile = sw.to;
+      const sourceProfile = sw.from;
       const request: import("./backend/claude-carry.js").CarryRequest = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
-      if (sw.backend === "claude-code" && targetProfile && sw.from !== targetProfile) {
-        request.recordCopy = (path, project, session, staged) =>
-          this.copyStore().remember(name, targetProfile, project, session, path, staged);
+      if (sw.backend === "claude-code" && sourceProfile && sw.to !== sourceProfile) {
+        request.recordSource = (path, project, session, before) =>
+          this.copyStore().remember(name, sourceProfile, project, session, path, before);
       }
       result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
         ? await this.cacheServiceFor().withClaudeProfileSwitch({

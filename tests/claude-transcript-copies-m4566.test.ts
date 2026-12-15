@@ -31,7 +31,8 @@ async function setup() {
   writeFileSync(path("original"), content);
   const carry = (from: string, to: string) => carryClaudeConversation({ sessionId: session, workingDirectory: cwd,
     fromConfigDir: profile(from), toConfigDir: profile(to), now: clock, freeBytes: async () => 1e12,
-    recordCopy: (...args) => store.remember("agent", to, args[1], args[2], args[0], args[3]) });
+    recordSource: from === "original" ? undefined : (source, key, sid, before) =>
+      store.remember("agent", from, key, sid, source, before) });
   expect((await carry("original", "old")).carried).toBe(true);
   now += 2000;
   expect((await carry("old", "new")).carried).toBe(true);
@@ -42,11 +43,11 @@ async function setup() {
   const action = (action: "clean" | "restore", current = () => true) => store.run({ action, id }, current);
   const receipt = join(home, "claude-transcript-copies", id + ".json");
   const held = join(home, "claude-transcript-copies", id + ".held");
-  return { home, path, profile, cwd, store, make, action, id, content, receipt, held, list, clock,
+  return { home, path, profile, cwd, carry, store, make, action, id, content, receipt, held, list, clock,
     tick: (ms: number) => { now += ms; }, set: (dir: string | null) => { active = dir; } };
 }
 
-it("lists only the recorded older destination, holds on request and restores after restart", async () => {
+it("lists only the recorded old source, holds on request and restores after restart", async () => {
   const f = await setup();
   const bytes = Buffer.byteLength(f.content);
   expect(await f.list()).toEqual({ total: bytes, rows: [{ agent: "agent", profile: "old", bytes, modified: expect.any(Number), id: f.id, until: null }] });
@@ -59,6 +60,26 @@ it("lists only the recorded older destination, holds on request and restores aft
   expect(await f.make().run({ action: "restore", id: f.id }, () => true)).toMatchObject({ total: bytes });
   expect(readFileSync(f.path("old"), "utf8")).toBe(f.content);
   expect(readFileSync(f.path("original"), "utf8")).toBe(f.content);
+});
+
+it("allows work on the destination, then rejects the old source after switching back and writing a turn", async () => {
+  const f = await setup();
+  const turn = JSON.stringify({ type: "user", message: "new turn" }) + "\n";
+  appendFileSync(f.path("new"), turn);
+  utimesSync(f.path("new"), f.clock() / 1000, f.clock() / 1000);
+  expect((await f.list())?.rows.map(r => r.id)).toEqual([f.id]);
+  f.tick(2000);
+  expect((await f.carry("new", "old")).carried).toBe(true);
+  f.set(f.profile("old"));
+  appendFileSync(f.path("old"), turn);
+  expect((await f.list())?.rows.map(r => r.id)).not.toContain(f.id);
+  expect(await f.action("clean")).toBeNull();
+  // Even a matching newer transcript elsewhere cannot reactivate the previous receipt.
+  f.set(f.profile("new"));
+  writeFileSync(f.path("new"), readFileSync(f.path("old")));
+  utimesSync(f.path("new"), 2e9, 2e9);
+  expect((await f.list())?.rows).toEqual([]);
+  expect(await f.action("clean")).toBeNull();
 });
 
 it("deletes only the unchanged held file at seven days", async () => {
@@ -159,4 +180,20 @@ it.each([false, true])("recovers an interrupted move without removing a profile 
   expect(result?.rows[0]?.until).toBe(unlinked ? receipt.movingUntil : null);
   if (unlinked) expect(await f.action("restore")).not.toBeNull();
   expect(readFileSync(original, "utf8")).toBe(f.content);
+});
+
+it("skips the receipt when the stopped source changes during the copy, without failing the switch", async () => {
+  const f = await setup();
+  const result = await carryClaudeConversation({
+    sessionId: session, workingDirectory: f.cwd, fromConfigDir: f.profile("old"), toConfigDir: f.profile("third"),
+    now: f.clock, freeBytes: async () => 1e12,
+    // Same bytes and inode, different change time. Neither the previous nor a new receipt may qualify.
+    onTranscriptPlaced: () => utimesSync(f.path("old"), 1, 1),
+    recordSource: (path, key, sid, before) => f.store.remember("agent", "old", key, sid, path, before),
+  });
+  expect(result.carried).toBe(true);
+  f.set(f.profile("third"));
+  expect((await f.list())?.rows).toEqual([]);
+  expect(await f.action("clean")).toBeNull();
+  expect(readFileSync(f.path("old"), "utf8")).toBe(f.content);
 });

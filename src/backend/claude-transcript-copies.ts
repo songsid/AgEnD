@@ -1,4 +1,4 @@
-/** Only destinations witnessed by the profile-switch copier. Never discover files by scanning projects. */
+/** Only stopped sources witnessed by the profile-switch copier. Never discover files by scanning projects. */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, type BigIntStats } from "node:fs";
 import { open, readdir } from "node:fs/promises";
@@ -72,10 +72,10 @@ export class ClaudeTranscriptCopies {
     atomicWriteFileSync(this.receipt(c.id), JSON.stringify(c), { mode: 0o600 });
   }
 
-  /** Called before relaunch, after the final mtime adjustment. A recording failure never undoes a carry. */
-  async remember(agent: string, profile: string, project: string, session: string, path: string, staged: BigIntStats) {
+  /** The source must still match the pre-copy stat before relaunch. A recording failure never undoes a carry. */
+  async remember(agent: string, profile: string, project: string, session: string, path: string, before: BigIntStats) {
     const st = inspect(path);
-    check(st.dev === staged.dev && st.ino === staged.ino && st.size === staged.size && st.size > 0n);
+    check(identity(st) === identity(regular(before)) && st.size > 0n);
     check(this.original({ profile, project, session }) === path);
     const hash = await fingerprint(path, st);
     check(identity(inspect(path)) === identity(st));
