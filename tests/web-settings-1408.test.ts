@@ -12,6 +12,7 @@
  *   panel; a request from before a reload is followed again.
  * No server, no fleet: a fake fetch answers like settings-api.ts does.
  */
+import { USAGE_KEYS_GENERATION } from "../src/usage/key-generation.js";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire, MiniEvent } from "./helpers/mini-dom.js";
@@ -458,7 +459,7 @@ describe("#1374 and leaks", () => {
     await vi.advanceTimersByTimeAsync(50); await m;
     // #2599: both sign-in controllers are read once; the stream says when to read again.
     expect(reads().sort()).toEqual(["/api/fleet", "/api/profiles", "/api/settings/classic", "/api/settings/connections", "/api/settings/fleet/raw",
-      "/api/settings/pending", "/api/settings/provider-secrets", "/api/settings/schema", "/ui/accounts?keys=2", "/ui/backend-login", "/ui/browser-backend-signins", "/ui/host-install"]);   // AGEND-133: the install's run, read once
+      "/api/settings/pending", "/api/settings/provider-secrets", "/api/settings/schema", `/ui/accounts?keys=${USAGE_KEYS_GENERATION}`, "/ui/backend-login", "/ui/browser-backend-signins", "/ui/host-install"]);   // AGEND-133: the install's run, read once
     reqs = [];
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reqs).toEqual([]);
