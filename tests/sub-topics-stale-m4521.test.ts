@@ -45,6 +45,7 @@ describe("Chat with a sub-topics.js from before M-4521 (stale tab)", () => {
     expect(named.filter((n) => ["isSubTopicMenuItem", "subTopicFirstLine", "subTopicMenuItems", "refusalText", "shownAs", "closeSubTopic"].includes(n))).toEqual([]);
     expect(src).toContain('import * as subTopics from "./sub-topics.js";');
     // A Split Chat pane (or a pop-out) hides the header's chip, as a narrow screen does: its ⋯ gets the sub-topic items.
-    expect(src).toContain("narrow: narrowScreen() || !!pane");
+    expect(src).toContain("narrow: chipHidden(pane)");
+    expect(src).toContain('export const chipHidden = (pane) => narrowScreen() || !!pane || new URLSearchParams(location.search).get("presentation") === "popout";');
   });
 });

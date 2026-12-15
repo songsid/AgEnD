@@ -135,7 +135,8 @@ export function normalizeFilter(query) { return String(query == null ? "" : quer
 /** Case-insensitive substring on name (incl. display name), model and backend. */
 export function instanceMatchesFilter(it, needle, labelOf) {
   if (!needle) return true;
-  const fields = [nameOf(it), it.display_name, it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
+  // M-4521 (Prism on #5294): a sub-topic is found by the title it is shown by, as well as its id.
+  const fields = [nameOf(it), it.display_name, subTopicTitle(it), it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
   return fields.some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
 }
 /**

@@ -65,6 +65,9 @@ import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, 
 // this module, and gets the older menu (Neon on #5294).
 import * as subTopics from "./sub-topics.js";
 const hasSubTopics = (key) => key in subTopics && typeof subTopics[key] === "function";
+/** Whether the chat header hides the sub-topic chip (app.css .ws-pane-head and the narrow rules): a narrow screen, a
+ *  Split Chat pane, or a pop-out window. */
+export const chipHidden = (pane) => narrowScreen() || !!pane || new URLSearchParams(location.search).get("presentation") === "popout";
 const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTopics.isSubTopicMenuItem(item) : false);
 const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
@@ -816,9 +819,10 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
     onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() }),
     // M-4350 PR 2: its archived sub-topics (only when there are some). M-4521: a child's Back and Archive; a parent's
     // open sub-topics and New sub-topic on a narrow screen, where the header's chip doesn't fit.
-    // In a Split Chat pane (and a pop-out) the header hides the chip, as a narrow screen does (Neon on #5294).
+    // In a Split Chat pane and a pop-out window (any width) the header hides the chip, as a narrow screen does (Neon and
+    // Prism on #5294): a pop-out has no pane, so it is known by its presentation, as the composer's width watch knows it.
     ...(hasSubTopics("subTopicMenuItems")
-      ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: narrowScreen() || !!pane, onArchived: () => setDialog("archivedSubTopics") })
+      ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
       : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
   const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,

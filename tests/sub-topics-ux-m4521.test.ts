@@ -252,6 +252,28 @@ describe("items 3 and 11: the chat ⋯ menu", () => {
     expect(text).toContain("回到 Lead");
     expect(text).toContain("封存子主題");
   });
+  it("a wide pop-out window hides the chip too: its ⋯ offers New sub-topic (no child open) and the open one (Prism on #5294)", async () => {
+    const pg2 = page({ url: "http://127.0.0.1:19280/ui/chat/fleet-lead?presentation=popout" }); mounted.push(pg2);
+    await i18n("zh-TW");
+    (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });   // a wide window
+    // @ts-expect-error — a JS module of the app, with no types
+    const chat = await import("../src/ui/panel-chat.js");
+    const sub = await import("/ui/js/sub-topics.js") as any;
+    expect([chat.chipHidden(null), chat.chipHidden({ id: "p1" })]).toEqual([true, true]);
+    const none = sub.subTopicMenuItems("fleet-lead", parent, [parent], { narrow: chat.chipHidden(null) });
+    expect(none.map((i: any) => i.label)).toEqual(["新增子主題"]);
+    const one = child("open", 1, "計畫");
+    expect(sub.subTopicMenuItems("fleet-lead", parent, [parent, one], { narrow: chat.chipHidden(null) }).map((i: any) => i.label)).toEqual(["子主題：計畫", "新增子主題"]);
+    pg2.window.history.replaceState(null, "", "/ui/chat/fleet-lead");
+    expect(chat.chipHidden(null)).toBe(false);                                                                    // a plain wide chat: the chip shows
+  });
+  it("the sidebar's search finds a sub-topic by its title as well as its id (Prism on #5294)", async () => {
+    dom = installDom({});
+    await i18n("en");
+    const nav = await import("/assets/instance-nav.js") as any;
+    const row = { name: "dev-sub1", parent: "dev", sub_topic: { title: "Compare logs", state: "open" } };
+    expect(["compare", "dev-sub1", "nothing"].map((q) => nav.instanceMatchesFilter(row, nav.normalizeFilter(q)))).toEqual([true, true, false]);
+  });
   it("the theme items say 外觀 in zh-TW (主題 is also a chat's topic)", async () => {
     const t = await i18n("zh-TW");
     dom = installDom({});
