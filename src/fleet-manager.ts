@@ -20841,6 +20841,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return here.find(p => p.messageId === id)?.messageId ?? here[0]?.messageId;
   }
 
+  captureWebOnlyReply(instance: string) {
+    if (!this.isWebOnlyFleet() || this.worlds.size || !Object.hasOwn(this.fleetConfig!.instances, instance)
+        || this.isClassicInstance(instance)) return;
+    const identity = this.webChatIdentity(instance);
+    return {
+      adapter: WEB_ONLY_REPLY_SINK,
+      delivered: (args: Record<string, unknown>, result: unknown) => {
+        void this.afterReplyRouted(instance, args, instance, null, false, undefined, identity, result);
+      },
+    };
+  }
+
   captureReplyPreview(instance: string, args: Record<string, unknown>): ((result: unknown) => void) | undefined {
     if (!replyPreviews(args.previews)?.length) return undefined;
     const identity = this.webChatIdentity(instance);
