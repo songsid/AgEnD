@@ -111,3 +111,12 @@ it("a policy-bound answer can report only to the original Hub question", () => {
   expect(() => assertSharingPolicyAnswer(cid, tool, route)).toThrow();
  }
 });
+
+it("only a live root Hub request can leave an owner note under request-context policy", () => {
+  const hub = fixture();
+  expect(hub.call("hub_owner_note", { text: "summary" }).kind).toBe("ordinary");
+  hub.live(false);
+  expect(() => hub.call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.stale);
+  expect(() => fixture("owner").call("hub_owner_note")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
+  expect(() => assertSharingPolicyAnswer("hub-q", "hub_owner_note", { text: "summary" })).toThrow();
+});

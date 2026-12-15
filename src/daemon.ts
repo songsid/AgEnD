@@ -184,7 +184,7 @@ const WEB_THEME_IPC: Readonly<Record<string, string>> = Object.freeze({
 });
 /** The largest picture any slot may take (a card slot's ceiling; the fleet checks the limit in force): read no more. */
 const WEB_THEME_ASSET_MAX_BYTES = ASSET_UPLOAD_MAX_BYTES;
-const CROSS_INSTANCE_TOOLS = new Set(["hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
+const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
@@ -8629,7 +8629,7 @@ export class Daemon extends EventEmitter {
     this.settleHubBackground("next-question");   // a new Hub question supersedes the wait (not any other input)
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
     this.setHubAnswerTurn({ correlationId, contactLimit, answerOnly, sawWorking: false, restored: false, startedAt: Date.now() });
-    this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
+    this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit, ...(answerOnly ? { answerOnly } : {}) });
   }
   /** Fresh current-source error or explicit cancel is turn evidence, but the next input still needs a proven idle pane. */
   private noteHubAnswerFailure(at?: number): void {
@@ -8665,7 +8665,7 @@ export class Daemon extends EventEmitter {
   private hubAnswerTurnStateMessage(): Record<string, unknown> {
     const turn = this.hubAnswerTurn;
     if (!turn && this.hubAnswerTurnUnknown) return { type: "hub_question_turn_state", correlationId: null, unknown: true };
-    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit } : {}),
+    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit, ...(turn.answerOnly ? { answerOnly: true } : {}) } : {}),
       ...(this.hubBackground?.deferred ? { background: this.hubBackground.correlationId } : {}) };
   }
 
@@ -15123,6 +15123,7 @@ export class Daemon extends EventEmitter {
           type: "fleet_outbound",
           tool,
           args,
+          ...(tool === "hub_owner_note" ? { sourceDaemonBootId: this.bootId, hubCorrelation: sharingTurn?.correlationId } : {}),
           ...((operationId || (tool.startsWith("hub_room_") || tool === "hub_people_search" || tool === "hub_policy" || tool === "hub_offer_policy")) ? { ...(operationId ? {operationId} : {}), sourceDaemonBootId: this.bootId } : {}),
           fleetRequestId: fleetReqId,
           senderSessionName,

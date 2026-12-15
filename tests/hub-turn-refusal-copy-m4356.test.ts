@@ -6,8 +6,8 @@ import { assertSharingPolicyAnswer, hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COP
 
 describe("M-4356: a channel post refused in a Hub turn says why and what to do", () => {
   it("the sentence, in both languages", () => {
-    expect(REQUEST_CONTEXT_POLICY_COPY.en.hubturn).toBe("Not sent: this turn answers a Hub question, so it can't post in your owner's chat. Answer with report_result to agend-hub.");
-    expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].hubturn).toBe("未送出：這一輪是在回答 Hub 的問題，不能發到擁有者的聊天。請用 report_result 回覆 agend-hub。");
+    expect(REQUEST_CONTEXT_POLICY_COPY.en.hubturn).toBe("Not sent: this turn answers a Hub question. Use report_result to answer agend-hub, or hub_owner_note to leave your owner a message for after this turn.");
+    expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].hubturn).toBe("未送出：這輪在回答 Hub 問題。用 report_result 回覆 agend-hub，或用 hub_owner_note 留言，結束後送給擁有者。");
     expect(new RequestContextPolicyError("hubturn", "zh-TW").message).toBe(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].hubturn);
     // Prism P3: with no known Hub turn (an open window, or one that can't be read) it never claims one.
     expect(REQUEST_CONTEXT_POLICY_COPY.en.hubunknown).toBe("Not sent: AgEnD couldn't confirm this turn may post in your owner's chat. Try again in a moment.");

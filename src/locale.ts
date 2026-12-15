@@ -23,6 +23,10 @@ export function detectLocale(fleetConfig?: { defaults?: { locale?: string } }): 
 }
 
 const enMessages = {
+  "hubNote.label": "Note after a Hub question",
+  "hubNote.inactive": "Leave a note only while answering a Hub question.",
+  "hubNote.invalid": "Write a note of 1 to 1,000 characters.",
+  "hubNote.failed": "Couldn’t deliver the owner note after the Hub question.",
   "contactProposal.until": "Until {0}",
   "contactProposal.sourceType": "From {0}",
 
@@ -2356,6 +2360,10 @@ const enMessages = {
 } as const;
 
 const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
+  "hubNote.label": "Hub 問題結束後的留言",
+  "hubNote.inactive": "只能在回答 Hub 問題時留言給擁有者。",
+  "hubNote.invalid": "請輸入 1 到 1,000 個字。",
+  "hubNote.failed": "Hub 問題結束後，無法送出給擁有者的留言。",
   "contactProposal.until": "到 {0}",
   "contactProposal.sourceType": "來自 {0}",
 

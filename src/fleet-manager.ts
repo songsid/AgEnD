@@ -5324,6 +5324,65 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * started): nothing settled lifts its windows then — they hold until the daemon says (Prism #4420 P2-1).
    */
   private readonly hubAnswerTurns = new Map<string, string | null>();
+
+  // Only a daemon turn signal opens this slot. No transcript, outbox or restart replay.
+  private readonly ownerNoteTurns = new Map<string, {
+    boot: string; correlation: string; deliver?: () => void;
+  }>();
+
+  ownerNoteTurn(agent: string): string | undefined {
+    const turn = this.ownerNoteTurns.get(agent);
+    if (turn && turn.boot === this.getDaemonBootId(agent) && this.hubAnswerTurns.get(agent) === turn.correlation)
+      return turn.correlation;
+  }
+
+  private ownerNoteRoute(agent: string) {
+    const cfg = this.fleetConfig?.instances[agent];
+    if (!cfg || this.isClassicInstance(agent) || subTopicOf(cfg) || this.shuttingDown
+        || !this.checkToolPermission("ipc-outbound", agent, "reply").allowed
+        || !this.checkToolPermission("ipc-outbound", agent, "hub_owner_note").allowed) return;
+    // Use the owner's configured topic, never a previous inbound chat or a caller-provided target.
+    if (this.captureWebOnlyReply(agent)) return { adapter: WEB_ONLY_REPLY_SINK, chat: "web", thread: undefined };
+    const world = this.getInstanceAdapterId(agent);
+    if (world && !this.worlds.has(world)) return;
+    const adapter = this.getAdapterForInstance(agent);
+    const chat = this.getGroupIdForInstance(agent);
+    const thread = resolveReplyThreadId(undefined, cfg);
+    if (adapter && chat && (thread || cfg.general_topic)) return { adapter, chat, thread };
+  }
+
+  queueHubOwnerNote(agent: string, boot: string, correlation: string, text: string) {
+    const turn = this.ownerNoteTurns.get(agent);
+    if (!turn || boot !== turn.boot || this.ownerNoteTurn(agent) !== correlation) return;
+    const policy = this.requestContextPolicy;
+    const route = this.ownerNoteRoute(agent);
+    if (!route) return;
+    const identity = this.webChatIdentity(agent);
+    const replaced = !!turn.deliver;
+    turn.deliver = () => {
+      const failed = () => {
+        this.logger.warn({ instance: agent }, "Hub owner note delivery failed");
+        if (this.fleetConfig?.instances[agent] && this.webChatIdentityCurrent(agent, identity))
+          this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status",
+            text: t("hubNote.failed"), ts: new Date().toISOString() });
+      };
+      try {
+        const current = this.ownerNoteRoute(agent);
+        if (policy !== this.requestContextPolicy || this.getDaemonBootId(agent) !== boot || !this.webChatIdentityCurrent(agent, identity)
+            || current?.adapter !== route.adapter || current.chat !== route.chat || current.thread !== route.thread
+            || this.hubTurnFloor(agent, "reply", {})) return failed();
+        const args = { chat_id: route.chat, text: t("hubNote.label") + "\n" + text, format: "text" };
+        const inChannel = route.adapter !== WEB_ONLY_REPLY_SINK;
+        if (!routeToolCall(route.adapter, "reply", args, route.thread, (result, error) => {
+          if (error) return failed();
+          void this.showWebReply(agent, args, undefined, identity, { buttons: null, inChannel, replyResult: result,
+            sentAs: inChannel ? { adapterId: route.adapter.id, result } : undefined }).catch(failed);
+        })) failed();
+      } catch { failed(); }
+    };
+    return { queued: true as const, replaced };
+  }
+
   /**
    * M-3660: the agent's daemon is about to write a Hub question into its idle pane: the answer turn's window opens (none for
    * a share that opted out). A window that cannot be saved still holds in memory: fail closed.
@@ -5341,7 +5400,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * hub_question_background_ended.
    */
   private hubQuestionTurnEnded(agent: string, correlationId: string, background = false): void {
-    if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    if (this.hubAnswerTurns.get(agent) === correlationId) {
+      this.hubAnswerTurns.set(agent, null);
+      const turn = this.ownerNoteTurns.get(agent);
+      this.ownerNoteTurns.delete(agent); // Consume before entering the adapter, even on failure.
+      if (turn?.correlation === correlationId) turn.deliver?.();
+    }
     // Fable #5011 F1: the subagent and the turn that writes the answer keep the question's contact limit (until answered).
     if (!background) this.hubQuestionSettledEnd(agent, correlationId);
   }
@@ -5394,6 +5458,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
     const background = typeof msg.background === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.background) ? msg.background : null;
+    if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_state") {
+      const boot = this.getDaemonBootId(agent);
+      const old = this.ownerNoteTurns.get(agent);
+      if (!cid || !boot || msg.unknown === true || msg.answerOnly === true) this.ownerNoteTurns.delete(agent);
+      else if (old?.boot !== boot || old.correlation !== cid) this.ownerNoteTurns.set(agent, { boot, correlation: cid });
+    }
     if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background); }
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
@@ -20947,6 +21017,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       }
       await handler(context, args, respond, {
+        ...(tool === "hub_owner_note" && typeof msg.hubCorrelation === "string" ? { hubCorrelation: msg.hubCorrelation } : {}),
         instanceName, requestId, fleetRequestId, senderSessionName, operationId, sourceDaemonBootId,
         ...(originatingCall ? { callerCurrent: () => originatingCall.current(), requestContextAdmission: originatingCall.admission } : {}),
       });

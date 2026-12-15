@@ -29,11 +29,11 @@ describe("M-4114: every tool set can answer a Hub question", () => {
     for (const tool of tools) expect(HUB_ANSWER_TOOLS).toContain(tool);
   });
 
-  it("which Hub tools each tool set has: minimal answers only; the rest also manage their sharing", () => {
+  it("which Hub tools each tool set has: minimal answers and leaves owner notes; the rest also manage their sharing", () => {
     const hubOf = (p: ToolSetName) => [...toolsFor(p)].filter(t => t.startsWith("hub_") || HUB_ANSWER_TOOLS.includes(t)).sort();
-    expect(hubOf("minimal")).toEqual(["report_result"]);
+    expect(hubOf("minimal")).toEqual(["hub_owner_note", "report_result"]);
     for (const p of ["standard", "worker", "coordinator", "general", "full"] as ToolSetName[])
-      expect(hubOf(p), p).toEqual(expect.arrayContaining(["report_result", ...HUB_TOOLS]));
+      expect(hubOf(p), p).toEqual(expect.arrayContaining(["hub_owner_note", "report_result", ...HUB_TOOLS]));
   });
 
   it("standard and minimal gained report_result only, not the rest of the delegation protocol", () => {

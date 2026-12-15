@@ -80,6 +80,7 @@ const OP_MAP: Record<string, string> = {
   "hub-people-search": "hub_people_search",
   send: "send_to_instance",
   delegate: "delegate_task",
+  "hub-owner-note": "hub_owner_note",
   report: "report_result",
   ask: "request_information",
   "delivery-status": "delivery_status",
@@ -654,6 +655,7 @@ async function dispatchOwnedAgentOperation(
       fleetRequestId: undefined,
       senderSessionName: undefined,
       ...(callerCurrent ? {callerCurrent} : {}),
+      ...(tool === "hub_owner_note" ? { sourceDaemonBootId: ctx.getDaemonBootId?.(instance), hubCorrelation: ctx.ownerNoteTurn?.(instance) } : {}),
       ...(operationId ? { operationId, sourceDaemonBootId: ctx.getDaemonBootId?.(instance) } : {}),
     });
     void Promise.resolve(returned).catch(err => respond(null, (err as Error).message));

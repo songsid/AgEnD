@@ -13,6 +13,8 @@ import { ReplyPreviewsSchema } from "./reply-preview-spec.js";
 // ── Shared field schemas ────────────────────────────────────────────────
 // Reused across multiple tools; declaring once avoids drift.
 
+export const HubOwnerNoteArgs = z.strictObject({ text: z.string().trim().min(1).refine(text => [...text].length <= 1000) });
+
 const NonEmptyString = z.string().min(1);
 
 const MessageFormat = z.enum(["text", "markdown"]);
