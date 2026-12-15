@@ -526,3 +526,256 @@ describe("Fleet-granted Linux tools on the paired socket", () => {
     }
   });
 });
+
+describe.runIf(process.platform === "linux")("dormant Fleet Linux dispatch", () => {
+  async function coordinator() {
+    const hub = new RuntimeCoordinator(home, { linuxPairing: true, linuxDispatch: true });
+    hubs.push(hub);
+    return { hub, base: await listen(hub), dispatch: hub.linux!.dispatch! };
+  }
+
+  const inventory = { accounts: [{ backend: "codex", name: "fixture", status: "ready", writable: false }], roots: [] };
+  function turn(agentId = randomUUID()) {
+    return { agentId, requestId: randomUUID(), prompt: "private-fixture-prompt", selection: {
+      agentId, backend: "codex" as const, name: "fixture", workspace: { kind: "private" as const },
+    } };
+  }
+  async function peer(base: string, pairing: ReturnType<typeof register>, ready = true) {
+    const { id, auth } = pairing;
+    const ws = open(base, auth);
+    const frames: Array<{ type: string; generation: number; pending?: unknown; input?: Record<string, unknown> }> = [];
+    ws.on("message", data => frames.push(JSON.parse(data.toString())));
+    await once(ws, "open");
+    const frame = hello(id);
+    frame.runtimeInfo.capabilities.push("linux-turns", "linux-tools");
+    ws.send(JSON.stringify(frame));
+    await vi.waitFor(() => expect(frames[1]?.type).toBe("turn.sync"));
+    const generation: number = frames[0].generation;
+    const send = (type: string, body: object = {}) =>
+      ws.send(JSON.stringify({ v: 1, machineId: id, generation, type, ...body }));
+    const sync = async () => {
+      send("turn.ready");
+      ws.send(JSON.stringify({ v: 1, type: "inventory", inventory }));
+      const pong = once(ws, "pong");
+      ws.ping();
+      await pong;
+    };
+    if (ready) await sync();
+    return { generation, ws, frames, send, sync, starts: () => frames.filter(f => f.type === "turn.start") };
+  }
+
+  it("requires both opt-ins and a negotiated dispatch peer", async () => {
+    const off = new RuntimeCoordinator(home, { linuxDispatch: true });
+    hubs.push(off);
+    expect(off.linux).toBeUndefined();
+    expect(make().linux!.dispatch).toBeUndefined();
+    expect(existsSync(join(home, "runtime-linux-dispatch"))).toBe(false);
+    const { hub, base, dispatch } = await coordinator();
+    const target = register(hub);
+    const legacy = await connect(base, target.auth, target.id);
+    const input = turn();
+    expect(() => dispatch.start(target.id, legacy.generation, input, vi.fn())).toThrow();
+    expect(dispatch.busy(input.agentId)).toBe(false);
+  });
+
+  it.each([false, true])("never dispatches twice across a coordinator restart (accepted=%s)", async accepted => {
+    const first = await coordinator();
+    const target = register(first.hub), p = await peer(first.base, target);
+    const input = turn(), { agentId, requestId } = input;
+    const id = { agentId, requestId };
+    const pending = first.dispatch.start(target.id, p.generation, input, vi.fn());
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(1));
+    if (accepted) {
+      p.send("turn.accepted", id);
+      await vi.waitFor(() => expect(first.dispatch.receipt(target.id, id)?.state).toBe("running"));
+    }
+    first.hub.close();
+    expect(await pending).toEqual({ ...id, state: "unknown" });
+
+    const next = await coordinator();
+    const q = await peer(next.base, target, false);
+    expect(q.frames[1].pending).toEqual([id]);
+    expect(() => next.dispatch.start(target.id, q.generation, turn(), vi.fn())).toThrow();
+    await q.sync(); // Missing receipt is not proof the process stopped.
+    expect(next.dispatch.busy(agentId)).toBe(true);
+    expect(() => next.dispatch.start(target.id, q.generation, input, vi.fn())).toThrow();
+    expect(() => next.dispatch.start(target.id, q.generation, turn(agentId), vi.fn())).toThrow();
+    q.send("turn.end", { ...id, state: accepted ? "completed" : "failed" });
+    await vi.waitFor(() => expect(next.dispatch.busy(agentId)).toBe(false));
+    expect(() => next.dispatch.start(target.id, q.generation, input, vi.fn())).toThrow();
+    expect([...p.starts(), ...q.starts()]).toHaveLength(1);
+    const journal = readFileSync(join(home, "runtime-linux-dispatch", "dispatch.sqlite"));
+    expect(journal.includes(input.prompt)).toBe(false);
+    expect(journal.includes(input.selection.name)).toBe(false);
+  });
+
+  it.each(["machine", "request", "agent", "generation", "identity"])(
+    "records and refuses a foreign %s reply without applying it", async change => {
+      const { hub, base, dispatch } = await coordinator();
+      const a = register(hub), b = register(hub);
+      const owner = await peer(base, a), other = await peer(base, b);
+      const input = turn(), { agentId, requestId } = input, id = { agentId, requestId };
+      const emit = vi.fn();
+      const pending = dispatch.start(a.id, owner.generation, input, emit);
+      expect(() => dispatch.start(b.id, other.generation, turn(agentId), vi.fn())).toThrow();
+      owner.send("turn.accepted", id);
+      await vi.waitFor(() => expect(dispatch.receipt(a.id, id)?.state).toBe("running"));
+      const offender = change === "machine" || change === "identity" ? other : owner;
+      const closed = once(offender.ws, "close");
+      const patch = change === "request" ? { requestId: randomUUID() } : change === "agent" ? { agentId: randomUUID() }
+        : change === "generation" ? { generation: owner.generation + 1 } : change === "identity" ? { machineId: a.id } : {};
+      offender.send("turn.end", { ...id, state: "completed", ...patch });
+      expect((await closed)[0]).toBe(1008);
+      expect(dispatch.refusals(offender === owner ? a.id : b.id)).toEqual({ count: 1, last: expect.any(Number) });
+      expect(emit).not.toHaveBeenCalled();
+      expect(dispatch.busy(agentId)).toBe(true);
+      expect(dispatch.receipt(b.id, id)).toBeUndefined();
+      if (offender === other) {
+        expect(dispatch.refusals(a.id)).toBeUndefined();
+        owner.send("turn.end", { ...id, state: "failed" });
+        expect((await pending).state).toBe("failed");
+      } else expect((await pending).state).toBe("unknown");
+    });
+
+  it("keeps streaming and tools scoped to the accepted turn and drops late text on cancel", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const id = { agentId, requestId }, emit = vi.fn();
+    const grant = { signal: new AbortController().signal, tools: ["task"], dispatch: vi.fn(async () => ({ tools: [] })) };
+    const pending = dispatch.start(target.id, p.generation, input, emit, grant);
+    p.send("turn.accepted", id);
+    p.send("turn.text", { ...id, sequence: 1, text: "one" });
+    p.send("tool.call", { ...id, sequence: 1, body: { op: "native-mcp", method: "tools/list", params: {} } });
+    await vi.waitFor(() => expect(grant.dispatch).toHaveBeenCalledOnce());
+    expect(emit).toHaveBeenCalledWith({ ...id, generation: p.generation, sequence: 1, text: "one" });
+    dispatch.cancel(target.id, input);
+    expect(dispatch.receipt(target.id, id)?.state).toBe("stopping");
+    await vi.waitFor(() => expect(p.frames.at(-1)).toEqual({ ...id, machineId: target.id, generation: p.generation,
+      type: "turn.cancel", v: 1 }));
+    p.send("turn.text", { ...id, sequence: 2, text: "late" });
+    p.send("turn.end", { ...id, state: "cancelled" });
+    expect(await pending).toEqual({ ...id, state: "cancelled" });
+    expect(emit).toHaveBeenCalledOnce();
+    const closed = once(p.ws, "close");
+    p.send("turn.end", { ...id, state: "completed" });
+    await closed;
+    expect(dispatch.receipt(target.id, id)?.state).toBe("cancelled");
+  });
+
+  it.each(["early", "foreign", "gap", "duplicate"])("rejects %s text and leaves the agent reserved", async kind => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const emit = vi.fn(), id = { agentId, requestId };
+    const pending = dispatch.start(target.id, p.generation, input, emit);
+    const closed = once(p.ws, "close");
+    if (kind !== "early") p.send("turn.accepted", id);
+    if (kind === "duplicate") p.send("turn.text", { ...id, sequence: 1, text: "allowed" });
+    p.send("turn.text", { requestId, agentId: kind === "foreign" ? randomUUID() : agentId,
+      sequence: kind === "gap" ? 2 : 1, text: "refused" });
+    expect((await closed)[0]).toBe(1008);
+    expect((await pending).state).toBe("unknown");
+    expect(emit.mock.calls.map(([chunk]) => chunk.text)).toEqual(kind === "duplicate" ? ["allowed"] : []);
+    expect(dispatch.busy(agentId)).toBe(true);
+    expect(dispatch.refusals(target.id)?.count).toBe(1);
+  });
+
+  it("keeps unconfirmed stops busy and permits only the owner to confirm the outcome", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const id = { agentId, requestId };
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn());
+    p.send("turn.accepted", id);
+    p.send("turn.unknown", id);
+    expect((await pending).state).toBe("unknown");
+    expect(dispatch.busy(agentId)).toBe(true);
+    expect(() => dispatch.cancel(randomUUID(), id)).toThrow();
+    p.send("turn.end", { ...id, state: "failed" });
+    await vi.waitFor(() => expect(dispatch.busy(agentId)).toBe(false));
+  });
+
+  it("releases the tool grant on normal completion even while its Fleet signal remains live", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const id = { agentId, requestId };
+    const grant = { signal: new AbortController().signal, tools: ["task"], dispatch: vi.fn(async () => ({ tools: [] })) };
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn(), grant);
+    const body = { op: "native-mcp", method: "tools/list", params: {} };
+    p.send("turn.accepted", id);
+    p.send("tool.call", { ...id, sequence: 1, body });
+    await vi.waitFor(() => expect(p.frames.at(-1)).toMatchObject({ type: "tool.result", ok: true }));
+    p.send("turn.end", { ...id, state: "completed" });
+    expect((await pending).state).toBe("completed");
+    expect(grant.signal.aborted).toBe(false);
+    const closed = once(p.ws, "close");
+    p.send("tool.call", { ...id, sequence: 2, body });
+    await vi.waitFor(() => expect(p.ws.readyState).toBe(WebSocket.CLOSED));
+    expect((await closed)[0]).toBe(1008);
+    expect(grant.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("refuses the 33rd unresolved turn per machine and frees a slot on completion", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target);
+    const inputs = Array.from({ length: 32 }, () => turn());
+    const start = (input: ReturnType<typeof turn>) => dispatch.start(target.id, p.generation, input, vi.fn());
+    const pending = inputs.map(start);
+    const extra = turn();
+    expect(() => start(extra)).toThrow("invalid-linux-dispatch");
+    expect(dispatch.busy(extra.agentId)).toBe(false);
+    const other = register(hub), q = await peer(base, other);
+    pending.push(dispatch.start(other.id, q.generation, turn(), vi.fn()));
+    const { agentId, requestId } = inputs[0];
+    p.send("turn.accepted", { agentId, requestId });
+    p.send("turn.end", { agentId, requestId, state: "completed" });
+    expect((await pending[0]).state).toBe("completed");
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(32));
+    pending.push(start(extra));
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(33));
+    hub.close();
+    await Promise.all(pending);
+  });
+
+  it("refuses turn.end before acceptance on a live request and keeps the reservation", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn());
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(1));
+    const closed = once(p.ws, "close");
+    p.send("turn.end", { agentId, requestId, state: "completed" });
+    expect((await pending).state).toBe("unknown");
+    expect((await closed)[0]).toBe(1008);
+    expect(dispatch.busy(agentId)).toBe(true);
+    expect(dispatch.receipt(target.id, input)?.state).toBe("unknown");
+    expect(dispatch.refusals(target.id)?.count).toBe(1);
+  });
+
+  it("reissues only the pending cancellation on a fresh generation", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn();
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn());
+    p.ws.terminate();
+    expect((await pending).state).toBe("unknown");
+    dispatch.cancel(target.id, input);
+    const next = await peer(base, target);
+    expect(next.frames.at(-1)).toMatchObject({ type: "turn.cancel", requestId: input.requestId });
+    expect(next.starts()).toEqual([]);
+    expect(dispatch.busy(input.agentId)).toBe(true);
+    expect(() => dispatch.start(target.id, p.generation, turn(), vi.fn())).toThrow();
+  });
+
+  it("checks inventory and write consent before reservation and forwards no extra fields", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn();
+    for (const patch of [{ name: "missing" }, { permission: "workspace-write" as const }, { agentId: randomUUID() }]) {
+      expect(() => dispatch.start(target.id, p.generation, { ...input, selection: { ...input.selection, ...patch } }, vi.fn())).toThrow();
+      expect(dispatch.busy(input.agentId)).toBe(false);
+    }
+    Object.assign(input, { endpoint: "private" });
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn());
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(1));
+    expect(p.starts()[0].input?.endpoint).toBeUndefined();
+    hub.linux!.revoke(target.id);
+    expect((await pending).state).toBe("unknown");
+    expect(dispatch.busy(input.agentId)).toBe(true);
+  });
+});
