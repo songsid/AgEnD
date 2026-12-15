@@ -2,8 +2,9 @@ import { simulatedHost } from "./fixtures/linux-runtime-5285/host.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnoseLinux, probeFleet, type LinuxHost } from "../src/linux-runtime-host.js";
 import { linuxUnit, serviceCommand, type LinuxServiceEnv } from "../src/linux-runtime-service.js";
@@ -208,6 +209,25 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.())("Linux user
 });
 
 describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.arch !== "x64")("standalone package", () => {
+  it("rejects an unexpected bundle input before writing an entry", () => {
+    const home = scratch();
+    for (const sub of ["scripts", "src", "node_modules"]) mkdirSync(join(home, sub));
+    const script = join(home, "scripts/build-linux-runtime.mjs");
+    writeFileSync(script, readFileSync(resolve("scripts/build-linux-runtime.mjs")));
+    const require = createRequire(import.meta.url);
+    symlinkSync(dirname(require.resolve("esbuild/package.json")), join(home, "node_modules/esbuild"), "dir");
+    writeFileSync(join(home, "package.json"), '{"version":"fixture"}');
+    writeFileSync(join(home, "src/linux-runtime-cli.ts"), 'import "./unexpected.js";');
+    writeFileSync(join(home, "src/unexpected.ts"), 'console.log("fixture");');
+    const out = join(home, "out");
+    const result = spawnSync(process.execPath, [script, out], {
+      cwd: home, encoding: "utf8", timeout: 15000, env: { HOME: home, AGEND_HOME: join(home, "agend") },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Unexpected standalone Linux package dependency");
+    expect(existsSync(join(out, "agend-runtime.mjs"))).toBe(false);
+  });
+
   it("runs outside the repo in native and WSL2 homes without starting a worker", () => {
     const out = scratch();
     execFileSync(process.execPath, [resolve("scripts/build-linux-runtime.mjs"), out], { timeout: 15000 });

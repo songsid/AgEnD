@@ -12,14 +12,23 @@ import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
 import { simulatedHost } from "./fixtures/linux-runtime-5285/host.js";
 
-it.each(["http://localhost", "https://user@localhost", "https://localhost/a",
-  "https://localhost?x", "https://localhost#test"])("refuses invalid origin %s before dialing", async origin => {
+it.each([
+  ["HTTP", "http://localhost"],
+  ["userinfo", "https://u:p@localhost"],
+  ["path", "https://localhost/a"],
+  ["query", "https://localhost?x"],
+  ["fragment", "https://localhost#test"],
+  ["short credential", "https://localhost", "a".repeat(63)],
+  ["non-hex credential", "https://localhost", "z".repeat(64)],
+  ["invalid machine", "https://localhost", "a".repeat(64), "invalid"],
+] as const)("refuses %s before opening the journal or dialing", async (_, origin, credential = "a".repeat(64), machineId: string = randomUUID()) => {
   const dial = vi.fn();
   const worker = linuxServiceWorker({
-    read: () => ({ origin, credential: "a".repeat(64),
-      policy: { machineId: randomUUID(), home: "", accounts: [], roots: [] } }),
+    read: () => ({ origin, credential, policy: { machineId, home: "", accounts: [], roots: [] } }),
     disconnect: vi.fn(),
   }, dial);
+  // Check ready independently. A missing journal directory can also make run refuse.
+  expect(() => worker.ready("")).toThrow("unavailable");
   await expect(worker.run("", "native")).rejects.toThrow("unavailable");
   expect(dial).not.toHaveBeenCalled();
 });
