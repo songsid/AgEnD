@@ -1,4 +1,5 @@
 /** Existing allowed-list HTTP contract over the current role graph; all commits still use the sealed role writer. */
+import {directorySource,type SearchFeedback} from "../people-resolve.js";
 import {randomBytes} from "node:crypto";
 import {z} from "zod";
 import type Database from "better-sqlite3";
@@ -69,11 +70,11 @@ export function createHubRoleAllowedListControl(options:{
   },
   async resolvePeople(input,incoming){if(!roleMode())return legacy.resolvePeople?legacy.resolvePeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
    try{const out=await roleAdmin.resolve(c,{entries:input.entries});const proof=await admin(c);proof.assertCurrent();
-    return out.resolved===null?{ok:true,...out}:{ok:true,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name}))}))};}
+    return out.resolved===null?{ok:true,...out}:{ok:true,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(r=>({...directorySource(r),person:r.key,displayName:r.name,login:r.login??r.name}))}))};}
    catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
   },
   async searchPeople(input,incoming){if(!roleMode())return legacy.searchPeople?legacy.searchPeople(input,incoming):{ok:false,reason:"unsupported"};const c=context(incoming);await admin(c);
-   try{const rows=await roleAdmin.search(c,{kind:"person",q:input.q});const proof=await admin(c);proof.assertCurrent();return{ok:true,people:rows.map(r=>({person:r.key,displayName:r.name,login:r.login??r.name})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
+   try{const feedback:SearchFeedback={};const rows=await roleAdmin.search(c,{kind:"person",q:input.q},feedback);const proof=await admin(c);proof.assertCurrent();return{ok:true,...feedback,people:rows.map(r=>({...directorySource(r),person:r.key,displayName:r.name,login:r.login??r.name})),truncated:rows.length>=20};}catch(error){if(error instanceof HubProtocolError&&error.code==="backpressure")return{ok:false,reason:"limited"};throw error;}
   },
   async preview(input,incoming){if(!roleMode())return legacy.preview(input,incoming);const c=context(incoming);prune();if(aliases.size>=16)throw new HubProtocolError("backpressure");
    const next=await canonical(input.policy,c),result=await writer.previewAllowedList(next,c);if(!result.ok)return fail(result.code);

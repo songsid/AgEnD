@@ -5,7 +5,10 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { createHubPeopleIndex, withHubPeopleIndex } from "../src/hub/directory/people-index.js";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { Attribute, Change, Client } from "ldapts";
 import { createHubDirectory, HubDirectoryConfigError, type HubDirectory, type HubDirectoryDiagnostic } from "../src/hub/directory/index.js";
@@ -275,6 +278,36 @@ describe.skipIf(!enabled)("hub directory sign-in against the fake directory (S-4
 
   describe("ad profile (objectGUID, userAccountControl)", () => {
     const ad = () => directory({ profile: "ad" });
+
+    it("#5359 finds an exact person outside the selected group without extending indexed browsing", async () => {
+      const login = `outside-${tag()}`, { dn } = await addAdPerson(login, pw());
+      await replace(dn, "mail", [login + "@example.test"]);
+      const home = mkdtempSync(join(tmpdir(), "hub-exact-"));
+      mkdirSync(join(home, "hub"), { mode: 0o700 });
+      // The rig's dynamic port lacks the AD 636 group/GUID feature. Read the seed group's
+      // actual roster with the same memberOf filter the group-scoped index would use.
+      const scoped = directory({ profile: "ad", userFilter: "(&(objectClass=person)(memberOf=cn=engineering,ou=groups,dc=example,dc=test))" });
+      const index = createHubPeopleIndex({ home, realm: "rig", generation: "g", scope: () => ({ all: true }),
+        current: () => true, read: (scope, cap) => scoped.readIndexPeople!(scope, cap) });
+      const raw = ad(), wrapped = withHubPeopleIndex(raw, index), opts = { exactAdmin: async () => () => {} };
+      try {
+        index.setEnabled(true); await index.refresh();
+        expect(index.search("erin")).toMatchObject({ people: [{ login: "erin" }] });
+        expect(await wrapped.searchGrantPeople!(login)).toMatchObject({ people: [] });
+        expect(await wrapped.searchGrantPeople!(login.slice(0, -1), opts)).toMatchObject({ people: [] });
+        expect(await wrapped.searchGrantPeople!(login, opts)).toMatchObject({ people: [{ login, fromDirectory: true }] });
+        expect(await wrapped.resolveGrantPeople!([login + "@example.test"], opts)).toMatchObject({
+          rows: [{ match: "exact", people: [{ login, fromDirectory: true }] }] });
+        expect(await scoped.exactGrantPeople!([login], false)).toMatchObject({ rows: [{ match: "none" }] });
+        await replace(dn, "userAccountControl", ["514"]);
+        expect(await wrapped.searchGrantPeople!(login, opts)).toMatchObject({ accountUnavailable: true, people: [] });
+        await replace(dn, "userAccountControl", ["512"]); await replace(dn, "accountExpires", ["1"]);
+        expect(await wrapped.searchGrantPeople!(login, opts)).toMatchObject({ accountUnavailable: true, people: [] });
+        expect(index.search(login)).toMatchObject({ people: [] });
+      } finally {
+        index.close(); await raw.close(); await scoped.close(); rmSync(home, { recursive: true, force: true });
+      }
+    });
 
     it("signs in; the key is the decoded objectGUID, and eligibility finds the person by its binary GUID", async () => {
       const login = `a${tag()}`, password = pw();

@@ -50,9 +50,14 @@ export type SignInResult =
 export type DirectoryLookupResult =
   | { readonly ok: true; readonly person: DirectoryPerson }
   | { readonly ok: false; readonly reason: "bad-input" | "not-found" | "not-eligible" | "unavailable" };
-/** Bounded suggestions only; a selected key/login must be freshly rechecked at grant commit. */
-export type GrantPersonSearch = { readonly ok: true; readonly people: readonly {
-  readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly department?: string;
+export interface PeopleOptions {
+  readonly includeDepartment?: boolean;
+  /** Provided by the authenticated picker, never parsed from request data. */
+  readonly exactAdmin?: () => Promise<(() => void) | null>;
+}
+/** Suggestions only. A selected key/login must be freshly rechecked at grant commit. */
+export type GrantPersonSearch = { readonly ok: true; readonly accountUnavailable?: true; readonly people: readonly {
+  readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly fromDirectory?: true; readonly department?: string;
 }[]; readonly truncated: boolean } | { readonly ok: false; readonly reason: "unknown" };
 /** M-3975: one person of the people-search index. Search suggestions only; never an identity, grant or eligibility fact. */
 export interface IndexPerson { readonly objectId: string; readonly login: string; readonly displayName: string; readonly email?: string; readonly department?: string }
@@ -65,8 +70,8 @@ export type IndexPeopleRead = { readonly ok: true; readonly people: readonly Ind
  * `none` found nobody. Suggestions only, like search: adding still resolves the person against the live directory.
  */
 export type GrantPersonResolve = { readonly ok: true; readonly rows: readonly {
-  readonly entry: string; readonly match: "exact" | "possible" | "choose" | "none";
-  readonly people: readonly { readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly department?: string }[];
+  readonly entry: string; readonly accountUnavailable?: true; readonly match: "exact" | "possible" | "choose" | "none";
+  readonly people: readonly { readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly fromDirectory?: true; readonly department?: string }[];
 }[] } | { readonly ok: false; readonly reason: "unsupported" | "unknown" };
 export const GRANT_RESOLVE_MAX = 50;
 /** Complete roster in the requested membership mode; partial pages/referrals are never a smaller successful roster. */
@@ -105,10 +110,11 @@ export interface HubDirectory {
   lookupForPairing?(login: string): Promise<DirectoryLookupResult>;
   /** Exact owner-authorized grant recipient selection, without sign-in or person/session creation. */
   lookupForGrant?(login: string): Promise<DirectoryLookupResult>;
-  /** Department is opt-in for room-picker presentation; ordinary search responses keep their existing shape. */
-  searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch>;
+  /** Exact lookup for authorized index misses. Department is opt-in for room presentation. */
+  exactGrantPeople?(entries: readonly string[], includeDepartment: boolean): Promise<GrantPersonResolve>;
+  searchGrantPeople?(q: string, options?: PeopleOptions): Promise<GrantPersonSearch>;
   /** M-3975: resolve a pasted list (at most GRANT_RESOLVE_MAX entries) from the people-search index; "unsupported" while it is off. */
-  resolveGrantPeople?(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve>;
+  resolveGrantPeople?(entries: readonly string[], options?: PeopleOptions): Promise<GrantPersonResolve>;
   /** M-3975: the people-search index snapshot (admin refresh or nightly). Bounded by `cap`; over it is "too-many", never a cut list. */
   readIndexPeople?(scope: { readonly groups: readonly (PersonKey & { readonly includeNested?: boolean })[] } | { readonly all: true }, cap: number): Promise<IndexPeopleRead>;
   /** Per-request eligibility (design §4): exists, same immutable id, enabled. No cache; unreachable = not eligible. */

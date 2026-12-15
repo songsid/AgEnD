@@ -5,20 +5,22 @@ import type { HubCore } from "../http/core.js";
 import { personFromString } from "../http/core.js";
 import { personKeyString } from "../identity.js";
 import type { HubRequestContext } from "../types.js";
+import { exactPickerAdmin } from "../group-admin.js";
+import { directorySource, type SearchFeedback } from "../people-resolve.js";
 import type { GrantPersonResolve, GrantPersonSearch } from "../directory/types.js";
 import { mapResolved, pasteUnits, resolveEntries, type HubResolved } from "../people-resolve.js";
 import type { PolicyGroupSearch } from "../directory/groups.js";
 import { HubProtocolError, person, uuid, validated } from "../validation.js";
 const text = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/);
 const group = z.strictObject({ objectId: uuid, cn: text, dn: z.string().max(1024) });
-const candidate = z.strictObject({ person, login: text, displayName: text, department: text.optional() });
+const candidate = z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: text, displayName: text, department: text.optional() });
 /** Only the disambiguation needed by this result page leaves the server. */
-export function roomPersonLabels(rows: readonly { id: string; name: string; account?: string; department?: string }[]) {
+export function roomPersonLabels(rows: readonly { fromDirectory?: true; id: string; name: string; account?: string; department?: string }[]) {
   return rows.map(row => {
     const department = row.department?.trim(), account = row.account?.trim();
     const duplicate = department && rows.some(other => other !== row && other.name.trim() === row.name.trim() && other.department?.trim() === department);
     const detail = department ? duplicate && account ? `${account} · ${department}` : department : account;
-    return { kind: "person" as const, id: row.id, name: row.name, ...(detail ? { detail } : {}) };
+    return { ...directorySource(row), kind: "person" as const, id: row.id, name: row.name, ...(detail ? { detail } : {}) };
   });
 }
 export class RoomDirectoryCandidates {
@@ -39,13 +41,14 @@ export class RoomDirectoryCandidates {
     });
     return { id, name: validated(text, value.group.name), people };
   }
-  async search(ctx: HubRequestContext, me: string, q: string, kind: "person" | "group", allowed: () => void) {
+  async search(ctx: HubRequestContext, me: string, q: string, kind: "person" | "group", allowed: () => void, feedback: SearchFeedback = {}) {
     const actor = await ctx.current(), directory = this.core.deps.directory;
     if (actor.kind !== "directory" || personKeyString(actor.person) !== me) throw new HubProtocolError("denied");
     const people = directory.searchGrantPeople, groups = directory.searchPolicyGroups;
     if (kind === "person" && !people || kind === "group" && !groups) return [];
+    const admin = exactPickerAdmin(() => this.core.management(ctx, "hub.admin"));
     const assert = () => {
-      allowed();
+      allowed(); admin.check();
       if (directory !== this.core.deps.directory || people !== directory.searchGrantPeople || groups !== directory.searchPolicyGroups) throw new HubProtocolError("unavailable");
     };
     assert(); const at = this.core.now(), key = actor.sessionId;
@@ -54,14 +57,15 @@ export class RoomDirectoryCandidates {
     if (b ? b.count >= 30 : this.buckets.size >= 1024) throw new HubProtocolError("backpressure");
     this.buckets.set(key, { at: b?.at ?? at, count: (b?.count ?? 0) + 1 });
     let found;
-    try { found = await this.core.readDirectory<GrantPersonSearch | PolicyGroupSearch>(actor.person, this.core.groupContext(ctx), () => kind === "person" ? people!.call(directory, q, { includeDepartment: true }) : groups!.call(directory, q)); }
+    try { found = await this.core.readDirectory<GrantPersonSearch | PolicyGroupSearch>(actor.person, this.core.groupContext(ctx), () => kind === "person" ? people!.call(directory, q, { includeDepartment: true, exactAdmin: admin.exactAdmin }) : groups!.call(directory, q)); }
     catch (error) { assert(); if (error instanceof HubProtocolError) throw error; throw new HubProtocolError("unavailable"); }
     assert();
     if (!found.ok || typeof found.truncated !== "boolean") throw new HubProtocolError("unavailable");
     if (kind === "person" && "people" in found) {
+      if (found.accountUnavailable) feedback.accountUnavailable = true;
       const rows = validated(z.array(candidate).max(20), found.people);
       if (rows.some(row => row.person.realm !== directory.realm) || new Set(rows.map(row => personKeyString(row.person))).size !== rows.length) throw new HubProtocolError("unavailable");
-      return roomPersonLabels(rows.map(row => ({ id: personKeyString(row.person), name: row.displayName, account: row.login, department: row.department })));
+      return roomPersonLabels(rows.map(row => ({ ...directorySource(row), id: personKeyString(row.person), name: row.displayName, account: row.login, department: row.department })));
     }
     if (kind === "group" && "groups" in found) {
       const rows = validated(z.array(group).max(20), found.groups);
@@ -75,8 +79,9 @@ export class RoomDirectoryCandidates {
     const actor = await ctx.current(), directory = this.core.deps.directory;
     if (actor.kind !== "directory" || personKeyString(actor.person) !== me) throw new HubProtocolError("denied");
     const list = validated(resolveEntries, entries), people = directory.searchGrantPeople, resolve = directory.resolveGrantPeople;
+    const admin = exactPickerAdmin(() => this.core.management(ctx, "hub.admin"));
     const assert = () => {
-      allowed();
+      allowed(); admin.check();
       if (directory !== this.core.deps.directory || people !== directory.searchGrantPeople || resolve !== directory.resolveGrantPeople) throw new HubProtocolError("unavailable");
     };
     assert(); if (!resolve) return { resolved: null, reason: "people-search-off" };
@@ -87,7 +92,7 @@ export class RoomDirectoryCandidates {
     if (b ? b.count + units > 30 : this.buckets.size >= 1024) throw new HubProtocolError("backpressure");
     this.buckets.set(key, { at: b?.at ?? at, count: (b?.count ?? 0) + units });
     let found: GrantPersonResolve;
-    try { found = await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, list, { includeDepartment: true })); }
+    try { found = await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, list, { includeDepartment: true, exactAdmin: admin.exactAdmin })); }
     catch (error) { assert(); if (error instanceof HubProtocolError) throw error; throw new HubProtocolError("unavailable"); }
     assert();
     const mapped = mapResolved(found, directory.realm, list, p => ({ id: personKeyString(p.person), name: p.displayName, account: p.login, department: p.department }));

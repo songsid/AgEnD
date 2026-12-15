@@ -37,6 +37,7 @@ const keyOf = (item) => `${item.kind}:${item.id}`;
  * read whole is not added — the other picks stay.
  */
 export function RoomPicker({ client, kinds, picked, onChange, placeholder, label, id, exclude = [], fixed = null, note = "", searchHelp = null, alreadyLabel, paste = true } = {}) {
+  const [unavailable, setUnavailable] = useState(false);
   const [q, setQ] = useState(""), [results, setResults] = useState(null), [failed, setFailed] = useState(false), [groupNote, setGroupNote] = useState("");
   const asked = useRef(0), timer = useRef(null), latest = useRef(picked), live = useRef(true);
   latest.current = picked;
@@ -48,7 +49,7 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
     clearTimeout(timer.current); ++asked.current; setResults(null);
   };
   const search = (text) => {
-    setQ(text); clearTimeout(timer.current);
+    setUnavailable(false); setQ(text); clearTimeout(timer.current);
     const mine = ++asked.current;
     if (!text.trim()) { setResults(null); setFailed(false); return; }
     timer.current = setTimeout(async () => {
@@ -56,6 +57,7 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
       if (mine !== asked.current) return;
       if (answers.some(r => !r?.ok)) { setFailed(true); setResults(null); return; }
       setFailed(false);
+      setUnavailable(answers.some(r => r.accountUnavailable));
       setResults(answers.flatMap(r => Array.isArray(r.candidates) ? r.candidates : [])
         .map(c => agents && c.kind === "team" ? { ...c, kind: "team-agents" } : c)
         .filter(c => c && typeof c.id === "string" && typeof c.name === "string"));
@@ -81,9 +83,10 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
     <input id=${id} type="search" autocomplete="off" placeholder=${placeholder} value=${q} onInput=${(e) => search(e.target.value)} />
     ${failed ? html`<p class="note" role="alert">${hn("searchFailed")}</p>` : null}
     ${groupNote || note ? html`<p class="note hub-room-picker-note" role="alert">${groupNote || note}</p>` : null}
+    ${results && unavailable ? html`<p class="note" role="status">${pasteText("unavailable")}</p>` : null}
     ${results && !failed ? offer.length ? html`<ul class="hub-room-results" role="listbox" aria-label=${label}>${offer.map(c => html`<li key=${keyOf(c)}>
-        <button type="button" role="option" class=${`hub-room-result${c.kind === "agent" ? " hub-room-result-agent" : ""}`} aria-label=${c.kind === "person" ? `${c.name}${c.detail ? `, ${c.detail}` : ""}` : c.kind === "agent" && !c.mine ? hrq("askOwnerLabel", c.owner?.name || "", c.name) : undefined} onClick=${() => { void pick(c); }}>${c.kind === "person" ? html`<span class="hub-room-person-label"><span class="hub-room-person-name" title=${c.name}>${c.name}</span>${c.detail ? html`<small class="note hub-room-person-detail" title=${c.detail}>${c.detail}</small>` : null}</span>` : c.kind === "agent" ? html`<span class="hub-room-agent-label"><span class="hub-room-agent-title">${c.name}${c.owner?.name ? html` <small class="note">${c.owner.name}</small>` : null}</span>${c.intro ? html`<small class="note hub-room-agent-intro" title=${c.intro}>${c.intro}</small>` : null}</span> ${!c.mine ? html`<span class="btn btn-sm hub-room-agent-action">${hrq("askOwner", c.owner?.name || "")}</span>` : null}` : c.kind === "group" ? html`<span class="hub-room-group-label" title=${c.name}>${pickLabel(c)} <small class="note hub-kind-tag"><strong>${choiceText("adGroupTag")}</strong></small></span>` : pickLabel(c)}${c.kind !== "agent" && c.intro ? html` <small class="note">${c.intro}</small>` : null}</button></li>`)}</ul>`
-      : html`<p class="note">${hn("noMatch")}</p>` : null}
+        <button type="button" role="option" class=${`hub-room-result${c.kind === "agent" ? " hub-room-result-agent" : ""}`} aria-label=${c.kind === "person" ? `${c.name}${c.detail ? `, ${c.detail}` : ""}` : c.kind === "agent" && !c.mine ? hrq("askOwnerLabel", c.owner?.name || "", c.name) : undefined} onClick=${() => { void pick(c); }}>${c.kind === "person" ? html`<span class="hub-room-person-label"><span class="hub-room-person-name" title=${c.name}>${c.name}</span>${c.fromDirectory ? html`<small class="note">${pasteText("directory")}</small>` : null}${c.detail ? html`<small class="note hub-room-person-detail" title=${c.detail}>${c.detail}</small>` : null}</span>` : c.kind === "agent" ? html`<span class="hub-room-agent-label"><span class="hub-room-agent-title">${c.name}${c.owner?.name ? html` <small class="note">${c.owner.name}</small>` : null}</span>${c.intro ? html`<small class="note hub-room-agent-intro" title=${c.intro}>${c.intro}</small>` : null}</span> ${!c.mine ? html`<span class="btn btn-sm hub-room-agent-action">${hrq("askOwner", c.owner?.name || "")}</span>` : null}` : c.kind === "group" ? html`<span class="hub-room-group-label" title=${c.name}>${pickLabel(c)} <small class="note hub-kind-tag"><strong>${choiceText("adGroupTag")}</strong></small></span>` : pickLabel(c)}${c.kind !== "agent" && c.intro ? html` <small class="note">${c.intro}</small>` : null}</button></li>`)}</ul>`
+      : unavailable ? null : html`<p class="note">${hn("noMatch")}</p>` : null}
     ${q.trim() ? searchHelp : null}
     ${/* M-3975: a pasted list of people, resolved by POST /hub/v1/rooms/candidates; the picked people join the tags like a search pick. */ ""}
     ${paste && kinds.includes("person") && typeof client.roomResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.roomResolve(entries)}

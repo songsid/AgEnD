@@ -22,3 +22,20 @@ export async function hubAdminForGroups(core: HubCore, ctx: HubRequestContext, r
     throw error;
   }
 }
+
+/** Check the additional Hub-admin authority only for an indexed miss. Denial
+ * leaves the caller with precisely the ordinary index results. */
+export function exactPickerAdmin(authorize: () => Promise<{ assertCurrent(): void }>) {
+  let proof: { assertCurrent(): void } | undefined;
+  return {
+    async exactAdmin() {
+      try { proof = await authorize(); }
+      catch (error) {
+        if (error instanceof HubProtocolError && error.code === "denied") return null;
+        throw error;
+      }
+      return () => proof!.assertCurrent();
+    },
+    check() { proof?.assertCurrent(); },
+  };
+}
