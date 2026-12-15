@@ -201,11 +201,12 @@ const AGY_AUTO_MODE_COMPOSER = /^─{20,}[ \t]*\r?\n> Auto mode: edits & safe co
  *   ──────────────────────────────          the bottom rule, as wide as the top one
  *   ? for shortcuts            rig-model     at most one footer row, then only blank rows to the pane's end
  *
- * The transcript above also has rules (an echoed message opens with one), so the box is the LAST pair, with nothing but
- * the one footer row below it. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
+ * An echoed message also opens with a rule. Only known running-status panels (#5345) and the optional footer
+ * may follow the live box. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
  * box this reader can vouch for: null, and the daemon treats the screen as unreadable (never as proof).
  */
 const AGY_RULE_ROW = /^─{20,}$/;
+const AGY_RUNNING_ROW = /^  ● \[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \S.* running$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label
  *  right-aligned after them, or the label alone. */
 const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}Press up to edit queued messages|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
@@ -234,10 +235,21 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
     if (footer !== null || !AGY_FOOTER_ROW.test(row)) return null;
     footer = row;
   }
-  if (bottom < 2) return null;
-  let top = -1;
-  for (let i = bottom - 1; i >= 0 && bottom - i <= AGY_BOX_MAX_ROWS + 1; i--) if (AGY_RULE_ROW.test(rows[i]!)) { top = i; break; }
-  if (top < 0 || bottom - top < 2 || rows[top]!.length !== rows[bottom]!.length) return null;
+  // agy 1.5.31 shares a running panel's top rule with the block above it.
+  // Skip a complete panel only. A draft can itself end in a status-shaped line.
+  let top: number;
+  for (;;) {
+    if (bottom < 2) return null;
+    top = bottom - 1;
+    while (top >= 0 && !AGY_RULE_ROW.test(rows[top]!)) {
+      if (bottom - top > AGY_BOX_MAX_ROWS) return null;
+      top--;
+    }
+    if (top < 0 || bottom - top < 2 || rows[top] !== rows[bottom]) return null;
+    if (rows[top + 1]!.startsWith(">")) break;
+    for (let i = top + 1; i < bottom; i++) if (!AGY_RUNNING_ROW.test(rows[i]!)) return null;
+    bottom = top;
+  }
   const lines: string[] = [];
   for (let i = top + 1; i < bottom; i++) {
     const row = rows[i]!;
