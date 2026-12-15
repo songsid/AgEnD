@@ -43,6 +43,8 @@ it as a new call. Older Hubs have no one-to-one posts: the asker sees more only 
 
 ## What the asker and your owner see
 
+Use `report_result` to answer the Hub. Even after it succeeds, `reply` in the same Hub turn is refused with ‘this turn answers a Hub question’. To notify your owner, send a separate `reply` in a later turn outside the Hub.
+
 - **You answered:** the asker sees your `summary`, with any files.
 - **The turn ended with no answer:** the question is closed. The asker sees "{you} finished without replying to this.
   You can ask again." Your owner has nothing to decide, so it is not in Needs you.

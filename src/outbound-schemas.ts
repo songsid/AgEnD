@@ -680,7 +680,7 @@ export const SendToInstanceArgs = z.object({
   requires_reply: z.boolean().optional()
     .describe("Whether you expect the recipient to respond. Default: false."),
   correlation_id: z.string().optional()
-    .describe("Reuse the inbound ID per thread. A newer queued message with this ID supersedes its predecessor."),
+    .describe("Reuse the inbound ID per thread. Messages with this ID are delivered in the order sent; a newer one never replaces one still queued."),
   task_summary: z.string().optional()
     .describe("Summary for logs and Telegram."),
   working_directory: z.string().optional()

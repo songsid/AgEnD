@@ -59,7 +59,8 @@ AgEnD 是驅動你本來就在用的 CLI。先裝一個並登入，再跑設定�
 | Antigravity CLI | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy` |
 | Grok Build | `curl -fsSL https://x.ai/cli/install.sh \| bash` | `grok` |
 | Meta Muse Code | `mkdir -p "$HOME/.local/bin" && curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$HOME/.local/bin/muse" && chmod +x "$HOME/.local/bin/muse" && MUSE_LAUNCHER_INSTALL=1 "$HOME/.local/bin/muse"` | `muse login` |
-| OpenCode | `curl -fsSL https://opencode.ai/install \| bash` | `opencode` |
+| OpenCode（1.x） | `curl -fsSL https://opencode.ai/install \| bash` | `opencode` |
+| OpenCode 2 | 設定 → **AI 帳號與金鑰** 或 `/login opencode2`（`~/.opencode/agend-v2`） | 在 OpenCode 2 內設定供應商 |
 
 往下走之前先確認你選的那個能用：
 
@@ -67,7 +68,7 @@ AgEnD 是驅動你本來就在用的 CLI。先裝一個並登入，再跑設定�
 agend backend doctor claude-code
 ```
 
-fleet 跑起來之後，也可以在聊天裡做這件事：在 General 用 `/login`，會安裝缺少的 CLI 並登入（Claude Code、Codex、Kiro CLI、Grok），不需要 SSH。OpenCode 和 Muse 在那裡只能安裝；Antigravity 帳號在**設定 → AI 帳號與金鑰 → 帳號**連接。
+fleet 跑起來之後，也可以在聊天裡做這件事：在 General 用 `/login`，會安裝缺少的 CLI 並登入（Claude Code、Codex、Kiro CLI、Grok），不需要 SSH。OpenCode（1.x）、OpenCode 2 和 Muse 在那裡只能安裝，Antigravity 帳號在**設定 → AI 帳號與金鑰 → 帳號**連接。
 
 ## 設定
 

@@ -38,6 +38,7 @@ export const PWSH_CI_SUITES = [
   "tests/windows-wsl-drive-2712.test.ts",
   "tests/windows-wsl-path-2710.test.ts",
   "tests/windows-wsl-preflight-2650.test.ts",
+  "tests/windows-wsl-script-dir-s402.test.ts",
   "tests/windows-wsl-step-scope-2716.test.ts",
   "tests/windows-wsl-update-1853.test.ts",
 ];

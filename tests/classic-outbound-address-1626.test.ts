@@ -178,6 +178,19 @@ describe("ClassicBot outbound address scope (#1626)", () => {
     expect(result.error).toContain("Unrecognized key");
   });
 
+  it.each([undefined, "topic"])("pins a restricted Discord edit to the room or thread %s", async threadId => {
+    const h = harness();
+    vi.spyOn(h.fm as unknown as { contactGeneration(name: string): string }, "contactGeneration").mockReturnValue("room-generation");
+    vi.spyOn(h.fm, "restrictedClassicRouting").mockReturnValue({ adapterId: "owner", chatId: "room", threadId });
+    const format = threadId ? "markdown" : undefined;
+    const reply = await h.dispatch("edit_message", {
+      chat_id: "other", thread_id: "other", message_id: "2".repeat(17), text: "edit", format,
+    });
+    expect(reply.error).toBeUndefined();
+    expect(h.adapter.editMessage).toHaveBeenCalledWith("room", "2".repeat(17), "edit", threadId,
+      { format, exactChannel: true });
+  });
+
   it.each(["reply", "react", "edit_message", "download_attachment"])("%s still forces the Classic Discord room", async tool => {
     const h = harness();
     const args = { ...samples[tool], chat_id: "another-room", thread_id: "another-thread" };

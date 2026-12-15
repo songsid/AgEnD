@@ -57,5 +57,50 @@ it("the dialog's refusal text is the gateway's own reject body", () => {
   const gateway = readFileSync(new URL("../src/public-web-gateway.ts", import.meta.url), "utf8");
   expect(gateway).toContain(`res.end(JSON.stringify({ error: ${JSON.stringify(C.LINK_REFUSED)} }))`);
   // The route stays off the public link: the fix is in how the dialog reads the refusal, not in passing the route.
-  expect(gateway).not.toContain("/ui/claude-credentials");
+  expect(gateway).not.toContain('"/ui/claude-credentials"');
+});
+
+it("on the fixed link only the helper offers replacement, bound to its own revision", async () => {
+  const path = "/ui/claude-credentials/setup-token";
+  const fallback = globalThis.fetch;
+  const posted: unknown[] = [];
+  (globalThis as any).fetch = async (url: string, options: any = {}) => {
+    if (!url.startsWith(path)) return fallback(url, options);
+    if (options.method === "POST") {
+      posted.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ login: { phase: "failed" } }) };
+    }
+    expect(url).toBe(path + "?profile=Hh");
+    return { ok: true, json: async () => ({ setupTokenOnly: true, credential: { revision: 9 } }) };
+  };
+  await mount("oauth");
+  const get = button("Get a token for me");
+  expect(get.disabled).toBe(false);
+  expect(p.root.querySelector("#claudeCredentialSecret")).toBeNull();
+  fire(get, "click"); await settle(8);
+  expect(posted).toEqual([{ operation: "start", profile: "Hh", revision: 9 }]);
+});
+
+it.each(["en", "zh-TW"])("temporary, guest and unverified browsers have specific reasons (%s)", async lang => {
+  i18n.setLang(lang, { store: false });
+  const fallback = globalThis.fetch;
+  for (const [kind, en, zh] of [
+    ["temporary", "Open the fixed link or the local dashboard to get a token.", "請開啟固定連結或本機儀表板，才能取得權杖。"],
+    ["guest", "Only administrators can get a token.", "只有管理員可以取得權杖。"],
+    ["unverified", "Authorize this browser, then try again to get a token.", "請先授權這個瀏覽器，再取得權杖。"],
+  ]) {
+    document.body.dataset.tier = kind === "guest" ? "guest" : "admin";
+    (globalThis as any).fetch = async (url: string, options: any = {}) =>
+      kind === "unverified" && url.startsWith("/ui/claude-credentials/setup-token")
+        ? { ok: false, status: 403, json: async () => ({ error: "credential_local_verified_required", verificationRequired: true }) }
+        : fallback(url, options);
+    try {
+      await mount("oauth");
+      const get = button(lang === "en" ? "Get a token for me" : "幫我取得權杖");
+      expect(get.disabled).toBe(true);
+      expect(p.root.querySelector("#claudeTokenFetchHint")?.textContent).toBe(lang === "en" ? en : zh);
+      fire(get, "click"); await settle(4);
+      expect(requestLog.every(r => r.method === "GET")).toBe(true);
+    } finally { delete document.body.dataset.tier; await p.unmount(); }
+  }
 });

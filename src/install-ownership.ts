@@ -22,7 +22,24 @@ export const PACKAGE_NAME = "@songsid/agend";
 export const BIN_NAMES = ["agend", "agend-agent"] as const;
 export type BinName = (typeof BIN_NAMES)[number];
 
-export interface OwnedService { kind: "systemd" | "launchd"; unit: string; fragmentPath: string }
+export type SystemdScope = "user" | "system";
+export interface OwnedService { kind: "systemd" | "launchd"; unit: string; fragmentPath: string; scope?: SystemdScope }
+
+/**
+ * Whether a systemd service runs on the user bus (`systemctl --user`) or the system bus.
+ * Uses the recorded `scope` when present; for legacy records without `scope`, infers from
+ * `fragmentPath` (covering `~/.config/systemd/user/`, `/etc/systemd/user/`, `/run/systemd/user/`,
+ * `/usr/lib/systemd/user/`, `$XDG_CONFIG_HOME/systemd/user/`) and AgEnD's user unit name before
+ * falling back to `uid !== 0` (so root `--user` WSL installs and symlinked units stay on `--user`).
+ */
+export function systemdIsUser(service: OwnedService, uid: number): boolean {
+  if (service.scope === "user") return true;
+  if (service.scope === "system") return false;
+  if (/^\/(?:etc|lib|usr\/lib|run)\/systemd\/system\//.test(service.fragmentPath)) return false;
+  if (/(?:^|[\\/])systemd[\\/]user[\\/]/.test(service.fragmentPath)) return true;
+  if (service.unit === "com.agend.fleet.service") return true;
+  return uid !== 0;
+}
 
 /** §3.1: every path a realpath, proven at open and before each mutation. */
 export interface Ownership {
@@ -136,7 +153,7 @@ export function proveOwnership(input: { home: string; prefix: string; service: O
   if (input.service) {
     const fragmentPath = deps.realpath(input.service.fragmentPath);
     if (!fragmentPath) return { ok: false, reason: `the service ${input.service.unit}'s definition ${input.service.fragmentPath} can't be resolved` };
-    service = { kind: input.service.kind, unit: input.service.unit, fragmentPath };
+    service = { kind: input.service.kind, unit: input.service.unit, fragmentPath, ...(input.service.scope ? { scope: input.service.scope } : {}) };
   }
   return { ok: true, value: { uid, home, prefix, packagePath, binLinks, service } };
 }
@@ -148,7 +165,20 @@ export function ownershipDiff(a: Ownership, b: Ownership): string[] {
   for (const name of BIN_NAMES) if (a.binLinks[name] !== b.binLinks[name]) diff.push(`binLinks.${name}`);
   const sa = a.service, sb = b.service;
   if ((sa === null) !== (sb === null)) diff.push("service");
-  else if (sa && sb) for (const key of ["kind", "unit", "fragmentPath"] as const) if (sa[key] !== sb[key]) diff.push(`service.${key}`);
+  else if (sa && sb) {
+    for (const key of ["kind", "unit", "fragmentPath"] as const) if (sa[key] !== sb[key]) diff.push(`service.${key}`);
+    // Legacy committed attempts written before `scope` existed omit `service.scope`; compare effective
+    // systemd scope so Go back across that upgrade boundary succeeds when the manager didn't change.
+    if (sa.kind === "systemd" && sb.kind === "systemd") {
+      if (sa.scope !== undefined && sb.scope !== undefined) {
+        if (sa.scope !== sb.scope) diff.push("service.scope");
+      } else if (sa.scope !== sb.scope && systemdIsUser(sa, a.uid) !== systemdIsUser(sb, b.uid)) {
+        diff.push("service.scope");
+      }
+    } else if (sa.scope !== sb.scope) {
+      diff.push("service.scope");
+    }
+  }
   return diff;
 }
 
@@ -248,7 +278,8 @@ function validOwnership(v: unknown): v is Ownership {
   if (!isObj(links) || !BIN_NAMES.every(name => nonEmpty(links[name])) || Object.keys(links).length !== BIN_NAMES.length) return false;
   if (v.service === null) return true;
   const s = v.service;
-  return isObj(s) && (s.kind === "systemd" || s.kind === "launchd") && nonEmpty(s.unit) && nonEmpty(s.fragmentPath);
+  return isObj(s) && (s.kind === "systemd" || s.kind === "launchd") && nonEmpty(s.unit) && nonEmpty(s.fragmentPath)
+    && (s.scope === undefined || (s.kind === "systemd" && (s.scope === "user" || s.scope === "system")));
 }
 
 function validTuple(v: unknown): v is ArtifactTuple {

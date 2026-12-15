@@ -19,7 +19,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { IncomingMessage } from "node:http";
 import { HubProtocolError } from "./validation.js";
 import { personKeyString } from "./identity.js";
-import type { HubActor, HubRequestContext, PersonKey } from "./types.js";
+import type { HubActor, HubRequestContext, PersonKey, SignInResult } from "./types.js";
 import { recentHubDirectoryAuthentication, prepareHubDirectorySessionRotation, completeHubDirectorySessionRotation, type HubDirectorySessionRotation } from "./session-directory-transition.js";
 import type { HubDirectoryDecisionRequest } from "./settings-directory-decision.js";
 import { HUB_ELIGIBILITY_STALE_MS, type HubCore } from "./http/core.js";
@@ -27,7 +27,7 @@ import { HUB_SESSION_DEFAULT_LIMITS, hubSessionLimits, withinHubSessionLimits } 
 
 /** Absolute and idle lifetimes of a Hub session by default; the administrator's own are in hub_session_limits (M-3592). */
 /** Sign-in attempts: per login label in a window, and in flight in all. */
-const SIGNIN_WINDOW = 5 * 60_000, SIGNIN_PER_LOGIN = 5, SIGNIN_INFLIGHT = 8;
+const SIGNIN_WINDOW = 5 * 60_000, SIGNIN_PER_LOGIN = 5, SIGNIN_INFLIGHT = 8, SIGNIN_KEYS = 4096;
 const LOGIN_MAX = 256, PASSWORD_MAX = 1024;
 
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -62,31 +62,55 @@ export function hubClearCookie(hubId: string): string {
 interface SessionRow { id: string; person: string; realm: string; object_id: string; display_name: string; login_label: string; created_at: number; seen_at: number; expires_at: number; state: string; directory_epoch: number }
 export interface HubSessionView { sessionId: string; person: PersonKey; displayName: string; login: string; admin: boolean; csrf: string }
 
-interface AccountAttemptBudget { since: number; count: number; pending: number }
+interface AttemptBudget { since: number; count: number; pending: number }
+type Budgets = Map<string, AttemptBudget>;
+interface Reservation { budgets: Budgets; key: string; budget: AttemptBudget }
+
+/** Reserve before awaiting the directory so concurrent attempts cannot overbook the last slot. */
+function reserveAttempt(budgets: Budgets, key: string, now: number): Reservation | "full" | "limited" {
+  let budget = budgets.get(key);
+  if (budget && now - budget.since >= SIGNIN_WINDOW) {
+    // Let the old binds settle in their own window before starting the next one.
+    if (budget.pending) return "limited";
+    budget.since = now;
+    budget.count = 0;
+    budgets.delete(key);
+    budgets.set(key, budget); // Keep windows ordered by start time.
+  }
+  if (!budget) {
+    if (budgets.size >= SIGNIN_KEYS) {
+      // At most SIGNIN_INFLIGHT older entries can be pending. Reclaim just the slot we need.
+      for (const [id, item] of budgets) {
+        if (now - item.since < SIGNIN_WINDOW) break;
+        if (item.pending) continue;
+        budgets.delete(id);
+        break;
+      }
+      if (budgets.size >= SIGNIN_KEYS) return "full";
+    }
+    budget = { since: now, count: 0, pending: 0 };
+    budgets.set(key, budget);
+  }
+  if (budget.count + budget.pending >= SIGNIN_PER_LOGIN) return "limited";
+  budget.pending++;
+  return { budgets, key, budget };
+}
+
+function settleAttempt(attempt: Reservation, result?: SignInResult) {
+  const { budgets, key, budget } = attempt;
+  budget.pending--;
+  if (result?.ok) budget.count = 0;
+  else if (result && result.reason !== "unavailable" && result.reason !== "backpressure") budget.count++;
+  if (!budget.pending && !budget.count) budgets.delete(key);
+}
 
 export class HubSessions {
-  private readonly failures = new Map<string, { since: number; count: number }>();
-  private readonly accountFailures = new Map<string, AccountAttemptBudget>();
+  private readonly failures: Budgets = new Map();
+  private readonly accountFailures: Budgets = new Map();
   private signingIn = 0;
 
-  /** Aliases share one bounded, private password-attempt budget. Pending binds reserve capacity too. */
-  private reserveAccount(person: PersonKey): { key: string; budget: AccountAttemptBudget } | undefined {
-    const key = digest(personKeyString(person)), now = this.core.now();
-    let budget = this.accountFailures.get(key);
-    if (budget && now - budget.since >= SIGNIN_WINDOW) { budget.since = now; budget.count = 0; }
-    if (!budget) {
-      if (this.accountFailures.size >= 4096) {
-        for (const [id, item] of this.accountFailures) {
-          if (!item.pending && now - item.since >= SIGNIN_WINDOW) this.accountFailures.delete(id);
-        }
-        if (this.accountFailures.size >= 4096) return undefined;
-      }
-      budget = { since: now, count: 0, pending: 0 }; this.accountFailures.set(key, budget);
-    }
-    if (budget.count + budget.pending >= SIGNIN_PER_LOGIN) return undefined;
-    budget.pending++; return { key, budget };
-  }
   constructor(private readonly core: HubCore) {}
+  private attemptTime(): number { return this.core.deps.signInClock?.() ?? performance.now(); }
   private get hubId() { return this.core.deps.config.hubId; }
   isAdmin(person: PersonKey): boolean { return personKeyString(person) === personKeyString(this.core.deps.config.administrator); }
 
@@ -98,37 +122,33 @@ export class HubSessions {
       || login.length > LOGIN_MAX || password.length > PASSWORD_MAX) throw new HubProtocolError("invalid");
     const label = login.trim();
     const key = digest(label.toLowerCase()), now = this.core.now();
-    const f = this.failures.get(key);
-    if (f && now - f.since < SIGNIN_WINDOW && f.count >= SIGNIN_PER_LOGIN) throw new HubProtocolError("backpressure");
     if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
+    const loginAttempt = reserveAttempt(this.failures, key, this.attemptTime());
+    // Unverified names cannot exhaust access for everyone. At capacity, skip tracking
+    // new labels only. The in-flight limit and resolved-account checks still apply.
+    if (loginAttempt === "limited") throw new HubProtocolError("backpressure");
     this.signingIn++;
-    let result: Awaited<ReturnType<typeof this.core.deps.directory.signIn>> | undefined;
-    let account: ReturnType<HubSessions["reserveAccount"]>;
+    let result: SignInResult | undefined;
+    let account: Reservation | undefined;
     try {
       result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
         if (account) return false; // a driver cannot reserve twice for one attempt
-        account = this.reserveAccount(person); return account !== undefined;
+        const attempt = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
+        if (attempt === "full" || attempt === "limited") return false;
+        account = attempt;
+        return true;
       }));
     } finally {
       this.signingIn--;
-      if (account) {
-        const { key: accountKey, budget } = account;
-        budget.pending--;
-        if (result?.ok) budget.count = 0;
-        else if (result && result.reason !== "unavailable" && result.reason !== "backpressure") budget.count++;
-        if (!budget.pending && !budget.count) this.accountFailures.delete(accountKey);
-      }
+      if (loginAttempt !== "full") settleAttempt(loginAttempt, result);
+      if (account) settleAttempt(account, result);
     }
     this.core.atomic(() => undefined); // held old-directory results cannot mint a new-epoch session
     if (!result.ok) {
       if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
       if (result.reason === "backpressure") throw new HubProtocolError("backpressure");
-      const cur = this.failures.get(key);
-      if (!cur || now - cur.since >= SIGNIN_WINDOW) this.failures.set(key, { since: now, count: 1 }); else cur.count++;
-      if (this.failures.size > 4096) for (const [k, v] of this.failures) if (now - v.since >= SIGNIN_WINDOW) this.failures.delete(k);
       throw new HubProtocolError("denied");
     }
-    this.failures.delete(key);
     const person = result.person.key, id = personKeyString(person);
     const token = randomBytes(32).toString("hex"), sessionId = randomUUID();
     const displayName = (result.person.displayName || result.person.login || label).slice(0, 256);

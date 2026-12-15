@@ -15,6 +15,7 @@ export const OPENCODE2_SPEC = {
     identity: hostOnlyLogin, namedAccounts: hostOnlyLogin, signOut: hostOnlyLogin, keepAlive: hostOnlyLogin,
     accountCard: hostOnlyLogin, usage: notApplicable("Usage belongs to the selected provider."),
     authCheck: notApplicable("OpenCode 2 uses the provider selected in its own CLI."),
+    idleSessionCheckpoint: yes(),
   },
   runtime: {
     provider: hostOnly, install: hostOnly, update: hostOnly, signIn: hostOnly, namedAccounts: hostOnly,

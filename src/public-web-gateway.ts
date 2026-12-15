@@ -29,6 +29,7 @@ export const PUBLIC_GATEWAY_WAIT_MS = 4_000;
 
 /** Reviewed panel routes. No health, agent, issue-code, preview, legacy restart or SSE. */
 export function isPublicWebRoute(method: string, path: string): boolean {
+  if (path === "/ui/claude-credentials/setup-token") return method === "GET" || method === "POST";
   const reads = method === "GET" || method === "HEAD";
   if (method === "POST" && path === "/ui/host-alert-action") return true;
   // M-4320 (#5053): the Muse door rides the fixed link only (named check below).
@@ -365,6 +366,7 @@ export function createPublicWebGateway(opts: {
       // #2453: named only on the exact configured hostname (setHost also takes a trycloudflare name: never named).
       const named = !!opts.hostname && publicTunnelHostname(opts.hostname) === host;
       // M-3278 (part 5): the live stream only on the fixed link (a quick tunnel buffers it); the handler admits an admin only.
+      if (!named && url.pathname === "/ui/claude-credentials/setup-token") return reject(res, 404);
       if (url.pathname === "/ui/events" && !named) return reject(res, 404);
       // M-4291: AgEnD connectors only on the fixed link; the temporary link refuses them as before.
       if (!named && isPublicConnectorsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);

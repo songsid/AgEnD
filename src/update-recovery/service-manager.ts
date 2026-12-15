@@ -11,7 +11,7 @@
  *   start: a loaded idle job booted out first (it holds the arguments it was loaded with), a running one refused, then
  *   `bootstrap` + `kickstart`.
  */
-import type { OwnedService } from "../install-ownership.js";
+import { systemdIsUser, type OwnedService } from "../install-ownership.js";
 
 export interface Run { (command: string, args: string[]): { status: number | null; stdout: string } }
 export interface ManagerDeps { run: Run; uid: number; sleep(ms: number): void; now(): number }
@@ -41,7 +41,7 @@ export function serviceManager(service: OwnedService, d: ManagerDeps): ServiceMa
     for (;;) { if (ok()) return true; if (d.now() >= until) return false; d.sleep(POLL_MS); }
   };
   if (service.kind === "systemd") {
-    const sc = (...args: string[]) => d.run("systemctl", [...(d.uid !== 0 ? ["--user"] : []), ...args]);
+    const sc = (...args: string[]) => d.run("systemctl", [...(systemdIsUser(service, d.uid) ? ["--user"] : []), ...args]);
     const state = () => sc("is-active", service.unit).stdout.trim();
     let seenStarting = false;
     return {

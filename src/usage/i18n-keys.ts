@@ -40,6 +40,7 @@ export const USAGE_I18N_KEYS = [
   "usage.error.claude_token_expired", "usage.error.codex_token_expired",
   "usage.error.codex_profile_token_expired", "usage.error.codex_profile_token_rejected",
   "usage.error.grok_expired", "usage.error.grok_response_changed", "usage.error.agy_cap",
+  "usage.error.opencode2_ultra", "opencode2.wake_limit",
   "usage.error.agy_subscription_required", "usage.error.agy_access_denied",
   "usage.error.agy_no_refresh", "usage.error.agy_token_expired", "usage.error.agy_login_expired",
   "usage.error.agy_refresh_empty", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",

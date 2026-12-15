@@ -1455,11 +1455,19 @@ img.amb-p { object-fit: contain; }
 /* While the offer shows, the thread keeps room under its last row so the button never covers it (the list's resize keeps
    a view at the bottom there). */
 .scroller:has(+ .jump-dock .focus-offer) .thread, .scroller:has(.focus-offer) .thread { padding-bottom: 48px; }
+/* M-4563 (the user 12-15): the strip shows and fades with 最新, on its trigger. Its dock is sticky at the top of the
+   scroller and 0 px tall, as 最新's is at the bottom: the strip floats over the first rows, so showing or fading it never
+   moves the thread. Faded, taps pass through it; keyboard focus inside shows it again. Reduced motion: no fade. */
+.focus-dock { position: sticky; top: 0; height: 0; z-index: 5; }
 .focus-strip {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); flex: 0 0 auto;
-  margin: var(--s-2) auto; padding: 4px var(--s-3); max-width: calc(100% - 2 * var(--s-3));
-  border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs);
+  position: absolute; top: var(--s-2); left: 50%; transform: translateX(-50%); width: max-content;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2);
+  padding: 4px var(--s-3); max-width: calc(100% - 2 * var(--s-3));
+  border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs); box-shadow: var(--shadow-2);
+  transition: opacity 200ms ease;
 }
+.focus-strip.is-idle:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .focus-strip { transition: none; } }
 .focus-switch {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; min-height: 32px; border: 0; background: none;
   color: var(--text-2); font: inherit; font-size: var(--fs-xs); cursor: pointer;

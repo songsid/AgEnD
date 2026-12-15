@@ -16,7 +16,7 @@
 import { t } from "./locale.js";
 import type { DeliveryWorkerMode } from "./types.js";
 import type { OutboxDelivery } from "./delivery-outbox.js";
-import type { PauseReason } from "./pause-marker.js";
+import { isOpenCodeLimit, type PauseReason } from "./pause-marker.js";
 
 /** Row kinds that never warrant waking a target. Empty: every current kind asks for action (§1.2). */
 export const PASSIVE_KINDS: ReadonlySet<string> = new Set<string>();
@@ -273,6 +273,8 @@ export class WakeCoordinator {
         s.claimBlockNoticeSent = false;
         if (this.reserved.has(target) || this.deps.isRestarting(target)) continue;
         const reason = this.deps.pauseReason(target);
+        // No reset time. Preserve the queued rows until an explicit wake.
+        if (isOpenCodeLimit(reason)) continue;
         if (reason === "auth" || reason === "stale_auth") {
           if (!s.authNoticeSent) {
             s.authNoticeSent = true;

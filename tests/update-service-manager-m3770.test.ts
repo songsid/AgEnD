@@ -14,6 +14,7 @@ function recorder(answers: (cmd: string) => { status: number | null; stdout: str
   return { calls, waited: () => t, deps: (uid: number) => ({ run, uid, sleep: (ms: number) => { t += ms; }, now: () => t }) };
 }
 const SYSTEMD = { kind: "systemd" as const, unit: "agend.service", fragmentPath: "/home/u/.config/systemd/user/agend.service" };
+const SYSTEMD_SYSTEM = { kind: "systemd" as const, unit: "agend.service", fragmentPath: "/etc/systemd/system/agend.service", scope: "system" as const };
 const LAUNCHD = { kind: "launchd" as const, unit: "com.agend.fleet", fragmentPath: "/Users/u/Library/LaunchAgents/com.agend.fleet.plist" };
 
 describe("M-3770 2.5: systemd", () => {
@@ -41,12 +42,12 @@ describe("M-3770 2.5: systemd", () => {
 
   it("root: no --user; MainPID 0 is none; a stop that never ends, or a refused start that never settles, times out", () => {
     const r = recorder(line => (line.includes("MainPID") ? { status: 0, stdout: "0\n" } : line.includes("is-active") ? { status: 0, stdout: "activating\n" } : { status: 0, stdout: "" }));
-    const m = serviceManager(SYSTEMD, r.deps(0));
+    const m = serviceManager(SYSTEMD_SYSTEM, r.deps(0));
     expect(m.mainPid()).toBeNull();
     expect(r.calls[0]).toBe("systemctl show -p MainPID --value agend.service");
     expect(m.stop()).toBe(false);
     expect(m.waitSettled(1000)).toBe(false);
-    expect(serviceManager(SYSTEMD, recorder(() => ({ status: 1, stdout: "" })).deps(0)).start()).toBe(false);
+    expect(serviceManager(SYSTEMD_SYSTEM, recorder(() => ({ status: 1, stdout: "" })).deps(0)).start()).toBe(false);
   });
 });
 

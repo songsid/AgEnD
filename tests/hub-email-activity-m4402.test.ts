@@ -61,3 +61,23 @@ it("loads SMTP settings from a retained server response without the activity fie
   expect(p.root.querySelector("#hub-email-host").value).toBe("smtp.example.test");
   expect(p.root.querySelector("#hub-email-activity-title")).toBeNull();
 });
+
+it.each(["en", "zh-TW"] as const)("shows and saves the Hub notification language in %s", async locale => {
+  const p = mounted = page();
+  setLang(locale, { store: false });
+  const emailAdmin = async () => ({ ...settings, language: "en" });
+  const saveEmailAdmin = vi.fn(async (_scope, value) => ({ ...value, ok: true }));
+  await p.mount(h(HubEmailAdmin, { client: { emailAdmin, saveEmailAdmin }, scope: "session" }));
+  await settle(20);
+  const select = p.root.querySelector("#hub-email-language");
+  expect(select?.value).toBe("en");
+  expect(select.querySelectorAll("option")).toHaveLength(3);
+  expect(select.textContent).toContain(locale === "en" ? "Always Traditional Chinese" : "一律使用繁體中文");
+  select.value = "zh-TW";
+  fire(select, "change");
+  await settle(20);
+  fire(p.root.querySelector("form"), "submit");
+  await settle(20);
+  const { ok, ...config } = settings;
+  expect(saveEmailAdmin).toHaveBeenCalledWith("session", { ...config, language: "zh-TW" });
+});

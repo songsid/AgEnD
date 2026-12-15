@@ -7,7 +7,7 @@ import { selfEvidence, selfOomJournal } from "./helpers/self-oom-evidence.js";
  * fleet restart) stayed queued at attempt 0 forever, because the pump never
  * claims a target without a daemon and the only wake ran after a claim.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -403,6 +403,45 @@ describe("the claim waits for the daemon to accept input (#1078 review P1-1)", (
     worker.holdReason = null;
     fm.wakeCoordinator!.scan();
     await vi.waitFor(() => expect(delivered.map(d => d.target)).toContain("worker"));
+    expect(outbox.get(row.deliveryId).attemptNo).toBe(1);
+  });
+
+  it("M-4518: a message queued while OpenCode 2 is stuck reaches the idle session exactly once", async () => {
+    const { Daemon, PaneStateMachine } = await vi.importActual<typeof import("../src/daemon.js")>("../src/daemon.js");
+    const { OpenCode2Backend } = await import("../src/backend/opencode2.js");
+    const { fm, dir, admit, delivered, outbox } = fleet("wake_only");
+    mkdirSync(dir, { recursive: true });
+    const backend = new OpenCode2Backend(dir);
+    const config = { ...fm.fleetConfig!.instances.worker, backend: "opencode2",
+      restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
+      context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, log_level: "silent" };
+    const worker = new Daemon("worker", config as any, dir, false, backend, undefined, fm.logger);
+    vi.spyOn(worker, "getProcessStatus").mockReturnValue("running");
+    fm.lifecycle.daemons.set("worker", worker);
+    // Replay the captured prompt (workspace name anonymized) without starting a CLI.
+    const idle = readFileSync(join(__dirname, "fixtures/opencode2-2.5.1-idle-context.pane.txt"), "utf8");
+    const frozen = idle.replace(/~.*:master/, "⬝⬝⬝⬝⬝⬝⬝■ esc interrupt");
+    const timeout = 15 * 60_000;
+    const machine = new PaneStateMachine(backend.getReadyPattern(), timeout, 0, backend.getBusyPattern());
+    function observe(pane: string, now: number) {
+      const snapshot = machine.observe(pane, now, { settled: true });
+      (worker as any).applyInstanceStateSnapshot(snapshot, pane);
+      return worker.getInstanceState();
+    }
+    expect(observe(frozen, 0)).toBe("working");
+    expect(observe(frozen, 10_000)).toBe("working");
+    expect(observe(frozen, timeout + 1)).toBe("stuck");
+    expect(fm.wakeCoordinator!.blocksClaim("worker")).toBe(true);
+    const row = admit();
+    fm.wakeCoordinator!.scan();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(outbox.get(row.deliveryId)).toMatchObject({ state: "queued", attemptNo: 0 });
+    expect(delivered).toHaveLength(0);
+    expect(observe(idle, timeout + 2)).toBe("idle");
+    expect(observe(idle, 2 * timeout + 3)).toBe("idle");
+    expect(fm.wakeCoordinator!.blocksClaim("worker")).toBe(false);
+    fm.wakeCoordinator!.scan();
+    await vi.waitFor(() => expect(delivered.map(d => d.target)).toEqual(["worker"]));
     expect(outbox.get(row.deliveryId).attemptNo).toBe(1);
   });
 

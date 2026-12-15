@@ -385,7 +385,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
           state: mode === "disconnected" ? "not-connected" : mode === "needs replacement" ? "needs-replacement" : "verified" });
       }
       const session = h.fm.webSessions.create({ tier: "admin", surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
-      const row = await new Promise<{ renewOnRefresh?: boolean; needsUsageSignin?: boolean }>(resolve => {
+      const row = await new Promise<{ renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean }>(resolve => {
         const req = { method: "GET", headers: { cookie: "agend_session=" + session.sessionId } };
         const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
         handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
@@ -393,11 +393,13 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       });
       const due = mode === "expired" || mode === "due";
       expect(row.renewOnRefresh).toBe(due ? true : undefined);
+      expect(row.usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
       expect(row.needsUsageSignin).toBe(mode === "missing" ? true : undefined);
       const result = await h.press(true); // Even a stale or forged opt-in must pass the live check.
       expect(h.fallback).toHaveBeenCalledTimes(due ? 1 : 0);
       expect(h.status).toHaveBeenCalledTimes(due || mode === "unknown expiry" ? 1 : 0);
       if (mode === "ended") expect(result.result).toBe("ended");
+      expect(result.providers[0].usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
       expect(result.providers[0].renewOnRefresh).toBe(due ? true : undefined);
       expect(h.fetch).toHaveBeenCalledOnce();
     });
@@ -468,6 +470,10 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(view("admin").map((row: any) => row.renewOnRefresh)).toEqual([true, undefined, undefined]);
       expect(view("read")).toEqual(rows);
       expect(rows[0]).not.toHaveProperty("renewOnRefresh");
+      rememberSeat("Han2", "different");
+      expect(view("admin").map((row: any) => row.usageSigninMismatch)).toEqual([true, undefined, undefined]);
+      expect(view("read")).toEqual(rows);
+      expect(rows[0]).not.toHaveProperty("usageSigninMismatch");
     });
 
     it("checks status, attempts one bounded fallback, then reads this row once and floors repeated clicks", async () => {
