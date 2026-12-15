@@ -1349,7 +1349,7 @@ export class AcpRunner extends EventEmitter {
     const record = readTurnRecord(this.opts.instanceDir);
     try { rmSync(join(this.opts.instanceDir, TURN_RECORD_FILE), { force: true }); } catch { /* best effort */ }
     if (!record) return;
-    this.log.warn({ name: this.name, turnId: record.turnId, startedAt: record.startedAt, person: !!record.person, instance: record.instance?.from ?? null },
+    this.log.warn({ name: this.name, turnId: record.turnId, startedAt: record.startedAt, person: !!record.person, messageTs: record.person?.ts ?? null, instance: record.instance?.from ?? null },
       "acp: a turn an earlier daemon began never ended; telling its sender that the reply may be lost");
     if (record.person) this.emitWhenHeard("human_turn_interrupted", { ...record.person, startedAt: record.startedAt });
     if (record.instance) {

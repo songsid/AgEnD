@@ -148,22 +148,22 @@ describe("the fleet tells the person", () => {
     fm.getAdapterForInstance = () => undefined;
     return { fm, adapter };
   }
-  it("a web message: a status line in its chat, answering it, in AgEnD's own words", () => {
+  it("a web message: a status line in its chat naming it (its time and the start of the person's words), in AgEnD's own words", () => {
     setLocale("en");
     const { fm } = fleet();
     fm.noticeInterruptedTurn("worker", { chatId: "", messageId: "web-0003", startedAt: Date.parse("2026-12-15T06:58:37Z") });
     expect(fm.emitSseEvent).toHaveBeenCalledTimes(1);
     const [event, data] = fm.emitSseEvent.mock.calls[0];
     expect(event).toBe("message");
-    expect(data).toMatchObject({ instance: "worker", role: "status", sender: "AgEnD", replyTo: { boot: "b", id: 7 } });
-    expect(data.text).toMatch(/AgEnD restarted while worker was working on your message from 06:58 UTC\. Its reply may be lost/);
+    expect(data).toMatchObject({ instance: "worker", role: "status", sender: "AgEnD" });
+    expect(data.text).toMatch(/AgEnD restarted while worker was working on your message from 06:58 UTC \(“work please”\)\. Its reply may be lost/);
   });
-  it("after a restart the web chat keeps the row but not its message id: the notice still answers it, found by its timestamp", () => {
+  it("after a restart the web chat keeps the row but not its message id: the notice still names it, found by its timestamp", () => {
     setLocale("en");
     const { fm } = fleet();
     fm.noticeInterruptedTurn("worker", { chatId: "", messageId: "web-gone", ts: "2026-12-15T00:00:00.000Z", startedAt: Date.parse("2026-12-15T00:00:01Z") });
-    expect(fm.emitSseEvent.mock.calls[0][1]).toMatchObject({ role: "status", replyTo: { boot: "b", id: 7 } });
-    expect(fm.emitSseEvent.mock.calls[0][1].text).toMatch(/from 00:00 UTC/);
+    expect(fm.emitSseEvent.mock.calls[0][1]).toMatchObject({ role: "status" });
+    expect(fm.emitSseEvent.mock.calls[0][1].text).toMatch(/from 00:00 UTC \(“work please”\)/);
   });
   it("a chat platform's message: a reply in its own chat and thread", async () => {
     setLocale("zh-TW");

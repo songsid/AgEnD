@@ -32712,7 +32712,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * #3731: a person's message whose ACP turn an earlier daemon began and never finished (kill -9, OOM, a reboot): its reply may be lost. A web
-   * message gets a status line in its chat, answering it; a chat platform's message gets a reply in its own chat and thread (else the instance's
+   * message gets a status line in its chat naming it (its time and the start of its words); a chat platform's message gets a reply in its own chat and thread (else the instance's
    * topic). AgEnD's own words only.
    */
   noticeInterruptedTurn(instanceName: string, m: { chatId: string; messageId: string; threadId?: string; adapterId?: string; ts?: string; startedAt: number }): void {
@@ -32723,7 +32723,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // A restart keeps the row but not its web message id: found by its own timestamp then.
       const row = this.webChatHistory.findByMessageId(instanceName, m.messageId)
         ?? (m.ts ? this.webChatHistory.list(instanceName).find(r => r.role === "user" && r.ts === m.ts) : undefined);
-      this.emitSseEvent("message", { instance: instanceName, role: "status", sender: "AgEnD", text, ts: new Date().toISOString(), ...(row ? { replyTo: webChatReplyRef(row) } : {}) });
+      // A status line carries no reply link in the web chat: it names the message by its time and the start of the person's own words.
+      const quoted = row ? t("acp.turn_interrupted_quoted", this.shownInstanceName(instanceName), at, webChatReplyRef(row).text) : text;
+      this.emitSseEvent("message", { instance: instanceName, role: "status", sender: "AgEnD", text: quoted, ts: new Date().toISOString() });
       return;
     }
     const adapter = (m.adapterId ? this.worlds.get(m.adapterId)?.adapter : undefined) ?? this.getAdapterForInstance(instanceName) ?? undefined;
