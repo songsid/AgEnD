@@ -11,7 +11,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 const clean: (()=>Promise<void>|void)[]=[];
 afterEach(async()=>{for(const f of clean.splice(0).reverse())await f();});
 const path="/ui/claude-credentials", value="synthetic-"+"x".repeat(48), actor={platform:"host" as const,adapterId:"host",userId:"operator",label:"Operator"};
-async function fixture(){
+async function fixture(peer?: string){
  const home=mkdtempSync(join(tmpdir(),"web-claude-")),vault=new ClaudeCredentialVault(home);clean.push(()=>rmSync(home,{recursive:true,force:true}),()=>vault.close());
  const token="test-web-"+"a".repeat(32),sessions=new WebSessionStore({});let verified=true,gateway=false;
  let observe!:()=>void;const admitted=new Promise<void>(r=>{observe=r;});
@@ -19,11 +19,13 @@ async function fixture(){
  const ctx={webToken:token,webSessions:sessions,contactActor:()=>{observe();return verified?actor:null;},
   claudeCredentialMetadata:(p:string|null)=>vault.metadata(p),writeClaudeCredential:write,
   auditClaudeCredential:(a:any,action:string,outcome:string)=>vault.audit(a,null,action,null,null,outcome)} as unknown as WebApiContext;
- const server=createServer((req,res)=>{if(gateway)bindGatewayRequest(req,{surface:"gateway",exposureId:"synthetic-link",expectedOrigin:origin,isCurrent:()=>true});if(!handleWebRequest(req,res,new URL(req.url!,origin),ctx)){res.writeHead(404);res.end();}});
+ const server=createServer((req,res)=>{
+  if(peer) Object.defineProperty(req.socket, "remoteAddress", { value: peer, configurable: true });
+  if(gateway)bindGatewayRequest(req,{surface:"gateway",exposureId:"synthetic-link",expectedOrigin:origin,isCurrent:()=>true});if(!handleWebRequest(req,res,new URL(req.url!,origin),ctx)){res.writeHead(404);res.end();}});
  await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));clean.push(()=>new Promise<void>(r=>server.close(()=>r())));
  const origin=`http://127.0.0.1:${(server.address() as any).port}`;
- function session(tier:"admin"|"read"|"guest"="admin"){
-  const made=sessions.create({tier,surface:gateway?"gateway":"local",...(gateway?{exposureId:"synthetic-link"}:{}),label:"Test browser",tokenEpoch:tokenEpoch(token),...(tier==="guest"?{owner:{adapterId:"test-adapter",userId:"guest"}}:{})});
+ function session(tier:"admin"|"read"|"guest"="admin", source?: "host" | "chat"){
+  const made=sessions.create({tier,...(source==="host"?{host:true as const}:{}),...(source==="chat"?{owner:{adapterId:"discord",userId:"admin"}}:{}),surface:gateway?"gateway":"local",...(gateway?{exposureId:"synthetic-link"}:{}),label:"Test browser",tokenEpoch:tokenEpoch(token),...(tier==="guest"?{owner:{adapterId:"test-adapter",userId:"guest"}}:{})});
   return {cookie:`${gateway?"__Host-agend_session":"agend_session"}=${made.sessionId}`,origin,"x-agend-csrf":csrfTokenFor(made.sessionId),"content-type":"application/json"};
  }
  function open(method:string,headers:Record<string,string>,query="",target=path){
@@ -135,4 +137,77 @@ it("reports the agent token flag for the selected profile even without the accou
   expect((await f.call("GET", undefined, f.session(), "?profile=team")).body).toEqual({ credential: null, envSetupToken: true });
   expect((await f.call("GET")).body).toEqual({ credential: null });
   expect(f.write).not.toHaveBeenCalled();
+});
+
+it("returns the named setup-token revision after an authentication failure on verified localhost", async () => {
+ const f = await fixture();
+ const saved = f.vault.write("sample", 0, { kind: "setup-token", value }, actor);
+ expect(f.vault.observeRequest("sample", saved.id, saved.revision, "setup-token", { at: Date.now(), outcome: "auth-error" })).toBe(true);
+ const response = await f.call("GET", undefined, f.session(), "?profile=sample");
+ expect(response.status).toBe(200);
+ expect(response.body.credential).toMatchObject({ revision: saved.revision, state: "needs-replacement" });
+ expect(JSON.stringify(response.body)).not.toContain(value);
+});
+
+it("distinguishes a local session missing verification from a forwarded connection", async () => {
+ const f = await fixture();
+ f.setVerified(false);
+ expect(await f.call("GET")).toEqual({ status: 403, body: { error: "credential_local_verified_required", verificationRequired: true } });
+ f.setVerified(true);
+ const forwarded = await f.call("GET", undefined, { ...f.session(), "x-forwarded-for": "192.0.2.20" });
+ expect(forwarded).toEqual({ status: 403, body: { error: "credential_local_verified_required" } });
+ expect(f.write).not.toHaveBeenCalled();
+});
+
+it("a direct host code on a chat fleet permits only metadata and the helper, with a live session check", async () => {
+ const f = await fixture();
+ const fm = Object.assign(Object.create(FleetManager.prototype, { webToken: { value: f.token } }), {
+   webSessions: f.ctx.webSessions, fleetConfig: { channels: [{ type: "discord" }] },
+   webAuthorityState: () => ({ enabled: true, loopbackOnly: true, epoch: 1 }),
+   sessionAuthorizationStore: () => null, outsideLink: () => null, adminGate: () => "ok",
+ });
+ f.ctx.contactActor = fm.contactActor.bind(fm);
+ const headers = f.session("admin", "host");
+ const saved = f.vault.write("sample", 0, { kind: "setup-token", value }, actor);
+ f.vault.observeRequest("sample", saved.id, saved.revision, "setup-token", { at: Date.now(), outcome: "auth-error" });
+ const metadata = await f.call("GET", undefined, headers, "?profile=sample");
+ expect(metadata).toMatchObject({ status: 200, body: { setupTokenOnly: true, credential: { state: "needs-replacement", revision: saved.revision } } });
+ expect(JSON.stringify(metadata)).not.toContain(value);
+ const operate = vi.fn(async (_owner: any, _request: any) => ({ login: { phase: "waiting" } }));
+ (f.ctx as any).claudeSetupTokenOperation = operate;
+ const start = (h: Record<string, string>) => {
+   const q = f.open("POST", h, "", path + "/setup-token");
+   q.req.end(JSON.stringify({ operation: "start", profile: "sample", revision: saved.revision }));
+   return q.done;
+ };
+ const chat = f.session("admin", "chat");
+ for (const denied of [chat, { ...headers, "x-forwarded-for": "192.0.2.20" }]) {
+   expect((await f.call("GET", undefined, denied)).status).toBe(403);
+   expect((await start(denied)).status).toBe(403);
+ }
+ expect((await start({ ...headers, "x-agend-csrf": "wrong" })).status).toBe(401);
+ expect(operate).not.toHaveBeenCalled();
+ for (const method of ["PUT", "POST", "DELETE"]) expect((await f.call(method, {}, headers)).status).toBe(403);
+ expect(f.write).not.toHaveBeenCalled();
+ expect((await start(headers)).status).toBe(200);
+ expect(operate).toHaveBeenCalledOnce();
+ const [owner, request] = operate.mock.calls[0];
+ expect(owner.actor).toEqual({ adapterId: "host", userId: "operator" });
+ expect(request).toEqual({ operation: "start", profile: "sample", revision: saved.revision });
+ expect(owner.current()).toBe(true);
+ f.ctx.webSessions!.revokeById(headers.cookie.split("=")[1]);
+ expect(owner.current()).toBe(false);
+});
+
+
+it("a localhost Host header does not qualify a non-loopback relay for the helper", async () => {
+ const f = await fixture("192.0.2.20");
+ const headers = { ...f.session("admin", "host"), host: "localhost", origin: "http://localhost" };
+ const operate = vi.fn();
+ (f.ctx as any).claudeSetupTokenOperation = operate;
+ expect((await f.call("GET", undefined, headers)).status).toBe(403);
+ const q = f.open("POST", headers, "", path + "/setup-token");
+ q.req.end(JSON.stringify({ operation: "start", profile: "sample", revision: 0 }));
+ expect((await q.done).status).toBe(403);
+ expect(operate).not.toHaveBeenCalled();
 });
