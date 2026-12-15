@@ -7,6 +7,7 @@
  * - 8: one verb pair, 封存 / 重新開啟. 9: the title's error under the title, examples, the folder note folded.
  * - 10: the empty child chat's first line; no "Starting…" toast left behind.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { installDom, MiniEvent, type MiniPage } from "./helpers/mini-dom.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
@@ -185,6 +186,31 @@ describe("item 2: the title is a sub-topic's name", () => {
       await settle(); await settle();
     } finally { g.confirm = priorConfirm; }
     expect(calls).toEqual([{ url: "/ui/sub-topics/close", body: { child: "fleet-lead-sub1" } }]);
+  });
+});
+
+describe("item 2: a sub-topic's own replies by its title (the rig at 008e91f1)", () => {
+  it("the thread draws a row's author by the page's senderLabel, else as recorded; a Hub thread passes none", async () => {
+    dom = installDom({});
+    const t = await i18n("en");
+    const { createThread } = await import("/ui/js/chat-thread.js") as any;
+    const doc = dom.document as any;
+    const draw = (opts: Record<string, unknown>) => {
+      const list = doc.createElement("div"), scroller = doc.createElement("div"); scroller.append(list); doc.body.append(scroller);
+      const thread = createThread(list, scroller, { t, tf: t, isUser: () => false, serverNow: () => 0, onJump() {}, onEmpty() {}, ...opts });
+      thread.render([{ boot: "b", id: 1, instance: "fleet-lead-sub1", role: "agent", sender: "fleet-lead-sub1", text: "done", ts: "2026-12-15T00:00:00Z" },
+        { boot: "b", id: 2, instance: "fleet-lead-sub1", role: "agent", sender: "other", text: "hi", ts: "2026-12-15T00:00:01Z" }]);
+      const names = [...list.querySelectorAll(".msg .sender")].map((n: any) => n.textContent);
+      thread.dispose(); scroller.remove();
+      return names;
+    };
+    expect(draw({ senderLabel: (x: any) => (x.role === "agent" && x.sender === "fleet-lead-sub1" ? "Plan" : "") })).toEqual(["Plan", "other"]);
+    expect(draw({})).toEqual(["fleet-lead-sub1", "other"]);
+    expect(draw({ senderLabel: () => { throw new Error("x"); } })).toEqual(["fleet-lead-sub1", "other"]);
+  });
+  it("the chat passes a senderLabel that names only the sub-topic's own replies by its title", () => {
+    const src = readFileSync(new URL("../src/ui/panel-chat.js", import.meta.url), "utf8");
+    expect(src).toContain('senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; },');
   });
 });
 
