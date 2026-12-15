@@ -433,6 +433,7 @@ import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
 import { cachedNativeModelCatalog, refreshNativeModelCatalogAfterSignIn } from "./native-model-catalog.js";
 import { shapeWebModelCatalog } from "./web-model-groups.js";
+import { pairedLinux, type FleetLinuxChat } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_TOOL_SET_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
 import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./native-instance-api.js";
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
@@ -1129,8 +1130,10 @@ const nativeHumanInputs=new WeakMap<object,{instance:string;inputId:string}>();
 const requestPayloadContinuations=new WeakMap<object,RequestContextContinuation>();
 
 export interface DeliveryOptions {
+  /** Server-captured assignment for a paired Linux dashboard send. */
+  linuxChatConfig?: object;
   /**
-   * A Windows instance only: the sender's authority after the handoff (see NativeRuntimeDeliveryOptions.authorityCurrent).
+   * The sender's authority after a remote handoff (see NativeRuntimeDeliveryOptions.authorityCurrent).
    * stillCurrent fences the handoff itself; this one is rechecked before the Windows process starts.
    */
   authorityCurrent?: () => boolean;
@@ -2735,6 +2738,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Live view of lifecycle.daemons — used throughout; not deprecated. */
   get daemons() { return this.lifecycle.daemons; }
   fleetConfig: FleetConfig | null = null;
+  // Supplied by the isolated acceptance host only. No production registration.
+  private readonly fleetLinuxChat?: FleetLinuxChat;
   private fleetWindowsRuntime: FleetWindowsRuntime | null = null;
   private nativeMcpStore: NativeMcpSessions | null = null;
   readonly requestContextPendingWork = new RequestContextPendingWork();
@@ -13726,6 +13731,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => !this.shuttingDown && options.stillCurrent?.() !== false,requestPayloadContinuations.get(payload))) return false;
     if (this.generalLocationDeliveryHold(instanceName)) return false;
+    const target = this.fleetConfig?.instances[instanceName];
+    if (options.linuxChatConfig || pairedLinux(target)) {
+      if (!target || options.linuxChatConfig !== target || !this.fleetLinuxChat || this.shuttingDown ||
+          options.beforeInput || options.isCrossInstance || !options.stillCurrent || !options.authorityCurrent) return false;
+      return this.fleetLinuxChat.deliver(instanceName, target, payload, options.stillCurrent, options.authorityCurrent);
+    }
     if (isNativeExecInstance(this.fleetConfig?.instances[instanceName])) {
       if (options.beforeInput) return false; // no pre-input hook on the Windows runtime
       const input=nativeHumanInputs.get(payload);

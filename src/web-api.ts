@@ -130,6 +130,7 @@ import { handleWindowsCliRequest, nativeCliAuthorization } from "./windows-cli-a
 import { resolveCreateAccount } from "./create-host-account.js";
 import { createNativeInstance, handleNativeInstanceRequest } from "./native-instance-api.js";
 import {handleAgentRuntimeChange} from "./agent-runtime-api.js";
+import { pairedLinux } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance } from "./native-instance-registry.js";
 import { handleNativeModelCatalog, refreshNativeModelCatalog } from "./native-model-catalog.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
@@ -669,8 +670,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   screenLoginToken?(text: string): { text: string; live: boolean } | null;
   /** #4145: take a pasted access token back and send a new one; the line for the chat, or null. */
   loginTokenPasted?(): Promise<string | null>;
-  deliverToInstance(instanceName: string, payload: Record<string, unknown>, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean }): Promise<boolean | void>;
-  deliverHumanToInstance?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean }): Promise<boolean | void>;
+  deliverToInstance(instanceName: string, payload: Record<string, unknown>, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean; linuxChatConfig?: object }): Promise<boolean | void>;
+  deliverHumanToInstance?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean; linuxChatConfig?: object }): Promise<boolean | void>;
   /**
    * #4336 (M-3516): the reactions waiting for the agent (an Office pat or feed with Tell on, a platform reaction) as the
    * `pending_reactions` meta a person's message carries — "[Recent reactions: …]" — and `consume`, called only once the
@@ -6250,7 +6251,17 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       if (pastedNotice) tellPasted = () => void pastedNotice.then(notice => {
         if (notice) ctx.emitSseEvent("message", { instance, role: "status", sender: "AgEnD", text: notice, ts: new Date().toISOString(), messageId: newWebMessageId() });
       });
-      const native = isWindowsInstance(ctx.fleetConfig?.instances[instance]);
+      const assigned = ctx.fleetConfig?.instances[instance];
+      const linux = pairedLinux(assigned);
+      const native = isWindowsInstance(assigned);
+      if (linux) {
+        if (!nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
+          json(res, 403, { error: "admin_required" }); return;
+        }
+        if (attachments.length || room || replyTo || /^\s*\//.test(typed)) {
+          json(res, 400, { error: "invalid_request" }); return;
+        }
+      }
       if (native && !nativeCliAuthorization(req,new URL(req.url ?? "/","http://localhost"),ctx)) {
         json(res,403,{error:"Windows runtime requires an administrator on the local dashboard"});return;
       }
@@ -6325,7 +6336,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // nothing of the board: only the person's words go), for a line that starts with "/" (a command for the CLI, or /raw's
       // exact paste), or for a card that names an instance hidden on the public link. The chat's copy, the channel's echo and
       // the receipt's "what was typed" stay the person's words.
-      const taskBoard = guest || taskBoardOffIn(ctx.fleetConfig, instance) || /^\s*\//.test(typed) ? undefined : ctx.scheduler?.db.board;
+      const taskBoard = linux || guest || taskBoardOffIn(ctx.fleetConfig, instance) || /^\s*\//.test(typed) ? undefined : ctx.scheduler?.db.board;
       const { hidden: hiddenCard } = boardHiding(ctx, linkRestricted(req, new URL(req.url ?? "/", "http://localhost"), ctx));
       const refCards = taskBoard ? cardsForRefs(taskBoard, taskRefCodes(typed), hiddenCard) : [];
       const refBlock = taskBoard && refCards.length ? taskRefBlock(taskBoard, refCards, { read: taskReadWay(ctx.fleetConfig?.instances[instance], instance), hidden: hiddenCard }) : "";
@@ -6353,7 +6364,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // finished response marks destroyed (S-30: every web-chat turn to a Windows agent was refused).
       const authorityCurrent = () => admission !== null && admissionOf(req, requestUrl, ctx) === admission
         && (!guest || (guest.current() && !guestChatRefusal(guest, instance)))
-        && (native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
+        && (linux ? ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
+          : native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
           : registered ? registeredChatInstance(ctx, instance) : ctx.instanceIpcClients.has(instance));
       const stillCurrent = () => !res.destroyed && authorityCurrent();
       const message = typed;
@@ -6361,13 +6373,13 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx, instance));
       const ts = new Date().toISOString();
       // The id the agent is given, and the one its delivery reports come back under: the page's ticks.
-      const nativeRequestId = isNativeExecInstance(ctx.fleetConfig?.instances[instance]) ? (()=>{
+      const nativeRequestId = linux || isNativeExecInstance(ctx.fleetConfig?.instances[instance]) ? (()=>{
         if(!clientId)return randomUUID();
-        const hash=createHash("sha256").update(`agend-native-web\0${WebSendDedupe.key(person.key,instance,clientId)}`).digest("hex");
+        const hash=createHash("sha256").update(`${linux ? "agend-linux-web" : "agend-native-web"}\0${WebSendDedupe.key(person.key,instance,clientId)}`).digest("hex");
         return `${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;
       })() : undefined;
-      const messageId = nativeRequestId ? `native:${nativeRequestId}:user` : newWebMessageId();
-      if(nativeRequestId && ctx.nativeInstanceRuntime){
+      const messageId = linux ? `linux:${nativeRequestId}:user` : nativeRequestId ? `native:${nativeRequestId}:user` : newWebMessageId();
+      if(!linux && nativeRequestId && ctx.nativeInstanceRuntime){
         const previous=ctx.nativeInstanceRuntime().get(instance)?.turns.find(turn=>turn.id===nativeRequestId);
         if(previous){
           if(previous.prompt!==delivery.text&&!previous.prompt.startsWith(delivery.text+TASK_REF_SEPARATOR)){json(res,409,{error:"clientId belongs to a different message"});return;}   // the card block under it is read afresh on a retry
@@ -6421,9 +6433,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // a bot copy the agent is never handed, so they are delivered exactly once.
       const reactions = ctx.pendingReactionsMeta?.(instance, deliveredText) ?? { meta: {}, consume: () => {} };
       try {
+        const options = linux ? { stillCurrent, authorityCurrent, linuxChatConfig: assigned }
+          : { stillCurrent, ...(native ? { authorityCurrent } : {}) };
         const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
-          : ctx.deliverToInstance(name, payload, { stillCurrent, ...(native ? { authorityCurrent } : {}) });
+          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, options)
+          : ctx.deliverToInstance(name, payload, options);
         delivered = await deliver(instance, {
           type: "fleet_inbound",
           content: deliveredText,
