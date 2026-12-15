@@ -703,6 +703,7 @@ type ReconcileObserver = (
 import { kiroHome } from "./backend/kiro-kas-store.js";
 import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -15620,6 +15621,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  private transcriptCopies?: ClaudeTranscriptCopies;
+  private copiesInFlight = 0;
+
+  private copyStore(): ClaudeTranscriptCopies {
+    return this.transcriptCopies ??= new ClaudeTranscriptCopies(this.dataDir, (agent, project, oldProfile) => {
+      if (this.copiesInFlight || !this.fleetConfig) return null;
+      const old = credentialProfileHome(this.dataDir, "claude-code", oldProfile);
+      const sameDirectory = (dir: string) => {
+        try { return realpathSync(dir) === old; } catch { return resolvePath(dir) === old; }
+      };
+      if (sameDirectory(claudeConfigDirFor(null))) return null;
+      const instances = this.cacheInstances().filter(i => i.backend === "claude-code" && i.workingDirectory
+        && claudeProjectKey(i.workingDirectory) === project);
+      const owner = instances.find(i => i.name === agent);
+      if (!owner?.claudeConfigDir || instances.some(i => i.claudeConfigDir && sameDirectory(i.claudeConfigDir))) return null;
+      // Config can lead a running agent during restart. Check launched profiles too.
+      for (const daemon of this.daemons.values()) {
+        const cfg = daemon.getConfigSnapshot();
+        if (isWindowsInstance(cfg) || (cfg.backend ?? "claude-code") !== "claude-code") continue;
+        if (resolveCredentialProfile(cfg.backend_options?.["claude-code"]) === oldProfile
+          && (!cfg.working_directory || claudeProjectKey(cfg.working_directory) === project)) return null;
+      }
+      return owner.claudeConfigDir;
+    });
+  }
+
+  accountTranscriptCopies(action: CopyAction, current: () => boolean): Promise<CopyInventory | null> {
+    return this.copyStore().run(action, () => !this.copiesInFlight && current());
+  }
+
   /**
    * #1753: a credential-profile switch, between the old CLI's stop and the new one's start. Where the backend can take
    * the conversation along (claude-code), copy it into the new profile and make it the one `--continue` picks; when that
@@ -15650,10 +15681,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { sessionId = readFileSync(join(this.getInstanceDir(name), "session-id"), "utf-8"); } catch { /* none: nothing to carry */ }
     const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
     let result: CarryResult;
+    this.copiesInFlight++;
     try {
       const workingDirectory = sw.workingDirectory ?? "";
       const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
-      const request = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      const sourceProfile = sw.from;
+      const request: import("./backend/claude-carry.js").CarryRequest = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      if (sw.backend === "claude-code" && sourceProfile && sw.to !== sourceProfile) {
+        request.recordSource = (path, project, session, before) =>
+          this.copyStore().remember(name, sourceProfile, project, session, path, before);
+      }
       result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
         ? await this.cacheServiceFor().withClaudeProfileSwitch({
           name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
@@ -15662,7 +15699,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         : await carryClaudeConversation(request);
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
-    }
+    } finally { this.copiesInFlight--; }
     // M-4238: Claude 2.1.339 asks, on the relaunch, whether to copy a carried conversation to the new account. Recorded
     // here, the switch AgEnD made lets that relaunch answer "Copy to <account> and continue" for exactly this account; with
     // no record (not carried, the account unknown) the question is held for a person.
@@ -24488,6 +24525,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Drop event/activity rows older than the retention window. Best-effort. */
   private pruneEventLog(): void {
+    void this.copyStore().expire().catch(() => this.logger.warn("Claude transcript holding folder unavailable"));
     try {
       this.eventLog?.prune(FleetManager.EVENT_LOG_RETENTION_DAYS);
     } catch (err) {

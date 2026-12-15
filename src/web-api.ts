@@ -629,6 +629,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly daemons: Map<string, unknown>;
   /** #3212: the Accounts view (accounts-view.ts), for the local admin session only. */
   accountsView?(): Promise<unknown>;
+  accountTranscriptCopies?(action: import("./backend/claude-transcript-copies.js").CopyAction, current: () => boolean): Promise<unknown>;
   /** #3212 PR 2: + Add account / Remove (accounts-profiles.ts); `by` is the session's label, for the fleet log. */
   addAccountProfile?(backend: string, name: unknown, by: string, machine?: AccountMachine): AccountWriteResult | Promise<AccountWriteResult>;
   removeAccountProfile?(backend: string, name: unknown, confirm: unknown, by: string, machine?: AccountMachine, opts?: { cancelSignIn?: true }): Promise<AccountWriteResult & { keychainLeft?: true }>;
@@ -2357,6 +2358,15 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
       const session = who();
       return !res.destroyed && !("error" in session) && session.handle === first.handle;
     };
+    if (url.pathname === "/ui/accounts/transcript-copies") {
+      const input = z.union([z.strictObject({ action: z.literal("list") }),
+        z.strictObject({ action: z.enum(["clean", "restore"]), id: z.string().uuid() })]).safeParse(body);
+      if (!input.success) { json(res, 400, { error: "accounts_args" }); return; }
+      const inventory = await ctx.accountTranscriptCopies?.(input.data, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, inventory ? 200 : 409, inventory ?? { error: "unavailable" });
+      return;
+    }
     if (url.pathname === "/ui/accounts/usage-refresh") {
       const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
       if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
@@ -4438,7 +4448,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
-  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh") return handleAccountUsageSignin(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh" || path === "/ui/accounts/transcript-copies") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 
