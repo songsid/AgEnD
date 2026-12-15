@@ -96,6 +96,22 @@ describe("M-4539 #1: Discard removes only what the person reviewed", () => {
   });
 });
 
+describe("M-4558 (Fable on #5311): the removal-time digest check alone", () => {
+  it("work added after both early checks (during the stop) keeps everything: the move re-checks the reviewed digest", async () => {
+    const w = world();
+    const ctl = w.fm.subTopics();
+    await ctl.sweep();
+    const card = ctl.pendingDeletions()[0];
+    expect(card.preview).toMatch(/^[a-f0-9]{64}$/);
+    // The stop runs after FleetManager's and the lifecycle's own checks, and before the move: only the move's check is left.
+    vi.mocked(w.fm.lifecycle.stop).mockImplementation(async () => { writeFileSync(join(w.wt, "during-stop.txt"), "written while stopping"); });
+    const r = await ctl.resolvePendingDelete("dev-sub1", "discard", card.id);
+    expect(r).toMatchObject({ error: expect.stringMatching(/uncommitted/) });
+    expect([existsSync(join(w.wt, "reviewed.txt")), existsSync(join(w.wt, "during-stop.txt"))]).toEqual([true, true]);
+    expect(w.fm.fleetConfig.instances["dev-sub1"]).toBeDefined();
+  });
+});
+
 describe("M-4539 #2: a removal the secret store would refuse refuses first", () => {
   it.each([["a discard (no worktree check)", { discardChanges: true }], ["a checked removal", {}]])("%s: nothing is stopped, cleaned up or discarded", async (_label, opts) => {
     const w = world();
