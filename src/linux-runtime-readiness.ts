@@ -1,3 +1,4 @@
+import { enrollLauncher, launcherIssue, type Launcher } from "./linux-runtime-launcher.js";
 import { profileIssue, profileDiagnostic } from "./linux-runtime-profile.js";
 /** Target side only. The local operator supplies this allowlist. Never populate
  * it from a Fleet request. A workspace is a launch location, not a sandbox. */
@@ -8,12 +9,8 @@ import { nativeProvider, parseNativeAuthResult, type NativeSandbox } from "./win
 import { linuxMachineId } from "./linux-runtime-identity.js";
 import { localLabel, validInventory, type LinuxBackend, type LinuxInventory } from "./linux-runtime-inventory.js";
 
-interface Account {
-  backend: LinuxBackend;
+interface Account extends Launcher {
   name: string;
-  executable: string;
-  /** Selected absolute path, retained locally alongside the canonical executable. */
-  launcher?: string;
   profile: string;
   writable?: boolean;
 }
@@ -39,33 +36,10 @@ function directory(path: string, privateOnly = false) {
   return path;
 }
 
-function executable(path: string) {
-  const st = lstatSync(path);
-  if (!isAbsolute(path) || realpathSync.native(path) !== path || !st.isFile() ||
-      (st.uid !== 0 && st.uid !== process.getuid?.()) || (st.mode & 0o022)) throw Error("unsafe-cli");
-  accessSync(path, constants.X_OK);
-  return path;
-}
-
-function resolveLauncher(path: string) {
-  if (!isAbsolute(path)) throw Error("unsafe-cli");
-  return realpathSync.native(path);
-}
-
-/** Explicit target-local enrollment only. Persist the returned account. Never
- * resolve a fresh pin on service startup, reconnect or a Fleet request. */
-export function enrollLinuxAccount(account: Omit<Account, "launcher">): Account {
-  const launcher = account.executable;
-  return { ...account, launcher, executable: executable(resolveLauncher(launcher)) };
-}
-
-function launcherIssue(account: Account) {
-  if (account.launcher !== undefined) {
-    try {
-      if (resolveLauncher(account.launcher) !== account.executable) return "rebind-required";
-    } catch { return "rebind-required"; }
-  }
-  try { executable(account.executable); } catch { return "cli-unavailable"; }
+/** Explicit target-local enrollment only. Persist the returned account. */
+export function enrollLinuxAccount(account: Omit<Account, "launcher" | "pin">, folder: string): Account {
+  const { backend, name, profile, writable } = account;
+  return { backend, name, profile, writable, ...enrollLauncher(backend, account.executable, folder) };
 }
 
 function profileEnv(home: string, account: Account) {
@@ -75,7 +49,7 @@ function profileEnv(home: string, account: Account) {
 
 type Status = Pick<LinuxInventory["accounts"][number], "status" | "reason" | "hint">;
 function status(home: string, account: Account, signal?: AbortSignal): Promise<Status> {
-  const reason = launcherIssue(account);
+  const reason = launcherIssue(account, "probe");
   if (reason) return Promise.resolve({ status: "missing", reason });
   const issue = profileIssue(account.backend, account.profile, process.getuid!());
   if (issue) return Promise.resolve({ status: "unknown", ...profileDiagnostic(issue) });
@@ -161,7 +135,7 @@ export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelectio
       !policy.roots.some(r => r.id === choice.root && r.writable === true))
     throw Error("unsupported-permission");
   const state = await status(policy.home, account);
-  if (state.status !== "ready") throw Error(state.reason === "rebind-required" ? state.reason : state.status);
+  if (state.status !== "ready") throw Error(state.reason?.startsWith("rebind-required") ? state.reason : state.status);
   const changed = launcherIssue(account);
   if (changed) throw Error(changed);
   try {
