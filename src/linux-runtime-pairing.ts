@@ -2,6 +2,7 @@
  * No Windows machine records, CLI requests or agent input pass through here. */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { WebSocket } from "ws";
+import { LinuxToolChannel, type LinuxToolGrant, type LinuxToolScope } from "./linux-runtime-tools.js";
 import { LinuxMachineStore, type StoredLinuxMachine } from "./linux-runtime-store.js";
 import { validInventory, type LinuxInventory } from "./linux-runtime-inventory.js";
 import { validLinuxHello, type LinuxMachine } from "./linux-runtime.js";
@@ -26,6 +27,7 @@ interface Session {
   socket: WebSocket;
   alive: boolean;
   inventory?: LinuxInventory;
+  tools?: LinuxToolChannel;
   timer: NodeJS.Timeout;
 }
 
@@ -169,6 +171,7 @@ export class LinuxPairings {
     if (!session) return;
     map.delete(id);
     clearTimeout(session.timer);
+    session.tools?.close();
     session.socket.close(code);
   }
 
@@ -195,6 +198,7 @@ export class LinuxPairings {
       const session: Session = { socket, timer, alive: true };
       this.handshakes.set(id, session);
       socket.on("close", () => {
+        session.tools?.close();
         clearTimeout(timer);
         if (this.handshakes.get(id) === session) this.handshakes.delete(id);
         if (this.sessions.get(id) === session) this.sessions.delete(id);
@@ -205,6 +209,12 @@ export class LinuxPairings {
           try {
             if (binary || !Buffer.isBuffer(data) || data.length > 8192) throw refused();
             const frame = JSON.parse(data.toString());
+            if (session.tools && frame?.type === "tool.call") {
+              void session.tools.receive(frame).catch(() => {
+                if (this.sessions.get(id) === session) this.remove(this.sessions, id, 1011);
+              });
+              return;
+            }
             if (fields(frame, ["v", "type", "inventory"]) && frame.v === RUNTIME_PROTOCOL_VERSION &&
                 frame.type === "inventory" && validInventory(frame.inventory)) {
               session.inventory = frame.inventory;
@@ -225,6 +235,14 @@ export class LinuxPairings {
           this.handshakes.delete(id);
           this.remove(this.sessions, id, 1008);
           this.sessions.set(id, session);
+          if (frame.runtimeInfo.capabilities.includes("linux-tools")) {
+            session.tools = new LinuxToolChannel(id, generation,
+              () => !this.closed && this.sessions.get(id) === session && socket.readyState === socket.OPEN,
+              json => {
+                if (socket.bufferedAmount > 1024 * 1024) throw refused();
+                socket.send(json);
+              });
+          }
           socket.send(JSON.stringify({ v: RUNTIME_PROTOCOL_VERSION, type: "welcome", machineId: id, generation }));
         } catch {
           if (this.handshakes.get(id) === session) this.remove(this.handshakes, id, 1008);
@@ -232,6 +250,13 @@ export class LinuxPairings {
         }
       });
     };
+  }
+
+  /** Fleet-only grant. A peer cannot open a scope by sending a tool frame. */
+  bindTools(scope: LinuxToolScope, grant: LinuxToolGrant) {
+    const tools = this.sessions.get(scope.machineId)?.tools;
+    if (!tools) throw refused();
+    return tools.bind(scope, grant);
   }
 
   /** A disconnected machine never advertises cached readiness. */
@@ -253,8 +278,9 @@ export class LinuxPairings {
 
   close() {
     this.closed = true;
-    for (const { timer, socket } of [...this.handshakes.values(), ...this.sessions.values()]) {
+    for (const { timer, socket, tools } of [...this.handshakes.values(), ...this.sessions.values()]) {
       clearTimeout(timer);
+      tools?.close();
       socket.terminate();
     }
     this.handshakes.clear();
