@@ -56,7 +56,8 @@ import { coredumpFilterLaunchPrefix } from "./coredump-filter.js";
 import { observeCliOomIdentity, confirmedCliOom, consecutiveSessionOoms, describeSelfOom, type SelfOomEvidence, type CliOomIdentity, type SessionOomCount } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, writeSessionOomStop, SessionOomStoppedError, sessionOomStopHint } from "./session-oom-stop.js";
 import { mcpServerState } from "./mcp-liveness.js";
-import { clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
+import { latestOpenCodeLimit, openCodePaneLimit } from "./opencode2-quota.js";
+import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
@@ -1646,6 +1647,27 @@ export class Daemon extends EventEmitter {
 
   private lastCrashAt = 0;
   private lastSpawnAt = 0;
+  private openCodeQuotaReported = -1;
+  private openCodeQuotaChecked = 0;
+
+  private checkOpenCodeLimit(previous: string, pane?: string): void {
+    if (this.backend?.binaryName !== "opencode2" || !this.lastSpawnAt || this.isPaused || this.spawning ||
+        this.openCodeQuotaReported === this.spawnGeneration || this.nativePaneLifecycle) return;
+    const now = Date.now();
+    if (previous === "idle" && now - this.openCodeQuotaChecked < 5000) return;
+    this.openCodeQuotaChecked = now;
+    const session = this.backend.getSessionId?.();
+    if (!session) return;
+    const recorded = latestOpenCodeLimit(session, this.lastSpawnAt);
+    // Only a missing/unreadable store permits the fallback, never an older
+    // failure or a later success. A resumed idle pane alone isn't a new turn.
+    const limit = recorded === undefined && previous === "working" && pane ? openCodePaneLimit(pane) : recorded;
+    if (!limit) return;
+    this.openCodeQuotaReported = this.spawnGeneration;
+    const message = t(limit === "opencode2_ultra" ? "usage.error.opencode2_ultra" : "opencode2.rate_limit");
+    this.emit("pty_error", { name:this.name, type:"quota", action:"pause", openCodeLimit:limit,
+      message, notice:message + " " + t("opencode2.wake_limit") });
+  }
   private crashTimestamps: number[] = [];
   private healthCheckPaused = false;
   private lastHealthErrorNotifyAt = 0;
@@ -7634,6 +7656,9 @@ export class Daemon extends EventEmitter {
       await this.pauseWakeTransition;
       return;
     }
+    if (reason !== "operator" && isOpenCodeLimit(readPauseReason(this.instanceDir))) {
+      throw Error(t("opencode2.wake_limit"));
+    }
     // M-4315: a credential change holds this paused agent's wake until it ends; the spawn then reads what it left.
     if (this.claudeCredentialWakeHold) { await this.claudeCredentialWakeHold; return this.wake(timeoutMs, reason); }
 
@@ -7813,6 +7838,7 @@ export class Daemon extends EventEmitter {
     // SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
     if (snapshot.state === "idle" && hasIdleSessionCheckpoint(this.backend?.binaryName)) {
       this.checkpointSessionIdInBackground();
+      this.checkOpenCodeLimit(previous, pane);
     }
 
     // #1241: the turn demonstrably continued — work observed after an idle

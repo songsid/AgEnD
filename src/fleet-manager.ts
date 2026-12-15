@@ -551,7 +551,7 @@ import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitc
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
-import { clearPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
+import { clearPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
@@ -4800,7 +4800,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               const process = this.getInstanceStatus(agent), interaction = this.getInstanceInteraction(agent);
               const reason = process === "paused" ? readPauseReason(this.getInstanceDir(agent)) : null;
               return { process, execution: this.getInstanceExecutionState(agent),
-                pauseReason: reason === "stale_auth" ? "error" : reason,
+                pauseReason: reason === "stale_auth" ? "error" : isOpenCodeLimit(reason) ? "quota" : reason,
                 waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
                   && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
             },
@@ -5085,7 +5085,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const id = binding();
     const { quotaBand } = await import("./hub/member/quota.js");
     const paused = () => this.daemons.get(agent)?.quotaPaused?.() === true
-      || this.lifecycle.isPaused(agent) && readPauseReason(this.getInstanceDir(agent)) === "quota";
+      || this.lifecycle.isPaused(agent) && ["quota","opencode2_ultra","opencode2_rate"].includes(readPauseReason(this.getInstanceDir(agent)) ?? "");
     if (!id) return { band: "unknown" };
     try {
       const snapshot = await getUsageSnapshot(false, new Set([id]));
@@ -12166,7 +12166,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const execution_state = this.getInstanceExecutionState(name);
     const interaction = this.getInstanceInteraction(name);
     const startup_phase = !this.lifecycle.isPaused(name) ? this.startupDashboard?.phase(name) : undefined;
-    return { ...(startup_phase ? { startup_phase } : {}), state: presentationState(execution_state, interaction), execution_state,
+    const quota = this.lifecycle.isPaused(name) && isOpenCodeLimit(readPauseReason(this.getInstanceDir(name)));
+    return { ...(quota ? { quota_paused:true } : {}), ...(startup_phase ? { startup_phase } : {}), state: presentationState(execution_state, interaction), execution_state,
       interaction, interaction_summary: interactionSummary(interaction) };
   }
 
@@ -25059,7 +25060,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
-        usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
+        usageHold: isOpenCodeLimit(pauseReason)
+          ? { model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : "OpenCode 2", since: pausedAt ?? 0 }
+          : this.daemons.get(name)?.usageHold?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),
@@ -29120,7 +29123,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    return rows.map(row => this.usagePanelRow(row));
+    return this.withOpenCodeAllowance(rows.map(row => this.usagePanelRow(row)));
+  }
+
+  private withOpenCodeAllowance(visible: import("./usage/providers.js").ProviderUsage[]) {
+    // Only the explicitly identified Google plan. Never attribute a generic 429
+    // to this account or mix the observation into cached subscription readings.
+    if (this.activeBackendBindings().some(([name,backend]) => backend === "opencode2" &&
+        this.lifecycle.isPaused(name) && readPauseReason(this.getInstanceDir(name)) === "opencode2_ultra")) {
+      visible.push({ id:"opencode2-ultra", name:"Google AI Ultra", backend:"opencode2", status:"error", metrics:[],
+        error:t("usage.error.opencode2_ultra"), errorI18n:{key:"usage.error.opencode2_ultra"},
+        hint:t("opencode2.wake_limit"), hintI18n:{key:"opencode2.wake_limit"} });
+    }
+    return visible;
   }
 
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {

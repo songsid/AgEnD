@@ -45,7 +45,7 @@ import { thinkingOn } from "./log-service.js";
 import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
-import { clearPausedMarker, hasPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
+import { clearPausedMarker, hasPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
@@ -1606,13 +1606,14 @@ export class InstanceLifecycle {
       fleetWide?: boolean;
       verifyQuota?: boolean;
       quotaAdvisory?: true;
+      openCodeLimit?: import("./opencode2-quota.js").OpenCodeLimit;
       skipUsageVerify?: boolean;
       /** #2872: the person's whole one-line notice, localised (posted instead of inst.notification); `message` stays for logs and webhooks. */
       notice?: string;
       inProgress?: boolean;
       pattern?: RegExp;
     }) => {
-      if (data.type === "stale_auth" && this.daemons.get(name) !== daemon) return;
+      if ((data.type === "stale_auth" || data.openCodeLimit) && this.daemons.get(name) !== daemon) return;
       this.ctx.eventLog?.insert(name, "pty_error", { type: data.type, action: data.action });
       this.ctx.logger.warn({ name, errorType: data.type, action: data.action }, `PTY error: ${data.message}`);
 
@@ -1877,7 +1878,8 @@ export class InstanceLifecycle {
         } else {
           // The marker must say auth (2b never auto-wakes a login failure); any
           // other pause-action error is an error pause, not an operator one.
-          const reason: PauseReason = data.type === "stale_auth" ? "stale_auth" : data.type === "auth_error" ? "auth" : data.type === "quota" ? "quota" : "error";
+          const reason: PauseReason = launchedBackend === "opencode2" && isOpenCodeLimit(data.openCodeLimit) ? data.openCodeLimit
+            : data.type === "stale_auth" ? "stale_auth" : data.type === "auth_error" ? "auth" : data.type === "quota" ? "quota" : "error";
           void this.pause(name, reason)
             .catch(err => this.ctx.logger.warn({ err, name }, "auth-error pause failed"))
             .finally(() => { if (!this.isPaused(name)) daemon.requestPauseWhenIdle({ reason }); });
@@ -2459,6 +2461,9 @@ export class InstanceLifecycle {
 
   private async wakeInTransition(name: string, timeoutMs: number, wakeReason: WakeReason, transition: TransitionHandle): Promise<void> {
     assertNoSessionOomStop(this.ctx.getInstanceDir(name));
+    if (wakeReason !== "operator" && this.isPaused(name) && isOpenCodeLimit(readPauseReason(this.ctx.getInstanceDir(name)))) {
+      throw Error(t("opencode2.wake_limit"));
+    }
     const epoch = this.epochOf(name);
     let daemon = this.daemons.get(name);
     if (daemon?.waitForPauseWakeTransition) {
