@@ -702,6 +702,9 @@ function noteRoomChanged(d) {
   if (d.removed === true) {
     if (!s.rooms.some((r) => r.id === d.roomId)) return;
     stampRow(d.roomId);
+    // Prism on #5287: its unsent files and draft go too — not the room open here (its page's closed effect does that,
+    // and its banner says why).
+    if (roomParam() !== d.roomId) releaseRoomDraft(d.roomId, signedInAs());
     roomsStore.set({ rooms: roomParam() === d.roomId ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, hiddenFromList: true } : r)) : s.rooms.filter((r) => r.id !== d.roomId) });
     return;
   }
@@ -754,7 +757,15 @@ export function refreshRooms() {
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
     if (refused && groupsOn) { roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
-    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+    // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
+    const rooms = r.ok ? keepNewer(r.rooms || [], since) : null;
+    // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
+    // draft too — judged on that same reconciled list, so a room added while the read was out keeps its draft.
+    if (rooms) {
+      const now = new Set(rooms.map((x) => x && x.id)), who = signedInAs();
+      for (const was of roomsStore.get().rooms || []) if (was && !now.has(was.id) && was.id !== roomParam()) releaseRoomDraft(was.id, who);
+    }
+    roomsStore.set(r.ok ? { loaded: true, rooms, hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
   }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
     .finally(() => { if (roomsReading === read) roomsReading = null; });
   roomsReading = read;
@@ -769,11 +780,28 @@ async function refreshRoomsAfterWrite() {
   await refreshRooms();
 }
 async function removeChat(room) {
+  // Prism on #5287: the sign-in this removal belongs to, taken before the request — a completion that lands after the
+  // session changed (signed out, renewed with a new CSRF) touches nothing of the new one.
+  const who = signedInAs();
   const result = await hubClient().updateRoom(room.id, room.assistant ? { assistantChatHidden: true } : { hideChatGrant: room.grantId });
-  if (!result.ok) { toast(errText(result), false); return; }
+  if (!result.ok) { if (signedInAs() === who) toast(errText(result), false); return; }
+  // M-4523 (Carbon on #5287): its unsent files and draft go with it.
+  releaseRoomDraft(room.id, who);
   await refreshRoomsAfterWrite();
-  if (roomParam() === room.id) navigate("/ui/hub");
+  if (who && signedInAs() === who && roomParam() === room.id) navigate("/ui/hub");
 }
+/**
+ * M-4523 (Carbon, Prism on #5287): a chat gone from me — removed here, removed by the Hub, or missing from an
+ * authoritative list read — takes its unsent files and draft with it (a held reload with no chip to remove, otherwise).
+ * Only under the sign-in `who` it belongs to, and only while that sign-in is still this page's. Through the namespaces:
+ * an older module a tab kept has neither call.
+ */
+function releaseRoomDraft(roomId, who) {
+  if (!who || signedInAs() !== who || typeof roomId !== "string") return;
+  for (const kind of ["room", "ask"]) { hubRoomThread.forgetHubRoomFiles?.(`${kind}\n${who}\n${roomId}`); hubComposer.clearHubDraft?.(`${kind}\n${who}\n${roomId}`); }
+}
+/** Tests only: this page's Hub session as if read now (a renewal: the same login, a new CSRF). */
+export function setHubSessionForTests(next) { setSession(next); }
 // M-4116: what this page learned about a room's unread after a list read started is newer than that read's answer. Each
 // change is stamped with a counter (not a clock) in `unreadAt`, and every source of the Hub's own count in `seenAt`: a
 // stream count when it arrives, a list read at its START (it may carry anything the Hub had from then on). A list read

@@ -14,16 +14,20 @@ const CSS = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", 
 const PHONE = "@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
 
 describe("a Hub chat's toasts (M-3645)", () => {
-  it("stand in the chat head's band, desk and phone — not in a corner over Send, not under a Fleet header's height", () => {
-    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts { top: var(--s-1); bottom: auto; }");
-    expect(CSS).toContain(`${PHONE} { .shell:has(.hub-chat-head) .toasts { top: calc(env(safe-area-inset-top) + var(--s-3)); } }`);
+  // M-4523 (M-4431 item 13): in the head's band a toast covered the head's buttons (the bell, ⋯) — it comes in under the
+  // head now, as the Fleet chat's does (still never over Send).
+  it("stand under the chat head, desk and phone — not in a corner over Send, not over the head's buttons", () => {
+    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts { top: calc(var(--header-h, 52px) + var(--s-2)); bottom: auto; }");
+    expect(CSS).toContain(`${PHONE} { .shell:has(.hub-chat-head) .toasts { top: calc(env(safe-area-inset-top) + var(--header-h, 52px) + var(--s-2)); } }`);
+    expect(CSS, "never back in the head's band").not.toContain(".shell:has(.hub-chat-head) .toasts { top: var(--s-1);");
     // The phone's own rule (under a Fleet page's header) comes first and is less specific: the Hub chat's rule wins there.
     expect(CSS.indexOf("  .toasts { top: calc(60px + env(safe-area-inset-top));")).toBeLessThan(CSS.indexOf(".shell:has(.hub-chat-head) .toasts {"));
   });
 
   it("a confirmation is one line and the newest only; an error or a source's details keep every line and stay", () => {
     expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }");
-    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(:last-child) { display: none; }");
+    // M-4523 (Neon on #5287): a toast with an action (Undo) is never hidden by a later confirmation during its window.
+    expect(CSS).toContain(".shell:has(.hub-chat-head) .toasts > .toast.ok:not(.toast-detail):not(.toast-with-action):not(:last-child) { display: none; }");
     expect(CSS, "an error never gives way").not.toMatch(/\.hub-chat-head\) \.toasts > \.toast(\.err)?:not\(:last-child\)/);
   });
 
