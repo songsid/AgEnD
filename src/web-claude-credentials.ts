@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { evaluateWebRequest } from "./web-auth.js";
 import type { WebApiContext } from "./web-api.js";
-import { classifyWebPeer } from "./authority/web-authority.js";
+import { classifyWebPeer, hostSessionHere } from "./authority/web-authority.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { readBoundedWebBody } from "./web-body.js";
 import { ClaudeCredentialError, type ClaudeCredentialKind, type ClaudeCredentialMetadata, type CredentialActor } from "./claude-credential-vault.js";
@@ -35,22 +35,35 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
   res.setHeader("Cache-Control", "private, no-store"); res.setHeader("X-Content-Type-Options", "nosniff");
   const method = req.method ?? "GET", action = setupToken?"setup-token":method === "PUT" ? "set-or-replace" : method === "DELETE" ? "remove" : method === "POST" ? "select-subscription" : "read";
   const audit = (actor: CredentialActor | null, outcome: string) => { try { ctx.auditClaudeCredential?.(actor, action, outcome); } catch { /* refusal stays refused even if storage is unavailable */ } };
-  const who = (): { handle: string; actor: CredentialActor } | null => {
+  const who = (): { handle: string; actor: CredentialActor; setupTokenOnly?: true } | null => {
     if (gatewayRequestContext(req) || classifyWebPeer(req) !== "loopback") return null;
     const v = evaluateWebRequest(req, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
     if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
     // contactActor uses the existing current web-authority + adapter-admin proof (host operator included).
-    const person = ctx.contactActor?.(req, url); if (!person) return null;
+    const person = ctx.contactActor?.(req, url);
+    if (!person) {
+      // A host-code session on a chat Fleet is not a verified chat actor.
+      // Recheck its direct local proof here and on every owner.current() call.
+      if ((setupToken ? method === "POST" : method === "GET") && hostSessionHere(v.session, req)) {
+        return { handle: v.session.handle, actor: { adapterId: "host", userId: "operator" }, setupTokenOnly: true };
+      }
+      return null;
+    }
     return { handle: v.session.handle, actor: { adapterId: person.adapterId, userId: person.userId } };
   };
   const first = who();
-  if (!first) { if (method !== "GET") audit(null, "local-verified-admin-required"); json(res, 403, { error: "credential_local_verified_required" }); return true; }
+  if (!first) {
+    if (method !== "GET") audit(null, "local-verified-admin-required");
+    const local = !gatewayRequestContext(req) && classifyWebPeer(req) === "loopback";
+    json(res, 403, { error: "credential_local_verified_required", ...(method === "GET" && local ? { verificationRequired: true } : {}) });
+    return true;
+  }
   if (!ctx.claudeCredentialMetadata || !ctx.writeClaudeCredential) { json(res, 503, { error: "credential_unavailable" }); return true; }
   if (method === "GET"&&!setupToken) {
     try {
       if ([...url.searchParams.keys()].some(k => k !== "profile") || url.searchParams.getAll("profile").length > 1) throw new ClaudeCredentialError("invalid");
       const parsed = profileSchema.safeParse(url.searchParams.get("profile")); if (!parsed.success) throw new ClaudeCredentialError("invalid");
-      json(res, 200, { credential: ctx.claudeCredentialMetadata(parsed.data), ...(ctx.claudeEnvToken?.(parsed.data) ? { envSetupToken: true } : {}),...(ctx.claudeCredentialConsumers?{consumers:ctx.claudeCredentialConsumers(parsed.data)}:{}) });
+      json(res, 200, { ...(first.setupTokenOnly ? { setupTokenOnly: true } : {}), credential: ctx.claudeCredentialMetadata(parsed.data), ...(ctx.claudeEnvToken?.(parsed.data) ? { envSetupToken: true } : {}),...(ctx.claudeCredentialConsumers?{consumers:ctx.claudeCredentialConsumers(parsed.data)}:{}) });
     } catch (e) { const code = e instanceof ClaudeCredentialError ? e.code : "unavailable"; json(res, status[code], { error: "credential_" + code }); }
     return true;
   }
