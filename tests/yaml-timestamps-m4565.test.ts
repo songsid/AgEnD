@@ -45,12 +45,14 @@ describe("M-4565 fleet.yaml times read back as text", () => {
     ].join("\n");
     const configPath = join(home, "fleet.yaml");
     writeFileSync(configPath, ["instances:", "  dev:", `    working_directory: ${join(home, "w")}`,
-      "  dev-sub1:", child("A", "2026-12-15T01:00:00.000Z"), "  dev-sub2:", child("B", "2026-12-15T02:00:00.000Z")].join("\n") + "\n");
+      // dev-sub1 is titled with a bare date, as the Fleet writes it (unquoted): its record's title used to come back a Date
+      // (GrokCore on M-4571: finishClose then threw on it).
+      "  dev-sub1:", child("2026-12-15", "2026-12-15T01:00:00.000Z"), "  dev-sub2:", child("B", "2026-12-15T02:00:00.000Z")].join("\n") + "\n");
     const fm = new FleetManager(home) as any;
     fm.loadConfig(configPath);
     vi.spyOn(fm, "saveFleetConfig").mockImplementation(() => {});
     const record = fm.fleetConfig.instances["dev-sub1"].sub_topic;
-    expect([typeof record.started_at, typeof record.archived_at]).toEqual(["string", "string"]);
+    expect([typeof record.started_at, typeof record.archived_at, record.title]).toEqual(["string", "string", "2026-12-15"]);
     const warn = vi.spyOn(fm.logger, "warn");
     // A fixed clock (Prism on #5328): both archived within retention, so both stay and are sorted together.
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T12:00:00.000Z"));
