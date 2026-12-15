@@ -105,6 +105,22 @@ describe("a turn an earlier daemon never finished", () => {
     expect(c.interrupted, "told twice").toEqual([]);
   }, 30000);
 
+  it("the person is told even though the lifecycle listens only after the start has returned (its real order)", async () => {
+    const dir = tmp();
+    await leftBehind(dir, web("work #slow", "web-0005"));
+    const state = tmp();
+    let runner!: AcpRunner;
+    new AcpAdapter({ profile: { ...AGY_PROFILE, args: () => [FAKE] }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger,
+      env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: "1.5.9" },
+      makeRunner: a => (runner = new AcpRunner(a, { name: "worker", config: { working_directory: dir, backend: "antigravity", cli_adapter: "acp" } as InstanceConfig, instanceDir: dir, topicMode: true, backend: "antigravity", logger })) });
+    runners.push(runner);
+    await runner.start();                                                       // nobody listens yet
+    const heard: any[] = [];
+    runner.on("human_turn_interrupted", d => heard.push(d));                   // as InstanceLifecycle attaches it, after start()
+    await settle(() => heard.length > 0, 3000);
+    expect(heard.map(d => d.messageId), "the notice was raised before anyone listened").toEqual(["web-0005"]);
+  }, 30000);
+
   it("another instance's delivery: its sender gets one notice from AgEnD through the outbox, keyed by the turn", async () => {
     const dir = tmp();
     const written = JSON.parse(await leftBehind(dir, fromInstance("work #slow")));

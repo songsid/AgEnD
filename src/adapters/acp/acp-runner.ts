@@ -1348,12 +1348,25 @@ export class AcpRunner extends EventEmitter {
     if (!record) return;
     this.log.warn({ name: this.name, turnId: record.turnId, startedAt: record.startedAt, person: !!record.person, instance: record.instance?.from ?? null },
       "acp: a turn an earlier daemon began never ended; telling its sender that the reply may be lost");
-    if (record.person) this.emit("human_turn_interrupted", { ...record.person, startedAt: record.startedAt });
+    if (record.person) this.emitWhenHeard("human_turn_interrupted", { ...record.person, startedAt: record.startedAt });
     if (record.instance) {
       const text = t("acp.turn_interrupted_instance", this.name, new Date(record.startedAt).toISOString());
       try { this.outbox?.admitSystemNotice(record.instance.from, `acp-turn-interrupted:${this.name}:${record.turnId}`, text); }
       catch (err) { this.log.warn({ name: this.name, error: (err as Error).message }, "acp: could not tell the sending instance its message's turn was lost"); }
     }
+  }
+
+  /**
+   * The lifecycle attaches its handlers only after `start()` has returned, so an event raised during the start would reach nobody: it is sent
+   * as soon as someone listens (checked every 200 ms), and after a minute regardless.
+   */
+  private emitWhenHeard(event: string, data: object): void {
+    let tries = 0;
+    const send = (): void => {
+      if (this.listenerCount(event) > 0 || ++tries > 300) { this.emit(event, data); return; }
+      const timer = setTimeout(send, 200); timer.unref?.();
+    };
+    send();
   }
 
   /** The agent is gone or going: a turn in flight cannot finish. */
