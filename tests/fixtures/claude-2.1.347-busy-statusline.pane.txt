@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.347
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /scratch/rig-m4594/w/p347
+
+
+❯ hello from the audit
+
+● mock reply 1
+
+✻ Cooked for 0s · done 9:09 PM
+
+❯ SLOW turn please
+
+●
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✽ Whisking… (1s · ↓ 5 tokens)
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── audit ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ok
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
