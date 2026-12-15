@@ -2546,6 +2546,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hostAlertSettingsFailed = false;
   /** M-4276: the WSL version, read at start and once a day (each wsl.exe run is itself a Windows program WSL < 3.0.1 can spin on). */
   private wslVersionWatch: WslVersionWatch | null = null;
+  private hostMonitoringStart: NodeJS.Timeout | null = null;
+  private cancelHostMonitoringStart(): void {
+    if (this.hostMonitoringStart) clearTimeout(this.hostMonitoringStart);
+    this.hostMonitoringStart = null;
+  }
   private startHostMonitoringRuntime(): void {
     if (!this.wslVersionWatch && isWsl()) this.wslVersionWatch = new WslVersionWatch();
     this.wslVersionWatch?.start();   // once: later starts (and every single-instance start) find it running
@@ -2594,7 +2599,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     writeHostAlertSettings(this.dataDir,next);this.hostAlertConfig=next;this.hostAlertSettingsFailed=false;this.hostAlerts?.configure(this.fleetConfig?.monitoring?.enabled===true,next);return this.hostAlertSettings();
   }
   hostAlertAction(key:string,revision:number,actor:string,snoozeMs?:number):Promise<boolean>{return this.hostAlerts?.act(key,revision,actor,snoozeMs)??Promise.resolve(false);}
+  // Fleet-local receipt, separate from the backwards-compatible YAML and disposable history.
+  private monitoringSuggestionFile(): string { return join(this.dataDir, 'host-monitoring-suggestion-dismissed'); }
+  hostMonitoringSuggested(): boolean {
+    return this.hostMonitoringAvailable() && this.fleetConfig?.monitoring?.enabled === false && !existsSync(this.monitoringSuggestionFile());
+  }
+  private recordMonitoringDecision(): void {
+    atomicWriteFileSync(this.monitoringSuggestionFile(), '1\n', { mode: 0o600 });
+  }
+  dismissHostMonitoringSuggestion(): void {
+    this.recordMonitoringDecision();
+    this.needsYou?.poke();
+  }
   private hostNeedsYouItems(): import('./needs-you.js').NeedsYouItem[] {
+    if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
+      instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
     if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:'Host alerts unavailable. Open Host health.',since:0}];
     return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:`${record.level}: ${record.kind}`,since:record.openedAt,hostAlert:record}));
@@ -2616,7 +2635,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!validMonitoringDrive(nextDrive)) throw Error('invalid_monitoring_drive');
       writeHostMonitoringDrive(this.dataDir, nextDrive);
     }
+    // Persist before enabling so a successful choice survives a later YAML opt-out.
+    let recorded = false;
     try {
+      if (patch.enabled === true && this.hostMonitoringSuggested()) {
+        this.recordMonitoringDecision();
+        recorded = true;
+      }
       this.fleetConfig.monitoring = monitoringConfig({ ...monitoringConfig(previous), ...patch });
       this.saveFleetConfig([
         ...Object.entries(this.fleetConfig.monitoring).map(([key, value]) => ({ path: ['monitoring', key], value })),
@@ -2624,9 +2649,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ]);
     } catch (error) {
       this.fleetConfig.monitoring = previous;
+      if (recorded) rmSync(this.monitoringSuggestionFile(), { force: true });
       if (change) writeHostMonitoringDrive(this.dataDir, oldDrive ?? '');
       throw error;
     }
+    // A manual opt-out is already a decision. Never block turning off.
+    if (previous?.enabled && this.hostMonitoringSuggested()) {
+      try { this.recordMonitoringDecision(); }
+      catch (error) { this.logger.warn({error}, 'Could not record monitoring opt-out'); }
+    }
+    this.needsYou?.poke();
     return this.hostMonitoringSettings();
   }
 
@@ -14465,7 +14497,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // CLI single-instance cold starts bypass startAll. Start diagnostics before
     // any lifecycle/wake work; a shutdown must not revive the stopped sampler.
-    if (!this.shuttingDown) { this.memoryPressure?.start(); this.startHostMonitoringRuntime(); }
+    if (!this.shuttingDown) {
+      this.memoryPressure?.start();
+      // Only a standalone CLI start owns diagnostics. Fleet starts (including
+      // agents launched during boot) share the deferred start below.
+      if (!this.startupMemoryDeadline && !this.startupComplete) this.startHostMonitoringRuntime();
+    }
     // Any start supersedes a pending automatic retry (it would otherwise fire
     // into a running instance — harmless, but noisy — or race this start).
     this.cancelStartupRetry(name);
@@ -17154,6 +17191,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Start all instances from fleet config */
   async startAll(configPath: string): Promise<void> {
+    this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
@@ -17177,6 +17215,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch (err) { this.logger.warn({ err: (err as Error).message }, "SQLite write attribution could not be installed"); }
     try {
       await this.startAllWithinDeadline(configPath, deadline);
+      // Wait until chat startup, the dashboard, update recovery and READY have
+      // finished before opening history or taking even the first disk sample.
+      if (this.startupMemoryDeadline === deadline && this.startupComplete && !this.shuttingDown) {
+        this.hostMonitoringStart = setTimeout(() => {
+          this.hostMonitoringStart = null;
+          if (!this.startupComplete || this.shuttingDown) return;
+          try {
+            this.startHostMonitoringRuntime();
+            if (this.hostMonitoringSuggested()) this.needsYou?.poke();
+          } catch (err) {
+            this.logger.warn({ err }, "Host monitoring could not start");
+          }
+        }, 5_000);
+        this.hostMonitoringStart.unref();
+      }
     } finally {
       deadline.stop();
       if (this.startupMemoryDeadline === deadline) {
@@ -17250,7 +17303,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Must run before the first General/CLI spawn: pressure can hold startup.
     // Logs remain available even before the adapters and health listener exist.
     this.memoryPressure.start();
-    this.startHostMonitoringRuntime();
     // #2910: a web-only fleet's agents run in topic mode too (their cross-instance tools work; the dashboard is their place).
     const topicMode = daemonTopicMode(fleet);
 
@@ -34592,6 +34644,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.requestContextCollectionTimer = undefined;
     this.requestContextAdmission?.changed();
     try { this.updateCard?.close(); } catch { /* stopping */ }
+    this.cancelHostMonitoringStart();
     this.hostMonitor?.stop(); this.wslVersionWatch?.stop();
     this.stopQuotaObserver?.(); this.stopQuotaObserver = null;
     const quotaNoticesStopped = this.quotaNotices?.stop();

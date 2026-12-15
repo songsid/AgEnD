@@ -327,6 +327,8 @@ export interface SettingsApiContext extends AppShellContext {
   hostMonitoringPlatform?():import('./host-monitoring.js').MonitoringPlatform;
   hostAlertSettings?():import('./host-monitoring-alert-settings.js').HostAlertSettings;
   saveHostAlertSettings?(input:unknown):import('./host-monitoring-alert-settings.js').HostAlertSettings;
+  hostMonitoringSuggested?(): boolean;
+  dismissHostMonitoringSuggestion?(): void;
   hostMonitoringSettings?(): import('./host-monitoring-config.js').HostMonitoringConfig;
   saveHostMonitoringSettings?(patch: Partial<import('./host-monitoring-config.js').HostMonitoringConfig>): import('./host-monitoring-config.js').HostMonitoringConfig;
   /** Refresh managed guidance and web clients after a committed experimental setting change. */
@@ -893,6 +895,7 @@ export function handleSettingsRequest(
       host_monitoring: ctx.hostMonitoringAvailable?.() === true,
       host_monitoring_page: HOST_MONITORING_PAGE_AVAILABLE,
       host_monitoring_agents: true,
+      host_monitoring_suggestion: ctx.hostMonitoringSuggested?.() === true,
       host_clock: hostClockSupported(ctx.hostClockDeps?.().platform ?? process.platform),   // M-4267: Linux (WSL too) only
       ...(ctx.hostAlertSettings?{host_alert_defaults:hostAlertDefaults(monitorPlatform),host_monitoring_platform:monitorPlatform}:{}),
       reply_triggers_default: DEFAULT_REPLY_TRIGGERS,
@@ -1908,6 +1911,12 @@ export function handleSettingsRequest(
       try { body = JSON.parse(buf.toString("utf8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
       const parsed = parseMonitoringSettings(body);
       if ("error" in parsed) return json(res, 400, { error: parsed.error });
+      if (parsed.suggestion && !ctx.hostMonitoringSuggested?.()) return json(res, 409, {error:'suggestion_unavailable'});
+      if (parsed.suggestion === 'dismiss') {
+        try { settingsWrite(req, () => ctx.dismissHostMonitoringSuggestion!()); }
+        catch { return json(res, 500, {error:'monitoring_save_failed'}); }
+        return json(res, 200, {ok:true});
+      }
       const monitoring = { ...monitoringConfig(cfg.monitoring), ...parsed.patch };
       if (monitoring.enabled && ctx.hostMonitoringAvailable?.() !== true) return json(res, 409, { error: "monitoring_unavailable" });
       const before = validateFleet(cfg), after = validateFleet({ ...cfg, monitoring });

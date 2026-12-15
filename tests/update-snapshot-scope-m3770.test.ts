@@ -7,7 +7,7 @@ import { classify, rollbackEligible, WRITER_INVENTORY, type Writer } from "../sr
 
 describe("M-3770 §5.1: the scope", () => {
   it("includes everything not on the exclude list — the Hub, the databases, fleet.yaml, instances' state", () => {
-    for (const rel of ["fleet.yaml", "events.db", "events.db-wal", "scheduler.db", "hub", "hub/hub.db", "instances/a/session.jsonl", "classicBot.yaml", "web-themes.json", "marks.json"]) {
+    for (const rel of ["fleet.yaml", "events.db", "events.db-wal", "scheduler.db", "hub", "hub/hub.db", "instances/a/session.jsonl", "classicBot.yaml", "web-themes.json", "marks.json", "host-monitoring-suggestion-dismissed"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });

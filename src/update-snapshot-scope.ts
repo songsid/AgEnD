@@ -138,6 +138,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("cache-codex-rollouts.json", "pre-commit", "cache service's codex rollout metadata; unknown entries are skipped (cache-service)", { olderBuildRebuilds: true }),
   home("usage-last-good.json", "pre-commit", "usage last-good rows; another version or shape is ignored (usage-api loadLastGood)", { olderBuildRebuilds: true }),
   // ── Ordinary operation (post-commit) ──
+  home("host-monitoring-suggestion-dismissed", "post-commit", "Settings decision on the host monitoring suggestion"),
   home("workspaces", "post-commit", "agent launch (the agents' working directories)"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
