@@ -2,7 +2,7 @@
  * socket and a local policy. No listener, login, pairing or service startup. */
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
-import { linuxAdapters, linuxMachineId } from "./linux-runtime.js";
+import { linuxAdapters, linuxMachineId } from "./linux-runtime-identity.js";
 import { localLabel } from "./linux-runtime-inventory.js";
 import { linuxInventory, type LinuxPolicy } from "./linux-runtime-readiness.js";
 import { startLinuxExec, type LinuxExecInput } from "./linux-runtime-exec.js";
@@ -49,6 +49,7 @@ interface Connection {
   generation: number;
   phase: "welcome" | "sync" | "probing" | "ready";
   pending: Map<string, string>;
+  probes: AbortController;
 }
 
 const common = ["v", "type", "machineId", "generation"];
@@ -57,6 +58,13 @@ export class LinuxTurnWorker {
   private readonly policy: LinuxPolicy;
   private readonly bootId = randomUUID();
   private link?: Connection;
+  private readonly running = new Set<Promise<LinuxReceipt>>();
+
+  /** After detaching, leave the journal open until every cancelled runner
+   * has recorded its outcome, including an unconfirmed stop. */
+  async drain() {
+    await Promise.allSettled(this.running);
+  }
 
   constructor(private readonly turns: LinuxTurns, policy: LinuxPolicy) {
     this.policy = structuredClone(policy);
@@ -64,7 +72,7 @@ export class LinuxTurnWorker {
 
   attach(socket: WebSocket, environment: "native" | "wsl2") {
     if (this.link || socket.readyState !== socket.OPEN || !linuxMachineId(this.policy.machineId)) throw invalid();
-    const link: Connection = { socket, generation: 0, phase: "welcome", pending: new Map() };
+    const link: Connection = { socket, generation: 0, phase: "welcome", pending: new Map(), probes: new AbortController() };
     this.link = link;
     socket.once("close", () => this.drop(link));
     socket.on("error", () => this.drop(link));
@@ -87,6 +95,7 @@ export class LinuxTurnWorker {
   private drop(link: Connection) {
     if (this.link !== link) return;
     this.link = undefined;
+    link.probes.abort();
     if (link.generation) this.turns.disconnect(link.generation);
     link.socket.terminate();
   }
@@ -154,12 +163,14 @@ export class LinuxTurnWorker {
       if (text) this.send(link, "turn.text", { agentId, requestId, sequence: ++sequence, text });
     });
     link.pending.set(requestId, agentId);
-    void result.then(receipt => this.finish(receipt, link)).catch(() => this.drop(link));
+    this.running.add(result);
+    void result.then(receipt => this.finish(receipt, link)).catch(() => this.drop(link))
+      .finally(() => this.running.delete(result));
     this.send(link, "turn.accepted", { agentId, requestId });
   }
 
   private async sync(link: Connection, pending: LinuxTurnId[]) {
-    const inventory = await linuxInventory(this.policy);
+    const inventory = await linuxInventory(this.policy, link.probes.signal);
     if (this.link !== link) return;
     // Read after the asynchronous probe so a prior process that settled
     // during reconnect cannot leave a stale reservation.

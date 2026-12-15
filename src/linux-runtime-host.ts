@@ -22,7 +22,7 @@ export function diagnoseLinux(h: LinuxHost, packageBytes: number) {
     ?.slice(name.length + 1).replace(/^["']|["']$/g, "");
   const distro = field("ID"), version = field("VERSION_ID");
   const wsl = /microsoft|wsl/i.test(h.kernel);
-  const environment = wsl ? "wsl2" : "native";
+  const environment: "wsl2" | "native" = wsl ? "wsl2" : "native";
   const [major, minor] = h.node.split(".").map(Number);
   const checks = {
     platform: h.platform === "linux" && h.arch === "x64",

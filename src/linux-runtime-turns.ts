@@ -4,7 +4,7 @@
 import { closeSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { linuxMachineId } from "./linux-runtime.js";
+import { linuxMachineId } from "./linux-runtime-identity.js";
 
 export interface LinuxTurnId { requestId: string; agentId: string }
 type End = "completed" | "cancelled" | "failed";

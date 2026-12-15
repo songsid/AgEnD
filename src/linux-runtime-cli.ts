@@ -1,3 +1,4 @@
+import { installedWorker } from "./linux-runtime-binding.js";
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { diagnoseLinux, localHost, probeFleet, systemctl } from "./linux-runtime-host.js";
@@ -18,7 +19,7 @@ async function main(args: string[]) {
   }
   if (!commands.includes(command) || args.length !== (command === "install" ? 3 : 2))
     return { ok: false, error: "usage", commands: ["--version", "doctor", ...commands] };
-  return serviceCommand({ home: userInfo().homedir, node: process.execPath, host: localHost(), manage: systemctl, bundle },
+  return serviceCommand({ home: userInfo().homedir, node: process.execPath, host: localHost(), manage: systemctl, bundle, worker: installedWorker },
     command, profile, digest);
 }
 

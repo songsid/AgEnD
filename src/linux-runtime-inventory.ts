@@ -1,4 +1,5 @@
-import { linuxAdapters, type LinuxRuntimeTarget } from "./linux-runtime.js";
+import type { LinuxRuntimeTarget } from "./linux-runtime.js";
+import { linuxAdapters } from "./linux-runtime-identity.js";
 
 export type LinuxBackend = LinuxRuntimeTarget["backend"];
 export interface LinuxInventory {
