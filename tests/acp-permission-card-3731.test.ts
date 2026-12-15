@@ -15,6 +15,7 @@ import { IpcClient } from "../src/channel/ipc-bridge.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale, t } from "../src/locale.js";
 import { remoteCardPrompt } from "../src/remote-card-prompt.js";
+import { maskSecrets } from "../src/log-steps.js";
 import type { InstanceConfig } from "../src/types.js";
 
 const FAKE = join(import.meta.dirname, "fixtures", "acp", "fake-acp-agent.mjs");
@@ -183,28 +184,45 @@ describe("the card's text", () => {
     expect(permissionQuestion({ title: "t", subject: "a\n\n   b" })).toBe("Permission request: t — a b");
   });
   // The protocol PR's review: the card was built from the CLI's raw tool data with the chat bubble's masking, which misses what the
-  // steps' masking catches (an xai- key, a --password value). The card now reads the step, so every place it is posted is masked alike.
-  const SECRET_COMMAND = "curl -u bot --password hunter2secretpw https://x.example/?k=xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ";
-  const leaks = (text: string) => /hunter2secretpw|xai-abcdefgh/.test(text);
-  const askWithSecret = (h: Awaited<ReturnType<typeof setup>>) => h.runner.steps.apply({ kind: "permission", requestId: "s1",
-    tool: { toolCallId: "c1", title: SECRET_COMMAND, kind: "execute", rawInput: { command: SECRET_COMMAND } },
+  // steps' masking catches. The card now reads the step, so every place it is posted is masked alike. Each shape: a command and the
+  // part of it that must not reach any card.
+  const SHAPES: ReadonlyArray<readonly [string, string]> = [
+    ["curl -u bot --password hunter2secretpw https://x.example/?k=xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", "hunter2secretpw"],
+    ["echo xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", "xai-abcdefgh"],
+    ["GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api user", "ghp_abcdefghij"],
+    ["curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U' https://x.example", "eyJzdWIi"],
+    ["AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls", "wJalrXUtnFEMI"],
+    ["git clone https://deploy:Hunter2Secret99@git.example.com/r.git", "Hunter2Secret99"],
+    ["ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 claude -p hi", "sk-ant-api03-abc"],
+    ["npm publish --token=npm_abcdefghijklmnopqrstuvwxyz0123456789", "npm_abcdefghij"],
+    ["mysql -u root -pMyDbPassw0rdX9 shop", "MyDbPassw0rdX9"],
+  ];
+  const ask = (h: Awaited<ReturnType<typeof setup>>, cmd: string, n: number) => h.runner.steps.apply({ kind: "permission", requestId: `s${n}`,
+    tool: { toolCallId: `c${n}`, title: cmd, kind: "execute", rawInput: { command: cmd } },
     options: [{ id: "allow", name: "Allow", kind: "allow_once" }, { id: "deny", name: "Deny", kind: "reject_once" }] }, 1);
-  it.each(["telegram", "discord"] as const)("a token on the command line is in no %s card", async type => {
+  /** One shape at a time: its card is posted, checked, and its request retired so the next one is put up. */
+  async function eachShape(h: Awaited<ReturnType<typeof setup>>, posted: () => number, shown: () => string) {
+    for (const [n, [cmd, secret]] of SHAPES.entries()) {
+      ask(h, cmd, n);
+      await until(() => posted() === n + 1, 6000, `the card for shape ${n}`);
+      const text = shown();
+      expect(text.includes(secret), `shape ${n} (${cmd.split(" ")[0]}) reached a card`).toBe(false);
+      expect(text).toContain("[REDACTED]");
+      h.runner.steps.resolvePermission(h.runner.steps.pendingPermissions()[0]!.stepId, "denied");
+    }
+  }
+  it.each(["telegram", "discord"] as const)("no secret on the command line reaches a %s card (nine shapes)", async type => {
     const h = await setup(type);
-    askWithSecret(h);
-    await until(() => h.adapter.notifyAlert.mock.calls.length === 1, 6000, "the card");
-    expect(leaks(JSON.stringify(h.adapter.notifyAlert.mock.calls))).toBe(false);
-    expect(leaks(h.posted[0].question)).toBe(false);
-    expect(h.posted[0].question).toContain("[REDACTED]");
-    expect(leaks(JSON.stringify(h.fm.listWebPrompts()))).toBe(false);
-  }, 15000);
-  it("a token on the command line is in no card on a web-only fleet (Needs you)", async () => {
+    await eachShape(h, () => h.adapter.notifyAlert.mock.calls.length, () => JSON.stringify(h.adapter.notifyAlert.mock.calls.at(-1)) + JSON.stringify(h.posted.at(-1)));
+  }, 30000);
+  it("no secret on the command line reaches a card on a web-only fleet (Needs you, nine shapes)", async () => {
     const h = await setup("web");
-    askWithSecret(h);
-    await until(() => h.fm.listWebPrompts().length === 1, 6000, "the card");
-    expect(leaks(JSON.stringify(h.fm.listWebPrompts()))).toBe(false);
-    expect(JSON.stringify(h.fm.listWebPrompts())).toContain("[REDACTED]");
-  }, 15000);
+    await eachShape(h, () => h.posted.length, () => JSON.stringify(h.fm.listWebPrompts()) + JSON.stringify(h.posted.at(-1)));
+  }, 30000);
+  it("the mysql password rule leaves ordinary -p flags alone", () => {
+    for (const plain of ["mkdir -p build/out", "ssh -p 8080 host", "gcc -pthread a.c", "mysql -P3306 -u root -p shop", "echo mysql; mkdir -p x"]) expect(maskSecrets(plain)).toBe(plain);
+    expect(maskSecrets("mysqldump -h db -uadmin -pS3cr3t! app")).toBe("mysqldump -h db -uadmin -p[REDACTED] app");
+  });
   it("a terminal card keeps its own closing line", () => {
     const card = { kind: "question", identity: "i", title: "Q", question: "q", page: "options", options: [{ n: 1, title: "Yes", recommended: false, description: null }], freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true } as any;
     expect(remoteCardPrompt("w", card).message).toContain(t("card.selection_hint"));

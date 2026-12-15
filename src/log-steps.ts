@@ -127,6 +127,12 @@ const ASSIGN_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})(\\s*[=:]\\s*)${VA
  * when it looks like a key — 16+ key characters with a letter and a digit — so prose after the word stays.
  */
 const POSITIONAL_SECRET = new RegExp(`(^|[^A-Za-z0-9_.-])(${NAME})([ \\t]+)([A-Za-z0-9/+=_.-]{16,})(?![A-Za-z0-9/+=_.-])`, "gim");
+/**
+ * The MySQL / MariaDB clients' password glued to `-p` (`mysql -u root -pS3cret shop`): no name, no `=`, so no rule above sees it. Only
+ * after one of those commands, only lowercase `-p` followed by a value (`-P3306` is the port; a bare `-p` asks for the password), so
+ * `mkdir -p`, `ssh -p 8080` and `-pthread` are left alone.
+ */
+const MYSQL_PASSWORD = /(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mariadb|mariadb-dump|mariadb-admin)\b[^\n|;&]*?\s)-p(?=[^\s-])\S+/g;
 /** A value that is not a secret whatever its name says: a number (max_tokens: 100), a boolean, null. */
 const PLAIN = /^(?:-?\d+(?:\.\d+)?|true|false|null|none|\[REDACTED\])$/i;
 /**
@@ -156,7 +162,8 @@ export function maskSecrets(text: string): string {
     .replace(JSON_SECRET, (m, a: string, v: string, b: string) => (PLAIN.test(v) ? m : `${a}[REDACTED]${b}`))
     .replace(FLAG_SECRET, (m, k: string, sep: string, d?: string, sq?: string, esc?: string, bare?: string) => masked(m, `${k}${sep}`, d, sq, esc, bare))
     .replace(ASSIGN_SECRET, (m, pre: string, k: string, sep: string, d?: string, sq?: string, esc?: string, bare?: string) => masked(m, `${pre}${k}${sep}`, d, sq, esc, bare))
-    .replace(POSITIONAL_SECRET, (m, pre: string, k: string, sep: string, v: string) => (/[A-Za-z]/.test(v) && /\d/.test(v) ? `${pre}${k}${sep}[REDACTED]` : m)))
+    .replace(POSITIONAL_SECRET, (m, pre: string, k: string, sep: string, v: string) => (/[A-Za-z]/.test(v) && /\d/.test(v) ? `${pre}${k}${sep}[REDACTED]` : m))
+    .replace(MYSQL_PASSWORD, "$1-p[REDACTED]"))
     .replace(OPAQUE, (m) => (looksOpaque(m) ? "[REDACTED]" : m));
 }
 
