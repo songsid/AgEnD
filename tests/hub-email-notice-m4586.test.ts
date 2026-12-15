@@ -33,3 +33,28 @@ it("escapes all headings and details and confines every link to the configured o
   expect(html).not.toContain("<img");
   expect([...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m => new URL(m[1]!).origin)).toEqual([hub.webOrigin, hub.webOrigin, hub.webOrigin]);
 });
+
+it("escapes both member names and room titles in a multi-chat digest", () => {
+  const markup = '<a href="https://elsewhere.test">open</a>';
+  const { html } = renderNotice(hub, "en", [{ ...mention, who: markup }, { ...answer, place: markup, room_id: "other" }], []);
+  const escaped = "&lt;a href=&quot;https://elsewhere.test&quot;&gt;open&lt;/a&gt;";
+  expect(html).toContain(`Mention · ${escaped} · Art`);
+  expect(html).toContain(`Answer to your question · Sam · ${escaped}`);
+  expect(html).not.toContain(markup);
+});
+
+it("flattens and bounds each digest field independently in both alternatives", () => {
+  const who = "A\n" + "x".repeat(198), place = "B\r" + "y".repeat(198);
+  const { html, text } = renderNotice(hub, "en", [{ ...mention, who, place }, direct], []);
+  const row = `Mention · A ${"x".repeat(158)} · B ${"y".repeat(158)}`;
+  expect(text.split("\n")).toContain(row);
+  expect(html).toContain(`>${row}</p>`);
+});
+
+it("removes bidi controls from subjects and both bodies", () => {
+  const event = { ...mention, who: "Al\u202Eex", place: "Game\u2066Art" };
+  for (const events of [[event], [event, direct]]) {
+    const { subject, text, html } = renderNotice(hub, "en", events, []);
+    for (const part of [subject, text, html]) expect(part).not.toMatch(/[\u202e\u2066]/);
+  }
+});
