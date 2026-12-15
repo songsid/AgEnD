@@ -1,3 +1,4 @@
+import { guestPage } from "/assets/app-store.js";
 import { ClaudeTokenFetch } from "./claude-setup-token.js";
 import { identityText } from "./account-identity.js";
 // Local verified credential management; no credential is read back or persisted by this page.
@@ -74,10 +75,10 @@ export function credentialHelpUrl(method){return "https://songsid.github.io/AgEn
  * body) before the handler can answer credential_local_verified_required. It is the same refusal, so it reads the same:
  * the local-only note, and Subscription sign-in goes on through the public sign-in flow. */
 export const LINK_REFUSED="public web request refused";
-async function api(profile,method="GET",body){
- const path="/ui/claude-credentials"+(method==="GET"&&profile?"?profile="+encodeURIComponent(profile):"");
+async function api(profile,method="GET",body,helper=false){
+ const path=(helper?"/ui/claude-credentials/setup-token":"/ui/claude-credentials")+(method==="GET"&&profile?"?profile="+encodeURIComponent(profile):"");
  try{const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});const result=await r.json();
-  if(r.status===404&&result?.error===LINK_REFUSED)return {ok:false,error:"credential_local_verified_required"};
+  if(r.status===404&&result?.error===LINK_REFUSED)return {ok:false,error:"credential_local_verified_required",linkRefused:true};
   return {ok:r.ok,...result};}
  catch{return {ok:false,error:"credential_unavailable"};}
 }
@@ -99,7 +100,10 @@ async function loadConnection(profile){
  const connected=envSetupToken?null:connectedAccount(row);
  if(result.ok)return {...result,local:!result.setupTokenOnly,connected,envSetupToken};
  if(result.error!=="credential_local_verified_required")return result;
- if(!row||row.credentialUnavailable)return result;return {ok:true,local:false,verificationRequired:result.verificationRequired,credential:row.credential||null,connected,envSetupToken};
+ const helper=guestPage()?{ok:false,guest:true}:result.linkRefused?await api(profile,"GET",undefined,true):null;
+ const tokenRead=helper?{tokenRead:helper}:{};
+ if(!row||row.credentialUnavailable)return {...result,...tokenRead};
+ return {ok:true,local:false,verificationRequired:result.verificationRequired,credential:row.credential||null,connected,envSetupToken,...tokenRead};
 }
 /** M-4314: the account this dialog changes, unmistakably: a named one in quotes, the default one said to be the shared login. */
 export function credentialAccountLabel(profile){return profile?credentialText("named",profile):credentialText("defaultLong");}
@@ -122,7 +126,8 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  const close=()=>{if(input.current)input.current.value="";active.current=false;(onClose||closeDialog)();};
  const load=()=>{setRead(null);void loadConnection(profile).then(result=>{if(active.current)setRead(result);});};
  useEffect(()=>{active.current=true;load();return()=>{active.current=false;if(input.current)input.current.value="";};},[profile]);
- const helperOnly=method==="oauth"&&read?.setupTokenOnly;
+ const tokenRead=read?.tokenRead||read;
+ const helperOnly=method==="oauth"&&(read?.tokenRead||tokenRead?.setupTokenOnly);
  const usageSubscription=method==="subscription"&&read?.envSetupToken;
  const save=async()=>{
   if(usageSubscription){close();continueSubscription?.();return;}
@@ -163,8 +168,8 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  ${read?.ok&&read.connected?html`<p role="status" class="note credential-connected">${read.connected.identity?d("signedInAs",read.connected.identity):d("signedIn")}</p>`:null}
  <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
  ${helperOnly?null:html`<p>${d(usageSubscription?"envTokenHint":method+"Hint")}</p>`}
- ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
- ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${read} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
+ ${helperOnly?null:!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
+ ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${tokenRead} hidePaste=${!!helperOnly} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
  ${method!=="subscription"&&!helperOnly?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
  <p class="note credential-managed-policy">${e("managedPolicy")}</p>
  ${error?html`<p role="alert" class="err">${error}</p>`:null}

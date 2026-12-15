@@ -4,11 +4,15 @@ import { register, t } from "/assets/app-i18n.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 register("claudeTokenFetch",{
  en:{
+  adminOnly:"Only administrators can get a token.",
+  fixedOnly:"Open the fixed link or the local dashboard to get a token.",
   localOnly:"Open the dashboard on the computer running AgEnD to get a token.",
   verify:"Authorize this browser, then try again to get a token.",
   unreadable:"AgEnD couldn’t read this account. Try again.",
   unsupported:"This Claude sign-in step is not supported by the helper. Run claude setup-token on your own computer and paste the token below.",get:"Get a token for me",paste:"Or paste a setup-token below",hint:"AgEnD opens a private sign-in session. Sign in on Claude’s website; the token goes straight into encrypted storage and is never displayed.",open:"Open sign-in page",code:"Authorization code",codeHint:"After you sign in, Claude’s page shows a code to paste into Claude Code. Paste it here. It is not a setup-token, so it does not go in the box below.",submit:"Submit authorization code",cancel:"Cancel connecting",waiting:"Waiting for Claude’s sign-in page…",working:"Waiting for you to finish signing in…",failed:"The token could not be confirmed saved. Read the account status before retrying here or pasting a token below.",expired:"Sign-in timed out after 10 minutes. Retry here or paste a token below.",revoked:"Your verified session changed. Open this computer’s local dashboard, verify again, and retry.",cleanup:"The private session could not be confirmed closed. Ask the host operator to check it before reconnecting.",savedInUse:"You signed in, but the token was not saved: {0} uses this account and is busy. The account's connection is unchanged. Wait for it to finish or stop it, then try again.",savedInUseAny:"You signed in, but the token was not saved: an agent that uses this account is busy. The account's connection is unchanged. Wait for it to finish or stop it, then try again.",saveConflict:"You signed in, but the token was not saved: this account's settings changed while you were signing in. The account's connection is unchanged. Try again.",saveFailed:"You signed in, but the token was not saved. The account's connection is unchanged. Try again, or paste a token below.",confirm:"Get a token and replace the saved credential?",restart:"After sign-in, agents using this account restart only when idle:",go:"Continue"},
  "zh-TW":{
+  adminOnly:"只有管理員可以取得權杖。",
+  fixedOnly:"請開啟固定連結或本機儀表板，才能取得權杖。",
   localOnly:"請在執行 AgEnD 的電腦上開啟儀表板，才能取得權杖。",
   verify:"請先授權這個瀏覽器，再取得權杖。",
   unreadable:"AgEnD 無法讀取這個帳號。請再試一次。",
@@ -22,7 +26,7 @@ export function saveRefusalText(refused){
  return text(refused.code==="conflict"?"saveConflict":"saveFailed");
 }
 async function request(body){try{const r=await fetch("/ui/claude-credentials/setup-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const value=await r.json();return r.ok?value:{error:value.error||"credential_unavailable"};}catch{return {error:"credential_unavailable"};}}
-export function ClaudeTokenFetch({profile,read,onBusy,onSaved}){
+export function ClaudeTokenFetch({profile,read,onBusy,onSaved,hidePaste}){
  const [run,setRun]=useState(null),[error,setError]=useState(""),[starting,setStarting]=useState(false);
  const current=useRef(null),alive=useRef(true),input=useRef(null),owned=useRef(null),pending=useRef(false);
  const ongoing=run&&!["done","failed"].includes(run.login.phase);
@@ -43,6 +47,7 @@ export function ClaudeTokenFetch({profile,read,onBusy,onSaved}){
  const submit=async()=>{const value=input.current?.value||"";if(!value||!current.current)return;const login=current.current.login;const result=await request({operation:"input",id:login.id,revision:login.revision,action:{kind:"code",value}});if(input.current)input.current.value="";receive(result);};
  const login=run?.login,reason=login?.reason,fail=reason==="unsupported_prompt"?"unsupported":reason==="expired"?"expired":reason==="revoked"?"revoked":reason==="cleanup_failed"?"cleanup":"failed";
  const blocked = !read || canStart ? null
+  : read.guest ? "adminOnly" : read.linkRefused ? "fixedOnly"
   : read.verificationRequired ? "verify"
   : read.ok || read.error==="credential_local_verified_required" ? "localOnly" : "unreadable";
  return html`<section class="field credential-token-fetch"><button type="button" class="btn" aria-describedby="claudeTokenFetchHint" disabled=${starting||ongoing||!canStart} onClick=${start}>${text("get")}</button><p class="note" id="claudeTokenFetchHint">${text(blocked||"hint")}</p>
@@ -50,5 +55,5 @@ export function ClaudeTokenFetch({profile,read,onBusy,onSaved}){
  ${login.phase==="code"&&login.canAct?html`<div class="field"><label for="claudeSetupTokenCode">${text("code")}</label><p class="note" id="claudeSetupTokenCodeHint">${text("codeHint")}</p><input ref=${input} id="claudeSetupTokenCode" type="password" autocomplete="off" spellcheck=${false} aria-describedby="claudeSetupTokenCodeHint" /><button type="button" class="btn" onClick=${submit}>${text("submit")}</button></div>`:null}
  <button type="button" class="btn danger" onClick=${cancel}>${text("cancel")}</button>`:null}
  ${error||login?.phase==="failed"?html`<p role="alert" class="err">${!error&&saveRefusalText(run?.saveRefused)||text(error||fail)}</p>`:null}
- ${read?.setupTokenOnly?null:html`<p class="note">${text("paste")}</p>`}</section>`;
+ ${hidePaste||read?.setupTokenOnly?null:html`<p class="note">${text("paste")}</p>`}</section>`;
 }
