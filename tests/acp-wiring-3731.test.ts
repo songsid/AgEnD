@@ -20,6 +20,8 @@ import { AcpAdapter, AcpPermissionsUnverifiedError } from "../src/adapters/acp/a
 import { AcpRunner } from "../src/adapters/acp/acp-runner.js";
 import { AGY_PROFILE, GROK_PROFILE, type AcpProfile } from "../src/adapters/acp/profiles.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
+import { AcpStepStore } from "../src/adapters/acp/steps.js";
+import { UpdateTranslator } from "../src/adapters/acp/translate.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import type { SubTopicRecord } from "../src/sub-topic.js";
@@ -138,6 +140,18 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
     expect((await start(GROK_PROFILE, "1.0.92", false)).outcome).toBe("started");
     expect((await start(GROK_PROFILE, "1.0.93", false)).outcome).toBeInstanceOf(AcpPermissionsUnverifiedError);   // newer than every fixture
   }, 30000);
+});
+
+describe("agy 1.5.27 and later call AgEnD's reply through call_mcp_tool (\"MCP Tool reply\")", () => {
+  it.each(["1.5.29", "1.5.30"])("agy %s: the recorded call is AgEnD's reply step, with its text as the anchor", version => {
+    const rows = readFileSync(join(import.meta.dirname, "fixtures", "acp", `agy-${version}-agend-tool-no-permission.jsonl`), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter((r: any) => !r._about);
+    const store = new AcpStepStore(tmp()), translate = new UpdateTranslator();
+    store.beginTurn("t1", "reply OK");
+    for (const r of rows) if (r.dir === "in" && r.frame?.method === "session/update") for (const e of translate.translate(r.frame.params.update)) store.apply(e);
+    const tools = store.snapshot(undefined, { thoughts: false }).steps.filter(s => s.kind === "tool");
+    expect(rows.some((r: any) => r.frame?.params?.update?.title === "MCP Tool reply")).toBe(true);
+    expect(tools.filter(s => s.cat === "message").map(s => [s.tool, s.anchor?.replyText])).toEqual([["mcp__agend__reply", "OK"]]);
+  });
 });
 
 describe("Needs you", () => {

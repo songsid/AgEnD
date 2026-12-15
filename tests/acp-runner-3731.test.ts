@@ -137,6 +137,20 @@ describe("a turn through the IPC socket", () => {
     expect(h.events.message_queued).toEqual([{ chatId: "chat-1", messageId: "m-2" }]);
   });
 
+  it("a /steer (steer: true) for a busy agent is queued like any message: the running turn is never cancelled for it", async () => {
+    const h = await boot();
+    h.fleet.send(person("one #slow", "m-1"));
+    await until(() => h.runner.getInstanceState() === "working", 6000, "the first turn");
+    h.fleet.send({ ...person("more", "m-2"), type: "steer" });
+    // The fake agent's #slow turn takes 20 s unless something cuts it short: here nothing may.
+    await until(() => steps(h).filter(s => s.kind === "turn_end").length === 2, 28000, "both turns");
+    expect(steps(h).filter(s => s.kind === "user").map(s => s.body)).toEqual(["one #slow", "more"]);
+    expect(h.events.message_queued).toEqual([{ chatId: "chat-1", messageId: "m-2" }]);
+    expect(calls(h.state).filter(c => c.method === "session/cancel")).toEqual([]);
+    expect(steps(h).filter(s => s.kind === "turn_end").map(s => s.note)).toEqual(["end_turn", "end_turn"]);
+    expect(h.runner.launchSupportsSteer()).toBe(false);
+  }, 35000);
+
   it("answers the fleet's state query from the runner", async () => {
     const h = await boot();
     const got: any[] = [];
