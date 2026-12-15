@@ -13,7 +13,7 @@ export interface LinuxServiceEnv {
   bundle: Buffer;
   worker?: {
     ready(dir: string): boolean;
-    run(dir: string): Promise<void>;
+    run(dir: string, environment: "native" | "wsl2"): Promise<void>;
     disconnect(dir: string): void;
   };
 }
@@ -98,7 +98,7 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
       throw Error("installation-mismatch");
     if (command === "run") {
       if (!check.ok || !worker?.ready(folder)) throw Error("unavailable");
-      await worker.run(folder);
+      await worker.run(folder, check.environment);
       return { ok: true };
     }
     if (manage("show", "--property=FragmentPath", "--value", unit) !== file) throw Error("wrong-unit");

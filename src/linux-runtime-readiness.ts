@@ -4,7 +4,7 @@ import { execFile } from "./child-process.js";
 import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { nativeProvider, parseNativeAuthResult, type NativeSandbox } from "./windows-cli-providers.js";
-import { linuxMachineId } from "./linux-runtime.js";
+import { linuxMachineId } from "./linux-runtime-identity.js";
 import { localLabel, validInventory, type LinuxBackend, type LinuxInventory } from "./linux-runtime-inventory.js";
 
 interface Account {
@@ -50,14 +50,14 @@ function profileEnv(home: string, account: Account) {
 }
 
 type Status = LinuxInventory["accounts"][number]["status"];
-function status(home: string, account: Account): Promise<Status> {
+function status(home: string, account: Account, signal?: AbortSignal): Promise<Status> {
   try { executable(account.executable); } catch { return Promise.resolve("missing"); }
   return new Promise(resolve => {
     try {
       const args = nativeProvider(account.backend).authProbe;
       if (!args) return resolve("unknown");
       execFile(account.executable, args, {
-        cwd: home, env: { ...profileEnv(home, account), PATH: "/usr/local/bin:/usr/bin:/bin" },
+        cwd: home, signal, env: { ...profileEnv(home, account), PATH: "/usr/local/bin:/usr/bin:/bin" },
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: 64 * 1024, encoding: "utf8",
       }, (error, stdout, stderr) => {
         const ok = !error;
@@ -78,10 +78,13 @@ function catalog(policy: LinuxPolicy) {
   return inventory;
 }
 
-export async function linuxInventory(policy: LinuxPolicy) {
+export async function linuxInventory(policy: LinuxPolicy, signal?: AbortSignal) {
   policy = structuredClone(policy);
   const inventory = catalog(policy);
-  for (const [i, account] of policy.accounts.entries()) inventory.accounts[i].status = await status(policy.home, account);
+  for (const [i, account] of policy.accounts.entries()) {
+    signal?.throwIfAborted();
+    inventory.accounts[i].status = await status(policy.home, account, signal);
+  }
   return inventory;
 }
 
