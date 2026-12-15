@@ -21,10 +21,10 @@ import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
-  activeSince, capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
-  type HandoffMessage, type SubTopicNote, type SubTopicRecord,
+  type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles, present } from "./sub-topic-files.js";
 import { WEB_CHAT_FILE } from "./web-chat-store.js";
@@ -228,30 +228,33 @@ export class SubTopicController {
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
-  async start(input: SubTopicStart): Promise<{ child: string } | { error: string }> {
+  async start(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
     if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
     const title = cleanTitle(input.title);
-    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
+    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" };
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
-    const capped = capRefusal(this.host.instances(), input.parent, this.active);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), input.parent, this.active);
+    if (capped) return capped;
     // The history it starts from, up to the chosen message, read now: never past that point, and never a message that is gone.
     let history: HandoffMessage[] | undefined;
     if (input.summary === undefined) {
       const upTo = this.host.history(input.parent, input.branchMessage);
-      if (!upTo) return { error: "That message is no longer in the chat." };
+      if (!upTo) return { error: "That message is no longer in the chat.", code: "sub_topic_message_gone" };
       history = handoffWindow(upTo);
     }
     // Its nonce, else (an agent from before nonces) its very entry: a removed and re-made parent is another, whatever its folder.
     const pin = parentConfig.agent_nonce;
     const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (pin ? now.agent_nonce === pin : now === parentConfig);
+    // The cap refusal met at the commit, kept whole: its code and idle child go back to the page.
+    let admitCap: SubTopicCapRefusal | null = null;
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
-      return capRefusal(this.host.instances(), input.parent, this.active);
+      admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
+      return admitCap?.error ?? null;
     };
 
     const instances = this.host.instances();
@@ -304,7 +307,7 @@ export class SubTopicController {
         if (copied.length) this.setRecord(name, r => { r.copied = copied; });
       },
     });
-    if ("error" in created) return created;
+    if ("error" in created) { const cap = admitCap as SubTopicCapRefusal | null; return cap && cap.error === created.error ? cap : created; }
 
     if (!samePinned(this.config(input.parent))) return { child: name };
     const handoff = handoffText({
@@ -348,7 +351,7 @@ export class SubTopicController {
   }
   proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent && this.proposal(p.id)); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
-  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | { error: string }> {
+  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | SubTopicRefusal> {
     const p = this.proposals.get(id);
     if (!p || !this.proposal(id) || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
@@ -431,7 +434,7 @@ export class SubTopicController {
     const now = this.record(child);
     if (!now || now.state !== "closing" || closeIdentity(now) !== closePin) return;
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
-    const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
+    const text = `Sub-topic archived: ${r.title}\n${conclusion ?? "It was archived without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.parentCurrent(config)) {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
@@ -459,14 +462,14 @@ export class SubTopicController {
   }
 
   // ── reopen ──────────────────────────────────────────────────────────────────
-  async reopen(child: string): Promise<{ ok: true } | { error: string }> {
+  async reopen(child: string): Promise<{ ok: true } | SubTopicRefusal> {
     const config = this.config(child), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
     if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
-    const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
+    if (capped) return capped;
     this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);

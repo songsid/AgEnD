@@ -3902,7 +3902,13 @@ export function handleWebRequest(
       const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
       const name = (k: string): string => { const v = b[k]; return typeof v === "string" && v.length <= 128 && safeInstanceSegment(v) ? v : ""; };
       const done = (r: { error: string } | object): void => {
-        if ("error" in r && typeof r.error === "string") { json(res, 409, { error: r.error }); return; }
+        if ("error" in r && typeof r.error === "string") {
+          // A coded refusal (a cap, a missing title or message) carries its code and the idle child, so the page words it and links it.
+          const coded = r as { error: string; code?: unknown; limit?: unknown; idle?: unknown };
+          json(res, 409, { error: coded.error, ...(typeof coded.code === "string" ? { code: coded.code } : {}),
+            ...(typeof coded.limit === "number" ? { limit: coded.limit } : {}), ...(coded.idle && typeof coded.idle === "object" ? { idle: coded.idle } : {}) });
+          return;
+        }
         statusChanged(ctx);
         json(res, 200, { ok: true, ...r });
       };
