@@ -1,10 +1,14 @@
-import { request } from "node:http";
+import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { bindGatewayRequest } from "../src/web-request-context.js";
+import { handleClaudeCredentials } from "../src/web-claude-credentials.js";
+import * as webAuth from "../src/web-auth.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { createPublicWebGateway } from "../src/public-web-gateway.js";
+import { createPublicWebGateway, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { LoginWindowLock } from "../src/login-window-lock.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { ClaudeSetupTokens } from "../src/claude-setup-token.js";
+import { ClaudeSetupTokens, type SetupTokenOwner } from "../src/claude-setup-token.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { setLocale } from "../src/locale.js";
 
@@ -42,7 +46,7 @@ async function fixture(platform = "discord", quick = false) {
     sessionAuthorizationStore: () => ({ get: () => authorized ? {
       handle: admin.record.handle, owner, epoch: 1, authorizedAt: Date.now(), until: Date.now() + 60_000,
     } : null }),
-    claudeCredentialMetadata: () => ({ revision: 2 }), claudeCredentialConsumers: () => ({ users: [] }),
+    claudeCredentialMetadata: () => ({ revision: 2, kind: "setup-token", state: "expired", account: "private" }), claudeCredentialConsumers: () => ({ users: [] }),
     claudeSetupTokensInstance: controller,
   });
   const gateway = createPublicWebGateway({ hostname: quick ? undefined : hostname, exposureId, isCurrent: () => true, isOpen: () => true,
@@ -68,7 +72,7 @@ async function fixture(platform = "discord", quick = false) {
 
 it.each(["discord", "telegram"])("a verified %s browser gets one direct notice at each boundary", async platform => {
   const f = await fixture(platform);
-  expect((await f.call(undefined, f.admin, route + "?profile=sample")).body).toMatchObject({ setupTokenOnly: true, credential: { revision: 2 } });
+  expect((await f.call(undefined, f.admin, route + "?profile=sample")).body).toStrictEqual({ setupTokenOnly: true, credential: { revision: 2 }, consumers: { users: [] } });
   expect(f.dm).not.toHaveBeenCalled();
   const first = await f.call(start);
   expect(first.status).toBe(200);
@@ -155,4 +159,92 @@ it("a named link still honors the authority policy and requires a DM-capable adm
   expect((await f.call(start)).status).toBe(403);
   expect(f.dm).not.toHaveBeenCalled();
   expect(f.transport.start).not.toHaveBeenCalled();
+});
+
+// Exercise the credential handler independently of the listener's route filter.
+// Use a real gateway session and vary the verified actor independently of it.
+function handlerFixture(withOwner = true) {
+  const origin = "https://dashboard.example.com", exposureId = "test-link";
+  const webToken = "sample-" + "x".repeat(32), webSessions = new WebSessionStore({});
+  const owner = { adapterId: "channel", userId: "operator-test" };
+  const actor = { ...owner, platform: "discord" };
+  const { sessionId } = webSessions.create({
+    tier: "admin", surface: "gateway", exposureId, label: "Test browser",
+    tokenEpoch: tokenEpoch(webToken), ...(withOwner ? { owner } : {}),
+  });
+  let current = true;
+  const operation = vi.fn(async (run: SetupTokenOwner) => ({ current: run.current() }));
+  const ctx = {
+    webToken, webSessions, contactActor: () => actor,
+    claudeSetupTokenNotifier: () => async () => {},
+    claudeSetupTokenOperation: operation, claudeCredentialMetadata: () => ({ revision: 2 }),
+    writeClaudeCredential: vi.fn(), auditClaudeCredential: vi.fn(),
+  };
+  function call(method = "POST", path = route, named = true) {
+    const req = Object.assign(Readable.from(method === "GET" ? [] : [JSON.stringify(start)]), {
+      method, url: path, headers: { origin, host: new URL(origin).host,
+        cookie: "__Host-agend_session=" + sessionId, "x-agend-csrf": csrfTokenFor(sessionId),
+        "content-type": "application/json" },
+    }) as unknown as IncomingMessage;
+    bindGatewayRequest(req, { surface: "gateway", named, exposureId, expectedOrigin: origin, isCurrent: () => current });
+    return new Promise<number>(resolve => {
+      let status = 0;
+      const res = { setHeader() {}, writeHead(code: number) { status = code; }, end() { resolve(status); } };
+      expect(handleClaudeCredentials(req, res as unknown as ServerResponse, new URL(path, origin),
+        ctx as unknown as Parameters<typeof handleClaudeCredentials>[3])).toBe(true);
+    });
+  }
+  return { call, actor, operation, expire() { current = false; } };
+}
+
+it.each([
+  ["different adapter", { adapterId: "another" }, true],
+  ["different user", { userId: "another" }, true],
+  ["unsupported platform", { platform: "web" }, true],
+  ["missing owner", {}, false],
+] as const)("the handler refuses a verified actor with %s", async (_reason, change, withOwner) => {
+  const f = handlerFixture(withOwner);
+  Object.assign(f.actor, change);
+  expect(await f.call("GET")).toBe(403);
+  expect(await f.call()).toBe(403);
+  expect(f.operation).not.toHaveBeenCalled();
+});
+
+it("the handler checks link currency before authentication and throughout a run", async () => {
+  const f = handlerFixture();
+  expect(await f.call()).toBe(200);
+  const run = f.operation.mock.calls[0]![0];
+  // Authentication also rejects stale links. Pin the handler's independent check.
+  const auth = vi.spyOn(webAuth, "evaluateWebRequest");
+  try {
+    expect(run.current()).toBe(true);
+    expect(auth).toHaveBeenCalled();
+    auth.mockClear();
+    f.expire();
+    expect(run.current()).toBe(false);
+    expect(await f.call()).toBe(403);
+    expect(auth).not.toHaveBeenCalled();
+    expect(f.operation).toHaveBeenCalledOnce();
+  } finally { auth.mockRestore(); }
+});
+
+it("the handler independently restricts the named link to the helper", async () => {
+  const f = handlerFixture();
+  expect(await f.call("GET")).toBe(200);
+  for (const method of ["GET", "POST"]) expect(await f.call(method, route, false)).toBe(403);
+  for (const method of ["GET", "POST", "PUT", "DELETE"]) {
+    expect(await f.call(method, "/ui/claude-credentials")).toBe(403);
+  }
+  expect(f.operation).not.toHaveBeenCalled();
+});
+
+it("the public helper route accepts only reads and operations", () => {
+  for (const method of ["GET", "POST"]) expect(isPublicWebRoute(method, route)).toBe(true);
+  for (const method of ["PUT", "DELETE"]) expect(isPublicWebRoute(method, route)).toBe(false);
+});
+
+it("the notifier rejects other adapter types even with direct messaging", async () => {
+  const f = await fixture("web");
+  expect(f.fm.claudeSetupTokenNotifier({ adapterId: "channel", userId: "operator-test" }, "Test browser")).toBeUndefined();
+  expect(f.dm).not.toHaveBeenCalled();
 });
