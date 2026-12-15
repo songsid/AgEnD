@@ -60,8 +60,10 @@ describe("the replayed 2.1.346 screen: a box whose title was cut with no dash be
 });
 
 describe("still no false box", () => {
-  it("a titled rule with zero to three dashes and no cut mark is not the rule", () => {
-    for (const n of [0, 1, 2, 3]) expect(readClaudeInputBox(withTop("─".repeat(n) + UNCUT)), String(n)).toBeNull();
+  it("an uncut title with fewer than four dashes must fill the pane (#5356)", () => {
+    expect(columns(UNCUT)).toBe(119);
+    expect(readClaudeInputBox(withTop("─" + UNCUT))).toEqual(EMPTY);
+    for (const n of [0, 2, 3]) expect(readClaudeInputBox(withTop("─".repeat(n) + UNCUT)), String(n)).toBeNull();
   });
   it("rows that end in … but are not a rule do not start a box", () => {
     for (const row of ["· Osmosing…", " Osmosing…", " The deploy is waiting on the sign-off…", CUT.slice(0, -2),
