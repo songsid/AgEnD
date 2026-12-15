@@ -209,6 +209,44 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.())("Linux user
 });
 
 describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.arch !== "x64")("standalone package", () => {
+  it("requires an explicit install flag, independent of doctor, and reports root in the installed package", () => {
+    const out = scratch(), home = scratch();
+    execFileSync(process.execPath, [resolve("scripts/build-linux-runtime.mjs"), out], { timeout: 15000 });
+    const { file, sha256 } = JSON.parse(readFileSync(join(out, "bundle-manifest.json"), "utf8"));
+    const preload = join(out, "root-fixture.mjs");
+    // No privilege change. Report uid 0 and root ownership only in the scratch child.
+    writeFileSync(preload, simulatedHost + `
+      os.userInfo = () => ({ uid: 0, homedir: home });
+      const stat = fs.lstatSync;
+      fs.lstatSync = (path, ...args) => {
+        const st = stat(path, ...args);
+        if (path === home || String(path).startsWith(home + "/")) st.uid = 0;
+        return st;
+      };
+      syncBuiltinESMExports();
+    `);
+    let entry = join(out, file);
+    function call(code: number, ...args: string[]) {
+      const p = spawnSync(process.execPath, ["--import", preload, entry, ...args], {
+        cwd: home, encoding: "utf8", timeout: 5000, env: { HOME: home },
+      });
+      expect(p.status, p.stderr + p.stdout).toBe(code);
+      return JSON.parse(p.stdout);
+    }
+    expect(call(78, "doctor")).toMatchObject({ root: true, checks: { user: false } });
+    expect(call(0, "doctor", "--allow-root")).toMatchObject({ root: true, checks: { user: true } });
+    expect(call(78, "install", profile, sha256)).toMatchObject({ error: "unsupported-user",
+      message: expect.stringContaining("--allow-root"), warning: expect.stringContaining("can change anything") });
+    expect(call(78, "install", profile, sha256, "--other").error).toBe("usage");
+    expect(existsSync(folder(home))).toBe(false);
+    expect(call(0, "install", profile, sha256, "--allow-root")).toMatchObject({ installed: true, root: true });
+    entry = join(folder(home), file);
+    expect(call(0, "status", profile)).toMatchObject({ root: true, paired: false });
+    expect(call(78, "start", profile, "--allow-root").error).toBe("usage");
+    expect(call(78, "start", profile).error).toBe("unavailable");
+    expect(call(0, "uninstall", profile)).toMatchObject({ installed: false });
+  });
+
   it("rejects an unexpected bundle input before writing an entry", () => {
     const home = scratch();
     for (const sub of ["scripts", "src", "node_modules"]) mkdirSync(join(home, sub));
@@ -249,6 +287,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       }
       expect(call(0, "--version").version).toBe(manifest.version);
       expect(call(0, "doctor").environment).toBe(distro === "ubuntu" ? "native" : "wsl2");
+      expect(call(78, "install", profile, manifest.sha256, "--allow-root").error).toBe("invalid-command");
       expect(call(0, "install", profile, manifest.sha256)).toMatchObject({ installed: true, enabled: false });
       expect(readFileSync(join(folder(home), manifest.file))).toEqual(bytes);
       expect(call(0, "status", profile)).toMatchObject({ active: false, paired: false });

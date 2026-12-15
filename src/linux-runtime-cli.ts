@@ -7,12 +7,17 @@ import { commands, serviceCommand } from "./linux-runtime-service.js";
 declare const AGEND_LINUX_VERSION: string;
 
 async function main(args: string[]) {
+  const allowRoot = (args[0] === "install" && args.length === 4 || args[0] === "doctor" && args.length <= 3)
+    && args.at(-1) === "--allow-root";
+  if (allowRoot) args = args.slice(0, -1);
   const [command, profile, digest] = args;
   if (command === "--version" && args.length === 1)
     return { ok: true, platform: "linux", arch: "x64", version: AGEND_LINUX_VERSION };
   const bundle = readFileSync(new URL(import.meta.url));
   if (command === "doctor" && args.length <= 2) {
-    const info = diagnoseLinux(localHost(), bundle.length);
+    const host = localHost();
+    if (allowRoot && host.uid !== 0) return { ok: false, error: "invalid-command" };
+    const info = diagnoseLinux(host, bundle.length, allowRoot);
     if (!profile) return info;
     const reachable = await probeFleet(profile);
     return { ...info, reachable, ok: info.ok && reachable };
@@ -20,7 +25,7 @@ async function main(args: string[]) {
   if (!commands.includes(command) || args.length !== (command === "install" ? 3 : 2))
     return { ok: false, error: "usage", commands: ["--version", "doctor", ...commands] };
   return serviceCommand({ home: userInfo().homedir, node: process.execPath, host: localHost(), manage: systemctl, bundle, worker: installedWorker },
-    command, profile, digest);
+    command, profile, digest, allowRoot);
 }
 
 try {
