@@ -74,6 +74,15 @@ describe("M-3212: 手機側欄 — 滿版 or 窄版, this browser's own", () => 
     expect([drawer.querySelector("legend").textContent, ...[...drawer.querySelectorAll("label.nav-sort-opt")].map((l: any) => l.textContent)]).toEqual(["手機側欄", "滿版", "窄版"]);
   });
 
+  it("M-4593 keeps the circular avatar and its identity ring in the full-width drawer", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
+    expect(css).toMatch(/^\.av \{[^}]*border-radius: 50%/m);
+    expect(css).toMatch(/^\.idc\.id-ring \.av \{[^}]*box-shadow:/m);
+    const phone = css.match(/\.sidebar\.fleet-side:not\(\.drawer-narrow\) \.v-inst \.av \{[^}]+\}/g);
+    expect(phone?.join(" ")).toContain("width: var(--tap)");
+    expect(phone?.join(" ")).not.toContain("border-radius");
+  });
+
   it("the stylesheet: 滿版's rules are 滿版's alone, 窄版 is the 300 px drawer, the icon and 手機側欄 are a phone's only, the list follows 文字大小", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
     expect(css).toContain(".sidebar.fleet-side:not(.drawer-narrow) { width: 100vw;");

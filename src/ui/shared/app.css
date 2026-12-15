@@ -5723,7 +5723,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-sidebar { display: none; }
   .sidebar.fleet-side:not(.drawer-narrow) .side-collapse .ic-close { display: inline-block; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst { min-height: 76px; gap: var(--s-2); padding: var(--s-3); }
-  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: var(--tap); height: var(--tap); margin-top: 0; font-size: var(--fs-lg); border-radius: var(--r-md); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av { width: var(--tap); height: var(--tap); margin-top: 0; font-size: var(--fs-lg); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji { font-size: calc(var(--fs-xl) * 1.4); }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av.av-emoji img { width: 40px; height: 40px; }
   .sidebar.fleet-side:not(.drawer-narrow) .v-inst .av .av-dot { right: 0; bottom: 0; width: 10px; height: 10px; box-shadow: 0 0 0 2.5px var(--bg-sidebar); }
