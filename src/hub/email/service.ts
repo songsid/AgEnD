@@ -6,6 +6,7 @@ import { personKeyString } from "../identity.js";
 import { exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
 import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
+import { defaultSenderName, renderNotice } from "./notice.js";
 import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
 
 type Kind = typeof kinds[number];
@@ -18,8 +19,7 @@ const cooldown = 30 * minute;
 const testCooldown = 30_000;
 const lifetime = 24 * 60 * minute;
 const maxAttempts = 3;
-const defaults = { language: "follow", host: "", port: 25, security: "starttls", user: "", sender: "" } as const;
-const boundedLine = (x: string) => x.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 160);
+const defaults = { language: "follow", host: "", port: 25, security: "starttls", user: "", sender: "", senderName: "" } as const;
 const mailbox = (s: string) => s.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
 const prefsInput = z.strictObject({ enabled: z.boolean(), mention: z.boolean(), direct: z.boolean(), answer: z.boolean(), lang: z.enum(["en", "zh-TW"]) });
 const configInput = z.strictObject({
@@ -27,6 +27,7 @@ const configInput = z.strictObject({
   enabled: z.boolean(), host: z.string().max(253).refine(s => !s || /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(s)),
   port: z.number().int().min(1).max(65535), security: z.enum(["starttls", "required", "tls", "none"]),
   user: z.string().max(256).refine(s => !/[\r\n\0]/.test(s)), password: z.string().max(4096).refine(s => !/[\r\n\0]/.test(s)).optional(),
+  senderName: z.string().max(120).regex(/^[^\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]*$/).trim().optional(),
   sender: z.string().refine(s => !s || mailbox(s)),
 });
 const preferenceDefaults = { enabled: 1, mention: 1, direct: 1, answer: 0, lang: "en", mention_rev: 0, direct_rev: 0, answer_rev: 0 } as const;
@@ -50,21 +51,6 @@ function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "fol
 function sameSettings(a: SettingsRow, b: SettingsRow) {
   return a.enabled === b.enabled && a.config === b.config && a.credential === b.credential;
 }
-const words = {
-  en: { subject: "Unread activity on your Hub", intro: "You have unread activity on your Hub.",
-    kind: { mention: "Mention", direct: "Direct message", answer: "Answer to your question" },
-    open: "Open Hub", unsubscribe: "Turn off emails for", tail: "This is an automatic notice. Please don't reply.",
-    test: "Hub email test", testBody: "Your Hub can send email." },
-  "zh-TW": { subject: "Hub 有未讀動態", intro: "你的 Hub 有未讀動態。",
-    kind: { mention: "提及你", direct: "一對一訊息", answer: "你的問題有回覆" },
-    open: "開啟 Hub", unsubscribe: "關閉這類電子郵件通知", tail: "這是自動通知，請勿回覆。",
-    test: "Hub 電子郵件測試", testBody: "你的 Hub 可以寄送電子郵件。" },
-};
-
-function emailWords(language: Lang | "follow", person: PrefRow) {
-  return words[language === "follow" ? person.lang : language];
-}
-
 export class HubEmail {
   private readonly passwordKey: Buffer;
   private readonly unsubscribeKey: Buffer;
@@ -93,6 +79,11 @@ export class HubEmail {
     return Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8");
   }
 
+  private send(row: SettingsRow, cfg: HubSmtpSettings, message: HubEmailMessage) {
+    const senderName = cfg.senderName || defaultSenderName(this.core.deps.config.name);
+    return this.deliver({ ...cfg, senderName }, this.password(row, cfg), message);
+  }
+
   admin(fence: Fence, input?: unknown) {
     const valid = input === undefined ? null : configInput.safeParse(input);
     if (valid && !valid.success) throw new HubProtocolError("invalid");
@@ -100,8 +91,9 @@ export class HubEmail {
       let row = settings(db);
       if (valid?.success) {
         const { enabled, password, ...cfg } = valid.data, old = configured(row);
-        // An older admin tab saves SMTP settings without the language field.
+        // An older admin tab saves SMTP settings without newer fields.
         cfg.language ??= old.language;
+        cfg.senderName ??= old.senderName;
         if (enabled && (!cfg.host || !cfg.sender) || cfg.user && cfg.security === "none" || password && !cfg.user) throw new HubProtocolError("invalid");
         const same = cfg.host === old.host && cfg.port === old.port && cfg.security === old.security && cfg.user === old.user;
         const credential = cfg.user && password ? this.seal(password, cfg) : cfg.user && same ? row.credential : null;
@@ -112,7 +104,7 @@ export class HubEmail {
         if (!same || !row.enabled) db.exec("UPDATE hub_email_delivery SET failures=0");
         row = settings(db);
       }
-      return { ...configured(row), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
+      return { ...configured(row), defaultSenderName: defaultSenderName(this.core.deps.config.name), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
         activity: readEmailActivity(db, this.core.now()),
         ...(row.failure ? { failure: { reason: row.failure, at: row.failed_at } } : {}) };
     }, fence);
@@ -197,9 +189,9 @@ export class HubEmail {
       return { ok: false, reason: "directory" };
     }
     if (!to) return { ok: false, reason: "no-address" };
-    const text = emailWords(cfg.language, this.core.atomic(db => prefs(db, person), fence));
+    const lang = cfg.language === "follow" ? this.core.atomic(db => prefs(db, person).lang, fence) : cfg.language;
     if (!sameSettings(row, this.core.atomic(settings, fence))) throw new HubProtocolError("stale");
-    try { await this.deliver(cfg, this.password(row, cfg), { to, subject: text.test, text: `${text.testBody}\n\n${text.tail}` }); }
+    try { await this.send(row, cfg, { to, ...renderNotice(this.core.deps.config, lang, [], []) }); }
     catch (error) {
       const reason = emailFailure(error);
       this.core.atomic(db => recordEmailActivity(db, this.core.now(), ["test"], reason));
@@ -224,21 +216,14 @@ export class HubEmail {
     }
   }
   private content(person: string, p: PrefRow, language: Lang | "follow", events: readonly MailEvent[], to: string): HubEmailMessage {
-    const copy = emailWords(language, p), hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
-    const rows = [...new Map(events.map(e => [JSON.stringify([e.kind, e.who, e.place]), e])).values()];
-    const lines = rows.map(e => `${copy.kind[e.kind]} · ${boundedLine(e.who)} · ${boundedLine(e.place)}`);
-    const unsubscribe = new URL("/hub/email/unsubscribe", hub);
+    const hub = this.core.deps.config;
+    const unsubscribe = new URL("/hub/email/unsubscribe", hub.webOrigin);
     const targets = kinds.filter(kind => events.some(e => e.kind === kind)).map((kind): UnsubscribeTarget => [kind, p[`${kind}_rev`]]);
-    const links = targets.map(target => {
-      const url = new URL(unsubscribe);
-      url.hash = this.token(person, [target]);
-      return `${copy.unsubscribe} (${copy.kind[target[0]]}): ${url}`;
-    });
+    const links = targets.map(target => ({ kind: target[0], token: this.token(person, [target]) }));
     // A mail client offers one action for the digest. Its token covers only the kinds present in this message.
     unsubscribe.searchParams.set("list", this.token(person, targets));
-    return { to, subject: copy.subject,
-      ...(unsubscribe.protocol === "https:" ? { listUnsubscribe: unsubscribe.href } : {}),
-      text: [copy.intro, lines.join("\n"), `${copy.open}: ${hub}`, links.join("\n"), copy.tail].join("\n\n") };
+    return { to, ...renderNotice(hub, language === "follow" ? p.lang : language, events, links),
+      ...(unsubscribe.protocol === "https:" ? { listUnsubscribe: unsubscribe.href } : {}) };
   }
 
   private async checkDirect(event: MailEvent, person: string): Promise<Fence | null> {
@@ -306,7 +291,7 @@ export class HubEmail {
       return { allowed, message: this.content(person, p, cfg.language, allowed, to) };
     });
     if (!batch) return;
-    try { await this.deliver(cfg, this.password(row, cfg), batch.message); }
+    try { await this.send(row, cfg, batch.message); }
     catch (error) { this.failed(person, row, batch.allowed, emailFailure(error)); return; }
     if (!this.stopped) this.core.atomic(db => {
       recordEmailActivity(db, this.core.now(), batch.allowed.map(event => event.kind));
