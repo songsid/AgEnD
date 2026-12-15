@@ -246,3 +246,12 @@ it("ending it later shows the banner",async()=>{
  const panel=p.root.querySelector(".hub-role-panel")!,end=panel.querySelectorAll('input[type="datetime-local"]')[1] as any;end.value="2027-04-01T10:00";fire(end,"input");await settle(5);fire(button(panel,"Review"),"click");await settle(15);
  expect(panel.querySelector("[data-self-legacy]")).toBeTruthy();
 });
+
+it("#5359 distinguishes an outside account from an unavailable account in the role drawer", async () => {
+ const {p}=await mount("en",{client:{roleSearch:async(kind:string,q:string)=>kind==="group"?{ok:true,candidates:[]}
+  :q==="alex"?{ok:true,candidates:[{...people[0],fromDirectory:true}]}:{ok:true,candidates:[],accountUnavailable:true}}});
+ const panel=await drawer(p,"Manager");
+ await search(panel,"alex"); expect(text(panel.querySelector(".hub-as-hit"))).toContain("From the organization directory");
+ await search(panel,"disabled",/Account unavailable/);
+ expect(panel.querySelector(".hub-as-hit")).toBeNull();
+});

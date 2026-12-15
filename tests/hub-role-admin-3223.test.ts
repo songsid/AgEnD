@@ -135,3 +135,37 @@ it("M-3975: a pasted list resolves under roles.assign, remembers its candidates'
  (w.directory as any).resolveGrantPeople=async()=>({ok:false,reason:"unsupported"});
  expect(await w.control.resolve(w.ctx.ctx,{entries:["alex"]})).toEqual({resolved:null,reason:"people-search-off"});
 });
+
+it("#5359 checks Hub admin authority for role search and paste and keeps directory labels out of membership",async()=>{
+ const w=await world(),ctx=w.ctx.ctx,hit={person:w.other,login:"outside",displayName:"Outside",fromDirectory:true as const};
+ let checks=0;
+ const authorize=async(options?:import("../src/hub/directory/types.js").PeopleOptions)=>{
+  const proof=await options?.exactAdmin?.();expect(proof).toBeTypeOf("function");proof!();checks++;
+ };
+ w.directory.searchGrantPeople=async(q,opts)=>{
+  await authorize(opts);
+  return q==="disabled"?{ok:true,people:[],accountUnavailable:true,truncated:false}:{ok:true,people:[hit],truncated:false};
+ };
+ w.directory.resolveGrantPeople=async(entries,opts)=>{
+  await authorize(opts);
+  return {ok:true,rows:entries.map(entry=>({entry,match:"exact",people:[hit]}))};
+ };
+ expect(await w.control.search(ctx,{kind:"person",q:"outside"})).toEqual([{kind:"person",key:w.other,name:"Outside",login:"outside",fromDirectory:true}]);
+ const feedback={};
+ expect(await w.control.search(ctx,{kind:"person",q:"disabled"},feedback)).toEqual([]);
+ expect(feedback).toEqual({accountUnavailable:true});
+ expect(await w.control.resolve(ctx,{entries:["outside"]})).toMatchObject({resolved:[{match:"exact",candidates:[{key:w.other,fromDirectory:true}]}]});
+ expect(checks).toBe(3);
+ expect(w.db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(personKeyString(w.other))).toBeUndefined();
+});
+
+it("#5359 withholds the exact match when the administrator loses authority during lookup",async()=>{
+ const w=await world();
+ w.directory.searchGrantPeople=async(_q,opts)=>{
+  const proof=await opts!.exactAdmin!();proof!();
+  w.policy.assignments=[];w.save(w.policy);
+  return {ok:true,people:[{person:w.other,login:"outside",displayName:"Outside",fromDirectory:true}],truncated:false};
+ };
+ await expect(w.control.search(w.ctx.ctx,{kind:"person",q:"outside"})).rejects.toMatchObject({code:"unavailable"});
+ expect(w.db.prepare("SELECT 1 FROM hub_room_people WHERE person=?").get(personKeyString(w.other))).toBeUndefined();
+});

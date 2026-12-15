@@ -61,7 +61,7 @@ it("requests bounded room-only presentation fields without weakening directory/s
   const ctx: any = { current: async () => ({ kind: "directory", person, sessionId: "sample-session" }) };
   const candidates = new RoomDirectoryCandidates(core), me = `${person.realm}/${person.objectId}`;
   expect(await candidates.search(ctx, me, "Al", "person", allowed)).toEqual([{ kind: "person", id: me, name: "Alex Sample", detail: "Project support" }]);
-  expect(search).toHaveBeenCalledWith("Al", { includeDepartment: true }); expect(allowed).toHaveBeenCalled();
+  expect(search).toHaveBeenCalledWith("Al", { includeDepartment: true, exactAdmin: expect.any(Function) }); expect(allowed).toHaveBeenCalled();
   await expect(candidates.search(ctx, "sample/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "Al", "person", allowed)).rejects.toMatchObject({ code: "denied" });
   search.mockResolvedValueOnce({ ok: true, truncated: false, people: [{ person, login: "alex.sample", displayName: "Alex Sample", department: "x".repeat(257) }] });
   await expect(candidates.search(ctx, me, "Al", "person", allowed)).rejects.toBeDefined();

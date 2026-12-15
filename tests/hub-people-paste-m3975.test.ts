@@ -71,6 +71,29 @@ describe("the index resolves a pasted list", () => {
 describe("the places' routes take a pasted list", () => {
   let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
   afterEach(async () => { await r?.close(); r = undefined; });
+  it("#5359 shares the room bucket across exact search and paste, with no member fallback", async () => {
+    r = await s3bRig(); const key = r.addPerson("member", "Member");
+    const admin = await r.signIn("admin"), member = await r.signIn("member");
+    await r.call(admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [personKeyString(key)], teams: [] });
+    const exact = vi.fn(async (entries: readonly string[]) => ({ ok: true as const, rows: entries.map(entry =>
+      entry === "disabled" ? { entry, match: "none" as const, people: [], accountUnavailable: true as const } :
+      { entry, match: "exact" as const, people: [{ person: { realm: "corp", objectId: uuidOf(8) }, login: entry, displayName: "Outside", fromDirectory: true as const }] }) }));
+    const wrapped = withHubPeopleIndex({ ...r.directory, searchGrantPeople: async () => ({ ok: false as const, reason: "unknown" as const }),
+      exactGrantPeople: exact }, await index());
+    r.directory.searchGrantPeople = wrapped.searchGrantPeople; r.directory.resolveGrantPeople = wrapped.resolveGrantPeople;
+    await r.restartHttp();
+    const url = "/hub/v1/rooms/candidates", search = url + "?kind=person&q=";
+    expect((await r.call(member, "GET", search + "outside")).json).toEqual({ candidates: [] });
+    expect((await r.call(member, "POST", url, { entries: ["outside"] })).json).toMatchObject({ resolved: [{ match: "none" }] });
+    expect(exact).not.toHaveBeenCalled();
+    expect((await r.call(admin, "GET", search + "outside")).json).toMatchObject({ candidates: [{ name: "Outside", fromDirectory: true }] });
+    expect((await r.call(admin, "GET", search + "disabled")).json).toEqual({ candidates: [], accountUnavailable: true });
+    expect((await r.call(admin, "POST", url, { entries: ["outside", "disabled"] })).json).toMatchObject({
+      resolved: [{ candidates: [{ fromDirectory: true }] }, { candidates: [], accountUnavailable: true }] });
+    for (let i = 0; i < 27; i++) expect((await r.call(admin, "GET", search + "xming")).status).toBe(200);
+    expect((await r.call(admin, "GET", search + "outside")).status).toBe(429);
+    expect(exact).toHaveBeenCalledTimes(3);
+  });
   it("rooms: POST /hub/v1/rooms/candidates resolves for whoever may search room candidates, in the room labels", async () => {
     r = await s3bRig(); const unseen = r.addPerson("new-person", "New Person"); const admin = await r.signIn("admin");
     r.directory.searchGrantPeople = async () => ({ ok: true, people: [], truncated: false });
@@ -81,7 +104,7 @@ describe("the places' routes take a pasted list", () => {
     expect(out.status).toBe(200);
     expect(out.json).toEqual({ resolved: [{ entry: "new-person", match: "exact", candidates: [{ kind: "person", id: personKeyString(unseen), name: "New Person", detail: "new-person" }] },
       { entry: "nobody", match: "none", candidates: [] }] });
-    expect(resolve).toHaveBeenCalledWith(["new-person", "nobody"], { includeDepartment: true });
+    expect(resolve).toHaveBeenCalledWith(["new-person", "nobody"], { includeDepartment: true, exactAdmin: expect.any(Function) });
     expect((await r.call(null, "POST", "/hub/v1/rooms/candidates", { entries: ["x"] })).status).toBe(401);
     for (const bad of [{}, { entries: [] }, { entries: "x" }, { entries: ["x"], q: "y" }, { entries: Array.from({ length: 51 }, (_, n) => `p${n}`) }])
       expect((await r.call(admin, "POST", "/hub/v1/rooms/candidates", bad)).status, JSON.stringify(bad)).toBe(400);
