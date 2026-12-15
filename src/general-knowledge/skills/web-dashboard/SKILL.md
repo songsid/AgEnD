@@ -188,7 +188,7 @@ Agents then see that browser's messages as `@web:v` and check their receipt like
 
 ## Chat
 
-Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
+Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
 For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
 
@@ -767,9 +767,9 @@ coordinators and full-profile instances, and each other instance only its own ro
 Use `detail: true` for lists, input, reasoning, cache writes, delivered messages, speed and flags.
 Group by instance, backend, model, credential profile or team over today / 7d / month / all / custom days (fleet timezone).
 **Speed** (「速度」, #3066) and **Speed by model** show output tok/s or "no timing in its transcripts".
-Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode and Antigravity are measured.
+Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode, OpenCode 2 and Antigravity are measured.
 Check flags before reporting amounts or estimates:
-- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing.
+- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing; OpenCode 2 always skips the price table and reports the step cost (zero stays unpriced).
 - `estimated` (row) / `includes_estimates` (totals): Kiro estimates tokens from text size. Say "estimated" and give `amountEstimated` separately.
 - `cache_write_not_reported`: Codex and Muse record no cache writes, so they are neither shown as 0 nor priced.
 - `not_priced`: the tokens are shown, the amount isn't.

@@ -348,7 +348,7 @@ on (default), AgEnD loads a private plugin that runs this same shell analyzer be
 execution (`tool.execute.before`) and allows ordinary shell commands and external
 directory access without prompting; with `skipPermissions: false`, OpenCode 2 prompts for
 approval and AgEnD still rejects detected dangerous shell prompts with Escape.
-OpenCode 2 doesn't write danger-guard.log. If its guard plugin can't load, OpenCode 2 asks for approval instead of running the command.
+OpenCode 2 doesn't write danger-guard.log. If its guard plugin can't load, OpenCode 2 asks for approval instead of running the command. In both permission modes the check runs on the full shell command before it executes, including parts the terminal wraps or cuts off; only the default mode also answers OpenCode 2's own approval prompts.
 Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
 Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
 managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
@@ -362,7 +362,7 @@ The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` tha
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
   `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`;
   `src/backend/opencode2.ts`.
-- Refs: #4780, #4781, #4878, #4988, #5278.
+- Refs: #4780, #4781, #4878, #4988, #5278, #5290.
 
 ## request-based contact approvals (Settings → Access & security)
 

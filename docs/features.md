@@ -276,7 +276,7 @@ If you `send_to_instance` a stopped instance, the error tells you to use `start_
 
 ### Delivery tracking (`delivery_status`)
 
-A cross-instance send returns as soon as the fleet has accepted it (`{ sent, queued }`, with an `operation_id` / `delivery_id`); the fleet owns delivery from there, through a durable outbox. `delivery_status` reads where a delivery got to, by exactly one of `delivery_id`, `operation_id`, `correlation_id` or `message_id` (paged with `limit` up to 100 and `cursor`). A row moves through `queued`, `delivering`, `submission_started`, `reconciliation_pending`, `retry_wait` to `delivered`, `failed`, `uncertain` or `cancelled`. `uncertain` means it may already have arrived: check it with `delivery_status`, then confirm (or resend only if it shows `failed`).
+A cross-instance send returns as soon as the fleet has accepted it (`{ sent, queued }`, with an `operation_id` / `delivery_id`); the fleet owns delivery from there, through a durable outbox. `delivery_status` reads where a delivery got to, by exactly one of `delivery_id`, `operation_id`, `correlation_id` or `message_id` (paged with `limit` up to 100 and `cursor`). A row moves through `queued`, `delivering`, `submission_started`, `reconciliation_pending`, `retry_wait` to `delivered`, `failed`, `uncertain` or `cancelled`. `uncertain` means it may already have arrived: check it with `delivery_status`, then confirm (or resend only if it shows `failed`). A follow-up on one thread (the same `correlation_id`) to the same target queues behind a message still waiting instead of replacing it. Only a silent schedule's newer run still replaces its older run that never started.
 
 Each row also says how it was routed and what became of it after it reached the CLI (#1201):
 - `delivery_mode` is `steer` (into the live turn) or `idle_queue` (as the next message), as `send_to_instance` reported it.
@@ -708,7 +708,7 @@ Connect your fleet to Discord instead of (or alongside) Telegram.
 - **Slash commands**: 28, including `/chat`, `/steer`, `/btw`, `/cancel`, `/ctx`, `/compact`, `/model`, `/backend`, `/effort`, `/web`, `/usage`, `/login`; the ones that need an admin are marked 🔒 (the mark is generated from the same table that enforces it).
 - **Buttons and menus**: permission approval (Allow / Always / Deny), backend picker, cancel, and hang / model / backend / effort pickers.
 - **Reactions**: reactions on the bot's messages (including other bots') reach the agent; delivery-status stamps are configurable per instance or channel; persona emoji can use server emoji.
-- **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it.
+- **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it. An image link posted in a room is downloaded only from a public address — never from inside your network — with a time limit and a size cap; pictures uploaded to Discord itself are unchanged.
 - **Long messages** are split at 2000 characters without breaking code fences; long slash-command replies use embeds.
 - **Resilience**: a gateway watchdog reconnects a stale connection, and the shared send queue backs off on rate limits.
 
