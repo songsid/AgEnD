@@ -769,7 +769,7 @@ Group by instance, backend, model, credential profile or team over today / 7d / 
 **Speed** (「速度」, #3066) and **Speed by model** show output tok/s or "no timing in its transcripts".
 Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode, OpenCode 2 and Antigravity are measured.
 Check flags before reporting amounts or estimates:
-- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing.
+- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing; OpenCode 2 always skips the price table and reports the step cost (zero stays unpriced).
 - `estimated` (row) / `includes_estimates` (totals): Kiro estimates tokens from text size. Say "estimated" and give `amountEstimated` separately.
 - `cache_write_not_reported`: Codex and Muse record no cache writes, so they are neither shown as 0 nor priced.
 - `not_priced`: the tokens are shown, the amount isn't.
