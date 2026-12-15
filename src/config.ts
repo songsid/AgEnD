@@ -191,8 +191,10 @@ export function getEffectiveInstanceDefaults(
     parent: _parent,
     sub_topic: _subTopic,
     card_sub_chats: _cardSubChats,
+    // M-4553 (Carbon Review #5313): the soul.md reminder is each agent's own switch, off by default; never a default.
+    reread_soul_after_compact: _rereadSoul,
     ...instanceDefaults
-  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown; agent_nonce?: unknown; created_by?: unknown; creator_nonce?: unknown; parent?: unknown; sub_topic?: unknown; card_sub_chats?: unknown };
+  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown; agent_nonce?: unknown; created_by?: unknown; creator_nonce?: unknown; parent?: unknown; sub_topic?: unknown; card_sub_chats?: unknown; reread_soul_after_compact?: unknown };
   return deepMergeGeneric(
     DEFAULT_INSTANCE_CONFIG as Partial<InstanceConfig>,
     instanceDefaults,

@@ -256,6 +256,9 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     if (value.board_cards_at_once !== undefined && !(Number.isInteger(value.board_cards_at_once) && (value.board_cards_at_once as number) >= 1)) {
       err(`${path}.board_cards_at_once`, "must be a whole number of at least 1");
     }
+    if (value.reread_soul_after_compact !== undefined && typeof value.reread_soul_after_compact !== "boolean") {
+      err(`${path}.reread_soul_after_compact`, "must be a boolean");
+    }
     if (value.office_access !== undefined && value.office_access !== null && typeof value.office_access !== "boolean") err(`${path}.office_access`, "must be a boolean");
     if (value.office_pack_access !== undefined && value.office_pack_access !== null && typeof value.office_pack_access !== "boolean") err(`${path}.office_pack_access`, "must be a boolean");
     if (value.scene_access !== undefined && value.scene_access !== null && typeof value.scene_access !== "boolean") err(`${path}.scene_access`, "must be a boolean");
@@ -703,6 +706,8 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
   }
 
   // ── Instances ─────────────────────────────────────────────
+  // M-4553 (Carbon Review #5313): each agent's own switch; a default would turn it on for every agent unseen.
+  if (isObj(config.defaults) && Object.hasOwn(config.defaults, "reread_soul_after_compact")) err("defaults.reread_soul_after_compact", "belongs under an instance");
   if (isObj(config.defaults) && Object.hasOwn(config.defaults, "reports_to")) {
     err("defaults.reports_to", "belongs under an instance");
   }

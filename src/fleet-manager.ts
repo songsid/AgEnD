@@ -35,6 +35,7 @@ import {
   SELECTION_MENU_EXPIRY,
   type SelectionMenuPrefix,
 } from "./prompts/registry.js";
+import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
 import { subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
@@ -19174,6 +19175,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         } else if (msg.type === "raw_paste_written") {
           // Board 003648ac: a web /compact's paste reached the pane (or never will): its watch starts, or ends as lost.
           if (typeof msg.id === "string") this.compactWatchService?.pasted(name, msg.id, msg.outcome === "written", { owner: msg.owner, checkpoint: msg.checkpoint, pane: msg.pane });
+          // M-4553: a /compact the fleet follows up itself (soul.md reminder), from the daemon it was sent to.
+          if (typeof msg.id === "string" && this.instanceIpcClients.get(name) === ipc) this.soulCompactWritten(name, msg.id, msg.outcome === "written", ipc);
         } else if (msg.type === "compaction") {
           // M-4428 PR3: the agent's conversation was compacted — a line in its web chat (only its current daemon says so).
           if (this.instanceIpcClients.get(name) === ipc) this.noteCompaction(name, msg);
@@ -31546,6 +31549,42 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return room ? `room:${room.channelId}:${room.adapterId ?? ""}` : null;
   }
 
+  /**
+   * M-4553 (#5301): an AgEnD /compact to a backend whose compactions the fleet can't see is followed up by its write: the
+   * reminder goes once the daemon it was sent to reports the paste written (raw_paste_written), never on the send alone (a
+   * cancel or a missing pane reports not_written). Where compactions are seen, the compaction event sends it instead.
+   */
+  private soulCompactPending = new Map<string, { at: number; ipc: unknown }>();
+  compactFollowId(name: string, backend: string): string | null {
+    if (compactionVisible(backend) || this.fleetConfig?.instances?.[name]?.reread_soul_after_compact !== true) return null;
+    return randomBytes(8).toString("hex");   // the daemon takes a notify_written id of 16 hex digits only (as compact-watch's)
+  }
+  onCompactSent(name: string, backend: string, writtenId: string | null): void {
+    if (compactionVisible(backend) || !writtenId) return;
+    const now = Date.now();
+    for (const [key, entry] of this.soulCompactPending) if (now - entry.at > 30 * 60_000) this.soulCompactPending.delete(key);
+    this.soulCompactPending.set(`${name}\u0000${writtenId}`, { at: now, ipc: this.instanceIpcClients.get(name) });
+  }
+  /** M-4553: the daemon's report of a /compact's write; `ipc` is the daemon that reported it. */
+  private soulCompactWritten(name: string, id: string, written: boolean, ipc: unknown): void {
+    const key = `${name}\u0000${id}`, entry = this.soulCompactPending.get(key);
+    if (!entry || entry.ipc !== ipc) return;
+    this.soulCompactPending.delete(key);                              // one report settles it: written twice is still one notice
+    if (written) this.remindSoulAfterCompact(name, `compact-command:${id}`);
+  }
+  /**
+   * M-4553: tell an agent to read its soul.md after a compaction, when it asked for that (`reread_soul_after_compact`) and
+   * keeps one. A system notice through the normal delivery path: it waits for the agent to be idle (after the compaction
+   * itself), and its key makes it one per compaction.
+   */
+  private remindSoulAfterCompact(name: string, compactionKey: string): void {
+    try {
+      const inst = this.fleetConfig?.instances?.[name];
+      if (inst?.reread_soul_after_compact !== true || !this.deliveryOutbox || !soulMemoryKept(inst.working_directory)) return;
+      if (this.deliveryOutbox.admitSystemNotice(name, `soul-after-compact:${name}:${compactionKey}`, SOUL_AFTER_COMPACT_NOTICE)) this.scheduleDeliveryOutboxPump();
+    } catch (err) { this.logger.warn({ err, name }, "Could not queue the soul.md reminder after a compaction"); }
+  }
+
   /** Push an SSE event to all connected Web UI clients. */
   /** M-4428 PR3: the newest compaction told per instance — the same one (or an older one) read again is not told twice. */
   private compactionsTold = new Map<string, number>();
@@ -31553,6 +31592,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const c = compactionFromMessage(msg);
     if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
     this.compactionsTold.set(name, c.at);
+    // M-4553: a compaction this agent's own transcript recorded (automatic or AgEnD's /compact) — one soul.md reminder.
+    this.remindSoulAfterCompact(name, `compaction:${c.at}`);
     const compaction = webCompactionOf(c)!;
     // Prism on #5179: told after rows that came after it (a reply recorded before the transcript was read, or while Codex's
     // size after was awaited) — it stands before the first of them (`before`; the page orders by it). Its own id is new.

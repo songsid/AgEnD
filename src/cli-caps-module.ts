@@ -42,6 +42,8 @@ export interface UiCliCaps {
   chatSignIn: boolean;
   /** The CLI's own prompt also accepts the page's address, which AgEnD's code box refuses: the box says to paste the code alone (`host.structuredSignIn.answer`). */
   codeHint: boolean;
+  /** M-4553: its own compactions are seen (`host.transcriptCompactions`); else only an AgEnD /compact is (Details says so). */
+  transcriptCompactions: boolean;
 }
 
 export function uiCliCaps(): Record<CliId, UiCliCaps> {
@@ -65,6 +67,7 @@ export function uiCliCaps(): Record<CliId, UiCliCaps> {
       codeHint: structured?.answer === "code-or-address",
       structuredMinVersion: structured?.minVersion ?? null,
       chatSignIn: ["device-code", "paste-code", "menu"].includes(hostFacts(id, "chatLogin")?.mode ?? ""),
+      transcriptCompactions: hostFacts(id, "transcriptCompactions") !== null,
     };
     return [id, caps] as const;
   })) as Record<CliId, UiCliCaps>;
