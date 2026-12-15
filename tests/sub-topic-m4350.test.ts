@@ -893,3 +893,50 @@ describe("sub-topic boundaries", () => {
     expect(h.calls.removed).toEqual([]);
   });
 });
+
+describe("M-4572 (GrokCore on M-4571): the sweep keeps going, a close never stays closing, a newer close survives", () => {
+  const idleNow = T0 + 25 * HOUR;
+  const quietLogger = () => { const warned: string[] = []; return { warned, logger: { info: () => {}, warn: (_o: unknown, m: string) => { warned.push(m); } } }; };
+
+  it("one child whose step throws is logged, and the sweep goes on to the others", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { title: "A" }), "dev-sub2": child("dev", { title: "B" }) } });
+    h.state.now = idleNow;
+    const log = quietLogger(); (h.ctl as any).host.logger = log.logger;
+    const realLine = (h.ctl as any).host.chatLine;
+    (h.ctl as any).host.chatLine = (i: string, t: string, link: unknown, meta: { child?: string }) => { if (meta.child === "dev-sub1") throw new Error("line failed"); return realLine(i, t, link, meta); };
+    await expect(h.ctl.sweep()).resolves.toBeUndefined();
+    expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("archived");
+    expect(h.calls.lines.map(l => l.meta.child)).toEqual(["dev-sub2"]);
+    expect(log.warned).toContain("A sub-topic's sweep step failed; the sweep goes on");
+  });
+
+  it("a close whose finish throws is logged and archived without a conclusion: never left closing, no unhandled rejection", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { title: "A" }) } });
+    const log = quietLogger(); (h.ctl as any).host.logger = log.logger;
+    h.state.reply = "We chose B.";
+    (h.ctl as any).host.chatLine = () => { throw new Error("parent chat unavailable"); };
+    expect(h.ctl.close("dev-sub1")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(h.instances["dev-sub1"]!.sub_topic!.state).toBe("archived"));
+    expect(h.instances["dev-sub1"]!.sub_topic).toMatchObject({ state: "archived", archived_by: "close" });
+    expect(h.instances["dev-sub1"]!.sub_topic!.closing_at).toBeUndefined();
+    expect(log.warned).toContain("A sub-topic's close could not finish; it is archived without a conclusion");
+  });
+
+  it("a person's Close while the sweep is busy elsewhere is not overwritten by the sweep's idle archive", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }), "dev-sub2": child("dev", { title: "B" }) } });
+    h.state.now = idleNow;
+    h.state.reply = "B is done.";
+    let open!: () => void; const gate = new Promise<void>(res => { open = res; });
+    (h.ctl as any).uncommittedPath = async () => { await gate; return undefined; };   // the orphan's close waits here
+    const sweep = h.ctl.sweep();
+    await vi.waitFor(() => expect(h.instances["gone-sub1"]).toBeDefined());
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(h.ctl.close("dev-sub2")).toEqual({ ok: true });                         // the person's Close, mid-sweep
+    open();
+    await sweep;
+    await vi.waitFor(() => expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("archived"));
+    expect(h.instances["dev-sub2"]!.sub_topic!.archived_by).toBe("close");
+    expect(h.calls.lines.filter(l => l.meta.child === "dev-sub2").map(l => l.kind)).toEqual(["closed"]);
+    expect(String(h.calls.lines.find(l => l.meta.child === "dev-sub2")?.t)).toContain("B is done.");
+  });
+});
