@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validInventory } from "../src/linux-runtime-inventory.js";
-import { linuxInventory, linuxReadiness, type LinuxPolicy, type LinuxSelection } from "../src/linux-runtime-readiness.js";
+import { enrollLinuxAccount, linuxInventory, linuxReadiness, type LinuxPolicy, type LinuxSelection } from "../src/linux-runtime-readiness.js";
 
 const ownership = vi.hoisted(() => ({ foreign: "" }));
 vi.mock("node:fs", async importOriginal => {
@@ -62,6 +62,56 @@ describe.runIf(process.platform === "linux")("Linux target preflight", () => {
     await expect(linuxReadiness(policy, { ...request, name: "default" })).rejects.toThrow("unknown-account");
     policy.accounts.pop();
     await expect(linuxReadiness(policy, { ...request, backend: "claude-code", name: "default" })).rejects.toThrow("unknown-account");
+  });
+
+  it.each(["codex", "claude"])("persists the %s launcher pin and requires explicit rebind on change", async name => {
+    const account = policy.accounts[name === "codex" ? 0 : 1];
+    const bin = join(home, ".local/bin");
+    mkdirSync(bin, { recursive: true });
+    const launcher = join(bin, name);
+    symlinkSync("../../fixture-status-only", launcher);
+    const selected = { ...account, executable: launcher };
+    policy.accounts = [selected];
+    expect((await linuxInventory(policy)).accounts[0].status).toBe("missing");
+    policy.accounts = JSON.parse(JSON.stringify([enrollLinuxAccount(selected)]));
+    request = { ...request, backend: account.backend, name: account.name };
+    expect((await linuxReadiness(policy, request)).binary).toBe(account.executable);
+    const next = join(home, "next");
+    writeFileSync(next, '#!/bin/sh\necho ran > "$HOME/probed"\n', { mode: 0o700 });
+    rmSync(launcher);
+    const check = async () => {
+      const inventory = await linuxInventory(policy);
+      expect(validInventory(inventory)).toBe(true);
+      expect(inventory.accounts[0]).toMatchObject({ status: "missing", reason: "rebind-required" });
+      expect(JSON.stringify(inventory)).not.toContain(home);
+      await expect(linuxReadiness(policy, request)).rejects.toThrow("rebind-required");
+    };
+    await check();
+    symlinkSync(next, launcher);
+    await check();
+    expect(readdirSync(home)).not.toContain("probed");
+    expect(enrollLinuxAccount(selected).executable).toBe(next);
+  });
+
+  it("rejects unsafe targets at enrollment and rechecks permissions on a pinned executable", async () => {
+    const original = policy.accounts[0];
+    const launcher = join(home, "launcher");
+    symlinkSync(original.executable, launcher);
+    const selected = { ...original, executable: launcher };
+    expect(() => enrollLinuxAccount({ ...original, executable: "relative" })).toThrow("unsafe-cli");
+    policy.accounts = [enrollLinuxAccount(selected)];
+    chmodSync(original.executable, 0o775);
+    expect(() => enrollLinuxAccount(selected)).toThrow("unsafe-cli");
+    expect((await linuxInventory(policy)).accounts[0].reason).toBe("cli-unavailable");
+  });
+
+  it("discards a successful probe if the launcher changes during the probe", async () => {
+    const launcher = join(home, "launcher");
+    symlinkSync(policy.accounts[0].executable, launcher);
+    policy.accounts = [enrollLinuxAccount({ ...policy.accounts[0], executable: launcher })];
+    script('ln -sfn "$HOME/work" "$HOME/launcher" || exit 2\necho "Logged in using ChatGPT" >&2');
+    expect((await linuxInventory(policy)).accounts[0].reason).toBe("rebind-required");
+    expect(readdirSync(home)).not.toContain(".agend-linux-workspaces");
   });
 
   describe.each([[0, "auth.json"], [1, ".credentials.json"]] as const)("profile %i", (index, filename) => {

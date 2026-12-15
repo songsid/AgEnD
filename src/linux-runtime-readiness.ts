@@ -12,6 +12,8 @@ interface Account {
   backend: LinuxBackend;
   name: string;
   executable: string;
+  /** Selected absolute path, retained locally alongside the canonical executable. */
+  launcher?: string;
   profile: string;
   writable?: boolean;
 }
@@ -45,6 +47,27 @@ function executable(path: string) {
   return path;
 }
 
+function resolveLauncher(path: string) {
+  if (!isAbsolute(path)) throw Error("unsafe-cli");
+  return realpathSync.native(path);
+}
+
+/** Explicit target-local enrollment only. Persist the returned account. Never
+ * resolve a fresh pin on service startup, reconnect or a Fleet request. */
+export function enrollLinuxAccount(account: Omit<Account, "launcher">): Account {
+  const launcher = account.executable;
+  return { ...account, launcher, executable: executable(resolveLauncher(launcher)) };
+}
+
+function launcherIssue(account: Account) {
+  if (account.launcher !== undefined) {
+    try {
+      if (resolveLauncher(account.launcher) !== account.executable) return "rebind-required";
+    } catch { return "rebind-required"; }
+  }
+  try { executable(account.executable); } catch { return "cli-unavailable"; }
+}
+
 function profileEnv(home: string, account: Account) {
   const key = account.backend === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
   return { HOME: directory(home), [key]: account.profile };
@@ -52,7 +75,8 @@ function profileEnv(home: string, account: Account) {
 
 type Status = Pick<LinuxInventory["accounts"][number], "status" | "reason" | "hint">;
 function status(home: string, account: Account, signal?: AbortSignal): Promise<Status> {
-  try { executable(account.executable); } catch { return Promise.resolve({ status: "missing", reason: "cli-unavailable" }); }
+  const reason = launcherIssue(account);
+  if (reason) return Promise.resolve({ status: "missing", reason });
   const issue = profileIssue(account.backend, account.profile, process.getuid!());
   if (issue) return Promise.resolve({ status: "unknown", ...profileDiagnostic(issue) });
   return new Promise(resolve => {
@@ -63,6 +87,8 @@ function status(home: string, account: Account, signal?: AbortSignal): Promise<S
         cwd: home, signal, env: { ...profileEnv(home, account), PATH: "/usr/local/bin:/usr/bin:/bin" },
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: 64 * 1024, encoding: "utf8",
       }, (error, stdout, stderr) => {
+        const changed = launcherIssue(account);
+        if (changed) return resolve({ status: "missing", reason: changed });
         const ok = !error;
         const login = parseNativeAuthResult(account.backend, ok,
           account.backend === "codex" ? stdout + "\n" + stderr : stdout);
@@ -135,11 +161,13 @@ export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelectio
       !policy.roots.some(r => r.id === choice.root && r.writable === true))
     throw Error("unsupported-permission");
   const state = await status(policy.home, account);
-  if (state.status !== "ready") throw Error(state.status);
+  if (state.status !== "ready") throw Error(state.reason === "rebind-required" ? state.reason : state.status);
+  const changed = launcherIssue(account);
+  if (changed) throw Error(changed);
   try {
     if (profileIssue(account.backend, account.profile, process.getuid!())) throw Error("unsafe-profile");
     const env = profileEnv(policy.home, account);
-    const binary = executable(account.executable);
+    const binary = account.executable;
     const cwd = workspace(policy, request, permission === "workspace-write");
     if (permission === "workspace-write") accessSync(cwd, constants.W_OK);
     return { binary, env, cwd, permission };
