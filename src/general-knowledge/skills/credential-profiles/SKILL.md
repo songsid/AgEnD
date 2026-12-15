@@ -22,20 +22,23 @@ An Antigravity account is **made and connected from the dashboard only** (Settin
 and no host command to hand over. For any other backend, say so rather than
 setting an option that will be ignored.
 
-**The two behave differently when you switch, and it is not a setting.** Kiro
+**The backends behave differently when you switch, and it is not a setting.** Kiro
 keeps its conversations inside the same database as its login, so a different
 subscription is a different set of them: switching is a new conversation. Codex
 keeps its login in one file beside conversation stores that carry no account, so
 switching leaves the history where it is and both subscriptions see it. Claude
-Code behaves like Kiro: the profile is its whole config directory, conversations
-included, so switching is a new conversation. Say which one you are talking
+Code keeps each profile in its own config directory, and when switching a running
+instance AgEnD copies the session transcript into the new profile and resumes it
+(see "Switching an agent to another profile" below). Say which one you are talking
 about.
 
-If Claude refuses a resumed session because it belongs to another AI account,
-Needs you shows the refusal. Start a fresh session on the current account or
-switch back to the account that started the conversation, then resend the
-original message from chat. If you switched accounts inside Claude’s terminal,
-restart the agent before resending.
+When Claude Code asks about a conversation started on another account after a
+switch, AgEnD automatically copies the conversation to the new account and
+continues, recording the confirmed copy in the agent's **Log** tab (and daemon
+log) without posting a chat notice (#5263). Only when AgEnD cannot answer that
+prompt automatically does it park with buttons in chat and **Needs you**. If you
+switched accounts inside Claude’s terminal by hand, restart the agent before
+resending.
 
 ## Is a profile already set up?
 

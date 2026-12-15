@@ -33,13 +33,13 @@ const MOCK_FLEET_PID = 2_000_000_001;
 const ALLOW = "--allow-scripts=@songsid/agend";
 afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
 
-function release(dir: string, version: string, opts: { brokenVersion?: string } = {}): string {
+function release(dir: string, version: string, opts: { brokenVersion?: string; exitVersion?: number } = {}): string {
   const pkg = join(dir, `src-${version}`);
   mkdirSync(join(pkg, "launcher"), { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: { agend: "launcher/agend", "agend-install": "launcher/agend-install.cjs" } }));
   // The fake agend: its version, and a log of the service calls the installer makes through it.
   writeFileSync(join(pkg, "launcher", "agend"), `#!/bin/sh
-[ "$1" = "--version" ] && { echo ${opts.brokenVersion ?? version}; exit 0; }
+[ "$1" = "--version" ] && { ${opts.exitVersion ? `exit ${opts.exitVersion}` : `echo ${opts.brokenVersion ?? version}; exit 0`}; }
 echo "$*" >> "\${AGEND_HOME}/agend-calls.log"
 exit 0
 `);
@@ -258,6 +258,41 @@ describe("#2264 the user's interrupted update, with real npm", { timeout: 240_00
     const marker = JSON.parse(readFileSync(join(s.home, "update-in-progress.json"), "utf8"));
     expect(marker.progress.stage).toBe("failed");
     expect(marker.progress.error).toMatch(/reports 0\.0\.0, not v2\.0\.0; v1\.0\.0 was reinstalled and runs/);
+  });
+
+  it("S-404: no runnable agend and failed online reinstall keeps the preimage and names it (recovery order unchanged)", () => {
+    const s = scratch();
+    const v1 = release(s.root, "1.0.0"), broken = release(s.root, "2.0.0", { exitVersion: 1 });
+    expect(s.npm(["install", "-g", v1]).status).toBe(0);
+    withUnit(s.root);
+    writeFileSync(join(s.home, "update-in-progress.json"), JSON.stringify({ startedAt: Date.now(), pid: 999999, progress: { operation: "update", stage: "downloading", target: { adapterId: "t", chatId: "1", messageId: "2" } } }));
+    const missingPrevious = join(s.root, "missing-previous-1.0.0.tgz");
+    const run = s.npm(["exec", "--yes", "--package", broken, "--", "agend-install", "--spec", broken, "--previous-spec", missingPrevious]);
+    expect(run.status).toBe(1);
+    // Online reinstall of previous was still attempted first (recovery order unchanged).
+    expect(run.stdout + run.stderr).toContain("missing-previous-1.0.0.tgz");
+    const rbRoot = join(s.root, "prefix", ".agend-rollback");
+    const keptDirs = existsSync(rbRoot) ? readdirSync(rbRoot) : [];
+    expect(keptDirs).toHaveLength(1);
+    const keptDir = join(rbRoot, keptDirs[0]!);
+    expect(existsSync(join(keptDir, "kept.txt"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(keptDir, "agend", "package.json"), "utf8")).version).toBe("1.0.0");
+    expect(run.stdout).toContain(`the previous package is kept in ${keptDir}`);
+    const marker = JSON.parse(readFileSync(join(s.home, "update-in-progress.json"), "utf8"));
+    expect(marker.progress.stage).toBe("failed");
+    expect(marker.progress.error).toContain(`v1.0.0 could not be put back; the previous package is kept in ${keptDir}`);
+  });
+
+  it("S-404 control: when online reinstall succeeds after a broken update, the preimage is cleaned up", () => {
+    const s = scratch();
+    const v1 = release(s.root, "1.0.0"), broken = release(s.root, "2.0.0", { exitVersion: 1 });
+    expect(s.npm(["install", "-g", v1]).status).toBe(0);
+    withUnit(s.root);
+    const run = s.npm(["exec", "--yes", "--package", broken, "--", "agend-install", "--spec", broken, "--previous-spec", v1]);
+    expect(run.status).toBe(1);
+    expect(s.version()).toBe("1.0.0");
+    const rbRoot = join(s.root, "prefix", ".agend-rollback");
+    expect(existsSync(rbRoot) ? readdirSync(rbRoot) : []).toEqual([]);
   });
 
   it("a live installer's lock is respected (the only thing the lock still does): nothing is installed, the chat is told", () => {

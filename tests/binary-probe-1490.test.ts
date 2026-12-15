@@ -2,7 +2,7 @@ import * as fleetManagerModule from "../src/fleet-manager.js";
 import * as webApiModule from "../src/web-api.js";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const hooks = vi.hoisted(() => ({ sync: [] as string[], spawn: null as null | ((...a: any[]) => any), spawned: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...real, access: vi.fn(real.access) };
+});
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:child_process")>();
   const record = <F extends (...a: any[]) => any>(name: string, fn: F) =>
@@ -489,13 +493,25 @@ describe("/login's installed-backend probe (#1490)", () => {
     expect(hooks.sync).toEqual([]);
   });
 
-  it("completes by the deadline when every lookup hangs, offering nothing as installed", async () => {
+  it.each([false, true])("completes by the deadline when every lookup hangs (previously verified OpenCode 2: %s)", async verified => {
     const fm = await fleet();
     fakeTimers();
     hooks.spawn = hangingSpawn;
-    let installed: Set<string> | undefined;
-    void fm.probeInstalledBackends().then((s) => { installed = s; });
-    await vi.advanceTimersByTimeAsync(PROBE_DEADLINE_MS);
-    expect(installed).toEqual(new Set());
+    // Stall the private and native filesystem checks too. Fake time must not
+    // depend on how quickly the host filesystem returns an access result.
+    vi.mocked(access).mockImplementation(() => new Promise<void>(() => {}));
+    const availability = (fm as unknown as { backendAvailability: { get(id: string): { path: string } | undefined } }).backendAvailability;
+    vi.spyOn(availability, "get").mockImplementation(id =>
+      verified && id === "opencode2" ? { path: "/fixture/opencode2" } : undefined);
+    try {
+      let installed: Set<string> | undefined;
+      void fm.probeInstalledBackends().then((s) => { installed = s; });
+      await vi.advanceTimersByTimeAsync(PROBE_DEADLINE_MS - 1);
+      expect(installed).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(installed).toEqual(new Set(verified ? ["opencode2"] : []));
+    } finally {
+      vi.mocked(access).mockReset();
+    }
   });
 });

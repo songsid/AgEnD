@@ -10,7 +10,7 @@
  *  - the environment puts the bundled terminfo first (TERMINFO_DIRS), says the terminal has true colour, and never
  *    passes a caller's $TMUX / $TMUX_PANE to a tmux client.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join } from "node:path";
@@ -46,6 +46,8 @@ export interface TmuxResolveDeps {
   packageDir?: string;
   hostId?: string;
   agendHome?: string;
+  /** Test seam: invoked after staging and verifying tmp, before publishing tmp to dest. */
+  onStaged?: () => void;
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -94,21 +96,56 @@ function bundledBinary(deps: TmuxResolveDeps, home: string): TmuxResolution {
   const pkgTmuxDir = dirname(dirname(receipt.tmuxPath));
   const dest = join(home, "tmux", `${receipt.tmux}-${receipt.sha256.slice(0, 12)}`);
   const bin = join(dest, "bin", "tmux");
+  const hasTerminfo = existsSync(join(pkgTmuxDir, "share", "terminfo"));
+  const verifiedDest = (): boolean => {
+    try {
+      return existsSync(bin)
+        && statSync(bin).size === receipt.size
+        && sha256File(bin) === receipt.sha256
+        && (!hasTerminfo || existsSync(join(dest, "share", "terminfo")));
+    } catch { return false; }
+  };
   // The copy is trusted only when its bytes are the receipt's.
-  if (!(existsSync(bin) && statSync(bin).size === receipt.size && sha256File(bin) === receipt.sha256)) {
-    const tmp = `${dest}.${process.pid}.tmp`;
-    rmSync(tmp, { recursive: true, force: true });
+  if (!verifiedDest()) {
+    const tmp = `${dest}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     mkdirSync(join(tmp, "bin"), { recursive: true });
-    cpSync(receipt.tmuxPath, join(tmp, "bin", "tmux"));
-    chmodSync(join(tmp, "bin", "tmux"), 0o755);
-    if (existsSync(join(pkgTmuxDir, "share", "terminfo"))) cpSync(join(pkgTmuxDir, "share", "terminfo"), join(tmp, "share", "terminfo"), { recursive: true });
-    if (sha256File(join(tmp, "bin", "tmux")) !== receipt.sha256) {
-      rmSync(tmp, { recursive: true, force: true });
-      throw new TmuxUnavailableError(`AgEnD's bundled tmux changed while it was being copied to ${dest}. ${reinstall}`);
+    try {
+      cpSync(receipt.tmuxPath, join(tmp, "bin", "tmux"));
+      chmodSync(join(tmp, "bin", "tmux"), 0o755);
+      if (existsSync(join(pkgTmuxDir, "share", "terminfo"))) cpSync(join(pkgTmuxDir, "share", "terminfo"), join(tmp, "share", "terminfo"), { recursive: true });
+      if (sha256File(join(tmp, "bin", "tmux")) !== receipt.sha256) {
+        throw new TmuxUnavailableError(`AgEnD's bundled tmux changed while it was being copied to ${dest}. ${reinstall}`);
+      }
+      deps.onStaged?.();
+      mkdirSync(dirname(dest), { recursive: true });
+      try {
+        renameSync(tmp, dest);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM" || code === "ENOTDIR") {
+          // A concurrent first copy won the rename: re-verify dest against the receipt and use it without touching dest.
+          if (verifiedDest()) return { binary: bin, terminfo: join(dest, "share", "terminfo"), source: "bundled", version: receipt.tmux };
+          // Stale or corrupt leftover at dest: move it aside atomically, retry rename, and re-verify if another writer won.
+          const stale = `${dest}.stale.${process.pid}.${randomBytes(6).toString("hex")}`;
+          try { renameSync(dest, stale); } catch { /* another writer may have moved or replaced dest */ }
+          try {
+            renameSync(tmp, dest);
+          } catch (err2) {
+            const code2 = (err2 as NodeJS.ErrnoException)?.code;
+            if ((code2 === "EEXIST" || code2 === "ENOTEMPTY" || code2 === "EPERM") && verifiedDest()) {
+              return { binary: bin, terminfo: join(dest, "share", "terminfo"), source: "bundled", version: receipt.tmux };
+            }
+            throw err2;
+          } finally {
+            try { rmSync(stale, { recursive: true, force: true }); } catch { /* best effort */ }
+          }
+        } else {
+          throw err;
+        }
+      }
+    } finally {
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* moved to dest or best effort */ }
     }
-    mkdirSync(dirname(dest), { recursive: true });
-    rmSync(dest, { recursive: true, force: true });
-    renameSync(tmp, dest);
   }
   return { binary: bin, terminfo: join(dest, "share", "terminfo"), source: "bundled", version: receipt.tmux };
 }

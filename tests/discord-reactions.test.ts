@@ -12,14 +12,66 @@ describe("Discord outbound reactions", () => {
     return adapter;
   }
 
+  it.each(["react", "unreact"] as const)("%s rejects invalid route IDs before either transport", async method => {
+    const valid = "1".repeat(17);
+    const rest = { put: vi.fn(), delete: vi.fn() };
+    const fetch = vi.fn();
+    const adapter = adapterWith({ rest, channels: { fetch } });
+    for (const invalid of ["../", valid + "?x", "", "42", "x".repeat(17)]) {
+      await expect(adapter[method](valid, invalid, "👍")).rejects.toThrow("Invalid Discord");
+      await expect(adapter[method](invalid, valid, "👍")).rejects.toThrow("Invalid Discord");
+      await expect(adapter[method](valid, valid, "👍", invalid)).rejects.toThrow("Invalid Discord");
+    }
+    expect(rest.put).not.toHaveBeenCalled();
+    expect(rest.delete).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "3".repeat(17)])("keeps restricted edits in the pinned channel or thread %s", async thread => {
+    const edit = vi.fn();
+    const messages = { fetch: vi.fn().mockRejectedValueOnce(new Error("not here")).mockResolvedValue({ edit }) };
+    const channels = { fetch: vi.fn().mockResolvedValue({ isTextBased: () => true, messages }) };
+    const guilds = { fetch: vi.fn() };
+    const adapter = adapterWith({ channels, guilds });
+    const channel = "1".repeat(17), id = "2".repeat(17);
+    await expect(adapter.editMessage(channel, "invalid", "hello", thread, { exactChannel: true })).rejects.toThrow("Invalid Discord");
+    expect(channels.fetch).not.toHaveBeenCalled();
+    await expect(adapter.editMessage(channel, id, "hello", thread, { exactChannel: true })).rejects.toThrow("not here");
+    expect(guilds.fetch).not.toHaveBeenCalled();
+    await adapter.editMessage(channel, id, "hello", thread, { exactChannel: true });
+    expect(channels.fetch.mock.calls).toEqual([[thread ?? channel], [thread ?? channel]]);
+    expect(edit).toHaveBeenCalledExactlyOnceWith("hello");
+  });
+
+  it.each([undefined, "3".repeat(17)])("validates edit IDs before channel or guild lookup (thread %s)", async thread => {
+    const channels = { fetch: vi.fn() };
+    const guilds = { fetch: vi.fn() };
+    const adapter = adapterWith({ channels, guilds });
+    for (const invalid of ["", "42", "2".repeat(17) + "?x", "../"]) {
+      await expect(adapter.editMessage("guild", invalid, "hello", thread)).rejects.toThrow("Invalid Discord");
+    }
+    expect(channels.fetch).not.toHaveBeenCalled();
+    expect(guilds.fetch).not.toHaveBeenCalled();
+  });
+
+  it("retains General's guild lookup for ID-only edits", async () => {
+    const edit = vi.fn();
+    const messages = { fetch: vi.fn().mockResolvedValue({ edit }) };
+    const cache = { filter: () => new Map([["other", { messages }]]) };
+    const adapter = adapterWith({ channels: { fetch: vi.fn().mockRejectedValue(new Error("not here")) },
+      guilds: { fetch: vi.fn().mockResolvedValue({ channels: { cache } }) } });
+    await adapter.editMessage("guild", "2".repeat(17), "hello");
+    expect(edit).toHaveBeenCalledExactlyOnceWith("hello");
+  });
+
   it("uses the exact topic thread and succeeds through the direct REST path", async () => {
     const put = vi.fn().mockResolvedValue(undefined);
     const adapter = adapterWith({ rest: { put } });
 
-    await adapter.react("guild", "message-1", "👍", "topic-1");
+    await adapter.react("guild", "44444444444444444", "👍", "11111111111111111");
 
     expect(put).toHaveBeenCalledWith(
-      "/channels/topic-1/messages/message-1/reactions/%F0%9F%91%8D/@me",
+      "/channels/11111111111111111/messages/44444444444444444/reactions/%F0%9F%91%8D/@me",
     );
   });
 
@@ -33,9 +85,9 @@ describe("Discord outbound reactions", () => {
     });
     const adapter = adapterWith({ rest: { put }, channels: { fetch: fetchChannel } });
 
-    await expect(adapter.react("guild", "message-2", "🫡", "topic-2")).resolves.toBeUndefined();
-    expect(fetchChannel).toHaveBeenCalledWith("topic-2");
-    expect(fetchMessage).toHaveBeenCalledWith("message-2");
+    await expect(adapter.react("guild", "55555555555555555", "🫡", "22222222222222222")).resolves.toBeUndefined();
+    expect(fetchChannel).toHaveBeenCalledWith("22222222222222222");
+    expect(fetchMessage).toHaveBeenCalledWith("55555555555555555");
     expect(react).toHaveBeenCalledWith("🫡");
   });
 
@@ -45,7 +97,7 @@ describe("Discord outbound reactions", () => {
       channels: { fetch: vi.fn().mockRejectedValue(new Error("channel unavailable")) },
     });
 
-    await expect(adapter.react("guild", "missing", "👍", "topic"))
+    await expect(adapter.react("guild", "44444444444444444", "👍", "11111111111111111"))
       .rejects.toThrow("Discord reaction failed: channel unavailable");
   });
 });
@@ -97,7 +149,7 @@ describe("Discord outbound text confirmation", () => {
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await expect(adapter.editMessage("guild", "message", "complete", "topic"))
+    await expect(adapter.editMessage("guild", "2".repeat(17), "complete", "topic"))
       .rejects.toThrow("gateway rebuilding");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("editMessage failed"));
     warn.mockRestore();

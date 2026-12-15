@@ -69,7 +69,7 @@ describe("OpenCode 2 host backend", () => {
       expect(cmd).not.toContain("--auto");
       expect(cmd).not.toMatch(/--model|--continue|local-only/);
       const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
-      expect(content.plugins).toBeUndefined();
+      expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
       const wrapper = join(c.instanceDir, "mcp-wrapper-agend.sh");
       for (const resource of ["external_directory:*", "shell:*"]) {
         for (const action of ["experimental.tool.auto", "experimental.permission.save"]) {
@@ -87,14 +87,14 @@ describe("OpenCode 2 host backend", () => {
     expect(readFileSync(project, "utf8")).toBe("unchanged");
   });
 
-  it.each([undefined, true])("guards raw commands before skipping the two prompts (%s)", async (skipPermissions) => {
+  it.each([undefined, true, false])("guards raw commands in both permission modes (skip=%s)", async (skipPermissions) => {
     const c = { ...fixture().config("one"), skipPermissions };
     const backend = new OpenCode2Backend(c.instanceDir);
     await backend.assertLaunchSupported();
     backend.writeConfig(c);
     const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
     expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
-    expect(content.policies).toHaveLength(2);
+    expect(content.policies).toHaveLength(skipPermissions === false ? 4 : 2);
     const file = join(content.plugins[0], "server.js");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const url = "data:text/javascript;base64," + readFileSync(file).toString("base64");
@@ -103,11 +103,23 @@ describe("OpenCode 2 host backend", () => {
     const hooks = new Map<string, Hook>();
     const hook = (name: string, fn: Hook) => hooks.set(name, fn);
     await plugin.setup({ tool: { hook }, permission: { hook } });
-    expect([...hooks.keys()]).toEqual(["execute.before", "evaluate"]);
+    expect([...hooks.keys()]).toEqual(skipPermissions === false ? ["execute.before"] : ["execute.before", "evaluate"]);
     const shell = (command: string) => hooks.get("execute.before")!({ tool: "shell", input: { command } });
     expect(() => shell("date && ls -la")).not.toThrow();
     for (const cmd of ['echo "Allow once" && cd $dir', "find . -delete", "cd sub && rm file"]) {
       expect(() => shell(cmd)).toThrow(/safety guard denied/);
+    }
+    // The native hook receives the whole command even when the pane wraps
+    // a flag across columns or cuts off the end of the preview.
+    const wrapped = "find . -name " + "x".repeat(102) + " -delete";
+    const truncated = "echo " + "x".repeat(512) + " && cd $dir";
+    for (const [command, end] of [[wrapped, 119], [truncated, 120]] as const) {
+      expect(() => shell(command.slice(0, end))).not.toThrow();
+      expect(() => shell(command)).toThrow(/safety guard denied/);
+    }
+    if (skipPermissions === false) {
+      expect(content.permissions).toBeUndefined();
+      return;
     }
     for (const action of ["shell", "external_directory", "other"]) {
       if (action !== "other") {
@@ -133,7 +145,7 @@ describe("OpenCode 2 host backend", () => {
     expect(cmd).not.toMatch(/OPENCODE_DISABLE_(?:CLAUDE_CODE|PROJECT_CONFIG)=/);
     const content = JSON.parse(cmd.match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
     const dir = join(c.instanceDir, "opencode2-runtime");
-    expect(content.plugins).toEqual(skipPermissions ? [join(c.instanceDir, "opencode2-guard"), dir] : [dir]);
+    expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard"), dir]);
     const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
     const plugin = (await import(/* @vite-ignore */ url)).default;
     const hook = vi.fn();
@@ -289,4 +301,49 @@ it("uses only the newest marker and requires a human receipt ID", () => {
   expect(backend.confirmsHumanSubmission(two, [marker, "old", marker, "new"].join("\n"))).toBe(false);
   const invalid = "[hid:quoted]";
   expect(backend.confirmsHumanSubmission([...bubble(invalid, "new"), ...footer].join("\n"), invalid + "\nnew")).toBe(false);
+});
+
+describe("OpenCode 2 model variants", () => {
+  const model = "google-ai-plan/gemini-4-neon";
+  it.each(["low", "medium", "high", "xhigh"])("sets %s for fresh and resumed primary requests", async effort => {
+    const c = { ...fixture().config("one"), model, effort };
+    const backend = new OpenCode2Backend(c.instanceDir);
+    await backend.assertLaunchSupported();
+    backend.writeConfig(c);
+    const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+    expect(content.model).toEqual({ providerID: "google-ai-plan", model: "gemini-4-neon", variant: effort });
+    const dir = join(c.instanceDir, "opencode2-effort");
+    expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard"), dir]);
+    const hook = vi.fn();
+    const url = "data:text/javascript;base64," + readFileSync(join(dir, "server.js")).toString("base64");
+    await (await import(/* @vite-ignore */ url)).default.setup({ session: { hook } });
+    expect(hook).toHaveBeenCalledWith("experimental.model.resolve", expect.any(Function));
+    const resolve = hook.mock.calls[0][1];
+    const unresolved = { kind: "primary" };
+    expect(() => resolve(unresolved)).not.toThrow();
+    expect(unresolved).toStrictEqual({ kind: "primary" });
+    const ref = Object.freeze({ providerID: "google-ai-plan", id: "gemini-4-neon", variant: "default" });
+    const event = { kind: "primary", model: ref };
+    resolve(event);
+    expect(event.model).toEqual({ ...ref, variant: effort });
+    for (const other of [{ kind: "title", model: ref }, { kind: "primary", model: { ...ref, providerID: "google" } },
+      { kind: "primary", model: { ...ref, id: "gemini-4-carbon" } }]) {
+      const before = other.model;
+      resolve(other);
+      expect(other.model).toBe(before);
+    }
+    backend.writeConfig({ ...c, effort: undefined });
+    expect(backend.buildCommand(c)).not.toContain("opencode2-effort");
+  });
+  it.each([[model, undefined], [model, "max"], ["google/gemini-4-neon", "high"], [undefined, "high"]])(
+    "leaves %s alone with effort %s", async (id, effort) => {
+      const c = { ...fixture().config("one"), model: id, effort };
+      const backend = new OpenCode2Backend(c.instanceDir);
+      await backend.assertLaunchSupported();
+      backend.writeConfig(c);
+      const content = JSON.parse(backend.buildCommand(c).match(/OPENCODE_CONFIG_CONTENT='([^']+)'/)![1]!);
+      expect(content.model).toBe(id);
+      expect(content.plugins).toEqual([join(c.instanceDir, "opencode2-guard")]);
+    },
+  );
 });

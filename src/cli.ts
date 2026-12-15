@@ -299,7 +299,7 @@ async function transactionServiceOf(): Promise<{ kind: "systemd" | "launchd" | n
   if (!path) return { kind: null, system: false, owned: null };
   if (detectPlatform() === "macos") return { kind: "launchd", system: false, owned: null };
   // The user unit when both exist; the Phase 2 driver then proves it is the one running the fleet (its MainPID).
-  return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path } };
+  return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path, scope: user ? "user" : "system" } };
 }
 
 /**
@@ -1068,7 +1068,7 @@ const backend = program.command("backend").description("Backend diagnostics");
 backend
   .command("doctor")
   .description("Check backend prerequisites and configuration")
-  .argument("[backend]", "Backend to check (claude-code, codex, opencode, kiro-cli, antigravity, grok, muse)", "claude-code")
+  .argument("[backend]", "Backend to check (claude-code, codex, opencode, opencode2, kiro-cli, antigravity, grok, muse)", "claude-code")
   .action(async (backendName: string) => {
     // Single source of truth for backend metadata — a hand-copied list here is
     // how the doctor previously drifted (missing antigravity/grok entirely).
@@ -1079,8 +1079,8 @@ backend
       console.error(removedBackendMessage(backendName));
       process.exit(1);
     }
-    if (!info) {
-      console.error(`Unknown backend: ${backendName}. Available: ${BACKENDS.map(b => b.id).join(", ")}`);
+    if (!info && backendName !== "opencode2") {
+      console.error(`Unknown backend: ${backendName}. Available: ${[...BACKENDS.map(b => b.id), "opencode2"].join(", ")}`);
       process.exit(1);
     }
 
@@ -1091,13 +1091,19 @@ backend
     console.log(`\n  \x1b[1magend backend doctor ${backendName}\x1b[0m\n`);
 
     // Binary
-    try {
-      const { execSync } = await import("node:child_process");
-      const ver = execSync(`${info.binary} --version`, { stdio: "pipe" }).toString().trim();
-      const which = execSync(`which ${info.binary}`, { stdio: "pipe" }).toString().trim();
-      ok(`${info.binary.padEnd(20)} ${which} (${ver})`);
-    } catch {
-      fail(`${info.binary.padEnd(20)} not found — Install: ${info.install}`);
+    if (backendName === "opencode2") {
+      const { diagnoseOpenCode2 } = await import("./backend/opencode2-probe.js");
+      const { status, detail } = await diagnoseOpenCode2();
+      (status === "ok" ? ok : fail)(`opencode2            ${detail}`);
+    } else if (info) {
+      try {
+        const { execSync } = await import("node:child_process");
+        const ver = execSync(`${info.binary} --version`, { stdio: "pipe" }).toString().trim();
+        const which = execSync(`which ${info.binary}`, { stdio: "pipe" }).toString().trim();
+        ok(`${info.binary.padEnd(20)} ${which} (${ver})`);
+      } catch {
+        fail(`${info.binary.padEnd(20)} not found — Install: ${info.install}`);
+      }
     }
 
     // tmux
@@ -1437,6 +1443,12 @@ async function doctorMcp(): Promise<void> {
     "opencode": "opencode", "kiro-cli": "kiro-cli", "antigravity": "agy",
   };
   for (const b of backendsUsed) {
+    if (b === "opencode2") {
+      const { diagnoseOpenCode2 } = await import("./backend/opencode2-probe.js");
+      const { status, detail } = await diagnoseOpenCode2();
+      ({ ok, warn, error: fail })[status](`opencode2                ${detail}`);
+      continue;
+    }
     const bin = binaryMap[b] ?? b;
     try {
       const which = execSync(`which ${bin}`, { stdio: "pipe" }).toString().trim();
@@ -2034,8 +2046,13 @@ program
         targetTx: switchedOn && targetVersion ? phase.targetUpdateTx(runQuiet, "npm", "@songsid/agend", targetVersion) : 0,
         service: service.kind,
         systemUnit: service.system, root: (process.getuid?.() ?? 0) === 0,
-        // S-230's request-context isn't on this line until #4519; its state replaces this then (gate (b)).
-        requestContext: "off",
+        // S-230 gate (b): read the real request-context state from delivery-outbox.db, failing closed to "unknown".
+        requestContext: await (async () => {
+          try {
+            const { readRequestContextBootState } = await import("./request-context-boot.js");
+            return phase.requestContextPhaseOf(() => readRequestContextBootState(DATA_DIR));
+          } catch { return "unknown" as const; }
+        })(),
         journal: journal.state,
         ...(journal.state === "open" || journal.state === "manual" ? { attempt: { id: journal.attempt.id, stage: journal.attempt.stage } } : {}),
       });

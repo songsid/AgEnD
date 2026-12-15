@@ -148,8 +148,8 @@ instances:
 | `backend` | string | `claude-code` | `claude-code`、`codex`、`opencode`、`opencode2`、`kiro-cli`、`antigravity`、`grok`、`muse` |
 | `model` | string | — | 覆寫模型；格式依後端而定 |
 | `model_failover` | string[] | — | 遇到 rate limit 時依序退回的模型 |
-| `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`。只要安裝的 CLI 吃這個設定，每次啟動都會帶上，並夾到它接受的範圍；否則沿用 CLI 自己的設定，並在 Log 分頁說明原因。可在聊天用 `/effort` 改 |
-| `display_name` | string | — | Agent 顯示的名字 |
+| `effort` | string | — | `low`/`medium`/`high`/`xhigh`/`max`。只要安裝的 CLI 吃這個設定，每次啟動都會帶上，並夾到它接受的範圍（OpenCode 2 在 Google AI Plan 使用 Gemini 4 Neon 或 Hydrogen 時支援 `low`/`medium`/`high`/`xhigh`，重啟後生效），否則沿用 CLI 自己的設定，並在 Log 分頁說明原因。可在聊天用 `/effort` 改 |
+| `display_name` | string | — | Agent 顯示的名字。在 Claude Code 2.1.76 以上版本（主機啟動）中，也會透過 `--name` 以顯示名稱（未設定時用 Agent 名稱，最多 60 欄）作為對話標題，`/rename` 取的標題會保留 |
 | `description` | string | — | 這個 agent 是做什麼的 |
 | `tags` | string[] | — | 能力標籤，用於被發現 |
 | `topic_id` | number \| string | 自動建立 | Telegram topic 或 Discord thread |
@@ -169,7 +169,7 @@ instances:
 | `systemPrompt` | string | — | 額外指示，直接寫內容或 `file:路徑`（相對於 `working_directory`） |
 | `workflow` | string \| false | `builtin` | `builtin`、`file:路徑`、直接寫內容、或 `false` |
 | `pre_task_command` | string | — | 每則使用者訊息前先貼上的指令 |
-| `skipPermissions` | boolean | 除非設 `false`，否則為 `true` | 用各後端的旗標跳過 CLI 自己的權限確認 |
+| `skipPermissions` | boolean | 除非設 `false`，否則為 `true` | 用各後端的旗標跳過 CLI 自己的權限確認。OpenCode 2 預設會直接執行 Shell 指令和存取專案外的檔案，設為 `false` 後這兩種操作都會先要求確認。兩種模式下，AgEnD 都會拒絕偵測到的危險指令 |
 | `startup_timeout_ms` | number | `25000` | 給 CLI 啟動的時間 |
 | `log_level` | string | `info` | `trace`、`debug`、`info`、`warn`、`error` |
 | `lightweight` | boolean | `false` | 跳過非必要子系統 |

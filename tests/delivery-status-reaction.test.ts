@@ -181,10 +181,10 @@ describe("Discord adapter unreact", () => {
     const del = vi.fn().mockResolvedValue(undefined);
     const adapter = adapterWith({ rest: { delete: del } });
 
-    await adapter.unreact!("guild", "message-1", "❌", "topic-1");
+    await adapter.unreact!("guild", "44444444444444444", "❌", "11111111111111111");
 
     expect(del).toHaveBeenCalledWith(
-      "/channels/topic-1/messages/message-1/reactions/%E2%9D%8C/@me",
+      "/channels/11111111111111111/messages/44444444444444444/reactions/%E2%9D%8C/@me",
     );
   });
 
@@ -201,11 +201,11 @@ describe("Discord adapter unreact", () => {
       channels: { fetch: fetchChannel },
     });
 
-    await adapter.unreact!("guild", "message-2", "❌", "topic-2");
+    await adapter.unreact!("guild", "55555555555555555", "❌", "22222222222222222");
 
-    expect(fetchChannel).toHaveBeenCalledWith("topic-2");
+    expect(fetchChannel).toHaveBeenCalledWith("22222222222222222");
     // Forced: a cached message predating the REST-added reaction proves nothing.
-    expect(fetchMessage).toHaveBeenCalledWith({ message: "message-2", force: true });
+    expect(fetchMessage).toHaveBeenCalledWith({ message: "55555555555555555", force: true });
     expect(resolve).toHaveBeenCalledWith("❌");
     expect(remove).toHaveBeenCalledWith();
   });
@@ -221,7 +221,7 @@ describe("Discord adapter unreact", () => {
       channels: { fetch: fetchChannel },
     });
 
-    await expect(adapter.unreact!("guild", "message-3", "👀", "topic-3")).resolves.toBeUndefined();
+    await expect(adapter.unreact!("guild", "66666666666666666", "👀", "33333333333333333")).resolves.toBeUndefined();
   });
 });
 

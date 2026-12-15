@@ -133,7 +133,7 @@ export interface ChannelAdapter extends EventEmitter {
    * topics are their own channel and won't be found by a guild text-channel scan). */
   /** #1651: "html" is the platform's parse mode, as on sendText; "markdown" is an agent's markdown (Telegram converts it
    * escape-first to HTML). Discord always renders Markdown. */
-  editMessage(chatId: string, messageId: string, text: string, threadId?: string, opts?: { format?: "html" | "markdown" }): Promise<void>;
+  editMessage(chatId: string, messageId: string, text: string, threadId?: string, opts?: { format?: "html" | "markdown"; exactChannel?: boolean }): Promise<void>;
   /** Edit a message's text AND remove any inline buttons/components. Used to
    * retire a Cancel button after the agent replies or a timeout elapses.
    * threadId locates the message when it lives in a topic/thread (Discord

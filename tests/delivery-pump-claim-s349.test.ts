@@ -39,6 +39,10 @@ function rowsRead<T>(outbox: DeliveryOutbox, fn: () => T): { result: T; rows: nu
   };
   try { return { result: fn(), rows }; } finally { db.prepare = prepare; }
 }
+/** A silent schedule's tick (#2815): only these replace older ones of their own thread since M-4561. */
+const tick = (target: string, run: string, sourceKey: string) => input(target, {
+  kind: "raw_paste", correlationId: `schedule:s1:${run}`, sourceKey, payload: { type: "raw_paste", content: `tick ${run}`, meta: {} },
+});
 const setState = (outbox: DeliveryOutbox, id: string, state: string, nextAttemptAt: string | null = null) =>
   dbOf(outbox).prepare("UPDATE deliveries SET state=?, next_attempt_at=? WHERE delivery_id=?").run(state, nextAttemptAt, id);
 
@@ -74,9 +78,9 @@ describe("S-349: the pump reads lane heads, not the whole waiting queue", () => 
 
   it("lanes go oldest head first, after a head overtaken by its own thread gives way", () => {
     const outbox = open();
-    const a1 = outbox.admit(input("a", { correlationId: "thread", sourceKey: "k-a1" })).delivery;   // overtaken by a3
+    const a1 = outbox.admit(tick("a", "r1", "k-a1")).delivery;   // overtaken by a3
     const b1 = outbox.admit(input("b")).delivery;
-    const a3 = outbox.admit(input("a", { correlationId: "thread", sourceKey: "k-a3" })).delivery;
+    const a3 = outbox.admit(tick("a", "r3", "k-a3")).delivery;
     const boot = () => "boot";
     expect(outbox.claimNext("manager-1", boot, new Set())?.deliveryId).toBe(b1.deliveryId);
     expect(outbox.get(a1.deliveryId)?.state).toBe("cancelled");
@@ -87,7 +91,7 @@ describe("S-349: the pump reads lane heads, not the whole waiting queue", () => 
 
   it("an overtaken thread is settled in one pass when its head is reached, oldest first", () => {
     const outbox = open();
-    const thread = Array.from({ length: 50 }, (_, i) => outbox.admit(input("a", { correlationId: "same", sourceKey: `k-${i}` })).delivery);
+    const thread = Array.from({ length: 50 }, (_, i) => outbox.admit(tick("a", `r${i}`, `k-${i}`)).delivery);
     const cancelled: string[] = [];
     outbox.on("state", (event: { deliveryId: string; state: string }) => { if (event.state === "cancelled") cancelled.push(event.deliveryId); });
     const { result: claimed, rows } = rowsRead(outbox, () => outbox.claimNext("manager-1", () => "boot", new Set()));
@@ -97,11 +101,12 @@ describe("S-349: the pump reads lane heads, not the whole waiting queue", () => 
     outbox.close();
   });
 
-  it("a request that needs a reply is not replaced by an update that doesn't; a begun row keeps its place", () => {
+  it("M-4561: agents' messages on one thread are never replaced: the older one is claimed first, the newer waits behind it", () => {
     const outbox = open();
     const ask = outbox.admit(input("a", { correlationId: "t", sourceKey: "k-ask", payload: { type: "fleet_inbound", content: "q", meta: { requires_reply: "true" } } })).delivery;
-    outbox.admit(input("a", { correlationId: "t", sourceKey: "k-upd" }));
+    const upd = outbox.admit(input("a", { correlationId: "t", sourceKey: "k-upd" })).delivery;
     expect(outbox.claimNext("manager-1", () => "boot", new Set())?.deliveryId).toBe(ask.deliveryId);
+    expect(outbox.get(upd.deliveryId)?.state).toBe("queued");
     outbox.close();
   });
 
@@ -118,8 +123,8 @@ describe("S-349: the pump reads lane heads, not the whole waiting queue", () => 
 
   it("the claim and expireStale run on indexes (the SQL they prepare, explained)", () => {
     const outbox = open();
-    outbox.admit(input("a", { correlationId: "thread", sourceKey: "k-1" }));
-    outbox.admit(input("a", { correlationId: "thread", sourceKey: "k-2" }));
+    outbox.admit(tick("a", "r1", "k-1"));
+    outbox.admit(tick("a", "r2", "k-2"));
     const db = dbOf(outbox), prepare = db.prepare.bind(db), seen: string[] = [];
     db.prepare = (sql: string) => { seen.push(sql); return prepare(sql); };
     try { outbox.claimNext("manager-1", () => "boot", new Set()); outbox.expireStale(); } finally { db.prepare = prepare; }

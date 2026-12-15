@@ -15,7 +15,7 @@ function makeAdapter() {
 describe("Discord markdown-safe truncation wiring", () => {
   it("editMessage closes a fence before applying Discord's 2000-char cap", async () => {
     const { adapter, edit } = makeAdapter();
-    await adapter.editMessage("chat", "message", FENCED_MESSAGE);
+    await adapter.editMessage("chat", "2".repeat(17), FENCED_MESSAGE);
 
     const output = edit.mock.calls[0][0] as string;
     expect(output.length).toBeLessThanOrEqual(2000);

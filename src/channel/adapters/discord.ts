@@ -1,3 +1,4 @@
+import { downloadEmbedImage } from "../embed-download.js";
 import {
   BACKEND_SELECT_CALLBACK_PREFIX,
   CLASSIC_START_BACKEND_SELECT_ID,
@@ -71,6 +72,7 @@ import { downloadStickerImage } from "../sticker-download.js";
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { splitTextFenceAware, truncatePreview } from "../markdown-chunk.js";
+import { isDiscordSnowflake } from "../../provider-probe.js";
 import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
@@ -1823,18 +1825,23 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     return { messageId: msg.id, chatId, threadId: opts?.threadId };
   }
 
-  /** #1651: `_opts.format` changes nothing here — Discord always renders Markdown (as sendText ignores it too). */
-  async editMessage(chatId: string, messageId: string, text: string, threadId?: string, _opts?: { format?: "html" | "markdown" }): Promise<void> {
+  /** #1651: `opts.format` changes nothing here — Discord always renders Markdown (as sendText ignores it too). */
+  async editMessage(chatId: string, messageId: string, text: string, threadId?: string, opts?: { format?: "html" | "markdown"; exactChannel?: boolean }): Promise<void> {
+    // General can omit a channel, but every lookup needs a valid message ID.
+    const channelId = this.checkedMessageChannel(threadId ?? chatId, messageId, opts?.exactChannel === true);
     text = stripPlaceRefs(text);
     // Prefer the exact channel (handles forum-topic threads, which a GuildText
     // scan misses). chatId is the guild id in the channels topology, so the
     // message actually lives in threadId (when set) or a specific text channel.
     try {
-      const channel = await this._fetchTextChannel(threadId ?? chatId);
+      const channel = await this._fetchTextChannel(channelId);
       const msg = await channel.messages.fetch(messageId);
       await msg.edit(truncatePreview(text, DISCORD_MAX_LENGTH));
       return;
-    } catch { /* not in that channel — fall through to scan */ }
+    } catch (err) {
+      // The room binding also limits where we may look for a message.
+      if (opts?.exactChannel) throw err;
+    }
     try {
       const guild = await (await this.readyClient()).guilds.fetch(this.guildId);
       const channels = guild.channels.cache.filter(
@@ -2099,10 +2106,17 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     return [{ id: this.guildId, name: typeof primaryName === "string" ? primaryName : "", primary: true }, ...others];
   }
 
+  private checkedMessageChannel(channelId: string, messageId: string, requireChannel = true): string {
+    if (!isDiscordSnowflake(messageId) || (requireChannel && !isDiscordSnowflake(channelId))) {
+      throw new Error("Invalid Discord channel or message ID");
+    }
+    return channelId;
+  }
+
   async react(chatId: string, messageId: string, emoji: string, threadId?: string): Promise<void> {
     // A Discord thread is its own channel — a message posted in a topic thread
     // lives there, not in the parent channel, so react on threadId when given.
-    const channelId = threadId ?? chatId;
+    const channelId = this.checkedMessageChannel(threadId ?? chatId, messageId);
     const encoded = encodeURIComponent(emoji);
     try {
       // Direct REST call — single API request instead of 3 (fetchChannel → fetchMessage → react)
@@ -2133,7 +2147,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   async unreact(chatId: string, messageId: string, emoji: string, threadId?: string): Promise<void> {
     // Same routing as react: a thread is its own channel. Only the bot's OWN
     // reaction is removed (@me) — other users' and sibling bots' stay.
-    const channelId = threadId ?? chatId;
+    const channelId = this.checkedMessageChannel(threadId ?? chatId, messageId);
     const encoded = encodeURIComponent(emoji);
     try {
       await ((await this.readyClient()) as any).rest.delete(
@@ -2204,6 +2218,13 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   async downloadAttachment(fileId: string): Promise<string> {
     const url = this.attachmentUrls.get(fileId);
     if (!url) throw new Error(`No URL for attachment: ${fileId}`);
+    // M-4556: an embed image's URL is the poster's host, not Discord's CDN — bounded (public hosts only, redirects checked
+    // by hand, a timeout and a byte cap, no partial file). Real attachments keep the CDN download below.
+    if (fileId.startsWith("embed-img-")) {
+      const localPath = join(this.inboxDir, inboxTempName(fileId, url.split("/").pop()?.split("?")[0] ?? "image"));
+      await downloadEmbedImage(url, localPath);
+      return localPath;
+    }
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Download failed: ${response.status}`);
     // #2959: unique per download — the inbox is shared by every bot on the host.

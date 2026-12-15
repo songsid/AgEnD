@@ -723,6 +723,22 @@ export class ClassicChannelManager {
     return false;
   }
 
+  /** Keep the running room's effort unchanged if the new level cannot be saved. */
+  setEffortByInstance(instanceName: string, effort: string): boolean {
+    const room = this.getAll().find(ch => ch.instanceName === instanceName);
+    if (!room) return false;
+    const previous = room.effort;
+    room.effort = effort;
+    try {
+      this.save();
+      return true;
+    } catch (err) {
+      room.effort = previous;
+      this.logger.warn({ err, instanceName }, "Failed to save Classic room effort");
+      return false;
+    }
+  }
+
   /** Persist agent-selected identity for a Classic instance. */
   setDisplayNameByInstance(instanceName: string, displayName: string): boolean {
     for (const ch of this.channels.values()) {

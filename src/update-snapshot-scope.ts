@@ -185,6 +185,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-scene-assets", "post-commit", "web Test Room scenes' private asset libraries (#4915)"),
   home("web-owner-css", "post-commit", "web theme"),
   home("web-pins.json", "post-commit", "web pins"),
+  home("web-remote-access.json", "post-commit", "web remote access and per-admin TOTP (web-remote-access)"),
   home("web-sessions.json", "post-commit", "web sessions"),
   home("web-seen-users.json", "post-commit", "web chat mention names (M-3827)"),
   home("web-themes", "post-commit", "web themes"),

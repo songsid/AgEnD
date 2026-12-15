@@ -12,6 +12,7 @@ Use fleet tools only (`send_to_instance`, `delegate_task`, `request_information`
 - **Error only if the target does not exist** (or similar hard reject) — then fix the name, don't spam.
 - **Never re-send because the reply said `queued`** — that means the message is already queued.
 - Supplement/correction to work you just sent → `steer: true`; a new task → normal send.
+- Every message on one `correlation_id` is delivered, in the order sent: a follow-up queues behind one still waiting and never cancels it. If it replaces an earlier message, say so in its text.
 - A message body over 12 KiB is refused (`defaults.max_cross_instance_message_bytes`): put long content in a file and send its path.
 
 ## Compact replies and full evidence
