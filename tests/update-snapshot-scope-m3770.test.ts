@@ -3,13 +3,21 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { classify, rollbackEligible, WRITER_INVENTORY, type Writer } from "../src/update-snapshot-scope.js";
+import { classify, preserveOnRestore, rollbackEligible, WRITER_INVENTORY, type Writer } from "../src/update-snapshot-scope.js";
 
 describe("M-3770 §5.1: the scope", () => {
   it("includes everything not on the exclude list — the Hub, the databases, fleet.yaml, instances' state", () => {
     for (const rel of ["fleet.yaml", "events.db", "events.db-wal", "scheduler.db", "hub", "hub/hub.db", "instances/a/session.jsonl", "classicBot.yaml", "web-themes.json", "marks.json"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
+  });
+
+  it("keeps Linux dispatch receipts out of snapshots and older restore plans", () => {
+    for (const rel of ["runtime-linux-dispatch", "runtime-linux-dispatch/dispatch.sqlite", "runtime-linux-dispatch/dispatch.sqlite-journal"]) {
+      expect(classify(rel)).toMatchObject({ included: false, kind: "user-state" });
+      expect(preserveOnRestore(rel)).toBe(true);
+    }
+    expect(preserveOnRestore("runtime-linux-dispatch-other")).toBe(false);
   });
 
   it("excludes exactly §5.1's list, each with its kind", () => {

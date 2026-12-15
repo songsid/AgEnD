@@ -22,19 +22,25 @@ function checked(input: LinuxTurnId): LinuxTurnId {
   return { requestId: input.requestId, agentId: input.agentId };
 }
 
-function open(dir: string, id: string) {
-  if (!linuxMachineId(id) || process.platform !== "linux") throw invalid();
+/** The Fleet journal and target receipts use separate files and schemas. */
+export function openLinuxJournal(dir: string, id?: string) {
+  if ((id !== undefined && !linuxMachineId(id)) || process.platform !== "linux") throw invalid();
   const parent = lstatSync(dir);
   if (!parent.isDirectory() || realpathSync.native(dir) !== dir || parent.uid !== process.getuid?.()
     || (parent.mode & 0o077)) throw unavailable();
-  const file = join(dir, "turns-" + id + ".sqlite");
+  const file = join(dir, id === undefined ? "dispatch.sqlite" : "turns-" + id + ".sqlite");
   try { closeSync(openSync(file, "wx", 0o600)); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw unavailable(); }
   const st = lstatSync(file);
   if (!st.isFile() || st.nlink !== 1 || st.uid !== parent.uid || (st.mode & 0o077)) throw unavailable();
   const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined;
   if (!sqlite) throw unavailable();
-  const db = new sqlite.DatabaseSync(file);
+  return new sqlite.DatabaseSync(file);
+}
+
+function open(dir: string, id: string) {
+  if (!linuxMachineId(id)) throw invalid();
+  const db = openLinuxJournal(dir, id);
   try {
     db.exec(`
       PRAGMA synchronous = FULL;
