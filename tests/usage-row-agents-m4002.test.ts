@@ -511,3 +511,43 @@ describe("provider instructions on usage cards", () => {
     expect(note.getAttribute("title")).toBe("Token 已被拒絕。請執行一次 agy 以更新登入。");
   });
 });
+
+it.each(["en", "zh-TW"] as const)("explains a different account before and after refresh in %s", async locale => {
+  const row = { ...PROVIDERS[1]!, usageSigninMismatch: true, metrics: [pct("Weekly", 0)],
+    observedAt: new Date(2026, 11, 15, 11, 27).toISOString(), hint: "agent reading",
+    hintI18n: { key: "usage.hint.statusline_token_minutes", args: ["demo", 25] } };
+  const p = await mount(locale, locale === "zh-TW", INSTANCES, [row]);
+  const mismatch = locale === "en" ? "different account" : "另一個帳號";
+  const check = () => {
+    const text = p.root.querySelector(".u-account-result")?.textContent;
+    expect(text).toContain(mismatch);
+    expect(text).toContain("11:27");
+    expect(text).toContain(locale === "en" ? "disconnect" : "中斷");
+    expect(p.root.textContent).toContain("0%");
+  };
+  check();
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [row] }) }));
+  (globalThis as any).fetch = post;
+  const press = async () => { fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20); };
+  await press();
+  check();
+  post.mockRejectedValueOnce(new Error("offline"));
+  await press();
+  check();
+  expect(post.mock.calls.map(call => JSON.parse(String(call[1].body)))).toEqual([{ id: row.id }, { id: row.id }]);
+  post.mockResolvedValueOnce({ ok: true, json: async () => ({ providers: [{ ...row, usageSigninMismatch: false }] }) });
+  await press();
+  expect(p.root.textContent).not.toContain(mismatch);
+});
+
+it("keeps the mismatch explanation during cooldown without inventing a reading from a cache date", async () => {
+  const row = { ...PROVIDERS[1]!, usageSigninMismatch: true, metrics: [], cachedAt: new Date().toISOString() };
+  const p = await mount("en", false, INSTANCES, [row]);
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [row], retryAfterSec: 17 }) });
+  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  await settle(20);
+  const text = p.root.querySelector(".u-account-result")?.textContent;
+  expect(text).toContain("different account");
+  expect(text).toContain("17 seconds");
+  expect(text).not.toContain("reading from");
+});

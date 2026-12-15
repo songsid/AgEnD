@@ -190,7 +190,7 @@ export function usagePanelAction(dataDir: string, profile: string, credential: i
   const login = readUsageSigninLogin(dir);
   if (login.state === "missing") return "missing";
   if (login.state === "ended" || (login.endsAt !== undefined && login.endsAt <= Date.now())) return "ended";
-  if (lastSeat(profile) === "different") return "read";
+  if (lastSeat(profile) === "different") return "mismatch";
   if (login.expiresAt === undefined) return "status";
   return usageSigninDue(login, Date.now()) ? "renew" : "read";
 }
