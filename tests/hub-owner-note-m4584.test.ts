@@ -113,3 +113,91 @@ it("requires the live daemon and correlation on IPC and keeps answer-only restri
   end();
   await vi.waitFor(() => expect(rows()[0]?.text).toBe(marked));
 });
+
+it("rechecks the Hub floor if another input arrives while resolving the final route", async () => {
+  const { fm, rows, start, end, note, signal } = fixture();
+  start();
+  expect(await note("private")).toHaveProperty("queued", true);
+  const route = fm.ownerNoteRoute.bind(fm);
+  fm.ownerNoteRoute = (agent: string) => {
+    const target = route(agent);
+    signal("hub_question_input", "hub-new");
+    return target;
+  };
+  end();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows()).toEqual([expect.objectContaining({ role: "status", text: "Couldn’t deliver the owner note after the Hub question." })]);
+});
+
+it("does not consume another correlation or replay a consumed slot after reconnect", async () => {
+  const { fm, rows, start, end, note, signal, cid } = fixture();
+  start();
+  await note("summary");
+  signal("hub_question_turn_ended", "hub-other");
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows()).toEqual([]);
+  expect(fm.ownerNoteTurn("worker")).toBe(cid);
+  end();
+  signal("hub_question_turn_state", cid);
+  end();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows().map((r: any) => r.text)).toEqual([marked]);
+});
+
+it("rejects a stale slot even if the daemon's confirmed turn differs from the slot", async () => {
+  const { fm, rows, start, note, cid } = fixture();
+  start();
+  await note("private");
+  // A split view of the two guards must fail closed, even if cleanup of the old slot was missed.
+  fm.hubAnswerTurns.set("worker", null);
+  expect(await note("late")).toHaveProperty("error");
+  fm.hubAnswerTurns.set("worker", "hub-another");
+  fm.hubQuestionTurnEnded("worker", "hub-another");
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows()).toEqual([]);
+  expect(fm.ownerNoteTurn("worker")).not.toBe(cid);
+});
+
+it("never accepts a new daemon into an earlier boot's question", async () => {
+  const { fm, start, note } = fixture();
+  start();
+  fm.getDaemonBootId = () => "next";
+  expect(await note("private")).toHaveProperty("error");
+});
+
+it("a turn of unknown status closes the slot even if its correlation was supplied", async () => {
+  const { rows, start, end, note, signal, cid } = fixture();
+  start();
+  await note("old");
+  signal("hub_question_turn_state", cid, { unknown: true });
+  expect(await note("private")).toHaveProperty("error");
+  end();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows()).toEqual([]);
+});
+
+it("refuses a subagent and a revoked HTTP caller with an otherwise valid source", async () => {
+  const { fm, start, end, rows, cid } = fixture();
+  start();
+  const send = vi.fn(() => true);
+  fm.instanceIpcClients.set("worker", { send });
+  fm.touchActivity = fm.setTopicIcon = vi.fn();
+  await fm.handleOutboundFromInstance("worker", { tool: "hub_owner_note", args: { text: "private" },
+    sourceDaemonBootId: "live", hubCorrelation: cid, requestId: 1, senderSessionName: "subagent" });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+  expect(await dispatchAgentOperation(fm, "worker", "hub-owner-note", { text: "private" }, undefined, () => false)).toHaveProperty("error");
+  end();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(rows()).toEqual([]);
+});
+
+it("a Classic room cannot use a configured topic as an owner route", async () => {
+  const { fm, start, note } = fixture();
+  fm.fleetConfig.instances.worker.topic_id = "thread";
+  fm.isWebOnlyFleet = () => false;
+  fm.getGroupIdForInstance = () => "group";
+  fm.getAdapterForInstance = () => ({ type: "telegram", id: "chat" });
+  fm.classicChannels = { getAll: () => [{ instanceName: "worker" }] };
+  start();
+  expect(await note("private")).toHaveProperty("error");
+});
