@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { WEB_CSRF_HEADER, WEB_SESSION_COOKIE } from "../../../src/web-auth.js";
+import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../../../src/web-session.js";
+import { bindGuestRequest } from "../../../src/web-guest-access.js";
 import { vi } from "vitest";
 import { FleetLinuxChat } from "../../../src/fleet-linux-chat.js";
 import { FleetManager } from "../../../src/fleet-manager.js";
@@ -30,7 +33,12 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
     fleetConfig, generalLocationDeliveryHold: () => null, getDeliveryEpoch: fallback,
   });
   const token = "t".repeat(48);
+  const webSessions = new WebSessionStore();
+  const admin = webSessions.create({ tier: "admin", surface: "local", label: "fixture", tokenEpoch: tokenEpoch(token) });
+  const guest = webSessions.create({ tier: "guest", surface: "local", label: "guest", tokenEpoch: tokenEpoch(token),
+    owner: { adapterId: "fixture", userId: "fixture" } });
   const ctx = {
+    webSessions, testRoom: { sceneOf: () => ({}), admitInput: () => ({ ok: true, scene: { name: "fixture" } }) },
     dataDir: dir, webToken: token, fleetConfig, instanceIpcClients: new Map(), daemons: new Map(),
     sseClients: new Set(), adapter: null, eventLog: null, lastInboundUser: new Map(),
     logger: { info() {}, warn() {}, debug() {}, error() {} },
@@ -38,6 +46,11 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
     deliverHumanToInstance: delivery.deliverHumanToInstance.bind(delivery),
   } as unknown as WebApiContext;
   const server = createServer((req, res) => {
+    // Exercise the guest exclusion independently of the underlying admin admission.
+    if (req.headers["x-fixture-guest"]) bindGuestRequest(req, {
+      owner: { adapterId: "fixture", userId: "fixture" }, current: () => true, chat: () => true,
+      scope: () => new Set(["paired"]),
+    });
     if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) res.writeHead(404).end();
   });
   server.listen(0, "127.0.0.1");
@@ -47,11 +60,18 @@ export async function scratchChat(dir: string, linux: LinuxPairings, machineId: 
   const url = "http://127.0.0.1:" + address.port;
   const headers = { "x-agend-token": token, "content-type": "application/json" };
   return {
-    agentId, config, fallback, history,
+    agentId, config, fallback, history, fleetConfig, delivery,
+    revoke() { webSessions.revokeById(admin.sessionId); },
     enable() { delivery.fleetLinuxChat = bridge; },
-    async send(message: string, clientId = randomUUID() as string, instance = "paired") {
-      const res = await fetch(url + "/ui/send", { method: "POST", headers,
-        body: JSON.stringify({ instance, clientId, message }) });
+    async send(message: string, clientId = randomUUID() as string, instance = "paired",
+      extra: Record<string, unknown> = {}, as: "header" | "admin" | "guest" | "guestMarker" = "header") {
+      const sid = as === "guest" ? guest.sessionId : admin.sessionId;
+      const auth: Record<string, string> = as === "header" ? headers : {
+        cookie: WEB_SESSION_COOKIE + "=" + sid, origin: url, [WEB_CSRF_HEADER]: csrfTokenFor(sid),
+        "content-type": "application/json", ...(as === "guest" || as === "guestMarker" ? { "x-fixture-guest": "1" } : {}),
+      };
+      const res = await fetch(url + "/ui/send", { method: "POST", headers: auth,
+        body: JSON.stringify({ instance, clientId, message, ...extra }) });
       return { status: res.status, ...await res.json() as { sent?: boolean; messageId?: string; repeated?: boolean } };
     },
     async read(instance = "paired") {
