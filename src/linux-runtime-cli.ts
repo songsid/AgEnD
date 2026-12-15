@@ -1,3 +1,4 @@
+import { doctorProfiles } from "./linux-runtime-profile.js";
 import { installedWorker } from "./linux-runtime-binding.js";
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -17,7 +18,9 @@ async function main(args: string[]) {
   if (command === "doctor" && args.length <= 2) {
     const host = localHost();
     if (allowRoot && host.uid !== 0) return { ok: false, error: "invalid-command" };
-    const info = diagnoseLinux(host, bundle.length, allowRoot);
+    const base = diagnoseLinux(host, bundle.length, allowRoot);
+    const issues = base.checks.user ? doctorProfiles(userInfo().homedir, host.uid) : [];
+    const info = issues.length ? { ...base, ok: false, issues } : base;
     if (!profile) return info;
     const reachable = await probeFleet(profile);
     return { ...info, reachable, ok: info.ok && reachable };

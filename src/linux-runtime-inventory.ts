@@ -1,9 +1,11 @@
+import { credentialHint, profileReasons, type ProfileReason } from "./linux-runtime-profile.js";
 import type { LinuxRuntimeTarget } from "./linux-runtime.js";
 import { linuxAdapters } from "./linux-runtime-identity.js";
 
 export type LinuxBackend = LinuxRuntimeTarget["backend"];
 export interface LinuxInventory {
-  accounts: { backend: LinuxBackend; name: string; status: "missing" | "unknown" | "signed-out" | "ready"; writable: boolean }[];
+  accounts: { backend: LinuxBackend; name: string; status: "missing" | "unknown" | "signed-out" | "ready"; writable: boolean;
+    reason?: ProfileReason | "cli-unavailable" | "status-unknown" | "signed-out"; hint?: string }[];
   roots: { id: string; writable: boolean }[];
 }
 
@@ -22,7 +24,20 @@ export function validInventory(value: unknown): value is LinuxInventory {
     || value.accounts.length > 16 || value.roots.length > 16) return false;
   const accounts = new Set<string>(), roots = new Set<string>();
   for (const row of value.accounts) {
-    if (!exact(row, ["backend", "name", "status", "writable"]) ||
+    const keys = ["backend", "name", "status", "writable"];
+    // Keep accepting earlier targets without diagnostics. No free-form target text.
+    if (Object.hasOwn(row ?? {}, "reason")) {
+      keys.push("reason");
+      const reason = row.reason;
+      if (!(row.status === "missing" && reason === "cli-unavailable" ||
+          row.status === "signed-out" && reason === "signed-out" ||
+          row.status === "unknown" && (reason === "status-unknown" || profileReasons.some(r => r === reason)))) return false;
+      if (reason === "credential-permissions") {
+        if (row.hint !== credentialHint) return false;
+        keys.push("hint");
+      }
+    }
+    if (!exact(row, keys) ||
         !linuxAdapters.some(cli => cli === row.backend) || !localLabel(row.name) ||
         typeof row.writable !== "boolean" || typeof row.status !== "string" ||
         !["missing", "unknown", "signed-out", "ready"].includes(row.status)) return false;

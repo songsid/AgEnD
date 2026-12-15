@@ -1,3 +1,4 @@
+import { profileIssue, profileDiagnostic } from "./linux-runtime-profile.js";
 /** Target side only. The local operator supplies this allowlist. Never populate
  * it from a Fleet request. A workspace is a launch location, not a sandbox. */
 import { execFile } from "./child-process.js";
@@ -46,16 +47,18 @@ function executable(path: string) {
 
 function profileEnv(home: string, account: Account) {
   const key = account.backend === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
-  return { HOME: directory(home), [key]: directory(account.profile, true) };
+  return { HOME: directory(home), [key]: account.profile };
 }
 
-type Status = LinuxInventory["accounts"][number]["status"];
+type Status = Pick<LinuxInventory["accounts"][number], "status" | "reason" | "hint">;
 function status(home: string, account: Account, signal?: AbortSignal): Promise<Status> {
-  try { executable(account.executable); } catch { return Promise.resolve("missing"); }
+  try { executable(account.executable); } catch { return Promise.resolve({ status: "missing", reason: "cli-unavailable" }); }
+  const issue = profileIssue(account.backend, account.profile, process.getuid!());
+  if (issue) return Promise.resolve({ status: "unknown", ...profileDiagnostic(issue) });
   return new Promise(resolve => {
     try {
       const args = nativeProvider(account.backend).authProbe;
-      if (!args) return resolve("unknown");
+      if (!args) return resolve({ status: "unknown", reason: "status-unknown" });
       execFile(account.executable, args, {
         cwd: home, signal, env: { ...profileEnv(home, account), PATH: "/usr/local/bin:/usr/bin:/bin" },
         timeout: 5000, killSignal: "SIGKILL", maxBuffer: 64 * 1024, encoding: "utf8",
@@ -63,9 +66,10 @@ function status(home: string, account: Account, signal?: AbortSignal): Promise<S
         const ok = !error;
         const login = parseNativeAuthResult(account.backend, ok,
           account.backend === "codex" ? stdout + "\n" + stderr : stdout);
-        resolve(ok && login === true ? "ready" : login === false ? "signed-out" : "unknown");
+        resolve(ok && login === true ? { status: "ready" } : login === false
+          ? { status: "signed-out", reason: "signed-out" } : { status: "unknown", reason: "status-unknown" });
       });
-    } catch { resolve("unknown"); }
+    } catch { resolve({ status: "unknown", reason: "status-unknown" }); }
   });
 }
 
@@ -83,7 +87,7 @@ export async function linuxInventory(policy: LinuxPolicy, signal?: AbortSignal) 
   const inventory = catalog(policy);
   for (const [i, account] of policy.accounts.entries()) {
     signal?.throwIfAborted();
-    inventory.accounts[i].status = await status(policy.home, account, signal);
+    Object.assign(inventory.accounts[i], await status(policy.home, account, signal));
   }
   return inventory;
 }
@@ -131,8 +135,9 @@ export async function linuxReadiness(policy: LinuxPolicy, request: LinuxSelectio
       !policy.roots.some(r => r.id === choice.root && r.writable === true))
     throw Error("unsupported-permission");
   const state = await status(policy.home, account);
-  if (state !== "ready") throw Error(state);
+  if (state.status !== "ready") throw Error(state.status);
   try {
+    if (profileIssue(account.backend, account.profile, process.getuid!())) throw Error("unsafe-profile");
     const env = profileEnv(policy.home, account);
     const binary = executable(account.executable);
     const cwd = workspace(policy, request, permission === "workspace-write");

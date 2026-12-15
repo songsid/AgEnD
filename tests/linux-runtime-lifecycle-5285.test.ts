@@ -220,7 +220,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       const stat = fs.lstatSync;
       fs.lstatSync = (path, ...args) => {
         const st = stat(path, ...args);
-        if (path === home || String(path).startsWith(home + "/")) st.uid = 0;
+        if (st && (path === home || String(path).startsWith(home + "/"))) st.uid = 0;
         return st;
       };
       syncBuiltinESMExports();
@@ -235,6 +235,21 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
     }
     expect(call(78, "doctor")).toMatchObject({ root: true, checks: { user: false } });
     expect(call(0, "doctor", "--allow-root")).toMatchObject({ root: true, checks: { user: true } });
+    {
+      const dir = join(home, ".claude");
+      mkdirSync(dir, { mode: 0o700 });
+      chmodSync(dir, 0o755);
+      const credential = join(dir, ".credentials.json");
+      writeFileSync(credential, "fixture", { mode: 0o600 });
+      expect(call(0, "doctor", "--allow-root").issues).toBeUndefined();
+      chmodSync(credential, 0o644);
+      const info = call(78, "doctor", "--allow-root");
+      expect(info.issues).toEqual([{ backend: "claude-code", reason: "credential-permissions", hint: expect.stringContaining("chmod 600") }]);
+      expect(JSON.stringify(info)).not.toContain(home);
+      chmodSync(dir, 0o775);
+      expect(call(78, "doctor", "--allow-root").issues).toEqual([{ backend: "claude-code", reason: "unsafe-profile" }]);
+      rmSync(dir, { recursive: true });
+    }
     expect(call(78, "install", profile, sha256)).toMatchObject({ error: "unsupported-user",
       message: expect.stringContaining("--allow-root"), warning: expect.stringContaining("can change anything") });
     expect(call(78, "install", profile, sha256, "--other").error).toBe("usage");
@@ -286,6 +301,21 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
         return JSON.parse(p.stdout);
       }
       expect(call(0, "--version").version).toBe(manifest.version);
+      {
+        const dir = join(home, ".claude");
+        mkdirSync(dir, { mode: 0o700 });
+        chmodSync(dir, 0o755);
+        const credential = join(dir, ".credentials.json");
+        writeFileSync(credential, "fixture", { mode: 0o600 });
+        expect(call(0, "doctor").issues).toBeUndefined();
+        chmodSync(credential, 0o644);
+        const info = call(78, "doctor");
+        expect(info.issues).toEqual([{ backend: "claude-code", reason: "credential-permissions", hint: expect.stringContaining("chmod 600") }]);
+        expect(JSON.stringify(info)).not.toContain(home);
+        chmodSync(dir, 0o775);
+        expect(call(78, "doctor").issues).toEqual([{ backend: "claude-code", reason: "unsafe-profile" }]);
+        rmSync(dir, { recursive: true });
+      }
       expect(call(0, "doctor").environment).toBe(distro === "ubuntu" ? "native" : "wsl2");
       expect(call(78, "install", profile, manifest.sha256, "--allow-root").error).toBe("invalid-command");
       expect(call(0, "install", profile, manifest.sha256)).toMatchObject({ installed: true, enabled: false });
