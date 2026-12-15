@@ -480,6 +480,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     <span class="n-icon"><${Icon} name="alert" size=${18} /></span>
     <div class="n-body"><div class="n-title"><strong>${itemReason(item)}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
       ${item.subTopicPending.branch ? html`<p class="n-detail">${t("subTopicNeeds.body", item.subTopicPending.branch)}</p>` : null}
+      ${item.subTopicPending.unchecked ? html`<p class="n-detail" data-sub-topic-unchecked="">${t("subTopicNeeds.unchecked", item.subTopicPending.path)}</p>` : null}
       ${item.subTopicPending.files?.length ? html`<details class="n-detail">
         <summary>${t("subTopicNeeds.files", item.subTopicPending.files.length)}</summary>
         <ul>${item.subTopicPending.files.map(file => html`<li key=${file}><bdi>${file}</bdi></li>`)}</ul>

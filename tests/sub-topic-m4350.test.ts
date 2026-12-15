@@ -1004,3 +1004,20 @@ describe("M-4572 (GrokCore on M-4571): the sweep keeps going, a close never stay
     expect(h.instances["dev-sub2"]!.sub_topic!.title).toBe("Fresh");
   });
 });
+
+describe("M-4558 (Fable on #5311): the Commit path keeps its card when the removal after the commit is refused", () => {
+  it("commit done, removal refused another way (writes held): the card stays as it was, nothing removed", async () => {
+    const h = harness({ git: true, instances: { "dev-sub1": child("dev", { title: "Gone", branch: "sub/dev/gone" }) } });
+    h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 1 });
+    (h.ctl as any).commitPaths = async () => ["work.txt"];
+    await h.ctl.sweep();
+    const card = h.ctl.pendingDeletions()[0]!;
+    // The commit goes in; the removal after it is refused, not for uncommitted work (an update trial holds secret writes).
+    h.state.removeError = Object.assign(new Error("AgEnD is updating; secrets can't change now"), { code: "secret_updating" });
+    const r = await h.ctl.resolvePendingDelete("dev-sub1", "commit", card.id);
+    expect(r).toEqual({ error: "AgEnD is updating; secrets can't change now" });
+    expect(h.calls.git.map(a => a[1])).toContain("commit");
+    expect(h.calls.removed).toEqual([]);
+    expect(h.ctl.pendingDeletions().map(p => p.id)).toEqual([card.id]);
+  });
+});
