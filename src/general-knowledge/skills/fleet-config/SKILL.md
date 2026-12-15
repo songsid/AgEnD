@@ -67,6 +67,22 @@ kiro-cli 3.0 drops the classic engine. Never change `kiro_ui` by hand to move an
 empty conversation. An existing classic instance moves with its conversation through `migrate_kiro_instance`
 (the kiro-engine-migration skill). Ignored by other backends.
 
+## Running grok or agy over ACP (cli_adapter)
+
+`cli_adapter: acp` runs a `backend: grok` (grok 1.0.77+) or `backend: antigravity` (agy 1.5.8+) agent over the CLI's own
+Agent Client Protocol instead of a terminal; unset (or `tmux`) is the terminal, as before. Any other backend with `acp` is
+refused and that agent stays stopped. It is set per agent in fleet.yaml, then the agent is restarted (a new conversation):
+```yaml
+instances:
+  my-grok:
+    backend: grok
+    cli_adapter: acp
+```
+An ACP agent has no View tab or `agend attach`; `/raw`, `/compact`, `/clear` and `/save` are not available, `/model` and
+`/effort` are. It runs on the CLI's own sign-in (no `credential_profile`). With `skipPermissions: false` a fleet admin answers
+each tool request under Needs you or in the chat card; agy 1.5.24 and later never ask over ACP, so such an agy agent does not
+start and says why. It takes no Hub questions. A sub-topic of an ACP agent is ACP too.
+
 ## Reply completion guard
 
 `reply_completion_guard` detects a human-channel turn that ended without a
