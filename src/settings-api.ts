@@ -112,13 +112,24 @@ import {
 /**
  * #2103 review: who may change guest sign-in outside the settings transaction — an admin's session (by its handle) or
  * the header token, as the request is judged NOW; null otherwise. A caller asked again after an await must come back
- * the same: its session revoked, expired or rotated away (or the token rotated) is no one.
+ * the same: its session revoked, expired or rotated away (or the token rotated), or a chat-account owner removed from
+ * its adapter's admin list, is no one.
  */
-function guestSettingsCaller(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): string | null {
+function guestSettingsCaller(
+  req: IncomingMessage,
+  url: URL,
+  ctx: {
+    webToken?: string | null;
+    webSessions?: import("./web-session.js").WebSessionStore | null;
+    isFleetAdmin?: (userId: string, adapterId?: string) => boolean;
+  },
+): string | null {
   const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
   if (v.kind !== "allow") return null;
   if (v.via === "header-token") return "header-token";
-  return v.session.tier === "admin" ? `session:${v.session.handle}` : null;
+  if (v.session.tier !== "admin") return null;
+  if (v.session.owner && (!ctx.isFleetAdmin || !ctx.isFleetAdmin(v.session.owner.userId, v.session.owner.adapterId))) return null;
+  return `session:${v.session.handle}`;
 }
 /**
  * M-3278 (decision 7933bf90): a request over the public link by anyone but an admin (a read-only session; a guest never
@@ -217,7 +228,15 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
   }).catch(() => { if (!res.headersSent) json(res, 400, { ok: false, error: "unsaved" }); });
 }
 
-function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {
+function linkNonAdmin(
+  req: IncomingMessage,
+  url: URL,
+  ctx: {
+    webToken?: string | null;
+    webSessions?: import("./web-session.js").WebSessionStore | null;
+    isFleetAdmin?: (userId: string, adapterId?: string) => boolean;
+  },
+): boolean {
   return !!gatewayRequestContext(req) && !guestSettingsCaller(req, url, ctx);
 }
 
@@ -296,6 +315,8 @@ export interface SettingsApiContext extends AppShellContext {
   webAuthorityRevoker?(req: IncomingMessage): { handle: string; current(): boolean; revoke(): { epoch: number; durable: boolean; kept: boolean } } | null;
   readonly webToken?: string | null;
   readonly webSessions?: import("./web-session.js").WebSessionStore | null;
+  /** S-400: live admin check (FleetManager.isFleetAdmin → adminGate === "ok") for chat-account admin sessions. */
+  isFleetAdmin?(userId: string, adapterId?: string): boolean;
   fleetConfig: FleetConfig | null;
   configPath: string | null;
   dataDir: string;
@@ -306,6 +327,8 @@ export interface SettingsApiContext extends AppShellContext {
   hostMonitoringPlatform?():import('./host-monitoring.js').MonitoringPlatform;
   hostAlertSettings?():import('./host-monitoring-alert-settings.js').HostAlertSettings;
   saveHostAlertSettings?(input:unknown):import('./host-monitoring-alert-settings.js').HostAlertSettings;
+  hostMonitoringSuggested?(): boolean;
+  dismissHostMonitoringSuggestion?(): void;
   hostMonitoringSettings?(): import('./host-monitoring-config.js').HostMonitoringConfig;
   saveHostMonitoringSettings?(patch: Partial<import('./host-monitoring-config.js').HostMonitoringConfig>): import('./host-monitoring-config.js').HostMonitoringConfig;
   /** Refresh managed guidance and web clients after a committed experimental setting change. */
@@ -377,7 +400,7 @@ export interface SettingsApiContext extends AppShellContext {
   /** Generic provider API-key verifier registry (#861). */
   /** S-340: Settings → AgEnD connectors (connector-settings.ts); absent before the Fleet is loaded. */
   connectors?(): import("./connector-settings.js").ConnectorSettings | null;
-  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, a verified admin); asked at each check. */
+  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, an admin with the settings role); asked at each check. */
   connectorsOverLink?(req: IncomingMessage): boolean;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
@@ -804,8 +827,8 @@ export function handleSettingsRequest(
   }
 
   // ── M-4320 (#5053): the Muse door's owner tokens ──
-  // Local dashboard only (the one-time secret never crosses a tunnel), verified
-  // admin session, re-checked after the body. Binding and revocation live in
+  // Local dashboard only (the one-time secret never crosses a tunnel), an admin
+  // cookie session (not a web-verified one), re-checked after the body. Binding and revocation live in
   // muse-door-tokens.ts (verifier-only file); the secret is shown once, at create.
   if (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke") {
     if (gatewayRequestContext(req)) { json(res, 403, { error: "muse_door_local_only" }, true); return true; }
@@ -872,6 +895,7 @@ export function handleSettingsRequest(
       host_monitoring: ctx.hostMonitoringAvailable?.() === true,
       host_monitoring_page: HOST_MONITORING_PAGE_AVAILABLE,
       host_monitoring_agents: true,
+      host_monitoring_suggestion: ctx.hostMonitoringSuggested?.() === true,
       host_clock: hostClockSupported(ctx.hostClockDeps?.().platform ?? process.platform),   // M-4267: Linux (WSL too) only
       ...(ctx.hostAlertSettings?{host_alert_defaults:hostAlertDefaults(monitorPlatform),host_monitoring_platform:monitorPlatform}:{}),
       reply_triggers_default: DEFAULT_REPLY_TRIGGERS,
@@ -1035,7 +1059,7 @@ export function handleSettingsRequest(
   // ── S-340: AgEnD connectors ──
   // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's). What changes fleet.yaml or
   // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
-  // fixed link and only for a verified admin (connectorsOverLink), asked again after the body and the work.
+  // fixed link and only for an admin with the settings role (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
     const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
     if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
@@ -1346,7 +1370,7 @@ export function handleSettingsRequest(
     // M-3278 (decision 7933bf90): the public link's admin session too (each method asks for an admin below).
     if (method === "GET") {
       if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
-      // v2 reads pairing for the direct owner or the fixed link's verified admin. Company join keeps its own session.
+      // v2 reads pairing for the direct owner or the fixed link's admin with the settings role. Company join keeps its own session.
       if (!pilot && url.searchParams.has("v")) {
         if (url.searchParams.get("v") !== "2" || [...url.searchParams.keys()].length !== 1) { json(res, 400, { ok: false, error: invalid }); return true; }
         const link = gatewayRequestContext(req);
@@ -1887,6 +1911,12 @@ export function handleSettingsRequest(
       try { body = JSON.parse(buf.toString("utf8")); } catch { return json(res, 400, { error: "invalid JSON" }); }
       const parsed = parseMonitoringSettings(body);
       if ("error" in parsed) return json(res, 400, { error: parsed.error });
+      if (parsed.suggestion && !ctx.hostMonitoringSuggested?.()) return json(res, 409, {error:'suggestion_unavailable'});
+      if (parsed.suggestion === 'dismiss') {
+        try { settingsWrite(req, () => ctx.dismissHostMonitoringSuggestion!()); }
+        catch { return json(res, 500, {error:'monitoring_save_failed'}); }
+        return json(res, 200, {ok:true});
+      }
       const monitoring = { ...monitoringConfig(cfg.monitoring), ...parsed.patch };
       if (monitoring.enabled && ctx.hostMonitoringAvailable?.() !== true) return json(res, 409, { error: "monitoring_unavailable" });
       const before = validateFleet(cfg), after = validateFleet({ ...cfg, monitoring });

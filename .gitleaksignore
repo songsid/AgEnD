@@ -260,3 +260,7 @@ d95a7b66b22356af46420f14661ae933100118c7:docs/evidence/request-contact-gate-s225
 # PR #5141: the historical zh-TW Cloudflare parser fixture uses a deterministic, synthetic hex ID.
 # The current test generates it at runtime. Exact historical finding only; remove after squash if no longer needed.
 ff3d0504c0cd021661f376054096c416d954135b:tests/agent-secret-segments-s375.test.ts:generic-api-key:50
+
+# PR #5315 (S-403): synthetic RFC-4648 base32 test value in the web-remote-access Go back test added by commit 596de646;
+# not a credential. Current tree uses repeated-character test values ("A".repeat(32) .. "D".repeat(32)). Exact historical fingerprint only.
+596de64678d603873ba1dc97a52dcd834c66549c:tests/update-tx-blockers-s403.test.ts:generic-api-key:306

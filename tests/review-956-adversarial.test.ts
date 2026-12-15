@@ -225,7 +225,7 @@ describe("review #956 adapter contracts", () => {
     }) } } });
     // discord.js fetch(messageId) uses an existing complete cached Message.
     // REST react() bypassed that cache; a missing reaction there proves nothing.
-    await adapter.unreact("chat", "msg", "❌");
+    await adapter.unreact("1".repeat(17), "2".repeat(17), "❌");
     expect(serverHasOldReaction).toBe(false);
   });
 });

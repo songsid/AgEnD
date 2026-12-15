@@ -1,7 +1,7 @@
 /**
  * M-4298: a setup-token profile's usage-only Claude sign-in — its own config dir, read only for `api/oauth/usage`,
- * automatically renewed by `claude auth status` in that dir, never beside a runner. The same-seat rule (the leader, 12-10):
- * reset instants equal and weekly % within 2 points, judged only when both readings are fresh and one is above 0; a
+ * automatically renewed by `claude auth status` in that dir, never beside a runner. The same-seat rule compares weekly resets
+ * while both readings are fresh and both show usage. A
  * mismatch falls back to the agents' own numbers. Keep sign-in alive is on by default. Scratch AGEND_HOME; no CLI runs.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import { agentUsage } from "../src/usage/agent-output.js";
 import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
-  USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, keepUsageSigninsAlive,
+  USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
   readUsageSigninLogin, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
 } from "../src/usage/claude-usage-signin.js";
 import { fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
@@ -38,18 +38,44 @@ function login(dir: string, o: { expiresAt?: number; endsAt?: number; blank?: bo
 describe("the same-seat rule", () => {
   const r = (usedPercent: number, resetsAtMs: number | null, observedAtMs = NOW) => ({ usedPercent, resetsAtMs, observedAtMs });
   const reset = NOW + 50 * H;
-  it("same: reset instants equal (to the minute) and % within 2 points", () => {
-    expect(judgeSeat(r(59.3, reset + 300), r(59, reset), NOW)).toBe("same");
-    expect(judgeSeat(r(61, reset), r(59, reset), NOW)).toBe("same");
+  it("accepts a lagging 88% statusline against 92% for the same weekly reset", () => {
+    expect(judgeSeat(r(92, reset), r(88, reset), NOW)).toBe("same");
+    expect(judgeSeat(r(1, reset + 59_999), r(99, reset), NOW)).toBe("same");
   });
-  it("different: another reset instant, or more than 2 points apart", () => {
-    expect(judgeSeat(r(59, reset + 60_000), r(59, reset), NOW)).toBe("different");
-    expect(judgeSeat(r(61.1, reset), r(59, reset), NOW)).toBe("different");
+  it("requires fresh reset times more than three minutes apart for a different account", () => {
+    expect(judgeSeat(r(59, reset), r(59, reset + 60_000), NOW)).toBe("unknown");
+    expect(judgeSeat(r(59, reset + 180_000), r(59, reset), NOW)).toBe("unknown");
+    expect(judgeSeat(r(59, reset + 180_001), r(59, reset), NOW)).toBe("different");
+    expect(judgeSeat(r(59, reset), r(59, reset + H), NOW)).toBe("different");
+  });
+  it("distinguishes resets three days apart after the first hour of both cycles", () => {
+    expect(judgeSeat(r(88, reset), r(92, reset + 3 * D), NOW)).toBe("different");
+    const early = r(1, NOW + 7 * D - H + 1);
+    expect(judgeSeat(early, r(92, reset), NOW)).toBe("unknown");
+    expect(judgeSeat(r(88, reset), early, NOW)).toBe("unknown");
+    expect(judgeSeat(r(1, NOW + 7 * D - H), r(92, reset), NOW)).toBe("different");
+  });
+  it("treats either zero or a whole weekly window as inconclusive", () => {
+    expect(judgeSeat(r(0, reset), r(92, reset), NOW)).toBe("unknown");
+    expect(judgeSeat(r(92, reset), r(0, reset + D), NOW)).toBe("unknown");
+    const old = Date.parse("2026-12-14T22:00:00Z"), next = Date.parse("2026-12-21T22:00:00Z");
+    expect(judgeSeat(r(92, old, old - 1000), r(0, next, old + 1000), old + 1000)).toBe("unknown");
+    for (const skew of [-180_000, 0, 180_000]) {
+      expect(judgeSeat(r(92, old, old - 1000), r(1, next + skew, old - 1000), old - 1000)).toBe("unknown");
+    }
+  });
+  it("leaves the verdict unknown across the weekly reset boundary in either direction", () => {
+    const previous = r(92, NOW - 1, NOW - 60_000), next = r(1, NOW + 3 * D);
+    expect(judgeSeat(next, previous, NOW)).toBe("unknown");
+    expect(judgeSeat(previous, next, NOW)).toBe("unknown");
+    expect(judgeSeat(r(92, NOW), next, NOW)).toBe("unknown");
   });
   it("not judged: a stale reading, both at 0, or no reset", () => {
-    expect(judgeSeat(r(59, reset), r(10, reset, NOW - 61 * 60_000), NOW)).toBe("unknown");
-    expect(judgeSeat(r(59, reset, NOW - 61 * 60_000), r(10, reset), NOW)).toBe("unknown");
+    expect(judgeSeat(r(59, reset), r(10, reset + H, NOW - 61 * 60_000), NOW)).toBe("unknown");
+    expect(judgeSeat(r(59, reset, NOW - 61 * 60_000), r(10, reset + H), NOW)).toBe("unknown");
     expect(judgeSeat(r(0, reset), r(0, reset + 9 * H), NOW)).toBe("unknown");
+    expect(judgeSeat(r(0, reset), r(0, reset), NOW)).toBe("unknown");
+    expect(judgeSeat(r(59, NaN), r(59, reset), NOW)).toBe("unknown");
     expect(judgeSeat(r(59, null), r(59, reset), NOW)).toBe("unknown");
     expect(judgeSeat(null, r(59, reset), NOW)).toBe("unknown");
   });
@@ -257,8 +283,8 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     const row = { id: "claude:work", name: "Claude", profile: "work", ...out } as ProviderUsage;
     expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 45", "Fable (weekly) 7"]);
   });
-  it.skipIf(process.platform === "darwin")("a different account (weekly 10 points apart): the agents' own numbers, and the card says so", async () => {
-    const r = rig(44); login(r.usageDir); stubApi(api(54));
+  it.skipIf(process.platform === "darwin")("a different account (weekly resets an hour apart): the agents' own numbers, and the card says so", async () => {
+    const r = rig(44); login(r.usageDir); stubApi(api(54, weekReset + H));
     const out = await fetchClaudeUsage(undefined, { profile: "work" });
     expect(meters(out)).toEqual(["Session 12", "Weekly 44"]);
     expect(out.via).toBeUndefined();
@@ -266,6 +292,21 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     // A row read before the verdict never leaks past the redaction either.
     const stale = { id: "claude:work", name: "Claude", profile: "work", status: "ok", via: "usage-signin", metrics: [{ label: "Weekly", used: 54, type: "percent" }] } as unknown as ProviderUsage;
     expect(meters(redactManagedClaudeUsage(stale, NOW))).toEqual(["Session 12", "Weekly 44"]);
+  });
+  it.skipIf(process.platform === "darwin")("replaces a previous mismatch on the next fresh matching pair without signing in again", async () => {
+    const r = rig(88);
+    login(r.usageDir);
+    stubApi(api(92, weekReset + H));
+    const read = () => fetchClaudeUsage(undefined, { profile: "work", statusChecked: true });
+    expect(meters(await read())).toEqual(["Session 12", "Weekly 88"]);
+    expect(lastSeat("work")).toBe("different");
+    const next = stubApi(api(92));
+    const recovered = await read();
+    expect(next).toHaveBeenCalledOnce();
+    expect(lastSeat("work")).toBe("same");
+    expect(usageSigninView(r.home, "work").seat).toBeUndefined();
+    expect(recovered.via).toBe("usage-signin");
+    expect(meters(recovered)).toEqual(["Session 12", "Weekly 92", "Fable (weekly) 7"]);
   });
   it.skipIf(process.platform === "darwin")("refused (401): one renewal in the usage dir, no second GET, the agents' numbers", async () => {
     const r = rig(44); login(r.usageDir);

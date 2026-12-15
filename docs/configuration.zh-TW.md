@@ -308,7 +308,7 @@ templates:
 | 欄位 | 型別 | 預設 | 說明 |
 |------|------|------|------|
 | `working_directory` | string | 自動 | 專案目錄路徑。省略時自動建立 `~/.agend/workspaces/<name>` |
-| `display_name` | string | — | Agent 顯示名稱（例："Kuro"）。用 `set_display_name` 設定 |
+| `display_name` | string | — | Agent 顯示名稱（例："Kuro"），用 `set_display_name` 設定。在 Claude Code 2.1.76 以上版本（主機啟動）中，AgEnD 也會透過 `--name` 以顯示名稱（未設定時用 Agent 名稱，最多 60 欄）作為對話標題，顯示在訊息框、`/resume` 清單與終端機標題，你用 `/rename` 取的標題會保留 |
 | `status_emojis` | object | — | 此 instance 自己的投遞狀態 emoji，逐鍵覆蓋 channel 的 `options.status_emojis`。鍵：`received`、`queued`、`processing`、`delivered`、`failed`、`progress_prefix`、`photo`、`attachment`（ClassicBot 存下圖片／檔案時的貼圖）。解析順序：instance → channel → 內建。Discord 可用伺服器自訂 emoji（`<:name:id>`、`<a:name:id>`、`name:id`）；Telegram 只接受固定反應集合，無效值只警告一次並退回內建值。Settings 可用選擇器編輯（Discord 會列出伺服器自訂 emoji），預覽與 bot 實際 react 的結果一致。連線層級的 `status_emojis` 修改會在 bot 下一次蓋戳記時生效，不需重啟（各 agent 的「避免使用」清單在它下次啟動時更新）。`progress_prefix` 不是反應，而是進度訊息開頭的 emoji |
 | `description` | string | — | 角色描述，加入 backend 原生指令中的 `## Role` |
 | `tags` | string[] | — | 用於探索 instance 能力的標籤 |
@@ -326,7 +326,7 @@ templates:
 | `agent_mode` | `"mcp"` \| `"cli"` | `"mcp"` | 所有 backend（含 Antigravity）的預設通訊模式為 MCP；`"cli"` 改用 `agend-agent` HTTP 指令，不啟動 MCP server |
 | `tool_set` | string | `"worker"` | 工具組：`worker`（預設 —— 對話、查詢、做事，沒有管理 fleet 的動詞）、`coordinator`（worker 再加上建立／刪除／重啟 instance、deploy、team、schedule 等）、`full`（全部）、`standard`（30 個）、`minimal`（9 個）。`general`（管理／調度專用工具組，包含完整 fleet 編排工具）不可手設：它由 `general_topic` 指派，手寫會驗證失敗。 |
 | `tool_progress` | `"off"` \| `"standard"` \| `"verbose"` | `"off"` | 頻道進度泡泡中的工具活動：`standard` 只列語意標籤、不含 shell 參數；`verbose` 加上截短的命令預覽。預設關閉，啟用後會向頻道顯示活動。也決定網頁聊天每則回覆上方的活動區塊（#3648；只給登入的 admin）：`off` 不顯示，`standard` 每一步的摘要（工具、路徑、程式名稱——不含指令參數與輸出），`verbose` 再加上指令、參數與輸出 |
-| `effort` | string | — | 預設推理強度（`low`／`medium`／`high`／`xhigh`／`max`，依 backend 限制）。每次啟動（包括接續對話的啟動）都會在 CLI 接受時傳入：`--effort`（claude-code、kiro-cli、antigravity）、`--reasoning-effort`（grok、muse）、`-c model_reasoning_effort`（codex）。claude-code、grok 和 antigravity 需由已安裝版本的 `--help` 列出這個參數；kiro-cli 依版本判斷，codex 則要求模型目錄列出的等級。各 backend 只接受支援的等級；否則 instance 用 CLI 自己的設定啟動，並在紀錄分頁說明原因。antigravity 的模型清單是每個等級各一個模型，所以推理強度會選那個等級的模型（`gemini-3.8-flash-medium` 加 `high` 會以 `gemini-3.8-flash-high` 啟動），`--effort` 不會和 `--model` 一起傳；模型沒有的等級就用設定的模型啟動、不帶推理強度。執行中可用 `/effort` 覆寫 |
+| `effort` | string | — | 預設推理強度（`low`／`medium`／`high`／`xhigh`／`max`，依 backend 限制）。每次啟動（包括接續對話的啟動）都會在 CLI 接受時傳入：`--effort`（claude-code、kiro-cli、antigravity）、`--reasoning-effort`（grok、muse）、`-c model_reasoning_effort`（codex）。在 Google AI Plan 上使用 OpenCode 2 的 Gemini 4 Neon 或 Hydrogen 時，可選 `low`、`medium`、`high` 或 `xhigh`，於重啟後生效（即使請求已採用 AgEnD 設定的推理強度，OpenCode 2 底部可能仍顯示它自己儲存的偏好）。claude-code、grok 和 antigravity 需由已安裝版本的 `--help` 列出這個參數，kiro-cli 依版本判斷，codex 則要求模型目錄列出的等級。各 backend 只接受支援的等級，否則 instance 用 CLI 自己的設定啟動，並在紀錄分頁說明原因。antigravity 的模型清單是每個等級各一個模型，所以推理強度會選那個等級的模型（`gemini-3.8-flash-medium` 加 `high` 會以 `gemini-3.8-flash-high` 啟動），`--effort` 不會和 `--model` 一起傳，模型沒有的等級就用設定的模型啟動、不帶推理強度。執行中可用 `/effort` 覆寫 |
 | `backend_options` | object | — | 以 backend 名稱為鍵的選項，如 `{ codex: { provider: "glm" } }`；`credential_profile` 見下方帳號隔離章節，`claude-code.prompt_cache_ttl` 見「Claude 提示快取 TTL」 |
 | `terminal.enabled` | boolean | `true` | 啟用邏輯終端大小；`false` 固定為相容用的 80×24 |
 | `terminal.columns` | number | `120` | 啟用時的寬度；整數 `80`–`300` |
@@ -685,7 +685,7 @@ session 的對話紀錄（`projects/<目錄>/<session>.jsonl`）、它的資料�
 - 舊 profile 保留自己那份，所以切回去會回到同一段對話（含期間新增的部分）。
 - 切換本身不會讓提示快取變空。在同一個快取範圍內（組織；供應商隔離工作區時還包括工作區），模型與提示前綴不變時，
   通常會沿用原本的快取。快取範圍、模型或 profile 設定不同，或快取已過期時，下一次回覆可能要重建快取（這一輪會比較慢，並以完整價格計費）。
-- 回覆會帶 `conversation_carried_over: true`。
+- 回覆會帶 `conversation_carried_over: true`。AgEnD 把對話複製到另一個 Claude 帳號時，會在 Agent 的 **紀錄** 分頁留下紀錄，不會在聊天裡送出複製通知。
 - 設定與登入仍各屬各的 profile，兩邊其他對話紀錄維持原狀。專案自動記憶依上文共用；profile 已有非空記憶目錄時會保留。
 - Agent 自己的 MCP 伺服器也會一起帶過去（M-3749）：用 `claude mcp add` 加在 user scope、以及加在這個 instance 資料夾
   local scope 的伺服器，會合併進新 profile 的 `.claude.json`。新 profile 已有同名的伺服器時保留它原本的設定，不會覆蓋。

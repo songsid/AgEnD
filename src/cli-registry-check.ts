@@ -49,6 +49,7 @@ const FACTS: Readonly<Record<CapabilityPath, Readonly<Record<string, Check>>>> =
   "host.keepAlive": {},
   "host.accountCard": { rank: int },
   "host.usage": { providerId: text, name: text, rank: int, profileRows: bool, hostRows: bool, pools: oneOf("single", "several"), windows: someOf(...USAGE_WINDOW_KINDS) },
+  "host.idleSessionCheckpoint": {},
   "runtime.provider": {
     name: text, company: text, binaryNames: words(1), supports: supportsShape, readOnlySupport: bool, permission: oneOf("os-sandbox", "read-tools", "native-policy"),
     permissionNote: text, promptTransport: oneOf("stdin-text", "stdin-json", "file"), modelProbe: orNull(words(1)), "reason?": text, rank: int,

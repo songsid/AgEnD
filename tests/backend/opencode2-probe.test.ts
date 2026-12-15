@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "../../src/backend/opencode2-probe.js";
 import { PaneStateMachine } from "../../src/daemon.js";
@@ -22,7 +25,12 @@ describe("OpenCode 2 host discovery", () => {
     expect(version).toHaveBeenCalledWith("/npm/opencode2");
   });
 
-  it("skips a stale alias and finds the installer even with 1.x on PATH", async () => {
+  it("skips a stale alias and finds the installer even with 1.x on PATH", async ({ onTestFinished }) => {
+    const home = mkdtempSync(join(tmpdir(), "oc2-native-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const native = join(home, ".opencode/bin/opencode");
+    mkdirSync(join(home, ".opencode/bin"), { recursive: true });
+    writeFileSync(native, "fixture", { mode: 0o755 });
     const paths = probe({ opencode2: "/stale", opencode: "/bin/opencode" });
     const version = versions({ "/stale": "1.19.6", [native]: "2.5.1" });
     expect((await discoverOpenCode2({ home, paths, version }))?.path).toBe(native);
@@ -47,7 +55,14 @@ describe("OpenCode 2 settled panes", () => {
   const keys = "shift+tab agents  ctrl+p commands";
   const busy = "⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt    " + keys;
   const idle = "/tmp/work    " + keys;
+  const usage = "/tmp/work:master   30.3K (3%)  ctrl+p commands";
   it.each([
+    [usage, true],
+    [usage.replace("30.3K (3%)", "987 (0%)"), true],
+    [usage.replace("30.3K (3%)", "1.2M (100%) · $1.23"), true],
+    ["esc interrupt  " + usage, false],
+    ["esc again to interrupt  " + usage, false],
+    [usage + "\n" + busy, false],
     ['┃ Ask anything… "Fix a TODO in the codebase"\n┃ Build · Probe Local\n' + idle + "\n    2.5.1\n", true],
     ["AUDIT_OK\nBuild · Probe · 3.5s\n" + idle, true],
     [busy + "\n\n", false],
@@ -62,7 +77,7 @@ describe("OpenCode 2 settled panes", () => {
     expect(machine.observe(pane, 10_000, { settled: true }).state).toBe(ready ? "idle" : "working");
   });
   it("does not accept quoted shortcuts or a stale footer above a dialog", () => {
-    for (const pane of ["Ask anything", "ctrl+p commands", idle + "\nPermission required"]) {
+    for (const pane of ["Ask anything", "ctrl+p commands", "3% ctrl+p commands", usage + "\n△ Permission required", idle + "\nPermission required"]) {
       expect(openCode2Ready.test(pane)).toBe(false);
     }
   });

@@ -1,4 +1,5 @@
 /** Drive both installed slash listeners; no Discord/network/process lifecycle. */
+import { t } from "../src/locale.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,6 +165,20 @@ describe("ClassicBot /chat uses connection status_emojis (#1105)", () => {
       expect(h.selected.notifyAlert).not.toHaveBeenCalled();
     });
   }
+
+  it.each(["primary", "additional"] as const)("%s refuses non-admin raw input before logging or forwarding", async path => {
+    const h = await harness(path);
+    h.state.classicChannels.isAdmin = vi.fn(() => false);
+    await h.chat("/raw hello");
+    await h.chat("  /raw hello");
+    expect(h.respond.mock.calls).toEqual([[t("cmd.admin_required", "/raw")], [t("cmd.admin_required", "/raw")]]);
+    expect(ClassicChannelManager.logMessage).not.toHaveBeenCalled();
+    expect(h.state.deliverToInstance).not.toHaveBeenCalled();
+    h.state.classicChannels.isAdmin.mockReturnValue(true);
+    await h.chat("/raw hello");
+    expect(h.state.deliverToInstance).toHaveBeenCalledWith("classic",
+      expect.objectContaining({ content: "/raw hello" }), expect.anything());
+  });
 
   it("reads updated connection settings without replacing the slash listener", async () => {
     const h = await harness("additional", { received: INBOX });

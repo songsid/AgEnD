@@ -823,7 +823,9 @@ function main(argv, injected) {
         var back = deps.run("npm", ["install", "-g", backSpec, allowScripts.flagFor(backSpec)], { inherit: true, env: npmEnv });
         if (back.status === 0 && versionOf(bin, deps) === previous) return fail("install", why + "; v" + previous + " was reinstalled and runs");
       }
-      return fail("install", why + (previous ? "; v" + previous + " could not be put back — run the installer again" : ""));
+      if (preimage && versionOf(bin, deps) !== previous) keepPreimage = true;
+      var keptNote = keepPreimage && preimage ? "; the previous package is kept in " + preimage.dir : "";
+      return fail("install", why + (previous ? "; v" + previous + " could not be put back" + keptNote + " — run the installer again" : ""));
     }
     log("  ✓ AgEnD v" + version + " is installed (" + bin + ")");
     // Root under nvm: the service, cron and non-login shells do not source nvm — give them the same agend and node.

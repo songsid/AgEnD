@@ -29,11 +29,13 @@ If the browser does not open (a server, or WSL without one), use the page and co
 
 ## In a chat
 
-Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
+Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
 For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
+
+Open **⋯ → Files & changes** to review an agent's working folder read-only. Choose **Compare from** (uncommitted changes, since this task started, or against `origin/main`), comment on changed lines, whole files or the changes overall, and press **Send comments** to send them as one chat message (nothing goes to GitHub). Choose **Looks good** to send a next step in chat. On a phone, long lines wrap, tapping a changed line opens a comment sheet with the code in view, and the review bar stays at the bottom.
 
 ## From a phone
 

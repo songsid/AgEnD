@@ -59,7 +59,7 @@ const M = 1_000_000;
 /** The backends whose usage is estimated, not measured (#2122 §10.2: Kiro records no token counts). */
 export const ESTIMATED_BACKENDS: ReadonlySet<string> = new Set(["kiro-cli"]);
 /** The backends whose transcripts report reasoning tokens (#2122 §10.3); elsewhere a 0 means not reported. */
-export const REPORTS_REASONING: ReadonlySet<string> = new Set(["codex", "grok", "muse", "opencode", "antigravity"]);
+export const REPORTS_REASONING: ReadonlySet<string> = new Set(["codex", "grok", "muse", "opencode", "opencode2", "antigravity"]);
 /** The backends whose transcripts carry a cache-write field that stays 0: "not reported" until a real write is seen. */
 export const WRITES_UNREPORTED: ReadonlySet<string> = new Set(["codex", "muse"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -310,7 +310,9 @@ export function buildUsageReport(input: UsageInput): UsageReport {
     if (REPORTS_REASONING.has(s.backend)) row.reasoningReported = true;
     uniq(row.instances, s.instance); uniq(row.backends, s.backend); uniq(row.models, s.model); uniq(row.profiles, s.profile);
     // List price first; a model the table lacks takes the cost its CLI reported (Grok), said so (design §10.2).
-    const listed = amountOf(s.model, s.long, s.tot), reported = listed === null && s.cost > 0;
+    // OpenCode 2 subscriptions can use a listed model without a per-step charge.
+    const listed = s.backend === "opencode2" ? null : amountOf(s.model, s.long, s.tot);
+    const reported = listed === null && s.cost > 0;
     const amount = listed ?? (reported ? s.cost : null);
     if (reported) uniq(row.flags, "cost_reported");
     if (amount === null) { row._unpricedAny = true; uniq(row.unpriced, s.model); } else { row._pricedAny = true; row._amount += amount; }
@@ -321,13 +323,16 @@ export function buildUsageReport(input: UsageInput): UsageReport {
     const dk = [s.date, s.zone, s.instance, s.backend, s.model, tier, s.profile].join("\u0000");
     let d = dailyBy.get(dk);
     if (!d) {
-      d = { date: s.date, zone: s.zone, instance: s.instance, backend: s.backend, model: s.model, tier, profile: s.profile, ...zero(), reasoningReported: REPORTS_REASONING.has(s.backend), estimated: estimatedSlice(s), amount: amount === null ? null : 0,
-        flags: [...(estimatedSlice(s) ? ["estimated"] : []), ...(s.writesReported ? [] : ["cache_write_not_reported"]), ...(amount === null ? ["not_priced"] : []), ...(unknownSource(s) ? ["source_unknown"] : [])] };
+      d = { date: s.date, zone: s.zone, instance: s.instance, backend: s.backend, model: s.model, tier, profile: s.profile, ...zero(), reasoningReported: REPORTS_REASONING.has(s.backend), estimated: estimatedSlice(s), amount: null,
+        flags: [...(estimatedSlice(s) ? ["estimated"] : []), ...(s.writesReported ? [] : ["cache_write_not_reported"]), ...(unknownSource(s) ? ["source_unknown"] : [])] };
       dailyBy.set(dk, d);
     }
     addTotals(d, s.tot, s.reasoning);
-    if (reported && !d.flags.includes("cost_reported")) d.flags.push("cost_reported");
-    if (amount !== null && d.amount !== null) d.amount += amount;
+    // A day can mix subscription hours and reported charges for the same model.
+    // Keep the known subtotal and both flags regardless of which hour arrives first.
+    if (reported && !d.flags.includes("cost_reported")) d.flags.unshift("cost_reported");
+    if (amount === null) uniq(d.flags, "not_priced");
+    else d.amount = (d.amount ?? 0) + amount;
   }
   const allDaily = [...dailyBy.values()].sort((a, b) => a.date.localeCompare(b.date) || a.instance.localeCompare(b.instance) || a.model.localeCompare(b.model) || a.zone.localeCompare(b.zone));
   // Too many: the latest whole days that fit — never part of a day (a missing row would read as nothing used). Not even

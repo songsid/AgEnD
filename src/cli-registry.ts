@@ -117,3 +117,10 @@ export function runtimeSignInCapabilities(): string[] { return runtimeDefaultLog
  */
 export function runtimeAccountsCapability(id: string): string { return `accounts-${id}`; }
 export function runtimeAccountsCapabilities(): string[] { return runtimeIds("namedAccounts").filter(id => id !== "claude-code").map(runtimeAccountsCapability); }
+
+/** Whether a CLI checkpoints its session id on idle observations, keyed by CLI id or its host binary name. */
+export function hasIdleSessionCheckpoint(idOrBinary: unknown): boolean {
+  if (typeof idOrBinary !== "string") return false;
+  if (hostCap(idOrBinary, "idleSessionCheckpoint")?.support === "yes") return true;
+  return CLI_IDS.some(id => hostFacts(id, "install")?.binary === idOrBinary && hostCap(id, "idleSessionCheckpoint")?.support === "yes");
+}

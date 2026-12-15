@@ -18,10 +18,12 @@ import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
 import { supportsInstanceFeature } from "/assets/instance-nav.js";
-import { characterThread, gestureOf, SceneDockedDialogue, useSceneImages } from "./fleet-test-room-dialogue.js";
+import * as dialogueUI from "./fleet-test-room-dialogue.js";
+import { characterThread, gestureOf, SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
 import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
-import { SCENE_FONT_BYTES, hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
+import * as sceneFeatures from "./test-room-features.js";
+import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
 
 register("testroom", {
   en: {
@@ -966,6 +968,8 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       post({ type: "talk.phone-action", id: dialogue.agent, action, key });
     },
     dialogueFont: async (token, name, signal) => {
+      const { SCENE_FONT_BYTES } = sceneFeatures;
+      if (!Number.isSafeInteger(SCENE_FONT_BYTES)) return null;
       const dialogue = activeDialogue;
       if (!dialogue || (features.assetCatalog !== true && features.multiPack !== true && !scene.packSet) || dialogue.token !== token ||
           dialogue.dock?.mode !== "face" || dialogue.dock.style?.fontFile !== name || !allowAsset()) return null;
@@ -1218,7 +1222,9 @@ export function Dialogue(props) {
 
 function PlainDialogue({ members, focus, setFocus, talk, log, canWrite, dialogue, session, begin, supported, exec }) {
   const [draft, setDraft] = useState("");
-  const images = useSceneImages(focus, session, !focus || !canWrite, exec?.[focus] === "working", supported);
+  // A tab with the previous dialogue module can still send text.
+  const images = dialogueUI.useSceneImages?.(focus, session, !focus || !canWrite, exec?.[focus] === "working", supported)
+    ?? { send: submit => submit([]) };
   const submit = () => images.send(attachments => {
     if (!canWrite || !session || !focus || (!draft.trim() && !attachments.length)) return false;
     return sendPlainSceneDraft({ talk, agent: focus, draft, session, setDraft, begin, character: dialogue?.character, attachments });

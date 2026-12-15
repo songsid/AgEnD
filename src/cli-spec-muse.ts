@@ -20,6 +20,7 @@ export const MUSE_SPEC = {
     keepAlive: toVerify("Whether Muse's sign-in needs a keep-alive run has not been checked."),
     accountCard: yes({ rank: 5 }),
     usage: yes({ providerId: "muse", name: "Muse", rank: 2, profileRows: false, hostRows: false, pools: "single", windows: ["session", "weekly"] }),
+    idleSessionCheckpoint: byDesign("Muse checkpoints its session id on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

@@ -721,7 +721,7 @@ export interface WebTerminalConfig {
 }
 
 export interface FleetConfig {
-  /** M-3454: both options opt in explicitly; no monitoring work while disabled. */
+  /** Host monitoring defaults on. Agent footprint remains opt-in. */
   monitoring?: import("./host-monitoring-config.js").HostMonitoringConfig;
   channel?: ChannelConfig;
   channels?: ChannelConfig[];

@@ -7,6 +7,7 @@ import { atomicWriteFileSync } from "../atomic-write.js";
 import { ensureInstanceDir } from "../private-dir.js";
 import { t } from "../locale.js";
 import { analyzeShellCommand, CLAUDE_DANGER_GUARD_REASONS } from "./claude-danger-guard.js";
+import { openCode2Efforts } from "./effort-metadata.js";
 import { writeOpencodeMcpWrapper } from "./opencode.js";
 import { discoverOpenCode2, openCode2Busy, openCode2Ready } from "./opencode2-probe.js";
 import { UnsupportedCliError, shellQuote, validateModel, type CliBackend, type CliBackendConfig, type RuntimeDialog } from "./types.js";
@@ -19,15 +20,13 @@ function identity(path: string) {
   return null;
 }
 
-// A skipped prompt never reaches the pane guard. Install the same analyzer
-// before the native tool runs, then register the two permission overrides.
-// If the plugin cannot load, the underlying rules still require a decision.
+// The pane can wrap or clip a command. Inspect the complete tool input in
+// both modes, and override permission prompts only when skipping them.
 function permissionConfig(instanceDir: string, skip: boolean) {
   const actions = ["external_directory", "shell"];
   const policies = actions.flatMap(name =>
     (skip ? ["experimental.permission.save"] : ["experimental.tool.auto", "experimental.permission.save"])
       .map(action => ({ action, resource: name + ":*", effect: "deny" })));
-  if (!skip) return { policies };
 
   const dir = join(instanceDir, "opencode2-guard");
   ensureInstanceDir(dir);
@@ -43,6 +42,7 @@ export default {
       const hit = analyze(event.input?.command);
       if (hit && hit.rule !== "too-deep") throw new Error(reasons[hit.rule]);
     });
+    if (!${skip}) return;
     await ctx.permission.hook("evaluate", event => {
       if (event.effect === "ask" && (event.action === "shell" || event.action === "external_directory")) {
         event.effect = "allow";
@@ -51,10 +51,78 @@ export default {
   }
 };
 `, { mode: 0o600 });
+  if (!skip) return { policies, plugins: [dir] };
   return {
     policies, plugins: [dir],
     permissions: actions.map(action => ({ action, resource: "*", effect: "ask" })),
   };
+}
+
+// The TUI can prefer a saved variant over the launch default. The resolver
+// compares the returned ref to its input, so never mutate that input in place.
+function effortPlugin(instanceDir: string, selection: { providerID: string; model: string; variant: string }): string {
+  const dir = join(instanceDir, "opencode2-effort");
+  ensureInstanceDir(dir);
+  atomicWriteFileSync(join(dir, "server.js"), `const selected = ${JSON.stringify(selection)};
+export default {
+  id: "agend-effort",
+  async setup(ctx) {
+    await ctx.session.hook("experimental.model.resolve", event => {
+      const model = event?.model;
+      if (event?.kind !== "primary" || !model || model.providerID !== selected.providerID || model.id !== selected.model) return;
+      event.model = { ...model, variant: selected.variant };
+    });
+  }
+};
+`, { mode: 0o600 });
+  return dir;
+}
+
+// The CLI resolves provider defaults and session switches after launch.
+// Change only AgEnD's runtime lines in this request, never the shared
+// instructions on disk or the person's messages.
+function modelPlugin(config: CliBackendConfig): string | undefined {
+  const runtime = config.instructions?.match(/^Runtime: kind=(?:classic|fleet-topic), backend=opencode2, model=.+\.$/m)?.[0];
+  if (!runtime) return;
+  const dir = join(config.instanceDir, "opencode2-runtime");
+  ensureInstanceDir(dir);
+  const prefix = runtime.slice(0, runtime.indexOf("model=") + 6);
+  atomicWriteFileSync(join(dir, "server.js"), `const original = ${JSON.stringify(runtime)};
+const prefix = ${JSON.stringify(prefix)};
+export default {
+  id: "agend-runtime",
+  async setup(ctx) {
+    await ctx.session.hook("context", event => {
+      const { providerID, id } = event.model ?? {};
+      if (![providerID, id].every(value => typeof value === "string" && /^[a-zA-Z0-9._:/-]{1,256}$/.test(value))) return;
+      const runtime = prefix + providerID + "/" + id + ".";
+      // OpenCode keeps the original instructions for the session, even
+      // when a later launch changes AgEnD's description of the default.
+      const known = [original, prefix + "default.", prefix + "default (this CLI does not report a default).",
+        prefix + "default (detected when it starts)."];
+      const refresh = part => {
+        if (typeof part.text !== "string" || !part.text.includes(prefix)) return part;
+        const text = part.text.split("\\n").map(line => {
+          const previous = known.find(value => line.endsWith(value));
+          if (previous) return line.slice(0, -previous.length) + runtime;
+          // A prior explicit selection can differ from this launch too.
+          // Bound it to the same provider and model lengths plus the slash.
+          const at = line.lastIndexOf(prefix);
+          if (at < 0 || !line.endsWith(".")) return line;
+          const prior = line.slice(at + prefix.length, -1);
+          return /^[a-zA-Z0-9._:/-]{1,513}$/.test(prior) ? line.slice(0, at) + runtime : line;
+        }).join("\\n");
+        return text === part.text ? part : { ...part, text };
+      };
+      event.system = event.system.map(refresh);
+      // On resume, instruction updates arrive as separate system messages.
+      event.messages = event.messages.map(message => message.role === "system"
+        ? { ...message, content: message.content.map(refresh) } : message);
+    });
+  }
+};
+`, { mode: 0o600 });
+  return dir;
 }
 
 export function openCode2Permission(pane: string): string | null {
@@ -109,10 +177,20 @@ export class OpenCode2Backend implements CliBackend {
     const instructions = join(this.instanceDir, "fleet-instructions.md");
     if (config.instructions) atomicWriteFileSync(instructions, config.instructions, { mode: 0o600 });
     // The standalone server owns its config. Never edit a shared project file.
+    const permissions = permissionConfig(this.instanceDir, config.skipPermissions !== false);
+    const runtime = modelPlugin(config);
+    const plugins = [...(permissions.plugins ?? [])];
+    if (runtime) plugins.push(runtime);
+    const model = config.model ? validateModel(config.model) : undefined;
+    const selection = model && config.effort && openCode2Efforts(model).includes(config.effort)
+      ? { providerID: "google-ai-plan", model: model.slice(model.indexOf("/") + 1), variant: config.effort }
+      : undefined;
+    if (selection) plugins.push(effortPlugin(config.instanceDir, selection));
     this.content = JSON.stringify({
-      update: "disable", ...permissionConfig(this.instanceDir, config.skipPermissions !== false), mcp: { servers },
+      update: "disable", ...permissions, mcp: { servers },
+      ...(plugins.length ? { plugins } : {}),
       ...(config.instructions ? { instructions: [instructions] } : {}),
-      ...(config.model ? { model: validateModel(config.model) } : {}),
+      model: selection ?? model,
     });
   }
 
@@ -122,7 +200,8 @@ export class OpenCode2Backend implements CliBackend {
     // 2.x creates the requested ID on first submission. Allocate before launch so
     // a sibling agent in this folder can never win a newest-session race.
     this.session = (!config.skipResume && this.savedSession()) || "ses_" + randomBytes(13).toString("hex");
-    return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
+    // Disable .claude skill discovery only. AgEnD publishes to .agents/skills.
+    return "OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 OPENCODE_CONFIG_CONTENT=" + shellQuote(this.content)
       + " " + shellQuote(binary) + " --standalone --session " + this.session;
   }
 
@@ -135,6 +214,27 @@ export class OpenCode2Backend implements CliBackend {
 
   getSessionId() { return this.session ?? this.savedSession(); }
   getContextUsage() { return null; }
+  // 2.5.1 shows the last submitted user bubble immediately above three
+  // empty composer rows. Stop at that bubble: never search older messages.
+  confirmsHumanSubmission(pane: string, wire: string): boolean {
+    // A short transcript leaves unused terminal rows above the composer.
+    // Keep all framed rows, including the empty ones that prove its shape.
+    const lines = pane.trimEnd().split(/\r?\n/).filter(row => !/^ *$/.test(row));
+    if (!/^ +[⬝■]{8} esc (?:again to )?interrupt +.*ctrl\+p commands$/.test(lines.pop() ?? "")
+      || !/^  ╹▀+$/.test(lines.pop() ?? "")
+      || !/^  ┃  \S.* · \S/.test(lines.pop() ?? "")) return false;
+    // Three blank composer rows plus the submitted bubble's bottom padding.
+    for (let i = 0; i < 4; i++) if (lines.pop() !== "  ┃") return false;
+    const marker = wire.split("\n", 1)[0] ?? "";
+    if (!/^\[(?:hid|agend-human-id):hmsg-[\da-f-]+\]$/.test(marker)) return false;
+    const first = lines.lastIndexOf("  ┃  " + marker);
+    if (first < 1 || lines[first - 1] !== "  ┃") return false;
+    const rows = lines.slice(first);
+    if (rows.some(row => !/^  ┃(?:  .*|)$/.test(row))) return false;
+    // tmux drops trailing padding and the TUI wraps the long header.
+    return rows.map(row => row.slice(5)).join("").replace(/\s/g, "") === wire.replace(/\s/g, "");
+  }
+
   getReadyPattern() { return openCode2Ready; }
   getBusyPattern() { return openCode2Busy; }
   getQuitCommand() { return "/quit"; }
@@ -173,7 +273,7 @@ export class OpenCode2Backend implements CliBackend {
       const { stdout } = await promisify(execFile)(path, ["models"], {
         timeout: 10000, encoding: "utf8", env: { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: "1" },
       });
-      return [...new Set(stdout.split(/\r?\n/).map(s => s.trim()).filter(id => /^[\w.-]+\/[\w./-]+$/.test(id)))]
+      return [...new Set(stdout.split(/\r?\n/).map(s => s.trim()).filter(id => /^[\w.-]+\/[\w.:/-]+$/.test(id)))]
         .map(id => ({ id, label: id }));
     } catch { return []; }
   }

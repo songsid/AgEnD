@@ -188,7 +188,7 @@ Agents then see that browser's messages as `@web:v` and check their receipt like
 
 ## Chat
 
-Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back.
+Turn on **Focus** below the chat box to hide tool activity and exchanges between agents. This browser remembers the choice across chats and tabs. **Show all** brings the hidden lines back. While it is on, a **Show only messages for you · N hidden** bar floats at the top of the chat; it appears and fades out together with the ↓ **Latest** button, so it never moves the messages. **Show all** on the bar works while it is shown.
 
 For a local agent outside Windows, a verified administrator can choose **📎 → Send a secret** (the key button when attachments are unavailable). Enter a name and paste the value into the masked field. The agent receives the name and path in chat. The computer user and other agents sharing that folder can read the file.
 
@@ -276,12 +276,9 @@ the reply. **⋯ → Show activity** turns it on or off for you; **Show thinking
 rollout file, one step per action; its own reasoning is encrypted and never shown, so **Show thinking** has something only when the
 model wrote a summary.
 
-**Files & changes (#3153, #3160, alpha).** An agent's **⋯ → Files & changes** opens the folder it works in, read-only
-(secret-looking files such as `.env` and keys are hidden): tabs **Changes** and **Files**, **Refresh**. **Follow
-agent** shows the file a local Claude Code or Codex agent is reading, editing or searching as it works; scrolling or
-choosing a file pauses it (**Paused · Resume**). **Files** leaves out what git ignores, except the agent's `soul.md` at the
-folder's top (marked "ignored by git"). **Show git-ignored files** lists the rest too (`node_modules`, build output…), each
-marked; secret-looking files stay hidden.
+**Files & changes (#3153, #3160, #5230, #5235, #5236, #5240).** An agent's **⋯ → Files & changes** opens its working folder read-only (secret-looking files such as `.env` and keys stay hidden): **Changes** and **Files** tabs, **Refresh**, **Follow agent** (tracks local Claude Code or Codex reads/edits/searches; **Paused · Resume**), and **Show git-ignored files** (keeps `soul.md` visible at the top and secret-looking files hidden). In **Changes**, **Compare from** chooses **Uncommitted changes** (`HEAD`), **Since this task started** (commit recorded on task claim), or **All changes on this branch (against `origin/main`)** (local `origin/main`, no auto-fetch). Comment on added/removed lines, whole files (including incomplete/large diffs) or overall; pending drafts stay on this device. **Send comments (N)** sends one chat message (not GitHub), shown as a review card with **Open in Files & changes**; **Looks good** sends a next step in chat once no pending comments remain. Refresh re-matches moved lines and flags uncertain ones (*This line may have moved.*). On phones, long lines wrap, tapping a changed line opens a bottom comment sheet with the code in view, and the review bar stays at the bottom.
+
+**Replies that fail to reach Discord or Telegram (#5271).** If an agent's reply cannot reach its Discord/Telegram topic (or some attachments fail), web chat still keeps the reply with a warning banner and no live buttons.
 
 **Buttons and polls.** A reply can carry up to 10 buttons ("Choices"); a press shows a 🔘 chip and the agent gets
 `[button] <label>` (with `(value: …)` if different). Buttons expire after 24 h ("Expired — reply in text"); a late
@@ -304,6 +301,7 @@ Access & security → **Shared pages** lists the live ones.
 then its model and effort, and confirm. Nothing changes before confirmation. Each backend's saved account settings
 are kept; a stopped room stays stopped. For a restricted room, the confirmation explains guard coverage: an uncovered
 backend or version runs with its normal permissions; contact approval still applies.
+In a ClassicBot room, `/effort` saves the level for that room before any restart.
 At 70% context, quick actions **Compact** and **Clear…** appear. `/raw <text>` (an admin session, the public link's too since M-3278; never a guest there) passes text to the CLI
 unwrapped.
 
@@ -755,7 +753,7 @@ chat; View, Log and Settings are the switch under the header.
 View, Log, Settings and Fleet), otherwise a dialog — **AI Subscription Usage**. One row per provider in use (Claude,
 Codex, Muse, Grok, Kiro, Antigravity; every Claude login on the host, used or not — `Claude (default)` and each profile, #2236): Claude's **Session** (5-hour window) and **Weekly** (7-day), per-model weekly
 rows, "binding" on the window that will stop you, **Extra usage** in dollars. "high" at 70%, "near limit" at 90%.
-Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); **Move up / Move down** reorders rows.
+Refreshes every 60 s while open; **Refresh** forces it (at most once per 30 s); **Move up / Move down** reorders rows. Refreshing an individual account shows `Updating…`, then displays the outcome for 6 seconds (`Usage updated.`, remaining seconds on the 30 s cooldown, `Another refresh is in progress.`, or `Showing the reading from <time>.`, plus usage sign-in renewal status where relevant). For Antigravity, HTTP 403 subscription or permission denials explain that a subscription or account permission is needed rather than asking to sign in again, keeping last-known numbers as a stale error when available.
 `web.usage_panel: false` hides the rail and dialog (the `/usage` chat command and `get_usage` still work).
 **A failed read keeps the last numbers** (#2236 follow-up): an expired token, a rate limit, a network blip or any other
 error shows the numbers from the last good read (up to a week old), greyed, with "expired · cached at 14:05" (or "not
@@ -788,9 +786,9 @@ coordinators and full-profile instances, and each other instance only its own ro
 Use `detail: true` for lists, input, reasoning, cache writes, delivered messages, speed and flags.
 Group by instance, backend, model, credential profile or team over today / 7d / month / all / custom days (fleet timezone).
 **Speed** (「速度」, #3066) and **Speed by model** show output tok/s or "no timing in its transcripts".
-Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode and Antigravity are measured.
+Say **API-equivalent at list price**, never "spent". Claude Code, Codex, Grok, Muse, OpenCode, OpenCode 2 and Antigravity are measured.
 Check flags before reporting amounts or estimates:
-- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing.
+- `cost_reported`: Grok or OpenCode supplied the amount where list price was missing; OpenCode 2 always skips the price table and reports the step cost (zero stays unpriced).
 - `estimated` (row) / `includes_estimates` (totals): Kiro estimates tokens from text size. Say "estimated" and give `amountEstimated` separately.
 - `cache_write_not_reported`: Codex and Muse record no cache writes, so they are neither shown as 0 nor priced.
 - `not_priced`: the tokens are shown, the amount isn't.
@@ -826,11 +824,15 @@ stopped agent's last work too, where it is still there; a ClassicBot room on the
 so nothing to read). kiro shows fleet events only; other backends, or an agent whose transcript can't be found, say there
 is no readable transcript. (Codex's steps are in the chat's activity block too.) Secrets are masked.
 A dialog or prompt the agent stopped at is a row with its text folded: **Show what was on screen** / **Hide what was on
-screen** (「顯示當時的畫面」, #2966).
+screen** (「顯示當時的畫面」, #2966). Confirmed Claude account conversation copies are recorded here without posting a chat notice (#5263).
 
 ## Settings
 
-**OpenCode 2** (`opencode2`) runs separately from **OpenCode** (`opencode`, 1.x). Choose it in Settings or with `/backend`. Existing agents keep their backend. In **AI accounts & keys**, Install and Update put the checked version in `~/.opencode/agend-v2`. AgEnD prefers this copy for OpenCode 2 and leaves your terminal commands alone. Choose your provider in OpenCode 2. Fleet usage shows **Not measured** for this backend. OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode.
+**OpenCode 2** (`opencode2`) runs separately from **OpenCode** (`opencode`, 1.x). Choose it in Settings or with `/backend`. Existing agents keep their backend. In **AI accounts & keys**, Install and Update put the checked version in `~/.opencode/agend-v2`. AgEnD prefers this copy for OpenCode 2 and leaves your terminal commands alone. `/login`, `agend doctor` and `agend backend doctor opencode2` recognize this private copy even when it is outside PATH. Choose your provider in OpenCode 2. Fleet Usage reads each OpenCode 2 agent's token counts and steps from its local sessions. Subscription plans show no amount. OpenCode 2 runs shell commands and accesses files outside the project without asking by default. Set `skipPermissions: false` to require approval for both. AgEnD rejects dangerous commands it detects in either mode. The guard checks the full shell command even if the terminal wraps or cuts it off.
+
+OpenCode 2 pauses at a usage limit. Needs you lists the agent, and messages wait until you wake it. Usage shows a monthly Google AI Ultra limit reported by OpenCode 2.
+
+For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort`. The change applies when the agent restarts. OpenCode 2’s footer may still show its saved preference even when requests use the effort set in AgEnD.
 
 Load `web-dashboard-settings` for Settings tabs, controls, and configuration keys.
 

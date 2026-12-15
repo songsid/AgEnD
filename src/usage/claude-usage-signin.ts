@@ -12,8 +12,7 @@
  *   Haiku request if status did not renew it. The keeper and usage reader never supply that callback.
  * - **Refresh never beside a runner:** only in this dir; it rotates this grant's own tokens. A setup-token
  *   has no refresh, so the two never meet.
- * - **Same seat:** a setup-token carries no account ids, so the seat is judged by fingerprint: the weekly reset instants
- *   equal and the weekly percentages within 2 points, judged only when both readings are fresh and one is above 0.
+ * - **Same seat:** a setup-token carries no account ids. Compare fresh weekly reset times once both readings show usage.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -148,15 +147,22 @@ export function setUsageSigninKeepAlive(dataDir: string, profile: string, enable
 export interface WeeklyReading { usedPercent: number; resetsAtMs: number | null; observedAtMs: number }
 export type SeatVerdict = "same" | "different" | "unknown";
 
-/**
- * The leader's rule (12-10): reset instants equal (to the minute) and weekly % within 2 points. Judged only when both
- * readings are fresh and at least one is above 0; otherwise "unknown", and nothing is shown.
- */
+/** M-4575: statusline percentages lag the API. Compare weekly resets, allowing for rollover. */
 export function judgeSeat(api: WeeklyReading | null, agents: WeeklyReading | null, now: number): SeatVerdict {
   if (!api || !agents || api.resetsAtMs === null || agents.resetsAtMs === null) return "unknown";
-  if (now - api.observedAtMs > USAGE_SIGNIN_STATUSLINE_FRESH_MS || now - agents.observedAtMs > USAGE_SIGNIN_STATUSLINE_FRESH_MS) return "unknown";
-  if (!(api.usedPercent > 0 || agents.usedPercent > 0)) return "unknown";
-  return Math.abs(api.resetsAtMs - agents.resetsAtMs) < MIN && Math.abs(api.usedPercent - agents.usedPercent) <= 2 ? "same" : "different";
+  const week = 7 * DAY, tolerance = 3 * MIN;
+  for (const reading of [api, agents]) {
+    const age = now - reading.observedAtMs;
+    if (!Number.isFinite(age) || age < 0 || age > USAGE_SIGNIN_STATUSLINE_FRESH_MS || !(reading.usedPercent > 0)) return "unknown";
+  }
+  const a = api.resetsAtMs, b = agents.resetsAtMs;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= now || b <= now) return "unknown";
+  const gap = Math.abs(a - b);
+  if (gap < MIN) return "same";
+  if (gap <= tolerance || Math.abs(gap - week) <= tolerance) return "unknown";
+  // One source may have advanced to its next cycle while the other still reports the old reset.
+  if (api.observedAtMs - (a - week) < HOUR || agents.observedAtMs - (b - week) < HOUR) return "unknown";
+  return "different";
 }
 
 /** The last verdict per profile, as the usage reader found it (memory only: a restart judges again). */
@@ -190,7 +196,7 @@ export function usagePanelAction(dataDir: string, profile: string, credential: i
   const login = readUsageSigninLogin(dir);
   if (login.state === "missing") return "missing";
   if (login.state === "ended" || (login.endsAt !== undefined && login.endsAt <= Date.now())) return "ended";
-  if (lastSeat(profile) === "different") return "read";
+  if (lastSeat(profile) === "different") return "mismatch";
   if (login.expiresAt === undefined) return "status";
   return usageSigninDue(login, Date.now()) ? "renew" : "read";
 }

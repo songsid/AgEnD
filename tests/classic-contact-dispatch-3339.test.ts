@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
@@ -158,9 +158,32 @@ it("requires both a real admin web session and the existing verified authority r
   expect(manager.contactActor(req, url)).toBeNull();
 });
 
-it("learns room threads and file identifiers only at the bound native SDK ingress", () => {
+it("downloads only attachments received on the restricted Discord room channel", async () => {
+  const { manager } = rig();
+  const home = (manager as any).dataDir;
+  vi.stubEnv("AGEND_HOME", home);
+  cleanups.push(() => vi.unstubAllEnvs());
+  mkdirSync(join(home, "inbox"));
+  const path = join(home, "inbox", "example.txt");
+  writeFileSync(path, "received");
+  const adapter = manager.adapters.get("fake-adapter")!;
+  adapter.downloadAttachment = vi.fn(async () => path);
+  const record = (chatId: string, threadId: string, fileId: string) =>
+    (manager as any).recordClassicContactInput("room", { adapterId: adapter.id, chatId, threadId,
+      attachments: [{ fileId, kind: "document" }] }, adapter);
+  record("guild", "other", "elsewhere");
+  record("fake-room", "other", "wrong-channel");
+  await expect(manager.downloadRoomAttachment("room", "elsewhere")).rejects.toThrow("not received");
+  await expect(manager.downloadRoomAttachment("room", "wrong-channel")).rejects.toThrow("not received");
+  record("guild", "fake-room", "received");
+  expect(readFileSync(await manager.downloadRoomAttachment("room", "received"), "utf8")).toBe("received");
+  expect(adapter.downloadAttachment).toHaveBeenCalledTimes(1);
+  expect(manager.restrictedClassicRouting("room")?.threadId).toBeUndefined();
+});
+
+it("learns Telegram room threads and file identifiers only at the bound native SDK ingress", () => {
   const { manager, outbox } = rig();
-  const adapter = { id: "fake-adapter", type: "discord" };
+  const adapter = { id: "fake-adapter", type: "telegram" };
   const native = { adapterId: adapter.id, chatId: "fake-room", threadId: "fake-topic", isBotMessage: false,
     attachments: [{ fileId: "fake-received-file", kind: "document" }] };
   (manager as any).recordClassicContactInput("room", { ...native, adapterId: "other-adapter" }, adapter);

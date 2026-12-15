@@ -331,7 +331,7 @@ well. Forms that work: move the files to the trash or recycle bin (on Linux `tra
 from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Recycle
 Bin), or ask the person to run the command themselves.
 
-AgEnD also scans the command text a Claude Code or Codex agent hands to its shell tool
+AgEnD also scans the command text a Claude Code, Codex or OpenCode 2 agent hands to its shell tool
 before it runs, because Claude Code's own check covers `rm` only and Codex's own check
 covers forced `rm` only. The scan denies `find` with a
 `-delete` or `-exec rm` action, and `cd` on a variable that may be empty (`cd $DIR`,
@@ -349,6 +349,12 @@ untouched and their own hooks still run. For Codex it is in the instance's own
 untouched and no other hook is trusted by it. If the scan fails, or the command is nested deeper than it
 reads, the command goes through and the instance's `danger-guard.log` says so. If the
 check can't start at all, the command runs, and Claude Code also reports a hook error.
+For OpenCode 2, when `skipPermissions` is
+on (default), AgEnD loads a private plugin that runs this same shell analyzer before
+execution (`tool.execute.before`) and allows ordinary shell commands and external
+directory access without prompting; with `skipPermissions: false`, OpenCode 2 prompts for
+approval and AgEnD still rejects detected dangerous shell prompts with Escape.
+OpenCode 2 doesn't write danger-guard.log. If its guard plugin can't load, OpenCode 2 asks for approval instead of running the command. In both permission modes the check runs on the full shell command before it executes, including parts the terminal wraps or cuts off; only the default mode also answers OpenCode 2's own approval prompts.
 Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
 Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
 managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
@@ -357,11 +363,12 @@ The guard also blocks `find` actions `-exec`, `-execdir`, `-ok` and `-okdir` tha
 
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`
-  and `cd` on a variable that may be empty before Claude Code or Codex runs them.
+  and `cd` on a variable that may be empty before Claude Code, Codex or OpenCode 2 runs them.
 - Can't: run the command for the agent, or approve it on the person's behalf.
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
-  `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`.
-- Refs: #4780, #4781, #4878, #4988.
+  `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`;
+  `src/backend/opencode2.ts`.
+- Refs: #4780, #4781, #4878, #4988, #5278, #5290.
 
 ## request-based contact approvals (Settings → Access & security)
 
@@ -566,9 +573,11 @@ too, but they are connected only from the dashboard (Settings → Accounts);
 
 ## managed Claude credentials (Settings → AI accounts)
 
-**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting, replacing and removing saved credentials requires the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
+**Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting and removing saved credentials require the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. Managed profiles do not show an old subscription identity, meters or keep-alive. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
 
-For the token method, **Get a token for me** opens a private browser sign-in on the local host. It uses the same verified-admin gate, a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Paste remains available. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
+For the token method, **Get a token for me** opens a private browser sign-in on the local host. On this computer, an administrator signed in with `agend web` can also use **Get a token for me**. It uses a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
+
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
 
 ## native Windows agent / paired PC / runtime
 

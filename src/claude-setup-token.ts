@@ -14,7 +14,7 @@ export type SetupTokenRequest =
  */
 export type SetupTokenSaveRefusal = { code: ClaudeCredentialError["code"]; agent?: string };
 export type SetupTokenView = { login: StructuredSignInView; credential?: ClaudeCredentialMetadata; pending?: string[]; started?: string; saveRefused?: SetupTokenSaveRefusal };
-export type SetupTokenOwner = { handle: string; actor: CredentialActor; current(): boolean };
+export type SetupTokenOwner = { handle: string; actor: CredentialActor; notify?(phase: "started" | "saved", profile: string | null): Promise<void>; current(): boolean };
 type TokenRun = { owner: SetupTokenOwner; profile: string | null; revision: number; session: StructuredSignIn; result?: { credential: ClaudeCredentialMetadata; pending: string[] }; saveRefused?: SetupTokenSaveRefusal };
 export class ClaudeSetupTokens {
  private run: TokenRun | null = null;
@@ -47,7 +47,14 @@ export class ClaudeSetupTokens {
     lock: this.deps.lock, current,
     transport: { ...transport, start: async (spec, abortSignal) => { signal = abortSignal; launched = true; await transport.start(spec, abortSignal); } },
     checkAuth: async () => {
-     if (!launched) { ownClaim=this.deps.lock.heldFor("claude-code"); if(!ownClaim||ownClaim.kind!=="web")throw new ClaudeCredentialError("in-use"); return "invalid"; }
+     if (!launched) {
+      ownClaim=this.deps.lock.heldFor("claude-code");
+      if(!ownClaim||ownClaim.kind!=="web")throw new ClaudeCredentialError("in-use");
+      // Once per owned start, before launching. StructuredSignIn rechecks
+      // current() after this await, including cancellation or a closed link.
+      if (owner.notify) await owner.notify("started", request.profile);
+      return "invalid";
+     }
      const status=await transport.status();
      if(status.alive||status.exitCode!==0)return "invalid";
      let token = transport.takeToken();
@@ -62,6 +69,8 @@ export class ClaudeSetupTokens {
        if (error instanceof ClaudeCredentialError && error.code !== "session-changed") run.saveRefused = { code: error.code, ...(error.code === "in-use" && error.agent ? { agent: error.agent } : {}) };
        throw error;
       }
+      // The commit is final. Notification failures cannot undo it.
+      if (owner.notify) await owner.notify("saved", request.profile);
       return "valid";
      } finally { token = null; }
     },

@@ -17,6 +17,7 @@ export const GROK_SPEC = {
     keepAlive: toVerify("Whether Grok's sign-in needs a keep-alive run has not been checked."),
     accountCard: yes({ rank: 4 }),
     usage: yes({ providerId: "grok", name: "Grok", rank: 3, profileRows: false, hostRows: false, pools: "single", windows: ["weekly"] }),
+    idleSessionCheckpoint: byDesign("Grok checkpoints its session id on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

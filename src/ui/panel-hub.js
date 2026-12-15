@@ -52,7 +52,6 @@ import { HubChatSplit } from "./hub-chat-split.js";
 import { HubRoomPage } from "./hub-room-thread.js";
 import { hubPopoutPath, isHubPopout, openHubRoomWindow, receiveHubRoomDraft } from "./hub-popout.js";
 import * as hubRoomThread from "./hub-room-thread.js";
-import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 // #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
 // an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
 import * as hubComposer from "./hub-room-composer.js";
@@ -271,7 +270,7 @@ function setSession(next) {
   if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) {
     const signed = (x) => (x && x.login ? `${x.login}\n${x.csrf || ""}` : null);
     if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
-    else forgetHubDrafts();
+    else hubComposer.forgetHubDrafts?.();
     hubRoomThread.forgetHubOutbox?.();
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
@@ -1333,10 +1332,10 @@ function HubRoomView({ room: given }) {
   const [sheet, setSheet] = useState(false);
   // M-4394: the question typed here stays for the page's life when another chat is opened (the Fleet chat's drafts).
   const draftKey = `ask\n${signedInAs() || ""}\n${given.id}`;
-  const [draft, setDraft] = useState(() => hubDraft(draftKey)?.text || "");
-  useLayoutEffect(() => { keepHubDraft(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
+  const [draft, setDraft] = useState(() => hubComposer.hubDraft?.(draftKey)?.text || "");
+  useLayoutEffect(() => { hubComposer.keepHubDraft?.(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
   // #5146 review: a refused question put back while this view is the chat's (restoreHubDraft's fence decides).
-  useLayoutEffect(() => watchHubDraft(draftKey, (d) => setDraft(d.text || "")), [draftKey]);
+  useLayoutEffect(() => hubComposer.watchHubDraft?.(draftKey, (d) => setDraft(d.text || "")), [draftKey]);
   // S-353: the box as it is now, for a refusal that lands after the person typed something new (see send).
   const draftRef = useRef(""); draftRef.current = draft;
   const [sending, setSending] = useState(false);
@@ -1402,8 +1401,8 @@ function HubRoomView({ room: given }) {
     const was = draft; setDraft(""); draftRef.current = "";
     // M-4394 (#5146 review): the chat's draft is empty from this send on, whether or not this view is still here when the
     // answer comes; a refusal puts it back unless something newer was typed for the chat since, or the session ended.
-    keepHubDraft(draftKey, null);
-    const since = hubDraftVersion(draftKey), epoch = hubDraftEpoch();
+    hubComposer.keepHubDraft?.(draftKey, null);
+    const since = hubComposer.hubDraftVersion?.(draftKey), epoch = hubComposer.hubDraftEpoch?.();
     // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
     // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it.
     const sendHold = {};
@@ -1415,7 +1414,12 @@ function HubRoomView({ room: given }) {
       queueMicrotask(() => { hubComposer.finishHubDraftSend?.(draftKey, since); holdSend(sendHold, false); });
     }
     setSending(false);
-    if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
+    if (!r.ok) {
+      if (hubComposer.restoreHubDraft) hubComposer.restoreHubDraft(draftKey, { text: was }, since, epoch);
+      else if (!draftRef.current) setDraft(was); // Pre-draft-store tab: keep any newer text in this box.
+      setMsg(r.code === "sharing-paused" ? null : errText(r));
+      return;
+    }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
     const sent = new Set(chosen.map((f) => f.key));
     setFiles(filesRef.current.filter((f) => !sent.has(f.key))); refreshRooms();
@@ -2369,4 +2373,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); }

@@ -113,3 +113,49 @@ it("a local Subscription selection binds its source before continuing the origin
  fire(button("Continue to sign in"),"click");await settle(4);expect(continued).toBe(1);expect(requestLog.filter(r=>r.method==="POST")).toEqual([{url:"/ui/claude-credentials",method:"POST",body:{profile:"spare",revision:0,source:"subscription",confirm:true}}]);
  expect(C.credentialError("credential_session-changed")).toContain("verify");
 });
+
+it.each([true, false])("offers a replacement for an expired named account with its current revision (helper only %s)", async setupTokenOnly => {
+ const credential = { source: "managed", kind: "setup-token", revision: 7, state: "needs-replacement" };
+ const row = { scope: { kind: "host" }, profile: "spare", state: "not_signed_in", reconnect: true, credential };
+ (globalThis as any).fetch = async (url:string, options:any = {}) => {
+   const method = options.method || "GET";
+   requestLog.push({ url, method, body: options.body ? JSON.parse(options.body) : null });
+   const data = url === "/ui/accounts" ? { clis: [{ backend: "claude-code", rows: [row] }] }
+     : method === "GET" ? { credential, setupTokenOnly } : { login: { phase: "failed" } };
+   return { ok: true, status: 200, json: async () => data };
+ };
+ await mount("oauth");
+ const get = button("Get a token for me");
+ expect(get.disabled).toBe(false);
+ expect(!!p.root.querySelector("#claudeCredentialSecret")).toBe(!setupTokenOnly);
+ fire(get, "click"); await settle(8);
+ expect(requestLog.filter(r => r.method === "POST")).toEqual([{
+   url: "/ui/claude-credentials/setup-token", method: "POST", body: { operation: "start", profile: "spare", revision: 7 }
+ }]);
+});
+
+it.each([
+ ["remote", "Open the dashboard on the computer running AgEnD to get a token.", "請在執行 AgEnD 的電腦上開啟儀表板，才能取得權杖。"],
+ ["verify", "Authorize this browser, then try again to get a token.", "請先授權這個瀏覽器，再取得權杖。"],
+ ["unavailable", "AgEnD couldn’t read this account. Try again.", "AgEnD 無法讀取這個帳號。請再試一次。"],
+])("explains a disabled setup-token action for %s with no start", async (mode, en, zh) => {
+ const row = { scope: { kind: "host" }, profile: "spare", state: "not_signed_in", reconnect: true };
+ (globalThis as any).fetch = async (url:string, options:any = {}) => {
+   requestLog.push({ url, method: options.method || "GET", body: null });
+   if (url === "/ui/accounts") return { ok: true, json: async () => ({ clis: [{ backend: "claude-code", rows: [row] }] }) };
+   return { ok: false, status: mode === "unavailable" ? 503 : 403, json: async () => ({
+     error: mode === "unavailable" ? "credential_unavailable" : "credential_local_verified_required",
+     verificationRequired: mode === "verify",
+   }) };
+ };
+ for (const lang of ["en", "zh-TW"]) {
+   i18n.setLang(lang, { store: false });
+   await mount("oauth");
+   const get = button(lang === "en" ? "Get a token for me" : "幫我取得權杖");
+   expect(get.disabled).toBe(true);
+   expect(p.root.querySelector("#" + get.getAttribute("aria-describedby"))?.textContent).toBe(lang === "en" ? en : zh);
+   fire(get, "click"); await settle(4);
+   expect(requestLog.every(r => r.method === "GET")).toBe(true);
+   await p.unmount();
+ }
+});

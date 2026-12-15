@@ -23,7 +23,9 @@ describe("POST /ui/accounts/claude-usage", () => {
     const check = vi.fn(async () => ({ message: "x" }));
     const refresh = vi.fn(async (_id: string, _generation: number, _current: () => boolean, _renewIfDue: boolean) => ({ providers: [], result: null }));
     const copies = vi.fn(async (_action: unknown, current: () => boolean) => current() ? { rows: [], total: 0 } : null);
-    const ctx = { accountTranscriptCopies: copies, refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
+    const info = vi.fn();
+    const ctx = { accountTranscriptCopies: copies, logger: { info }, usageRefreshContext: (id: string) => id === "claude:work"
+      ? { profile: "work", source: "statusline" } : null, refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
@@ -41,7 +43,7 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { sessions, copies, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
+    return { info, sessions, copies, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
   }
 
   it("accepts only admin CSRF requests with a receipt ID, never a supplied transcript path", async () => {
@@ -71,6 +73,40 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
     expect(f.renew).not.toHaveBeenCalled();
   });
+  it("logs the failed press with only the known profile, reading source and HTTP status", async () => {
+    const f = await fixture(), headers = f.session(), path = "/ui/accounts/usage-refresh";
+    const press = (id = "claude:work") => f.call("POST", headers, { id }, path);
+    await press();
+    expect(f.info).not.toHaveBeenCalled();
+    f.refresh.mockResolvedValueOnce(null as any);
+    expect((await press()).status).toBe(409);
+    expect(f.info).toHaveBeenCalledWith({ profile: "work", source: "statusline", status: 409 }, "Account usage refresh failed");
+    f.refresh.mockRejectedValueOnce(new Error("private detail"));
+    expect((await press()).status).toBe(500);
+    expect(f.info).toHaveBeenCalledWith({ profile: "work", source: "statusline", status: 500 }, "Account usage refresh failed");
+    f.refresh.mockResolvedValueOnce(null as any);
+    await press("claude:untrusted");
+    expect(JSON.stringify(f.info.mock.calls)).not.toMatch(/private detail|untrusted|agend_session/);
+  });
+
+  it("records a dropped connection once without logging error text", async () => {
+    const f = await fixture();
+    let release!: () => void;
+    const logged = new Promise<void>(resolve => f.info.mockImplementationOnce(() => resolve()));
+    const r = request(f.origin + "/ui/accounts/usage-refresh", { method: "POST", headers: f.session() });
+    r.on("error", () => {});
+    f.refresh.mockImplementationOnce(async () => {
+      r.destroy();
+      await new Promise<void>(resolve => { release = resolve; });
+      return { providers: [], result: null };
+    });
+    r.end(JSON.stringify({ id: "claude:work" }));
+    try {
+      await logged;
+      expect(f.info).toHaveBeenCalledWith({ profile: "work", source: "statusline", transport: "client_disconnected" }, "Account usage refresh failed");
+    } finally { release?.(); }
+  });
+
   it("withdraws fallback permission and refuses the response when a refresh session is revoked", async () => {
     const f = await fixture(), headers = f.session();
     const fallback = vi.fn();

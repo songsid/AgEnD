@@ -276,7 +276,7 @@ Instance 透過權限組允許的工具協作。一般 worker 可以找到同儕
 
 ### 投遞追蹤（`delivery_status`）
 
-跨 instance 的傳送只要 fleet 一接手就會立刻回傳（`{ sent, queued }`，附上 `operation_id` / `delivery_id`）；之後由 fleet 透過持久化的 outbox 負責投遞。`delivery_status` 可以查出某次投遞進行到哪裡，查詢時要剛好指定 `delivery_id`、`operation_id`、`correlation_id` 或 `message_id` 其中之一（可用 `limit` 分頁，最多 100 筆，搭配 `cursor`）。一筆紀錄會經過 `queued`、`delivering`、`submission_started`、`reconciliation_pending`、`retry_wait`，最後變成 `delivered`、`failed`、`uncertain` 或 `cancelled`。`uncertain` 代表訊息可能已經送達：先用 `delivery_status` 查明再確認，只有顯示 `failed` 時才重送。
+跨 instance 的傳送只要 fleet 一接手就會立刻回傳（`{ sent, queued }`，附上 `operation_id` / `delivery_id`）；之後由 fleet 透過持久化的 outbox 負責投遞。`delivery_status` 可以查出某次投遞進行到哪裡，查詢時要剛好指定 `delivery_id`、`operation_id`、`correlation_id` 或 `message_id` 其中之一（可用 `limit` 分頁，最多 100 筆，搭配 `cursor`）。一筆紀錄會經過 `queued`、`delivering`、`submission_started`、`reconciliation_pending`、`retry_wait`，最後變成 `delivered`、`failed`、`uncertain` 或 `cancelled`。`uncertain` 代表訊息可能已經送達：先用 `delivery_status` 查明再確認，只有顯示 `failed` 時才重送。同一串（同一個 `correlation_id`）要送給同一個目標的後續訊息，會排在還在等送出的訊息後面，不會取代它。只有靜默排程較新的一次，仍會取代還沒開始送的舊的那次。
 
 每筆紀錄也會說明它怎麼被投遞、到了 CLI 之後怎麼了（#1201）：
 - `delivery_mode`：`steer`（插進進行中的回合）或 `idle_queue`（作為下一則訊息），與 `send_to_instance` 回報的一致。
@@ -672,7 +672,7 @@ defaults:
 - **斜線指令**：共 29 個名稱（28 個命令加上 `/web` 別名），包括 `/chat`、`/steer`、`/btw`、`/cancel`、`/ctx`、`/compact`、`/model`、`/backend`、`/effort`、`/web`、`/usage`、`/login`；需要管理員權限的會標上 🔒（這個標記和實際執行權限檢查的是同一張表產生的）。
 - **按鈕與選單**：權限核准（Allow / Always / Deny）、後端選單、取消，以及 hang / model / effort 選擇器。
 - **Reaction**：對 bot 訊息按的 reaction（包括其他 bot 按的）會轉給 agent；投遞狀態戳記可依 instance 或頻道設定；persona emoji 可以用伺服器 emoji。
-- **附件**：圖片、檔案和音訊都會下載；轉傳的訊息會保留圖片；回覆一張圖片時會把那張圖一起帶上。
+- **附件**：圖片、檔案和音訊都會下載；轉傳的訊息會保留圖片；回覆一張圖片時會把那張圖一起帶上。在房間裡貼的圖片連結，只會從公開位址下載，不會從你自己網路內的位址下載，而且有時間和大小上限。直接上傳到 Discord 的圖片不受影響。
 - **長訊息**會以 2000 字元切分，不會切斷 code fence；斜線指令的長回覆改用 embed。
 - **穩定性**：gateway watchdog 會把停滯的連線重新接上，共用的送訊佇列遇到頻率限制會自動退避。
 
@@ -855,7 +855,7 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 - **裝置碼** — `codex` 和 `grok`：網址和代碼會貼在聊天室。
 - **瀏覽器終端機** — `claude-code` 和 `kiro-cli`：AgEnD 會開一個一次性的網頁終端機，執行登入指令，你在那裡完成登入（必要時把代碼貼回去）。這個連結預設只在這台機器上有效（可透過 SSH 轉發、tailscale 或你自己的 proxy 連過去）。
-- **只安裝** — `opencode` 和 `muse` 在這裡沒有登入流程。`antigravity` 不支援遠端登入，因為 `agy` 沒有獨立的登入指令。
+- **只安裝** — `opencode`、`opencode2` 和 `muse` 在這裡沒有登入流程（`opencode2` 會另外安裝到 `~/.opencode/agend-v2`，不更動 `PATH` 或 OpenCode 1.x）。`antigravity` 不支援遠端登入，因為 `agy` 沒有獨立的登入指令。
 
 **先安裝（#2980）。** 安裝程式在沒有終端機可提問的環境下執行（stdin 來自 `/dev/null`，有 `setsid` 時也會用），以較低的 CPU 與磁碟優先權執行，並以你帳號的登入 shell 作為 `$SHELL`，讓 PATH 設定寫進你終端機會讀的 rc 檔。它要問的問題（sudo 密碼、「要取代嗎？」）會立刻失敗，並回報最後幾行。發起安裝的聊天會收到一則訊息，每隔幾秒更新為安裝程式的最後 15 行（去除 ANSI、遮蔽機密），結束時顯示最終狀態：完成、失敗或 10 分鐘後停止。取消、逾時和 fleet 停止都會結束整個安裝。安裝成功後立刻就在 fleet 的 PATH 上，不必重啟。
 
@@ -1259,7 +1259,7 @@ Grok 使用 x.ai 的 OAuth device flow。第一次啟動時：
 
 ## OpenCode 後端 (OpenCode backend)
 
-OpenCode（`backend: opencode`）的設定方式和其他後端相同。
+OpenCode 1.x（`backend: opencode`）的設定方式和其他後端相同。
 
 ```yaml
 instances:
@@ -1268,11 +1268,20 @@ instances:
     model: provider/model   # 格式同 `opencode models` 列出的
 ```
 
-- **設定與指示。** OpenCode 會讀取工作目錄裡的 `opencode.json`。AgEnD 會合併進這個檔案，而不是整個取代：它會以自己的鍵（`<server>-<instance>`，好讓多個 instance 共用同一個目錄）加入這個 instance 的 MCP server，並把 instance 目錄裡的 `fleet-instructions.md` 加進 `instructions` 清單。你自己的項目都會保留。
+- **設定與指示。** OpenCode 1.x 會讀取工作目錄裡的 `opencode.json`。AgEnD 會合併進這個檔案，而不是整個取代：它會以自己的鍵（`<server>-<instance>`，好讓多個 instance 共用同一個目錄）加入這個 instance 的 MCP server，並把 instance 目錄裡的 `fleet-instructions.md` 加進 `instructions` 清單。你自己的項目都會保留。
 - **權限。** 在 `skipPermissions`（預設）下，如果 OpenCode 的 `--help` 有列出 `--auto`，就會帶這個旗標啟動；你設定裡明確的 `deny` 規則仍然有效。較舊的 OpenCode 不帶任何啟動旗標，它的「Permission required」提示會在執行期以「Allow once」回應。
 - **Session 恢復。** 只會恢復 AgEnD 替這個 instance 記錄的 session（`--session <id>`）。絕不使用 OpenCode 的 `--continue`：它是全域的，可能會接到別的目錄的 session。
 - **操作。** 取消用 Escape（Ctrl+C 會讓 OpenCode 結束）；`/compact` 和 `/clear` 會直接轉給它。不支援推理強度。`list_models` 會讀取 `opencode models`。
 - **登入。** `/login opencode` 會在 CLI 尚未安裝時幫你裝好，但沒有登入流程：請在主機上用 OpenCode 自己登入（AgEnD 會用 `opencode auth list` 檢查結果）。
+
+### OpenCode 2
+
+OpenCode 2（`backend: opencode2`）是獨立於 OpenCode 1.x 的 Fleet 主機後端，原本使用 `opencode` 的 Agent 會保留 1.x 後端。
+
+- **安裝與更新。** 可在 **設定 → AI 帳號與金鑰** 或透過 `/login opencode2` 安裝與更新 AgEnD 已檢查的版本（另外安裝於 `~/.opencode/agend-v2`，不更動 `PATH` 或 OpenCode 1.x，僅供主機使用，不提供 Windows Runtime 或儀表板登入），請在 OpenCode 2 內設定供應商。
+- **設定、指示與技能。** AgEnD 透過 `OPENCODE_CONFIG_CONTENT` 獨立啟動且不改寫 `opencode.json`，略過 `~/.claude/skills` 與 `.claude/skills`（由 `.agents/skills` 載入 AgEnD 技能），在初始與接續的工作階段指示中更新實際使用的模型，並從終端畫面確認送出的人類訊息。
+- **權限。** 預設（`skipPermissions` 省略或為 `true`）會直接執行 Shell 指令與專案外檔案存取，同時由 AgEnD 的 Shell 分析器在執行前拒絕偵測到的危險指令。設為 `skipPermissions: false` 時兩者都會要求核准，AgEnD 仍會以 Escape 拒絕危險提示。
+- **操作與推理強度。** 取消使用 Escape，支援 `/compact` 與 `/clear`，`list_models` 會讀取 OpenCode 2 的模型清單（`provider/model`）。在 Google AI Plan 上使用 Gemini 4 Neon 或 Hydrogen 時，可在 **推理強度** 或透過 `/effort` 選擇 `low`、`medium`、`high` 或 `xhigh`（重啟後生效，即使請求已採用 AgEnD 設定的推理強度，OpenCode 2 底部可能仍顯示它自己儲存的偏好）。
 
 ## 自動暫停與喚醒 (Auto-Pause & Wake)
 
