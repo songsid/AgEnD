@@ -893,3 +893,114 @@ describe("sub-topic boundaries", () => {
     expect(h.calls.removed).toEqual([]);
   });
 });
+
+describe("M-4572 (GrokCore on M-4571): the sweep keeps going, a close never stays closing, a newer close survives", () => {
+  const idleNow = T0 + 25 * HOUR;
+  const quietLogger = () => { const warned: string[] = []; return { warned, logger: { info: () => {}, warn: (_o: unknown, m: string) => { warned.push(m); } } }; };
+
+  it("one child whose step throws is logged, and the sweep goes on to the others", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { title: "A" }), "dev-sub2": child("dev", { title: "B" }) } });
+    h.state.now = idleNow;
+    const log = quietLogger(); (h.ctl as any).host.logger = log.logger;
+    const realLine = (h.ctl as any).host.chatLine;
+    (h.ctl as any).host.chatLine = (i: string, t: string, link: unknown, meta: { child?: string }) => { if (meta.child === "dev-sub1") throw new Error("line failed"); return realLine(i, t, link, meta); };
+    await expect(h.ctl.sweep()).resolves.toBeUndefined();
+    expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("archived");
+    expect(h.calls.lines.map(l => l.meta.child)).toEqual(["dev-sub2"]);
+    expect(log.warned).toContain("A sub-topic's sweep step failed; the sweep goes on");
+  });
+
+  it("a close whose finish throws is logged and archived without a conclusion: never left closing, no unhandled rejection", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { title: "A" }) } });
+    const log = quietLogger(); (h.ctl as any).host.logger = log.logger;
+    h.state.reply = "We chose B.";
+    (h.ctl as any).host.chatLine = () => { throw new Error("parent chat unavailable"); };
+    expect(h.ctl.close("dev-sub1")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(h.instances["dev-sub1"]!.sub_topic!.state).toBe("archived"));
+    expect(h.instances["dev-sub1"]!.sub_topic).toMatchObject({ state: "archived", archived_by: "close" });
+    expect(h.instances["dev-sub1"]!.sub_topic!.closing_at).toBeUndefined();
+    expect(log.warned).toContain("A sub-topic's close could not finish; it is archived without a conclusion");
+  });
+
+  /** Hold the orphan gone-sub1's close at its worktree read; `entered` resolves once the sweep is there (Prism on #5364). */
+  const holdOrphan = (h: ReturnType<typeof harness>) => {
+    let open!: () => void, entered!: () => void;
+    const gate = new Promise<void>(res => { open = res; }), reached = new Promise<void>(res => { entered = res; });
+    const real = (h.ctl as any).uncommittedPath.bind(h.ctl);
+    (h.ctl as any).uncommittedPath = async (child: string) => { if (child === "gone-sub1") { entered(); await gate; return undefined; } return real(child); };
+    return { open, reached };
+  };
+
+  it("a person's Close while the sweep is busy elsewhere is not overwritten by the sweep's idle archive", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }), "dev-sub2": child("dev", { title: "B" }) } });
+    h.state.now = idleNow;
+    h.state.reply = "B is done.";
+    const hold = holdOrphan(h);
+    const sweep = h.ctl.sweep();
+    await hold.reached;
+    expect(h.ctl.close("dev-sub2")).toEqual({ ok: true });                         // the person's Close, mid-sweep
+    await vi.waitFor(() => expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("archived"));
+    hold.open();
+    await sweep;
+    expect(h.instances["dev-sub2"]!.sub_topic!.archived_by).toBe("close");
+    expect(h.calls.lines.filter(l => l.meta.child === "dev-sub2").map(l => l.kind)).toEqual(["closed"]);
+    expect(String(h.calls.lines.find(l => l.meta.child === "dev-sub2")?.t)).toContain("B is done.");
+  });
+
+  it("Prism on #5364 (1): an orphan's close replaced mid-sweep by another close, whose parent exists, is left to that close", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }),
+      "gone-sub2": child("gone2", { state: "closing", closing_at: new Date(T0 + HOUR).toISOString() }) } });
+    const hold = holdOrphan(h);
+    const sweep = h.ctl.sweep();
+    await hold.reached;
+    h.instances["gone-sub2"] = child("dev", { title: "New", state: "closing", started_at: new Date(T0 + 2 * HOUR).toISOString(), closing_at: new Date(T0 + 3 * HOUR).toISOString() });
+    hold.open();
+    await sweep;
+    expect(h.instances["gone-sub2"]!.sub_topic).toMatchObject({ title: "New", state: "closing" });
+    expect(h.calls.lines.filter(l => l.meta.child === "gone-sub2")).toEqual([]);
+  });
+
+  it("Prism on #5364 (1b): an orphan's close replaced mid-sweep by another orphaned close is left alone (the sweep's pin is the first close)", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }),
+      "gone-sub2": child("gone2", { state: "closing", closing_at: new Date(T0 + HOUR).toISOString() }) } });
+    const hold = holdOrphan(h);
+    const sweep = h.ctl.sweep();
+    await hold.reached;
+    h.instances["gone-sub2"] = child("gone3", { title: "Other", state: "closing", started_at: new Date(T0 + 2 * HOUR).toISOString(), closing_at: new Date(T0 + 3 * HOUR).toISOString() });
+    hold.open();
+    await sweep;
+    expect(h.instances["gone-sub2"]!.sub_topic).toMatchObject({ title: "Other", state: "closing" });
+  });
+
+  it("Prism on #5364 (2): a sub-topic closed and reopened mid-sweep is not archived again from the sweep's first read", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "gone-sub1": child("gone", { state: "closing" }), "dev-sub2": child("dev", { title: "B" }) } });
+    h.state.now = idleNow;
+    h.state.reply = "B is done.";
+    const hold = holdOrphan(h);
+    const sweep = h.ctl.sweep();
+    await hold.reached;
+    h.ctl.close("dev-sub2");
+    await vi.waitFor(() => expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("archived"));
+    expect(await h.ctl.reopen("dev-sub2")).toEqual({ ok: true });
+    hold.open();
+    await sweep;
+    expect(h.instances["dev-sub2"]!.sub_topic!.state).toBe("open");
+    expect(h.calls.lines.filter(l => l.meta.child === "dev-sub2").map(l => l.kind)).toEqual(["closed", "reopened"]);
+  });
+
+  it("Prism on #5364 (3): an archive replaced while retention removes another is not removed (selected by its identity)", async () => {
+    const old = new Date(T0 - 31 * DAY).toISOString();
+    const h = harness({ instances: { dev: { working_directory: "/w" } as InstanceConfig, "dev-sub1": child("dev", { state: "archived", archived_at: old }),
+      "dev-sub2": child("dev", { state: "archived", archived_at: old }) } });
+    let open!: () => void; h.state.removeGate = new Promise<void>(res => { open = res; });
+    const sweep = h.ctl.sweep();
+    await vi.waitFor(() => expect(h.calls.removed.length + (h.state.removeGate ? 1 : 0)).toBeGreaterThan(0));
+    for (let i = 0; i < 20 && !h.calls.removed.length; i++) await Promise.resolve();
+    // While dev-sub1's removal waits, dev-sub2 is replaced by a newly archived child of that name.
+    h.instances["dev-sub2"] = child("dev", { title: "Fresh", state: "archived", started_at: new Date(T0).toISOString(), archived_at: new Date(T0 - HOUR).toISOString() });
+    open();
+    await sweep;
+    expect(h.calls.removed).toEqual([["dev-sub1", false]]);
+    expect(h.instances["dev-sub2"]!.sub_topic!.title).toBe("Fresh");
+  });
+});
