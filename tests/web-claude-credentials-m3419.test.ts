@@ -211,3 +211,28 @@ it("a localhost Host header does not qualify a non-loopback relay for the helper
  expect((await q.done).status).toBe(403);
  expect(operate).not.toHaveBeenCalled();
 });
+
+it.each([
+ { reason: "a chat owner", fields: { owner: { adapterId: "discord", userId: "admin" } } },
+ { reason: "a non-local surface", fields: { surface: "gateway" as const } },
+])("the host flag cannot authorize a session with $reason", async ({ fields }) => {
+ const f = await fixture();
+ f.setVerified(false);
+ const headers = f.session("admin", "host");
+ const operate = vi.fn();
+ f.ctx.claudeSetupTokenOperation = operate;
+ // The store normally prevents these combinations. Inject them after real
+ // cookie authentication to exercise the credential route's own check.
+ const sessions = f.ctx.webSessions!;
+ const authenticate = sessions.authenticate.bind(sessions);
+ vi.spyOn(sessions, "authenticate").mockImplementation((...args) => {
+   const session = authenticate(...args);
+   return session && { ...session, ...fields };
+ });
+ const read = await f.call("GET", undefined, headers);
+ const q = f.open("POST", headers, "", path + "/setup-token");
+ q.req.end(JSON.stringify({ operation: "start", profile: "sample", revision: 0 }));
+ expect([read.status, (await q.done).status]).toEqual([403, 403]);
+ expect(operate).not.toHaveBeenCalled();
+ expect(f.write).not.toHaveBeenCalled();
+});

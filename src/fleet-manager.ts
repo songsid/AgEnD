@@ -29162,11 +29162,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
-    renewOnRefresh?: boolean; needsUsageSignin?: boolean;
+    renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean;
   } {
     switch (this.usageRefreshAction(row)) {
       case "renew": return { ...row, renewOnRefresh: true };
       case "missing": return { ...row, needsUsageSignin: true };
+      case "mismatch": return { ...row, usageSigninMismatch: true };
       default: return row;
     }
   }

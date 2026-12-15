@@ -46,12 +46,16 @@ per-model weekly limits (Fable today) need a normal Claude sign-in.
     today);
   - when the sign-in ends (`loginExpiresAt`);
   - **Disconnect**, which runs `claude auth logout` and then removes the usage dir.
-- **Same-seat check:** once both readings are fresh, the card compares the usage sign-in's weekly percentage and reset
-  with the setup-token agents' statusline (M-4084 `tokenStatusline`).
-  - If the reset instants differ, or the percentages differ by more than 2 points, the line says the usage sign-in
-    looks like a different account.
-  - Usage then keeps showing the agents' own numbers. It is a notice, not a lock.
-  - With no fresh statusline reading, the line says "not compared yet".
+- **Same-seat check (M-4575).** The usage reader compares the weekly reset times from the subscription and
+  the setup-token agents' statusline. Percentages can lag by several points. Each successful read replaces
+  the previous verdict.
+  - Both readings must be fresh and show nonzero usage. Missing or passed reset times leave the
+    comparison unknown, including when one reading still belongs to the previous cycle.
+  - Resets less than one minute apart match. A gap of one to three minutes is inconclusive.
+  - A gap of one week (within three minutes) is inconclusive. So is a larger-than-three-minute gap if
+    either reading was taken in the first hour of its weekly cycle.
+  - Any other gap over three minutes suggests a different account. Usage shows the agents' own numbers and tells
+    the administrator how to reconnect or disconnect the usage sign-in.
 
 ### 3. Usage panel
 
@@ -103,8 +107,6 @@ None of these states affects the agents. They run on the setup-token whatever ha
 
 ## Open points for review
 
-1. **The fingerprint threshold** (reset instants must match, at most 2 points apart). Alternatively, show both numbers
-   and leave the judgement to the person.
-2. **Keep-alive on by default.** Proposed: off, like every other sign-in, with the 3-day notice as the safety net.
-3. **Strings:** to the leader once the design is approved (the card line, the hint, the expiry and different-seat
+1. **Keep-alive on by default.** Proposed: off, like every other sign-in, with the 3-day notice as the safety net.
+2. **Strings:** to the leader once the design is approved (the card line, the hint, the expiry and different-seat
    notices).
