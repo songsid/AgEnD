@@ -5,7 +5,7 @@ import { linuxAdapters } from "./linux-runtime-identity.js";
 export type LinuxBackend = LinuxRuntimeTarget["backend"];
 export interface LinuxInventory {
   accounts: { backend: LinuxBackend; name: string; status: "missing" | "unknown" | "signed-out" | "ready"; writable: boolean;
-    reason?: ProfileReason | "cli-unavailable" | "status-unknown" | "signed-out"; hint?: string }[];
+    reason?: ProfileReason | "rebind-required" | "cli-unavailable" | "status-unknown" | "signed-out"; hint?: string }[];
   roots: { id: string; writable: boolean }[];
 }
 
@@ -29,7 +29,7 @@ export function validInventory(value: unknown): value is LinuxInventory {
     if (Object.hasOwn(row ?? {}, "reason")) {
       keys.push("reason");
       const reason = row.reason;
-      if (!(row.status === "missing" && reason === "cli-unavailable" ||
+      if (!(row.status === "missing" && (reason === "cli-unavailable" || reason === "rebind-required") ||
           row.status === "signed-out" && reason === "signed-out" ||
           row.status === "unknown" && (reason === "status-unknown" || profileReasons.some(r => r === reason)))) return false;
       if (reason === "credential-permissions") {

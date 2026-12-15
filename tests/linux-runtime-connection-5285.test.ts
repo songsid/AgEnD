@@ -1,12 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
+import { enrollLinuxAccount } from "../src/linux-runtime-readiness.js";
 import { linuxServiceWorker } from "../src/linux-runtime-connection.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
@@ -119,10 +120,13 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
         'else { let text = ""; process.stdin.setEncoding("utf8").on("data", c => text += c).on("end", () => {' +
         'require("node:fs").writeFileSync(process.env.HOME + "/last-prompt", text); process.stdout.write(' +
         JSON.stringify(recording) + '); }); }', { mode: 0o700 });
+      const launcher = join(home, "fixture-link");
+      symlinkSync(executable, launcher);
+      const account = enrollLinuxAccount({ backend: "codex", name: "test", executable: launcher, profile: folder });
       const file = join(folder, "fixture.json");
       writeFileSync(file, JSON.stringify({
         origin: "https://127.0.0.1:" + address.port, credential: result.credential,
-        policy: { machineId, home, roots: [], accounts: [{ backend: "codex", name: "test", executable, profile: folder }] },
+        policy: { machineId, home, roots: [], accounts: [account] },
       }), { mode: 0o600 });
       const waitReady = () => vi.waitFor(() => {
         expect(linux.inventory(machineId)?.accounts[0].status).toBe("ready");
