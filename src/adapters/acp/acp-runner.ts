@@ -1023,6 +1023,9 @@ export class AcpRunner extends EventEmitter {
       return;
     }
     this.steps.apply(e, this.spawnGeneration);
+    // Only AgEnD's own step id and the agent process's generation: nothing the CLI wrote goes into this line.
+    const waiting = this.steps.pendingPermissions().at(-1);
+    if (waiting) this.log.info({ name: this.name, stepId: waiting.stepId, generation: waiting.generation }, "acp: a permission request waits for a person (skipPermissions: false)");
     this.emit("steps_changed");
   }
 
