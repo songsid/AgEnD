@@ -2,13 +2,28 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { usageRefreshContext, getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 
 afterEach(() => {
   setUsageProvidersForTests(null);
   setUsageFetcherForTests(null);
   vi.useRealTimers();
+});
+
+it("identifies the cached source for diagnostics without fetching or echoing a submitted id", async () => {
+  const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [], via: "usage-signin" as const }));
+  setUsageProvidersForTests([
+    { id: "claude:work", name: "Claude", profile: "work", fetch },
+    { id: "claude:other", name: "Claude", profile: "other", fetch: async () => ({
+      status: "ok", metrics: [], hintI18n: { key: "usage.hint.statusline_token_minutes" },
+    }) },
+  ]);
+  await getUsageSnapshot();
+  expect(usageRefreshContext("claude:work")).toEqual({ profile: "work", source: "token" });
+  expect(usageRefreshContext("claude:other")).toEqual({ profile: "other", source: "statusline" });
+  expect(usageRefreshContext("claude:submitted")).toBeNull();
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 async function fixture() {
