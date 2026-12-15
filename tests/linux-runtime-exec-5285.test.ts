@@ -88,6 +88,8 @@ describe.runIf(process.platform === "linux")("dormant Linux one-turn adapters", 
     const recordings = join(__dirname, "fixtures", "linux-runtime-5285");
     writeFileSync(file("codex.jsonl"), readFileSync(join(recordings, "codex-0.177.4.jsonl")));
     writeFileSync(file("claude.jsonl"), readFileSync(join(recordings, "claude-2.1.346.jsonl")));
+    // Keep this extensionless Node fixture on CommonJS even inside an ESM TMPDIR.
+    writeFileSync(join(home, "package.json"), '{"type":"commonjs"}');
     const executable = file("fixture-only");
     writeFileSync(executable, "#!" + process.execPath + "\n" + fixture, { mode: 0o700 });
     const agentId = randomUUID();
