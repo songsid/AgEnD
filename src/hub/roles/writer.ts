@@ -136,7 +136,6 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
     const policyImages=[before.policy,input];
     const configuredAdmin = same(actor.person, root);
     const rootAllowedList = operation === "allowed-list" && configuredAdmin;
-    const delegation = { allowOwnGroupIncrease: rootAllowedList, allowOwnRoleEdit: operation === "ordinary" && configuredAdmin };
     let inventory: ReturnType<typeof snapshot> | null = null;
     const assertBudget = () => { const at = elapsed(); if (now() < started || at < elapsedStart || at >= elapsedStart + 20_000) throw new Refusal("expired"); };
     const assertBefore = () => {
@@ -163,7 +162,7 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
             const fact=facts.get(personKeyString(row.person));if(fact?.kind==="ineligible")throw new Refusal("denied");if(fact?.kind==="unknown")throw new Refusal("unknown");
           }
         }
-        const answer = checkRoleChange(plan, bundle, delegation); if (answer !== "allow") throw new Refusal(answer);
+        const answer = checkRoleChange(plan, bundle); if (answer !== "allow") throw new Refusal(answer);
       }
     };
     let nestedIds = [...new Set(policyImages.flatMap(p => p.assignments.flatMap(a =>
@@ -232,7 +231,7 @@ export function createHubRoleWriter(options: RoleWriterOptions) {
       const bundle = heldRoleBundle(before.policy, actor.person, facts.get(personKeyString(actor.person))!, now(), root);
       if (operation === "root-self") {
         if (!same(actor.person, root) || bundle.kind !== "known" || !bundle.administrator) throw new Refusal("denied");
-      } else { const answer = checkRoleChange(plan, bundle, delegation); if (answer !== "allow") throw new Refusal(answer); }
+      } else { const answer = checkRoleChange(plan, bundle); if (answer !== "allow") throw new Refusal(answer); }
     };
     assertAuthority();
     const review=roleReview(plan,people.values(),facts,root,now());
