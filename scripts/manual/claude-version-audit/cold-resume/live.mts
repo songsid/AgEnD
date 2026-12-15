@@ -101,6 +101,11 @@ const CASES: Record<string, { v: string; width: number; flags: Record<string, un
   "346-nolookup": { v: "346", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
   "346-summary-lookup": { v: "346", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
   "346-summary-noidle": { v: "346", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
+  // M-4594 (2.1.347 audit): the literal "Esc to cancel" is gone from the binary (1 → 0; "to cancel" 24 → 22): footers composed.
+  "347-lookup": { v: "347", width: 160, flags: { tengu_amber_tally: TIER } },
+  "347-nolookup": { v: "347", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
+  "347-summary-lookup": { v: "347", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
+  "347-summary-noidle": { v: "347", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 
