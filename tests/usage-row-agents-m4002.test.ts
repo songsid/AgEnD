@@ -368,7 +368,7 @@ it.each([true, false])("replaces the no-meters hint from the renewal response wi
   await settle(20);
   expect(windows).toHaveLength(1);
   expect(post).toHaveBeenCalledOnce();
-  expect(post.mock.calls[0]![0]).toBe("/ui/accounts/usage-refresh?keys=2");
+  expect(post.mock.calls[0]![0]).toBe(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`);
   expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
   expect(p.root.textContent).not.toContain("no subscription meters");
   expect(p.root.textContent).toContain("60%");
