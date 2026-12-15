@@ -36,6 +36,8 @@ export interface CarryRequest {
   now?: () => number;
   /** Once the transcript is in place, before the new CLI may append. */
   onTranscriptPlaced?: (copy: { path: string; ino: number; size: number }) => void;
+  /** Optional cleanup receipt, anchored to the staged file before it was installed. */
+  recordCopy?: (path: string, project: string, session: string, staged: import("node:fs").BigIntStats) => Promise<void>;
   /** Free bytes on the target's filesystem; injectable for tests. */
   freeBytes?: (dir: string) => Promise<number>;
 }
@@ -184,6 +186,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   // M-3629 (#4408 review): replacing another history, the target's transcript AND its session folder are moved aside
   // whole (never merged into), and both are put back if the source can't take their place.
   const backupFolder = backup ? join(toDir, carryBackupName(sid, (req.now ?? Date.now)())) : null;
+  let evidence: import("node:fs").BigIntStats | undefined;
   const moved = { file: false, folder: false, placedFolder: false };
   try {
     // A copy-on-write clone where the filesystem has one (btrfs, xfs, APFS), a plain copy elsewhere.
@@ -210,6 +213,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
       }
     }
     const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
+    if (req.recordCopy) evidence = await stat(tmpFile, { bigint: true });
     await rename(tmpFile, target);
     if (staged) req.onTranscriptPlaced?.({ path: target, ino: staged.ino, size: staged.size });
   } catch (err) {
@@ -229,6 +233,11 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const mtime = Math.max(now, (await newestOtherTranscript(toDir, name)) + 1_000);
   try { await utimes(target, mtime / 1000, mtime / 1000); } catch (err) {
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
+  }
+
+  if (evidence && req.recordCopy) {
+    try { await req.recordCopy(target, key, sid, evidence); }
+    catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }
   }
 
   // `/rewind` reaches edits from before the switch: the session's file history, merged, never overwriting. Best effort.

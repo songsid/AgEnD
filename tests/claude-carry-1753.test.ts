@@ -173,12 +173,30 @@ describe("the restart carries between the stop and the start, or starts fresh", 
       fm.lifecycle.daemons.delete("worker"); fm.stormWindow.shutdown(); fm.spawnGate.shutdown();
     }
     const copy = join(team, "projects", w.key, `${SID}.jsonl`);
-    return { order, result: carryOpts.carry.result, copied: existsSync(copy) ? readFileSync(copy, "utf8") : null };
+    return { fm, w, copy, order, result: carryOpts.carry.result, copied: existsSync(copy) ? readFileSync(copy, "utf8") : null };
   }
 
   it("carried: copied after the stop (with the CLI's last line), no fresh-start marker — the new CLI resumes", async () => {
     const r = await restart({ carryable: true, extraLine: true });
     expect([r.order, r.result?.carried, r.copied === lines(4)]).toEqual([["stop", "start-resume"], true, true]);
+  });
+
+  it("records the actual switch destination and excludes a daemon still using the old profile", async () => {
+    const { fm, w, copy } = await restart({ carryable: true });
+    fm.fleetConfig = { instances: {} };
+    const current = join(w.fromProj, SID + ".jsonl");
+    utimesSync(current, 2e9, 2e9);
+    fm.cacheInstances = () => [{ name: "worker", backend: "claude-code", workingDirectory: w.work, claudeConfigDir: w.from }];
+    const list = () => fm.accountTranscriptCopies({ action: "list" }, () => true);
+    const result = await list();
+    expect(result.rows).toMatchObject([{ agent: "worker", profile: "team" }]);
+    fm.lifecycle.daemons.set("worker", { getConfigSnapshot: () => ({ working_directory: w.work,
+      backend_options: { "claude-code": { credential_profile: "team" } } }) });
+    try {
+      expect((await list()).rows).toEqual([]);
+      expect(await fm.accountTranscriptCopies({ action: "clean", id: result.rows[0].id }, () => true)).toBeNull();
+      expect(existsSync(copy)).toBe(true);
+    } finally { fm.lifecycle.daemons.delete("worker"); }
   });
 
   it("not carried (the session is not there): the fresh-start marker, and the reason handed back", async () => {

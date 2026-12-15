@@ -22,7 +22,8 @@ describe("POST /ui/accounts/claude-usage", () => {
     const renew = vi.fn(async (_p: string, current: () => boolean) => current() ? "renewed" : null);
     const check = vi.fn(async () => ({ message: "x" }));
     const refresh = vi.fn(async (_id: string, _generation: number, _current: () => boolean, _renewIfDue: boolean) => ({ providers: [], result: null }));
-    const ctx = { refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
+    const copies = vi.fn(async (_action: unknown, current: () => boolean) => current() ? { rows: [], total: 0 } : null);
+    const ctx = { accountTranscriptCopies: copies, refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
@@ -40,8 +41,22 @@ describe("POST /ui/accounts/claude-usage", () => {
       });
       r.on("error", reject); r.end(data);
     });
-    return { sessions, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
+    return { sessions, copies, refresh, add, keep, disconnect, renew, check, token, origin, session, call };
   }
+
+  it("accepts only admin CSRF requests with a receipt ID, never a supplied transcript path", async () => {
+    const f = await fixture(), path = "/ui/accounts/transcript-copies";
+    const body = { action: "clean", id: "38875b68-1cbc-4cb3-942c-9fe07036a6db" };
+    const missing = f.session();
+    delete missing["x-agend-csrf"];
+    for (const headers of [missing, f.session("read"), f.session("guest")]) {
+      expect((await f.call("POST", headers, body, path)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect((await f.call("POST", f.session(), { ...body, path: "other" }, path)).status).toBe(400);
+    expect(f.copies).not.toHaveBeenCalled();
+    expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
+    expect(f.copies).toHaveBeenCalledWith(body, expect.any(Function));
+  });
 
   it("requires admin and CSRF, and distinguishes an explicit quota-aware press from an older tab", async () => {
     const f = await fixture(), path = "/ui/accounts/usage-refresh?keys=1", body = { id: "claude:work" };

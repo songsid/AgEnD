@@ -30,6 +30,13 @@ const VIEW = () => ({ clis: [
 ] });
 let view: any, posts: Array<{ url: string; body: any }>, reads = 0, postOk = true;
 const fetchFake = async (url: string, init?: { method?: string; body?: string }) => {
+  if (url === "/ui/accounts/transcript-copies") {
+    const body = JSON.parse(init!.body!);
+    posts.push({ url, body });
+    const until = body.action === "clean" ? Date.now() + 604800000 : null;
+    return { ok: true, status: 200, json: async () => ({ total: until ? 0 : 2048,
+      rows: [{ id: "r1", agent: "writer", profile: "old", bytes: 2048, modified: Date.now(), until }] }) };
+  }
   if (init?.method === "POST") { posts.push({ url: String(url), body: JSON.parse(init.body!) }); return { ok: postOk, status: postOk ? 200 : 500, json: async () => (postOk ? {} : { error: "write" }) }; }
   if (String(url).startsWith("/ui/accounts")) reads++;
   return { ok: true, status: 200, json: async () => (String(url).startsWith("/ui/accounts") ? view : { login: null, targets: [] }) };
@@ -239,4 +246,26 @@ describe("M-4296: in use, the card says keep connected is on standby, and never 
     await mount();
     expect(text(ka("claude-code", "work").querySelector(".s-keepalive-takeover"))).toBe("現在沒有 Agent 使用這個帳號。保持連接會在一小時內的下次檢查接手。");
   });
+});
+
+it("reviews old copies on demand, confirms a single receipt and offers restore", async () => {
+  await mount();
+  const panel = () => p.root.querySelector("[data-transcript-copies]");
+  const click = async (label: string) => {
+    const button = panel().querySelectorAll("button").find((b: any) => text(b) === label);
+    expect(button).toBeTruthy();
+    fire(button, "click");
+    await settle(5);
+  };
+  expect(posts).toHaveLength(0);
+  await click("Review copies");
+  expect(text(panel())).toContain("writer · old · 2.0 KiB");
+  await click("Clean up");
+  expect(posts).toHaveLength(1);
+  expect(text(panel())).toContain("restore it for 7 days");
+  fire(panel().querySelector(".btn-primary"), "click");
+  await settle(5);
+  expect(text(panel())).toContain("Restore by");
+  await click("Restore");
+  expect(posts.map(p => p.body)).toEqual([{ action: "list" }, { action: "clean", id: "r1" }, { action: "restore", id: "r1" }]);
 });
