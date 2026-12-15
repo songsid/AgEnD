@@ -1,3 +1,4 @@
+import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
 import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
@@ -535,9 +536,15 @@ const CLAUDE_BOX_RULE = /^─{10,}$/;
  * starts one. M-4442: a long title is cut to fit, leaving only `────── ` before it (2.1.346, a branched session's
  * first-message title ending `(Branch 2)`: 6 dashes on a 120-column pane), so a titled rule needs 4; a bare one still 10.
  * M-4513: a title too wide for the row is cut with `…` and keeps no dash before it at all — ` <title>… ─` from column 0
- * (2.1.346, a 120-column pane; the title held wide CJK characters). With fewer than 4 dashes, that cut mark is required.
+ * (2.1.346, a 120-column pane; the title held wide CJK characters). For a complete title with fewer than four dashes, see #5356 below.
  */
 const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+|─{0,3} \S.*… ─+)$/;
+// #5356: an uncut title can also consume the entire upper rule. Require Claude's
+// single separator space and a match in terminal columns with the bare lower rule.
+const CLAUDE_FULL_TITLE = /^─{0,3} \S(?:.*\S)? ─$/;
+function claudeBoxTop(row: string, bottom: string): boolean {
+  return CLAUDE_BOX_TOP_RULE.test(row) || (CLAUDE_FULL_TITLE.test(row) && displayWidth(row) === bottom.length);
+}
 /** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
 const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+|─{0,3} \\S[^\\n]*… ─+)";
 /**
@@ -816,7 +823,7 @@ export function readClaudeInputBox(pane: string): InputBox | null {
   if (bottom < 1) return null;
   let top = -1;
   for (let i = bottom - 1; i >= 0 && bottom - i <= CLAUDE_BOX_MAX_ROWS + 1; i--) {
-    if (CLAUDE_BOX_TOP_RULE.test(rows[i]!)) { top = i; break; }
+    if (claudeBoxTop(rows[i]!, rows[bottom]!)) { top = i; break; }
   }
   if (top < 0 || bottom - top < 2) return null;
   const inner = rows.slice(top + 1, bottom);
@@ -2239,6 +2246,18 @@ export class ClaudePaneDetectors {
    */
   supportsQueuedInput(): boolean {
     return true;
+  }
+
+  // Claude can name a session after its first message, including the receipt ID.
+  // Mask titled frames even in scrollback, leaving the actual echo and draft intact.
+  submissionEvidencePane(pane: string): string {
+    const rows = claudeRows(pane);
+    for (let i = 1; i < rows.length; i++) {
+      if (!/^❯(?:[ \u00a0]|$)/.test(rows[i]!.trimEnd())) continue;
+      const top = rows[i - 1]!.trimEnd();
+      if (CLAUDE_BOX_TOP_RULE.test(top) || CLAUDE_FULL_TITLE.test(top)) rows[i - 1] = "─";
+    }
+    return rows.join("\n");
   }
 
   /** #1200: the live input box, read structurally (readClaudeInputBox). */
