@@ -17,7 +17,16 @@ for (const lang of ["en", "zh-TW"] as const) {
       expect(notice).toMatchSnapshot();
       const target = hub.webOrigin + "/ui/hub" + (label === "digest" || !events.length ? "" : "?room=" + events[0]!.room_id);
       expect(notice.text).toContain(target);
-      expect(notice.html).toContain(`href="${target}"`);
+      const outlook = notice.html.replace(/<!--\[if !mso\]><!-->[\s\S]*?<!--<!\[endif\]-->/g, "");
+      const standard = notice.html.replace(/<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g, "");
+      const button = lang === "en" ? "Open Hub" : "開啟 Hub";
+      expect(outlook).toContain('align="center" width="600"');
+      expect(outlook).toMatch(/<v:roundrect [^>]*fillcolor="#085ba6"/);
+      expect(standard).toMatch(/<td [^>]*bgcolor="#085ba6"[^>]*padding:11px 22px/);
+      for (const view of [outlook, standard]) {
+        expect(view.split(`href="${target}"`)).toHaveLength(2);
+        expect(view.split(`>${button}<`)).toHaveLength(2);
+      }
       expect(notice.html).toContain(`<a href="${hub.webOrigin}">${hub.webOrigin}</a>`);
       expect(notice.html).not.toMatch(/<(?:img|style|script|link|iframe)|url\(/i);
     });
@@ -48,7 +57,7 @@ it("flattens and bounds each digest field independently in both alternatives", (
   const { html, text } = renderNotice(hub, "en", [{ ...mention, who, place }, direct], []);
   const row = `Mention · A ${"x".repeat(158)} · B ${"y".repeat(158)}`;
   expect(text.split("\n")).toContain(row);
-  expect(html).toContain(`>${row}</p>`);
+  expect(html).toContain(`>${row}</td>`);
 });
 
 it("removes bidi controls from subjects and both bodies", () => {

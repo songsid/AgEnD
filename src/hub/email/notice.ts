@@ -57,21 +57,45 @@ export function renderNotice(hub: { name: string; webOrigin: string }, lang: key
   const origin = escape(url.origin);
   const text = [first ? copy.intro : copy.testBody, lines.join("\n"), `${copy.open}: ${url}`,
     [...footer, address].join("\n"), links.map(l => `${l.label}: ${l.href}`).join("\n"), copy.tail].filter(Boolean).join("\n\n");
+  const font = "font-family:'Segoe UI','Microsoft JhengHei',Arial,sans-serif";
+  const table = 'role="presentation" border="0" cellspacing="0" cellpadding="0"';
+  const footerStyle = `${font};font-size:14px;line-height:22px;color:#465a70;background-color:#f5f8fb`;
+  const bodyLines = rows.length > 1 ? lines : [first ? copy.intro : copy.testBody];
+  const target = escape(url.href);
+  // Word uses the width attribute and VML shape. Other clients can shrink the table
+  // and get a regular link. Both buttons share the same escaped destination.
   const html = `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(subject)}</title></head>
-<body style="margin:0;padding:24px 12px;background:#f1f5f9;color:#17283c;font:16px/1.55 Arial,sans-serif">
-<div style="max-width:560px;margin:auto;background:white;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
-<div style="padding:18px 24px;background:#163450;color:white;border-radius:11px 11px 0 0;font-weight:bold">${escape(name)}</div>
-<div style="padding:24px">
-<h1 style="font-size:22px;line-height:1.35;margin:0 0 16px">${escape(title)}</h1>
-${(rows.length > 1 ? lines : [first ? copy.intro : copy.testBody]).map(l => `<p style="margin:4px 0">${escape(l)}</p>`).join("\n")}
-<a style="display:inline-block;margin-top:20px;background:#085ba6;color:white;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:6px" href="${escape(url.href)}">${copy.open}</a>
-</div>
-<div style="padding:20px 24px;border-top:1px solid #d5dfe9;color:#465a70;font-size:14px">
-${footer.map(l => `<p style="margin:0 0 6px">${escape(l)}</p>`).join("\n")}
-<p style="margin:0 0 6px">${escape(copy.address)}: <a href="${origin}">${origin}</a></p>
-${links.map(l => `<a style="display:block;color:#085ba6;padding:4px 0" href="${escape(l.href)}">${escape(l.label)}</a>`).join("\n")}
-<p style="margin:12px 0 0">${escape(copy.tail)}</p>
-</div></div></body></html>`;
+<body style="margin:0;padding:0;background-color:#f1f5f9">
+<table ${table} width="100%" bgcolor="#f1f5f9" style="width:100%;table-layout:fixed;background-color:#f1f5f9">
+<tr><td align="center" style="padding:24px 12px">
+<table ${table} align="center" width="600" bgcolor="#ffffff" style="width:600px;max-width:100%;table-layout:fixed;background-color:#ffffff;border:1px solid #d5dfe9;border-radius:12px;overflow-wrap:anywhere">
+<tr><td align="left" bgcolor="#163450" style="${font};font-size:16px;line-height:24px;padding:18px 24px;background-color:#163450;color:#ffffff;border-radius:11px 11px 0 0;font-weight:bold">${escape(name)}</td></tr>
+<tr><td align="left" style="${font};color:#17283c;padding:24px 24px 12px">
+<h1 style="${font};font-size:22px;line-height:30px;margin:0">${escape(title)}</h1>
+</td></tr>
+${bodyLines.map(l => `<tr><td align="left" style="${font};font-size:16px;line-height:24px;color:#17283c;padding:4px 24px 0">${escape(l)}</td></tr>`).join("\n")}
+<tr><td align="left" style="${font};padding:20px 24px 24px">
+<!--[if mso]>
+<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${target}" style="height:46px;v-text-anchor:middle;width:148px" arcsize="20%" stroke="f" fillcolor="#085ba6">
+<w:anchorlock/><center style="${font};font-size:16px;font-weight:bold;color:#ffffff">${copy.open}</center>
+</v:roundrect>
+<![endif]-->
+<!--[if !mso]><!-->
+<table ${table}><tr><td align="center" bgcolor="#085ba6" style="${font};background-color:#085ba6;border-radius:6px;padding:11px 22px">
+<a href="${target}" style="${font};font-size:16px;line-height:24px;color:#ffffff;text-decoration:none;font-weight:bold">${copy.open}</a>
+</td></tr></table>
+<!--<![endif]-->
+</td></tr>
+<tr><td align="left" bgcolor="#f5f8fb" style="${footerStyle};padding:20px 24px;border-top:1px solid #d5dfe9;border-radius:0 0 11px 11px">
+<table ${table} width="100%" style="width:100%;table-layout:fixed">
+${footer.map(l => `<tr><td bgcolor="#f5f8fb" style="${footerStyle};padding:0 0 6px">${escape(l)}</td></tr>`).join("\n")}
+<tr><td bgcolor="#f5f8fb" style="${footerStyle};padding:0 0 6px">${escape(copy.address)}: <a href="${origin}">${origin}</a></td></tr>
+${links.map(l => `<tr><td bgcolor="#f5f8fb" style="${footerStyle};padding:4px 0"><a style="color:#085ba6" href="${escape(l.href)}">${escape(l.label)}</a></td></tr>`).join("\n")}
+<tr><td bgcolor="#f5f8fb" style="${footerStyle};padding:12px 0 0">${escape(copy.tail)}</td></tr>
+</table>
+</td></tr></table>
+</td></tr></table>
+</body></html>`;
   return { subject, text, html };
 }
