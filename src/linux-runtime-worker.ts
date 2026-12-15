@@ -86,6 +86,7 @@ export class LinuxTurnWorker {
     });
     try {
       socket.send(JSON.stringify({ v: 1, type: "hello", platform: "linux", environment,
+        ...(process.getuid?.() === 0 ? { root: true } : {}),
         machineId: this.policy.machineId, bootId: this.bootId,
         runtimeInfo: { protocolVersions: [1], capabilities: ["linux", "exec", "linux-turns"] } }));
     } catch { this.drop(link); throw invalid(); }

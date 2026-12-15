@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { diagnoseLinux, type LinuxHost, type UserManager } from "./linux-runtime-host.js";
+import { diagnoseLinux, rootWarning, rootRefusal, type LinuxHost, type UserManager } from "./linux-runtime-host.js";
 
 export interface LinuxServiceEnv {
   home: string;
@@ -23,9 +23,10 @@ function quote(path: string): string {
   return '"' + path.replace(/[\\"]/g, "\\$&").replaceAll("%", "%%").replaceAll("$", "$$$$") + '"';
 }
 
-export function linuxUnit(node: string, entry: string, profile: string): string {
+export function linuxUnit(node: string, entry: string, profile: string, rootConsent = false): string {
   if (!/^[a-f0-9]{32}$/.test(profile)) throw Error("invalid-profile");
   return [
+    ...(rootConsent ? ["# --allow-root: " + profile] : []),
     "[Unit]", "Description=AgEnD Linux Runtime", "",
     "[Service]", "Type=exec", "UMask=0077",
     "ExecStart=" + quote(node) + " " + quote(entry) + " run " + profile,
@@ -45,11 +46,16 @@ function dir(path: string, uid: number, create: boolean, privateOnly = true) {
 }
 
 export const commands = ["install", "status", "start", "stop", "run", "disconnect", "uninstall"];
-export async function serviceCommand(env: LinuxServiceEnv, command: string, profile: string, digest?: string) {
+export async function serviceCommand(env: LinuxServiceEnv, command: string, profile: string, digest?: string, allowRoot = false) {
   if (!commands.includes(command) || !/^[a-f0-9]{32}$/.test(profile)) throw Error("invalid-command");
   const { home, node, host, manage, worker, bundle } = env;
   const uid = host.uid;
-  if (host.platform !== "linux" || uid <= 0 || realpathSync(home) !== home) throw Error("unsupported-user");
+  const installing = command === "install";
+  const asRoot = uid === 0;
+  if (allowRoot && (!installing || !asRoot)) throw Error("invalid-command");
+  if (asRoot && installing && allowRoot !== true)
+    return { ok: false, root: true, error: "unsupported-user", message: rootRefusal, warning: rootWarning };
+  if (host.platform !== "linux" || uid < 0 || realpathSync(home) !== home) throw Error("unsupported-user");
   owned(home, uid, true, false);
   const root = join(home, ".agend-linux-runtime");
   const folder = join(root, profile);
@@ -57,8 +63,10 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
   const unit = "agend-linux-" + profile + ".service";
   const config = join(home, ".config"), systemd = join(config, "systemd"), units = join(systemd, "user");
   const file = join(units, unit);
-  const installing = command === "install";
-  const check = diagnoseLinux(host, bundle.length);
+  // Root consent survives only in this profile's exact, owner-checked unit.
+  // No command after install accepts a flag in place of that check.
+  const check = diagnoseLinux(host, bundle.length, asRoot);
+  const identity = asRoot ? { root: true, warning: rootWarning } : {};
   if (installing) {
     if (!check.ok) return check;
     if (createHash("sha256").update(bundle).digest("hex") !== digest) throw Error("digest-mismatch");
@@ -71,7 +79,7 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
   if (mutation) mkdirSync(lock, { mode: 0o700 });
   try {
     if (installing) {
-      const text = linuxUnit(node, entry, profile);
+      const text = linuxUnit(node, entry, profile, asRoot);
       mkdirSync(folder, { mode: 0o700 });
       const created: string[] = [];
       const create = (path: string, data: string | Buffer) => {
@@ -89,12 +97,12 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
         rmdirSync(folder);
         throw error;
       }
-      return { ok: true, installed: true, enabled: false };
+      return { ok: true, installed: true, enabled: false, ...identity };
     }
     dir(folder, uid, false);
     owned(entry, uid, false);
     owned(file, uid, false);
-    if (readFileSync(file, "utf8") !== linuxUnit(node, entry, profile) || !readFileSync(entry).equals(bundle))
+    if (readFileSync(file, "utf8") !== linuxUnit(node, entry, profile, asRoot) || !readFileSync(entry).equals(bundle))
       throw Error("installation-mismatch");
     if (command === "run") {
       if (!check.ok || !worker?.ready(folder)) throw Error("unavailable");
@@ -103,7 +111,7 @@ export async function serviceCommand(env: LinuxServiceEnv, command: string, prof
     }
     if (manage("show", "--property=FragmentPath", "--value", unit) !== file) throw Error("wrong-unit");
     const state = () => manage("show", "--property=ActiveState", "--value", unit);
-    if (command === "status") return { ok: true, active: state() === "active", paired: worker?.ready(folder) ?? false };
+    if (command === "status") return { ok: true, ...identity, active: state() === "active", paired: worker?.ready(folder) ?? false };
     if (command === "start") {
       if (!check.ok || !worker?.ready(folder)) throw Error("unavailable");
       manage("enable", "--now", unit);
