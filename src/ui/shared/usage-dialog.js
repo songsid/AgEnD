@@ -23,6 +23,7 @@ export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 register("usagePanel", {
   en: {
     updated: "Usage updated.",
+    statuslineRefreshFailed: "Couldn’t refresh usage. The last reading came from an agent. Check the usage sign-in in Settings → AI accounts & keys → Accounts.",
     wait: "Try refreshing again in {0} seconds.",
     waitOne: "Try refreshing again in 1 second.",
     inProgress: "Another refresh is in progress.",
@@ -31,6 +32,7 @@ register("usagePanel", {
   },
   "zh-TW": {
     updated: "用量已更新。",
+    statuslineRefreshFailed: "無法更新用量。上次的數據來自 Agent。請到「設定」→「AI 帳號與金鑰」→「帳號」檢查用量登入。",
     wait: "請在 {0} 秒後再重新整理。",
     waitOne: "請在 1 秒後再重新整理。",
     inProgress: "另一次重新整理正在進行中。",
@@ -42,6 +44,15 @@ register("usagePanel", {
 // A poll can replace the meters under the same account ID while a notice is visible.
 function readingKey(row) {
   return JSON.stringify([row.observedAt, row.cachedAt, row.status, row.stale, row.transient, row.metrics]);
+}
+
+// A rejected request has no new provider data. Explain only what the displayed row proves.
+function refreshFailure(row) {
+  if (row.needsUsageSignin) return { failed: true, message: "usagePanel.usageAddSignin" };
+  if (row.metrics?.length && row.hintI18n?.key?.startsWith("usage.hint.statusline_token_")) {
+    return { failed: true, message: "usagePanel.statuslineRefreshFailed" };
+  }
+  return { failed: true, message: "view.usageRefreshFailed" };
 }
 
 function refreshNotice(answer, row) {
@@ -57,7 +68,7 @@ function refreshNotice(answer, row) {
       : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
     return { message: "usagePanel.reading", value, reading: readingKey(row) };
   }
-  return { message: "view.usageRefreshFailed" };
+  return refreshFailure(row);
 }
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -456,7 +467,7 @@ export function UsageBody({ owner }) {
         setData(d); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && (!notice.reading || notice.reading === readingKey(row)) && notice.message !== "view.usageRefreshFailed" &&
+          return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
             (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }
@@ -496,7 +507,7 @@ export function UsageBody({ owner }) {
       setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
       updateRow(p.id, refreshNotice(answer, row));
     } catch {
-      if (reads.live(token)) updateRow(p.id, { message: "view.usageRefreshFailed" });
+      if (reads.live(token)) updateRow(p.id, refreshFailure(p));
     } finally {
       reads.end(token);
       active.current = null;

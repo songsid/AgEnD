@@ -352,6 +352,35 @@ it.each([true, false])("points to adding a missing usage sign-in without a quota
   expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).not.toContain("quota");
 });
 
+it.each([true, false])("keeps the missing sign-in instructions after a successful empty refresh (compact %s)", async compact => {
+  const row = { ...PROVIDERS[1]!, metrics: [], needsUsageSignin: true };
+  const p = await mount("zh-TW", compact, INSTANCES, [row]);
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [row], result: null }) });
+  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  await settle(20);
+  expect(p.root.querySelector(".u-account-result")?.textContent).toContain("新增用量登入");
+  expect(p.root.textContent).not.toContain("無法更新，顯示上次的數據");
+});
+
+it.each([
+  ["zh-TW", true, "minutes", 409], ["en", false, "hours", 503], ["en", true, "now", 0],
+] as const)("explains a rejected setup-token statusline refresh (%s, compact %s, %s)", async (lang, compact, age, status) => {
+  const row = { ...PROVIDERS[1]!, metrics: [pct("Weekly", 0)], observedAt: "2026-12-15T03:27:37.515Z",
+    hint: "last reading", hintI18n: { key: "usage.hint.statusline_token_" + age, args: ["demo", 25] } };
+  const p = await mount(lang, compact, INSTANCES, [row]);
+  const post = vi.fn(async (_url: string, _init: RequestInit) => {
+    if (!status) throw new Error("offline");
+    return { ok: false, status, json: async () => ({ error: "usage_unavailable" }) };
+  });
+  (globalThis as any).fetch = post;
+  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  await settle(20);
+  expect(p.root.querySelector(".u-account-result")?.textContent).toContain(lang === "en" ? "usage sign-in" : "用量登入");
+  expect(p.root.textContent).toContain("0%");
+  expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: row.id });
+});
+
 it("renders the local usage hint with the retained view dictionary", async () => {
   // A tab opened before this feature has the shared dictionary but no new hint.
   expect(i18n.t("view.usageAddSignin")).toBe("view.usageAddSignin");

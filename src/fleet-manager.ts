@@ -129,7 +129,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -29122,6 +29122,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
     return rows.map(row => this.usagePanelRow(row));
   }
+
+  readonly usageRefreshContext = usageRefreshContext;
 
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
