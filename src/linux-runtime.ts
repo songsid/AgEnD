@@ -23,6 +23,7 @@ export interface LinuxMachine {
   id: string;
   name: string;
   environment: "native" | "wsl2";
+  root?: true;
   generation: number;
   status: "pending" | "approved" | "revoked";
 }
@@ -48,6 +49,7 @@ export function supportsLinuxTarget(
 export function validLinuxHello(hello: unknown, adapter?: LinuxRuntimeTarget["native_adapter"]): boolean {
   if (!hello || typeof hello !== "object" || Array.isArray(hello)) return false;
   const frame = hello as Record<string, unknown>;
+  if (Object.hasOwn(frame, "root") && frame.root !== true) return false;
   if (frame.v !== RUNTIME_PROTOCOL_VERSION || frame.type !== "hello" || frame.platform !== LINUX_RUNTIME
     || typeof frame.bootId !== "string" || !frame.bootId.trim() || frame.bootId.length > 128) return false;
   try {

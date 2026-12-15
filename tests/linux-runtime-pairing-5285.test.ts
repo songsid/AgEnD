@@ -260,6 +260,21 @@ describe("dormant Linux pairing on the existing Runtime transport", () => {
     expect(next.list()).toEqual([]);
   });
 
+  it("shows the last root report on the paired target across restart and clears it on non-root reconnect", async () => {
+    const hub = make(), base = await listen(hub), { auth, id } = register(hub);
+    const ws = open(base, auth);
+    await once(ws, "open");
+    const welcome = once(ws, "message");
+    ws.send(JSON.stringify({ ...hello(id), root: true }));
+    await welcome;
+    expect(hub.linux!.list()[0]).toMatchObject({ root: true, online: true });
+    hub.close();
+    const again = make();
+    expect(again.linux!.list()[0]).toMatchObject({ root: true, online: false });
+    await connect(await listen(again), auth, id);
+    expect(again.linux!.list()[0]).not.toHaveProperty("root");
+  });
+
   it("rotates for the owner only, reconnects after restart and persists revocation", async () => {
     const hub = make(), base = await listen(hub), { auth, id } = register(hub);
     const { ws, generation } = await connect(base, auth, id);

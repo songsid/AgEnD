@@ -241,7 +241,9 @@ export class LinuxPairings {
           const frame = JSON.parse(data.toString());
           if (!validLinuxHello(frame) || frame.environment !== row.environment || frame.machineId !== id) throw refused();
           const generation = row.generation + 1;
-          this.commit({ ...row, generation });
+          // Last reported effective identity, never a source of permission.
+          const { root: _previousRoot, ...machine } = row;
+          this.commit({ ...machine, generation, ...(frame.root === true ? { root: true as const } : {}) });
           clearTimeout(timer);
           this.handshakes.delete(id);
           this.remove(this.sessions, id, 1008);

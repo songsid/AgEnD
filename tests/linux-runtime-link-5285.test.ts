@@ -65,6 +65,13 @@ describe.skipIf(process.platform !== "linux")("Linux worker connection events", 
     rmSync(home, { recursive: true, force: true });
   });
 
+  it.each([0, 1000])("reports root only for uid 0 (uid %i)", uid => {
+    const link = start();
+    const getuid = vi.spyOn(process, "getuid").mockReturnValue(uid);
+    try { link.emit("open"); } finally { getuid.mockRestore(); }
+    expect(JSON.parse(link.send.mock.calls[0][0]).root).toBe(uid === 0 ? true : undefined);
+  });
+
   it("refreshes on ping, drops after 45 silent seconds and backs off repeated drops", async () => {
     vi.useFakeTimers();
     const first = start();
