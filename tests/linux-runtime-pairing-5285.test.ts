@@ -693,6 +693,62 @@ describe.runIf(process.platform === "linux")("dormant Fleet Linux dispatch", () 
     await vi.waitFor(() => expect(dispatch.busy(agentId)).toBe(false));
   });
 
+  it("releases the tool grant on normal completion even while its Fleet signal remains live", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const id = { agentId, requestId };
+    const grant = { signal: new AbortController().signal, tools: ["task"], dispatch: vi.fn(async () => ({ tools: [] })) };
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn(), grant);
+    const body = { op: "native-mcp", method: "tools/list", params: {} };
+    p.send("turn.accepted", id);
+    p.send("tool.call", { ...id, sequence: 1, body });
+    await vi.waitFor(() => expect(p.frames.at(-1)).toMatchObject({ type: "tool.result", ok: true }));
+    p.send("turn.end", { ...id, state: "completed" });
+    expect((await pending).state).toBe("completed");
+    expect(grant.signal.aborted).toBe(false);
+    const closed = once(p.ws, "close");
+    p.send("tool.call", { ...id, sequence: 2, body });
+    await vi.waitFor(() => expect(p.ws.readyState).toBe(WebSocket.CLOSED));
+    expect((await closed)[0]).toBe(1008);
+    expect(grant.dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("refuses the 33rd unresolved turn per machine and frees a slot on completion", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target);
+    const inputs = Array.from({ length: 32 }, () => turn());
+    const start = (input: ReturnType<typeof turn>) => dispatch.start(target.id, p.generation, input, vi.fn());
+    const pending = inputs.map(start);
+    const extra = turn();
+    expect(() => start(extra)).toThrow("invalid-linux-dispatch");
+    expect(dispatch.busy(extra.agentId)).toBe(false);
+    const other = register(hub), q = await peer(base, other);
+    pending.push(dispatch.start(other.id, q.generation, turn(), vi.fn()));
+    const { agentId, requestId } = inputs[0];
+    p.send("turn.accepted", { agentId, requestId });
+    p.send("turn.end", { agentId, requestId, state: "completed" });
+    expect((await pending[0]).state).toBe("completed");
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(32));
+    pending.push(start(extra));
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(33));
+    hub.close();
+    await Promise.all(pending);
+  });
+
+  it("refuses turn.end before acceptance on a live request and keeps the reservation", async () => {
+    const { hub, base, dispatch } = await coordinator(), target = register(hub);
+    const p = await peer(base, target), input = turn(), { agentId, requestId } = input;
+    const pending = dispatch.start(target.id, p.generation, input, vi.fn());
+    await vi.waitFor(() => expect(p.starts()).toHaveLength(1));
+    const closed = once(p.ws, "close");
+    p.send("turn.end", { agentId, requestId, state: "completed" });
+    expect((await pending).state).toBe("unknown");
+    expect((await closed)[0]).toBe(1008);
+    expect(dispatch.busy(agentId)).toBe(true);
+    expect(dispatch.receipt(target.id, input)?.state).toBe("unknown");
+    expect(dispatch.refusals(target.id)?.count).toBe(1);
+  });
+
   it("reissues only the pending cancellation on a fresh generation", async () => {
     const { hub, base, dispatch } = await coordinator(), target = register(hub);
     const p = await peer(base, target), input = turn();
