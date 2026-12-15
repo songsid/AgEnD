@@ -8,7 +8,7 @@
  *    dashboard (its own chat), never the parent's group.
  */
 import { createServer, request, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +134,17 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
     expect((r.outcome as Error).message).toMatch(/agy 1\.5\.30 is not verified to ask for permission over ACP \(verified: 1\.5\.8–1\.5\.9\).*not started.*skipPermissions/);
     expect(r.methods).not.toContain("session/new");
     expect(r.methods).not.toContain("session/load");
+  }, 15000);
+
+  it("a refused start leaves no daemon.pid, so `agend ls` does not show the agent running", async () => {
+    const dir = tmp(), state = tmp();
+    const config = { working_directory: dir, backend: "antigravity", cli_adapter: "acp", skipPermissions: false } as InstanceConfig;
+    let runner!: AcpRunner;
+    new AcpAdapter({ profile: { ...AGY_PROFILE, args: () => [FAKE] }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger, skipPermissions: false,
+      env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: "1.5.30" },
+      makeRunner: a => (runner = new AcpRunner(a, { name: "w", config, instanceDir: dir, topicMode: true, backend: "antigravity", logger })) });
+    await expect(runner.start()).rejects.toBeInstanceOf(AcpPermissionsUnverifiedError);
+    expect(existsSync(join(dir, "daemon.pid"))).toBe(false);
   }, 15000);
 
   it("the same release with permissions skipped (the default) starts; a release that asks starts with skipPermissions: false", async () => {

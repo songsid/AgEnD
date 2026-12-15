@@ -222,8 +222,6 @@ export class AcpRunner extends EventEmitter {
   async start(admission?: () => void): Promise<void> {
     admission?.();
     await this.openIpc();
-    // As the tmux daemon does: the shared fleet process's pid, so `agend ls` without the fleet's API sees the instance as running.
-    try { writeFileSync(join(this.opts.instanceDir, "daemon.pid"), String(process.pid)); } catch { /* metadata only */ }
     admission?.();
     try {
       if (this.pausedAt === null) await this.launch(admission);
@@ -232,6 +230,9 @@ export class AcpRunner extends EventEmitter {
       await this.closeIpc();
       throw err;
     }
+    // As the tmux daemon does, once it has started: the shared fleet process's pid, so `agend ls` without the fleet's API sees the instance as
+    // running (a start that was refused leaves none).
+    try { writeFileSync(join(this.opts.instanceDir, "daemon.pid"), String(process.pid)); } catch { /* metadata only */ }
     this.started = true;
     this.startHangTimer();
   }
