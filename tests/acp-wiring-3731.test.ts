@@ -16,7 +16,8 @@ import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { ADAPTER_BACKENDS, cliAdapterProblem } from "../src/adapters/config.js";
 import { selectAdapter, UnsupportedAdapterError } from "../src/adapters/select.js";
-import { AcpAdapter, AcpPermissionsUnverifiedError } from "../src/adapters/acp/acp-adapter.js";
+import { AcpAdapter, AcpPermissionsUnverifiedError, AcpVersionRefusedError } from "../src/adapters/acp/acp-adapter.js";
+import { UnsupportedCliError } from "../src/backend/types.js";
 import { AcpRunner } from "../src/adapters/acp/acp-runner.js";
 import { AGY_PROFILE, GROK_PROFILE, type AcpProfile } from "../src/adapters/acp/profiles.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
@@ -129,6 +130,7 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
   it("agy 1.5.30 (asks for nothing) with skipPermissions: false is not started, before any session is opened, and says why", async () => {
     const r = await start(AGY_PROFILE, "1.5.30", false);
     expect(r.outcome).toBeInstanceOf(AcpPermissionsUnverifiedError);
+    expect(r.outcome).toBeInstanceOf(UnsupportedCliError);                   // the fleet does not retry it: nothing changes until the configuration does
     expect((r.outcome as Error).message).toMatch(/agy 1\.5\.30 is not verified to ask for permission over ACP \(verified: 1\.5\.8–1\.5\.9\).*not started.*skipPermissions/);
     expect(r.methods).not.toContain("session/new");
     expect(r.methods).not.toContain("session/load");
@@ -139,6 +141,7 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
     expect((await start(AGY_PROFILE, "1.5.9", false)).outcome).toBe("started");
     expect((await start(GROK_PROFILE, "1.0.92", false)).outcome).toBe("started");
     expect((await start(GROK_PROFILE, "1.0.93", false)).outcome).toBeInstanceOf(AcpPermissionsUnverifiedError);   // newer than every fixture
+    expect(new AcpVersionRefusedError("x")).toBeInstanceOf(UnsupportedCliError);    // a release below the floor is not retried either
   }, 30000);
 });
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpClient, AcpRpcError, AcpTransportError, type PermissionRequest } from "./client.js";
+import { UnsupportedCliError } from "../../backend/types.js";
 import { UpdateTranslator } from "./translate.js";
 import { clearChildRecord, retireLeftover, writeChildRecord, type ProcessPorts } from "./child-record.js";
 import { behaviourGate, buildChildEnv, checkVersion, unverifiedBehaviours, type AcpProfile, type BehaviourGate, type GatedBehaviour } from "./profiles.js";
@@ -9,8 +10,11 @@ import type {
   PermissionDecision, PromptAck, PromptRequest,
 } from "../types.js";
 
-/** The CLI's version is older than the profile's floor (`AcpProfile.minVersion`). The instance stays stopped. */
-export class AcpVersionRefusedError extends Error {
+/**
+ * The CLI's version is older than the profile's floor (`AcpProfile.minVersion`). The instance stays stopped. An `UnsupportedCliError`, so an
+ * unattended start is not retried: nothing changes until the CLI or the configuration does.
+ */
+export class AcpVersionRefusedError extends UnsupportedCliError {
   constructor(message: string) { super(message); this.name = "AcpVersionRefusedError"; }
 }
 

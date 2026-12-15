@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IpcServer } from "../../channel/ipc-bridge.js";
 import { daemonBudgetMs } from "../../channel/ipc-timeouts.js";
@@ -222,6 +222,8 @@ export class AcpRunner extends EventEmitter {
   async start(admission?: () => void): Promise<void> {
     admission?.();
     await this.openIpc();
+    // As the tmux daemon does: the shared fleet process's pid, so `agend ls` without the fleet's API sees the instance as running.
+    try { writeFileSync(join(this.opts.instanceDir, "daemon.pid"), String(process.pid)); } catch { /* metadata only */ }
     admission?.();
     try {
       if (this.pausedAt === null) await this.launch(admission);
@@ -454,6 +456,7 @@ export class AcpRunner extends EventEmitter {
     this.wakeIdleWaiters();
     await this.closeIpc();
     this.steps.interrupt();
+    try { unlinkSync(join(this.opts.instanceDir, "daemon.pid")); } catch { /* metadata only */ }
   }
 
   waitForIdle(quietMs = 5000): Promise<void> {
@@ -905,7 +908,9 @@ export class AcpRunner extends EventEmitter {
     }
     t.ended = stopReason;
     this.steps.apply({ kind: "turn_end", stopReason });
-    if (stopReason !== "cancelled" && !t.cancelled && status) this.emit("message_confirmed", status);
+    // The agent answered the prompt, so it had the message: delivered, however the turn ended — a Stop (cancel) cuts the answer short, not the
+    // delivery. A message never stays "processing" (must-fix 1).
+    if (status) this.emit("message_confirmed", status);
     await this.maybeProxyReply(t, stopReason);
     this.endTurn(t, stopReason);
   }

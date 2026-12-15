@@ -3,7 +3,7 @@
  * socket the way the fleet and an MCP server drive it, with a fake ACP agent behind it. Covers busy/idle, permission
  * policy, cancel, crash and respawn, hang, delivery verdicts, the chat timeline, and what survives a restart.
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -135,6 +135,13 @@ describe("a turn through the IPC socket", () => {
     await until(() => steps(h).filter(s => s.kind === "turn_end").length === 2, 6000, "both turns");
     expect(steps(h).filter(s => s.kind === "user").map(s => s.body)).toEqual(["one", "two"]);
     expect(h.events.message_queued).toEqual([{ chatId: "chat-1", messageId: "m-2" }]);
+  });
+
+  it("while it runs the instance has the fleet's pid in daemon.pid (what `agend ls` reads without the API), and not after a stop", async () => {
+    const h = await boot();
+    expect(readFileSync(join(h.dir, "daemon.pid"), "utf8")).toBe(String(process.pid));
+    await h.runner.stop();
+    expect(existsSync(join(h.dir, "daemon.pid"))).toBe(false);
   });
 
   it("a /steer (steer: true) for a busy agent is queued like any message: the running turn is never cancelled for it", async () => {
@@ -327,7 +334,8 @@ describe("cancel", () => {
     await until(() => h.runner.getInstanceState() === "idle");
     await sleep(100);
     expect(steps(h).filter(s => s.kind === "user")).toHaveLength(1); // "later" never started
-    expect(h.events.message_confirmed ?? []).toEqual([]);
+    // The running message reached the agent (its turn was cut short, not its delivery): delivered, never left "processing" (must-fix 1).
+    expect(h.events.message_confirmed ?? []).toEqual([{ chatId: "chat-1", messageId: "m-1" }]);
     expect(h.events.human_messages_cancelled?.[0]?.messages ?? await (async () => { await sleep(700); return h.events.human_messages_cancelled?.[0]?.messages; })()).toEqual([{ chatId: "chat-1", messageId: "m-2" }]);
   });
 
