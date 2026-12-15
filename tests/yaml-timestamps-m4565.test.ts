@@ -24,6 +24,18 @@ describe("M-4565 fleet.yaml times read back as text", () => {
     expect(v.tagged).toBeInstanceOf(Date);
   });
 
+  it("any other field: a person's description or display name that is an unquoted date loads as that text (the leader on #5328)", () => {
+    const home = mkdtempSync(join(tmpdir(), "agend-m4565-")); dirs.push(home);
+    vi.stubEnv("AGEND_HOME", home);
+    const configPath = join(home, "fleet.yaml");
+    writeFileSync(configPath, ["instances:", "  dev:", `    working_directory: ${join(home, "w")}`,
+      "    description: 2026-12-15T02:57:59Z", "    display_name: 2026-12-15"].join("\n") + "\n");
+    const fm = new FleetManager(home) as any;
+    fm.loadConfig(configPath);
+    const dev = fm.fleetConfig.instances.dev;
+    expect([dev.description, dev.display_name]).toEqual(["2026-12-15T02:57:59Z", "2026-12-15"]);
+  });
+
   it("a sweep over a real fleet.yaml with two archived sub-topics of one parent runs (it threw on every pass)", async () => {
     const home = mkdtempSync(join(tmpdir(), "agend-m4565-")); dirs.push(home);
     vi.stubEnv("AGEND_HOME", home);
@@ -40,6 +52,8 @@ describe("M-4565 fleet.yaml times read back as text", () => {
     const record = fm.fleetConfig.instances["dev-sub1"].sub_topic;
     expect([typeof record.started_at, typeof record.archived_at]).toEqual(["string", "string"]);
     const warn = vi.spyOn(fm.logger, "warn");
+    // A fixed clock (Prism on #5328): both archived within retention, so both stay and are sorted together.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T12:00:00.000Z"));
     await expect(fm.subTopics().sweep()).resolves.toBeUndefined();
     expect(warn.mock.calls.filter(([, m]) => m === "Sub-topic sweep failed")).toEqual([]);
     // Neither is due (archived within retention): both stay, archived.
