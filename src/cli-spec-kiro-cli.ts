@@ -17,6 +17,7 @@ export const KIRO_CLI_SPEC = {
     keepAlive: toVerify("Whether Kiro's token needs a keep-alive run (Claude Code and Codex have one) has not been checked."),
     accountCard: yes({ rank: 2 }),
     usage: yes({ providerId: "kiro", name: "Kiro", rank: 4, profileRows: true, hostRows: false, pools: "single", windows: ["monthly"] }),
+    idleSessionCheckpoint: byDesign("Kiro pins its session id at launch and checkpoints on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({
