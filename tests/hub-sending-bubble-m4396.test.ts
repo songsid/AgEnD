@@ -301,11 +301,13 @@ describe("M-4396: the Hub's sending bubble", () => {
 
   it("the session boundary forgets the room outboxes beside the drafts (panel-hub.js, through the module namespace)", () => {
     const src = readFileSync(new URL("../src/ui/panel-hub.js", import.meta.url), "utf8");
+    expect(src).toContain('import * as hubComposer from "./hub-room-composer.js";');
     expect(src).toContain('import * as hubRoomThread from "./hub-room-thread.js";');
     // (#5163 sync: the drafts go through hubDraftsSessionChanged, with forgetHubDrafts as the older composer's fallback; the
     // outboxes are forgotten in that same branch.)
     const branch = /was\.login !== next\.login \|\| was\.csrf !== next\.csrf\)\) \{([\s\S]*?)\n  \}/.exec(src)?.[1] ?? "";
-    expect(branch).toContain("forgetHubDrafts()");
+    expect(branch).toContain("hubComposer.hubDraftsSessionChanged(");
+    expect(branch).toContain("else hubComposer.forgetHubDrafts?.();");
     expect(branch).toContain("hubRoomThread.forgetHubOutbox?.();");
   });
 
