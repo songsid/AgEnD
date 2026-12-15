@@ -22,6 +22,7 @@ export const MUSE_SPEC = {
     transcriptCompactions: toVerify("Muse's own compactions are not visible to AgEnD today (#5301)."),
     accountCard: yes({ rank: 5 }),
     usage: yes({ providerId: "muse", name: "Muse", rank: 2, profileRows: false, hostRows: false, pools: "single", windows: ["session", "weekly"] }),
+    idleSessionCheckpoint: byDesign("Muse checkpoints its session id on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

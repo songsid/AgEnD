@@ -28,12 +28,13 @@ export function RoomPinsButton({ count, onOpen }) {
 }
 
 /** The list: newest pin first; a row shows its message (`onJump(pin)`), its × unpins it (`onUnpin(pin)`). Only mine. */
-export function RoomPinsDialog({ pins, onClose, onJump, onUnpin }) {
+/** M-4523 (M-4431 item 13): `nameOf(author)` — who wrote it, as the thread names them (the Hub 助理 in the page's language). */
+export function RoomPinsDialog({ pins, onClose, onJump, onUnpin, nameOf = (a) => String(a?.name || "") }) {
   return html`<${Dialog} title=${`${t("chat.pinsTitle")} · ${pins.length}`} onClose=${onClose} cls="chat-pins-dlg hub-room-pins-dlg">
     <p class="note hub-room-pins-only">${hroom("pinsOnlyYou")}</p>
     ${pins.length ? html`<ul class="chat-pins">${pins.map((p) => html`<li key=${p.messageId} class="chat-pin" data-message=${p.messageId}>
       <button type="button" class="chat-pin-go" title=${t("chat.pinShow")} onClick=${() => onJump?.(p)}>
-        <span class="chat-pin-meta"><strong>${String(p.message?.author?.name || "")}</strong><time datetime=${new Date(p.message?.at || 0).toISOString()}>${when(p.message?.at)}</time></span>
+        <span class="chat-pin-meta"><strong>${nameOf(p.message?.author)}</strong><time datetime=${new Date(p.message?.at || 0).toISOString()}>${when(p.message?.at)}</time></span>
         <span class="chat-pin-text">${textOf(p.message)}</span>
         ${filesOf(p.message).length ? html`<span class="chat-pin-files">${t("chat.pinFiles", filesOf(p.message).join(", "))}</span>` : null}
       </button>

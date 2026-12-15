@@ -23,7 +23,7 @@ export const TOOL_GROUPS = Object.freeze([
     "office_set_style", "office_pack_check", "office_pack_list", "office_pack_upload", "office_pack_delete", "office_pack_restore",
     "scene_actions", "scene_act"] },
   { id: "repos", tools: ["checkout_repo", "release_repo", "deploy_template", "teardown_deployment", "list_deployments"] },
-  { id: "hub", tools: ["hub_room_list", "hub_room_post", "hub_room_members", "hub_room_history", "hub_people_search", "hub_policy", "hub_offer_policy", "hub_set_intro"] },
+  { id: "hub", tools: ["hub_owner_note", "hub_room_list", "hub_room_post", "hub_room_members", "hub_room_history", "hub_people_search", "hub_policy", "hub_offer_policy", "hub_set_intro"] },
 ].map((g) => Object.freeze({ id: g.id, tools: Object.freeze(g.tools) })));
 
 const GROUP_OF = new Map(TOOL_GROUPS.flatMap((g) => g.tools.map((tool) => [tool, g.id])));

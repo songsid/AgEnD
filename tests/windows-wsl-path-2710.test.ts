@@ -69,7 +69,7 @@ foreach($attempt in 1,2){$f,$w=New-WslScriptFile "echo ok\`r\`n";Write-Output ('
       { name: `fail-${code}`, body: `$null = Use-PathCase 'fail-${code}' @{ WSL_FAIL_CODE = '${code}' }
 try{New-WslScriptFile 'echo never';throw 'unexpected success'}catch{Write-Output ('FAILED='+$_.Exception.Message)}` },
       { name: `fail-${code}-count`, body: `$d = Join-Path ${psq(batch)} 'fail-${code}'
-Write-Output (@(Get-ChildItem (Join-Path $d 'AgEnD-install') -Filter '*.sh').Count)` },
+Write-Output (@(Get-ChildItem $d -Recurse -Filter '*.sh').Count)` },
     ]),
     { name: 'malformed', body: `$null = Use-PathCase 'malformed'
 function Invoke-BoundedWsl {return @{Code=0;Text="WSL_OK\`n/mnt/c/file"}}

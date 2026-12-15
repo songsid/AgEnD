@@ -32,7 +32,8 @@ const base = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
 const underAgentSecrets = under("agent-secrets"), underSecretKeys = under("secret-keys"), underSecretMigrations = under("secret-migrations");
 export const isAgentSecretUserState = (rel: string): boolean => underAgentSecrets(rel) || underSecretKeys(rel) || underSecretMigrations(rel);
 
-export const isLinuxPairingState = under("runtime-linux-machines.json");
+const linuxMachines = under("runtime-linux-machines.json"), linuxDispatch = under("runtime-linux-dispatch");
+export const isLinuxPairingState = (rel: string) => linuxMachines(rel) || linuxDispatch(rel);
 /** Earlier updaters could snapshot these stores. Restoring them would undo later revocations. */
 export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel);
 
@@ -65,7 +66,8 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: ".update.lock, .service.lock (+ reclaim markers)", kind: "runtime", match: rel => /^\.(update|service)\.lock(\.reclaim)?$/.test(rel) },
   { rule: "tunnel.lease, web.token, view.token", kind: "runtime", match: exactly("tunnel.lease", "web.token", "view.token") },
   // Keep Linux revocations and connection generations across Go back.
-  { rule: "runtime-linux-machines.json", kind: "user-state", match: isLinuxPairingState },
+  { rule: "runtime-linux-machines.json", kind: "user-state", match: linuxMachines },
+  { rule: "runtime-linux-dispatch/", kind: "user-state", match: linuxDispatch },
   { rule: LOCAL_PANE_LAYOUT_FLOOR, kind: "user-state", match: exactly(LOCAL_PANE_LAYOUT_FLOOR) },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
   { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },
@@ -150,6 +152,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("cache-codex-rollouts.json", "pre-commit", "cache service's codex rollout metadata; unknown entries are skipped (cache-service)", { olderBuildRebuilds: true }),
   home("usage-last-good.json", "pre-commit", "usage last-good rows; another version or shape is ignored (usage-api loadLastGood)", { olderBuildRebuilds: true }),
   // ── Ordinary operation (post-commit) ──
+  home("host-monitoring-suggestion-dismissed", "post-commit", "Settings decision on the host monitoring suggestion"),
   home("workspaces", "post-commit", "agent launch and legacy agent-secret migration"),
   // Trial starts skip migration, and the Fleet and CLI refuse store writes until the update commits.
   home("agent-secrets", "post-commit", "encrypted agent records, metadata and notices (agent-secret-store), including migration"),
@@ -180,6 +183,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("credential-vault", "post-commit", "credential vault"),
   // S-338: in the snapshot like .env and credential-vault, so a rollback restores the secrets and recorded tool lists
   // together with the fleet.yaml mcp_servers they belong to.
+  home("runtime-linux-dispatch", "post-commit", "paired Linux dispatch receipts and unresolved turns"),
   home("runtime-linux-machines.json", "post-commit", "paired Linux machine identities and revocations, independent of Windows v1"),
   home("connectors", "post-commit", "AgEnD connectors: the gateway secret file and recorded tool lists (connector-secrets, connector-tools); in the snapshot scope, not EXCLUDED"),
   home("delivery-audit", "post-commit", "delivery audit"),
@@ -205,6 +209,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-scene-assets", "post-commit", "web Test Room scenes' private asset libraries (#4915)"),
   home("web-owner-css", "post-commit", "web theme"),
   home("web-pins.json", "post-commit", "web pins"),
+  home("web-remote-access.json", "post-commit", "web remote access and per-admin TOTP (web-remote-access)"),
   home("web-sessions.json", "post-commit", "web sessions"),
   home("web-seen-users.json", "post-commit", "web chat mention names (M-3827)"),
   home("web-themes", "post-commit", "web themes"),

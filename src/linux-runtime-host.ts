@@ -17,12 +17,15 @@ export interface LinuxHost {
   freeBytes: number;
 }
 
-export function diagnoseLinux(h: LinuxHost, packageBytes: number) {
+export const rootWarning = "Agents on this computer will run their commands as root and can change anything on it.";
+export const rootRefusal = "Running as root requires an explicit choice. To allow it, add --allow-root to install.";
+
+export function diagnoseLinux(h: LinuxHost, packageBytes: number, allowRoot = false) {
   const field = (name: string) => h.osRelease.split("\n").find(l => l.startsWith(name + "="))
     ?.slice(name.length + 1).replace(/^["']|["']$/g, "");
   const distro = field("ID"), version = field("VERSION_ID");
   const wsl = /microsoft|wsl/i.test(h.kernel);
-  const environment = wsl ? "wsl2" : "native";
+  const environment: "wsl2" | "native" = wsl ? "wsl2" : "native";
   const [major, minor] = h.node.split(".").map(Number);
   const checks = {
     platform: h.platform === "linux" && h.arch === "x64",
@@ -31,12 +34,13 @@ export function diagnoseLinux(h: LinuxHost, packageBytes: number) {
       : distro === "ubuntu" && (version === "22.04" || version === "24.04"),
     glibc: !!h.glibc,
     node: major >= 24 || (major === 23 && minor >= 6) || (major === 22 && minor >= 14),
-    user: h.uid > 0,
+    user: h.uid > 0 || (h.uid === 0 && allowRoot === true),
     systemd: h.systemd,
     userManager: h.userManager,
     space: h.freeBytes >= packageBytes + 1024 * 1024,
   };
-  return { ok: Object.values(checks).every(Boolean), environment, checks };
+  return { ok: Object.values(checks).every(Boolean), environment, checks,
+    ...(h.uid === 0 ? { root: true, warning: rootWarning, ...(!checks.user ? { message: rootRefusal } : {}) } : {}) };
 }
 
 export type UserManager = (...args: string[]) => string;
@@ -52,7 +56,7 @@ export function localHost(): LinuxHost {
   const { uid, homedir } = userInfo();
   let glibc: string | undefined;
   let userManager = false, freeBytes = 0;
-  if (process.platform === "linux" && uid > 0) {
+  if (process.platform === "linux" && uid >= 0) {
     try {
       const version = execFileSync("/usr/bin/getconf", ["GNU_LIBC_VERSION"], { encoding: "utf8", timeout: 2000, stdio: "pipe" });
       glibc = /^glibc (\d+\.\d+)/.exec(version)?.[1];

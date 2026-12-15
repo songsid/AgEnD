@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,6 +100,24 @@ describe("applyEffort", () => {
     (fm as unknown as { saveFleetConfig(): void }).saveFleetConfig = () => {};
     return { fm, dir };
   }
+
+  it.each(["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"])(
+    "offers and restarts OpenCode 2 only for verified variants on %s", async id => {
+      const model = "google-ai-plan/" + id;
+      const alpha = { working_directory: "/tmp", backend: "opencode2", model };
+      const { fm, dir } = makeFleet("opencode2", { alpha });
+      try {
+        const restart = vi.spyOn(fm, "restartSingleInstance").mockResolvedValue(undefined);
+        const levels = id === "gemini-4-carbon" ? [] : ["low", "medium", "high", "xhigh"];
+        expect(fm.effortLevelsFor("alpha")).toEqual(levels);
+        expect(fm.backendEffortLevels("alpha", "opencode2", model)).toEqual(levels);
+        expect(fm.effortStrategyFor("alpha")).toBe(levels.length ? "restart" : "unsupported");
+        await fm.applyEffort("alpha", "high");
+        expect(restart).toHaveBeenCalledTimes(levels.length ? 1 : 0);
+        expect(fm.resolveInstanceEffort("alpha").effort).toBe(levels.length ? "high" : null);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
+  );
 
   it("reports the clamp instead of silently downgrading", async () => {
     const { fm, dir } = makeFleet("antigravity");

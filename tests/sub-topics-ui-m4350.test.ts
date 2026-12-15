@@ -56,12 +56,12 @@ describe("the status-line cards", () => {
     expect(started).toContain('href="/ui/chat/atlas-sub1"');
     expect(started).toContain(">Open<");
     const concluded = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", child: "atlas-sub1", concluded: true, path: "/w/atlas-sub1" },
-      "Sub-topic closed: Plan\nWe chose B.\n<script>x</script>"), "atlas");
-    expect(concluded).toContain("Sub-topic closed: Plan");
+      "Sub-topic archived: Plan\nWe chose B.\n<script>x</script>"), "atlas");
+    expect(concluded).toContain("Sub-topic archived: Plan");
     expect(concluded).toContain("We chose B.\n&lt;script&gt;x&lt;/script&gt;");
     expect(concluded).toContain("Its worktree has uncommitted changes in /w/atlas-sub1. They stay there.");
-    const none = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", concluded: false }, "Sub-topic closed: Plan\nIt closed without…"), "atlas");
-    expect(none).toContain("It closed without a conclusion, because the conclusion turn didn&#39;t finish.");
+    const none = sub.subTopicCardHtml(status({ kind: "closed", title: "Plan", concluded: false }, "Sub-topic archived: Plan\nIt was archived without…"), "atlas");
+    expect(none).toContain("It was archived without a conclusion, because the conclusion turn didn&#39;t finish.");
     expect(none).not.toContain("uncommitted");
     expect(sub.subTopicCardHtml(status({ kind: "archived_idle", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic archived after 24 hours idle: Plan");
     expect(sub.subTopicCardHtml(status({ kind: "reopened", title: "Plan", child: "atlas-sub1" }), "atlas")).toContain("Sub-topic reopened: Plan");
@@ -71,7 +71,7 @@ describe("the status-line cards", () => {
     expect(sub.subTopicCardHtml(status({ kind: "started", title: "x", child: "../evil" }), "atlas")).not.toContain("href");
     await i18n("zh-TW");
     expect(sub.subTopicCardHtml(status({ kind: "started", title: "計畫", child: "atlas-sub1" }), "atlas")).toContain("子主題已開始：計畫");
-    expect(sub.subTopicCardHtml(status({ kind: "closed", title: "計畫", concluded: false }, "x"), "atlas")).toContain("它結束時沒有結論，因為寫結論的那一輪沒有完成。");
+    expect(sub.subTopicCardHtml(status({ kind: "closed", title: "計畫", concluded: false }, "x"), "atlas")).toContain("封存時沒有結論，因為寫結論的那一輪沒有完成。");
   });
 
   it("a proposal: Start / Not now while pending; Started by / Not started once answered", async () => {
@@ -212,7 +212,7 @@ describe("the header and the child's notice", () => {
     expect(pg.root.textContent).toContain("Writing the conclusion…");
     await pg.mount(h(sub.SubTopicChildLine, { name: "atlas-sub1", inst: child("open") }));
     expect(pg.root.textContent).toContain("Sub-topic of atlas");
-    expect(pg.root.textContent).toContain("Close sub-topic");
+    expect(pg.root.textContent).toContain("Archive sub-topic");
   });
   it("the form's folder line: A7 with the branch the server makes (git), A8 (not git), none while unknown; a title is required", async () => {
     const { pg, sub } = await load([parent]);

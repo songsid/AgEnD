@@ -23,6 +23,9 @@ export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 register("usagePanel", {
   en: {
     updated: "Usage updated.",
+    mismatch: "The usage sign-in looks like a different account. In AI accounts & keys, sign in again with the agent's account or disconnect the usage sign-in.",
+    agentReading: "Showing the agent’s reading from {0}.",
+    statuslineRefreshFailed: "Couldn’t refresh usage. The last reading came from an agent. Check the usage sign-in in Settings → AI accounts & keys → Accounts.",
     wait: "Try refreshing again in {0} seconds.",
     waitOne: "Try refreshing again in 1 second.",
     inProgress: "Another refresh is in progress.",
@@ -31,6 +34,9 @@ register("usagePanel", {
   },
   "zh-TW": {
     updated: "用量已更新。",
+    mismatch: "用量登入看起來是另一個帳號。請到「AI 帳號與金鑰」用 Agent 的帳號重新登入，或中斷用量登入的連接。",
+    agentReading: "顯示的是 Agent 在 {0} 的用量。",
+    statuslineRefreshFailed: "無法更新用量。上次的數據來自 Agent。請到「設定」→「AI 帳號與金鑰」→「帳號」檢查用量登入。",
     wait: "請在 {0} 秒後再重新整理。",
     waitOne: "請在 1 秒後再重新整理。",
     inProgress: "另一次重新整理正在進行中。",
@@ -44,20 +50,32 @@ function readingKey(row) {
   return JSON.stringify([row.observedAt, row.cachedAt, row.status, row.stale, row.transient, row.metrics]);
 }
 
+// A rejected request has no new provider data. Explain only what the displayed row proves.
+function refreshFailure(row) {
+  if (row.needsUsageSignin) return { failed: true, message: "usagePanel.usageAddSignin" };
+  if (row.metrics?.length && row.hintI18n?.key?.startsWith("usage.hint.statusline_token_")) {
+    return { failed: true, message: "usagePanel.statuslineRefreshFailed" };
+  }
+  return { failed: true, message: "view.usageRefreshFailed" };
+}
+
+function readingTime(timestamp) {
+  const observed = new Date(timestamp ?? NaN);
+  if (!Number.isFinite(observed.getTime())) return null;
+  const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  return observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
+    : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
+}
+
 function refreshNotice(answer, row) {
   const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
   if (renewal) return { message: renewal };
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
   if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
   if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
-  const observed = new Date(row.observedAt ?? row.cachedAt ?? NaN);
-  if (Number.isFinite(observed.getTime()) && row.metrics?.length) {
-    const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-    const value = observed.toDateString() === new Date().toDateString() ? timeText(observed, hm)
-      : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
-    return { message: "usagePanel.reading", value, reading: readingKey(row) };
-  }
-  return { message: "view.usageRefreshFailed" };
+  const value = readingTime(row.observedAt ?? row.cachedAt);
+  if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
+  return refreshFailure(row);
 }
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -68,7 +86,7 @@ const usageHint = meter.usageHint ?? (text => text);
 
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
 /** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
-export const USAGE_KEYS = 2;
+export const USAGE_KEYS = 3;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
@@ -459,7 +477,7 @@ export function UsageBody({ owner }) {
         setData(d); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && (!notice.reading || notice.reading === readingKey(row)) && notice.message !== "view.usageRefreshFailed" &&
+          return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
             (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }
@@ -499,7 +517,7 @@ export function UsageBody({ owner }) {
       setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
       updateRow(p.id, refreshNotice(answer, row));
     } catch {
-      if (reads.live(token)) updateRow(p.id, { message: "view.usageRefreshFailed" });
+      if (reads.live(token)) updateRow(p.id, refreshFailure(p));
     } finally {
       reads.end(token);
       active.current = null;
@@ -518,6 +536,14 @@ export function UsageBody({ owner }) {
   };
   const result = p => {
     const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
+    if (p.usageSigninMismatch) {
+      const time = p.metrics?.length && p.hintI18n?.key?.startsWith("usage.hint.statusline_token_") && readingTime(p.observedAt);
+      const progress = status && ["view.usageRefreshing", "usagePanel.inProgress", "usagePanel.wait", "usagePanel.waitOne"].includes(status.message);
+      return html`<div class="u-account-result note" role="status">
+        ${progress ? t(status.message, status.value) + " " : ""}${t("usagePanel.mismatch")}
+        ${time ? t("usagePanel.agentReading", time) : ""}
+      </div>`;
+    }
     if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
     return html`<div class="u-account-result note" role="status">${t(status.message, status.value)}</div>`;
   };
@@ -553,7 +579,7 @@ export function UsageBody({ owner }) {
           : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
           : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
-            ${p.needsUsageSignin && !p.metrics?.length ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
+            ${p.usageSigninMismatch || (p.needsUsageSignin && !p.metrics?.length) ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
       ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}

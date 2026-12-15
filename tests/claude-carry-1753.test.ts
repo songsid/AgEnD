@@ -145,11 +145,16 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     vi.resetModules();
     fleetModule = await import("../src/fleet-manager.js");
   }, 120_000);
-  async function restart(opts: { carryable: boolean; extraLine?: boolean }) {
+  async function restart(opts: { carryable: boolean; extraLine?: boolean; namedSource?: boolean }) {
     const { FleetManager } = fleetModule;
     const w = world();
     const dataDir = tempDir();
+    // Each fresh module installs its own process handler. This scratch manager never receives signals.
+    const previous = new Set(process.listeners("SIGHUP"));
     const fm: any = new FleetManager(dataDir);
+    for (const listener of process.listeners("SIGHUP")) {
+      if (!previous.has(listener)) process.off("SIGHUP", listener);
+    }
     fm.logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const instanceDir = join(dataDir, "instances", "worker");
     mkdirSync(instanceDir, { recursive: true });
@@ -160,12 +165,19 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     // The CLI writes its last line as it stops: the copy must come after it.
     fm.stopInstance = vi.fn(async () => { order.push("stop"); if (opts.extraLine) writeFileSync(join(w.fromProj, `${SID}.jsonl`), lines(4)); });
     fm.startAfterRestart = vi.fn(async () => { order.push(existsSync(join(instanceDir, "crash-state.json")) ? "start-fresh" : "start-resume"); });
-    // The default login (CLAUDE_CONFIG_DIR) is the old profile, the named one the new.
+    // Switch from the default or a named profile into team.
     const credentialProfileHome = (await import("../src/backend/credential-profile.js")).credentialProfileHome;
     const team = credentialProfileHome(dataDir, "claude-code", "team");
     mkdirSync(team, { recursive: true });
+    const old = credentialProfileHome(dataDir, "claude-code", "previous");
+    const source = join(old, "projects", w.key, SID + ".jsonl");
+    if (opts.namedSource) {
+      mkdirSync(join(old, "projects", w.key), { recursive: true });
+      writeFileSync(source, lines(3));
+      utimesSync(source, 1, 1);
+    }
     const prevEnv = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = w.from;
-    const carryOpts = { carry: { backend: "claude-code", from: null, to: "team", result: null as any } };
+    const carryOpts = { carry: { backend: "claude-code", from: opts.namedSource ? "previous" : null, to: "team", result: null as any } };
     // The configuration the restart launches: the switch is saved before its restart (update_instance_config).
     try { await fm.doRestartWithSlot("worker", carryOpts, {}, { working_directory: w.work, backend_options: { "claude-code": { credential_profile: "team" } } }, false); }
     finally {
@@ -173,12 +185,79 @@ describe("the restart carries between the stop and the start, or starts fresh", 
       fm.lifecycle.daemons.delete("worker"); fm.stormWindow.shutdown(); fm.spawnGate.shutdown();
     }
     const copy = join(team, "projects", w.key, `${SID}.jsonl`);
-    return { order, result: carryOpts.carry.result, copied: existsSync(copy) ? readFileSync(copy, "utf8") : null };
+    return { fm, w, copy, old, source, team, order, result: carryOpts.carry.result, copied: existsSync(copy) ? readFileSync(copy, "utf8") : null };
   }
 
   it("carried: copied after the stop (with the CLI's last line), no fresh-start marker — the new CLI resumes", async () => {
     const r = await restart({ carryable: true, extraLine: true });
     expect([r.order, r.result?.carried, r.copied === lines(4)]).toEqual([["stop", "start-resume"], true, true]);
+  });
+
+  async function eligibleCopy() {
+    const { fm, w, source, old, copy, team } = await restart({ carryable: true, namedSource: true });
+    fm.fleetConfig = { instances: {} };
+    writeFileSync(copy, lines(4));
+    fm.cacheInstances = () => [{ name: "worker", backend: "claude-code", workingDirectory: w.work, claudeConfigDir: team }];
+    const list = () => fm.accountTranscriptCopies({ action: "list" }, () => true);
+    const result = await list();
+    expect(result.rows).toMatchObject([{ agent: "worker", profile: "previous" }]);
+    const clean = () => fm.accountTranscriptCopies({ action: "clean", id: result.rows[0].id }, () => true);
+    return { fm, w, copy: source, old, list, clean };
+  }
+
+  it("never offers a copy when the default Claude directory points at its profile", async () => {
+    const { copy, old, list, clean } = await eligibleCopy();
+    vi.stubEnv("CLAUDE_CONFIG_DIR", old);
+    try {
+      expect((await list()).rows).toEqual([]);
+      expect(await clean()).toBeNull();
+      expect(existsSync(copy)).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("keeps a copy used by another configured agent in the same project, even when stopped", async () => {
+    const { fm, w, copy, old, list, clean } = await eligibleCopy();
+    const instances = fm.cacheInstances();
+    fm.cacheInstances = () => [...instances, { name: "other", backend: "claude-code",
+      workingDirectory: w.work, claudeConfigDir: old }];
+    expect((await list()).rows).toEqual([]);
+    expect(await clean()).toBeNull();
+    expect(existsSync(copy)).toBe(true);
+  });
+
+  it("blocks list and clean while a switch is in flight and releases both afterwards", async () => {
+    const { fm, w, copy, list, clean } = await eligibleCopy();
+    let release!: () => void, entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    fm.cacheServiceFor = () => ({ withClaudeProfileSwitch: async () => {
+      entered();
+      await held;
+      return { carried: false, reason: "synthetic stop" };
+    } });
+    const switching = fm.switchConversation("worker", { backend: "claude-code", from: "team",
+      to: "other", workingDirectory: w.work });
+    try {
+      await started;
+      expect(await list()).toBeNull();
+      expect(await clean()).toBeNull();
+      // The profile check must also reject a copy independently of request cancellation.
+      expect((await fm.copyStore().run({ action: "list" }, () => true)).rows).toEqual([]);
+      expect(existsSync(copy)).toBe(true);
+    } finally { release(); await switching; }
+    expect((await list()).rows).toHaveLength(1);
+    expect((await clean()).rows[0].until).toEqual(expect.any(Number));
+  });
+
+  it("records the actual switch source and excludes a daemon still using the old profile", async () => {
+    const { fm, w, copy, list, clean } = await eligibleCopy();
+    fm.lifecycle.daemons.set("worker", { getConfigSnapshot: () => ({ working_directory: w.work,
+      backend_options: { "claude-code": { credential_profile: "previous" } } }) });
+    try {
+      expect((await list()).rows).toEqual([]);
+      expect(await clean()).toBeNull();
+      expect(existsSync(copy)).toBe(true);
+    } finally { fm.lifecycle.daemons.delete("worker"); }
   });
 
   it("not carried (the session is not there): the fresh-start marker, and the reason handed back", async () => {

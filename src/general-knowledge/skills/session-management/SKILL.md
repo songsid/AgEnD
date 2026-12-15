@@ -21,11 +21,11 @@ Verified by running each one, not read from docs.
 |---|---|---|---|
 | **kiro-cli** | ✅ `conversations_v2` | ✅ export → `/chat load` | ✅ `latest_summary` |
 | **grok** | ✅ `session_search.sqlite` (FTS5) | ✅ `grok --resume <id>` | ✅ `summary.json` |
-| **claude-code** | ✅ list `*.jsonl` in project dir | ✅ `claude -r <id>` | ✅ `ai-title` line |
+| **claude-code** | ✅ list `*.jsonl` in project dir | ✅ `claude -r <id>` | ✅ `custom-title` / `ai-title` line |
 | **codex** | ⚠️ no index — parse rollout files | ✅ `codex exec resume <id>` | ❌ must parse the rollout |
 | **antigravity** | ❌ index covers ~23%, 2 months stale | ✅ `agy --conversation <id>` | ⚠️ `title` empty, use `preview` |
 
-**Restoring a specific session is a manual operator action, not an AgEnD feature.** AgEnD launches each backend on the instance's own session: codex `resume <id>` (the thread for this exact directory; `--last` only as a fallback when the session DB is unreadable and no other codex instance shares the repository), grok `--resume <id>`, kiro its own conversation id, claude-code `--continue` (only when the instance has a `session-id` marker and the directory has a Claude transcript). To reach any other session someone must drive the pane or the CLI by hand.
+**Restoring a specific session is a manual operator action, not an AgEnD feature.** AgEnD launches each backend on the instance's own session: codex `resume <id>` (the thread for this exact directory; `--last` only as a fallback when the session DB is unreadable and no other codex instance shares the repository), grok `--resume <id>`, kiro its own conversation id, claude-code `--continue` (or `--resume <id> --name <name>` on Claude Code 2.1.76+ when updating an AgEnD/default title while preserving any `/rename` title; only when the instance has a `session-id` marker and the directory has a Claude transcript). To reach any other session someone must drive the pane or the CLI by hand.
 
 **kiro is the exception worth knowing:** its export → `/chat load` works on a **live, idle instance** with no restart. Every other backend needs the instance stopped (or the CLI run manually) because the session is chosen by a launch flag.
 
@@ -116,14 +116,14 @@ enc=$(echo "<instance-working-dir>" | sed 's|/|-|g')
 ls -t ~/.claude/projects/"$enc"/*.jsonl        # newest first; basename = session id
 ```
 
-**Summary without restoring** — the transcript contains auto-title lines; take the last one:
+**Summary without restoring** — the transcript contains title lines (`custom-title` from `--name` or `/rename`, and auto-generated `ai-title`); take the last one:
 ```bash
-grep -h '"type":"ai-title"' <file>.jsonl | tail -1
+grep -hE '"type":"(custom-title|ai-title)"' <file>.jsonl | tail -1
 # {"type":"ai-title","aiTitle":"Review updated instructions","sessionId":"..."}
 ```
-A session with no `ai-title` line is simply untitled — say so rather than inventing a label.
+On Claude Code 2.1.76 and newer (host launches), AgEnD passes `--name <display name or instance name>` (capped at 60 columns) so the conversation title is not AgEnD's message headers; any title set with `/rename` is preserved across restarts. A session with neither line is simply untitled — say so rather than inventing a label.
 
-**Restore:** `claude -r <session-id>` (or `claude --resume` for a picker that accepts a search term). `-c` / `--continue` takes the most recent for the cwd — AgEnD launches with it only when the instance has a `session-id` marker and the cwd has a Claude transcript.
+**Restore:** `claude -r <session-id>` (or `claude --resume` for a picker that accepts a search term). `-c` / `--continue` takes the most recent for the cwd — AgEnD launches with it (or `--resume <id> --name <name>` when updating an AgEnD/default title without touching a person's `/rename`) only when the instance has a `session-id` marker and the cwd has a Claude transcript.
 
 > ⚠️ **Check the ID exists before using it.** AgEnD guards `--continue` precisely because resuming a session that isn't there sends claude into a restart loop. Confirm the `<id>.jsonl` file is present in the encoded project dir first.
 

@@ -21,10 +21,10 @@ import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
 import type { LifecycleCreateArgs } from "./instance-lifecycle.js";
 import {
-  activeSince, capRefusal, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
+  activeSince, capRefusalOf, childName, childrenOf, cleanTitle, conclusionPrompt, handoffText, handoffWindow, notesBlock, subTopicBranch, subTopicOf,
   SUB_TOPIC_ARCHIVED_PER_AGENT, SUB_TOPIC_BRIEF_MAX, SUB_TOPIC_CONCLUSION_TIMEOUT_MS, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_IDLE_ARCHIVE_MS,
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
-  type HandoffMessage, type SubTopicNote, type SubTopicRecord,
+  type HandoffMessage, type SubTopicCapRefusal, type SubTopicNote, type SubTopicRefusal, type SubTopicRecord,
 } from "./sub-topic.js";
 import { copyParentFiles, present } from "./sub-topic-files.js";
 import { WEB_CHAT_FILE } from "./web-chat-store.js";
@@ -228,30 +228,33 @@ export class SubTopicController {
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
-  async start(input: SubTopicStart): Promise<{ child: string } | { error: string }> {
+  async start(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
     if (parentConfig.runtime === "windows") return { error: "sub-topics are not available for Windows agents" };
     const title = cleanTitle(input.title);
-    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL };
+    if (!title) return { error: SUB_TOPIC_TITLE_REFUSAL, code: "sub_topic_title" };
     const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, SUB_TOPIC_BRIEF_MAX) : "";
-    const capped = capRefusal(this.host.instances(), input.parent, this.active);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), input.parent, this.active);
+    if (capped) return capped;
     // The history it starts from, up to the chosen message, read now: never past that point, and never a message that is gone.
     let history: HandoffMessage[] | undefined;
     if (input.summary === undefined) {
       const upTo = this.host.history(input.parent, input.branchMessage);
-      if (!upTo) return { error: "That message is no longer in the chat." };
+      if (!upTo) return { error: "That message is no longer in the chat.", code: "sub_topic_message_gone" };
       history = handoffWindow(upTo);
     }
     // Its nonce, else (an agent from before nonces) its very entry: a removed and re-made parent is another, whatever its folder.
     const pin = parentConfig.agent_nonce;
     const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (pin ? now.agent_nonce === pin : now === parentConfig);
+    // The cap refusal met at the commit, kept whole: its code and idle child go back to the page.
+    let admitCap: SubTopicCapRefusal | null = null;
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
-      return capRefusal(this.host.instances(), input.parent, this.active);
+      admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
+      return admitCap?.error ?? null;
     };
 
     const instances = this.host.instances();
@@ -304,7 +307,7 @@ export class SubTopicController {
         if (copied.length) this.setRecord(name, r => { r.copied = copied; });
       },
     });
-    if ("error" in created) return created;
+    if ("error" in created) { const cap = admitCap as SubTopicCapRefusal | null; return cap && cap.error === created.error ? cap : created; }
 
     if (!samePinned(this.config(input.parent))) return { child: name };
     const handoff = handoffText({
@@ -348,7 +351,7 @@ export class SubTopicController {
   }
   proposalsOf(parent: string): SubTopicProposal[] { return [...this.proposals.values()].filter(p => p.parent === parent && this.proposal(p.id)); }
   /** A person's Start or Not now on a proposal card. `parent` is the chat the click came from. */
-  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | { error: string }> {
+  async answer(id: string, parent: string, action: "start" | "decline", person: string, stillAdmitted?: () => boolean): Promise<{ child?: string } | SubTopicRefusal> {
     const p = this.proposals.get(id);
     if (!p || !this.proposal(id) || p.parent !== parent) return { error: "unknown proposal" };
     if (p.state !== "pending") return { error: "already answered" };
@@ -374,7 +377,7 @@ export class SubTopicController {
     if (!r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "open") return { error: `${child} is already ${r.state}` };
     this.setRecord(child, rec => { rec.state = "closing"; rec.closing_at = this.iso(); });
-    void this.runClose(child);
+    this.startClose(child);
     return { ok: true };
   }
 
@@ -406,8 +409,32 @@ export class SubTopicController {
           }
         }
       } catch (err) { this.host.logger.warn({ err, child }, "The sub-topic's conclusion turn failed"); }
-      await this.finishClose(child, conclusion, pin);
+      await this.finishCloseOrArchive(child, conclusion, pin);
     } finally { this.closing.delete(child); }
+  }
+
+  /**
+   * M-4572 (GrokCore on M-4571): a close in the background, never an unhandled rejection. Its failure is logged; the
+   * child is archived by finishCloseOrArchive, so it never stays "closing" (each sweep would ask it again).
+   */
+  private startClose(child: string): void {
+    void this.runClose(child).catch(err => this.host.logger.warn({ err, child }, "A sub-topic's close failed"));
+  }
+  /** finishClose of the close `pin` names, and when it throws, that close archived without a conclusion (the line may be
+   *  missing). Another close of the same child (replaced, reopened and closed again) is never touched. */
+  private async finishCloseOrArchive(child: string, conclusion: string | null, pin: string): Promise<void> {
+    try { await this.finishClose(child, conclusion, pin); }
+    catch (err) {
+      this.host.logger.warn({ err, child }, "A sub-topic's close could not finish; it is archived without a conclusion");
+      const now = this.record(child);
+      if (!now || now.state !== "closing" || closeIdentity(now) !== pin) return;
+      this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
+      this.startPause(child);
+    }
+  }
+  /** pauseArchived in the background, never an unhandled rejection. */
+  private startPause(child: string): void {
+    void this.pauseArchived(child).catch(err => this.host.logger.warn({ err, child }, "An archived sub-topic could not be paused"));
   }
 
   /** The child's worktree, when it holds uncommitted changes (or they can't be read). */
@@ -431,7 +458,7 @@ export class SubTopicController {
     const now = this.record(child);
     if (!now || now.state !== "closing" || closeIdentity(now) !== closePin) return;
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
-    const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
+    const text = `Sub-topic archived: ${r.title}\n${conclusion ?? "It was archived without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.parentCurrent(config)) {
       this.host.chatLine(parent, text, { label: r.title, route: `/ui/chat/${encodeURIComponent(child)}` }, { kind: "closed", child, title: r.title, conclusion, ...(uncommitted ? { uncommitted } : {}) });
       this.hold(parent, conclusion !== null ? { kind: "closed", title: r.title, child, text: conclusion } : { kind: "closed_no_conclusion", title: r.title, child });
@@ -439,7 +466,7 @@ export class SubTopicController {
     this.setRecord(child, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = "close"; delete rec.closing_at; });
     this.host.event(child, "sub_topic_closed", { parent, title: r.title, conclusion: conclusion !== null });
     // The conclusion reply is seen while the child's turn is still ending, and a busy agent's pause takes no effect.
-    void this.pauseArchived(child);
+    this.startPause(child);
   }
 
   /** Pause an archived child once it is idle: every 5 s for up to 2 minutes, until paused or reopened; the sweep retries. */
@@ -459,14 +486,14 @@ export class SubTopicController {
   }
 
   // ── reopen ──────────────────────────────────────────────────────────────────
-  async reopen(child: string): Promise<{ ok: true } | { error: string }> {
+  async reopen(child: string): Promise<{ ok: true } | SubTopicRefusal> {
     const config = this.config(child), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${child}` };
     if (r.state !== "archived") return { error: `${child} is ${r.state}` };
     if (this.removing.has(child)) return { error: `${child} is being deleted` };
     if (!this.parentCurrent(config)) return { error: `${config.parent} is gone` };
-    const capped = capRefusal(this.host.instances(), config.parent!, this.active, child);
-    if (capped) return { error: capped };
+    const capped = capRefusalOf(this.host.instances(), config.parent!, this.active, child);
+    if (capped) return capped;
     this.setRecord(child, rec => { rec.state = "open"; rec.reopened_at = this.iso(); delete rec.archived_at; delete rec.archived_by; delete rec.keep; });
     this.pendingDeletes.delete(child);
     await this.host.wake(child);
@@ -482,46 +509,67 @@ export class SubTopicController {
     this.sweeping = true;
     try {
       const now = this.host.now(), instances = this.host.instances();
-      const children = Object.entries(instances).flatMap(([name, c]) => { const r = subTopicOf(c); return r ? [[name, c, r] as const] : []; });
-      for (const [name, config, r] of children) {
-        const orphan = !this.parentCurrent(config);
-        if (r.state === "closing" && !this.closing.has(name)) {
-          // At start (or a close that was cut short): the close finishes. A closing child whose parent is gone closes
-          // without a conclusion turn.
-          if (orphan) await this.finishClose(name, null); else void this.runClose(name);
-          continue;
-        }
-        if (r.state === "open" && (orphan || now - activeSince(r, this.host.lastActive(name)) >= SUB_TOPIC_IDLE_ARCHIVE_MS)) {
-          this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
-          void this.pauseArchived(name);
-          if (!orphan) {
-            this.host.chatLine(config.parent!, `Sub-topic archived after 24 hours idle: ${r.title}`, { label: r.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: r.title });
-            this.hold(config.parent!, { kind: "archived_idle", title: r.title, child: name });
-          }
-          this.host.event(name, "sub_topic_archived", { parent: config.parent, reason: orphan ? "orphan" : "idle" });
-          continue;
-        }
-        if (r.state === "archived" && !this.host.paused(name)) void this.pauseArchived(name);
+      const children = Object.entries(instances).flatMap(([name, c]) => { const r = subTopicOf(c); return r ? [[name, r] as const] : []; });
+      // M-4572 (GrokCore on M-4571): each child on its own — one that throws is logged, and the sweep goes on to the rest.
+      for (const [name, r] of children) {
+        try { await this.sweepChild(name, r); }
+        catch (err) { this.host.logger.warn({ err, child: name }, "A sub-topic's sweep step failed; the sweep goes on"); }
       }
       // Retention: an orphan at once; else 30 days after archiving, and the oldest archived over 20 per agent.
-      const due = new Set<string>();
+      // Each due child with its identity as selected (Prism on #5364): one replaced meanwhile is another, left alone.
+      const due = new Map<string, string>();
       const byParent = new Map<string, Array<[string, SubTopicRecord]>>();
       for (const [name, config] of Object.entries(this.host.instances())) {
         const r = subTopicOf(config);
         if (!r || r.state !== "archived" || r.keep) continue;
-        if (!this.parentCurrent(config)) { due.add(name); continue; }
-        if (r.archived_at && now - Date.parse(r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.add(name);
+        if (!this.parentCurrent(config)) { due.set(name, identityOf(r)); continue; }
+        if (r.archived_at && now - Date.parse(r.archived_at) >= SUB_TOPIC_RETENTION_MS) due.set(name, identityOf(r));
         byParent.set(config.parent!, [...(byParent.get(config.parent!) ?? []), [name, r]]);
       }
       for (const list of byParent.values()) {
-        list.sort((a, b) => (a[1].archived_at ?? "").localeCompare(b[1].archived_at ?? ""));
-        for (const [name] of list.slice(0, Math.max(0, list.length - SUB_TOPIC_ARCHIVED_PER_AGENT))) due.add(name);
+        list.sort((a, b) => String(a[1].archived_at ?? "").localeCompare(String(b[1].archived_at ?? "")));
+        for (const [name, r] of list.slice(0, Math.max(0, list.length - SUB_TOPIC_ARCHIVED_PER_AGENT))) due.set(name, identityOf(r));
       }
-      for (const name of due) {
-        const r = this.record(name);
-        if (r && !this.pendingDeletes.has(name)) await this.deleteChild(name, false, identityOf(r));
+      for (const [name, identity] of due) {
+        try {
+          // Still the archive selected (not replaced, reopened or kept since): removed by that identity only.
+          const r = this.record(name);
+          if (r && r.state === "archived" && !r.keep && identityOf(r) === identity && !this.pendingDeletes.has(name)) await this.deleteChild(name, false, identity);
+        } catch (err) { this.host.logger.warn({ err, child: name }, "A sub-topic's retention step failed; the sweep goes on"); }
       }
     } finally { this.sweeping = false; }
+  }
+
+  /**
+   * One child's turn in the sweep: a cut-short close finishes; an idle (or orphaned) open child is archived. `r` is the
+   * sweep's first read and other children were awaited since (Prism on #5364): every step acts only on the same child in
+   * the same state now — the same close (its close identity), the same open spell (its start and reopen) — and judges
+   * orphaned and idle from what is there now.
+   */
+  private async sweepChild(name: string, r: SubTopicRecord): Promise<void> {
+    const liveConfig = this.config(name), live = subTopicOf(liveConfig);
+    if (!liveConfig || !live || live.state !== r.state) return;
+    const orphan = !this.parentCurrent(liveConfig);
+    if (r.state === "closing" && !this.closing.has(name)) {
+      if (closeIdentity(live) !== closeIdentity(r)) return;
+      // At start (or a close that was cut short): the close finishes. A closing child whose parent is gone closes
+      // without a conclusion turn — this close only (its pin).
+      if (orphan) await this.finishCloseOrArchive(name, null, closeIdentity(r)); else this.startClose(name);
+      return;
+    }
+    if (r.state === "open") {
+      if (live.started_at !== r.started_at || live.reopened_at !== r.reopened_at) return;
+      if (!orphan && this.host.now() - activeSince(live, this.host.lastActive(name)) < SUB_TOPIC_IDLE_ARCHIVE_MS) return;
+      this.setRecord(name, rec => { rec.state = "archived"; rec.archived_at = this.iso(); rec.archived_by = orphan ? "orphan" : "idle"; });
+      this.startPause(name);
+      if (!orphan) {
+        this.host.chatLine(liveConfig.parent!, `Sub-topic archived after 24 hours idle: ${live.title}`, { label: live.title, route: `/ui/chat/${encodeURIComponent(name)}` }, { kind: "archived_idle", child: name, title: live.title });
+        this.hold(liveConfig.parent!, { kind: "archived_idle", title: live.title, child: name });
+      }
+      this.host.event(name, "sub_topic_archived", { parent: liveConfig.parent, reason: orphan ? "orphan" : "idle" });
+      return;
+    }
+    if (r.state === "archived" && !this.host.paused(name)) this.startPause(name);
   }
 
   /**

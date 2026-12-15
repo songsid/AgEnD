@@ -21,6 +21,7 @@ export const OPENCODE_SPEC = {
     transcriptCompactions: toVerify("Whether OpenCode's session store records its compactions (#5301) has not been checked."),
     accountCard: none("OpenCode uses whatever provider keys the person configured; Settings → Accounts has no card for it."),
     usage: none("OpenCode consumes no subscription of its own, so the usage panel has no provider row for it."),
+    idleSessionCheckpoint: yes(),
   },
   runtime: {
     provider: yes({

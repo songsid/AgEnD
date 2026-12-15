@@ -80,6 +80,7 @@ const OP_MAP: Record<string, string> = {
   "hub-people-search": "hub_people_search",
   send: "send_to_instance",
   delegate: "delegate_task",
+  "hub-owner-note": "hub_owner_note",
   report: "report_result",
   ask: "request_information",
   "delivery-status": "delivery_status",
@@ -121,6 +122,11 @@ export interface AgentEndpointContext extends OutboundContext {
   readonly replyDeduper?: import("./reply-dedup.js").ReplyDeduper;
   /** The MCP path's `reply.stickers` pre-check (#1226): a refused sticker is the reply's error, sent nothing. */
   replyStickerProblem?(adapter: import("./channel/types.js").ChannelAdapter, args: Record<string, unknown>, threadId: string | undefined, worldId: string | undefined): Promise<string | null>;
+  /** A web-only Fleet has a dashboard destination even without any prior inbound message. */
+  captureWebOnlyReply?(instance: string): {
+    adapter: import("./channel/types.js").ChannelAdapter;
+    delivered(args: Record<string, unknown>, result: unknown): void;
+  } | undefined;
   /** Capture the sending incarnation before an HTTP reply awaits its channel; only new preview replies use this hook. */
   captureReplyPreview?(instance: string, args: Record<string, unknown>): ((result: unknown) => void) | undefined;
   /** Mark an HTTP durable-operation result once its response is written. */
@@ -538,8 +544,11 @@ async function dispatchOwnedAgentOperation(
             || ctx.getDaemonBootId?.(instance) !== boot) throw Error("Restricted room route changed before delivery");
         },
       } : {};
-      const previewDelivered = tool === "reply" ? ctx.captureReplyPreview?.(instance, args as Record<string, unknown>) : undefined;
-      const persisted = readPersistedReplyContext(ctx.dataDir, instance);
+      // Hub input deliberately has no chat address. Only an explicit, already-authorized
+      // reply can use the dashboard sink. A previous channel binding may be stale.
+      const web = tool === "reply" && !restricted ? ctx.captureWebOnlyReply?.(instance) : undefined;
+      const previewDelivered = tool === "reply" && !web ? ctx.captureReplyPreview?.(instance, args) : undefined;
+      const persisted = web ? null : readPersistedReplyContext(ctx.dataDir, instance);
       const configuredThreadId = ctx.fleetConfig?.instances[instance]?.topic_id != null
         ? String(ctx.fleetConfig.instances[instance].topic_id)
         : undefined;
@@ -547,14 +556,14 @@ async function dispatchOwnedAgentOperation(
         ? String(ctx.fleetConfig.channel.group_id)
         : "");
       const classicChannelId = ctx.classicChannels?.getChannelIdByInstance?.(instance);
-      const chatId = restricted?.chatId ?? classicChannelId ?? persisted?.chatId ?? configuredChatId;
-      const threadId = restricted ? restricted.threadId : classicChannelId ? undefined : (persisted?.threadId ?? configuredThreadId);
+      const chatId = web ? "web" : restricted?.chatId ?? classicChannelId ?? persisted?.chatId ?? configuredChatId;
+      const threadId = web ? undefined : restricted ? restricted.threadId : classicChannelId ? undefined : (persisted?.threadId ?? configuredThreadId);
       if (tool !== "download_attachment" && !chatId) {
         return { error: "No active chat context — awaiting inbound message" };
       }
       const fullArgs = { ...args, chat_id: chatId, ...(threadId ? { thread_id: threadId } : {}) };
-      if (restricted && !threadId) delete (fullArgs as Record<string, unknown>).thread_id;
-      const adapter = restricted ? ctx.adapters?.get(restricted.adapterId) ?? ctx.getAdapterForInstance?.(instance)
+      if (web || (restricted && !threadId)) delete (fullArgs as Record<string, unknown>).thread_id;
+      const adapter = web ? web.adapter : restricted ? ctx.adapters?.get(restricted.adapterId) ?? ctx.getAdapterForInstance?.(instance)
         : (persisted?.adapterId ? ctx.adapters?.get(persisted.adapterId) : undefined) ?? ctx.getAdapterForInstance?.(instance) ?? ctx.adapter!;
       if (!adapter || restricted && adapter.id !== restricted.adapterId) return { error: "Restricted room adapter is unavailable" };
 
@@ -597,7 +606,10 @@ async function dispatchOwnedAgentOperation(
           // MCP path (handleOutboundFromInstance). HTTP agents (e.g. Antigravity,
           // which replies via POST /agent instead of an MCP tool call) never hit
           // that path, so without this their cancel button would never clear.
-          if (!error && tool === "reply") { ctx.clearCancelButton?.(instance); previewDelivered?.(result); }
+          if (!error && tool === "reply") {
+            if (web) web.delivered(fullArgs, result);
+            else { ctx.clearCancelButton?.(instance); previewDelivered?.(result); }
+          }
           resolve(error ? { error } : tool==="reply"?withHubRoomReplyWarning(result,()=>ctx.hubRoomReplyWarning?.(instance)):result);
         }, restrictedExtras);
         if (!handled) {
@@ -643,6 +655,7 @@ async function dispatchOwnedAgentOperation(
       fleetRequestId: undefined,
       senderSessionName: undefined,
       ...(callerCurrent ? {callerCurrent} : {}),
+      ...(tool === "hub_owner_note" ? { sourceDaemonBootId: ctx.getDaemonBootId?.(instance), hubCorrelation: ctx.ownerNoteTurn?.(instance) } : {}),
       ...(operationId ? { operationId, sourceDaemonBootId: ctx.getDaemonBootId?.(instance) } : {}),
     });
     void Promise.resolve(returned).catch(err => respond(null, (err as Error).message));

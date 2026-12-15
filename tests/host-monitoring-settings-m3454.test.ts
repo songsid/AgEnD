@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { loadFleetConfigSource } from '../src/config.js';
 import { validateFleetConfig } from '../src/config-validator.js';
 
-describe('host monitoring opt-in configuration', () => {
-  it('normalizes missing settings to two explicit false values in effective configuration', () => {
-    for (const source of ['', 'instances: {}', 'monitoring: {}\ninstances: {}']) {
-      expect((loadFleetConfigSource(source) as any).monitoring).toEqual({enabled:false,agent_footprint:false});
+describe('host monitoring configuration', () => {
+  it('defaults host monitoring on and agent sampling off when unset', () => {
+    for (const source of ['', 'instances: {}', 'monitoring: {}\ninstances: {}', 'monitoring: {enabled: true}\ninstances: {}']) {
+      expect((loadFleetConfigSource(source) as any).monitoring).toEqual({enabled:true,agent_footprint:false});
     }
   });
   it('preserves an explicit off independently of the saved agent preference', () => {
@@ -24,9 +24,9 @@ import { prepareSettingsEffect, isSettingsMutation } from '../src/settings-effec
 import { handleSettingsRequest } from '../src/settings-api.js';
 import { bindGatewayRequest } from '../src/web-request-context.js';
 const route='/api/settings/fleet/monitoring';
-function api(fleet:any,body:unknown,{failSave=false,publicLink=false,available=false}={}) {
+function api(fleet:any,body:unknown,{failSave=false,publicLink=false,available=false,suggested=false,dismiss=vi.fn()}={}) {
   const save=vi.fn((_changes:any)=>{if(failSave)throw Error('disk full')});
-  const ctx:any={fleetConfig:fleet,saveFleetConfig:save,hostMonitoringAvailable:()=>available,logger:{warn:vi.fn()},dataDir:'/unused'};
+  const ctx:any={hostMonitoringSuggested:()=>suggested,dismissHostMonitoringSuggestion:dismiss,fleetConfig:fleet,saveFleetConfig:save,hostMonitoringAvailable:()=>available,logger:{warn:vi.fn()},dataDir:'/unused'};
   return new Promise<{status:number,body:any,save:typeof save}>((resolve,reject)=>{
     const req:any=new EventEmitter();req.method='PUT';req.url=route;req.headers={};req.destroy=()=>{};
     if(publicLink)bindGatewayRequest(req,{surface:'gateway',exposureId:'e'.repeat(32),expectedOrigin:'https://example.test',isCurrent:()=>true});
@@ -56,7 +56,7 @@ describe('settings persistence and staged confirmation agreement',()=>{
     const r=await api(fleet,{enabled:true},{available:true});expect(r.status).toBe(200);expect(fleet.monitoring).not.toHaveProperty('wsl_drive');
     expect(()=>prepareSettingsEffect('PUT',route,{enabled:true},{config:fleet,classic:{},hostMonitoringAvailable:()=>true})).not.toThrow();
     for(const drive of ['/mnt/e','e','EE',null,true])expect(parseMonitoringSettings({wsl_drive:drive})).toEqual({error:'invalid_monitoring_settings'});
-    expect(monitoringConfig({wsl_drive:'E'})).toEqual({enabled:false,agent_footprint:false});
+    expect(monitoringConfig({wsl_drive:'E'})).toEqual({enabled:true,agent_footprint:false});
   });
   it('classifies only validated boolean changes as an immediate settings operation',()=>{
     expect(isSettingsMutation('PUT',route)).toBe(true);
@@ -83,4 +83,18 @@ it('keeps explicit false in the real YAML writer across repeated saves, without 
     expect((yaml.load(readFileSync(path,'utf8'))as any)).toMatchObject({monitoring:{enabled:false,agent_footprint:false},unknown_extension:'keep-me'});
     expect(readdirSync(root).filter(n=>/monitor/i.test(n))).toEqual([]);
   }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it('accepts only pending suggestion actions and never mixes dismissal with a settings change',async()=>{
+ const fleet={defaults:{},instances:{},monitoring:{enabled:false,agent_footprint:false}};
+ const opts={available:true,suggested:true,dismiss:vi.fn()};
+ expect((await api(fleet,{suggestion:'dismiss',enabled:true},opts)).status).toBe(400);
+ expect((await api(fleet,{suggestion:'enable'},{available:true})).status).toBe(409);
+ expect((await api(fleet,{suggestion:'dismiss'},{...opts,publicLink:true})).status).toBe(403);
+ expect(opts.dismiss).not.toHaveBeenCalled();
+ const result=await api(fleet,{suggestion:'dismiss'},opts);
+ expect(result.status).toBe(200);expect(result.save).not.toHaveBeenCalled();expect(opts.dismiss).toHaveBeenCalledOnce();
+ expect(fleet.monitoring.enabled).toBe(false);
+ expect((await api(fleet,{suggestion:'enable'},opts)).status).toBe(200);
+ expect(fleet.monitoring).toEqual({enabled:true,agent_footprint:false});
 });

@@ -16,7 +16,8 @@ function validate(input: unknown): StoredLinuxMachine[] {
   if (version !== 1 || Object.keys(input).length !== 2 || !Array.isArray(machines) || machines.length > 256) throw invalid();
   const seen = new Set<string>(), verifiers = new Set<string>();
   return machines.map(row => {
-    if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).length !== (Object.hasOwn(row, "credentialHash") ? 7 : 6)) throw invalid();
+    if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).length !== (Object.hasOwn(row, "credentialHash") ? 7 : 6) + Number(Object.hasOwn(row, "root"))) throw invalid();
+    if (Object.hasOwn(row, "root") && row.root !== true) throw invalid();
     const { id, platform, name, environment, generation, status, credentialHash } = row;
     if (Object.hasOwn(row, "credentialHash") && (status !== "approved" || generation < 1 ||
         typeof credentialHash !== "string" || !/^[a-f0-9]{64}$/.test(credentialHash) || verifiers.has(credentialHash))) throw invalid();
@@ -27,7 +28,7 @@ function validate(input: unknown): StoredLinuxMachine[] {
       || !Number.isSafeInteger(generation) || generation < 0
       || (status !== "pending" && status !== "approved" && status !== "revoked")) throw invalid();
     seen.add(id);
-    return { id, platform, name, environment, generation, status, ...(credentialHash ? { credentialHash } : {}) };
+    return { id, platform, name, environment, generation, status, ...(row.root ? { root: true as const } : {}), ...(credentialHash ? { credentialHash } : {}) };
   });
 }
 

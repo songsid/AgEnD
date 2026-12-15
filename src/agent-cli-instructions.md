@@ -29,6 +29,7 @@ agend-agent edit MESSAGE_ID "text"                # Edit a message you sent
 agend-agent download FILE_ID                      # Fetch an attachment (attachment_file_id)
 agend-agent send TARGET "message" [--forward ID…]  # Explicit original-reference grants
 agend-agent delegate TARGET "task" [--forward ID…] # Assign work; every hop needs a grant
+agend-agent hub-owner-note "<text>"  # Use hub_owner_note to leave your owner a text note of up to 1,000 characters while answering a Hub question. AgEnD sends it after the turn ends, even if the answer fails or is cancelled. A new note replaces the previous one. Write your own summary and leave out private Hub details.
 agend-agent report TARGET "summary" [CORRELATION_ID]  # Report results (echo the request's correlation_id)
 agend-agent ask TARGET "question"                 # Request info
 agend-agent broadcast "message" (TEAM | --all)    # Message a team, or every running agent (message first)

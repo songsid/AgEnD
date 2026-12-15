@@ -276,7 +276,7 @@ If you `send_to_instance` a stopped instance, the error tells you to use `start_
 
 ### Delivery tracking (`delivery_status`)
 
-A cross-instance send returns as soon as the fleet has accepted it (`{ sent, queued }`, with an `operation_id` / `delivery_id`); the fleet owns delivery from there, through a durable outbox. `delivery_status` reads where a delivery got to, by exactly one of `delivery_id`, `operation_id`, `correlation_id` or `message_id` (paged with `limit` up to 100 and `cursor`). A row moves through `queued`, `delivering`, `submission_started`, `reconciliation_pending`, `retry_wait` to `delivered`, `failed`, `uncertain` or `cancelled`. `uncertain` means it may already have arrived: check it with `delivery_status`, then confirm (or resend only if it shows `failed`).
+A cross-instance send returns as soon as the fleet has accepted it (`{ sent, queued }`, with an `operation_id` / `delivery_id`); the fleet owns delivery from there, through a durable outbox. `delivery_status` reads where a delivery got to, by exactly one of `delivery_id`, `operation_id`, `correlation_id` or `message_id` (paged with `limit` up to 100 and `cursor`). A row moves through `queued`, `delivering`, `submission_started`, `reconciliation_pending`, `retry_wait` to `delivered`, `failed`, `uncertain` or `cancelled`. `uncertain` means it may already have arrived: check it with `delivery_status`, then confirm (or resend only if it shows `failed`). A follow-up on one thread (the same `correlation_id`) to the same target queues behind a message still waiting instead of replacing it. Only a silent schedule's newer run still replaces its older run that never started.
 
 Each row also says how it was routed and what became of it after it reached the CLI (#1201):
 - `delivery_mode` is `steer` (into the live turn) or `idle_queue` (as the next message), as `send_to_instance` reported it.
@@ -708,7 +708,7 @@ Connect your fleet to Discord instead of (or alongside) Telegram.
 - **Slash commands**: 28, including `/chat`, `/steer`, `/btw`, `/cancel`, `/ctx`, `/compact`, `/model`, `/backend`, `/effort`, `/web`, `/usage`, `/login`; the ones that need an admin are marked 🔒 (the mark is generated from the same table that enforces it).
 - **Buttons and menus**: permission approval (Allow / Always / Deny), backend picker, cancel, and hang / model / backend / effort pickers.
 - **Reactions**: reactions on the bot's messages (including other bots') reach the agent; delivery-status stamps are configurable per instance or channel; persona emoji can use server emoji.
-- **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it.
+- **Attachments**: images, files and audio are downloaded; forwarded messages keep their images; replying to an image includes it. An image link posted in a room is downloaded only from a public address — never from inside your network — with a time limit and a size cap; pictures uploaded to Discord itself are unchanged.
 - **Long messages** are split at 2000 characters without breaking code fences; long slash-command replies use embeds.
 - **Resilience**: a gateway watchdog reconnects a stale connection, and the shared send queue backs off on rate limits.
 
@@ -891,7 +891,7 @@ Sign in with a one-time code: send `/web` (fleet admin) or run `agend web` on th
 
 - **Device code** — `codex` and `grok`: the URL and code are posted in the chat.
 - **Browser terminal** — `claude-code` and `kiro-cli`: AgEnD opens a one-time web terminal on the login command where you finish the sign-in (and paste a code back). The link works on this machine by default (SSH forwarding, tailscale, your own proxy).
-- **Install only** — `opencode` and `muse` have no sign-in flow here. Remote sign-in for `antigravity` is declined, because `agy` has no separate login command.
+- **Install only** — `opencode`, `opencode2` and `muse` have no sign-in flow here (`opencode2` installs into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x). Remote sign-in for `antigravity` is declined, because `agy` has no separate login command.
 
 **Installing first (#2980).** The installer runs with no terminal to ask on (stdin from `/dev/null`, and `setsid` where it exists), at low CPU and disk priority, with your account's login shell as `$SHELL` so its PATH line lands in the rc file your terminals read. A question it would ask (sudo's password, "replace it?") fails at once, and its last lines are reported. The chat that asked gets one message, edited every few seconds, with the installer's last 15 lines (ANSI removed, secrets masked), and its final state at the end: finished, failed, or stopped after 10 minutes. Cancelling, the timeout and a fleet stop end the whole install. A successful install is on the fleet's PATH at once, without a restart.
 
@@ -1301,7 +1301,7 @@ In headless environments (SSH, Docker), the URL must be opened manually on anoth
 
 ## OpenCode backend
 
-OpenCode (`backend: opencode`) is configured like any other backend.
+OpenCode 1.x (`backend: opencode`) is configured like any other backend.
 
 ```yaml
 instances:
@@ -1310,11 +1310,20 @@ instances:
     model: provider/model   # as `opencode models` lists them
 ```
 
-- **Config and instructions.** OpenCode reads `opencode.json` from the working directory. AgEnD merges into that file rather than replacing it: it adds this instance's MCP server under its own key (`<server>-<instance>`, so several instances can share a directory) and appends `fleet-instructions.md` from the instance directory to the `instructions` list. Your own entries stay.
-- **Permissions.** With `skipPermissions` (the default), OpenCode is launched with `--auto` when its `--help` lists the flag; explicit `deny` rules in your config still apply. An older OpenCode gets no launch switch, and its "Permission required" prompts are answered "Allow once" at runtime.
+- **Config and instructions.** OpenCode 1.x reads `opencode.json` from the working directory. AgEnD merges into that file rather than replacing it: it adds this instance's MCP server under its own key (`<server>-<instance>`, so several instances can share a directory) and appends `fleet-instructions.md` from the instance directory to the `instructions` list. Your own entries stay.
+- **Permissions.** With `skipPermissions` (the default), OpenCode 1.x is launched with `--auto` when its `--help` lists the flag; explicit `deny` rules in your config still apply. An older OpenCode gets no launch switch, and its "Permission required" prompts are answered "Allow once" at runtime.
 - **Session resume.** Only the session AgEnD recorded for this instance is resumed (`--session <id>`). OpenCode's `--continue` is never used: it is global and could pick up another directory's session.
 - **Controls.** Cancel is Escape (Ctrl+C would exit OpenCode); `/compact` and `/clear` are passed through. Reasoning effort is not supported. `list_models` reads `opencode models`.
 - **Sign-in.** `/login opencode` installs the CLI if it is missing but has no sign-in flow: sign in on the host with OpenCode itself (AgEnD checks the result with `opencode auth list`).
+
+### OpenCode 2
+
+OpenCode 2 (`backend: opencode2`) runs as a separate Fleet host backend alongside OpenCode 1.x. Existing `opencode` agents keep their 1.x backend.
+
+- **Install and update.** Install or update the checked version from **Settings → AI accounts & keys** or `/login opencode2`. AgEnD installs into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x. OpenCode 2 is host-only (not offered on Windows Runtime) and has no dashboard sign-in; configure your provider inside OpenCode 2.
+- **Config, instructions and skills.** AgEnD launches standalone via `OPENCODE_CONFIG_CONTENT` without editing `opencode.json`, skips `~/.claude/skills` and `.claude/skills` (loading AgEnD skills from `.agents/skills`), refreshes the active model in initial and resumed session instructions, and confirms submitted human messages from the pane.
+- **Permissions.** With `skipPermissions` omitted or `true`, shell commands and access outside the project proceed without approval prompts while AgEnD's shell analyzer rejects detected dangerous commands; `skipPermissions: false` prompts for both and still rejects dangerous prompts with Escape.
+- **Controls and effort.** Cancel is Escape, `/compact` and `/clear` pass through, and `list_models` reads the OpenCode 2 model catalog (`provider/model`). For Gemini 4 Neon and Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` under **Reasoning effort** or with `/effort` (takes effect on restart; OpenCode 2's footer may still show its saved preference even when requests use the effort set in AgEnD).
 
 ## Auto-Pause & Wake
 

@@ -17,6 +17,7 @@ export const OPENCODE2_SPEC = {
     transcriptCompactions: toVerify("Whether OpenCode 2's session database records its compactions (#5301) has not been checked."),
     accountCard: hostOnlyLogin, usage: notApplicable("Usage belongs to the selected provider."),
     authCheck: notApplicable("OpenCode 2 uses the provider selected in its own CLI."),
+    idleSessionCheckpoint: yes(),
   },
   runtime: {
     provider: hostOnly, install: hostOnly, update: hostOnly, signIn: hostOnly, namedAccounts: hostOnly,

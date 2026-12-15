@@ -41,6 +41,7 @@ export const ANTIGRAVITY_SPEC = {
     accountCard: yes({ rank: 3 }),
     // Pools the CLI names (Gemini; Claude & others; Gemini 4 Argon), each with its own 5h and weekly limit, or one number when only per-model data exists: an Accounts row shows every pool and every window.
     usage: yes({ providerId: "antigravity", name: "Antigravity", rank: 5, profileRows: true, hostRows: true, pools: "several", windows: ["session", "weekly", "unwindowed"] }),
+    idleSessionCheckpoint: byDesign("Antigravity checkpoints its session id on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

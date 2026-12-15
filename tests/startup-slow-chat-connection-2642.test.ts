@@ -62,14 +62,14 @@ afterEach(async () => {
 });
 
 /** A fleet with a main Discord bot carrying a ClassicBot channel, plus a second bot. `main` is the main bot's login. */
-function boot(main: () => Promise<void>) {
+function boot(main: () => Promise<void>, monitoring?: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "startup-slow-chat-2642-"));
   vi.stubEnv("AGEND_HOME", dir); vi.stubEnv("HOME", dir);
   vi.stubEnv("MAIN_TOKEN", "t1"); vi.stubEnv("SECOND_TOKEN", "t2");
   const general = join(dir, "workspaces/general"), worker = join(dir, "workspaces/worker");
   mkdirSync(general, { recursive: true }); mkdirSync(worker, { recursive: true });
   const config = join(dir, "fleet.yaml");
-  writeFileSync(config, `defaults:
+  writeFileSync(config, `${monitoring === undefined ? "" : "monitoring:\n  enabled: " + monitoring + "\n"}defaults:
   locale: en
   startup:
     concurrency: 2
@@ -136,6 +136,40 @@ instances:
 }
 
 describe("#2642 fleet startup with a slow main chat connection", () => {
+  it.each([true, false])("monitoring enabled=%s adds no timer wait to chat login or READY", async enabled => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const start = Date.now();
+      const { fm, booted } = boot(async () => {}, enabled);
+      const monitoring = vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
+      await booted;
+      expect(fm.adapterState.get("main")).toMatchObject({ status: "connected" });
+      expect(calls.notify).toContain("READY=1");
+      expect(Date.now() - start).toBe(0);
+      expect(monitoring).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(4_999);
+      expect(monitoring).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(monitoring).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a slow login cannot consume the monitoring delay, and shutdown cancels it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { fm, booted } = boot(async () => { vi.advanceTimersByTime(6_000); });
+      const monitoring = vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {});
+      await booted;
+      expect(monitoring).not.toHaveBeenCalled();
+      expect(fm.hostMonitoringStart).toBeTruthy();
+      const stopping = fm.stopAll();
+      vi.advanceTimersByTime(5_000);
+      await stopping;
+      expect(fm.hostMonitoringStart).toBeNull();
+      expect(monitoring).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a main bot login that never settles: ClassicBot instances start and READY is sent after the bounded wait", async () => {
     FleetManager.ADAPTER_STARTUP_WAIT_MS = 50;
     const { fm, booted, classicStarts } = boot(() => new Promise<void>(() => {}));

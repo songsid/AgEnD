@@ -635,3 +635,51 @@ it("requires TLS before authenticating when the relay advertises AUTH but no STA
   expect(relay.commands).toEqual(["STARTTLS"]);
   expect(relay.received).toHaveLength(0);
 });
+
+it("keeps legacy email settings on follow and restricts language changes to admins", async () => {
+  const f = await fixture(), path = "/hub/v1/admin/email";
+  const read = async () => (await f.r.call(f.admin, "GET", path)).json.language;
+  expect(await read()).toBe("follow");
+  const { enabled, ...legacy } = f.settings;
+  f.r.db.prepare("UPDATE hub_email_settings SET enabled=?, config=? WHERE id=1").run(+enabled, JSON.stringify(legacy));
+  expect(await read()).toBe("follow");
+  const forced = { ...f.settings, language: "zh-TW" };
+  expect((await f.r.call(f.aster, "PUT", path, forced)).status).toBe(403);
+  expect((await f.r.call(f.admin, "PUT", path, { ...forced, language: "zh" })).status).toBe(400);
+  expect(await read()).toBe("follow");
+  await f.configure(forced);
+  await f.configure(); // an older admin form omits the new field
+  await f.r.restartHttp();
+  expect(await read()).toBe("zh-TW");
+  expect((await f.r.call(f.admin, "POST", path + "/test", {})).json.ok).toBe(true);
+  expect(f.mail.received[0]!.text).toContain("你的 Hub 可以寄送電子郵件。");
+});
+
+it.each(["zh-TW", "en"] as const)("applies %s to queued mail, then restores the person's latest language", async language => {
+  const f = await fixture(), personal = language === "en" ? "zh-TW" : "en";
+  await f.configure();
+  await f.post("@Aster before the change");
+  const setLanguage = (lang: string) => f.r.call(f.aster, "PATCH", "/hub/v1/me/email", { lang });
+  expect((await setLanguage(language)).status).toBe(200);
+  const forced = { ...f.settings, language };
+  expect((await f.configure(forced)).language).toBe(language);
+  expect((await setLanguage(personal)).status).toBe(200);
+  await f.tick(15 * minute);
+  const check = (index: number, lang: string) => {
+    const message = f.mail.received[index]!;
+    const subject = message.subject.replace(/=\?UTF-8\?B\?([^?]+)\?=/gi, (_, data) => Buffer.from(data, "base64").toString());
+    expect(subject).toBe(lang === "en" ? "Unread activity on your Hub" : "Hub 有未讀動態");
+    for (const phrase of lang === "en"
+      ? ["You have unread activity", "Mention ·", "Open Hub:", "Turn off emails for (Mention)", "Please don't reply."]
+      : ["你的 Hub 有未讀動態。", "提及你 ·", "開啟 Hub:", "關閉這類電子郵件通知 (提及你)", "這是自動通知，請勿回覆。"]) {
+      expect(message.text).toContain(phrase);
+    }
+  };
+  check(0, language);
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/me/email")).json.lang).toBe(personal);
+  await f.post("@Aster another mention");
+  const follow = { ...f.settings, language: "follow" };
+  await f.configure(follow);
+  await f.tick(30 * minute);
+  check(1, personal);
+});

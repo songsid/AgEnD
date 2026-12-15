@@ -3,14 +3,12 @@
  * always means this Fleet's host, even when another distro shares the PC.
  * No pairing route, worker or location picker is enabled by these contracts.
  */
-import type { CliId } from "./cli-registry.js";
+import { linuxAdapters, linuxMachineId } from "./linux-runtime-identity.js";
+export { linuxAdapters, linuxMachineId };
 import { RUNTIME_PANE_PROTOCOL } from "./runtime-pane-protocol.js";
 import { RUNTIME_PROTOCOL_VERSION, parseRuntimeInfo, runtimeInfoCompatible } from "./runtime-protocol.js";
 
 export const LINUX_RUNTIME = "linux";
-// #5285 limits both launch modes to the first two Linux adapters, independently
-// of which providers can be installed or signed in on a Windows Runtime.
-export const linuxAdapters = ["codex", "claude-code"] as const satisfies readonly CliId[];
 export type LinuxRuntimeTarget = {
   runtime: typeof LINUX_RUNTIME;
   machine_id: string;
@@ -25,12 +23,10 @@ export interface LinuxMachine {
   id: string;
   name: string;
   environment: "native" | "wsl2";
+  root?: true;
   generation: number;
   status: "pending" | "approved" | "revoked";
 }
-
-export const linuxMachineId = (value: unknown): value is string =>
-  typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 
 /**
  * Supply machineId and generation from the authenticated connection, never from hello.
@@ -53,6 +49,7 @@ export function supportsLinuxTarget(
 export function validLinuxHello(hello: unknown, adapter?: LinuxRuntimeTarget["native_adapter"]): boolean {
   if (!hello || typeof hello !== "object" || Array.isArray(hello)) return false;
   const frame = hello as Record<string, unknown>;
+  if (Object.hasOwn(frame, "root") && frame.root !== true) return false;
   if (frame.v !== RUNTIME_PROTOCOL_VERSION || frame.type !== "hello" || frame.platform !== LINUX_RUNTIME
     || typeof frame.bootId !== "string" || !frame.bootId.trim() || frame.bootId.length > 128) return false;
   try {

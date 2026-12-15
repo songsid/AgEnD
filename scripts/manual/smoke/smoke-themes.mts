@@ -50,7 +50,7 @@ for (const c of matrix()) {
     r.menuBtn = !!menuBtn;
     if (menuBtn) { await menuBtn.click(); await page.waitForTimeout(300); r.menu = await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent.trim())`);
       await page.screenshot({ path: shotPath(SMOKE, c, "menu") });
-      const lock = await page.$('[role="menuitem"]:has-text("Lock theme"), [role="menuitem"]:has-text("鎖定主題")'); if (lock) { await lock.click(); await page.waitForTimeout(800); }
+      const lock = await page.$('[role="menuitem"]:has-text("Lock theme"), [role="menuitem"]:has-text("鎖定外觀")'); if (lock) { await lock.click(); await page.waitForTimeout(800); }
       r.lockedOnHost = fm.themeStore.get(LONG).locked; r.agentAfterLock = fm.webAppearance.setTheme(LONG, { set: { font: "system" } }); }
   }
   // The viewer's switch, from Settings → Appearance.

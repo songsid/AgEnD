@@ -13,7 +13,7 @@ const result = await build({
   bundle: true, format: "esm", write: false, metafile: true,
   define: { AGEND_LINUX_VERSION: JSON.stringify(version) },
 });
-if (Object.keys(result.metafile.inputs).some(key => !/^src\/linux-runtime-(cli|host|service)\.ts$/.test(key)))
+if (Object.keys(result.metafile.inputs).some(key => !/^src\/linux-runtime-(cli|host|service|binding|profile)\.ts$/.test(key)))
   throw Error("Unexpected standalone Linux package dependency");
 const bytes = result.outputFiles[0].contents;
 const sha256 = createHash("sha256").update(bytes).digest("hex");

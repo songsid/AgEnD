@@ -1,4 +1,4 @@
-import { sceneFontName } from "./test-room-features.js";
+import * as features from "./test-room-features.js";
 // The uploaded scene chooses a position and bounded presentation data. Only the dashboard owns chat and its input.
 const TOKEN = /^[a-z0-9_-]{1,64}$/i;
 const FILE = /^(?:[a-z0-9][a-z0-9-]*\/){0,3}[a-z0-9][a-z0-9-]*\.(?:png|webp)$/;
@@ -25,7 +25,7 @@ function faceStyle(style) {
       if (!fields(value, ["background", "color"]) || !Object.keys(value).length ||
           !Object.values(value).every(v => faceColor(v))) return null;
     } else if (key === "fontFile") {
-      if (!sceneFontName(value)) return null;
+      if (!features.sceneFontName?.(value)) return null;
     } else if (key === "font") {
       if (!["serif", "sans-serif", "monospace", "system-ui", "cursive"].includes(value)) return null;
     } else {

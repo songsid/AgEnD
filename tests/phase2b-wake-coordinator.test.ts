@@ -489,3 +489,14 @@ it("holds queued work on stale process auth once until an explicit restart", () 
   expect(w.wakes).toEqual([]);
   expect(w.notices.filter(n => n.text.includes("restart"))).toHaveLength(1);
 });
+
+it.each(["opencode2_ultra", "opencode2_rate"])("holds queued work across scans until an operator wakes %s", reason => {
+  const { w, c } = setup();
+  w.paused.add("t"); w.reasons.set("t", reason); w.rows.push(row("t"));
+  for (let n = 0; n < 3; n++) { c.scan(); clock += 600_000; }
+  expect(w.wakes).toEqual([]);
+  expect(c.blocksClaim("t")).toBe(true);
+  expect(w.rows[0]!.state).toBe("queued");
+  w.paused.delete("t"); c.scan();
+  expect(c.blocksClaim("t")).toBe(false);
+});

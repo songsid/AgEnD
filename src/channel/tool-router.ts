@@ -65,6 +65,8 @@ export function routeToolCall(
     replySendFailed?(part: "message" | "file"): void;
     replyFinished?(): Promise<void>;
     downloadAttachment?(fileId: string): Promise<string>;
+    /** Fleet-owned room boundary. Never read from the tool arguments. */
+    exactChannel?: boolean;
     beforeSend?(): void;
   } = {},
 ): boolean {
@@ -148,10 +150,11 @@ export function routeToolCall(
       return true;
     case "edit_message": {
       // #1651: "markdown" reaches the adapter as markdown — Telegram converts it escape-first, so a `<` or `&` in the
-      // text is shown, not refused. A text edit is the call it always was — no options argument at all.
+      // text is shown, not refused. Only pinned Discord edits need options for plain text.
       const format = args.format === "markdown" ? "markdown" as const : undefined;
       const messageId = args.message_id as string ?? "", text = args.text as string ?? "";
-      (format ? adapter.editMessage(chatId, messageId, text, threadId, { format }) : adapter.editMessage(chatId, messageId, text, threadId))
+      const options = extra.exactChannel && adapter.type === "discord" ? { exactChannel: true, format } : format ? { format } : undefined;
+      (options ? adapter.editMessage(chatId, messageId, text, threadId, options) : adapter.editMessage(chatId, messageId, text, threadId))
         .then(() => respond("ok"))
         .catch(e => respond(null, e.message));
       return true;

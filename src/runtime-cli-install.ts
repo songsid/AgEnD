@@ -84,9 +84,9 @@ export const INSTALLABLE_CLIS = Object.freeze({
   },
   codex: {
     id: "codex", kind: "npm", spec: "@openai/codex", version: "0.177.4",
-    // 0.177.4, the registry's dist.integrity of @openai/codex@0.177.4 and of its win32-x64 build
-    // (npm:@openai/codex@0.177.4-win32-x64), read 2026-12-13, each equals its downloaded tarball's sha512, and the package still holds
-    // vendor/x86_64-pc-windows-msvc/bin/codex.exe.
+    // M-4551: 0.177.4, the registry's dist.integrity of @openai/codex@0.177.4 and of its win32-x64 build
+    // (npm:@openai/codex@0.177.4-win32-x64), read 2026-12-15; each equals its downloaded tarball's sha512, and the package still holds
+    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.3 was M-4449.)
     integrity: {
       "node_modules/@openai/codex": "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
       "node_modules/@openai/codex-win32-x64": "sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==",

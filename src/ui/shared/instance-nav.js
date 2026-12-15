@@ -39,6 +39,9 @@ register("subTopicNav", {
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
+/** M-4521 (Lumen's walk, item 2): a sub-topic's title, its name everywhere on the page; "" for any other row. The
+ *  instance name stays in Agent details only. */
+const subTopicTitle = (it) => (subTopicParent(it) && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
@@ -132,7 +135,8 @@ export function normalizeFilter(query) { return String(query == null ? "" : quer
 /** Case-insensitive substring on name (incl. display name), model and backend. */
 export function instanceMatchesFilter(it, needle, labelOf) {
   if (!needle) return true;
-  const fields = [nameOf(it), it.display_name, it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
+  // M-4521 (Prism on #5294): a sub-topic is found by the title it is shown by, as well as its id.
+  const fields = [nameOf(it), it.display_name, subTopicTitle(it), it.model, it.backend, it.machine_name, it.machine_id, runtimeLabel(it.runtime), labelOf ? labelOf(it.backend) : null];
   return fields.some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
 }
 /**
@@ -164,11 +168,12 @@ export function filterSidebar(groupNames, instByGroup, rosterByName, query, labe
 export function instanceTooltip(it) {
   const context = it.context_pct != null && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : tn("tooltipUnavailable");
   const status = it.startup_phase === "queued" ? t("app.statusQueued") : it.startup_phase === "starting" ? t("app.statusStarting")
-    : STATUS_KEYS[it.status] ? tn(STATUS_KEYS[it.status]) : it.status || tn("statusUnknown");
+    : it.status === "paused" && it.quota_paused ? tn("statusQuotaPaused") : STATUS_KEYS[it.status] ? tn(STATUS_KEYS[it.status]) : it.status || tn("statusUnknown");
   const line = (key, value) => tn(key, { value });
   const lines = [];
   const name = nameOf(it);
-  if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
+  if (subTopicTitle(it)) lines.push(subTopicTitle(it));
+  else if (it.display_name && it.display_name !== name) lines.push(it.display_name, `(${name})`);
   else lines.push(name);
   lines.push(line("tooltipBackend", backendLabel(it.backend)));
   if (it.runtime) lines.push(`Runtime: ${runtimeLabel(it.runtime)}`);
@@ -354,6 +359,8 @@ export function firstCharacter(text) {
 }
 /** What a row is called: the display name when it has one, else the instance name (shown on hover and in Details). */
 export function labelOf(it) {
+  const sub = subTopicTitle(it);
+  if (sub) return sub;
   const d = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   return d || nameOf(it);
 }
@@ -434,6 +441,8 @@ onPrefsChanged((keys) => { if (keys.has("nav.compactName")) compactNameStore.set
  */
 export function namesOf(it, primary = namesStore.get().primary) {
   const real = nameOf(it);
+  const sub = subTopicTitle(it);
+  if (sub) return { primary: sub, secondary: "" };
   const nick = it && typeof it.display_name === "string" ? it.display_name.trim() : "";
   if (!nick || nick === real) return { primary: real, secondary: "" };
   return primary === "instance" ? { primary: real, secondary: nick } : { primary: nick, secondary: real };
@@ -463,6 +472,7 @@ export function avatarOf(it) {
 }
 /** The status dot on the avatar: needs you, crashed, paused, stopped, looks stuck, working, idle — colour AND a label. */
 export function dotState(it, exec, awaiting) {
+  if (it?.status === "paused" && it.quota_paused) return "quota";
   if (awaiting != null) return "needs";
   if (it?.startup_phase === "queued") return "queued";
   if (it?.startup_phase === "starting") return "starting";
@@ -472,6 +482,7 @@ export function dotState(it, exec, awaiting) {
   return exec === "stuck" ? "stuck" : exec === "working" ? "working" : "idle";
 }
 const DOT = {
+  quota: ["warn", () => tn("statusQuotaPaused")],
   queued: ["off", () => t("app.statusQueued")], starting: ["busy", () => t("app.statusStarting")],
   needs: ["warn", () => t("app.needsYou")], crashed: ["bad", () => t("app.statusCrashed")], paused: ["off hollow", () => t("app.statusPaused")],
   stopped: ["off", () => t("app.statusStopped")], stuck: ["warn", () => t("app.statusStuck")], working: ["busy", () => t("app.statusWorking")],
@@ -925,7 +936,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
     return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
-        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
+        aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}

@@ -53,6 +53,7 @@ import {
   ListTeamsArgs,
   ReplaceInstanceArgs,
   HubSetIntroArgs, HubRoomListArgs, HubRoomHistoryArgs, HubRoomPostArgs, HubRoomMembersArgs, HubPeopleSearchArgs,
+  HubOwnerNoteArgs,
   ReportResultArgs,
   DeliveryStatusArgs,
   RequestInformationArgs,
@@ -198,6 +199,8 @@ export interface OutboundContext {
   /** #1335: True when the delivery_id was pruned AND the caller is the source or target. */
   wasDeliveryIdPrunedForCaller?(deliveryId: string, callerInstance: string): boolean;
   /** Current Daemon generation for authenticated HTTP/CLI ingress. */
+  ownerNoteTurn?(agent: string): string | undefined;
+  queueHubOwnerNote?(agent: string, boot: string, correlation: string, text: string): { queued: true; replaced: boolean } | undefined;
   getDaemonBootId?(instanceName: string): string | undefined;
   /** True for the bounded stop/spawn window of an already planned replacement. */
   isInstanceRestarting?(instanceName: string): boolean;
@@ -263,6 +266,7 @@ export interface OutboundMeta {
   fleetRequestId: string | undefined;
   senderSessionName: string | undefined;
   operationId?: string;
+  hubCorrelation?: string;
   sourceDaemonBootId?: string;
   callerCurrent?: () => boolean;
   /** Server-owned original admission, never tool args, a human authority field or a late current-turn query. */
@@ -484,6 +488,16 @@ function effectiveBackendForTarget(ctx: OutboundContext, instanceName: string): 
 
 // ── Handler implementations ─────────────────────────────────────────────
 
+/**
+ * S-405 (M-4547 P1-1): the instance hosting an external session of this name — never for a configured instance's own
+ * name. A stopped instance has no IPC, and a session elsewhere that once claimed its name must not receive what is sent
+ * to it (fleet-manager.ts refuses such a registration too; this holds even for one made before that check).
+ */
+export function externalSessionHost(ctx: Pick<OutboundContext, "fleetConfig" | "sessionRegistry">, name: string): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(ctx.fleetConfig?.instances ?? {}, name)) return undefined;
+  return ctx.sessionRegistry.get(name);
+}
+
 const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(SendToInstanceArgs, rawArgs, "send_to_instance");
   if (!v.ok) { respond(null, v.error); return; }
@@ -531,7 +545,7 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   let targetInstanceName = targetName;
 
   if (!targetIpc) {
-    const hostInstance = ctx.sessionRegistry.get(targetName);
+    const hostInstance = externalSessionHost(ctx, targetName);
     if (hostInstance) {
       targetIpc = ctx.instanceIpcClients.get(hostInstance);
       targetSession = targetName;
@@ -1104,7 +1118,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
       return;
     }
   }
-  const hostInstance = ctx.sessionRegistry.get(targetName);
+  const hostInstance = externalSessionHost(ctx, targetName);
   if (hostInstance) {
     respond({ name: targetName, type: "session", host: hostInstance, status: "running" });
     return;
@@ -2405,7 +2419,7 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const failed: string[] = [];
   const held: Array<{ target: string; authorization_id: string; authorization_state: string }> = [];
   for (const targetName of targetNames) {
-    const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : ctx.sessionRegistry.get(targetName);
+    const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : externalSessionHost(ctx, targetName);
     if (!hostInstance || !ctx.instanceIpcClients.has(hostInstance)) { failed.push(targetName); continue; }
 
     const correlationId = `bcast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -3005,6 +3019,15 @@ export const outboundHandlers = new Map<string, Handler>([
   ["list_instances", listInstances],
   ["request_information", requestInformation],
   ["delegate_task", delegateTask],
+  ["hub_owner_note", (ctx, args, respond, meta) => {
+    const parsed = HubOwnerNoteArgs.safeParse(args);
+    if (!parsed.success) { respond(null, t("hubNote.invalid")); return; }
+    const { instanceName, sourceDaemonBootId, hubCorrelation, senderSessionName } = meta;
+    const result = sourceDaemonBootId && hubCorrelation && (!senderSessionName || senderSessionName === instanceName)
+      && meta.callerCurrent?.() !== false && ctx.queueHubOwnerNote?.(instanceName, sourceDaemonBootId, hubCorrelation, parsed.data.text);
+    if (result) respond(result);
+    else respond(null, t("hubNote.inactive"));
+  }],
   ["report_result", reportResult],
   ["describe_instance", describeInstance],
   ["start_instance", startInstance],

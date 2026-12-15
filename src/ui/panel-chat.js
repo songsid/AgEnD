@@ -61,6 +61,15 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
 import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
   SubTopicChildLine, SubTopicChip, subTopicCardHtml, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
+// M-4521's exports, through the namespace: a tab that loaded an older sub-topics.js (Agent details imports it) still links
+// this module, and gets the older menu (Neon on #5294).
+import * as subTopics from "./sub-topics.js";
+const hasSubTopics = (key) => key in subTopics && typeof subTopics[key] === "function";
+/** Whether the chat header hides the sub-topic chip (app.css .ws-pane-head and the narrow rules): a narrow screen, a
+ *  Split Chat pane, or a pop-out window. */
+export const chipHidden = (pane) => narrowScreen() || !!pane || new URLSearchParams(location.search).get("presentation") === "popout";
+const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTopics.isSubTopicMenuItem(item) : false);
+const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
@@ -220,7 +229,8 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
         modelText: `${shortModelName(modelLabel(inst.model || modelText(inst)))}${supportsInstanceFeature(inst, "effort") && effortChip(inst) ? ` · ${effortChip(inst)}` : ""}`,
         onBackend: () => (inst.runtime === "windows" ? navigate(sectionPath("agents")) : run("backend")), backendText: backendLabel(inst.backend),
       } : {}) };
-    return html`<${AgentSheetButton} items=${items} name=${name} inst=${inst} current="chat" navKey=${navKey} chat=${chat}
+    // M-4521 (item 3): the sub-topic items are rows of their own on the sheet, never folded under Appearance.
+    return html`<${AgentSheetButton} items=${items.filter((i) => !isSubTopicMenuItem(i))} extra=${items.filter(isSubTopicMenuItem)} name=${name} inst=${inst} current="chat" navKey=${navKey} chat=${chat}
       verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} />`;
   }
   const waiting = needsCount(app);
@@ -633,7 +643,9 @@ const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof 
   : namesOf(it).primary || name;
 const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${secondary}>${primary}</span>` : primary);
 /** #2478: who the composer writes to — the display name, else the instance's name (a long id made the box two lines). */
-const composerLabel = (inst, name) => (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
+const composerLabel = (inst, name) => subTitleOf(inst) || (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
+/** M-4521 (item 2): a sub-topic's title — its name in the header, the composer, the thread and the tab; "" for any other agent. */
+const subTitleOf = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic.title === "string" ? it.sub_topic.title.trim() : "");
 /** #2478: a touch screen (a coarse pointer) — Return is a new line there and only the Send button sends. Asked each time. */
 
 const deletingChats = createStore([]);
@@ -659,7 +671,7 @@ export function ChatPanel({ route, navKey }) {
     return () => store.setCurrent(null); // old cached store: the legacy single-panel path
   }, [name, !!inst]);
   useEffect(() => { shown.current?.focus(pane?.focused !== false); }, [name, !!inst, pane?.focused]);
-  useEffect(() => { if (pane?.focused !== false) setTitle(inst?.runtime === "windows" ? inst.display_name || name : name || t("app.chat")); }, [name, navKey, inst?.runtime, inst?.display_name, pane?.focused]);
+  useEffect(() => { if (pane?.focused !== false) setTitle(inst?.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name || t("app.chat")); }, [name, navKey, inst?.runtime, inst?.display_name, inst?.sub_topic?.title, pane?.focused]);
   if (!name) {
     // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
     // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
@@ -805,8 +817,13 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
   })), [lease]);
   const items = [...chatAgentMenuItems({ name, inst, wide, pinCount, onPins: openPins, onDelete: () => setDialog("delete"),
     onDetails: () => (paneNow.current?.navigate || navigate)(detailsPath(name)), onSplit: () => appStore.get().chatWorkspace.pick() }),
-    // M-4350 PR 2: its archived sub-topics (only when there are some).
-    ...archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics"))];
+    // M-4350 PR 2: its archived sub-topics (only when there are some). M-4521: a child's Back and Archive; a parent's
+    // open sub-topics and New sub-topic on a narrow screen, where the header's chip doesn't fit.
+    // In a Split Chat pane and a pop-out window (any width) the header hides the chip, as a narrow screen does (Neon and
+    // Prism on #5294): a pop-out has no pane, so it is known by its presentation, as the composer's width watch knows it.
+    ...(hasSubTopics("subTopicMenuItems")
+      ? subTopics.subTopicMenuItems(name, inst, appStore.get().instances, { narrow: chipHidden(pane), onArchived: () => setDialog("archivedSubTopics") })
+      : archivedMenuItems(name, inst, appStore.get().instances, () => setDialog("archivedSubTopics")))];
   const cls = statusClass(inst, exec, awaiting);
   // #1920 phase 3: a guest has this chat only — no Details, View or Log to switch to, no lifecycle, colour, theme,
   // effect management or delete (a guest's status frame carries no model or effort either, so those chips do not show).
@@ -839,7 +856,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting }) {
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<div class="windows-agent-blocked" role="alert"><p>${t("chat.nativeBlocked")}</p><button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button></div>` : null}
-        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : name} th=${thread} />
+        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name} th=${thread} firstLine=${subTopicFirstLine(inst)} />
         <${SubTopicNotice} name=${name} inst=${inst} />
         ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
@@ -976,11 +993,16 @@ export const forMe = (x) => {
   if (x.crossInstance === true) return false;
   return !(Array.isArray(x.links) && x.links.length && / → /.test(String(x.text || "").split("\n")[0]));
 };
-/** On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all. */
-function FocusStrip({ name, hidden }) {
+/**
+ * On: the strip above the thread says so, how many rows are hidden (counted by the thread as it draws), and Show all.
+ * M-4563 (the user 12-15): it shows and fades with 最新, on the same trigger — `shown` is 最新 drawn and not idle
+ * (jump-idle.js) — floating over the top of the thread, so it never moves a row. Faded, it stays in the page and the tab
+ * order, and keyboard focus shows it again (as 最新); the switch under the box turns focus off too.
+ */
+export function FocusStrip({ name, hidden, shown = true }) {
   useStore(focusStore);
   if (!focusOf()) return null;
-  return html`<div class="focus-strip" role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
+  return html`<div class=${`focus-strip${shown ? "" : " is-idle"}`} role="status"><span>${t("chatFocus.lead")} · ${t("chatFocus.hidden", hidden)}</span>
     <button type="button" class="btn btn-sm" onClick=${() => setFocus(false)}>${t("chatFocus.showAll")}</button></div>`;
 }
 /** The switch under the box (a phone's status line): the same state as the button and the strip. */
@@ -1014,7 +1036,9 @@ function threadEntry(name, doc) {
     });
   };
   const thread = createThread(list, doc.createElement("div"), {
-    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
+    t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine,
+    // M-4521: a sub-topic's own replies show its title, never its id (an older chat-thread.js ignores this).
+    senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; }, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -1136,7 +1160,7 @@ function follow(name, thread) {
 
 /** The thread's view: Preact owns the scroller and the jump pill; the kept list (chat-thread.js) is put inside it. */
 export { JUMP_IDLE_MS };
-function Thread({ name, label = name, th, bindings }) {
+function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   const pane = paneContext.usePane?.(), paneNow = useRef(pane); paneNow.current = pane;
   const scroller = useRef(null), host = useRef(null);
   const [jump, setJump] = useState({ show: false, unseen: 0 });
@@ -1256,11 +1280,11 @@ function Thread({ name, label = name, th, bindings }) {
   }, [name, pane?.hash]);
   return html`<${Fragment}>
     ${ask?.name === name && html`<${SecretDialog} key=${ask.request.id} instance=${name} label=${label} request=${ask.request} onClose=${() => setAsk(null)} />`}
-    <${FocusStrip} name=${name} hidden=${hidden} />
     <div class="scroller" ref=${scroller}>
+    <div class="focus-dock"><${FocusStrip} name=${name} hidden=${hidden} shown=${!!jump.show && !jumpIdle.idle} /></div>
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
-      : empty ? html`<${Empty} icon="chat" title=${t("chat.noMessages")} />` : null}
+      : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
     </div><div class="jump-dock">${jump.show ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
@@ -2076,16 +2100,16 @@ export function SidebarChatMenu({ inst, context, onClose, favorite = null }) {
       modelText: `${shortModelName(modelLabel(inst.model || modelText(inst)))}${supportsInstanceFeature(inst, "effort") && effortChip(inst) ? ` · ${effortChip(inst)}` : ""}`,
       onBackend: () => inst.runtime === "windows" ? navigate(sectionPath("agents")) : run("backend"), backendText: backendLabel(inst.backend) } : {}) };
   return html`${phase === "menu" ? narrowScreen()
-    ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${inst.display_name || name}
+    ? html`<${AgentSheet} name=${name} inst=${inst} current="chat" items=${items} extra=${[favorite, items.find(item => item?.key === "splitChat")].filter(Boolean)} chat=${chat} targetLabel=${subTitleOf(inst) || inst.display_name || name}
         verifiedUntil=${auth.st?.state === "verified" ? auth.st.until : null} onUsage=${() => setPhase("usage")} onClose=${dismiss} />`
-    : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", inst.display_name || name)} />` : null}
+    : html`<${Menu} cls="agent-menu" fit=${true} topLayer=${true} ownerKey=${name} context=${{...context, onClose: dismiss}} items=${[favorite, ...items]} label=${t("agentRow.actions", subTitleOf(inst) || inst.display_name || name)} />` : null}
     ${phase === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${dismiss} />` : null}
     ${phase === "pins" ? html`<${PinsDialog} name=${name} onClose=${dismiss} onJump=${pin => { dismiss(); navigate(`${chatPath(name)}#m=${encodeURIComponent(pin.key)}`); }} />` : null}
     ${phase === "usage" ? html`<${UsageDialog} owner=${`chat:${name}`} onClose=${dismiss} />` : null}
-    ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}
+    ${phase === "card" && card ? html`<${Dialog} title=${t("card.label", subTitleOf(inst) || inst.display_name || name)} onClose=${dismiss}><${IdentityCard} name=${name} card=${card} compact=${true} /></${Dialog}>` : null}
     ${phase === "command" && command ? usesModelMenu(command)
       ? html`<${CommandCard} name=${name} lease=${lease} />`
-      : html`<${Dialog} title=${inst.display_name || name} onClose=${() => { store.dismissCommand(name); dismiss(); }}><${CommandCard} name=${name} lease=${lease} /></${Dialog}>` : null}`;
+      : html`<${Dialog} title=${subTitleOf(inst) || inst.display_name || name} onClose=${() => { store.dismissCommand(name); dismiss(); }}><${CommandCard} name=${name} lease=${lease} /></${Dialog}>` : null}`;
 }
 
 SidebarChatMenu.contextVersion = Menu.contextVersion === 1 && AgentSheet.sidebarTargetVersion === 1 ? 1 : 0;

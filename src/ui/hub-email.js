@@ -1,8 +1,19 @@
 import { html, useEffect, useState } from "/assets/app-html.js";
-import { lang } from "/assets/app-i18n.js";
+import { lang, register, t } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { he } from "./hub-email-strings.js";
+
+register("hubEmailLanguage", {
+  en: {
+    label: "Notification email language", follow: "Follow each person's Hub language (default)",
+    "zh-TW": "Always Traditional Chinese", en: "Always English",
+  },
+  "zh-TW": {
+    label: "電子郵件通知語言", follow: "跟隨每個人的 Hub 語言（預設）",
+    "zh-TW": "一律使用繁體中文", en: "一律使用英文",
+  },
+});
 
 function useEmailSettings(client, scope, admin) {
   const [saved, setSaved] = useState(undefined);
@@ -48,7 +59,7 @@ export function HubEmailAdmin({ client, scope }) {
   if (saved === undefined) return html`<${Skeleton} variant="rows" lines=${4} />`;
   if (!saved || !form) return html`<p role="alert">${he("unavailable")}</p>`;
   const set = (key, value) => { setForm({ ...form, [key]: value }); setFeedback(null); };
-  const fields = ["enabled", "host", "port", "security", "user", "sender"];
+  const fields = ["enabled", "host", "port", "security", "user", "sender", "language"];
   const changed = fields.some(key => form[key] !== saved[key]) || !!form.password;
   const save = async e => {
     e.preventDefault();
@@ -77,6 +88,11 @@ export function HubEmailAdmin({ client, scope }) {
     <h3>${he("title")}</h3>
     <form onSubmit=${save}>
       <label class="s-hang-row"><input type="checkbox" role="switch" checked=${form.enabled} disabled=${busy} onChange=${e => set("enabled", e.currentTarget.checked)} /><span>${he("enabled")}</span></label>
+      <label class="field"><span>${t("hubEmailLanguage.label")}</span>
+        <select id="hub-email-language" value=${form.language ?? "follow"} disabled=${busy} onChange=${e => set("language", e.currentTarget.value)}>
+          ${["follow", "zh-TW", "en"].map(value => html`<option key=${value} value=${value}>${t(`hubEmailLanguage.${value}`)}</option>`)}
+        </select>
+      </label>
       <div class="grid2">
         ${input("host", "text", { required: form.enabled })}
         ${input("port", "number", { min: 1, max: 65535, required: true })}

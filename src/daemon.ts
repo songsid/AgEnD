@@ -14,6 +14,7 @@ import type { ClaudeRequestObservation } from "./claude-request-observation.js";
 import { managedClaudeBinding } from "./claude-credential-launch.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { hasIdleSessionCheckpoint } from "./cli-registry.js";
 import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-conversation.js";
 import { checkpointGrokDelivery, type GrokDeliveryProof } from "./grok-delivery-proof.js";
 import { nativePaneToolRefusal } from "./native-pane-tools.js";
@@ -55,7 +56,8 @@ import { coredumpFilterLaunchPrefix } from "./coredump-filter.js";
 import { observeCliOomIdentity, confirmedCliOom, consecutiveSessionOoms, describeSelfOom, type SelfOomEvidence, type CliOomIdentity, type SessionOomCount } from "./session-oom.js";
 import { assertNoSessionOomStop, readSessionOomStop, writeSessionOomStop, SessionOomStoppedError, sessionOomStopHint } from "./session-oom-stop.js";
 import { mcpServerState } from "./mcp-liveness.js";
-import { clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
+import { latestOpenCodeLimit, openCodePaneLimit } from "./opencode2-quota.js";
+import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
@@ -182,7 +184,7 @@ const WEB_THEME_IPC: Readonly<Record<string, string>> = Object.freeze({
 });
 /** The largest picture any slot may take (a card slot's ceiling; the fleet checks the limit in force): read no more. */
 const WEB_THEME_ASSET_MAX_BYTES = ASSET_UPLOAD_MAX_BYTES;
-const CROSS_INSTANCE_TOOLS = new Set(["hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
+const CROSS_INSTANCE_TOOLS = new Set(["hub_owner_note", "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
@@ -1647,6 +1649,27 @@ export class Daemon extends EventEmitter {
 
   private lastCrashAt = 0;
   private lastSpawnAt = 0;
+  private openCodeQuotaReported = -1;
+  private openCodeQuotaChecked = 0;
+
+  private checkOpenCodeLimit(previous: string, pane?: string): void {
+    if (this.backend?.binaryName !== "opencode2" || !this.lastSpawnAt || this.isPaused || this.spawning ||
+        this.openCodeQuotaReported === this.spawnGeneration || this.nativePaneLifecycle) return;
+    const now = Date.now();
+    if (previous === "idle" && now - this.openCodeQuotaChecked < 5000) return;
+    this.openCodeQuotaChecked = now;
+    const session = this.backend.getSessionId?.();
+    if (!session) return;
+    const recorded = latestOpenCodeLimit(session, this.lastSpawnAt);
+    // Only a missing/unreadable store permits the fallback, never an older
+    // failure or a later success. A resumed idle pane alone isn't a new turn.
+    const limit = recorded === undefined && previous === "working" && pane ? openCodePaneLimit(pane) : recorded;
+    if (!limit) return;
+    this.openCodeQuotaReported = this.spawnGeneration;
+    const message = t(limit === "opencode2_ultra" ? "usage.error.opencode2_ultra" : "opencode2.rate_limit");
+    this.emit("pty_error", { name:this.name, type:"quota", action:"pause", openCodeLimit:limit,
+      message, notice:message + " " + t("opencode2.wake_limit") });
+  }
   private crashTimestamps: number[] = [];
   private healthCheckPaused = false;
   private lastHealthErrorNotifyAt = 0;
@@ -2706,7 +2729,9 @@ export class Daemon extends EventEmitter {
       const reason = why === "age" ? "not delivered: the AI account was signed out, and it was not connected again within 24 hours"
         : why === "limit" ? "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"
           : "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate";
-      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason); }
+      // S-406 (M-4547 P2-2): age / limit are a final "not delivered" — the ask's reply obligation ends with it (no reminder
+      // for a message the agent never got). Unverifiable keeps it: the agent may have seen it after all.
+      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason, { closeObligation: why !== "unverifiable" }); }
       catch (err) { this.logger.warn({ err, deliveryId }, "Could not mark a kept message not delivered"); }
     }
     this.settleQueuedHandoff(entry, why === "unverifiable" ? "unverifiable" : "not-taken", `signin-held-${why}`);
@@ -7794,6 +7819,9 @@ export class Daemon extends EventEmitter {
       await this.pauseWakeTransition;
       return;
     }
+    if (reason !== "operator" && isOpenCodeLimit(readPauseReason(this.instanceDir))) {
+      throw Error(t("opencode2.wake_limit"));
+    }
     // M-4315: a credential change holds this paused agent's wake until it ends; the spawn then reads what it left.
     if (this.claudeCredentialWakeHold) { await this.claudeCredentialWakeHold; return this.wake(timeoutMs, reason); }
 
@@ -7843,6 +7871,9 @@ export class Daemon extends EventEmitter {
         // Discard any recovery gate retained while monitors were frozen.
         this.clearErrorRecoveryGate();
         clearPausedMarker(this.instanceDir);
+        if (this.backend?.binaryName === "opencode2") {
+          this.saveSessionId();
+        }
         this.resumeRuntimeMonitors();
         this.publishWorkingState("execution");
         const durationMs = Math.round(performance.now() - startedAt);
@@ -7959,15 +7990,18 @@ export class Daemon extends EventEmitter {
       } catch { /* Observational parsing cannot change accepted execution state. */ }
     }
 
-    // OpenCode creates its session lazily on the first submitted message.
-    // Waiting until stop/pause to persist that id loses resume state when the
-    // fleet is SIGKILLed or the host reboots.
+    // OpenCode creates its session lazily on the first submitted message, and
+    // OpenCode 2 allocates its --session id in memory before launch. Waiting
+    // until stop/pause to persist that id loses resume state when the fleet is
+    // SIGKILLed or the host reboots.
     // Idle observations are safe checkpoints; the 60s safety sweep also gives
     // us a bounded retry if session creation produced no visible state edge.
-    // The discovery behind it is a CLI listing: it runs in the background (single-flight, at most
-    // once per SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
-    if (snapshot.state === "idle" && this.backend?.binaryName === "opencode") {
+    // The discovery behind it is a CLI listing (1.x only; 2.x has no refreshSessionId):
+    // it runs in the background (single-flight, at most once per
+    // SESSION_CHECKPOINT_IDLE_THROTTLE_MS), never on this synchronous path (#1160).
+    if (snapshot.state === "idle" && hasIdleSessionCheckpoint(this.backend?.binaryName)) {
       this.checkpointSessionIdInBackground();
+      this.checkOpenCodeLimit(previous, pane);
     }
 
     // #1241: the turn demonstrably continued — work observed after an idle
@@ -8595,7 +8629,7 @@ export class Daemon extends EventEmitter {
     this.settleHubBackground("next-question");   // a new Hub question supersedes the wait (not any other input)
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
     this.setHubAnswerTurn({ correlationId, contactLimit, answerOnly, sawWorking: false, restored: false, startedAt: Date.now() });
-    this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
+    this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit, ...(answerOnly ? { answerOnly } : {}) });
   }
   /** Fresh current-source error or explicit cancel is turn evidence, but the next input still needs a proven idle pane. */
   private noteHubAnswerFailure(at?: number): void {
@@ -8631,7 +8665,7 @@ export class Daemon extends EventEmitter {
   private hubAnswerTurnStateMessage(): Record<string, unknown> {
     const turn = this.hubAnswerTurn;
     if (!turn && this.hubAnswerTurnUnknown) return { type: "hub_question_turn_state", correlationId: null, unknown: true };
-    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit } : {}),
+    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit, ...(turn.answerOnly ? { answerOnly: true } : {}) } : {}),
       ...(this.hubBackground?.deferred ? { background: this.hubBackground.correlationId } : {}) };
   }
 
@@ -10587,7 +10621,14 @@ export class Daemon extends EventEmitter {
         if (this.hubInputWithdrawn(hubInput)) return;
         if (this.config.pre_task_command) {
           await this.deliverMessage(this.config.pre_task_command, undefined, { deliveryEpoch, ...(hubInput ? { withdrawnWith: hubInput } : {}) });
-          if (!this.isDeliveryEpochCurrent(deliveryEpoch)) return;
+          // S-406 (M-4547 P1-3): a cancel during the pre-task command drops the message as one while queued does (above):
+          // its durable row is deferred, so the lane is released — a bare return left it delivering until a restart.
+          if (!this.isDeliveryEpochCurrent(deliveryEpoch)) {
+            this.logger.info("Pending channel delivery dropped by user cancel during the pre-task command");
+            this.deferDurableDelivery(meta, "delivery epoch changed during the pre-task command");
+            if (meta.handoff_redelivery && !this.deliveryWritesStopping) { try { this.handoffStore().remove(meta.handoff_redelivery); } catch { /* the next CLI judges it */ } }
+            return;
+          }
           if (this.hubInputWithdrawn(hubInput)) return;
         }
         // #2800: with this real message, in the same paste — never a paste or turn of its own: after its delivery marker
@@ -13822,7 +13863,24 @@ export class Daemon extends EventEmitter {
           // redraw that wiped the paste also satisfies (#758). The outbox must not call that a submission proof.
           // A steer keeps its pre-#758 settlement (steer-accepted / positive submission proof): routing it into the
           // transcript-proof wait would hold a steer to `uncertain` whenever the CLI files no transcript marker (#1207 P2).
-          if (!rawPaste && !steer && !this.canProveSubmission()) verdict.proof = "output-edge";
+          if (!rawPaste && !steer && !this.canProveSubmission()) {
+            verdict.proof = "output-edge";
+            // M-4519: an output edge alone still proves nothing. Only the current
+            // human attempt may upgrade it, never an outbox write or a retry.
+            if (tmuxAtWrite && humanAttempt && signature.humanPositive && !durableAttempt && pasteBaseline?.payload === 0
+              && formatted.startsWith(humanAttempt.marker + "\n") && this.backend?.confirmsHumanSubmission) {
+              for (let poll = 0; poll < 4 && steerCurrent(); poll++) {
+                if (poll) await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
+                if (!steerCurrent()) break;
+                const pane = await tmuxAtWrite.capturePane().catch(() => null);
+                if (!steerCurrent() || pane === null) break;
+                if (!this.backend.confirmsHumanSubmission(pane, formatted)) continue;
+                signature.humanPositive("unique-id-pane");
+                if (humanAttempt.proof) verdict.proof = "submitted";
+                break;
+              }
+            }
+          }
         } else if (!owned()) {
           // The window this delivery was pasted into was replaced while it was being confirmed: whether its CLI took
           // the message is unknown, and the new window's pane says nothing about it. Uncertain, never ✅ or ❌.
@@ -15068,6 +15126,7 @@ export class Daemon extends EventEmitter {
           type: "fleet_outbound",
           tool,
           args,
+          ...(tool === "hub_owner_note" ? { sourceDaemonBootId: this.bootId, hubCorrelation: sharingTurn?.correlationId } : {}),
           ...((operationId || (tool.startsWith("hub_room_") || tool === "hub_people_search" || tool === "hub_policy" || tool === "hub_offer_policy")) ? { ...(operationId ? {operationId} : {}), sourceDaemonBootId: this.bootId } : {}),
           fleetRequestId: fleetReqId,
           senderSessionName,
@@ -15800,6 +15859,12 @@ export class Daemon extends EventEmitter {
     // #1217: whatever session this CLI writes from here on is this backend's.
     this.recordSessionOwner();
     this.skipResume = false; // CLI started successfully — reset for next spawn
+    // OpenCode 2 allocates its --session id in memory before launch; persist it
+    // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
+    // idle never orphans the conversation (M-4535).
+    if (this.backend?.binaryName === "opencode2") {
+      this.saveSessionId();
+    }
     this.backgroundSessionRecoveryAttempted = false;
     } finally {
       this.endSpawn();

@@ -17,6 +17,7 @@ import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { createBackend } from "../src/backend/factory.js";
 import { freezeHubRequestSnapshot } from "../src/request-hub-context.js";
 import { Daemon, isHubQuestionMeta } from "../src/daemon.js";
+import { FleetManager } from "../src/fleet-manager.js";
 import { REQUEST_CONTEXT_POLICY_COPY } from "../src/request-context-policy.js";
 
 const BUSY = readFileSync(join(__dirname, "fixtures", "claude-2.1.293-busy-empty.pane.txt"), "utf8");
@@ -555,4 +556,28 @@ describe("M3938 real recovery delivery preserves its exact Hub turn", () => {
     await vi.advanceTimersByTimeAsync(3_000); await r.d.pasteLock;
     expect(r.d.writeMessageToPane).not.toHaveBeenCalled();
   });
+});
+
+it.each(["success", "failure", "cancel"])("M-4584: the daemon releases one owner note on %s", async outcome => {
+  const { d, root, work } = rig();
+  const fm: any = new FleetManager(root);
+  try {
+    fm.fleetConfig = { instances: { rep: { backend: "claude-code" } }, defaults: {} };
+    fm.daemons.set("rep", d);
+    d.broadcastFleetMessage.mockImplementation((msg: any) => fm.hubTurnSignal("rep", msg));
+    const cid = "hub-" + randomUUID();
+    d.hubAnswerTurnBegins(cid, false);
+    expect(fm.queueHubOwnerNote("rep", d.bootId, cid, "summary")).toEqual({ queued: true, replaced: false });
+    expect(fm.webChatHistory.list("rep")).toEqual([]);
+    if (outcome === "success") work();
+    else {
+      d.noteTurnEdge("working");
+      if (outcome === "cancel") d.clearPendingDeliveries();
+      else d.noteHubAnswerFailure();
+      expect(fm.webChatHistory.list("rep")).toEqual([]);
+      d.noteTurnEdge("idle");
+    }
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(fm.webChatHistory.list("rep")).toEqual([expect.objectContaining({ role: "agent", text: "Note after a Hub question\nsummary" })]);
+  } finally { fm.stormWindow.shutdown(); }
 });

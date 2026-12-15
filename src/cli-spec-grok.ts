@@ -19,6 +19,7 @@ export const GROK_SPEC = {
     transcriptCompactions: toVerify("The pane shows Compacting…; reading Grok's own compactions (#5301) is not built."),
     accountCard: yes({ rank: 4 }),
     usage: yes({ providerId: "grok", name: "Grok", rank: 3, profileRows: false, hostRows: false, pools: "single", windows: ["weekly"] }),
+    idleSessionCheckpoint: byDesign("Grok checkpoints its session id on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

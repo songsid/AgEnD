@@ -72,7 +72,7 @@ Claude 訂閱登入失效時，即使仍有閒置或暫停的 Agent 使用該帳
 Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對電腦。Agent 沒有指定帳號設定檔時，跟隨該後端的 Fleet 預設；初始為預設連接。是否已連接取決於 CLI 的實際狀態。
 
 - **連接／重新連接**開啟該供應商支援的流程。支援的 CLI 可用「新增帳號」建立具名設定檔。可選擇 Fleet 預設、替單一 Agent 切換帳號，或使用「移入 Agent」。「撤銷連接」會登出；「移除」刪除已無人使用的具名設定檔。操作前請核對 Agent 與 ClassicBot 房間清單。
-- **保持連接**依帳號啟用，預設關閉。Claude 備援續期所用的小型請求也預設關閉。可用操作取決於後端和電腦：缺少 CLI 時可能提供「安裝」；版本較舊時可能提供「更新」。用 npm 安裝的 Claude 可切換為原生安裝，再另行清除舊版本。
+- **保持連接**依帳號啟用，預設關閉。Claude 備援續期所用的小型請求也預設關閉。可用操作取決於後端和電腦：缺少 CLI 時可能提供「安裝」，版本較舊時可能提供「更新」。用 npm 安裝的 Claude 可切換為原生安裝，再另行清除舊版本。OpenCode 2（`opencode2`）會在主機上的 `~/.opencode/agend-v2` 安裝與更新已檢查的版本，保留原本的 OpenCode 1.x 指令（僅供主機使用，無儀表板登入，請在 OpenCode 2 內設定供應商）。
 - **供應商 API 金鑰**屬於 AgEnD 主機。管理功能預設關閉（`web.provider_secrets`）；啟用後管理員可驗證並套用金鑰，供新程序使用。訂閱帳號的具名設定檔另外管理。[Fleet 維運](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.zh-TW.md)
 
 ![AI 帳號與金鑰分頁](/AgEnD/assets/settings-guide/accounts.zh-TW.png)

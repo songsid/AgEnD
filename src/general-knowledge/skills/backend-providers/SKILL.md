@@ -13,7 +13,8 @@ AgEnD selects a provider; the backend CLI owns endpoint and credential definitio
 | Backend | Provider configuration |
 |---|---|
 | Codex | Select with `backend_options.codex.provider`; define the provider in Codex `config.toml`. |
-| OpenCode | Define the provider in `opencode.json`; use model ID `<provider>/<model>`. |
+| OpenCode (1.x) | Define the provider in `opencode.json`; use model ID `<provider>/<model>`. |
+| OpenCode 2 (`opencode2`) | Configure providers inside OpenCode 2; AgEnD passes its config via `OPENCODE_CONFIG_CONTENT` without editing project `opencode.json`. Use model ID `<provider>/<model>`. |
 | Claude Code, Kiro CLI, Antigravity, Grok, Muse | Provider is fixed by the CLI; do not set `backend_options` for provider selection. |
 
 ## Create a Codex custom-provider instance
@@ -103,7 +104,7 @@ instances:
     model: glm/GLM-5.2
 ```
 
-OpenCode provider IDs and model IDs come from its own config. Do not use `backend_options.codex.provider` for OpenCode.
+OpenCode provider IDs and model IDs come from its own config. Do not use `backend_options.codex.provider` for OpenCode or OpenCode 2. For `backend: opencode2`, configure providers inside OpenCode 2 itself; AgEnD launches standalone via `OPENCODE_CONFIG_CONTENT` and never modifies the project's `opencode.json`.
 
 ## Verify and troubleshoot
 

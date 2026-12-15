@@ -14,7 +14,7 @@
 import { join } from "node:path";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { acquireInstallLock, type InstallLock, type InstallLockDeps } from "./install-lock.js";
-import { identityOf } from "./install-ownership.js";
+import { identityOf, systemdIsUser } from "./install-ownership.js";
 import { defaultJournalIo, finishClosing, ownerState, readCurrent, resolveManual, setAsideUnknownCurrent, substep, attemptDir,
   type AttemptRecord, type JournalIo, type LivenessDeps } from "./update-journal.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
@@ -93,7 +93,7 @@ function takeRouteOff(home: string, a: AttemptRecord, d: ResolveDeps, io: Journa
   const off = removeRecoveryRoute(home, a, { plistArgs: d.plistArgs }, io);
   if (!off.ok) return { ok: false, lines: [`  ⚠ The recovery route on ${service.unit} is still there: ${off.reason}. Remove it with the service's rights (agend update --recover).`] };
   if (!d.reload(service)) {
-    return { ok: false, lines: [`  ⚠ The recovery route on ${service.unit} is off (${off.path}), but the service manager couldn't reload: run \`systemctl${d.uid !== 0 ? " --user" : ""} daemon-reload\`.`] };
+    return { ok: false, lines: [`  ⚠ The recovery route on ${service.unit} is off (${off.path}), but the service manager couldn't reload: run \`systemctl${systemdIsUser(service, d.uid) ? " --user" : ""} daemon-reload\`.`] };
   }
   return { ok: true, lines: [`  ✓ The recovery route on ${service.unit} is off.`] };
 }
@@ -147,7 +147,8 @@ export function recoverAttempt(home: string, d: ResolveDeps): RecoverPlan {
   const id = identityOf(a);
   if (!id) return { kind: "said", said: { lines: [`  ✗ Not recovered: ${describe(a)}; its recorded ownership can't be read. Run: agend update --resolve`], exitCode: 1 } };
   if (id.ownership.uid !== d.uid) {
-    return { kind: "said", said: { lines: [`  ✗ Not recovered: the attempt belongs to uid ${id.ownership.uid}${id.ownership.uid === 0 ? " (root, a system service)" : ""}; run it as that user, not uid ${d.uid}.`], exitCode: 1 } };
+    const isSystemRoot = id.ownership.uid === 0 && (!id.ownership.service || !systemdIsUser(id.ownership.service, id.ownership.uid));
+    return { kind: "said", said: { lines: [`  ✗ Not recovered: the attempt belongs to uid ${id.ownership.uid}${isSystemRoot ? " (root, a system service)" : ""}; run it as that user, not uid ${d.uid}.`], exitCode: 1 } };
   }
   if (a.stage === "committing") {
     if (routeOff(a)) return { kind: "said", said: resolveReport(home, d) };

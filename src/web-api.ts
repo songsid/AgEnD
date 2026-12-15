@@ -130,6 +130,7 @@ import { handleWindowsCliRequest, nativeCliAuthorization } from "./windows-cli-a
 import { resolveCreateAccount } from "./create-host-account.js";
 import { createNativeInstance, handleNativeInstanceRequest } from "./native-instance-api.js";
 import {handleAgentRuntimeChange} from "./agent-runtime-api.js";
+import { pairedLinux } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance } from "./native-instance-registry.js";
 import { handleNativeModelCatalog, refreshNativeModelCatalog } from "./native-model-catalog.js";
 import { claudeDocumentedModels } from "./model-catalog-defaults.js";
@@ -629,6 +630,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly daemons: Map<string, unknown>;
   /** #3212: the Accounts view (accounts-view.ts), for the local admin session only. */
   accountsView?(): Promise<unknown>;
+  accountTranscriptCopies?(action: import("./backend/claude-transcript-copies.js").CopyAction, current: () => boolean): Promise<unknown>;
   /** #3212 PR 2: + Add account / Remove (accounts-profiles.ts); `by` is the session's label, for the fleet log. */
   addAccountProfile?(backend: string, name: unknown, by: string, machine?: AccountMachine): AccountWriteResult | Promise<AccountWriteResult>;
   removeAccountProfile?(backend: string, name: unknown, confirm: unknown, by: string, machine?: AccountMachine, opts?: { cancelSignIn?: true }): Promise<AccountWriteResult & { keychainLeft?: true }>;
@@ -639,6 +641,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
   /** Manual renewal must recheck the same admin before the optional model call. */
+  usageRefreshContext?(id: string): { profile: string; source: "token" | "statusline" | "unknown" } | null;
   refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
     retryAfterSec?: number; inProgress?: true; updated?: true;
@@ -668,8 +671,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   screenLoginToken?(text: string): { text: string; live: boolean } | null;
   /** #4145: take a pasted access token back and send a new one; the line for the chat, or null. */
   loginTokenPasted?(): Promise<string | null>;
-  deliverToInstance(instanceName: string, payload: Record<string, unknown>, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean }): Promise<boolean | void>;
-  deliverHumanToInstance?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean }): Promise<boolean | void>;
+  deliverToInstance(instanceName: string, payload: Record<string, unknown>, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean; linuxChatConfig?: object }): Promise<boolean | void>;
+  deliverHumanToInstance?(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin, originalBody: string, options?: { stillCurrent?: () => boolean; authorityCurrent?: () => boolean; linuxChatConfig?: object }): Promise<boolean | void>;
   /**
    * #4336 (M-3516): the reactions waiting for the agent (an Office pat or feed with Tell on, a platform reaction) as the
    * `pending_reactions` meta a person's message carries — "[Recent reactions: …]" — and `consume`, called only once the
@@ -2357,9 +2360,26 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
       const session = who();
       return !res.destroyed && !("error" in session) && session.handle === first.handle;
     };
+    if (url.pathname === "/ui/accounts/transcript-copies") {
+      const input = z.union([z.strictObject({ action: z.literal("list") }),
+        z.strictObject({ action: z.enum(["clean", "restore"]), id: z.string().uuid() })]).safeParse(body);
+      if (!input.success) { json(res, 400, { error: "accounts_args" }); return; }
+      const inventory = await ctx.accountTranscriptCopies?.(input.data, current);
+      if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
+      json(res, inventory ? 200 : 409, inventory ?? { error: "unavailable" });
+      return;
+    }
     if (url.pathname === "/ui/accounts/usage-refresh") {
       const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
       if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
+      // Capture the pre-press source. A peer disconnect can precede the provider result.
+      const reading = ctx.usageRefreshContext?.(target.data.id);
+      res.once("close", () => {
+        if (res.writableFinished && res.statusCode < 400) return;
+        const profile = reading && validCredentialProfileName(reading.profile) ? reading.profile : null;
+        const failure = res.writableFinished ? { status: res.statusCode } : { transport: "client_disconnected" };
+        ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
+      });
       const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
@@ -3902,7 +3922,13 @@ export function handleWebRequest(
       const stillAdmitted = (): boolean => adminAdmissionOf(req, url, ctx) === admission && !guestRequestOf(req);
       const name = (k: string): string => { const v = b[k]; return typeof v === "string" && v.length <= 128 && safeInstanceSegment(v) ? v : ""; };
       const done = (r: { error: string } | object): void => {
-        if ("error" in r && typeof r.error === "string") { json(res, 409, { error: r.error }); return; }
+        if ("error" in r && typeof r.error === "string") {
+          // A coded refusal (a cap, a missing title or message) carries its code and the idle child, so the page words it and links it.
+          const coded = r as { error: string; code?: unknown; limit?: unknown; idle?: unknown };
+          json(res, 409, { error: coded.error, ...(typeof coded.code === "string" ? { code: coded.code } : {}),
+            ...(typeof coded.limit === "number" ? { limit: coded.limit } : {}), ...(coded.idle && typeof coded.idle === "object" ? { idle: coded.idle } : {}) });
+          return;
+        }
         statusChanged(ctx);
         json(res, 200, { ok: true, ...r });
       };
@@ -4432,7 +4458,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
-  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh") return handleAccountUsageSignin(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage" || path === "/ui/accounts/usage-refresh" || path === "/ui/accounts/transcript-copies") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 
@@ -6234,7 +6260,17 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       if (pastedNotice) tellPasted = () => void pastedNotice.then(notice => {
         if (notice) ctx.emitSseEvent("message", { instance, role: "status", sender: "AgEnD", text: notice, ts: new Date().toISOString(), messageId: newWebMessageId() });
       });
-      const native = isWindowsInstance(ctx.fleetConfig?.instances[instance]);
+      const assigned = ctx.fleetConfig?.instances[instance];
+      const linux = pairedLinux(assigned);
+      const native = isWindowsInstance(assigned);
+      if (linux) {
+        if (!nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
+          json(res, 403, { error: "admin_required" }); return;
+        }
+        if (attachments.length || room || replyTo || /^\s*\//.test(typed)) {
+          json(res, 400, { error: "invalid_request" }); return;
+        }
+      }
       if (native && !nativeCliAuthorization(req,new URL(req.url ?? "/","http://localhost"),ctx)) {
         json(res,403,{error:"Windows runtime requires an administrator on the local dashboard"});return;
       }
@@ -6309,7 +6345,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // nothing of the board: only the person's words go), for a line that starts with "/" (a command for the CLI, or /raw's
       // exact paste), or for a card that names an instance hidden on the public link. The chat's copy, the channel's echo and
       // the receipt's "what was typed" stay the person's words.
-      const taskBoard = guest || taskBoardOffIn(ctx.fleetConfig, instance) || /^\s*\//.test(typed) ? undefined : ctx.scheduler?.db.board;
+      const taskBoard = linux || guest || taskBoardOffIn(ctx.fleetConfig, instance) || /^\s*\//.test(typed) ? undefined : ctx.scheduler?.db.board;
       const { hidden: hiddenCard } = boardHiding(ctx, linkRestricted(req, new URL(req.url ?? "/", "http://localhost"), ctx));
       const refCards = taskBoard ? cardsForRefs(taskBoard, taskRefCodes(typed), hiddenCard) : [];
       const refBlock = taskBoard && refCards.length ? taskRefBlock(taskBoard, refCards, { read: taskReadWay(ctx.fleetConfig?.instances[instance], instance), hidden: hiddenCard }) : "";
@@ -6337,7 +6373,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // finished response marks destroyed (S-30: every web-chat turn to a Windows agent was refused).
       const authorityCurrent = () => admission !== null && admissionOf(req, requestUrl, ctx) === admission
         && (!guest || (guest.current() && !guestChatRefusal(guest, instance)))
-        && (native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
+        && (linux ? ctx.fleetConfig?.instances[instance] === assigned && pairedLinux(assigned) && nativeCliAuthorization(req, requestUrl, ctx)
+          : native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
           : registered ? registeredChatInstance(ctx, instance) : ctx.instanceIpcClients.has(instance));
       const stillCurrent = () => !res.destroyed && authorityCurrent();
       const message = typed;
@@ -6345,13 +6382,13 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx, instance));
       const ts = new Date().toISOString();
       // The id the agent is given, and the one its delivery reports come back under: the page's ticks.
-      const nativeRequestId = isNativeExecInstance(ctx.fleetConfig?.instances[instance]) ? (()=>{
+      const nativeRequestId = linux || isNativeExecInstance(ctx.fleetConfig?.instances[instance]) ? (()=>{
         if(!clientId)return randomUUID();
-        const hash=createHash("sha256").update(`agend-native-web\0${WebSendDedupe.key(person.key,instance,clientId)}`).digest("hex");
+        const hash=createHash("sha256").update(`${linux ? "agend-linux-web" : "agend-native-web"}\0${WebSendDedupe.key(person.key,instance,clientId)}`).digest("hex");
         return `${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;
       })() : undefined;
-      const messageId = nativeRequestId ? `native:${nativeRequestId}:user` : newWebMessageId();
-      if(nativeRequestId && ctx.nativeInstanceRuntime){
+      const messageId = linux ? `linux:${nativeRequestId}:user` : nativeRequestId ? `native:${nativeRequestId}:user` : newWebMessageId();
+      if(!linux && nativeRequestId && ctx.nativeInstanceRuntime){
         const previous=ctx.nativeInstanceRuntime().get(instance)?.turns.find(turn=>turn.id===nativeRequestId);
         if(previous){
           if(previous.prompt!==delivery.text&&!previous.prompt.startsWith(delivery.text+TASK_REF_SEPARATOR)){json(res,409,{error:"clientId belongs to a different message"});return;}   // the card block under it is read afresh on a retry
@@ -6405,9 +6442,11 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // a bot copy the agent is never handed, so they are delivered exactly once.
       const reactions = ctx.pendingReactionsMeta?.(instance, deliveredText) ?? { meta: {}, consume: () => {} };
       try {
+        const options = linux ? { stillCurrent, authorityCurrent, linuxChatConfig: assigned }
+          : { stillCurrent, ...(native ? { authorityCurrent } : {}) };
         const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
-          : ctx.deliverToInstance(name, payload, { stillCurrent, ...(native ? { authorityCurrent } : {}) });
+          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, options)
+          : ctx.deliverToInstance(name, payload, options);
         delivered = await deliver(instance, {
           type: "fleet_inbound",
           content: deliveredText,

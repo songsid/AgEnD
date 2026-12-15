@@ -22,6 +22,12 @@ The screenshot uses loopback listeners for a local demonstration. For members to
 
 For terminal setup, run `agend hub init` interactively on the host. Review the settings and type `initialize` to save them. Run `agend hub handoff` to display the handoff instructions again.
 
+### Administration → This Hub → Email
+
+Under **Notification email language**, choose **Always Traditional Chinese** or **Always English** for everyone.
+Switch back to **Follow each person's Hub language (default)** to use each person's saved language again.
+The change applies to the next email.
+
 ## For everyone: connect your Fleet
 
 You need the **Hub address** from your Hub administrator, for example `hub.example.com`. Your administrator may also give you a **join code**, for example `K7QF-3M9P`.

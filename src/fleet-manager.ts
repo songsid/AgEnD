@@ -133,7 +133,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -275,7 +275,7 @@ import {
 import { isProbeableRouteTarget, type RouteTarget } from "./fleet-context.js";
 import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, loadFleetConfigSource, loadRawFleetConfigSource, DEFAULT_COST_GUARD, DEFAULT_DAILY_SUMMARY, DEFAULT_INSTANCE_CONFIG, autoGeneralInstanceConfig } from "./config.js";
 import { EventLog } from "./event-log.js";
-import { binaryProbe } from "./binary-probe.js";
+import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
 import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
@@ -434,6 +434,7 @@ import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
 import { cachedNativeModelCatalog, refreshNativeModelCatalogAfterSignIn } from "./native-model-catalog.js";
 import { shapeWebModelCatalog } from "./web-model-groups.js";
+import { pairedLinux, type FleetLinuxChat } from "./fleet-linux-chat.js";
 import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_TOOL_SET_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
 import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./native-instance-api.js";
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
@@ -524,7 +525,7 @@ import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInst
 import { codexHostSelection, saveCodexHostSelection } from "./codex-host-selection.js";
 import { codexNpmCopy, findStandaloneCodex, otherCodexCopy, retireCodexNpm, standaloneCodex, standaloneCodexUpdate } from "./codex-host-install.js";
 import { WebHostInstalls, claudeSelfUpdating, hostUpdatePlan, npmUninstallCommand, type ClaudeInstallAfter, type HostInstallMode, type HostInstallReporter, type HostInstallStart } from "./web-host-install.js";
-import { managedOpenCode2Path } from "./backend/opencode2-probe.js";
+import { managedOpenCode2Installed, managedOpenCode2Path } from "./backend/opencode2-probe.js";
 import { auditedVersion, cliUpdateView, versionOf } from "./cli-audited.js";
 import { runBeforeDeadline } from "./deadline.js";
 import { LoginWindowLock } from "./login-window-lock.js";
@@ -564,7 +565,7 @@ import { adapterRefusal, UnsupportedAdapterError } from "./adapters/select.js";
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
-import { clearPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
+import { clearPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
@@ -704,6 +705,7 @@ type ReconcileObserver = (
 import { kiroHome } from "./backend/kiro-kas-store.js";
 import { claudeSubscriptionArgs, hasClaudeEnvToken } from "./claude-env-login.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
@@ -1129,8 +1131,10 @@ const nativeHumanInputs=new WeakMap<object,{instance:string;inputId:string}>();
 const requestPayloadContinuations=new WeakMap<object,RequestContextContinuation>();
 
 export interface DeliveryOptions {
+  /** Server-captured assignment for a paired Linux dashboard send. */
+  linuxChatConfig?: object;
   /**
-   * A Windows instance only: the sender's authority after the handoff (see NativeRuntimeDeliveryOptions.authorityCurrent).
+   * The sender's authority after a remote handoff (see NativeRuntimeDeliveryOptions.authorityCurrent).
    * stillCurrent fences the handoff itself; this one is rechecked before the Windows process starts.
    */
   authorityCurrent?: () => boolean;
@@ -2375,9 +2379,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * Asked only on `barrier.arm` and the idle question, never on the tick.
    */
   private updateRequestContextOn(): boolean {
-    const live = requestContextInstalledMode(this.requestContextPolicy);
-    if (live === "active" || live === "draining") return true;
-    return updateRequestContextMode(this.dataDir) !== "off";
+    try {
+      const policy = this.requestContextPolicy;
+      const live = policy?.installedMode ? policy.installedMode() : requestContextInstalledMode(policy);
+      if (live === "active" || live === "draining") return true;
+      if (this.requestContextBoot && this.requestContextBoot.initial?.mode !== "off") return true;
+      return updateRequestContextMode(this.dataDir) !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  /** Phase 1 still needs an idle/busy answer when transactional updates are explicitly disabled. */
+  private updateIdleAnswer() {
+    return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX !== "0" && this.updateRequestContextOn());
   }
 
   private updateControlTick(): void {
@@ -2568,6 +2583,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hostAlertSettingsFailed = false;
   /** M-4276: the WSL version, read at start and once a day (each wsl.exe run is itself a Windows program WSL < 3.0.1 can spin on). */
   private wslVersionWatch: WslVersionWatch | null = null;
+  private hostMonitoringStart: NodeJS.Timeout | null = null;
+  private cancelHostMonitoringStart(): void {
+    if (this.hostMonitoringStart) clearTimeout(this.hostMonitoringStart);
+    this.hostMonitoringStart = null;
+  }
   private startHostMonitoringRuntime(): void {
     if (!this.wslVersionWatch && isWsl()) this.wslVersionWatch = new WslVersionWatch();
     this.wslVersionWatch?.start();   // once: later starts (and every single-instance start) find it running
@@ -2616,7 +2636,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     writeHostAlertSettings(this.dataDir,next);this.hostAlertConfig=next;this.hostAlertSettingsFailed=false;this.hostAlerts?.configure(this.fleetConfig?.monitoring?.enabled===true,next);return this.hostAlertSettings();
   }
   hostAlertAction(key:string,revision:number,actor:string,snoozeMs?:number):Promise<boolean>{return this.hostAlerts?.act(key,revision,actor,snoozeMs)??Promise.resolve(false);}
+  // Fleet-local receipt, separate from the backwards-compatible YAML and disposable history.
+  private monitoringSuggestionFile(): string { return join(this.dataDir, 'host-monitoring-suggestion-dismissed'); }
+  hostMonitoringSuggested(): boolean {
+    return this.hostMonitoringAvailable() && this.fleetConfig?.monitoring?.enabled === false && !existsSync(this.monitoringSuggestionFile());
+  }
+  private recordMonitoringDecision(): void {
+    atomicWriteFileSync(this.monitoringSuggestionFile(), '1\n', { mode: 0o600 });
+  }
+  dismissHostMonitoringSuggestion(): void {
+    this.recordMonitoringDecision();
+    this.needsYou?.poke();
+  }
   private hostNeedsYouItems(): import('./needs-you.js').NeedsYouItem[] {
+    if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
+      instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
     if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:'Host alerts unavailable. Open Host health.',since:0}];
     return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:`${record.level}: ${record.kind}`,since:record.openedAt,hostAlert:record}));
@@ -2638,7 +2672,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!validMonitoringDrive(nextDrive)) throw Error('invalid_monitoring_drive');
       writeHostMonitoringDrive(this.dataDir, nextDrive);
     }
+    // Persist before enabling so a successful choice survives a later YAML opt-out.
+    let recorded = false;
     try {
+      if (patch.enabled === true && this.hostMonitoringSuggested()) {
+        this.recordMonitoringDecision();
+        recorded = true;
+      }
       this.fleetConfig.monitoring = monitoringConfig({ ...monitoringConfig(previous), ...patch });
       this.saveFleetConfig([
         ...Object.entries(this.fleetConfig.monitoring).map(([key, value]) => ({ path: ['monitoring', key], value })),
@@ -2646,9 +2686,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ]);
     } catch (error) {
       this.fleetConfig.monitoring = previous;
+      if (recorded) rmSync(this.monitoringSuggestionFile(), { force: true });
       if (change) writeHostMonitoringDrive(this.dataDir, oldDrive ?? '');
       throw error;
     }
+    // A manual opt-out is already a decision. Never block turning off.
+    if (previous?.enabled && this.hostMonitoringSuggested()) {
+      try { this.recordMonitoringDecision(); }
+      catch (error) { this.logger.warn({error}, 'Could not record monitoring opt-out'); }
+    }
+    this.needsYou?.poke();
     return this.hostMonitoringSettings();
   }
 
@@ -2735,6 +2782,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Live view of lifecycle.daemons — used throughout; not deprecated. */
   get daemons() { return this.lifecycle.daemons; }
   fleetConfig: FleetConfig | null = null;
+  // Supplied by the isolated acceptance host only. No production registration.
+  private readonly fleetLinuxChat?: FleetLinuxChat;
   private fleetWindowsRuntime: FleetWindowsRuntime | null = null;
   private nativeMcpStore: NativeMcpSessions | null = null;
   readonly requestContextPendingWork = new RequestContextPendingWork();
@@ -4823,7 +4872,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               const process = this.getInstanceStatus(agent), interaction = this.getInstanceInteraction(agent);
               const reason = process === "paused" ? readPauseReason(this.getInstanceDir(agent)) : null;
               return { process, execution: this.getInstanceExecutionState(agent),
-                pauseReason: reason === "stale_auth" ? "error" : reason,
+                pauseReason: reason === "stale_auth" ? "error" : isOpenCodeLimit(reason) ? "quota" : reason,
                 waitingForApproval: interaction?.phase === "waiting" && !interaction.stale && !interaction.suspected
                   && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
             },
@@ -5111,7 +5160,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const id = binding();
     const { quotaBand } = await import("./hub/member/quota.js");
     const paused = () => this.daemons.get(agent)?.quotaPaused?.() === true
-      || this.lifecycle.isPaused(agent) && readPauseReason(this.getInstanceDir(agent)) === "quota";
+      || this.lifecycle.isPaused(agent) && ["quota","opencode2_ultra","opencode2_rate"].includes(readPauseReason(this.getInstanceDir(agent)) ?? "");
     if (!id) return { band: "unknown" };
     try {
       const snapshot = await getUsageSnapshot(false, new Set([id]));
@@ -5276,6 +5325,65 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * started): nothing settled lifts its windows then — they hold until the daemon says (Prism #4420 P2-1).
    */
   private readonly hubAnswerTurns = new Map<string, string | null>();
+
+  // Only a daemon turn signal opens this slot. No transcript, outbox or restart replay.
+  private readonly ownerNoteTurns = new Map<string, {
+    boot: string; correlation: string; deliver?: () => void;
+  }>();
+
+  ownerNoteTurn(agent: string): string | undefined {
+    const turn = this.ownerNoteTurns.get(agent);
+    if (turn && turn.boot === this.getDaemonBootId(agent) && this.hubAnswerTurns.get(agent) === turn.correlation)
+      return turn.correlation;
+  }
+
+  private ownerNoteRoute(agent: string) {
+    const cfg = this.fleetConfig?.instances[agent];
+    if (!cfg || this.isClassicInstance(agent) || subTopicOf(cfg) || this.shuttingDown
+        || !this.checkToolPermission("ipc-outbound", agent, "reply").allowed
+        || !this.checkToolPermission("ipc-outbound", agent, "hub_owner_note").allowed) return;
+    // Use the owner's configured topic, never a previous inbound chat or a caller-provided target.
+    if (this.captureWebOnlyReply(agent)) return { adapter: WEB_ONLY_REPLY_SINK, chat: "web", thread: undefined };
+    const world = this.getInstanceAdapterId(agent);
+    if (world && !this.worlds.has(world)) return;
+    const adapter = this.getAdapterForInstance(agent);
+    const chat = this.getGroupIdForInstance(agent);
+    const thread = resolveReplyThreadId(undefined, cfg);
+    if (adapter && chat && (thread || cfg.general_topic)) return { adapter, chat, thread };
+  }
+
+  queueHubOwnerNote(agent: string, boot: string, correlation: string, text: string) {
+    const turn = this.ownerNoteTurns.get(agent);
+    if (!turn || boot !== turn.boot || this.ownerNoteTurn(agent) !== correlation) return;
+    const policy = this.requestContextPolicy;
+    const route = this.ownerNoteRoute(agent);
+    if (!route) return;
+    const identity = this.webChatIdentity(agent);
+    const replaced = !!turn.deliver;
+    turn.deliver = () => {
+      const failed = () => {
+        this.logger.warn({ instance: agent }, "Hub owner note delivery failed");
+        if (this.fleetConfig?.instances[agent] && this.webChatIdentityCurrent(agent, identity))
+          this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status",
+            text: t("hubNote.failed"), ts: new Date().toISOString() });
+      };
+      try {
+        const current = this.ownerNoteRoute(agent);
+        if (policy !== this.requestContextPolicy || this.getDaemonBootId(agent) !== boot || !this.webChatIdentityCurrent(agent, identity)
+            || current?.adapter !== route.adapter || current.chat !== route.chat || current.thread !== route.thread
+            || this.hubTurnFloor(agent, "reply", {})) return failed();
+        const args = { chat_id: route.chat, text: t("hubNote.label") + "\n" + text, format: "text" };
+        const inChannel = route.adapter !== WEB_ONLY_REPLY_SINK;
+        if (!routeToolCall(route.adapter, "reply", args, route.thread, (result, error) => {
+          if (error) return failed();
+          void this.showWebReply(agent, args, undefined, identity, { buttons: null, inChannel, replyResult: result,
+            sentAs: inChannel ? { adapterId: route.adapter.id, result } : undefined }).catch(failed);
+        })) failed();
+      } catch { failed(); }
+    };
+    return { queued: true as const, replaced };
+  }
+
   /**
    * M-3660: the agent's daemon is about to write a Hub question into its idle pane: the answer turn's window opens (none for
    * a share that opted out). A window that cannot be saved still holds in memory: fail closed.
@@ -5293,7 +5401,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * hub_question_background_ended.
    */
   private hubQuestionTurnEnded(agent: string, correlationId: string, background = false): void {
-    if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    if (this.hubAnswerTurns.get(agent) === correlationId) {
+      this.hubAnswerTurns.set(agent, null);
+      const turn = this.ownerNoteTurns.get(agent);
+      this.ownerNoteTurns.delete(agent); // Consume before entering the adapter, even on failure.
+      if (turn?.correlation === correlationId) turn.deliver?.();
+    }
     // Fable #5011 F1: the subagent and the turn that writes the answer keep the question's contact limit (until answered).
     if (!background) this.hubQuestionSettledEnd(agent, correlationId);
   }
@@ -5346,6 +5459,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
     const background = typeof msg.background === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.background) ? msg.background : null;
+    if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_state") {
+      const boot = this.getDaemonBootId(agent);
+      const old = this.ownerNoteTurns.get(agent);
+      if (!cid || !boot || msg.unknown === true || msg.answerOnly === true) this.ownerNoteTurns.delete(agent);
+      else if (old?.boot !== boot || old.correlation !== cid) this.ownerNoteTurns.set(agent, { boot, correlation: cid });
+    }
     if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background); }
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
@@ -8657,7 +8776,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Called only with SDK input at the Classic ingress, never agent-supplied routing metadata. */
   private recordClassicContactInput(instance: string, msg: Pick<InboundMessage, "chatId" | "threadId" | "isBotMessage" | "attachments"> & { adapterId?: string; transportThreadId?: string }, adapter: ChannelAdapter): void {
     const room = this.contactRoom(instance);
-    if (room?.restrictedMode !== true || msg.isBotMessage || msg.chatId !== room.channelId
+    // Discord carries the guild in chatId and the channel in threadId. Telegram keeps its room in chatId.
+    const channel = adapter.type === "discord" ? msg.threadId : msg.chatId;
+    if (room?.restrictedMode !== true || msg.isBotMessage || channel !== room.channelId
       || (room.adapterId && room.adapterId !== adapter.id) || msg.adapterId !== adapter.id) return;
     const nativeThread = msg.transportThreadId ?? msg.threadId;
     const thread = nativeThread && nativeThread !== room.channelId && nativeThread.length <= 128
@@ -10234,10 +10355,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { deliveryId: delivery.deliveryId, state: delivery.state, duplicate: true, kind: delivery.kind };
     }
     const inheritedOrigin = service.origin(input.sourceInstance);
-    if (inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
-      { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
-    const sourceKey = `mcp:${input.sourceInstance}:${input.operationId}:${input.targetInstance}:${input.targetSession ?? ""}:${input.kind}`;
-    const admitted = outbox.admit({ ...input, sourceDaemonBootId, sourceKey });
+    // S-406 (M-4547 P2-1): one operation is one delivery whatever kind a retry names: a reused operationId returns the stored
+    // row (the key never carried the kind in the outbox's other admissions).
+    const sourceKey = `mcp:${input.sourceInstance}:${input.operationId}:${input.targetInstance}:${input.targetSession ?? ""}`;
+    // S-406 (M-4547 P2-1): the target inherits the sender's origin only for a delivery admitted now — never for a refused
+    // admission or a duplicate — and in the admission's own transaction (Fable #5307): if inheriting fails, nothing is
+    // admitted, so a delivery never goes out without its origin.
+    const admitted = outbox.admitWith({ ...input, sourceDaemonBootId, sourceKey }, (a) => {
+      if (a.inserted && inheritedOrigin && !service.host.legacyClassic?.(input.sourceInstance)) service.host.store.inheritOrigin(input.targetInstance,
+        { ...inheritedOrigin, chain: [...inheritedOrigin.chain, input.targetInstance] });
+    });
     if (admitted.inserted) this.quiescence?.noteAdmission(admitted.delivery.deliveryId, admitted.delivery.createdSeq);
     if (admitted.inserted) this.publishTraffic(admitted.delivery);
     if (admitted.inserted) this.logger.info({
@@ -12237,7 +12364,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const execution_state = this.getInstanceExecutionState(name);
     const interaction = this.getInstanceInteraction(name);
     const startup_phase = !this.lifecycle.isPaused(name) ? this.startupDashboard?.phase(name) : undefined;
-    return { ...(startup_phase ? { startup_phase } : {}), state: presentationState(execution_state, interaction), execution_state,
+    const quota = this.lifecycle.isPaused(name) && isOpenCodeLimit(readPauseReason(this.getInstanceDir(name)));
+    return { ...(quota ? { quota_paused:true } : {}), ...(startup_phase ? { startup_phase } : {}), state: presentationState(execution_state, interaction), execution_state,
       interaction, interaction_summary: interactionSummary(interaction) };
   }
 
@@ -13726,6 +13854,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (subTopicOf(this.fleetConfig?.instances[instanceName])) options = { ...asked, stillCurrent: () => subTopicDeliverable(this.fleetConfig, instanceName, asked) && still?.() !== false }; }
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => !this.shuttingDown && options.stillCurrent?.() !== false,requestPayloadContinuations.get(payload))) return false;
     if (this.generalLocationDeliveryHold(instanceName)) return false;
+    const target = this.fleetConfig?.instances[instanceName];
+    if (options.linuxChatConfig || pairedLinux(target)) {
+      if (!target || options.linuxChatConfig !== target || !this.fleetLinuxChat || this.shuttingDown ||
+          options.beforeInput || options.isCrossInstance || !options.stillCurrent || !options.authorityCurrent) return false;
+      return this.fleetLinuxChat.deliver(instanceName, target, payload, options.stillCurrent, options.authorityCurrent);
+    }
     if (isNativeExecInstance(this.fleetConfig?.instances[instanceName])) {
       if (options.beforeInput) return false; // no pre-input hook on the Windows runtime
       const input=nativeHumanInputs.get(payload);
@@ -13964,6 +14098,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const name = this.classicChannels?.getInstanceByChannel(data.channelId, adapterId);
       if (!name) {
         await data.respond(t("classic.no_agent_start"));
+        return;
+      }
+      if (text.trimStart().startsWith("/raw") && !this.classicChannels?.isAdmin(data.userId)) {
+        await data.respond(t("cmd.admin_required", "/raw"));
         return;
       }
       const status = this.resolveStatusEmojisFor(name, adapterId, adapter);
@@ -14552,7 +14690,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // CLI single-instance cold starts bypass startAll. Start diagnostics before
     // any lifecycle/wake work; a shutdown must not revive the stopped sampler.
-    if (!this.shuttingDown) { this.memoryPressure?.start(); this.startHostMonitoringRuntime(); }
+    if (!this.shuttingDown) {
+      this.memoryPressure?.start();
+      // Only a standalone CLI start owns diagnostics. Fleet starts (including
+      // agents launched during boot) share the deferred start below.
+      if (!this.startupMemoryDeadline && !this.startupComplete) this.startHostMonitoringRuntime();
+    }
     // Any start supersedes a pending automatic retry (it would otherwise fire
     // into a running instance — harmless, but noisy — or race this start).
     this.cancelStartupRetry(name);
@@ -15173,12 +15316,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * `/login` must see it without requiring a restart or an explicit cache
    * invalidation call. The fresh answers also refresh the shared cache that
    * `/ui/backends` reads. #1490: async and bounded, never `which` on the event loop; a probe with no answer in time
-   * counts as not installed, as the old timeout did.
+   * counts as not installed, except that OpenCode 2 keeps its last verified result.
    */
   private async probeInstalledBackends(): Promise<Set<string>> {
     const entries = Object.entries(BACKEND_INSTALLATION_INFO);
-    const found = await Promise.all(entries.map(([, info]) => binaryProbe.probe(info.binary, { fresh: true })));
-    return new Set(entries.filter((_, i) => { const r = found[i]; return r.known && r.path !== null; }).map(([backend]) => backend));
+    const found = await Promise.all(entries.map(async ([backend, info]) => {
+      if (backend === "opencode2") {
+        // The PATH deadline alone doesn't cover private installs or version
+        // checks. Bound the whole chooser lookup, retaining only prior evidence.
+        const result = await runBeforeDeadline(
+          () => this.hostInstallBinaryPresent(backend, info.binary), Date.now() + PROBE_DEADLINE_MS,
+        );
+        return result.status === "fulfilled" ? result.value : !!this.backendAvailability.get(backend)?.path;
+      }
+      const result = await binaryProbe.probe(info.binary, { fresh: true });
+      return result.known && result.path !== null;
+    }));
+    return new Set(entries.filter((_, i) => found[i]).map(([backend]) => backend));
   }
 
   /**
@@ -15621,6 +15775,36 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  private transcriptCopies?: ClaudeTranscriptCopies;
+  private copiesInFlight = 0;
+
+  private copyStore(): ClaudeTranscriptCopies {
+    return this.transcriptCopies ??= new ClaudeTranscriptCopies(this.dataDir, (agent, project, oldProfile) => {
+      if (this.copiesInFlight || !this.fleetConfig) return null;
+      const old = credentialProfileHome(this.dataDir, "claude-code", oldProfile);
+      const sameDirectory = (dir: string) => {
+        try { return realpathSync(dir) === old; } catch { return resolvePath(dir) === old; }
+      };
+      if (sameDirectory(claudeConfigDirFor(null))) return null;
+      const instances = this.cacheInstances().filter(i => i.backend === "claude-code" && i.workingDirectory
+        && claudeProjectKey(i.workingDirectory) === project);
+      const owner = instances.find(i => i.name === agent);
+      if (!owner?.claudeConfigDir || instances.some(i => i.claudeConfigDir && sameDirectory(i.claudeConfigDir))) return null;
+      // Config can lead a running agent during restart. Check launched profiles too.
+      for (const daemon of this.daemons.values()) {
+        const cfg = daemon.getConfigSnapshot();
+        if (isWindowsInstance(cfg) || (cfg.backend ?? "claude-code") !== "claude-code") continue;
+        if (resolveCredentialProfile(cfg.backend_options?.["claude-code"]) === oldProfile
+          && (!cfg.working_directory || claudeProjectKey(cfg.working_directory) === project)) return null;
+      }
+      return owner.claudeConfigDir;
+    });
+  }
+
+  accountTranscriptCopies(action: CopyAction, current: () => boolean): Promise<CopyInventory | null> {
+    return this.copyStore().run(action, () => !this.copiesInFlight && current());
+  }
+
   /**
    * #1753: a credential-profile switch, between the old CLI's stop and the new one's start. Where the backend can take
    * the conversation along (claude-code), copy it into the new profile and make it the one `--continue` picks; when that
@@ -15651,10 +15835,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { sessionId = readFileSync(join(this.getInstanceDir(name), "session-id"), "utf-8"); } catch { /* none: nothing to carry */ }
     const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
     let result: CarryResult;
+    this.copiesInFlight++;
     try {
       const workingDirectory = sw.workingDirectory ?? "";
       const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
-      const request = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      const sourceProfile = sw.from;
+      const request: import("./backend/claude-carry.js").CarryRequest = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
+      if (sw.backend === "claude-code" && sourceProfile && sw.to !== sourceProfile) {
+        request.recordSource = (path, project, session, before) =>
+          this.copyStore().remember(name, sourceProfile, project, session, path, before);
+      }
       result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
         ? await this.cacheServiceFor().withClaudeProfileSwitch({
           name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
@@ -15663,7 +15853,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         : await carryClaudeConversation(request);
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
-    }
+    } finally { this.copiesInFlight--; }
     // M-4238: Claude 2.1.339 asks, on the relaunch, whether to copy a carried conversation to the new account. Recorded
     // here, the switch AgEnD made lets that relaunch answer "Copy to <account> and continue" for exactly this account; with
     // no record (not carried, the account unknown) the question is held for a person.
@@ -17234,6 +17424,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Start all instances from fleet config */
   async startAll(configPath: string): Promise<void> {
+    this.cancelHostMonitoringStart();
     this.startupMemoryDeadline?.stop();
     const deadline: StartupMemoryDeadline = new StartupMemoryDeadline({
       current: () => this.startupMemoryDeadline === deadline && !this.shuttingDown,
@@ -17257,6 +17448,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     catch (err) { this.logger.warn({ err: (err as Error).message }, "SQLite write attribution could not be installed"); }
     try {
       await this.startAllWithinDeadline(configPath, deadline);
+      // Wait until chat startup, the dashboard, update recovery and READY have
+      // finished before opening history or taking even the first disk sample.
+      if (this.startupMemoryDeadline === deadline && this.startupComplete && !this.shuttingDown) {
+        this.hostMonitoringStart = setTimeout(() => {
+          this.hostMonitoringStart = null;
+          if (!this.startupComplete || this.shuttingDown) return;
+          try {
+            this.startHostMonitoringRuntime();
+            if (this.hostMonitoringSuggested()) this.needsYou?.poke();
+          } catch (err) {
+            this.logger.warn({ err }, "Host monitoring could not start");
+          }
+        }, 5_000);
+        this.hostMonitoringStart.unref();
+      }
     } finally {
       deadline.stop();
       if (this.startupMemoryDeadline === deadline) {
@@ -17330,7 +17536,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Must run before the first General/CLI spawn: pressure can hold startup.
     // Logs remain available even before the adapters and health listener exist.
     this.memoryPressure.start();
-    this.startHostMonitoringRuntime();
     // #2910: a web-only fleet's agents run in topic mode too (their cross-instance tools work; the dashboard is their place).
     const topicMode = daemonTopicMode(fleet);
 
@@ -18817,6 +19022,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return connection;
   }
 
+  /**
+   * S-405 (M-4547 P1-1): an external session on `instance`'s socket may take the name `sessionName` only when it is not
+   * a configured instance's — a session claiming stopped instance B's name would otherwise receive what is sent to B.
+   * Its own name (an external session reconnecting) stays free.
+   */
+  private externalSessionNameFree(sessionName: string, instance: string): boolean {
+    if (!Object.prototype.hasOwnProperty.call(this.fleetConfig?.instances ?? {}, sessionName)) return true;
+    this.logger.warn({ sessionName, instanceName: instance }, "Refused an external session claiming a configured instance's name");
+    return false;
+  }
+
   private async connectIpcToInstanceInternal(name: string): Promise<void> {
     // Close existing client to prevent socket leak on reconnect
     const existing = this.instanceIpcClients.get(name);
@@ -18866,13 +19082,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (msg.type === "mcp_ready") {
           // Register external sessions (sessionName differs from instance name)
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && sessionName !== name) {
+          if (sessionName && sessionName !== name && this.externalSessionNameFree(sessionName, name)) {
             this.sessionRegistry.set(sessionName, name);
             this.logger.info({ sessionName, instanceName: name }, "Registered external session");
           }
         } else if (msg.type === "session_disconnected") {
           const sessionName = msg.sessionName as string | undefined;
-          if (sessionName && this.sessionRegistry.has(sessionName)) {
+          // S-405: a socket ends only the sessions it registered, never another instance's.
+          if (sessionName && this.sessionRegistry.get(sessionName) === name) {
             this.sessionRegistry.delete(sessionName);
             this.logger.info({ sessionName, instanceName: name }, "Unregistered external session");
           }
@@ -18881,7 +19098,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // race where mcp_ready arrived before fleet manager connected and query_sessions
           // fired before the MCP server reconnected.
           const sender = msg.senderSessionName as string | undefined;
-          if (sender && sender !== name && !this.sessionRegistry.has(sender)) {
+          if (sender && sender !== name && !this.sessionRegistry.has(sender) && this.externalSessionNameFree(sender, name)) {
             this.sessionRegistry.set(sender, name);
             this.logger.info({ sessionName: sender, instanceName: name }, "Registered external session");
           }
@@ -20803,6 +21020,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         });
       }
       await handler(context, args, respond, {
+        ...(tool === "hub_owner_note" && typeof msg.hubCorrelation === "string" ? { hubCorrelation: msg.hubCorrelation } : {}),
         instanceName, requestId, fleetRequestId, senderSessionName, operationId, sourceDaemonBootId,
         ...(originatingCall ? { callerCurrent: () => originatingCall.current(), requestContextAdmission: originatingCall.admission } : {}),
       });
@@ -20855,7 +21073,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (restrictedRoute && Array.isArray(args.previews) && args.previews.length) { respond(null, "File previews are not available in restricted rooms; use the room's own attachments"); return; }
     let replyBookkeeping = Promise.resolve();
     const restrictedExtras = restrictedRoute || originatingCall ? {
-      ...(restrictedRoute ? { prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
+      ...(restrictedRoute ? { exactChannel: true, prepareFiles: (paths: readonly string[]) => this.prepareContactFiles(instanceName, paths),
       downloadAttachment: (id: string) => this.downloadRoomAttachment(instanceName, id) } : {}),
       replyFinished: () => replyBookkeeping,
       beforeSend: () => {
@@ -21158,6 +21376,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const here = this.webChatHistory.postsOf(row).filter(p => p.adapterId === adapterId && p.chatId === chatId && (p.threadId ?? "") === threadId);
     // An id that already is one of its copies here (its buttons message, say) stays the one the agent named.
     return here.find(p => p.messageId === id)?.messageId ?? here[0]?.messageId;
+  }
+
+  captureWebOnlyReply(instance: string) {
+    if (!this.isWebOnlyFleet() || this.worlds.size || !Object.hasOwn(this.fleetConfig!.instances, instance)
+        || this.isClassicInstance(instance)) return;
+    const identity = this.webChatIdentity(instance);
+    return {
+      adapter: WEB_ONLY_REPLY_SINK,
+      delivered: (args: Record<string, unknown>, result: unknown) => {
+        void this.afterReplyRouted(instance, args, instance, null, false, undefined, identity, result);
+      },
+    };
   }
 
   captureReplyPreview(instance: string, args: Record<string, unknown>): ((result: unknown) => void) | undefined {
@@ -24491,6 +24721,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** Drop event/activity rows older than the retention window. Best-effort. */
   private pruneEventLog(): void {
+    void this.copyStore().expire().catch(() => this.logger.warn("Claude transcript holding folder unavailable"));
     try {
       this.eventLog?.prune(FleetManager.EVENT_LOG_RETENTION_DAYS);
     } catch (err) {
@@ -25470,7 +25701,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
-        usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
+        usageHold: isOpenCodeLimit(pauseReason)
+          ? { model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : "OpenCode 2", since: pausedAt ?? 0 }
+          : this.daemons.get(name)?.usageHold?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),
@@ -27747,7 +27980,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** CLI-owned dialogs need the owning adapter's fleet admin; ordinary agent questions follow conversation access. */
   protected mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
     if (entry.remoteCard?.requiresAdmin) return this.isFleetAdmin(userId, entry.adapterId);
-    if (this.classicChannels?.getChannelIdByInstance(entry.instanceName) === entry.chatId) return true;
+    // The nonce records notifyAlert's canonical address, including Discord's guild/channel pair.
+    const channel = entry.adapter.type === "discord" ? entry.threadId : entry.chatId;
+    if (channel && this.classicChannels?.getChannelIdByInstance(entry.instanceName) === channel) return true;
     const am = this.worlds.get(entry.adapterId)?.accessManager ?? this.accessManager;
     return !am || am.isAllowed(userId);
   }
@@ -27816,6 +28051,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // By place, whichever of the fleet's bots received the reply (a sibling's copy can arrive first, #2680 review), on
       // the post's own platform; who may answer is judged by the post's world (mayAnswerRemoteCard), as Needs you does.
       if (entry.chatId !== msg.chatId || entry.messageId !== msg.replyTo || entry.adapter.type !== msg.source) continue;
+      if (msg.source === "discord" && entry.threadId !== msg.threadId) continue;
       if (!msg.userId || !this.mayAnswerRemoteCard(msg.userId, entry)) return false;   // not theirs to answer: it is just a message
       const action = remoteCardAction("text", msg.text ?? "");
       if (!action) return false;
@@ -29516,11 +29752,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
-    renewOnRefresh?: boolean; needsUsageSignin?: boolean;
+    renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean;
   } {
     switch (this.usageRefreshAction(row)) {
       case "renew": return { ...row, renewOnRefresh: true };
       case "missing": return { ...row, needsUsageSignin: true };
+      case "mismatch": return { ...row, usageSigninMismatch: true };
       default: return row;
     }
   }
@@ -29529,8 +29766,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    return rows.map(row => this.usagePanelRow(row));
+    return this.withOpenCodeAllowance(rows.map(row => this.usagePanelRow(row)));
   }
+
+  private withOpenCodeAllowance(visible: import("./usage/providers.js").ProviderUsage[]) {
+    // Only the explicitly identified Google plan. Never attribute a generic 429
+    // to this account or mix the observation into cached subscription readings.
+    if (this.activeBackendBindings().some(([name,backend]) => backend === "opencode2" &&
+        this.lifecycle.isPaused(name) && readPauseReason(this.getInstanceDir(name)) === "opencode2_ultra")) {
+      visible.push({ id:"opencode2-ultra", name:"Google AI Ultra", backend:"opencode2", status:"error", metrics:[],
+        error:t("usage.error.opencode2_ultra"), errorI18n:{key:"usage.error.opencode2_ultra"},
+        hint:t("opencode2.wake_limit"), hintI18n:{key:"opencode2.wake_limit"} });
+    }
+    return visible;
+  }
+
+  readonly usageRefreshContext = usageRefreshContext;
 
   async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
@@ -29703,6 +29954,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       releaseStarts();if(!ownClaim)this.loginWindow.release(claim);this.accountWriters.delete(writerLife);writerFinished();
       if(committed){this.forgetSignInIdentities();this.usageAfterSignIn();broadcastSseEvent(this.sseClients,"backend_login",{},()=>{});}
     }
+  }
+
+  claudeSetupTokenNotifier(actor: CredentialActor, browser: string): SetupTokenOwner["notify"] {
+    const adapter = this.adapters.get(actor.adapterId);
+    if (!adapter?.sendDirect || (adapter.type !== "discord" && adapter.type !== "telegram")) return;
+    return async (phase, profile) => {
+      const message = t(phase === "started" ? "web.claude_token_started" : "web.claude_token_saved",
+        profile ?? t("web.claude_token_default"), browser, new Date().toISOString());
+      // Keep the original recipient and adapter. Never fall back to a room.
+      const send = () => withinBudget(adapter.sendDirect!(actor.userId, message,
+        { disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 5_000);
+      if (phase === "started") {
+        await send();
+        return;
+      }
+      try { await send(); } catch {
+        try { await send(); } catch { this.logger.warn("Claude token replacement completion DM unavailable"); }
+      }
+    };
   }
 
   private claudeSetupTokensInstance: ClaudeSetupTokens | null = null;
@@ -31066,8 +31336,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return (await this.locateBinaryOnLoginShell(binary)) ?? (await this.locateInstalledBackend(backend));
   }
 
-  /** Whether this backend's CLI is on the fleet's PATH (what `/login` installs when it is not). */
+  /** Whether the fleet can find this CLI, including a managed installation outside PATH. */
   isCliInstalled(backend: string): boolean {
+    if (backend === "opencode2") {
+      const verified = this.backendAvailability.get(backend)?.path;
+      if (managedOpenCode2Installed()) return true;
+      if (!verified || verified === managedOpenCode2Path()) return false;
+      try { accessSync(verified, fsConstants.X_OK); return statSync(verified).isFile(); } catch { return false; }
+    }
     const info = BACKEND_INSTALLATION_INFO[backend];
     const selected = backend === "codex" ? codexHostSelection(this.dataDir) : null;
     if (selected) {
@@ -31088,7 +31364,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async hostInstallBinaryPresent(backend: string, binary: string): Promise<boolean> {
-    if (backend === "opencode2") return !!await resolveBackendBinary(backend);
+    if (backend === "opencode2") {
+      const path = await resolveBackendBinary(backend);
+      return path === undefined ? !!this.backendAvailability.get(backend)?.path : path !== null;
+    }
     if (backend === "codex" && codexHostSelection(this.dataDir)) return !!await resolveBackendBinary("codex");
     return checkBinaryInstalledAsync(binary);
   }
@@ -33805,9 +34084,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let strategy: "runtime" | "restart" | "unsupported" = "unsupported";
     let supported: string[] = [];
     try {
-      const backend = createBackend(backendName, this.getInstanceDir(instanceName));
-      strategy = backend.getEffortStrategy?.() ?? "unsupported";
-      supported = backend.getEffortLevels?.() ?? [];
+      if (backendName === "opencode2") {
+        // Apply against the same model-specific list shown by Settings.
+        ({ strategy, levels: supported } = this.instanceEffortMetadata(instanceName));
+      } else {
+        const backend = createBackend(backendName, this.getInstanceDir(instanceName));
+        strategy = backend.getEffortStrategy?.() ?? "unsupported";
+        supported = backend.getEffortLevels?.() ?? [];
+      }
     } catch { /* treated as unsupported below */ }
 
     if (strategy === "unsupported" || supported.length === 0) {
@@ -33828,6 +34112,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.fleetConfig?.instances[instanceName]) {
       (this.fleetConfig.instances[instanceName] as { effort?: string }).effort = applied;
       this.saveFleetConfig();
+    } else if (!this.classicChannels?.setEffortByInstance(instanceName, applied)) {
+      return t("effort.persist_failed", instanceName);
     }
 
     // M-3180: a CLI with a verified in-session switch (CLI_RUNTIME_SWITCH) — typed when it can be, confirmed, else restarted.
@@ -33869,7 +34155,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * M-4467: one Claude agent's effort, for its running session only — never the profile's default. The daemon changes it
    * through the CLI's picker when the pane is idle (a turn is never interrupted) and says whether the CLI's statusline
-   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort (fleet.yaml holds it). A
+   * confirmed it. Not confirmed: the agent restarts when it is idle and launches with the effort saved in fleet.yaml or classicBot.yaml. A
    * reply waits CLAUDE_EFFORT_REPLY_MS: an agent busy longer is told it takes effect at its next idle, and the change (or
    * its restart) finishes then.
    */
@@ -33877,7 +34163,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return t("effort.not_running", instanceName);
     const pin = opts?.current ?? this.lifecyclePin(instanceName);
-    const saved = !!this.fleetConfig?.instances[instanceName];            // the launch carries it (a ClassicBot room's does not)
+    const saved = !!this.fleetConfig?.instances[instanceName]
+      || this.classicChannels?.getAll().some(room => room.instanceName === instanceName && room.effort === level);
     const id = `effort-${randomUUID()}`;
     const outcome = new Promise<Record<string, unknown>>(resolve => {
       this.runtimeSwitchWaiters.set(id, r => resolve(r as unknown as Record<string, unknown>));
@@ -35022,6 +35309,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.requestContextCollectionTimer = undefined;
     this.requestContextAdmission?.changed();
     try { this.updateCard?.close(); } catch { /* stopping */ }
+    this.cancelHostMonitoringStart();
     this.hostMonitor?.stop(); this.wslVersionWatch?.stop();
     this.stopQuotaObserver?.(); this.stopQuotaObserver = null;
     const quotaNoticesStopped = this.quotaNotices?.stop();
@@ -38327,7 +38615,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const asked = updateIdleRequest(gateVia, !!gatewayRequestContext(req));
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-        res.end(JSON.stringify(fleetIdleAnswer(this.updateBarrierSnapshot(), this.updateRequestContextOn())));
+        res.end(JSON.stringify(this.updateIdleAnswer()));
         return;
       }
 

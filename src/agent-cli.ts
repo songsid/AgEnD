@@ -239,6 +239,10 @@ async function main(): Promise<void> {
 
   switch (op) {
     // Channel
+    case "hub-owner-note":
+      if (rest.length !== 1) die('agend-agent hub-owner-note "<text>"');
+      args = { text: rest[0] };
+      break;
     case "reply": {
       // --sticker <id> (repeatable, up to 3; #1226) may come anywhere; the rest is <text> [files…].
       const { flags, positional } = splitFlags(rest, ["--sticker", "--previews"]);
