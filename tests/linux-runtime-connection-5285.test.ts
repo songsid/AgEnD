@@ -111,6 +111,8 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       linux.approve(machineId, runtimeClaimFingerprint(pair.claimSecret));
       const result = linux.claim({ platform: "linux", machineId, claimSecret: pair.claimSecret });
       if (result.status !== "approved") throw Error("fixture-approval");
+      // Keep this extensionless Node fixture on CommonJS even inside an ESM TMPDIR.
+      writeFileSync(join(home, "package.json"), '{"type":"commonjs"}');
       const executable = join(home, "fixture-only");
       const recording = readFileSync(join(fixtures, "codex-0.177.4.jsonl"), "utf8");
       writeFileSync(executable, "#!" + process.execPath + "\n" +
