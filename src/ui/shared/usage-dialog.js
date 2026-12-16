@@ -130,11 +130,12 @@ function keepWait(previous, next) {
 }
 
 // Keep this outside the clickable compact row. Details must work without hover.
-function ReadDetails({ row, wait, reveal }) {
+function ReadDetails({ row, wait, reveal, notice }) {
   const r = row.read;
   if (!r) return null;
   const source = r.source === "none" ? "" : t("usagePanel." + r.source);
-  const result = r.result === "waiting" ? (wait ? r.reason : "noReading")
+  const result = notice === "usagePanel.newRecord" ? "read" : notice === "usagePanel.unchanged" ? "unchanged"
+    : r.result === "waiting" ? (wait ? r.reason : "noReading")
     : r.result === "busy" ? "inProgress" : r.result === "record" ? "read" : r.result;
   const summary = [source, t("usagePanel." + result)].filter(Boolean);
   if (wait && r.result !== "waiting") summary.push(t("usagePanel." + r.reason));
@@ -601,7 +602,7 @@ export function UsageBody({ owner }) {
         setData(previous => force ? d : keepWait(previous, d)); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
-          return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
+          return row && (!notice.reading || (!force && notice.reading === readingKey(row))) && !notice.failed &&
             (notice.renewal !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
         if (force) for (const row of d.providers) {
@@ -666,7 +667,7 @@ export function UsageBody({ owner }) {
     const cost = t("usagePanel.cost");
     const label = t("usagePanel.renew");
     const wait = remaining(p, now);
-    return html`<${ReadDetails} row=${p} wait=${wait} reveal=${feedback.has(p.id)} />
+    return html`<${ReadDetails} row=${p} wait=${wait} reveal=${feedback.has(p.id)} notice=${feedback.get(p.id)?.message} />
       ${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
       <div class="u-account-renew note">
         <button type="button" class="btn btn-sm" disabled=${busy.has(p.id) || wait > 0}
