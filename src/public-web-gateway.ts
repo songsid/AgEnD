@@ -204,7 +204,7 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
  * token. Passed on the fixed (named) link only; the quick tunnel refuses it.
  */
 const INBOX_PATH = "/mcp/fleet/events";
-const TICKET_PATH = INBOX_PATH + "/ticket";
+const TICKET_PATH = "/mcp/fleet/events/ticket";
 export function isPublicMuseDoorRoute(method: string, path: string): boolean {
   return method === "POST" && (path === "/mcp/fleet" || path === TICKET_PATH);
 }
