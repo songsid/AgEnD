@@ -64,6 +64,16 @@ describe("Codex usage failures and login expiry", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a non-Codex usage HTTP 401 classified as rejected", async () => {
+    const row: ProviderUsage = {
+      id: "claude", name: "Claude", status: "error", metrics: [],
+      error: "Usage request failed (HTTP 401).", errorI18n: { key: "usage.error.http", args: [401] },
+    };
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
+    expect(rejectedUsageProviderIds(await getUsageSnapshot())).toEqual([row.id]);
+    expect(usageReadsRejected(row.id)).toBe(true);
+  });
+
   it("a profile's expired access token: the same fix, and the request isn't made", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
