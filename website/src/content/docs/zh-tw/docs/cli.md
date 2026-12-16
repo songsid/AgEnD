@@ -29,7 +29,7 @@ agend update
 agend reload
 ```
 
-新增的 instance 會啟動、移除的會停止、改過設定的就地套用。
+在頻道模式下會像啟動時一樣為新增的 Agent 建立缺少的頻道。新增的 Agent 會啟動，移除的會停止，改過設定的會就地套用。
 
 ## Fleet
 

@@ -26,28 +26,32 @@ import { acquireInstallLock, type InstallLock } from "../src/install-lock.js";
 const REPO = join(import.meta.dirname, "..");
 const lockReaders = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; parse(t: string): unknown; holderState(l: unknown, d: unknown): string };
 const roots: string[] = [];
+// Liveness is simulated through deps.alive. Stay outside Linux's allocatable
+// PID range so the independent native ownership probe cannot find a host process.
+const MOCK_FLEET_PID = 2_000_000_001;
 /** M-3805: every install the installer runs allows its own scripts (npm 12 skips them otherwise). */
 const ALLOW = "--allow-scripts=@songsid/agend";
 afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
 
-function release(dir: string, version: string, opts: { brokenVersion?: string } = {}): string {
+function release(dir: string, version: string, opts: { brokenVersion?: string; exitVersion?: number } = {}): string {
   const pkg = join(dir, `src-${version}`);
-  mkdirSync(join(pkg, "bin"), { recursive: true });
   mkdirSync(join(pkg, "launcher"), { recursive: true });
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: { agend: "bin/agend", "agend-install": "launcher/agend-install.cjs" } }));
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@songsid/agend", version, bin: { agend: "launcher/agend", "agend-install": "launcher/agend-install.cjs" } }));
   // The fake agend: its version, and a log of the service calls the installer makes through it.
-  writeFileSync(join(pkg, "bin", "agend"), `#!/bin/sh
-[ "$1" = "--version" ] && { echo ${opts.brokenVersion ?? version}; exit 0; }
+  writeFileSync(join(pkg, "launcher", "agend"), `#!/bin/sh
+[ "$1" = "--version" ] && { ${opts.exitVersion ? `exit ${opts.exitVersion}` : `echo ${opts.brokenVersion ?? version}; exit 0`}; }
 echo "$*" >> "\${AGEND_HOME}/agend-calls.log"
 exit 0
 `);
-  chmodSync(join(pkg, "bin", "agend"), 0o755);
+  chmodSync(join(pkg, "launcher", "agend"), 0o755);
   cpSync(join(REPO, "launcher", "fleet-service-owner.cjs"), join(pkg, "launcher", "fleet-service-owner.cjs"));
+  cpSync(join(REPO, "launcher", "launchd-session-type.cjs"), join(pkg, "launcher", "launchd-session-type.cjs"));
   cpSync(join(REPO, "launcher", "agend-install.cjs"), join(pkg, "launcher", "agend-install.cjs"));
   cpSync(join(REPO, "launcher", "private-home.cjs"), join(pkg, "launcher", "private-home.cjs"));
   cpSync(join(REPO, "launcher", "npm-allow-scripts.cjs"), join(pkg, "launcher", "npm-allow-scripts.cjs"));   // M-3805
   cpSync(join(REPO, "launcher", "npm-global-prefix.cjs"), join(pkg, "launcher", "npm-global-prefix.cjs"));   // M-3806
   cpSync(join(REPO, "launcher", "install-admission.cjs"), join(pkg, "launcher", "install-admission.cjs"));   // the lock's process readers
+  cpSync(join(REPO, "launcher", "stable-agend-path.cjs"), join(pkg, "launcher", "stable-agend-path.cjs"));
   chmodSync(join(pkg, "launcher", "agend-install.cjs"), 0o755);
   const packed = spawnSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: pkg, encoding: "utf8", env: npmEnv(dir) });
   if (packed.status !== 0) throw new Error(`npm pack: ${packed.stderr}`);
@@ -90,7 +94,7 @@ function scratch() {
   const root = mkdtempSync(join(tmpdir(), "agend-2264-")); roots.push(root);
   const home = join(root, "agend-home"); mkdirSync(home, { recursive: true });
   mkdirSync(join(root, "prefix"), { recursive: true });
-  mkdirSync(join(root, "user-home"), { recursive: true });
+  mkdirSync(join(root, "user-home"), { recursive: true, mode: 0o700 });
   const npm = (args: string[], env: NodeJS.ProcessEnv = npmEnv(root, home)) => spawnSync("npm", args, { encoding: "utf8", env, timeout: 120_000 });
   const pkgDir = join(root, "prefix", "lib", "node_modules", "@songsid", "agend");
   const bin = join(root, "prefix", "bin", "agend");
@@ -143,7 +147,12 @@ describe("#2264 the user's interrupted update, with real npm", { timeout: 240_00
     const run = s.npm(["exec", "--yes", "--package", v2, "--", "agend-install", "--upgrade", "--spec", v2]);
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(s.version()).toBe("2.0.0");
-    expect(readlinkSync(s.bin)).toContain("@songsid/agend/bin/agend");
+    expect(readlinkSync(s.bin)).toContain("@songsid/agend/launcher/agend");
+    if ((process.getuid?.() ?? 0) > 0 && ["linux", "darwin"].includes(process.platform)) {
+      const shortcut = join(s.root, "user-home", ".local/bin/agend");
+      expect(realpathSync(shortcut)).toBe(realpathSync(s.bin));
+      expect(existsSync(join(s.root, "user-home", ".profile"))).toBe(false);
+    }
     expect(existsSync(sibling), "npm's sibling is out of the way").toBe(false);
     expect(readdirSync(dirname(s.pkgDir)).filter(n => n.startsWith(".agend-"))).toEqual([]);
     // Nothing is deleted: the lock, the partial new package, npm's retired bin link — kept in quarantine as evidence.
@@ -249,6 +258,41 @@ describe("#2264 the user's interrupted update, with real npm", { timeout: 240_00
     const marker = JSON.parse(readFileSync(join(s.home, "update-in-progress.json"), "utf8"));
     expect(marker.progress.stage).toBe("failed");
     expect(marker.progress.error).toMatch(/reports 0\.0\.0, not v2\.0\.0; v1\.0\.0 was reinstalled and runs/);
+  });
+
+  it("S-404: no runnable agend and failed online reinstall keeps the preimage and names it (recovery order unchanged)", () => {
+    const s = scratch();
+    const v1 = release(s.root, "1.0.0"), broken = release(s.root, "2.0.0", { exitVersion: 1 });
+    expect(s.npm(["install", "-g", v1]).status).toBe(0);
+    withUnit(s.root);
+    writeFileSync(join(s.home, "update-in-progress.json"), JSON.stringify({ startedAt: Date.now(), pid: 999999, progress: { operation: "update", stage: "downloading", target: { adapterId: "t", chatId: "1", messageId: "2" } } }));
+    const missingPrevious = join(s.root, "missing-previous-1.0.0.tgz");
+    const run = s.npm(["exec", "--yes", "--package", broken, "--", "agend-install", "--spec", broken, "--previous-spec", missingPrevious]);
+    expect(run.status).toBe(1);
+    // Online reinstall of previous was still attempted first (recovery order unchanged).
+    expect(run.stdout + run.stderr).toContain("missing-previous-1.0.0.tgz");
+    const rbRoot = join(s.root, "prefix", ".agend-rollback");
+    const keptDirs = existsSync(rbRoot) ? readdirSync(rbRoot) : [];
+    expect(keptDirs).toHaveLength(1);
+    const keptDir = join(rbRoot, keptDirs[0]!);
+    expect(existsSync(join(keptDir, "kept.txt"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(keptDir, "agend", "package.json"), "utf8")).version).toBe("1.0.0");
+    expect(run.stdout).toContain(`the previous package is kept in ${keptDir}`);
+    const marker = JSON.parse(readFileSync(join(s.home, "update-in-progress.json"), "utf8"));
+    expect(marker.progress.stage).toBe("failed");
+    expect(marker.progress.error).toContain(`v1.0.0 could not be put back; the previous package is kept in ${keptDir}`);
+  });
+
+  it("S-404 control: when online reinstall succeeds after a broken update, the preimage is cleaned up", () => {
+    const s = scratch();
+    const v1 = release(s.root, "1.0.0"), broken = release(s.root, "2.0.0", { exitVersion: 1 });
+    expect(s.npm(["install", "-g", v1]).status).toBe(0);
+    withUnit(s.root);
+    const run = s.npm(["exec", "--yes", "--package", broken, "--", "agend-install", "--spec", broken, "--previous-spec", v1]);
+    expect(run.status).toBe(1);
+    expect(s.version()).toBe("1.0.0");
+    const rbRoot = join(s.root, "prefix", ".agend-rollback");
+    expect(existsSync(rbRoot) ? readdirSync(rbRoot) : []).toEqual([]);
   });
 
   it("a live installer's lock is respected (the only thing the lock still does): nothing is installed, the chat is told", () => {
@@ -550,9 +594,9 @@ describe("#2264 review (Prism r1 P1): the service stays under the manager it has
     ["the launchd job", r => { mkdirSync(join(r.userHome, "Library", "LaunchAgents"), { recursive: true }); writeFileSync(join(r.userHome, "Library", "LaunchAgents", "com.agend.fleet.plist"), "<plist/>"); }],
   ];
   it.each(cases)("%s, fleet running: `install --no-activate`, then `restart --yes` — never a plain `install` that writes and starts a user unit", (_name, setup) => {
-    const r = unitRig({ live: [9191] });
+    const r = unitRig({ live: [MOCK_FLEET_PID] });
     setup(r);
-    writeFileSync(join(r.home, "fleet.pid"), "9191");
+    writeFileSync(join(r.home, "fleet.pid"), String(MOCK_FLEET_PID));
     expect(installer.main(spec(), r.deps)).toBe(0);
     expect(r.calls.filter(c => c.startsWith("agend"))).toEqual(["agend install --no-activate", "agend restart --yes", "agend shortcuts --hint"]);
   });
@@ -924,8 +968,8 @@ describe("M-3302 (#4146): the installer waits, bounded, while another npm change
 
   it("an npm that starts during AgEnD's install is waited for again before the fleet is restarted", () => {
     let after = 0;
-    const { r, order } = rig((_poll, installed) => installed && ++after <= 2, { live: [9191] });
-    writeFileSync(join(r.home, "fleet.pid"), "9191");
+    const { r, order } = rig((_poll, installed) => installed && ++after <= 2, { live: [MOCK_FLEET_PID] });
+    writeFileSync(join(r.home, "fleet.pid"), String(MOCK_FLEET_PID));
     mkdirSync(join(r.userHome, ".config", "systemd", "user"), { recursive: true });
     writeFileSync(join(r.userHome, ".config", "systemd", "user", "com.agend.fleet.service"), "[Service]\n");
     expect(installer.main(spec(true), r.deps)).toBe(0);

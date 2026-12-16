@@ -272,6 +272,7 @@ function Request-Reboot([string]$why) {
     }
     Write-Info "用別的帳號登入不會接續：進度和自動接續只記在「$account」底下。"
     $reboot = Read-Host "  按 Enter 立刻重新開機；輸入 n 再按 Enter 先不重開"
+    if (Get-Command Remove-WslScriptDir -ErrorAction SilentlyContinue) { Remove-WslScriptDir }
     if ($reboot -notmatch '^\s*[nN]') { Restart-Computer -Force }
     if ($registered) { Write-Info "好的。之後你自己重新開機，登入後一樣會自動繼續。" }
     exit 0
@@ -941,8 +942,9 @@ function Invoke-LoginStage($backends) {
             Write-Host ""
             $loginFile, $loginWsl = New-WslScriptFile (Get-LoginScript $b.Key)
             # 登入程式直接接在這個視窗上；不能在函式裡直接執行 wsl，它的輸出會進到函式的回傳值。
-            try { Start-Process -FilePath 'wsl.exe' -NoNewWindow -Wait -ArgumentList (Join-ProcessArguments @('-d', $UBUNTU_DISTRO, '-u', 'root', '--exec', 'bash', $loginWsl)) } catch { }
-            Remove-Item -LiteralPath $loginFile -Force -ErrorAction SilentlyContinue
+            try { Start-Process -FilePath 'wsl.exe' -NoNewWindow -Wait -ArgumentList (Join-ProcessArguments @('-d', $UBUNTU_DISTRO, '-u', 'root', '--exec', 'bash', $loginWsl)) } catch { } finally {
+                Remove-Item -LiteralPath $loginFile -Force -ErrorAction SilentlyContinue
+            }
             if (Test-WslLogin $b.Key) {
                 Write-Ok ("{0} 登入成功" -f $b.Name)
                 $loggedIn = $true
@@ -2210,10 +2212,50 @@ function ConvertTo-WslScriptPath([string]$File, [string]$Distro) {
     }
     return $path
 }
+# Per-run GUID staging directory under ProgramData: created new (never reused) so another local
+# account cannot pre-create it and rewrite root WSL step scripts (S-402).
+function New-WslScriptDirName { return ('AgEnD-install-' + [Guid]::NewGuid().ToString('N')) }
+function Get-WslScriptDir {
+    if (-not $env:ProgramData) { throw 'ProgramData environment variable is not set; cannot stage WSL step scripts.' }
+    if ($script:WslScriptDir) {
+        $parent = Split-Path -Parent $script:WslScriptDir
+        if ($parent -eq $env:ProgramData) {
+            try {
+                $existing = Get-Item -LiteralPath $script:WslScriptDir -Force -ErrorAction Stop
+                if ($existing.PSIsContainer -and -not ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    return $script:WslScriptDir
+                }
+            } catch { }
+        }
+        $script:WslScriptDir = $null
+    }
+    $dir = Join-Path $env:ProgramData (New-WslScriptDirName)
+    if (Test-Path -LiteralPath $dir) { throw "Refusing to reuse existing installer step directory: $dir" }
+    $created = New-Item -ItemType Directory -Path $dir -ErrorAction Stop
+    if ($created.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to use symlink or reparse point for installer step directory: $dir"
+    }
+    $script:WslScriptDir = $dir
+    return $dir
+}
+function Remove-WslScriptDir {
+    $dir = $script:WslScriptDir
+    if (-not $dir) { return }
+    $script:WslScriptDir = $null
+    if ($dir -notmatch '[\\/]AgEnD-install-[a-f0-9]{32}$') { return }
+    try {
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    } catch { return }
+    # Keep an unconfirmed cancellation receipt so the next run's Assert-NoPendingWslCancellation still sees it.
+    $pendingCancel = @(Get-ChildItem -LiteralPath $dir -Filter 'step-*.sh.cancel' -ErrorAction SilentlyContinue |
+        Where-Object { -not (Test-Path -LiteralPath ($_.FullName + '.done')) })
+    if ($pendingCancel.Count -gt 0) { return }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
 # LF, UTF-8 without BOM. Remove the unused file if conversion fails before any Linux step starts.
 function New-WslScriptFile([string]$Script, [string]$Distro = $UBUNTU_DISTRO) {
-    $dir = Join-Path $env:ProgramData 'AgEnD-install'
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $dir = Get-WslScriptDir
     $file = Join-Path $dir ('step-' + [Guid]::NewGuid().ToString('N') + '.sh')
     try {
         [IO.File]::WriteAllText($file, ($Script -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
@@ -2267,6 +2309,15 @@ function Assert-NoPendingWslCancellation {
     $keep = @([IO.File]::ReadAllLines($ProgressFile) | Where-Object { -not $_.StartsWith('PENDING_WSL_CANCEL=') })
     [IO.File]::WriteAllLines($ProgressFile, $keep)
     foreach ($suffix in @('', '.boot', '.done', '.done.tmp')) { Remove-Item -LiteralPath ($pending + $suffix) -Force -ErrorAction SilentlyContinue }
+    $pendingDir = Split-Path -Parent $pending
+    if ($pendingDir -match '[\\/]AgEnD-install-[a-f0-9]{32}$' -and $pendingDir -ne $script:WslScriptDir) {
+        try {
+            $dirItem = Get-Item -LiteralPath $pendingDir -Force -ErrorAction Stop
+            if ($dirItem.PSIsContainer -and -not ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $pendingDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
 }
 function Invoke-WslStep {
     param([string]$Label, [string]$Usually, [string]$Script, [double]$UpperMinutes = 0, [scriptblock]$OnLine = $null, [int]$TimeoutSeconds = 1800, [int]$NoProgressSeconds = 300, [string]$Distro = $UBUNTU_DISTRO, [string]$User = $AGEND_USER)
@@ -2456,6 +2507,8 @@ if ($identityMismatch) {
     Write-InstallIdentityMismatch $identityMismatch
     Read-Host "按 Enter 結束"; exit 1
 }
+
+try {
 
 # 使用這個視窗的小提醒（#1853：不熟主控台的人最常卡在這幾件事）
 Write-Host "  ── 使用這個視窗前，先看這幾點 ──" -ForegroundColor Yellow
@@ -3003,3 +3056,6 @@ if (-not (Invoke-OpenDashboard $UBUNTU_DISTRO $AGEND_USER -BackendSignins $brows
 
 Read-Host "按 Enter 結束"
 if (-not $script:InstallerReady -or $missingBackends.Count -gt 0) { exit 1 }
+} finally {
+    Remove-WslScriptDir
+}
