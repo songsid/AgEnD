@@ -121,7 +121,7 @@ function inTree(dir: string): boolean {
  * Run `fn` on `dir` opened as a directory and checked to be the in-tree one: removals go through the open directory
  * where the platform allows it, so a parent swapped for a link afterwards cannot redirect them (as sweepOrphanedUploads).
  */
-function withPinnedDir<T>(dir: string, fallback: T, fn: (anchor: string, stillPinned: () => boolean) => T): T {
+function* withPinnedDir<T>(dir: string, fallback: T, fn: (anchor: string, stillPinned: () => boolean) => Generator<void, T>): Generator<void, T> {
   let fd: number | null = null;
   try {
     if (!inTree(dir)) return fallback;
@@ -135,7 +135,7 @@ function withPinnedDir<T>(dir: string, fallback: T, fn: (anchor: string, stillPi
       const now = lstatSync(dir);
       return now.isDirectory() && now.dev === pinned.dev && now.ino === pinned.ino && inTree(dir);
     };
-    return fn(anchor, stillPinned);
+    return yield* fn(anchor, stillPinned);
   } catch { return fallback; } finally { if (fd !== null) try { closeSync(fd); } catch { /* closed */ } }
 }
 
@@ -155,7 +155,7 @@ function snapshotsIn(anchor: string): Array<{ id: string; name: string; size: nu
 
 /** Remove the oldest snapshots until `incoming` more bytes fit under `maxBytes`; the ids removed. */
 export function makeRoom(dir: string, incoming: number, maxBytes: number): string[] {
-  return withPinnedDir(dir, [] as string[], (anchor, stillPinned) => {
+  const steps = withPinnedDir(dir, [] as string[], function* (anchor, stillPinned) {
     const all = snapshotsIn(anchor);
     let total = all.reduce((n, s) => n + s.size, 0);
     const evicted: string[] = [];
@@ -168,6 +168,7 @@ export function makeRoom(dir: string, incoming: number, maxBytes: number): strin
     }
     return evicted;
   });
+  return finish(steps);
 }
 
 /**
@@ -175,9 +176,21 @@ export function makeRoom(dir: string, incoming: number, maxBytes: number): strin
  * holds (`held`), and every temp file a stopped copy left. Nothing but our own names is touched. How many were removed.
  */
 export function sweepReplySnapshots(dir: string, held: ReadonlySet<string>): number {
-  return withPinnedDir(dir, 0, (anchor, stillPinned) => {
+  return finish(sweepReplySnapshotSteps(dir, held));
+}
+
+function finish<T>(steps: Generator<void, T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Keep the directory pinned over yields. Closing the iterator releases it on shutdown. */
+export function sweepReplySnapshotSteps(dir: string, held: ReadonlySet<string>): Generator<void, number> {
+  return withPinnedDir(dir, 0, function* (anchor, stillPinned) {
     let removed = 0;
     for (const name of readdirSync(anchor)) {
+      yield;
       const m = SNAPSHOT_NAME.exec(name);
       if (!(m && !held.has(m[1]!)) && !TMP_NAME.test(name)) continue;
       try {

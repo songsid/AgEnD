@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.348
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /scratch/rig-m4644/audit348/w/a-much-longer-agent-working-folder/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Make auto mode your default permission mode?
+
+  Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and
+  prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+
+  ❯ Yes, set auto mode as my default permission mode
+    No, keep manual mode
+
+  enter to confirm · esc to decline

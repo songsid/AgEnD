@@ -16,6 +16,7 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("hubPeoplePaste", {
   en: {
+    directory: "From the organization directory", unavailable: "Account unavailable",
     open: "Paste a list", label: "Names, accounts or emails", hint: "Type or paste names, accounts or emails, separated by commas, semicolons or new lines.",
     find: "Find these people", finding: "Looking them up…", cancel: "Cancel", back: "Edit the list",
     tookFirst: "Took the first 50. {0} more were left in the box.",
@@ -29,6 +30,7 @@ register("hubPeoplePaste", {
     alreadyRoom: "Already in this room", alreadyTeam: "Already in this team", alreadyListed: "Already on the list",
   },
   "zh-TW": {
+    directory: "來自組織目錄", unavailable: "帳號無法使用",
     open: "貼上名單", label: "姓名、帳號或 Email", hint: "輸入或貼上姓名、帳號或 Email，以逗號、分號、頓號或換行分隔。",
     find: "查詢這些人", finding: "查詢中…", cancel: "取消", back: "修改名單",
     tookFirst: "先處理前 50 筆，其餘 {0} 筆留在輸入框。",
@@ -93,7 +95,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
       const dup = r.match === "exact" && first && seen.has(first.id);
       if (r.match === "exact" && first) seen.add(first.id);
       const flag = first && (r.match === "exact" || r.match === "possible") ? already(first.raw) : null, was = flag === true ? tp("alreadyDefault") : flag || null;
-      return { key: `${i}:${r.entry}`, entry: r.entry, match: dup ? "dup" : r.match, candidates, ticked: r.match === "exact" && !was ? first.id : null, already: was };
+      return { key: `${i}:${r.entry}`, entry: r.entry, accountUnavailable: r.accountUnavailable, match: dup ? "dup" : r.match, candidates, ticked: r.match === "exact" && !was ? first.id : null, already: was };
     }).filter(r => r.match !== "dup"));
   };
   const set = (key, ticked) => setRows(list => list.map(r => r.key === key ? { ...r, ticked } : r));
@@ -123,7 +125,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
     setMsg({ err: false, text: [left.length ? tp("notAddedFirst", left.join(tp("sep"))) : "", refused, tp("addedAll", added), afterAdd].filter(Boolean).join(tp("gap")) });
   };
   // The name, then its account and department on their own line: a wrapped line never starts with "·".
-  const line = (c) => html`<span class="hub-paste-name">${c.name}</span>${c.detail ? html`<small class="note hub-paste-detail">${c.detail}</small>` : null}`;
+  const line = (c) => html`<span class="hub-paste-name">${c.name}</span>${c.raw.fromDirectory ? html`<small class="note">${tp("directory")}</small>` : null}${c.detail ? html`<small class="note hub-paste-detail">${c.detail}</small>` : null}`;
   const label = (c) => `${c.name}${c.detail ? ` · ${c.detail}` : ""}`;
   // A person already ticked in another row is not offered again in a pick-one group (Lumen, #4652).
   const tickedBy = new Map((rows || []).filter(r => !r.already && r.ticked).map(r => [r.ticked, r.key]));
@@ -146,7 +148,7 @@ export function PeoplePaste({ resolve, view, already = () => null, onAdd, disabl
             ${r.candidates.map(c => { const elsewhere = tickedBy.has(c.id) && tickedBy.get(c.id) !== r.key;
               return html`<label class="check" key=${c.id}><input type="radio" name=${`${id}-${r.key}`} checked=${r.ticked === c.id} disabled=${disabled || busy || elsewhere}
               aria-label=${tp("pick", label(c))} onChange=${() => set(r.key, c.id)} /><span>${line(c)}${elsewhere ? html`<small class="hub-paste-status hub-paste-detail">${tp("inList")}</small>` : null}</span></label>`; })}</div>`
-        : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="hub-paste-status hub-paste-missing">${tp("notFound")}</span></span>`}
+        : html`<span class="hub-paste-person"><span class="hub-paste-entry">${r.entry}</span> · <span class="hub-paste-status hub-paste-missing">${tp(r.accountUnavailable ? "unavailable" : "notFound")}</span></span>`}
         ${r.failure ? html`<small class="err">${r.failure}</small>` : null}</div>
         ${!r.already && r.match !== "choose" ? remove(r) : null}
       </li>`)}</ul>

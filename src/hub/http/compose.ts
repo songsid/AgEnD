@@ -1,3 +1,4 @@
+import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
 import { previewPageSchema } from "../preview-share-source.js";
@@ -869,7 +870,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (path === "/hub/v1/roles") { if (query.size) throw new HubProtocolError("invalid"); return answer({view:await guard(() => roles.read(ctx))}); }
         if (path === "/hub/v1/roles/search") {
           if ([...query.keys()].some(k => !["kind","q"].includes(k)) || query.getAll("kind").length !== 1 || query.getAll("q").length !== 1) throw new HubProtocolError("invalid");
-          return answer({candidates:await guard(() => roles.search(ctx,{kind:query.get("kind"),q:query.get("q")}))});
+          return answer(await candidateReply(feedback => guard(() => roles.search(ctx,{kind:query.get("kind"),q:query.get("q")},feedback))));
         }
         if (path === "/hub/v1/roles/audit") {
           const fields=["cursor","from","to","person","action"];
@@ -901,9 +902,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(), out = await guard(() => teams.suggestions(ctx, b)); return send(res, 200, Array.isArray(out) ? { candidates: out } : out); }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn();
-      return send(res, 200, { candidates: await guard(() => teams.suggestions(ctx, {
+      return send(res, 200, await candidateReply(feedback => guard(() => teams.suggestions(ctx, {
         kind: query.get("kind"), q: query.get("q"), ...(query.has("teamId") ? { teamId: query.get("teamId") } : {}),
-      })) });
+      }, feedback))));
     }
     if (path === "/hub/v1/teams") {
       if (!teams) throw new HttpError(404, "not-found");
@@ -1057,7 +1058,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       // M-3975: POST resolves a pasted list of people (same access, rate bucket and fences as the GET search).
       if (method === "POST") { csrf(); if ([...query.keys()].length) throw new HubProtocolError("invalid"); const b = await body(); return send(res, 200, await guard(() => groupRooms.resolveCandidates(ctx, b))); }
       if (method !== "GET") throw new HttpError(405, "method");
-      signedIn(); return send(res, 200, { candidates: await guard(() => groupRooms.candidates(ctx, query.get("q") ?? "", query.get("kind") ?? "person", !!roomDiscovery && query.get("discovery") === "1")) });
+      signedIn(); return send(res, 200, await candidateReply(feedback => guard(() => groupRooms.candidates(ctx, query.get("q") ?? "", query.get("kind") ?? "person", !!roomDiscovery && query.get("discovery") === "1", feedback))));
     }
     if ((r = m(/^\/hub\/v1\/rooms\/candidates\/group\/([^/]+)$/))) {
       if (method !== "GET") throw new HttpError(405, "method");

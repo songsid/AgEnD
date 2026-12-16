@@ -31,13 +31,13 @@ const botDcHref = `${base.replace(/\/$/, '')}${bot.discordHref}`;
       </div>
       <p class="text-center text-text-secondary text-sm mt-3">{data.quickstart.oneLiner.note}</p>
       <p class="text-center text-sm mt-2">
-        <span class="text-text-muted">{win.label}</span>
+        <span class="text-text-secondary">{win.label}</span>
         <a href={winHref} class="text-accent hover:underline ml-1">{win.text}</a>
       </p>
       <p class="text-center text-sm mt-2">
-        <span class="text-text-muted">{bot.label}</span>
+        <span class="text-text-secondary">{bot.label}</span>
         <a href={botTgHref} class="text-accent hover:underline ml-1">{bot.telegram}</a>
-        <span class="text-text-muted mx-1">·</span>
+        <span class="text-text-secondary mx-1">·</span>
         <a href={botDcHref} class="text-accent hover:underline">{bot.discord}</a>
       </p>
     </div>
@@ -45,7 +45,7 @@ const botDcHref = `${base.replace(/\/$/, '')}${bot.discordHref}`;
     <div class="grid grid-cols-1 md:grid-cols-3 gap-5 stagger">
       {steps.map((step, i) => (
         <div class="reveal text-center">
-          <div class="text-4xl font-bold text-accent/60 font-display mb-3">{i + 1}</div>
+          <div class="text-4xl font-bold text-accent font-display mb-3">{i + 1}</div>
           <h3 class="font-display font-bold text-base mb-4">{step.label}</h3>
           <div class="bg-bg border border-border rounded-xl p-4 font-mono text-sm text-text-secondary">
             {step.cmd}

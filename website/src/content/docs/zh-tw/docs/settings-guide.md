@@ -29,7 +29,7 @@ description: 依照儀表板分頁順序，查找設定的位置、預設值與�
 - **側邊欄 Agent 清單**在桌面預設精簡、手機預設詳細。精簡模式可選顯示名稱或 instance 名稱。「允許 HTML 預覽」預設關閉。
 - **重新播放導覽**在這個裝置重新介紹聊天功能。「查看快捷鍵」列出搜尋、聊天和設定頁可用的按鍵。
 
-![偏好分頁](/AgEnD/assets/settings-guide/preferences.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/preferences.zh-TW.png" width="1320" height="940" alt="偏好分頁" loading="lazy">
 
 ## 外觀
 
@@ -40,7 +40,7 @@ description: 依照儀表板分頁順序，查找設定的位置、預設值與�
 - **顯示 Agent 的主題、效果與小工具**預設開啟。**效果：跟隨系統的「減少動態效果」設定**預設關閉，只影響這台裝置。
 - **側欄小工具**可填入自己的小工具定義。**自訂 CSS**起初沒有個人樣式表。可加入素材、儲存並試用；15 秒內選擇保留，逾時會還原。可改用歷史版本、在所有裝置停用，或只在這台裝置停用。**Mods** 可檢查、匯入、啟用或移除擴充。**還原預設值**會先列出即將重設的外觀選項。
 
-![外觀分頁](/AgEnD/assets/settings-guide/look.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/look.zh-TW.png" width="1320" height="940" alt="外觀分頁" loading="lazy">
 
 ## Agent
 
@@ -53,7 +53,7 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 - **Runtime 與模型**選擇執行電腦、可用 CLI 與模型，並顯示支援的推理強度。「重新整理模型」更新選項。非 Windows Agent 使用支援具名帳號的後端時可選擇帳號，留空則沿用 Fleet 預設。模型留空時，若是非 Windows Agent 且實際使用的後端與 Fleet 預設後端相同，就沿用已設定的共用模型；其餘情況使用 CLI 預設模型。不同執行電腦的對話紀錄分開保留。
 - **工作目錄**決定檔案存取位置。**頻道**管理聊天綁定與 General 主題。**進階**包含自動暫停、卡住逾時、Agent 模式與工具組、儀表板權限、工具進度、Agent 互傳訊息的可見性、紀錄層級、送達回覆保護、每日提示、輕量模式、備用模型及狀態表情。選「繼承」可移除個別覆寫，欄位會顯示沿用的 Fleet 設定或內建值。儲存列會說明是否要重啟。
 
-![Agent 分頁](/AgEnD/assets/settings-guide/agents.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/agents.zh-TW.png" width="1320" height="940" alt="Agent 分頁" loading="lazy">
 
 ## Runtime
 
@@ -63,7 +63,7 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 - **連接電腦**提供一次性 PowerShell 安裝指令；也可到「手動選項」取得配對碼或 ZIP。在 AgEnD 電腦上複製安裝指令或下載套件。手動配對須核對指紋，再核准該電腦。
 - **這台電腦**顯示 CLI 診斷，在支援的環境可重新偵測。**已連接的電腦**起初是空清單。可重新整理電腦或 CLI 清單、查看版本與帳號、安裝或更新支援的 CLI、修復安裝或撤銷配對。離線時顯示最後一次取得的清單。[Windows Runtime 指南](https://github.com/songsid/AgEnD/blob/c2f0f2614d9d3222297d3871fa247465a1c133fd/docs/windows-runtime.zh-TW.md)
 
-![Runtime 分頁](/AgEnD/assets/settings-guide/runtimes.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/runtimes.zh-TW.png" width="1320" height="940" alt="Runtime 分頁" loading="lazy">
 
 ## AI 帳號與金鑰
 
@@ -75,7 +75,7 @@ Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對�
 - **保持連接**依帳號啟用，預設關閉。Claude 備援續期所用的小型請求也預設關閉。可用操作取決於後端和電腦：缺少 CLI 時可能提供「安裝」，版本較舊時可能提供「更新」。用 npm 安裝的 Claude 可切換為原生安裝，再另行清除舊版本。OpenCode 2（`opencode2`）會在主機上的 `~/.opencode/agend-v2` 安裝與更新已檢查的版本，保留原本的 OpenCode 1.x 指令（僅供主機使用，無儀表板登入，請在 OpenCode 2 內設定供應商）。
 - **供應商 API 金鑰**屬於 AgEnD 主機。管理功能預設關閉（`web.provider_secrets`）；啟用後管理員可驗證並套用金鑰，供新程序使用。訂閱帳號的具名設定檔另外管理。[Fleet 維運](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.zh-TW.md)
 
-![AI 帳號與金鑰分頁](/AgEnD/assets/settings-guide/accounts.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/accounts.zh-TW.png" width="1320" height="940" alt="AI 帳號與金鑰分頁" loading="lazy">
 
 ## AgEnD 連接器
 
@@ -91,7 +91,7 @@ Fleet 管理員在此設定個別 Agent 可繼承的值，以及全 Fleet 共用
 - **卡住偵測**預設開啟，逾時 10 分鐘。任務看板因留言或進度而喚醒 Agent 的兩個開關預設都開啟，未指定看板負責人。預設在主任務結束 3 天後，就能在「封存」中找到它。「接手者停下來時」的「通知派工者」預設開啟，安靜、提示未回應、當機寬限時間分別為 60、10、5 分鐘。
 - **啟動併發數**預設依資源自動決定（2–10），也能手動設為 1–20。**錯開延遲**預設 500 毫秒。變更啟動設定可能需要重新啟動 Fleet。
 
-![Agent 共用設定分頁](/AgEnD/assets/settings-guide/agent-defaults.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/agent-defaults.zh-TW.png" width="1320" height="940" alt="Agent 共用設定分頁" loading="lazy">
 
 ## 通知
 
@@ -103,7 +103,7 @@ Fleet 管理員在此設定主機警示與帳號用量提醒。在支援的電�
 - **主機警示設定**預設顯示在「等你處理」，傳送摘要至 General 則預設關閉。選擇資源可編輯「注意／緊急／恢復」門檻。說明文字列出各門檻須持續多久才會觸發，這段時間由系統固定。CPU 預設為使用 90／98／80%；檔案系統與 inode 為使用 85／95／80%；WSL 所在磁碟為剩餘 60／30／65 GiB。記憶體依壓力狀態判斷。新 macOS 記憶體規則預設開啟「只在嚴重時警示」，Linux／WSL 預設關閉。
 - **用量提醒**預設開啟：每週額度剩餘 10% 時通知 General。選擇要調整的 Fleet、後端、Agent 或 ClassicBot 規則，設定繼承、開啟或關閉，選擇剩餘百分比與週期，再儲存。同一帳號的 Agent 共用提醒。
 
-![通知分頁](/AgEnD/assets/settings-guide/notifications.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/notifications.zh-TW.png" width="1320" height="940" alt="通知分頁" loading="lazy">
 
 ## 聊天與連線
 
@@ -115,7 +115,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 - **新增連線**時選擇平台，填入 Bot 權杖、伺服器或群組及自己的使用者 ID，驗證後儲存。未另行設定時，存取模式為鎖定，允許名單為空。每條連線可調整存取模式與名單、驗證新的綁定、設定狀態表情、更換權杖、重試斷線的 Bot，或刪除連線。新增第一條連線可能需要重啟。
 - **Web 同步**預設將訊息同步到綁定的主題。在 **ClassicBot** 選擇房間，可暫停、喚醒，或編輯後端、模型、帳號、自動暫停、協作模式、Web 同步、上下文行數、工具進度與送達回覆保護。可繼承的欄位會顯示來源。「ClassicBot 預設行為與存取」包含共用後端、進度、送達保護、原生回覆觸發、管理員和允許的 Discord 伺服器；明確指定的管理員和伺服器名單起初為空。
 
-![聊天與連線分頁](/AgEnD/assets/settings-guide/chat.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/chat.zh-TW.png" width="1320" height="940" alt="聊天與連線分頁" loading="lazy">
 
 ## 網頁儀表板
 
@@ -126,7 +126,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 - **封存的聊天檔案**預設為所有 Agent 共用 5 GB。查看目前用量後可儲存新上限，達到上限時會先移除最舊的附件。
 - **App 圖示**預設為 AgEnD 圖示，可選擇正方形圖片或還原原圖。**身分卡上傳限制**內建值：人像 1024 × 1536、1536 KiB；橫幅 1600 × 600、768 KiB；每個 Agent 最多 8 個檔案、共 4 MiB。提高上限需要確認。
 
-![網頁儀表板分頁](/AgEnD/assets/settings-guide/web-dashboard.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/web-dashboard.zh-TW.png" width="1320" height="940" alt="網頁儀表板分頁" loading="lazy">
 
 ## 存取與安全
 
@@ -144,7 +144,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 - **個人助理**：在「個人助理」建立權杖後才能使用。權杖綁定建立它的管理員，訊息會在該 Agent 的對話中標示為你透過 Muse 送出。網址是這個儀表板的來源加上 `/mcp/fleet`。在 Muse 中把網址和權杖新增為自訂連接器（須由擁有者註冊 `api_hosts`。搬移網址等於註冊新的連接）。權杖只在這台電腦的本機儀表板或固定網址上有效。短回覆直接帶回。較長的工作先交辦，之後再讀回結果。撤銷後立即失效。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。
   如要即時收到回覆通知，請為輔助程式建立專用權杖，並選擇要追蹤的 Agent。輔助程式會透過固定網址連線，通知只會顯示哪個 Agent 已回覆，不含訊息內容。另行讀取回覆時，可能會讀到該 Agent 在其他對話中的回覆。請在輔助程式確認是否收到 ready 事件。你可以在「設定 › 存取與安全 › 個人助理」查看權杖上次使用的時間，撤銷該權杖即可中斷連線。
 
-![存取與安全分頁](/AgEnD/assets/settings-guide/access.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/access.zh-TW.png" width="1320" height="940" alt="存取與安全分頁" loading="lazy">
 
 ## Hub
 
@@ -154,7 +154,7 @@ Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也�
 - **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.zh-TW.md)
 - **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.zh-TW.md)
 
-![Hub 分頁](/AgEnD/assets/settings-guide/hub.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/hub.zh-TW.png" width="1320" height="940" alt="Hub 分頁" loading="lazy">
 
 ## 進階
 
@@ -164,4 +164,4 @@ Fleet 管理員在此檢查更新、調整更新規則或編輯支援的設定�
 - **設定編輯器**預設唯讀。可選 YAML 或 JSON，複製或下載檔案；按「編輯」才能修改。「套用」先加入待儲存變更，「儲存」才寫入。原始設定檔變更還在等待時，相關表單和設定精靈會鎖定，直到儲存或捨棄為止。
 - **生效設定**（唯讀）列出實際值及來源。內建值包括：主機允許名單為空、檢視頁開放、預覽啟用、預覽埠依儀表板埠決定、未指定固定預覽來源、公開連結可預覽、用量面板啟用。搜尋預設不限年齡，索引最多 30 萬列。供應商金鑰管理預設關閉。上傳上限每檔 50 MB、合計 100 MB。封存訊息預設沒有年齡限制，附件共用 5 GB。瀏覽器終端機綁定回送位址，不使用通道。
 
-![進階分頁](/AgEnD/assets/settings-guide/advanced.zh-TW.png)
+<img src="/AgEnD/assets/settings-guide/advanced.zh-TW.png" width="1320" height="940" alt="進階分頁" loading="lazy">

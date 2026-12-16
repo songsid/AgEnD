@@ -94,11 +94,11 @@ export const ownerGrantSchema = z.strictObject({ id: uuid, revision: epoch, expi
   ]) });
 const page = { cursor: cursor.optional() };
 const searchValue = z.union([
-  z.strictObject({ ok: z.literal(true), people: z.array(z.strictObject({ person, login: name, displayName: name })).max(20), truncated: z.boolean() }),
+  z.strictObject({ ok: z.literal(true), accountUnavailable: z.literal(true).optional(), people: z.array(z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: name, displayName: name })).max(20), truncated: z.boolean() }),
   z.strictObject({ ok: z.literal(true), groups: z.array(z.strictObject({ objectId: uuid, cn: name, dn: plain(1024) })).max(20), truncated: z.boolean() }),
   z.strictObject({ ok: z.literal(true), teams: z.array(z.strictObject({ id: uuid, name, people: z.number().int().min(1).max(200) })).max(20), truncated: z.boolean() }),
-  z.strictObject({ ok: z.literal(true), resolved: z.array(z.strictObject({ entry: z.string().max(256), match: z.enum(["exact", "possible", "choose", "none"]),
-    candidates: z.array(z.strictObject({ person, login: name, displayName: name })).max(10) })).max(50),
+  z.strictObject({ ok: z.literal(true), resolved: z.array(z.strictObject({ accountUnavailable: z.literal(true).optional(), entry: z.string().max(256), match: z.enum(["exact", "possible", "choose", "none"]),
+    candidates: z.array(z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: name, displayName: name })).max(10) })).max(50),
     /** The entries at the end of the pasted list left out to keep the reply within OWNER_PAGE_BYTES: send them again. */
     remaining: z.number().int().min(1).max(50).optional() }),
   z.strictObject({ ok: z.literal(true), resolved: z.null(), reason: z.literal("people-search-off") }),

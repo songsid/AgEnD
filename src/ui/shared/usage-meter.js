@@ -8,15 +8,17 @@ import { html, useLayoutEffect, useRef } from "./app-html.js";
 import { register, t } from "./app-i18n.js";
 import "./view-strings.js";
 
-// Register here so a tab with an older view dictionary can still render quota denials.
+// Register here so a tab with an older view dictionary can still render usage hints and quota denials.
 register("view", {
   "en": {
+    "usage.hint.claude_token_waiting": "Usage will appear here when an agent on this account replies and reports usage.",
     "usage.error.agy_subscription_required": "A subscription is required to view Antigravity usage. Check this account's subscription or switch to a subscribed account.",
     "usage.error.agy_access_denied": "Google denied access to Antigravity usage ({0}). Check this account's permissions.",
     "usage.error.opencode2_ultra": "Google AI Ultra monthly allowance used up in third-party apps.",
     "opencode2.wake_limit": "Wake the agent when usage is available again.",
   },
   "zh-TW": {
+    "usage.hint.claude_token_waiting": "使用這個帳號的 Agent 回覆並回報用量後，就會顯示在這裡。",
     "usage.error.agy_subscription_required": "查看 Antigravity 用量需要訂閱。請確認這個帳號的訂閱狀態，或切換到已訂閱的帳號。",
     "usage.error.agy_access_denied": "Google 拒絕查詢 Antigravity 用量（{0}）。請確認這個帳號的權限。",
     "usage.error.opencode2_ultra": "Google AI Ultra 在第三方應用程式的每月額度已用完。",

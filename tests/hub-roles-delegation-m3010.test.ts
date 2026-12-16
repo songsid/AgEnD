@@ -53,12 +53,27 @@ describe("inactive writer delegation", () => {
     expect(check(p, assignOther(p), actor, { kind: "eligible", person: actor, observedAt: 100 })).toBe("unknown");
     for (const f of [facts(target), facts(actor, Array(257).fill(g1.objectId)), { ...facts(actor, [g1.objectId]), observedAt: 201 }]) expect(check(p, assignOther(p), actor, f)).toBe("unknown");
   });
-  it("refuses direct own assignment creation, narrowing and removal for admins too", () => {
+  it("allows only configured admins to widen direct self grants and lets auxiliary admins narrow or remove them", () => {
     const p = policy(); p.assignments.push(a("admin", BUILTIN_ROLE_IDS.admin));
     const n = copy(p); n.assignments.push(a("own")); expect(check(p, n)).toBe("self-target");
-    const q = copy(p); q.assignments[0]!.maxFleets = 0; expect(check(p, q)).toBe("self-target");
-    q.assignments = []; expect(check(p, q)).toBe("self-target");
-    const r = copy(p); r.assignments.push(a("root-own", BUILTIN_ROLE_IDS.member, { subject: { kind: "person", person: root } })); expect(check(p, r, root, facts(root))).toBe("self-target");
+    const q = copy(p); q.assignments[0]!.maxFleets = 0; expect(check(p, q)).toBe("allow");
+    q.assignments = []; expect(check(p, q)).toBe("allow");
+    const r = copy(p); r.assignments.push(a("root-own", BUILTIN_ROLE_IDS.member, { subject: { kind: "person", person: root } })); expect(check(p, r, root, facts(root))).toBe("allow");
+  });
+  it.each(["person", "group"] as const)("checks delegated managers' own %s quota and expiry", kind => {
+    const p = operator(), f = facts(actor, [g1.objectId]);
+    const n = copy(p);
+    n.assignments.push(a("own", BUILTIN_ROLE_IDS.member, {
+      subject: kind === "person" ? { kind, person: actor } : { kind, group: g1, dn: "CN=One" },
+      maxFleets: 2, expiresAt: 400,
+    }));
+    expect(check(p, n, actor, f)).toBe("self-target");
+    for (const [limit, expiry, result] of [[1, 350, "allow"], [3, 400, "self-target"], [2, 401, "self-target"]] as const) {
+      const next = copy(n);
+      Object.assign(next.assignments[1]!, {maxFleets: limit, expiresAt: expiry});
+      expect(check(n, next, actor, f)).toBe(result);
+    }
+    expect(check(n, p, actor, f)).toBe("allow");
   });
   it("refuses indirect own group increases and unknown self-membership, but permits narrowing", () => {
     const p = policy(); p.assignments.push(a("admin", BUILTIN_ROLE_IDS.admin));

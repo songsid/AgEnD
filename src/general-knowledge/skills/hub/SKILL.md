@@ -632,6 +632,7 @@ The MCP connector lists `hub_room_list`, `hub_room_history({room, cursor?, limit
 `hub_room_post({room,text,files?,receipt_id?})` within the agent's configured tool permissions. These tools work on a Fleet
 connected to a compatible Hub. Without that connection, a call says “This Fleet isn't connected to a Hub.” The ordinary
 reply/report tools still load when the Hub is slow or unreachable.
+With `agend-agent`, use `hub-room-list` to find a room and `hub-room-post ROOM "text"` to post. The same permissions and receipt requirements apply. Windows runtime agents use the native MCP tools above.
 List returns only the invoking agent's current room IDs/names, without history. Post uses a room ID or an exact unique
 name and appears as that agent, with its owner label. It cannot post as another agent or join a room. Everyone in the
 room can read the post. `send_to_instance` still means Fleet-instance messaging; it is not a room-post alias.

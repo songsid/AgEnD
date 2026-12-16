@@ -198,6 +198,13 @@ function taskArgs(words: string[]): Record<string, unknown> {
   return Object.assign(args, flags);
 }
 
+function jsonObject(op: string, input: string): Record<string, unknown> {
+  let value: unknown;
+  try { value = JSON.parse(input); } catch { die(op + " expects a JSON object"); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) die(op + " expects a JSON object");
+  return value as Record<string, unknown>;
+}
+
 async function main(): Promise<void> {
   const [,, first, ...given] = process.argv;
   if (!first) die("Usage: agend-agent <op> [args...]");
@@ -207,10 +214,10 @@ async function main(): Promise<void> {
   // #2117: `ambient set '<json spec>'` and `ambient clear [loop|click]`.
   // #2578: `office view [office]` and `office set '<json>'` (office_set's arguments).
   // #2692: `office packs|pack-check|pack-upload|pack-delete|pack-restore|style …` (the skin packs).
-  const op = first === "theme" ? `theme-${given[0] ?? ""}` : first === "appearance" ? (given[0] === "preview" ? "appearance-preview" : given.length ? `appearance-${given[0]}` : "appearance-get")
+  const op = first === "scene" ? `scene-${given[0] ?? ""}` : first === "theme" ? `theme-${given[0] ?? ""}` : first === "appearance" ? (given[0] === "preview" ? "appearance-preview" : given.length ? `appearance-${given[0]}` : "appearance-get")
     : first === "effect" ? `effect-${given[0] ?? ""}` : first === "widget" ? (given[0] === "data" ? "widget-set" : `widget-${given[0] ?? ""}`)
     : first === "mod" ? `mod-${given[0] ?? ""}` : first === "ambient" ? `ambient-${given[0] ?? ""}` : first === "office" ? `office-${given[0] ?? "view"}` : first;
-  const rest = first === "theme" || first === "widget" || first === "effect" || first === "mod" || first === "ambient" || first === "office" || (first === "appearance" && given.length) ? given.slice(1) : given;
+  const rest = first === "scene" || first === "theme" || first === "widget" || first === "effect" || first === "mod" || first === "ambient" || first === "office" || (first === "appearance" && given.length) ? given.slice(1) : given;
   const widgetData = first === "widget" && given[0] === "data";
   // #2163: `skill [name]` reads a skill AgEnD ships, locally (no fleet, no instance needed): the list, or one whole.
   if (first === "skill") {
@@ -263,6 +270,51 @@ async function main(): Promise<void> {
     case "react": args = { emoji: rest[0] ?? "", message_id: rest[1] }; break;
     case "edit": args = { message_id: rest[0], text: rest[1] ?? "" }; break;
     case "download": args = { file_id: rest[0] ?? "" }; break;
+
+    // Hub and Test Room
+    case "hub-policy":
+    case "hub-room-list":
+    case "scene-actions":
+      if (rest.length) die(`Usage: agend-agent ${op}`);
+      break;
+    case "hub-offer-policy":
+      if (rest.length !== 1) die("Usage: agend-agent hub-offer-policy JSON");
+      args = jsonObject(op, rest[0]!);
+      break;
+    case "hub-set-intro":
+      // Clearing an introduction needs an explicit empty string.
+      if (rest.length !== 1) die("Usage: agend-agent hub-set-intro TEXT");
+      args = { text: rest[0] };
+      break;
+    case "hub-people-search":
+      if (rest.length !== 1) die("Usage: agend-agent hub-people-search PREFIX");
+      args = { q: rest[0] };
+      break;
+    case "hub-room-history":
+    case "hub-room-members":
+    case "hub-room-post": {
+      const posting = op === "hub-room-post";
+      if (!rest[0] || (posting && rest[1] === undefined)) die(`Usage: agend-agent ${op} ROOM${posting ? " TEXT" : ""} [options]`);
+      args = { room: rest[0], ...(posting ? { text: rest[1] } : {}) };
+      const options = posting ? ["--file", "--receipt-id"] : op === "hub-room-history"
+        ? ["--limit", "--cursor"] : ["--limit", "--cursor", "--query", "--kind"];
+      const files: string[] = [];
+      for (let i = posting ? 2 : 1; i < rest.length; i += 2) {
+        const flag = rest[i]!, value = rest[i + 1];
+        if (!options.includes(flag)) die(`Unknown ${op} option: ${flag}`);
+        if (value === undefined || options.includes(value)) die(`Missing value for ${flag}`);
+        if (flag === "--file") { files.push(value); continue; }
+        const key = flag.slice(2).replaceAll("-", "_");
+        if (Object.hasOwn(args, key)) die(`Repeated option: ${flag}`);
+        args[key] = key === "limit" ? Number(value) : value;
+      }
+      if (files.length) args.files = files;
+      break;
+    }
+    case "scene-act":
+      if (!rest[0] || rest.length > 2) die("Usage: agend-agent scene-act ACTION [JSON]");
+      args = { action: rest[0], ...(rest[1] === undefined ? {} : { args: jsonObject(op, rest[1]) }) };
+      break;
 
     // Communication
     case "send":
@@ -495,6 +547,7 @@ async function main(): Promise<void> {
 
     // Decisions
     // scope: project | team | team:<name> | fleet (omitted: your team when you are in one, else project).
+    case "decision-create":
     case "decision-post": {
       const [scope, team] = rest[2]?.startsWith("team:") ? ["team", rest[2].slice(5)] : [rest[2], undefined];
       args = { title: rest[0] ?? "", content: rest[1] ?? "", scope, ...(team ? { team } : {}), tags: rest[3] }; break;

@@ -123,6 +123,8 @@ export function structuredSignInPrompt(backend: StructuredBackend, input: string
   const selection = menu(pane, backend);
   if (selection) return selection;
   if (backend === "kiro-cli") {
+    // Kiro 3.11 offers email and Start URL together. The browser still submits only a validated Start URL.
+    if (/(?:^|\n)[ \t]*Enter your work email or start URL$/.test(pane)) return { phase: "start_url" };
     if (/(?:^|\n)\s*\??\s*Enter Start URL\s*[›>:]?\s*[^\n]*$/.test(pane)) return { phase: "start_url" };
     if (/(?:^|\n)\s*\??\s*Enter Region\s*[›>:]?\s*[^\n]*$/.test(pane)) return { phase: "region" };
   }

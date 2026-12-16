@@ -15,7 +15,7 @@ Fleet 管理員可在聊天中輸入 `/update`，檢查目前版本並開啟更�
 
 在網頁按「立即更新」或在聊天輸入 `/update now` 後，查看進度即可。單獨輸入 `/update` 才會列出選項。若「進階 → 版本與更新」讀不到更新設定，請按「再試一次」再編輯。安裝期間可以關閉頁面。回到儀表板看到新版本後，重新載入分頁。若安裝失敗，請先查看完整紀錄與目前安裝的版本，再按「再試一次」。若卡片指出服務或登入階段需要調整，請使用卡片提供的處理方式。
 
-![在 General 輸入 /update 後，卡片顯示可用版本與更新時間選項。](/AgEnD/assets/fleet-operations/update.zh-TW.png)
+<img src="/AgEnD/assets/fleet-operations/update.zh-TW.png" width="1366" height="900" alt="在 General 輸入 /update 後，卡片顯示可用版本與更新時間選項。" loading="lazy">
 
 畫面使用示範版本；請核對自己卡片上的目標版本與可還原的版本。
 
@@ -25,9 +25,9 @@ Fleet 管理員可在聊天中輸入 `/update`，檢查目前版本並開啟更�
 
 按儀表板頂端的「用量」逐一比較訂閱帳號；寬螢幕會在側邊顯示面板。未使用的具名帳號也可能出現在清單內。若帳號旁有資訊按鈕，可查看使用它的 Agent，執行中的排在前面。核對供應商的額度重設時間，以及各筆資料最後更新的時間；灰色數字是較早的讀值。API 等值估算是將使用量依 API 費率換算，實際帳單與訂閱額度請以供應商資料為準。移動工作前先確認哪些 Agent 正在使用該帳號。
 
-![狀態報表中的帳號設定檔欄位，列出具名設定檔、共用登入和沒有設定檔的後端。](/AgEnD/assets/fleet-operations/status.zh-TW.png)
+<img src="/AgEnD/assets/fleet-operations/status.zh-TW.png" width="1366" height="900" alt="狀態報表中的帳號設定檔欄位，列出具名設定檔、共用登入和沒有設定檔的後端。" loading="lazy">
 
-![用量面板列出使用所選訂閱帳號的 Agent，執行中的排在前面。](/AgEnD/assets/fleet-operations/usage.zh-TW.png)
+<img src="/AgEnD/assets/fleet-operations/usage.zh-TW.png" width="1366" height="900" alt="用量面板列出使用所選訂閱帳號的 Agent，執行中的排在前面。" loading="lazy">
 
 ## 連接與維護帳號
 

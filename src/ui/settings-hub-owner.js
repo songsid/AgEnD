@@ -289,9 +289,9 @@ function OwnerAddForm({ client, exposure, canGrantGroups, groupRealm, pending, o
           const label = found.kind === "person" ? row.displayName || row.login : found.kind === "team" ? row.name : row.cn || row.dn;
           return html`<li key=${row.id || row.objectId || `${row.person?.realm}/${row.person?.objectId}`}>
             <span class="shared-agent-grant-text"><span class="shared-agent-name">${label}</span>
-              <small class="shared-agent-meta">${found.kind === "person" ? row.login : found.kind === "team" ? (row.people === 1 ? ow("teamPeopleOne") : ow("teamPeople", row.people)) : pathText(groupPath(row.dn))}</small></span>
+              <small class="shared-agent-meta">${found.kind === "person" ? row.login + (row.fromDirectory ? " · " + pasteText("directory") : "") : found.kind === "team" ? (row.people === 1 ? ow("teamPeopleOne") : ow("teamPeople", row.people)) : pathText(groupPath(row.dn))}</small></span>
             ${addButton(found.kind, row, label)}
-          </li>`; })}</ul>` : html`<p class="note">${ow("searchNone")}</p>` : null}
+          </li>`; })}</ul>` : html`<p class="note">${found.r.value.accountUnavailable ? pasteText("unavailable") : ow("searchNone")}</p>` : null}
       ${rows && found.r.value.truncated ? html`<p class="note">${ow("searchTruncated")}</p>` : null}
       ${kind === "person" ? html`<${PeoplePaste} resolve=${resolve} disabled=${disabled}
           view=${c => ({ id: `${c.person.realm}/${c.person.objectId}`, name: c.displayName || c.login, detail: c.login && c.login !== c.displayName ? c.login : "" })}

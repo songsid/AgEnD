@@ -331,6 +331,7 @@ tools are not in your list), you can publish them yourself instead of asking a p
   first refusal. `dir` is a folder with its `manifest.json` and the PNGs at the paths the manifest names, in your working
   directory or the fleet's shared folder (`~/.agend/shared`); a symlink is followed and must stay inside. Only those
   files are read. Or `manifest` (the object) + `files` (`{ "<name it uses>": "<path>" }`); `packs: [...]` for several.
+  If a large check can't finish, try again in a moment. If it keeps failing, use a smaller pack.
 - `office_pack_upload` (the same inputs) keeps it — an id the fleet keeps is **replaced** at once (no delete first; on
   any failure the old one stays) and its previous version is kept. If a stored office's layout overrides would no
   longer fit (a seat count changed, a seat left its area, an item is gone), check and upload refuse with the office
