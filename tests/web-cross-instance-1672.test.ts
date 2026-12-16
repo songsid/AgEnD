@@ -207,12 +207,12 @@ describe("#1672: it is in the web chat history, and there again after a restart"
     for (const name of ["alice", "bob"]) mkdirSync(join(h, "workspaces", name), { recursive: true });
     const { FleetManager } = fleetManagerModule;
     const fleet = { defaults: {}, instances: { alice: { working_directory: "/w/a" }, bob: { working_directory: "/w/b" } } };
-    const start = () => { const fm = new FleetManager(h) as any; clearInterval(fm.sessionPruneTimer); fm.fleetConfig = fleet; fm.restoreWebChat(fleet); return fm; };
-    const fm1 = start();
+    const start = async () => { const fm = new FleetManager(h) as any; clearInterval(fm.sessionPruneTimer); fm.fleetConfig = fleet; await fm.restoreWebChat(fleet); return fm; };
+    const fm1 = await start();
     await send({ kind: "task", webOnly: true, message: "ship it", emit: (e, d) => fm1.emitSseEvent(e, d) });
     expect(fm1.webChatHistory.list("bob").map((m: any) => [m.role, m.text])).toEqual([["status", `${LABEL}:\nship it`]]);
     await fm1.webChatStore?.flush();
-    const fm2 = start();
+    const fm2 = await start();
     expect(fm2.webChatHistory.list("bob").map((m: any) => [m.role, m.sender, m.text])).toEqual([["status", "alice", `${LABEL}:\nship it`]]);
     expect(fm2.webChatHistory.list("alice").map((m: any) => m.role)).toEqual(["status"]);
     await fm2.webChatStore?.flush();

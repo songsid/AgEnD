@@ -40,7 +40,7 @@ import {
   isSharedCredentialProfile,
   listConfiguredProfiles,
 } from "../backend/credential-profile.js";
-import { claudeKeychainService } from "../backend/claude-code.js";
+import { claudeConfigDirFor, claudeKeychainService } from "../backend/claude-code.js";
 import { readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
 import { homedir, userInfo } from "node:os";
 import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
@@ -110,7 +110,11 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
+// #5381: in-memory signal for guarded keep-alive, independent of the displayed error and never persisted.
+export const codexUsage401 = Symbol("codexUsage401");
+
 export interface ProviderUsage {
+  [codexUsage401]?: true;
   [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
@@ -499,15 +503,22 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
- if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
- return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+ const account = { id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
+   ...(provider.defaultLogin ? { defaultLogin: true as const } : {}), ...(provider.backend ? { backend: provider.backend } : {}) };
+ if (token?.reading) return { ...account, ...tokenStatuslineUsage(token.reading, now) };
+ if (token) return { ...account, status: "ok", metrics: [], hint: "Usage will appear here when an agent on this account replies and reports usage.", hintI18n: i18n("usage.hint.claude_token_waiting") };
+ return {...account,status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
 }
-/** The current saved setup-token of a named profile and its agents' freshest bound statusline reading, or null. */
-function tokenStatusline(profile:string|null,now:number):StatuslineRateLimits|null{
- if(!profile||!isCredentialProfileName(profile))return null;
- let m;try{m=readClaudeCredentialSelection(getAgendHome(),profile);}catch{return null;}
- if(!m||m.source!=="managed"||m.kind!=="setup-token"||m.state==="not-connected"||m.state==="needs-replacement")return null;
- return readTokenStatuslineRateLimits({profile,id:m.id,revision:m.revision,profileHome:credentialProfileHome(getAgendHome(),"claude-code",profile)},getAgendHome(),now);
+/** A connected subscription token may have no reading yet. Return null only for ineligible sources. */
+function tokenStatusline(profile: string | null, now: number): { reading: StatuslineRateLimits | null } | null {
+  if (profile !== null && !isCredentialProfileName(profile)) return null;
+  const home = getAgendHome();
+  let m;
+  try { m = readClaudeCredentialSelection(home, profile); } catch { return null; }
+  if (!m || m.source !== "managed" || m.kind !== "setup-token" || m.state === "not-connected" || m.state === "needs-replacement") return null;
+  // Default launches bind profile: null and use Claude's own config directory.
+  const profileHome = profile === null ? claudeConfigDirFor(null) : credentialProfileHome(home, "claude-code", profile);
+  return { reading: readTokenStatuslineRateLimits({ profile, id: m.id, revision: m.revision, profileHome }, home, now) };
 }
 /** A setup-token profile's statusline reading as meters, with when it was last seen (minutes, then hours). */
 export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Date.now()):Omit<ProviderUsage,"id"|"name">{
@@ -582,7 +593,7 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
   if(!due && read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
- const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);
+ const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now)?.reading;
  const verdict=judgeSeat(
   weekly&&typeof weekly.used==="number"?{usedPercent:weekly.used,resetsAtMs:weekly.resetsAt?Date.parse(weekly.resetsAt):null,observedAtMs:now}:null,
   agents?.sevenDay?{usedPercent:agents.sevenDay.usedPercent,resetsAtMs:agents.sevenDay.resetsAtMs,observedAtMs:agents.observedAtMs}:null,now);
@@ -1398,10 +1409,14 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   } catch {
     return { status: "error", error: "Could not reach chatgpt.com.", errorI18n: i18n("usage.error.unreachable", "chatgpt.com"), metrics: [] };
   }
+  // #5381: 401/403 here only establish that the usage request failed. The model API can still accept the login.
   if (res.status === 401 || res.status === 403) {
-    return profile
-      ? { status: "error", error: "Token rejected. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_rejected"), metrics: [] }
-      : { status: "error", error: "Token rejected. Run `codex` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "codex"), metrics: [] };
+    return {
+      status: "error", metrics: [],
+      error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
+      errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
+      ...(res.status === 401 ? { [codexUsage401]: true as const } : {}),
+    };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
 

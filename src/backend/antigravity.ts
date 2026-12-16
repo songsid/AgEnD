@@ -143,6 +143,37 @@ function agyRetryPromptActive(pane: string): boolean {
   return fence === null;
 }
 
+// M-4646: agy 1.5.32's approval. The binary's string table has several allow and deny families (a tool call, a
+// command, a URL, and the always-allow / always-deny rows). Its changelog resets the selection and waits before
+// accepting a key when a pending approval rotates in. The live rows have not been captured (the account is
+// rate-limited), so a row matches when it starts with one of those families. An unselected option is indented two
+// columns, the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. A
+// copy inside a code fence is ignored. AgEnD sends no key.
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve)/;
+const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
+const AGY_PERMISSION_TAIL_ROWS = 12;
+function agyPermissionPromptActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_PERMISSION_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const allow = nonBlank.find(i => AGY_PERMISSION_ALLOW_ROW.test(rows[i]!));
+  const deny = nonBlank.find(i => AGY_PERMISSION_DENY_ROW.test(rows[i]!));
+  if (allow === undefined || deny === undefined || allow > deny || deny - allow > 8) return false;
+  // A composer or more transcript under the options means this is a quote, not the live approval.
+  const after = rows.slice(deny + 1).filter(row => row.trim() !== "");
+  const hint = (row: string) => /Navigate|Confirm|·/.test(row);
+  const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim());
+  if (after.length > 2 || !after.every((row, i) => (i === after.length - 1 ? footer(row) : hint(row)))) return false;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, allow)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
 // M-3143: exact title and option arguments recovered offline from agy 1.5.9.
 // A narrow pane can split any label across physical rows; capture-pane can also
 // trim whitespace at a wrap. Preserve the original row structure for quote and
@@ -201,11 +232,12 @@ const AGY_AUTO_MODE_COMPOSER = /^─{20,}[ \t]*\r?\n> Auto mode: edits & safe co
  *   ──────────────────────────────          the bottom rule, as wide as the top one
  *   ? for shortcuts            rig-model     at most one footer row, then only blank rows to the pane's end
  *
- * The transcript above also has rules (an echoed message opens with one), so the box is the LAST pair, with nothing but
- * the one footer row below it. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
+ * An echoed message also opens with a rule. Only known running-status panels (#5345) and the optional footer
+ * may follow the live box. Anything else at the bottom — a picker, a survey, the retry prompt, an unknown row — is no
  * box this reader can vouch for: null, and the daemon treats the screen as unreadable (never as proof).
  */
 const AGY_RULE_ROW = /^─{20,}$/;
+const AGY_RUNNING_ROW = /^  ● \[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \S.* running$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label
  *  right-aligned after them, or the label alone. */
 const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}Press up to edit queued messages|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
@@ -224,7 +256,7 @@ const AGY_COLLAPSED_PASTE = /\[Pasted text #\d+ (?:\+\d+ lines?|\d+ chars)\]/g;
 const AGY_BOX_MAX_ROWS = 40;
 
 function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number } | null {
-  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane)) return null;
+  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)) return null;
   const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
   let bottom = -1, footer: string | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -234,10 +266,21 @@ function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: 
     if (footer !== null || !AGY_FOOTER_ROW.test(row)) return null;
     footer = row;
   }
-  if (bottom < 2) return null;
-  let top = -1;
-  for (let i = bottom - 1; i >= 0 && bottom - i <= AGY_BOX_MAX_ROWS + 1; i--) if (AGY_RULE_ROW.test(rows[i]!)) { top = i; break; }
-  if (top < 0 || bottom - top < 2 || rows[top]!.length !== rows[bottom]!.length) return null;
+  // agy 1.5.31 shares a running panel's top rule with the block above it.
+  // Skip a complete panel only. A draft can itself end in a status-shaped line.
+  let top: number;
+  for (;;) {
+    if (bottom < 2) return null;
+    top = bottom - 1;
+    while (top >= 0 && !AGY_RULE_ROW.test(rows[top]!)) {
+      if (bottom - top > AGY_BOX_MAX_ROWS) return null;
+      top--;
+    }
+    if (top < 0 || bottom - top < 2 || rows[top] !== rows[bottom]) return null;
+    if (rows[top + 1]!.startsWith(">")) break;
+    for (let i = top + 1; i < bottom; i++) if (!AGY_RUNNING_ROW.test(rows[i]!)) return null;
+    bottom = top;
+  }
   const lines: string[] = [];
   for (let i = top + 1; i < bottom; i++) {
     const row = rows[i]!;
@@ -808,8 +851,9 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       // and this cap line must not be reported again on the next scan (#4506).
       // The quota summary API cannot see this cap — its buckets read 0% used
       // while the CLI is blocked — so this pane line is the only source of truth.
+      // 1.5.32's second "quota reached" phrase is "third-party quota reached".
       {
-        pattern: /(?:Individual|Organization) quota reached[^\n]*/i,
+        pattern: /(?:Individual|Organization|third-party) quota reached[^\n]*/i,
         type: "quota",
         action: "notify",
         message: "Antigravity quota reached",
@@ -848,6 +892,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         autoResolutionKey: "antigravity-folder-trust",
       },
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
     ];
   }
 
@@ -861,6 +906,20 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       blocksDelivery: true,
       inputBlocked: true,
       description: "Antigravity folder trust needs human confirmation",
+    };
+  }
+
+  /** agy 1.5.32's approval families. Never keyed: the person chooses in the pane. */
+  private permissionHoldDialog(): RuntimeDialog {
+    return {
+      // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
+      pattern: /Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
+      isActive: agyPermissionPromptActive,
+      keys: [],
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      description: "Antigravity is asking for permission — waiting for a person",
     };
   }
 
@@ -880,6 +939,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       },
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
       {
         // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
         // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.

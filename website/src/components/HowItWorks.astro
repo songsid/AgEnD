@@ -37,7 +37,7 @@ const iconMap: Record<string, string> = {
             <p class="text-xs text-text-secondary leading-relaxed max-w-[140px]">{step.desc}</p>
           </div>
           {i < steps.length - 1 && (
-            <div class="flex items-center pt-8 text-text-muted">
+            <div class="flex items-center pt-8 text-text-secondary">
               <svg width="40" height="16" viewBox="0 0 40 16">
                 <line x1="0" y1="8" x2="32" y2="8" stroke="currentColor" stroke-width="2" class="animate-flow" style={`animation-delay: ${i * 300}ms`} />
                 <polygon points="32,3 40,8 32,13" fill="currentColor" />
@@ -64,7 +64,7 @@ const iconMap: Record<string, string> = {
           </div>
           {i < steps.length - 1 && (
             <div class="flex justify-center">
-              <svg width="16" height="24" viewBox="0 0 16 24" class="text-text-muted">
+              <svg width="16" height="24" viewBox="0 0 16 24" class="text-text-secondary">
                 <line x1="8" y1="0" x2="8" y2="16" stroke="currentColor" stroke-width="2" class="animate-flow" />
                 <polygon points="3,16 8,24 13,16" fill="currentColor" />
               </svg>

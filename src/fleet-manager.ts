@@ -188,6 +188,7 @@ import { TunnelPurposeLane } from "./tunnel/purpose-lane.js";
 import { ManagedTunnel } from "./tunnel/manager.js";
 import { withinBudget } from "./monotonic-budget.js";
 import type { LoginCodeOwner } from "./web-login.js";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { RuntimeCpuProfiler, ProfileBusyError, profileDuration, type ProfileTicket } from "./runtime-cpu-profile.js";
 import { ProfileControlServer } from "./profile-control.js";
@@ -465,7 +466,7 @@ import { ReplyButtonStore, parseReplyButtons, replyButtonClickText, replyButtons
 import { ReplyButtonsController, type ReplyButtonsView } from "./reply-buttons-controller.js";
 import { parsePoll, type PollRender } from "./reply-polls.js";
 import { isUploadRequest, limitRequestReceive, publicAttachment, sweepOrphanedUploads, UPLOAD_REQUEST_TIMEOUT_MS, uploadLimits, WebFileLedger } from "./web-upload.js";
-import { REPLY_FILES_MAX_BYTES, snapshotReplyFile, sweepReplySnapshots, webFilesDir } from "./web-reply-files.js";
+import { REPLY_FILES_MAX_BYTES, snapshotReplyFile, sweepReplySnapshotSteps, webFilesDir } from "./web-reply-files.js";
 import type { ActiveDecisionRow } from "./daemon.js";
 import { cardPicture, handleViewRequest, humanCards, identityColors, instanceTeams, isViewPath, personBannerFocus, personIdentityColour, profileIdentities, resolveInstanceIdentity, setPersonBannerFocus, setPersonIdentityColour } from "./view-api.js";
 import { autoIdentityColor, identityColorValue } from "./web-identity-color.js";
@@ -899,8 +900,12 @@ export function isOrphanInstanceWindowName(name: string): boolean {
 const CANCEL_BTN_RETRY_INTERVAL_MS = 5 * 60_000;
 /** #1753: a carried conversation this large is logged as a warning (it is still carried). */
 const CARRY_LARGE_BYTES = 256 * 1024 * 1024;
+class CodexRestartDeferred extends Error {}
+
 /** restartSingleInstance's options. `carry` (#1753): a credential-profile switch; its outcome is written into `result`. */
 export interface RestartOpts {
+  /** A switch cannot invalidate credentials or stop a CLI if new work arrived in the restart queue. */
+  codexIdle?: () => Promise<(() => boolean) | null>;
   /** Internal ownership of a complete migration workflow. Never supplied by tool input. */
   kiroMigration?: symbol;
   freshStart?: boolean;
@@ -15610,7 +15615,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // publish, then queue behind it as this instance's next transition. The
     // spawn gate is taken inside the transition, never the other way round, so
     // the start being waited for can still get its own gate slot.
-    this.lifecycle.invalidate(name);
+    // A conditional restart must keep the active agent's credentials usable until its final idle check.
+    if (!opts?.codexIdle) this.lifecycle.invalidate(name);
     const gap = { carry: opts?.carry, reached: false };
     this.restartGaps.set(name, gap);
     const run = this.lifecycle.runTransition(name, transition => this.spawnGate.run({
@@ -15728,6 +15734,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
+    if (opts?.codexIdle) {
+      // The spawn gate and wake slot may have waited behind another task. Re-read
+      // the pane here and keep the final synchronous check adjacent to the stop.
+      const idle = await opts.codexIdle();
+      if (!idle?.()) throw new CodexRestartDeferred();
+      this.lifecycle.invalidate(name);
+    }
     if (config) {
       await this.stopInstance(name, transition);
       await betweenStopAndStart(() => {
@@ -17506,6 +17519,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async startAllWithinDeadline(configPath: string, deadline: StartupMemoryDeadline): Promise<void> {
+    // The CLI owns fleet.lock before startAll. A crash can leave the old PID
+    // behind for the whole of settings recovery and tmux setup.
+    const lease = measureSyncWork("boot.pid", () => captureProcessFleetLease(this.dataDir));
+    const pidPath = join(this.dataDir, "fleet.pid");
+    if (lease) measureSyncWork("boot.pid", () => atomicWriteFileSync(pidPath, String(process.pid), {
+      mode: 0o600,
+      beforeRename: () => { if (!lease.current()) throw new Error("Fleet lease changed during startup"); },
+    }));
     if (!this.structuredLoginCleanupFailed) this.reopenLoginWindow();                           // a stopAll → startAll restart must accept login windows again
     this.loginController?.reopen();
     const startupStartedAt = Date.now();
@@ -17601,19 +17622,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { await this.lifecycle.restoreInterruptedWorktreeRemovals(); }
     catch (err) { this.logger.error({ err }, "Couldn't check for worktrees set aside by an interrupted delete"); }
 
-    const pidPath = join(this.dataDir, "fleet.pid");
-    writeFileSync(pidPath, String(process.pid), "utf-8");
+    // Embedded starts without the CLI lease retain the original publication point.
+    if (!lease) writeFileSync(pidPath, String(process.pid), "utf-8");
+    else if (!lease.current()) throw new Error("Fleet lease changed during startup");
 
-    this.eventLog = this.openEventLog();
+    this.eventLog = measureSyncWork("boot.eventLog", () => this.openEventLog());
 
     // Initialize classic channel manager. The primary adapter (channels[0])
     // migrates legacy single-bot entries and names without a suffix. Classic
     // routing does NOT go through the routing engine (single-key, can't hold two
     // bots in one channel) — it resolves per-bot via getInstanceByChannel.
-    this.classicChannels = new ClassicChannelManager(this.dataDir, this.logger, this.getConfigHistory());
+    const classic = measureSyncWork("boot.classicLoad", () => {
+      this.classicChannels = new ClassicChannelManager(this.dataDir, this.logger, this.getConfigHistory());
+      return this.classicChannels;
+    });
     const classicAdapters = fleet.channels?.length ? fleet.channels : (fleet.channel ? [fleet.channel] : []);
-    this.classicChannels.configureAdapters(classicAdapters);
-    this.observeHubAgentIncarnations();
+    measureSyncWork("boot.classicAdapters", () => classic.configureAdapters(classicAdapters));
+    measureSyncWork("boot.hubIncarnations", () => this.observeHubAgentIncarnations());
     // The unrecoverable-id report is deliberately NOT sent here: no adapter
     // exists yet at this point in startAll(), so notifyFleetError would find
     // nothing to deliver through, drop the message silently, AND burn its
@@ -17621,16 +17646,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // is up — see the adapterStartup continuation below.
     // Restore the persisted bot binding so replies/cancel go through the right
     // bot after a restart (before this, inbound would re-bind lazily).
-    for (const ch of this.classicChannels.getAll()) {
+    for (const ch of classic.getAll()) {
       if (ch.adapterId) this.instanceWorldBinding.set(ch.instanceName, ch.adapterId);
     }
 
     // #3526: catalogs belong to the fleet, including a fleet with no chat adapter.
-    this.probeCliEnvs();
+    measureSyncWork("boot.cliProbes", () => this.probeCliEnvs());
 
     // #1565: the web chat as it was before this process — the configured instances' only (fleet.yaml and ClassicBot
     // rooms), before the dashboard serves anything; from now on every change is written back (off the loop).
-    this.restoreWebChat(fleet);
+    await this.restoreWebChat(fleet, deadline);
+    if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
     this.initializeNativeInstances(true);
     this.startSearchIndex(fleet);
 
@@ -17702,7 +17728,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.classicChannels?.rotateLogs();
     this.rotateInboxes();
     // Web uploads no message took before this restart (#1273).
-    this.sweepOrphanedWebUploads();
+    measureSyncWork("fleet.uploadSweep", () => this.sweepOrphanedWebUploads());
 
     // Auto-create/adopt a general dispatcher — ONLY for the primary adapter.
     const channelConfigs = fleet.channels ?? (fleet.channel ? [fleet.channel] : []);
@@ -18431,6 +18457,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * mirroring classic chat-log rotation (same 7-day retention). M-3281: never a file the web chat still shows.
    */
   private rotateInboxes(retentionDays = 7): number {
+    return measureSyncWork("fleet.inboxRotation", () => this.rotateInboxFiles(retentionDays));
+  }
+
+  private rotateInboxFiles(retentionDays: number): number {
     const cutoff = Date.now() - retentionDays * 86400_000;
     // M-3281: a file the web chat still shows stays (device + inode), so it is there to keep when its message is archived.
     const shown = this.webFiles.shownFiles();
@@ -18467,7 +18497,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { deleted, nextDueInMs } = sweepOrphanedUploads(join(getAgendHome(), "workspaces"), Date.now(), undefined, owned);
     if (deleted > 0) this.logger.info({ deleted }, "Removed web uploads no message took before the restart");
     if (nextDueInMs !== null) {
-      const t = setTimeout(() => this.sweepOrphanedWebUploads(), Math.max(1_000, nextDueInMs + 1_000));
+      const t = setTimeout(() => measureSyncWork("fleet.uploadSweep", () => this.sweepOrphanedWebUploads()), Math.max(1_000, nextDueInMs + 1_000));
       t.unref?.();
     }
   }
@@ -21901,7 +21931,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? this.appearanceTools.handle(instanceName, tool, args)
         : tool === "office_view" || tool === "office_set" ? this.officeActs.handle(instanceName, tool, args)
         : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
-        : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
+        : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? measureSyncWork("office.pack", () => this.officePackTools.handle(instanceName, tool, args))
         : this.webAppearance.handleTool(instanceName, tool, args);
       if (result instanceof Promise) {
         void result.then(
@@ -22467,7 +22497,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (tool === "get_web_appearance" || tool === "preview_web_appearance") return this.appearanceTools.handle(instance, tool, args);
     if (tool === "office_view" || tool === "office_set") return this.officeActs.handle(instance, tool, args);   // #2578
     if (tool === "scene_actions" || tool === "scene_act") return this.sceneTool(instance, tool, args, requestContextAdmission);   // #4657
-    if (OFFICE_PACK_IPC.has(`fleet_${tool}`)) return this.officePackTools.handle(instance, tool, args);       // #2692
+    if (OFFICE_PACK_IPC.has(`fleet_${tool}`)) return measureSyncWork("office.pack", () => this.officePackTools.handle(instance, tool, args));       // #2692
     return this.webAppearance.handleTool(instance, tool, args);
   }
 
@@ -25737,6 +25767,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         usageHold: isOpenCodeLimit(pauseReason)
           ? { model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : "OpenCode 2", since: pausedAt ?? 0 }
           : this.daemons.get(name)?.usageHold?.() ?? null,
+        connectorSignin: this.daemons.get(name)?.connectorSignin?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),
@@ -31532,7 +31563,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #1565: restore the web chat history of the configured instances from disk and keep writing it back. A file that
    * is skipped says so in the log; nothing here stops the fleet.
    */
-  private restoreWebChat(fleet: FleetConfig): void {
+  private async restoreWebChat(fleet: FleetConfig, deadline = this.startupMemoryDeadline): Promise<void> {
     try {
       const store = new WebChatDiskStore({ home: getAgendHome(), logger: this.logger, ownerOf: (name) => this.webChatOwner(name) });
       const names = new Set<string>([...Object.keys(fleet.instances ?? {}), ...(this.classicChannels?.getAll().map(c => c.instanceName) ?? [])]);
@@ -31547,14 +31578,40 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         restoreKept: (entry, instance, keptDir) => this.webFiles.restoreKept(entry, instance, keptDir),
       });
       let restored = 0;
-      for (const name of names) restored += this.webChatHistory.restore(name, store.load(name));
+      // A single inbox can contain thousands of slow disk lookups. Never
+      // yield within a file's identity checks or charge the wait to a step.
+      const runSteps = async (label: string, steps: Generator<void, number>) => {
+        try {
+          for (;;) {
+            const step = measureSyncWork(label, () => {
+              const until = performance.now() + 10;
+              let next = steps.next();
+              while (!next.done && performance.now() < until) next = steps.next();
+              return next;
+            });
+            if (step.done) return step.value;
+            await yieldToLoop();
+            if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return 0;
+          }
+        } finally { steps.return(0); }
+      };
+      for (const name of names) {
+        if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
+        const rows = measureSyncWork("boot.chatRead", () => store.load(name));
+        if (rows) restored += await runSteps("boot.chatRestore", this.webChatHistory.restoreSteps(name, rows));
+        await yieldToLoop();
+      }
       // #1770: before any instance replies, the snapshots no restored message holds (it left the history while the
       // fleet was down, or a copy stopped midway) are removed.
       let swept = 0;
       for (const name of names) {
+        if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
         const dir = webFilesDir(getAgendHome(), name);
-        if (dir) swept += sweepReplySnapshots(dir, this.webFiles.heldSnapshots(name));
+        if (!dir) continue;
+        swept += await runSteps("boot.chatSweep", sweepReplySnapshotSteps(dir, this.webFiles.heldSnapshots(name)));
+        await yieldToLoop();
       }
+      if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
       if (swept) this.logger.info({ swept }, "Removed web reply snapshots no message holds");
       this.webChatStore = store;
       this.webChatHistory.setStore(store);
@@ -32831,6 +32888,54 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!sent) { clearTimeout(timer); this.runtimeSwitchWaiters.delete(id); resolve({ outcome: "not_sent" }); return; }
       this.logger.info({ instanceName, model }, "Runtime model switch sent");
     });
+  }
+
+  /** The setting is already saved. A newer switch (including a successful inline one)
+   * or a different daemon/lifecycle retires the previous fallback for this name. */
+  private readonly codexSwitches = new Map<string, symbol>();
+
+  private async applyCodexSwitch(name: string, model: string | null, effort: string | null,
+    callerCurrent?: () => boolean): Promise<OwnSwitchOutcome | "deferred" | "stale"> {
+    const daemon = this.daemons.get(name), pin = this.lifecyclePin(name), token = Symbol(name);
+    const owner = daemon?.getInteractionSnapshot().owner;
+    this.codexSwitches.set(name, token);
+    const current = () => this.codexSwitches.get(name) === token && pin()
+      && this.daemons.get(name) === daemon && (!callerCurrent || callerCurrent())
+      && (!daemon || !owner || sameInteractionOwner(owner, daemon.getInteractionSnapshot().owner));
+    const clear = () => { if (this.codexSwitches.get(name) === token) this.codexSwitches.delete(name); };
+    const attempt = async () => {
+      if (!daemon || !this.keepAliveAgentIdle(name) || this.isInstanceRestarting(name)) return false;
+      const capture = async () => {
+        const proof = await daemon.codexSwitchRestartIdle();
+        return proof && (() => current() && this.keepAliveAgentIdle(name) && proof());
+      };
+      const idle = await capture();
+      if (!idle?.() || this.isInstanceRestarting(name)) return false;
+      try {
+        await this.restartSingleInstance(name, { ownerCurrent: current, codexIdle: capture });
+        return true;
+      } catch (err) {
+        if (err instanceof CodexRestartDeferred) return false;
+        throw err;
+      }
+    };
+    let deferred = false;
+    try {
+      const result = await this.runCodexRuntimeSwitch(name, model, effort);
+      if (!current()) return "stale";
+      if (result.outcome === "switched" || await attempt()) return result;
+      if (!current() || !daemon) return "stale";
+      deferred = true;
+      void (async () => {
+        while (current()) {
+          await new Promise<void>(resolve => setTimeout(resolve, 5_000).unref());
+          if (!current() || await attempt()) return;
+        }
+      })().catch(err => this.logger.warn({ err, name }, "Deferred Codex restart failed")).finally(clear);
+      return "deferred";
+    } finally {
+      if (!deferred) clear();
+    }
   }
 
   /**
@@ -34170,16 +34275,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return `${warn}${t("effort.runtime_success", instanceName, applied)}`;
     }
     // M-3175: codex 0.164+ takes the effort in the running session (`/model [MODEL] --reasoning=L`, its configured model named
-    // when known); restarted when the switch was not typed or not confirmed. The effort is already saved above.
-    if (backendName === "codex" && this.instanceIpcClients.get(instanceName)) {
+    // when known). If the switch fails, restart only once idle. The effort is already saved above.
+    if (backendName === "codex" && (this.instanceIpcClients.has(instanceName) || this.daemons.has(instanceName))) {
       const resolved = this.resolveInstanceModel(instanceName);
       const model = resolved.source === "instance" || resolved.source === "fleet-default" ? resolved.model : null;
-      const result = await this.runCodexRuntimeSwitch(instanceName, model, applied);
-      if (opts?.current && !opts.current()) return t("menu.instance_replaced", this.shownInstanceName(instanceName));
+      const result = await this.applyCodexSwitch(instanceName, model, applied, opts?.current);
+      if (result === "deferred") return warn + t("effort.when_idle", instanceName, applied);
+      if (result === "stale") return t("menu.instance_replaced", this.shownInstanceName(instanceName));
       if (result.outcome === "switched") return `${warn}${t("effort.codex_switched", instanceName, applied)}`;
       const why = this.codexSwitchFallbackReason(result);
-      this.logger.info({ instanceName, effort: applied, result }, "Codex runtime effort switch fell back to a restart");
-      await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
       return `${warn}${t("effort.codex_restarted", instanceName, applied, why)}`;
     }
     await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
@@ -34299,16 +34403,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     // M-3175: codex 0.164+ switches in the running session; saved first (a fallback restart launches from it), restarted when
-    // the switch was not typed or not confirmed.
-    if (backendName === "codex" && this.instanceIpcClients.get(instanceName)) {
+    // idle if the switch was not typed or not confirmed.
+    if (backendName === "codex" && (this.instanceIpcClients.has(instanceName) || this.daemons.has(instanceName))) {
       if (!this.persistInstanceModel(instanceName, model)) return `${warn}${t("model.persist_failed", instanceName)}`;
       const effort = this.codexSwitchEffort(instanceName, model);
-      const result = await this.runCodexRuntimeSwitch(instanceName, model, effort);
-      if (opts?.current && !opts.current()) return t("menu.instance_replaced", this.shownInstanceName(instanceName));
+      const result = await this.applyCodexSwitch(instanceName, model, effort, opts?.current);
+      if (result === "deferred") return warn + t("model.when_idle", instanceName, model);
+      if (result === "stale") return t("menu.instance_replaced", this.shownInstanceName(instanceName));
       if (result.outcome === "switched") return `${warn}${t("model.codex_switched", instanceName, model)}${this.effortSuffix(instanceName)}`;
       const why = this.codexSwitchFallbackReason(result);
-      this.logger.info({ instanceName, model, result }, "Codex runtime model switch fell back to a restart");
-      await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
       return `${warn}${t("model.codex_restarted", instanceName, model, why)}${this.effortSuffix(instanceName)}`;
     }
 

@@ -36,7 +36,7 @@ const suggestionInput = z.strictObject({ kind: z.enum(["person", "group"]), team
   q: plain(256).max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(value => value === value.trim() && validPeopleQuery(value)).optional(),
   // M-3975: a pasted list (people only), resolved instead of searched.
   entries: resolveEntries.optional() }).refine(v => (v.q === undefined) !== (v.entries === undefined) && (v.entries === undefined || v.kind === "person"));
-const suggestedPerson = z.strictObject({ person, login: feedbackText.min(1), displayName: feedbackText });
+const suggestedPerson = z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: feedbackText.min(1), displayName: feedbackText });
 const suggestedGroup = z.strictObject({ objectId: uuid, cn: feedbackText.min(1), dn: plain(4096).min(1).max(1024) });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 type Actor = { person: PersonKey; id: string; admin: boolean };
@@ -68,7 +68,7 @@ class Teams implements HubTeams {
   private checkImage(db: DB, image: ReturnType<Teams["snapshot"]>): void {
     if (!same(this.snapshot(db, image.row.id), image)) throw new HubProtocolError("conflict");
   }
-  async suggestions(ctx: HubRequestContext, input: unknown): Promise<{ kind: "person" | "group"; id: string; name: string; login?: string }[] | HubResolved<{ kind: "person"; id: string; name: string; login: string; department?: string }>> {
+  async suggestions(ctx: HubRequestContext, input: unknown, feedback: import("../people-resolve.js").SearchFeedback = {}): Promise<{ kind: "person" | "group"; id: string; name: string; login?: string }[] | HubResolved<{ kind: "person"; id: string; name: string; login: string; department?: string }>> {
     const query = validated(suggestionInput, input), actor = await this.who(ctx);
     const image = query.teamId ? this.core.atomic(db => this.snapshot(db, query.teamId!)) : null;
     const permit = !actor.admin && !image ? await this.creationPermit(ctx,actor) : null;
@@ -84,6 +84,7 @@ class Teams implements HubTeams {
     this.feedbackBuckets.set(key, { at: bucket?.at ?? at, count: (bucket?.count ?? 0) + units });
     const directory = this.core.deps.directory, realm = directory.realm;
     const groups = directory.searchPolicyGroups, people = directory.searchGrantPeople, resolve = directory.resolveGrantPeople;
+    const exactAdmin = actor.admin ? async () => assertCurrent : undefined;
     const lookup = query.kind === "group" ? groups : people;
     if (!lookup || (query.kind === "group" && directory.groupPolicy !== "ad-direct-guid")) throw new HubProtocolError("unavailable");
     const assertCurrent = () => {
@@ -98,20 +99,21 @@ class Teams implements HubTeams {
     try {
       if (query.entries) {
         const entries = query.entries;
-        const result = resolve ? await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, entries, { includeDepartment: true }))
+        const result = resolve ? await this.core.readDirectory<GrantPersonResolve>(actor.person, this.core.groupContext(ctx), () => resolve.call(directory, entries, { includeDepartment: true, exactAdmin }))
           : { ok: false as const, reason: "unsupported" as const };
         pasted = mapResolved(result, realm, entries, p => ({ kind: "person" as const, id: personKeyString(p.person), name: p.displayName || p.login, login: p.login,
           ...(p.department ? { department: p.department } : {}) }));
       } else {
       const result = await this.core.readDirectory<GrantPersonSearch | PolicyGroupSearch>(actor.person, this.core.groupContext(ctx), () => query.kind === "group"
-        ? groups!.call(directory, query.q!) : people!.call(directory, query.q!));
+        ? groups!.call(directory, query.q!) : people!.call(directory, query.q!, { exactAdmin }));
       if (!result.ok || typeof result.truncated !== "boolean") throw new HubProtocolError("unavailable");
       if (query.kind === "group" && "groups" in result) {
         outcome = validated(z.array(suggestedGroup).max(20), result.groups).map(row => ({ kind: "group", id: row.objectId, name: row.cn }));
       } else if (query.kind === "person" && "people" in result) {
+        if (result.accountUnavailable) feedback.accountUnavailable = true;
         const found = validated(z.array(suggestedPerson).max(20), result.people);
         if (found.some(row => row.person.realm !== realm)) throw new HubProtocolError("unavailable");
-        outcome = found.map(row => ({ kind: "person", id: personKeyString(row.person), name: row.displayName || row.login, login: row.login }));
+        outcome = found.map(row => ({ ...(row.fromDirectory ? { fromDirectory: true } : {}), kind: "person", id: personKeyString(row.person), name: row.displayName || row.login, login: row.login }));
       } else throw new HubProtocolError("unavailable");
       if (new Set(outcome.map(row => row.id)).size !== outcome.length) throw new HubProtocolError("unavailable");
       }

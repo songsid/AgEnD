@@ -1,11 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { performance } from "node:perf_hooks";
-import { measureSyncWork, slowSyncWorkSince, resetSyncWorkAttributionForTests } from "../src/sync-work-attribution.js";
+import { liveStep, liveSteps, measureSyncWork, slowSyncWorkSince, resetSyncWorkAttributionForTests } from "../src/sync-work-attribution.js";
 import { startEventLoopWatch } from "../src/event-loop-watch.js";
 let now = 0;
 beforeEach(() => { resetSyncWorkAttributionForTests(); now = 0; vi.spyOn(performance, "now").mockImplementation(() => now); });
 afterEach(() => { vi.restoreAllMocks(); resetSyncWorkAttributionForTests(); });
 describe("bounded synchronous-work attribution", () => {
+  it("reports only fixed step names while blocked and restores the outer label after a throw", () => {
+    const active = () => liveSteps[Atomics.load(liveStep, 0)];
+    measureSyncWork("boot.chatRestore", () => {
+      expect(active()).toBe("boot.chatRestore");
+      measureSyncWork("other", () => expect(active()).toBe("boot.chatRestore"));
+      expect(() => measureSyncWork("office.pack", () => {
+        expect(active()).toBe("office.pack");
+        now += 100;
+        throw new Error("fixture");
+      })).toThrow("fixture");
+      expect(active()).toBe("boot.chatRestore");
+    });
+    expect(active()).toBe("");
+    expect(slowSyncWorkSince(0, now).map(step => step.caller)).toEqual(["office.pack", "boot.chatRestore"]);
+  });
   it("observes slow GC, drains pending entries into the stall WARN and disconnects on stop", () => {
     const warn = vi.fn(); let receive!: (entries: any[]) => void;
     const records: any[] = [];

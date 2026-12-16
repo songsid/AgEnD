@@ -2534,6 +2534,54 @@ export class Daemon extends EventEmitter {
     return this.usageLimitHold ? { ...this.usageLimitHold } : null;
   }
 
+  // M-4600 (#5372): a claude.ai connector's first use. Its `authenticate` tool call returns only once the connector is
+  // connected on the account (in claude.ai or the Claude app); until then the turn waits, silently — 28 minutes in the
+  // report, with no card or link anywhere. A live call still open after the grace below is listed in Needs you (an account
+  // already connected answers at once, so it never flashes); its own tool_result ends it.
+  static readonly CONNECTOR_SIGNIN_GRACE_MS = 10_000;
+  private readonly connectorAuthOpen = new Map<string, { connector: string; since: number; timer: ReturnType<typeof setTimeout> | null }>();
+  /** The connectors whose authenticate call waits past the grace now (Needs you lists them), the oldest first; null when none. */
+  connectorSignin(): { connectors: string[]; since: number } | null {
+    const waiting = [...this.connectorAuthOpen.values()].filter(c => c.timer === null).sort((a, b) => a.since - b.since);
+    return waiting.length ? { connectors: [...new Set(waiting.map(c => c.connector))], since: waiting[0]!.since } : null;
+  }
+  /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
+  static connectorOfAuthTool(name: string): string | null {
+    const m = /^mcp__claude_ai_(.+)__authenticate$/.exec(name);
+    return m ? m[1]!.replace(/_+/g, " ").trim() || null : null;
+  }
+  /** A live authenticate call: listed once it has waited the grace (from when Claude wrote it), unless its result comes first. */
+  private noteConnectorAuthCall(name: string, id: string, at: number | null): void {
+    const connector = Daemon.connectorOfAuthTool(name);
+    if (!connector || this.connectorAuthOpen.has(id)) return;
+    const since = at ?? Date.now();
+    const timer = setTimeout(() => {
+      const call = this.connectorAuthOpen.get(id);
+      if (!call || call.timer !== timer) return;
+      call.timer = null;
+      this.logger.info({ connector }, "Waiting for a claude.ai connector to be connected (its authenticate call has not returned)");
+      this.emit("connector_signin", { name: this.name, held: true });
+    }, Math.max(0, since + Daemon.CONNECTOR_SIGNIN_GRACE_MS - Date.now()));
+    timer.unref?.();
+    this.connectorAuthOpen.set(id, { connector, since, timer });
+  }
+  private noteConnectorAuthResult(id: string): void {
+    const call = this.connectorAuthOpen.get(id);
+    if (!call) return;
+    this.connectorAuthOpen.delete(id);
+    if (call.timer) { clearTimeout(call.timer); return; }   // answered within the grace: never listed
+    this.logger.info({ connector: call.connector }, "A claude.ai connector's authenticate call returned");
+    this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
+  }
+  /** A new turn, a new transcript, or the agent stopping: no authenticate call of the old one is waiting any more. */
+  private clearConnectorSignin(): void {
+    const listed = this.connectorSignin() !== null;
+    for (const call of this.connectorAuthOpen.values()) if (call.timer) clearTimeout(call.timer);
+    this.connectorAuthOpen.clear();
+    if (listed) this.emit("connector_signin", { name: this.name, held: false });
+  }
+
+
   /** #2834: Claude's account is out of API credits — its own record; the same pause as the pane pattern it replaces. */
   static readonly CREDIT_BALANCE_LOW = CLAUDE_CREDIT_BALANCE_LOW;
   /** #2834 (#816): Claude's usage-limit auto-continue note, as it records it (`system` / `informational`). */
@@ -2808,6 +2856,7 @@ export class Daemon extends EventEmitter {
    */
   private noteClaudePrompt(_prompt?: ClaudePromptObservation): void {
     ++this.transcriptEventSeq;
+    this.clearConnectorSignin();   // M-4600: a new turn supersedes the old one: none of its authenticate calls waits now
   }
 
   /**
@@ -4426,6 +4475,7 @@ export class Daemon extends EventEmitter {
         this.recordToolProgress(name, input);
       });
       this.transcriptMonitor.on("tool_result", (name: string, _output: unknown) => {
+        this.noteConnectorAuthResult(name);   // `name` is the tool_use id here
         this.recordRecentEvent({ type: "tool_result", name });
         // The tool finished; whatever comes next has not started yet. Better to
         // show only elapsed time than to leave a stale "Bash: npm test" on screen.
@@ -4434,6 +4484,12 @@ export class Daemon extends EventEmitter {
       this.transcriptMonitor.on("api_error", (text: string, status: number | null, at: number | null, errorKind: string | null) =>
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
+      // M-4600: live calls only (a resumed transcript's history never seeds a sign-in: the monitor drops it as history).
+      this.transcriptMonitor.on("connector_auth_call", (name: string, id: string, at: number | null) => this.noteConnectorAuthCall(name, id, at));
+      // M-4600: a new transcript — a new session, or Claude's own move to another file (Prism on #5373: an automatic path
+      // change emits workspace_reset only): no authenticate call of the old one is waiting.
+      this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());
+      this.transcriptMonitor.on("workspace_reset", () => this.clearConnectorSignin());
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
       this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
@@ -6640,6 +6696,28 @@ export class Daemon extends EventEmitter {
     );
   }
 
+  /** A busy switch may have timed out with a stale idle badge. Require a fresh
+   * pane and retain a synchronous veto until the fleet actually stops this CLI. */
+  async codexSwitchRestartIdle(): Promise<(() => boolean) | null> {
+    const tmux = this.tmux, owner = this.interactionOwner(), epoch = this.deliveryEpoch;
+    const turn = this.turnReplyGuard.snapshot(), revision = this.requestContextPendingWork.revision;
+    const current = () => {
+      const state = this.requestContextLaunchObservation();
+      return this.tmux === tmux && sameInteractionOwner(owner, state.observation.owner)
+        && this.deliveryEpoch === epoch && this.requestContextPendingWork.revision === revision
+        && !state.starting && !state.stopping && !this.runtimeMonitorsFrozen && !this.pendingWork.hasPendingWork()
+        && !state.transcriptOpen && !state.queuedInputs && !state.paneWriteBusy && !state.pendingCalls && !state.responseWaiters
+        && state.observation.executionState === "idle" && state.observation.backgroundWork !== true
+        && state.observation.turn?.generation === turn?.generation
+        && (!state.observation.turn || state.observation.turn.cancelled || state.observation.turn.completionDelivered);
+    };
+    if (!tmux || !current()) return null;
+    const pane = await tmux.capturePane(2000).catch(() => null);
+    if (!pane || !current() || !this.paneAuthoritativelyIdle(pane) || this.inputTransientInPane(pane)
+      || this.backend?.backgroundWorkRunning?.(pane) === true) return null;
+    return current;
+  }
+
   /**
    * M-3175: before typing a codex `/model … --reasoning=…`: the pane authoritatively idle (bounded), the RUNNING codex at a
    * version that has the inline form (an older one would send the line to the model as a prompt), and what the switch is
@@ -7060,6 +7138,7 @@ export class Daemon extends EventEmitter {
   async stop(options: { nativePane?: "detach" | "close"; preserveWorkspace?: boolean } = {}): Promise<void> {
     this.publishWorkingState("before_stop");
     this.logger.info("Stopping daemon instance");
+    this.clearConnectorSignin();   // M-4600: the agent stops (or restarts): its waiting sign-in goes with it
     this.clearQuitRelaunchWatch();
     this.fenceDeliveryWritesForStop();
     this.requestContextHelper?.revoke();
@@ -8029,6 +8108,8 @@ export class Daemon extends EventEmitter {
       // the last tool pinned to the progress line for the rest of the session.
       this.publishActivity(null);
       this.resetToolProgress();
+      // M-4600 (leader): NOT the connector sign-in — during that very wait the pane can look idle, and the person still
+      // needs the notice. It clears on its authenticate call's result, a new turn, or a restart/stop.
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
       if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);
@@ -14414,7 +14495,7 @@ export class Daemon extends EventEmitter {
       queued: this.backend?.readInputRow
         ? (input?.queued ? input.queuedEntries ?? 1 : 0)
         : marker ? pane.split(/\r?\n/).filter(row => marker.test(row)).length : 0,
-      payload: countOccurrences(pane.replace(/\s+/g, ""), signature.value),
+      payload: countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), signature.value),
       strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
       collapsedPastes: input?.collapsedPastes ?? 0,
       inputReadable: input != null,

@@ -12,6 +12,7 @@
  * Passwords: the user's password is used for exactly one bind and is never stored, logged or returned. An empty
  * password is refused before the network (to LDAP it would be an unauthenticated bind that "succeeds").
  */
+import { GRANT_RESOLVE_MAX } from "./types.js";
 import { validPeopleQuery } from "../people-query.js";
 import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
@@ -699,6 +700,44 @@ export function createHubDirectory(config: unknown, secrets: HubDirectorySecrets
     },
     lookupForGrant(login: string): Promise<DirectoryLookupResult> {
       return lookup(login, "grant-recipient-lookup");
+    },
+    // One bounded search per admitted picker request, even for a paste. Never use
+    // display-name or prefix matches here. Check equality again after LDAP matching.
+    async exactGrantPeople(entries, includeDepartment) {
+      if (closed || !entries.length || entries.length > GRANT_RESOLVE_MAX || entries.some(s => !validLogin(s))) return { ok: false, reason: "unknown" };
+      let service: Session | undefined, expired = false;
+      const deadline = setTimeout(() => { expired = true; service?.abort(); }, 5000).unref();
+      try {
+        service = await openService({ ...cfg, timeoutMs: Math.min(cfg.timeoutMs, 5000) }, current => {
+          service = current; if (expired) { current.abort(); throw new InsecureTransportError("person search deadline"); }
+        });
+        const clauses = entries.map(value => {
+          const literal = escapeFilterValue(value);
+          return `(${cfg.loginAttribute}=${literal})` + (value.includes("@") ? `(mail=${literal})` : "");
+        });
+        const { entries: hits } = await service.pagedPeopleRead(`(&${cfg.userFilter}(|${clauses.join("")}))`,
+          [shape.idAttribute, cfg.loginAttribute, "displayName", "cn", "mail", ...shape.statusAttributes,
+            ...(includeDepartment ? [shape.departmentAttribute] : [])], shape.binaryAttributes, entries.length * 2, 5, "skip");
+        if (closed || expired) return { ok: false, reason: "unknown" };
+        const rows = entries.map(entry => {
+          const needle = entry.toLowerCase();
+          const matches = hits.filter(e => withinGroupBase(e.dn, cfg.baseDn) && (readText(e, cfg.loginAttribute)?.toLowerCase() === needle
+            || (needle.includes("@") && readTextList(e, "mail").some(m => m.toLowerCase() === needle))));
+          const none = { entry, match: "none" as const, people: [] };
+          if (!matches.length) return none;
+          const e = matches[0]!, objectId = readObjectId(cfg.profile, e), login = readText(e, cfg.loginAttribute);
+          const displayName = readText(e, "displayName") || readText(e, "cn") || login;
+          const department = includeDepartment ? readText(e, shape.departmentAttribute)?.trim() : undefined;
+          if (matches.length !== 1 || !objectId || !login || !displayName || isDisabled(cfg.profile, e, now())
+            || [login, displayName, department].some(v => v && (v.length > 256 || /[\u0000-\u001f\u007f]/.test(v)))) {
+            return { ...none, accountUnavailable: true as const };
+          }
+          return { entry, match: "exact" as const, people: [{ person: { realm: cfg.realm, objectId }, login, displayName,
+            fromDirectory: true as const, ...(department ? { department } : {}) }] };
+        });
+        return { ok: true, rows };
+      } catch { return { ok: false, reason: "unknown" }; }
+      finally { clearTimeout(deadline); await service?.close(true); }
     },
     async searchGrantPeople(q: string, options) {
       if (closed || !validPeopleQuery(q)) return { ok: false as const, reason: "unknown" as const };

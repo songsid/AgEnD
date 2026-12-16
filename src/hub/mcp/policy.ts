@@ -63,9 +63,9 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
     const fence=()=>{this.core.check();if(ctx.isCurrent?.()!==true||this.core.deps.directory!==directory||directory.searchGrantPeople!==people||directory.searchPolicyGroups!==groups)throw new HubProtocolError("revoked");};
     fence();
     if(query.kind==="person") {
-      if(!people)throw new HubProtocolError("unavailable");const result=await this.core.readDirectory(who,this.core.groupContext(ctx),()=>people.call(directory,query.q));fence();
-      if(!result.ok)throw new HubProtocolError("unavailable");const rows=validated(z.array(z.strictObject({person,login:plain(256),displayName:plain(256)})).max(20),result.people);
-      if(rows.some(p=>p.person.realm!==directory.realm))throw new HubProtocolError("unavailable");return {people:rows,truncated:result.truncated===true};
+      if(!people)throw new HubProtocolError("unavailable");const result=await this.core.readDirectory(who,this.core.groupContext(ctx),()=>people.call(directory,query.q,{exactAdmin:async()=>fence}));fence();
+      if(!result.ok)throw new HubProtocolError("unavailable");const rows=validated(z.array(z.strictObject({fromDirectory:z.literal(true).optional(),person,login:plain(256),displayName:plain(256)})).max(20),result.people);
+      if(rows.some(p=>p.person.realm!==directory.realm))throw new HubProtocolError("unavailable");return {...(result.accountUnavailable?{accountUnavailable:true}:{}),people:rows,truncated:result.truncated===true};
     }
     if(!groups||directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");
     const result=await this.core.readDirectory(who,this.core.groupContext(ctx),()=>groups.call(directory,query.q));fence();if(!result.ok)throw new HubProtocolError("unavailable");
@@ -80,7 +80,7 @@ export class HubAudiencePolicy implements HubMcpAppPolicy {
     this.searches.set(key,{at:bucket?.at??at,used:(bucket?.used??0)+units});
     const fence=()=>{this.core.check();if(ctx.isCurrent?.()!==true||this.core.deps.directory!==directory||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("revoked");};
     fence();
-    const result:GrantPersonResolve=resolve?await this.core.readDirectory(who,this.core.groupContext(ctx),()=>resolve.call(directory,body.entries)):{ok:false,reason:"unsupported"};fence();
+    const result:GrantPersonResolve=resolve?await this.core.readDirectory(who,this.core.groupContext(ctx),()=>resolve.call(directory,body.entries,{exactAdmin:async()=>fence})):{ok:false,reason:"unsupported"};fence();
     return mapResolved(result,directory.realm,body.entries,p=>({person:p.person,login:p.login,displayName:p.displayName}));
   }
   async save(ctx:HubRequestContext,input:unknown) {

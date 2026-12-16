@@ -73,12 +73,12 @@ export function createHubGroupAdminSearch(options: {
     };
     let result: AllowedPeopleSearchResponse = { ok: false, reason: "unknown" };
     try {
-      current(); const found = await selected.withDirectoryRead(actor.person, () => lookup.call(directory, request.q));
+      current(); const found = await selected.withDirectoryRead(actor.person, () => lookup.call(directory, request.q, { exactAdmin: async () => current }));
       if (found.ok) {
-        const people = validated(z.array(z.strictObject({ person, login: plain(256).min(1), displayName: plain(256).min(1) })).max(20), found.people);
+        const people = validated(z.array(z.strictObject({ fromDirectory: z.literal(true).optional(), person, login: plain(256).min(1), displayName: plain(256).min(1) })).max(20), found.people);
         if (people.some(row => row.person.realm !== administrator.realm) || new Set(people.map(row => personKeyString(row.person))).size !== people.length
           || typeof found.truncated !== "boolean") throw new HubProtocolError("invalid");
-        result = { ok: true, people, truncated: found.truncated };
+        result = { ok: true, ...(found.accountUnavailable ? { accountUnavailable: true as const } : {}), people, truncated: found.truncated };
       }
     } catch { /* No lookup details or partial people escape the authenticated boundary. */ }
     const fresh = await boundary.authenticate(ctx);
@@ -103,7 +103,7 @@ export function createHubGroupAdminSearch(options: {
     let result: AllowedPeopleResolveResponse = { ok: false, reason: "unknown" };
     try {
       current();
-      const found: GrantPersonResolve = lookup ? await selected.withDirectoryRead(actor.person, () => lookup.call(directory, request.entries)) : { ok: false, reason: "unsupported" };
+      const found: GrantPersonResolve = lookup ? await selected.withDirectoryRead(actor.person, () => lookup.call(directory, request.entries, { exactAdmin: async () => current })) : { ok: false, reason: "unsupported" };
       result = { ok: true, ...mapResolved(found, administrator.realm, request.entries, p => ({ person: p.person, login: p.login, displayName: p.displayName || p.login })) };
     } catch { /* No lookup details or partial people escape the authenticated boundary. */ }
     const fresh = await boundary.authenticate(ctx);

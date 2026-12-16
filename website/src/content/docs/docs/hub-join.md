@@ -17,7 +17,7 @@ The administrator needs an HTTPS address members can reach, a directory reachabl
 2. Enter the browser and member transport addresses, directory settings and first administrator. Choose **Test connection and review**, check the addresses, certificate fingerprint and administrator, then choose **Create Hub**.
 3. When the page shows the Hub is ready, choose **Open Hub sign-in**. The named administrator receives the role on their first organization sign-in. Open **Administration** to choose who can join.
 
-![Hub setup showing separate browser and member transport addresses.](/AgEnD/assets/hub-join/setup.en.png)
+<img src="/AgEnD/assets/hub-join/setup.en.png" width="846" height="855" alt="Hub setup showing separate browser and member transport addresses." loading="lazy">
 
 The screenshot uses loopback listeners for a local demonstration. For members to connect, each advertised address must reach its corresponding listener, either directly on the network or through configured forwarding.
 
@@ -39,7 +39,7 @@ A link your administrator gave you (`https://…/join-info#…`, such as the **L
 
 Even with a join code, each person signs in with their own directory login. The sign-in screen below shows Active Directory, which accepts an organization email, full UPN or AD account name. With OpenLDAP, use the login attribute configured by your administrator (normally `uid`).
 
-![Hub sign-in form with an example organization email and a hint that an AD account name is also accepted.](/AgEnD/assets/hub-join/sign-in.en.png)
+<img src="/AgEnD/assets/hub-join/sign-in.en.png" width="1366" height="900" alt="Hub sign-in form with an example organization email and a hint that an AD account name is also accepted." loading="lazy">
 
 ### If it does not connect
 

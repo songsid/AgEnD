@@ -799,6 +799,9 @@ export interface CliBackend {
    */
   readInputRow?(pane: string): InputBox | null;
 
+  /** Exclude UI labels that can repeat a message ID before counting submission echoes. */
+  submissionEvidencePane?(pane: string): string;
+
   /**
    * M-3098: the lead markers (`[agend-delivery-id:…]`, `[hid:…]`) this CLI shows as taken — echoed into its transcript
    * or held in its own queue — above the live input box. For a CLI that cuts its echo short (Grok: three rows and a

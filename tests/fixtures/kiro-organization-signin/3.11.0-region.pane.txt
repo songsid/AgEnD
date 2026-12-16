@@ -1,0 +1,3 @@
+✔ Select login method · Use with Your Organization
+✔ Enter your work email or start URL · https://example.awsapps.com/start
+ Enter Region

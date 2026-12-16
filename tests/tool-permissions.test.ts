@@ -16,7 +16,7 @@ import {
   toolRefusedMessage,
   TOOL_PROFILES,
 } from "../src/tool-permissions.js";
-import { dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
+import { agentEndpointOps, dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { removeFleetDir } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
@@ -244,18 +244,17 @@ describe("the worker profile", () => {
 
 describe("no entry path is missing from the table", () => {
   it("names a tool for every agent-endpoint op", () => {
-    const source = readFileSync(new URL("../src/agent-endpoint.ts", import.meta.url), "utf8");
-    const opMap = source.slice(source.indexOf("const OP_MAP"), source.indexOf("/** Schedule/decision"));
-    const ops = [...opMap.matchAll(/^\s*"?([a-z-]+)"?:\s*"([a-z_]+)"/gm)].map(m => m[1]!);
-
-    expect(ops.length).toBeGreaterThan(15);
-    for (const op of ops) {
+    expect(agentEndpointOps.length).toBeGreaterThan(15);
+    for (const op of agentEndpointOps) {
       expect(toolForAgentOp(op), `op ${op} resolves to no tool`).toBeTruthy();
     }
-    // And the six that never reach OP_MAP.
-    for (const op of Object.keys(EARLY_AGENT_OP_TOOLS)) {
-      expect(toolForAgentOp(op), `early op ${op} resolves to no tool`).toBeTruthy();
-    }
+  });
+
+  it("has a CLI command for every endpoint op, including early routes", () => {
+    const cli = readFileSync(new URL("../src/agent-cli.ts", import.meta.url), "utf8");
+    const body = cli.slice(cli.indexOf("switch (op)"), cli.indexOf("Unknown op:"));
+    const cases = new Set([...body.matchAll(/\bcase "([a-z-]+)":/g)].map(m => m[1]));
+    expect(agentEndpointOps.filter(op => !cases.has(op))).toEqual([]);
   });
 
   it("names a tool for every typed IPC message", () => {
