@@ -87,6 +87,8 @@ export interface NeedsYouItem {
   signInChecklist?: { backend: string };
   /** M-3749: the missing MCP servers and the profiles, for each surface to word in its own language (detail is the fallback). */
   mcpMissing?: { names: string[]; from: string; to: string };
+  /** M-4600 (#5372): the claude.ai connectors whose first sign-in Claude holds for the person, and the link to open if Claude gave one. */
+  connectorSignin?: { connectors: string[]; link: string | null };
 }
 
 export type NeedsYouReason =
@@ -96,7 +98,7 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing"  // instance
+  | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
@@ -184,6 +186,8 @@ export interface InstanceInput {
   backendMissing?: { backend: string; binary: string; since: number; fix: string } | null;
   /** M-3749: MCP servers it had under its previous credential profile (`from`) and does not have now (`to`) — names only. */
   mcpMissing?: { names: string[]; from: string; to: string; since: number } | null;
+  /** M-4600 (#5372): a claude.ai connector sign-in Claude holds for the person (its authenticate call waits). */
+  connectorSignin?: { connectors: string[]; since: number; link: string | null } | null;
 }
 
 export interface DeliveryInput {
@@ -358,6 +362,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     if (inst.usageHold) {
       items.push({ id: `usage:${inst.name}:${inst.usageHold.since}`, type: "instance", instance: inst.name, reason: "usage_limit",
         detail: inst.usageHold.model, since: inst.usageHold.since });
+    }
+    if (inst.connectorSignin?.connectors.length) {
+      const c = inst.connectorSignin;
+      items.push({ id: `connector-signin:${inst.name}:${c.since}`, type: "instance", instance: inst.name, reason: "connector_signin",
+        detail: oneLine(c.connectors.join(", ")), since: c.since, connectorSignin: { connectors: [...c.connectors], link: c.link } });
     }
     if (inst.backendMissing) {
       const m = inst.backendMissing;

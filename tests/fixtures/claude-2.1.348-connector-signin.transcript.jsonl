@@ -1,0 +1,5 @@
+{"type": "assistant", "timestamp": "2026-12-15T12:42:28.100Z", "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [{"type": "tool_use", "id": "toolu_drive01", "name": "mcp__claude_ai_Google_Drive__authenticate", "input": {}}, {"type": "tool_use", "id": "toolu_slides01", "name": "mcp__claude_ai_Google_Slides__authenticate", "input": {}}]}}
+{"type": "system", "subtype": "informational", "timestamp": "2026-12-15T12:42:29.000Z", "heldToConnectors": true, "content": "Sign in to Google Drive in claude.ai to continue."}
+{"type": "system", "subtype": "informational", "timestamp": "2026-12-15T12:42:29.200Z", "heldToConnectors": true, "content": "Sign in to Google Slides in claude.ai to continue."}
+{"type": "user", "timestamp": "2026-12-15T13:10:26.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_drive01", "content": "Signed in to claude.ai Google Drive"}]}}
+{"type": "user", "timestamp": "2026-12-15T13:11:31.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_slides01", "content": "Signed in to claude.ai Google Slides"}]}}

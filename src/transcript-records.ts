@@ -5,9 +5,17 @@ import { claudeFollowRecords, type FollowObservation } from "./workspace-follow-
 import { isClaudeMainRecord, type ClaudeModelRecord } from "./claude-model-observation.js";
 import type { Compaction } from "./compaction-divider.js";
 export interface ClaudePromptObservation { at: number | null; fromNewInput: boolean }
+/**
+ * M-4600 (#5372): a claude.ai connector's sign-in that Claude holds for the person — its `authenticate` tool call waits,
+ * and the transcript records a system/informational row marked `heldToConnectors: true`. `link`: an https address the
+ * row's own text carries (the step to take), if any; `at`: when Claude wrote it.
+ */
+export interface ClaudeConnectorSigninHeld { text: string; link: string | null; at: number | null }
+const HTTPS_LINK = /https:\/\/[^\s<>()"'`]+/;
 
 export type TranscriptRecordEvent =
-  | ["tool_use", string, unknown] | ["tool_result", string, unknown]
+  | ["tool_use", string, unknown, string?] | ["tool_result", string, unknown]
+  | ["connector_signin_held", ClaudeConnectorSigninHeld]
   | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
@@ -162,9 +170,14 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
     const ended = claudeTaskNotificationCall(entry);
     if (ended) emit("background_task", "ended", ended);
     // #2834: Claude's own status notes (e.g. its usage-limit auto-continue) — a system record, not model output.
-    if (entry.type === "system" && entry.subtype === "informational" && typeof entry.content === "string") {
+    if (entry.type === "system" && entry.subtype === "informational" && (typeof entry.content === "string" || entry.heldToConnectors === true)) {
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
-      emit("system_informational", entry.content, Number.isFinite(at) ? at : null);   // when Claude wrote it: a reset already past is old
+      const text = typeof entry.content === "string" ? entry.content : "";
+      // M-4600 (#5372): a connector sign-in held for the person (its `authenticate` call waits for it).
+      if (entry.heldToConnectors === true) {
+        emit("connector_signin_held", { text, link: HTTPS_LINK.exec(text)?.[0]?.replace(/[.,;:!?]+$/, "") ?? null, at: Number.isFinite(at) ? at : null });
+      }
+      if (typeof entry.content === "string") emit("system_informational", entry.content, Number.isFinite(at) ? at : null);   // when Claude wrote it: a reset already past is old
       return;
     }
     const msg = entry.message;
@@ -212,7 +225,7 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
 
     for (const block of contents) {
       if (block.type === "tool_use") {
-        emit("tool_use", block.name ?? "unknown", block.input ?? {});
+        emit("tool_use", block.name ?? "unknown", block.input ?? {}, typeof block.id === "string" ? block.id : undefined);
       } else if (block.type === "tool_result") {
         emit("tool_result", block.tool_use_id ?? "unknown", block.content);
         if (entry.isSidechain !== true && typeof block.tool_use_id === "string" && ASYNC_AGENT_LAUNCHED.test(toolResultText(block.content).trimStart())) {

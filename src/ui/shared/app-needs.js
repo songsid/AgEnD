@@ -14,8 +14,8 @@ import { appStore, createStore } from "./app-store.js";
 import { register, t } from "./app-i18n.js";
 // M-3749: a tab that retains an older app-i18n.js still words the missing-MCP item (registered by its consumer, too).
 register("app", {
-  en: { needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_mcp_missing_detail: "{0} ({1} → {2})", needs_mcp_missing_sep: ", ", needs_reason_grok_free_usage: "Grok's free usage is used up. Press Shift+x in its View tab to close the upgrade offer." },
-  "zh-TW": { needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_mcp_missing_detail: "{0}（{1} → {2}）", needs_mcp_missing_sep: "、", needs_reason_grok_free_usage: "Grok 的免費用量已用完。到這個 Agent 的「檢視」分頁按 Shift+x 關閉升級畫面。" },
+  en: { needs_reason_connector_signin: "Waiting for a claude.ai connector sign-in", needs_connector_signin_detail: "{0}: {1}", needs_connector_signin_step: "sign in from claude.ai's connector settings, or the sign-in card claude.ai shows", needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_mcp_missing_detail: "{0} ({1} → {2})", needs_mcp_missing_sep: ", ", needs_reason_grok_free_usage: "Grok's free usage is used up. Press Shift+x in its View tab to close the upgrade offer." },
+  "zh-TW": { needs_reason_connector_signin: "等待 claude.ai 連接器登入", needs_connector_signin_detail: "{0}：{1}", needs_connector_signin_step: "請在 claude.ai 的連接器設定，或 claude.ai 顯示的登入卡片中登入", needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_mcp_missing_detail: "{0}（{1} → {2}）", needs_mcp_missing_sep: "、", needs_reason_grok_free_usage: "Grok 的免費用量已用完。到這個 Agent 的「檢視」分頁按 Shift+x 關閉升級畫面。" },
 });
 
 const STORE_KEY = "agend_needs_notify";
@@ -69,6 +69,8 @@ export const configDetail = (item) => {
   if (item.modelSwitch) return modelSwitchText(item.modelSwitch);
   // M-3749: the missing MCP servers in the page's language (zh: 「、」 and 「（）」).
   if (item.mcpMissing && Array.isArray(item.mcpMissing.names)) return t("app.needs_mcp_missing_detail", item.mcpMissing.names.join(t("app.needs_mcp_missing_sep")), item.mcpMissing.from, item.mcpMissing.to);
+  // M-4600 (#5372): the connectors waiting for a sign-in, and the step (the link Claude gave, else where to sign in).
+  if (item.connectorSignin && Array.isArray(item.connectorSignin.connectors)) return t("app.needs_connector_signin_detail", item.connectorSignin.connectors.join(t("app.needs_mcp_missing_sep")), item.connectorSignin.link || t("app.needs_connector_signin_step"));
   const issue = item.configIssue;
   return issue ? t(`app.config_history_${issue.mode === "fallback" ? "fallback" : issue.time ? "edit" : "no_history"}`, issue.file, issue.line, issue.column, issue.reason, issue.time || "") : item.detail;
 };

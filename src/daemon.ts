@@ -60,7 +60,7 @@ import { latestOpenCodeLimit, openCodePaneLimit } from "./opencode2-quota.js";
 import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
-import type { ClaudePromptObservation } from "./transcript-records.js";
+import type { ClaudeConnectorSigninHeld, ClaudePromptObservation } from "./transcript-records.js";
 import { TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
@@ -2532,6 +2532,47 @@ export class Daemon extends EventEmitter {
     return this.usageLimitHold ? { ...this.usageLimitHold } : null;
   }
 
+  // M-4600 (#5372): a claude.ai connector's first sign-in. Its `authenticate` tool call waits (minutes, silently) while
+  // Claude holds the sign-in for the person: the open calls by tool_use id, and those a heldToConnectors row marked.
+  private readonly connectorAuthOpen = new Map<string, string>();
+  private readonly connectorSigninHeld = new Map<string, { connector: string; since: number; link: string | null }>();
+  /** The connector sign-ins Claude holds for the person now (Needs you lists them), the oldest first; null when none. */
+  connectorSignin(): { connectors: string[]; since: number; link: string | null } | null {
+    if (!this.connectorSigninHeld.size) return null;
+    const held = [...this.connectorSigninHeld.values()].sort((a, b) => a.since - b.since);
+    return { connectors: [...new Set(held.map(h => h.connector))], since: held[0]!.since, link: held.find(h => h.link)?.link ?? null };
+  }
+  /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
+  static connectorOfAuthTool(name: string): string | null {
+    const m = /^mcp__claude_ai_(.+)__authenticate$/.exec(name);
+    return m ? m[1]!.replace(/_+/g, " ").trim() || null : null;
+  }
+  private noteConnectorAuthUse(name: string, id: string | undefined): void {
+    const connector = Daemon.connectorOfAuthTool(name);
+    if (connector && id) this.connectorAuthOpen.set(id, connector);
+  }
+  /** A heldToConnectors row: the oldest open authenticate call not yet held is the one waiting for the person. */
+  private noteConnectorSigninHeld(held: ClaudeConnectorSigninHeld): void {
+    const id = [...this.connectorAuthOpen.keys()].find(k => !this.connectorSigninHeld.has(k));
+    if (!id) { this.logger.debug("A connector sign-in row with no open authenticate call — nothing to show"); return; }
+    this.connectorSigninHeld.set(id, { connector: this.connectorAuthOpen.get(id)!, since: held.at ?? Date.now(), link: held.link });
+    this.logger.info({ connector: this.connectorAuthOpen.get(id) }, "Waiting for a claude.ai connector sign-in");
+    this.emit("connector_signin", { name: this.name, held: true });
+  }
+  private noteConnectorAuthResult(id: string): void {
+    this.connectorAuthOpen.delete(id);
+    if (!this.connectorSigninHeld.delete(id)) return;
+    this.logger.info("A claude.ai connector sign-in ended (its authenticate call returned)");
+    this.emit("connector_signin", { name: this.name, held: this.connectorSigninHeld.size > 0 });
+  }
+  /** The turn is over (or the transcript restarted): no call is waiting any more. */
+  private clearConnectorSignin(): void {
+    this.connectorAuthOpen.clear();
+    if (!this.connectorSigninHeld.size) return;
+    this.connectorSigninHeld.clear();
+    this.emit("connector_signin", { name: this.name, held: false });
+  }
+
   /** #2834: Claude's account is out of API credits — its own record; the same pause as the pane pattern it replaces. */
   static readonly CREDIT_BALANCE_LOW = CLAUDE_CREDIT_BALANCE_LOW;
   /** #2834 (#816): Claude's usage-limit auto-continue note, as it records it (`system` / `informational`). */
@@ -4407,8 +4448,9 @@ export class Daemon extends EventEmitter {
         this.adapter.react(chatId, messageId, "🫡")
           .catch(e => this.logger.debug({ err: (e as Error).message }, "Ack react failed"));
       };
-      this.transcriptMonitor.on("tool_use", (name: string, input: unknown) => {
+      this.transcriptMonitor.on("tool_use", (name: string, input: unknown, id?: string) => {
         this.noteClaudeOutput();
+        this.noteConnectorAuthUse(name, id);
         this.logger.debug({ tool: name }, "Tool use");
         ackIfPending();
         this.recordRecentEvent({ type: "tool_use", name, preview: this.summarizeTool(name, input) });
@@ -4417,6 +4459,7 @@ export class Daemon extends EventEmitter {
         this.recordToolProgress(name, input);
       });
       this.transcriptMonitor.on("tool_result", (name: string, _output: unknown) => {
+        this.noteConnectorAuthResult(name);   // `name` is the tool_use id here
         this.recordRecentEvent({ type: "tool_result", name });
         // The tool finished; whatever comes next has not started yet. Better to
         // show only elapsed time than to leave a stale "Bash: npm test" on screen.
@@ -4425,6 +4468,9 @@ export class Daemon extends EventEmitter {
       this.transcriptMonitor.on("api_error", (text: string, status: number | null, at: number | null, errorKind: string | null) =>
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
+      this.transcriptMonitor.on("connector_signin_held", (held: ClaudeConnectorSigninHeld) => this.noteConnectorSigninHeld(held));
+      // M-4600: a new transcript (a new session): no authenticate call of the old one is waiting.
+      this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
       this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
@@ -7866,6 +7912,7 @@ export class Daemon extends EventEmitter {
       // the last tool pinned to the progress line for the rest of the session.
       this.publishActivity(null);
       this.resetToolProgress();
+      this.clearConnectorSignin();   // M-4600: the turn ended, so no authenticate call is waiting any more
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
       if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);
