@@ -457,7 +457,8 @@ def _ends_old_string(data, prefix, enc, at_least_one=64):
     it ends a string (a control character, quote or backslash, or the data ends), or the next string begins there with
     an upper-case letter right after sentence punctuation or a lower-case word (the pool joins `boundaries` reads), or a
     glued identifier begins there. A punctuation mark followed by a space is inside a string ("Do you want to proceed:
-    keep …"), never its end. UTF-16LE is read in whole code units."""
+    keep …"), never its end. UTF-16LE is read in whole code units counted from the match itself: a UTF-16 run may start
+    at an odd offset, as prompt_matches reads it."""
     pb = prefix.encode(enc)
     unit = 2 if enc == "utf-16-le" else 1
     punct = prefix[-1:] in (".", "?", "!", ":")
@@ -465,30 +466,21 @@ def _ends_old_string(data, prefix, enc, at_least_one=64):
     lower_join = len(prefix) >= 3 and prefix[-3:].isalpha() and prefix[-3:].islower() and not any(ch.isupper() for ch in word)
     at, seen = data.find(pb), 0
     while at >= 0 and seen < at_least_one:
-        if (at % unit) == 0:
-            after = data[at + len(pb):at + len(pb) + 64 * unit]
-            after = after[:len(after) - len(after) % unit].decode(enc, "replace")
-            nxt = after[:1]
-            if not nxt or ord(nxt) < 0x20 or nxt in "\"'`\\" or ((punct or lower_join) and "A" <= nxt <= "Z"):
-                return True
-            if IDENT_TEXT_RE.match(after):
-                return True
-            seen += 1
-        at = data.find(pb, at + 1)
+        after = data[at + len(pb):at + len(pb) + 64 * unit]
+        after = after[:len(after) - len(after) % unit].decode(enc, "replace")
+        nxt = after[:1]
+        if not nxt or ord(nxt) < 0x20 or nxt in "\"'`\\" or ((punct or lower_join) and "A" <= nxt <= "Z"):
+            return True
+        if IDENT_TEXT_RE.match(after):
+            return True
+        at, seen = data.find(pb, at + 1), seen + 1
     return False
 
 
 def _find_text(data, text, enc):
-    """Whether `text` occurs in `data` in encoding `enc` (UTF-16LE only at a code-unit boundary)."""
-    tb = text.encode(enc)
-    if enc != "utf-16-le":
-        return data.find(tb) >= 0
-    at = data.find(tb)
-    while at >= 0:
-        if at % 2 == 0:
-            return True
-        at = data.find(tb, at + 1)
-    return False
+    """Whether `text` occurs in `data` in encoding `enc`, at any offset (a UTF-16LE run may start at an odd one; the
+    encoded text sets its own code-unit alignment)."""
+    return data.find(text.encode(enc)) >= 0
 
 
 def _first_string(text):
@@ -785,15 +777,30 @@ def main(argv):
     heads, tails = old_string_heads(old, fresh, limit) if fresh else ({}, {})
     lit_texts = {l["text"] for l in literals if len(l["text"]) >= MIN_HEAD}
 
-    def matched_literal(c):
-        """The detector literal this hit is, whole or as its head before a pool join — AgEnD already reads that text. A
-        regex's text run may lack a leading character class ("[Ee]nter to confirm" → "nter to confirm")."""
+    def matched_cut(c):
+        """(the detector literal this hit is, whole or as its head before a pool join, and where it ends) — AgEnD already
+        reads that text — or (None, None). A regex's text run may lack a leading character class ("[Ee]nter to confirm" →
+        "nter to confirm")."""
         for k in [len(c)] + sorted(boundaries(c), reverse=True):
             h = c[:k].strip()
             for t in (h, h[1:]):
                 if t in lit_texts:
-                    return t
-        return None
+                    return t, k
+        return None, None
+
+    def matched_literal(c):
+        return matched_cut(c)[0]
+
+    # The neighbour after a matched literal's head is judged on its own too, whether or not the old release has the
+    # literal: "Enter to confirm" + a new "Allow remote files?" is a new dialog (Prism, #5394 R2).
+    lit_neighbours = {}
+    for c in fresh:
+        t, k = matched_cut(c) if DIALOG_RE.search(c) else (None, None)
+        if t and k < len(c):
+            rest = _first_string(c[k:]).strip()
+            if rest and DIALOG_RE.search(rest) and not matched_literal(rest):
+                lit_neighbours[c] = rest
+    held_neighbours = rests_present(old, sorted(set(lit_neighbours.values())), limit) if lit_neighbours else set()
     new_dialogs, look = [], []
     for c in fresh:
         hints = []
@@ -814,6 +821,8 @@ def main(argv):
         tail, tail_held = tails.get(c, ("", True))
         # A new dialog-shaped neighbour after a join is a new dialog, whatever the head is (an old string or a literal).
         new_neighbour = bool(tail) and not tail_held and bool(DIALOG_RE.search(tail)) and not matched_literal(tail)
+        if not new_neighbour and c in lit_neighbours and lit_neighbours[c] not in held_neighbours:
+            new_neighbour, tail = True, lit_neighbours[c]
         if new_neighbour:
             whole = False
             hints.append("its neighbour %s is new and dialog-shaped" % json.dumps(tail[:60], ensure_ascii=False))

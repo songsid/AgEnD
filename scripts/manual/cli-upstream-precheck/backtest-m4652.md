@@ -11,7 +11,7 @@ dialog-shaped strings / reworded literal variants / LOOK hits within 600 bytes o
 | claude-2.1.339-2.1.340 | REAL: mv under accept-edits asks; Bash option-2 rule (#5018) | MAJOR | **MAJOR** | 0 / 5 / 0 / 7 |
 | claude-2.1.340-2.1.341 | REAL: lower-case dialog hints; cold-resume, trust, sign-in (#5086) | MAJOR | **MAJOR** | 0 / 2 / 0 / 5 |
 | claude-2.1.341-2.1.345 | unknown: never audited alone | MAJOR | **MAJOR** | 1 / 3 / 0 / 12 |
-| claude-2.1.341-2.1.346 | noise: no detector change (#5186) | MAJOR | **MAJOR** | 1 / 4 / 0 / 15 |
+| claude-2.1.341-2.1.346 | noise: no detector change (#5186) | MAJOR | **MAJOR** | 1 / 3 / 0 / 15 |
 | claude-2.1.346-2.1.347 | REAL*: auto-mode nudge footer (#5367; text already in 2.1.346) | MAJOR | **MAJOR** | 1 / 0 / 1 / 13 |
 | claude-2.1.347-2.1.348 | REAL?: "Change effort level" title gone (M-4644, open) | MAJOR | **MAJOR** | 1 / 2 / 0 / 2 |
 | codex-0.174.0-0.175.0 | REAL: approvals reviewer pin; update picker layout (#5019) | MAJOR | **MAJOR** | 0 / 1 / 0 / 1 |

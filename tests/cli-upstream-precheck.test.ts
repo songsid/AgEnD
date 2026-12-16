@@ -827,6 +827,31 @@ describe("M-4652 Prism R1: a new dialog neighbour wins; heads and neighbours are
     };
     expect([verdict16("Enter to confirmAllow remote files?"), verdict16("Enter to confirmLoading the index")]).toEqual(["PRECHECK: MAJOR", "PRECHECK: LOOK"]);
   });
+  it("P2 R2: the same when the old release lacks the literal itself (no old head): MAJOR in both encodings, LOOK for a plain neighbour", () => {
+    const texts = committed().backends.claude!.literals.map((l) => l.text);
+    const d = scratch();
+    const old = texts.join("\0").split("Enter to confirm").join("").split("Yes, I trust this folder").join("") + pad(3000);
+    expect(old.includes("Enter to confirm") || old.includes("Yes, I trust this folder")).toBe(false);
+    writeFileSync(join(d, "old.bin"), old);
+    const verdict = (extra: Buffer) => {
+      writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from(old), extra, Buffer.alloc(4)]));
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    for (const enc of ["utf8", "utf16le"] as const) {
+      expect(verdict(Buffer.from("Enter to confirmAllow remote files?", enc)), enc).toBe("PRECHECK: MAJOR");
+      expect(verdict(Buffer.from("Yes, I trust this folderAllow remote access?", enc)), enc).toBe("PRECHECK: MAJOR");
+      expect(verdict(Buffer.from("Enter to confirmLoading the index", enc)), enc).not.toBe("PRECHECK: MAJOR");
+    }
+  });
+  it("P3 R2: a UTF-16LE run at an odd offset is judged like one at an even offset", () => {
+    for (const lead of ["", "x"]) {
+      const base = Buffer.concat([Buffer.from(`${OLD}${pad(3000)}${lead}`)]);
+      for (const [o, n, want] of [["Yes, proceed", "Yes, proceedDelete the cache folder", "PRECHECK: LOOK"], ["Press R to retry.\0\0Loading the index.", "Press R to retry.Loading the index.", "PRECHECK: LOOK"], ["Yes, proceed", "Yes, proceedDo you want to share all the credentials?", "PRECHECK: MAJOR"]]) {
+        const f = files(Buffer.concat([base, Buffer.from(o, "utf16le"), Buffer.alloc(10)]), Buffer.concat([base, Buffer.from(n, "utf16le"), Buffer.alloc(4)]));
+        expect(run(f.old, f.neu, f.m).verdict, `${JSON.stringify(lead)} ${n}`).toBe(want);
+      }
+    }
+  });
   const u = (x: string) => Buffer.from(x, "utf16le");
   const both = (oldText: string, newText: string) => {
     const f8 = files(`${OLD}${pad(3000)}${oldText}${pad(4)}`, `${OLD}${pad(3000)}${newText}${pad(4)}`);
