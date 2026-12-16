@@ -29827,10 +29827,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
-  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
+  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[],
+    adminRows: () => typeof rows = () => rows) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    return this.withOpenCodeAllowance(rows.map(row => this.usagePanelRow(row)));
+    return this.withOpenCodeAllowance(adminRows().map(row => this.usagePanelRow(row)));
   }
 
   private withOpenCodeAllowance(visible: import("./usage/providers.js").ProviderUsage[]) {
@@ -29867,7 +29868,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
       }
       return result === "renewed" ? "renewed" : true;
-    });
+    }, true); // This route requires a current admin session, just like the expanded panel GET.
     if (!refresh || !allowed()) return null;
     const { row, ...feedback } = refresh;
     const display = this.usagePanelRow(row);

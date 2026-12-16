@@ -42,7 +42,7 @@ import {
   listConfiguredProfiles,
 } from "../backend/credential-profile.js";
 import { claudeConfigDirFor, claudeKeychainService } from "../backend/claude-code.js";
-import { readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
+import { kiroStoreHasLogin, readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
 import { homedir, userInfo } from "node:os";
 import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
 import { MUSE_USAGE_STALE_MS, readMuseUsageSnapshot } from "../muse-usage-relay.js";
@@ -1705,9 +1705,13 @@ const KIRO_USAGE_ENDPOINTS: Readonly<Record<string, string>> = {
   "eu-central-1": "https://q.eu-central-1.amazonaws.com/",
 };
 
+function kiroDefaultHome(): string {
+  return process.env.KIRO_CLI_HOME ?? join(homedir(), ".local", "share", "kiro-cli");
+}
+
 /** Read-only quota lookup for the CLI-selected identity. No refresh or chat fallback. */
 export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderUsage, "id" | "name">> {
-  const home = storeHome ?? process.env.KIRO_CLI_HOME ?? join(homedir(), ".local", "share", "kiro-cli");
+  const home = storeHome ?? kiroDefaultHome();
   const identity = readKiroUsageIdentity(home);
   if (identity.kind === "no-store" && !storeHome) {
     return { status: "no-credentials", hint: "Log in with the Kiro CLI (`kiro-cli`).", hintI18n: i18n("usage.hint.login_kiro"), metrics: [] };
@@ -1928,11 +1932,14 @@ export function providersForConfig(
     // retain a shared binding the config cannot see (a classic channel added
     // since this config was read); unlike filesystem scanning this row is
     // harmless when no shared instance is live.
-    if (provider.id === "codex" || hasEffectiveSharedBinding(config, backendName)) {
+    const shared = hasEffectiveSharedBinding(config, backendName);
+    const idleKiro = provider.id === "kiro" && !shared
+      && kiroStoreHasLogin(kiroDefaultHome());
+    if (provider.id === "codex" || idleKiro || shared) {
       rows.push({
         id: provider.id,
-        name: provider.id === "codex" ? `${provider.name} (default)` : provider.name,
-        ...(provider.id === "codex" ? { defaultLogin: true as const } : {}),
+        name: provider.id === "codex" || idleKiro ? `${provider.name} (default)` : provider.name,
+        ...(provider.id === "codex" || idleKiro ? { defaultLogin: true as const } : {}),
         // Claude's shared row keeps its statusline fallback to the shared instances (#1699); others ignore the scope.
         fetch: () => provider.fetch(undefined, { besideProfiles: true }),
       });
@@ -2027,6 +2034,15 @@ export function isHostLoginUsageProvider(id: string): boolean {
   const colon = id.indexOf(":");
   const backend = colon > 0 ? usageBackendForProviderId(id.slice(0, colon)) : null;
   return !!backend && !!credentialHomeSpec(backend);
+}
+
+/** Additional defaults for an authenticated admin. Direct readers omit missing logins.
+ * A relay without a frame is not evidence of a host account. */
+export function isIdleUsageAccount(row: ProviderUsage): boolean {
+  if (row.status === "no-credentials" || !Object.hasOwn(USAGE_FETCHERS, row.id) || row.id.includes(":")) return false;
+  if (row.id === "muse") return !!row.observedAt && row.metrics.length > 0;
+  if (row.id === "kiro") return row.hintI18n?.key !== "usage.hint.kiro_signed_out";
+  return true;
 }
 
 /** Configured bindings, including Classic bindings merged by readFleetConfigForUsage. */

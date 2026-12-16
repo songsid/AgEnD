@@ -73,3 +73,18 @@ describe("agent-only usage projection", () => {
     }
   });
 });
+
+it("keeps idle host defaults out of compact and detailed tool and agent reads", async () => {
+  const ctx = { getActiveUsageProviderIds: () => new Set(["grok"]) };
+  setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
+    providers: ["codex", "grok", "antigravity"].map(id => ({ id, name: id, status: "ok" as const,
+      metrics: [{ label: "Weekly", type: "percent" as const, used: 30 }] })) }));
+  for (const detail of [true, false]) {
+    const tool = await new Promise<any>(resolve => {
+      void outboundHandlers.get("get_usage")!(ctx as any, { detail }, result => resolve(result),
+        { instanceName: "worker", requestId: undefined, fleetRequestId: undefined, senderSessionName: undefined });
+    });
+    const agent = await dispatchAgentOperation(ctx as any, "worker", "usage", { detail }) as any;
+    for (const result of [tool, agent]) expect(result.providers.map((p: any) => p.name)).toEqual(["grok"]);
+  }
+});

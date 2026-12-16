@@ -313,3 +313,23 @@ it("checks local Muse records repeatedly without a service wait or a sign-in act
   expect(action).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+
+it("a new relay record cannot drop a cooling account from the next batch", async () => {
+  const home = mkdtempSync(join(tmpdir(), "usage-reply-"));
+  vi.stubEnv("AGEND_HOME", home);
+  try {
+    const { writeMuseUsageSnapshot } = await import("../src/muse-usage-relay.js");
+    const read = vi.fn(async () => ({ status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 21 }] }));
+    setUsageProvidersForTests([{ id: "codex", name: "Codex", fetch: read },
+      { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", observedAt: new Date().toISOString(), metrics: [] }) }]);
+    await getUsageSnapshot(true);
+    writeMuseUsageSnapshot(join(home, "instances", "demo"), { observedAt: Date.now() });
+    const result = await getUsageSnapshot(true);
+    expect(result.providers.map(p => p.id)).toEqual(["codex", "muse"]);
+    expect(result.providers[0]?.read?.result).toBe("waiting");
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
