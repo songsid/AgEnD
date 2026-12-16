@@ -78,6 +78,20 @@ async function closed(ws: WebSocket) {
 }
 
 describe("fixed-link assistant inbox", () => {
+  it.each([
+    ["Cookie", "test=1"],
+    ["Origin", "https://assistant.example.org"],
+  ])("refuses a ticket POST with %s before issuance even with a valid bearer", async (header, value) => {
+    const f = await fixture();
+    const issue = vi.spyOn(f.stream, "ticket");
+    const denied = await f.post(["A"], f.secret, path + "/ticket", { [header]: value });
+    expect(denied.status).toBe(403);
+    expect(issue).not.toHaveBeenCalled();
+    // The identical request without the browser header reaches the issuer.
+    await f.ticket(["A"], f.secret);
+    expect(issue).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses temporary links, other exposures, alternate paths, browser credentials and raw owner tokens", async () => {
     const f = await fixture();
     const quick = await f.link("quick.trycloudflare.com", "one", false);
