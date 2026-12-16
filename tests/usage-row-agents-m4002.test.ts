@@ -615,3 +615,48 @@ it("keeps the mismatch explanation during cooldown without inventing a reading f
   expect(text).toContain("17 seconds");
   expect(text).not.toContain("reading from");
 });
+
+it.each([["en", true], ["zh-TW", false]] as const)("shows separate local clocks and counts down without sending another request (%s)", async (lang, compact) => {
+  const start = new Date(2026, 11, 17, 15, 14, 0).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  try {
+    const en = lang === "en";
+    const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true, read: {
+      source: "statusline", result: "record", requestedAt: new Date(start).toISOString(),
+      recordedAt: new Date(start - 60_000).toISOString(),
+    } };
+    const p = await mount(lang, compact, INSTANCES, [a]);
+    const details = () => p.root.querySelector(".u-read-details")!.textContent!;
+    expect(details()).toContain(en ? "Agent status line" : "Agent 狀態列");
+    expect(details()).toContain(en ? "Last successful service check —" : "上次成功查詢服務的時間 —");
+    const post = vi.fn(async () => ({ ok: true, json: async () => ({
+      providers: [{ ...a, read: { ...a.read, result: "waiting", reason: "rate", retryAt: new Date(start + 3000).toISOString() } }],
+      result: "renewed", retryAfterSec: 3,
+    }) }));
+    (globalThis as any).fetch = post;
+    fire(p.root.querySelector(".u-account-renew button")!, "click"); await settle(20);
+    expect(details()).toContain(en ? "Requested" : "要求時間");
+    expect(details()).toContain(en ? "Recorded" : "紀錄時間");
+    expect(details()).toContain("15:14");
+    expect(details()).toContain("15:13");
+    expect(details()).toContain(en ? "The service limited requests." : "服務限制了查詢次數。");
+    expect(details()).toContain(en ? "3 seconds" : "3 秒");
+    const buttons = () => [".u-account-refresh", ".u-account-renew button"].map(sel => p.root.querySelector(sel)!.hasAttribute("disabled"));
+    expect(buttons()).toEqual([true, true]);
+    const tick = intervals.mock.calls.find(([, ms]) => ms === 1000)![0] as () => void;
+    const poll = intervals.mock.calls.find(([, ms]) => ms === 60_000)![0] as () => void;
+    (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [a] }) });
+    poll(); await settle(20);
+    expect(buttons()).toEqual([true, true]);
+    clock.mockReturnValue(start + 2000); tick(); await settle(20);
+    expect(details()).toContain(en ? "1 second." : "1 秒");
+    clock.mockReturnValue(start + 3000); tick(); await settle(20);
+    expect(buttons()).toEqual([false, false]);
+    expect(details()).not.toContain(en ? "Try refreshing" : "請在");
+    expect(post).toHaveBeenCalledOnce();
+  } finally {
+    intervals.mockRestore();
+    clock.mockRestore();
+  }
+});

@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
+import { deferred } from "./read-receipt.js";
 import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
@@ -214,6 +215,8 @@ function isLastGood(v: unknown, now: number): v is LastGood {
   if (!isObj(v) || !isNum(v.at) || (v.at as number) > now || (v.at as number) < -MAX_DATE_MS) return false;
   const p = v.provider;
   return isObj(p) && isStr(p.id) && isStr(p.name) && p.status === "ok" && Array.isArray(p.metrics) && p.metrics.every(isUsageMetric)
+    && opt(p.read, r => isObj(r) && ["service", "signin", "statusline", "reply"].includes(String(r.source))
+      && opt(r.serviceAt, isTime) && opt(r.recordedAt, isTime))
     && opt(p.plan, x => x === null || isStr(x)) && opt(p.unlimited, x => typeof x === "boolean") && opt(p.profile, isStr)
     && opt(p.noAgents, x => x === true) && opt(p.defaultLogin, x => x === true) && opt(p.backend, isStr) && opt(p.hint, isStr) && opt(p.hintI18n, isI18n);
 }
@@ -358,6 +361,10 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
     // The row as it is now (its name, a profile, the default login), with the numbers as they were.
     id: p.id, name: p.name, ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.profile ? { profile: p.profile } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
     ...(p.backend ? { backend: p.backend } : {}),
+    read: p.read && {
+      ...p.read, source: row.read?.source ?? (row.observedAt ? row.id === "muse" ? "reply" : "statusline" : row.via ? "signin" : "service"),
+      result: "saved", reason: cause, recordedAt: row.observedAt ?? row.read?.recordedAt, serviceAt: row.read?.serviceAt,
+    },
     ...(p[codexUsage401] ? { [codexUsage401]: true as const } : {}),
     stale: true, cachedAt: new Date(good.at).toISOString(), staleCause: cause,
     ...(hint.hint !== undefined ? { hint: hint.hint } : {}), ...(hint.hintI18n ? { hintI18n: hint.hintI18n } : {}),
@@ -423,7 +430,16 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
     return p;
   });
   if (changed) saveLastGood();
-  return { ...payload, providers };
+  return { ...payload, providers: providers.map(row => {
+    const until = retryAfterUntil.get(row.id);
+    if (!row.read) return row;
+    if (until && until > now) return { ...row, read: { ...row.read, reason: "rate" as const, retryAt: new Date(until).toISOString() } };
+    if (row.read.result === "failed") {
+      if (isTransientFailure(row)) row.read.reason = "transient";
+      else if (isExpiredFailure(row)) row.read.reason = "expired";
+    }
+    return row;
+  }) };
 }
 
 function isTransientEmpty(provider: ProviderUsage): boolean {
@@ -457,7 +473,14 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   );
   const owner: UsageOwner = { configKey: usageConfigKey(now), museRevision: museUsageRevision() };
   const ownCache = cache && sameOwner(cache.owner, owner) ? cache : null;
-  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) return ownCache.payload;
+  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
+    if (!force) return ownCache.payload;
+    const retry = Math.max(...retryAfterUntil.values());
+    const until = Math.max(retry, (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS,
+      ...Array.from(accountForcedAt.values(), at => at + FORCE_FLOOR_MS));
+    return { ...ownCache.payload, providers: ownCache.payload.providers.map(row =>
+      row.read ? deferred(row, now, until, retry > now) : row) };
+  }
   // An unknown config is served nothing cached, and vendors are still called no more often than the TTL allows: within
   // the last fetch's TTL such a read fails (every caller reports a failed read) instead of starting another round.
   if (owner.configKey === null && !effectiveForce && cache && now - cache.at < cache.ttlMs) {
@@ -594,12 +617,16 @@ export async function refreshUsageAccount(
     return end;
   };
   const floorEnd = () => (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS;
-  const limited = (row: ProviderUsage) => {
+  const limited = (row: ProviderUsage, attempted = false) => {
     const end = Math.max(floorEnd(), (accountForcedAt.get(vendor) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
-    return { row, retryAfterSec: Math.max(1, Math.ceil((end - Date.now()) / 1000)) };
+    // A 429 after a real read is distinct from waiting without a read.
+    const answer = attempted && row.read ? { ...row, read: { ...row.read, reason: "rate" as const, retryAt: new Date(end).toISOString() } }
+      : deferred(row, pressedAt, end, retryEnd() > Date.now());
+    return { row: answer,
+      retryAfterSec: Math.max(1, Math.ceil((end - Date.now()) / 1000)) };
   };
   const waitUntil = floorEnd();
-  if (preparingVendors.has(vendor)) return { row, inProgress: true };
+  if (preparingVendors.has(vendor)) return { row: deferred(row, pressedAt), inProgress: true };
   if (accountForcedAt.has(vendor) || retryEnd() > now) return limited(row);
   // A forced full read throttles meter GETs. It didn't perform the user's
   // explicit renewal, so allow that step and wait out the floor outside the slot.
@@ -641,6 +668,11 @@ export async function refreshUsageAccount(
     if (!owns() || !visible()) return;
     const result = await fetchAllUsage(undefined, id, checked);
     if (!owns()) return;
+    const receipt = result.providers[0]?.read;
+    if (receipt) {
+      receipt.requestedAt = new Date(pressedAt).toISOString();
+      if (receipt.result === "unchanged" && receipt.recordedAt && Date.parse(receipt.recordedAt) > pressedAt) receipt.result = "record";
+    }
     const [fresh] = withStaleFallback(result).providers;
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
@@ -652,7 +684,7 @@ export async function refreshUsageAccount(
   const final = owns() && visible();
   if (!final) return null;
   const completedAt = Date.now();
-  if (retryEnd() > completedAt) return limited(final);
+  if (retryEnd() > completedAt) return limited(final, true);
   // A statusline can be served again on a successful read. Its own observation
   // clock wins. Only a direct meter response can use the fetch completion time.
   const observed = final.observedAt === undefined ? completedAt : Date.parse(final.observedAt);
