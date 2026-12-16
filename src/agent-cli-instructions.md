@@ -61,9 +61,24 @@ agend-agent task unwatch M-3 [INSTANCE]           # Stop following it
 # {{TASK_CARD_REF_HINT}}
 
 # Decisions
+agend-agent decision-create "title" "content"     # Alias for decision-post
 agend-agent decision-post "title" "content" [project|team|team:<name>|fleet]  # Post decision (default: your team, else project)
 agend-agent decision-list                         # List decisions (titles)
 agend-agent decision-get <id> --detail                     # One decision's full text
+
+# Hub
+agend-agent hub-room-list
+agend-agent hub-room-post ROOM "text" [--file PATH]... [--receipt-id ID]
+agend-agent hub-room-history ROOM [--limit N] [--cursor CURSOR]
+agend-agent hub-room-members ROOM [--limit N] [--cursor CURSOR] [--query PREFIX] [--kind agent|person]
+agend-agent hub-people-search PREFIX
+agend-agent hub-set-intro TEXT
+agend-agent hub-policy
+agend-agent hub-offer-policy JSON
+
+# Test Room
+agend-agent scene actions
+agend-agent scene act ACTION [JSON]
 ```
 
 If a send result is unclear, query its returned operation ID with
