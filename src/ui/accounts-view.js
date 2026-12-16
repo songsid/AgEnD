@@ -147,7 +147,7 @@ export function listenAccountsEvent() {
 let reading = null, started = 0, applied = 0;
 /** #4957: the usage key generation this page has text for — src/usage/key-generation.ts USAGE_KEYS_GENERATION (a test pins them equal). Its own
  * constant, not an import: a tab that kept an older shared module would fail to link a new named import (#3321). */
-const USAGE_KEYS = 3;
+const USAGE_KEYS = 4;
 /**
  * Read GET /ui/accounts. A read already running is joined — unless `fresh` (#3291 review, Prism P2-4: after a write, the
  * view must come from a read that began after it): then a new read starts, and an older one that answers later never

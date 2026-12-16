@@ -38,6 +38,7 @@ export const USAGE_I18N_KEYS = [
   "usage.error.http", "usage.error.billing_http", "usage.error.invalid_response",
   "usage.error.invalid_billing_response", "usage.error.invalid_kiro_response",
   "usage.error.claude_token_expired", "usage.error.codex_token_expired",
+  "usage.error.codex_usage_refused", "usage.error.codex_profile_usage_refused",
   "usage.error.codex_profile_token_expired", "usage.error.codex_profile_token_rejected",
   "usage.error.grok_expired", "usage.error.grok_response_changed", "usage.error.agy_cap",
   "usage.error.opencode2_ultra", "opencode2.wake_limit",

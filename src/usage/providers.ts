@@ -109,7 +109,11 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
+// #5381: in-memory signal for guarded keep-alive, independent of the displayed error and never persisted.
+export const codexUsage401 = Symbol("codexUsage401");
+
 export interface ProviderUsage {
+  [codexUsage401]?: true;
   [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
@@ -1411,6 +1415,14 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
     return { status: "error", error: "Could not reach chatgpt.com.", errorI18n: i18n("usage.error.unreachable", "chatgpt.com"), metrics: [] };
   }
   // #5381: 401/403 here only establish that the usage request failed. The model API can still accept the login.
+  if (res.status === 401 || res.status === 403) {
+    return {
+      status: "error", metrics: [],
+      error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
+      errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
+      ...(res.status === 401 ? { [codexUsage401]: true as const } : {}),
+    };
+  }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
 
   let body: Record<string, unknown>;
