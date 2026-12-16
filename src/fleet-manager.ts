@@ -12445,6 +12445,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
   }
 
+  /**
+   * M-4665: classicProfileChange for a regular agent a Settings save restarts (reconcileInstances): the login it was
+   * launched on (its runtime config) against the one its new config names, on the same backend. A backend change keeps
+   * its own restart semantics; a switch between two valid logins is carried (claude-code), one that loses the
+   * conversation (kiro) starts fresh — as update_instance_config does.
+   */
+  private instanceProfileChange(launched: InstanceConfig, next: InstanceConfig): {
+    changed: boolean; startsFresh: boolean; from?: string; to?: string;
+    carry?: { backend: string; from: string | null; to: string | null };
+  } {
+    const backendOf = (c: InstanceConfig) => c.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+    const backend = backendOf(launched);
+    if (backendOf(next) !== backend) return { changed: false, startsFresh: false };
+    const before = profileOf(launched.backend_options, backend), after = profileOf(next.backend_options, backend);
+    if (profileKey(before) === profileKey(after)) return { changed: false, startsFresh: false };
+    return {
+      changed: true,
+      startsFresh: credentialSwitchStartsFresh(backend),
+      from: profileKey(before),
+      to: profileKey(after),
+      ...(before.state !== "invalid" && after.state !== "invalid"
+        ? { carry: { backend, from: profileName(before), to: profileName(after) } } : {}),
+    };
+  }
+
   /** `[instance, effective backend, credential profile]` for everything that is
    * running or paused — the one place both usage views agree on who is live. */
   private activeBackendBindings(): Array<[string, string, string | null]> {
@@ -36086,9 +36111,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.admitTaskBoardNotice(name, TASK_BOARD_ON_NOTICE, `task-board-on:${name}:${Date.now()}`);
         }
         if (change === "restart") {
-          this.logger.info({ name }, "Instance config changed — restarting");
+          // M-4665: a Settings save that moves the agent to another login (the drawer's Account, "Move agents here") takes
+          // its conversation along as update_instance_config does — between the old CLI's stop and the new one's start.
+          const profile = this.instanceProfileChange(runtimeConfig, adoption.config);
+          this.logger.info({ name, ...(profile.changed ? { profileFrom: profile.from, profileTo: profile.to } : {}) }, "Instance config changed — restarting");
           observe?.(name, "restart", "running");
           await this.stopInstance(name).catch(() => {});
+          if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
+          else if (profile.startsFresh) this.writeFreshStartMarker(name);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
           observe?.(name, "restart", "done");
         } else if (change === "hot") {

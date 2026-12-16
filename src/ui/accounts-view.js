@@ -46,7 +46,7 @@ register("accounts", {
     copiesReason: "The current account has a newer copy of each conversation below.",
     copiesClean: "Clean up", copiesConfirm: "Clean up this copy? You can restore it for 7 days.",
     copiesRestore: "Restore", copiesUntil: "Restore by {0}", copiesModified: "Last modified {0}",
-    copiesEmpty: "No old copies to clean up.", copiesError: "Couldn’t update the list. Review the copies again.",
+    copiesEmpty: "No old copies to clean up.", copiesHeld: "Nothing left to clean up. You can still restore the copies below.", copiesError: "Couldn’t update the list. Review the copies again.",
     loading: "Reading accounts…", failed: "Could not read the accounts.", empty: "No CLI is installed or used by an agent on this host.",
     setupTokenBadge: "Agents: setup-token", usageConnected: "Usage: signed in", usageMissing: "Usage: not signed in",
     usageEnded: "Usage needs a sign-in", signInForUsage: "Sign in for usage",
@@ -87,7 +87,7 @@ register("accounts", {
     copiesReason: "目前的帳號已有下列對話的較新副本。",
     copiesClean: "清理", copiesConfirm: "要清理這份副本嗎？你可以在 7 天內還原。",
     copiesRestore: "還原", copiesUntil: "請在 {0} 前還原", copiesModified: "上次修改時間：{0}",
-    copiesEmpty: "沒有可清理的舊副本。", copiesError: "無法更新清單，請重新查看副本。",
+    copiesEmpty: "沒有可清理的舊副本。", copiesHeld: "沒有要清理的副本了。下面的副本仍可還原。", copiesError: "無法更新清單，請重新查看副本。",
     loading: "正在讀取帳號…", failed: "無法讀取帳號。", empty: "這台主機上沒有安裝或被 Agent 使用的 CLI。",
     setupTokenBadge: "Agent：setup-token", usageConnected: "用量：已登入", usageMissing: "用量：尚未登入",
     usageEnded: "查看用量需要登入", signInForUsage: "登入以查看用量",
@@ -277,7 +277,9 @@ function TranscriptCopies() {
         <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => request("list")}>${busy ? tx("loading") : tx("reviewCopies")}</button>
       </div>
       <div role="status" class="note">${failed ? tx("copiesError") : !inventory ? null :
-        count ? tx("copiesTotal", count, size(inventory.total)) + " · " + tx("copiesReason") : tx("copiesEmpty")}</div>
+        count ? tx("copiesTotal", count, size(inventory.total)) + " · " + tx("copiesReason")
+          // M-4665 (#5329 nit): with nothing left to clean but a cleaned copy still listed, the summary must not say there is none.
+          : inventory.rows.length ? tx("copiesHeld") : tx("copiesEmpty")}</div>
     </div>
     ${inventory?.rows.map(row => html`<div key=${row.id} class="s-row s-account-row">
       <div class="s-account-title-bar">
