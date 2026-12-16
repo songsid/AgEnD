@@ -1,5 +1,6 @@
 import {labelUnprovedRequest} from "./request-context-unproved-label.js";
 /** Dormant H operation policy. Installation belongs to L; arguments never supply a call admission. */
+import {HubOwnerNoteArgs} from "./outbound-schemas.js";
 import {expandCompositeCall} from "./channel/mcp-tools.js";
 import {CONNECTOR_CALL_TOOL} from "./connector-tools.js";
 import type {TurnReplyRouteLease} from "./turn-reply-guard.js";
@@ -128,6 +129,8 @@ export function assertSharingPolicyAnswer(correlationId: string, tool: string, a
  // refused with its earlier text: under a sharing policy this turn answers only with report_result (M-4370 decision).
  if (["reply","edit_message","react"].includes(call.name) && !(call.name==="react" && typeof call.args.message_id==="string" && /^hub-room-[a-f0-9-]{36}$/.test(call.args.message_id)))
   throw new RequestContextPolicyError("hubturn");
+ // A note only fills the current turn's owner slot. Fleet rechecks the route after the turn ends.
+ if (call.name === "hub_owner_note" && HubOwnerNoteArgs.safeParse(call.args).success) return;
  if (call.name !== "report_result") throw new RequestContextPolicyError("settings");
  if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
  if (call.args.target_instance !== "agend-hub" || call.args.correlation_id !== correlationId) {

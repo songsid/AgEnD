@@ -5470,7 +5470,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_state") {
       const boot = this.getDaemonBootId(agent);
       const old = this.ownerNoteTurns.get(agent);
-      if (!cid || !boot || msg.unknown === true || msg.answerOnly === true) this.ownerNoteTurns.delete(agent);
+      if (!cid || !boot || msg.unknown === true) this.ownerNoteTurns.delete(agent);
       else if (old?.boot !== boot || old.correlation !== cid) this.ownerNoteTurns.set(agent, { boot, correlation: cid });
     }
     if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background); }

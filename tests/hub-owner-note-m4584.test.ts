@@ -95,12 +95,33 @@ it.each(["boot", "permission", "removed", "turn"])("does not deliver after a cha
   } else expect(rows()).toEqual([]);
 });
 
-it("requires the live daemon and correlation on IPC and keeps answer-only restrictions", async () => {
-  const { fm, signal, cid, note, start, end, rows } = fixture();
+it("queues a saved-policy 1:1 exposure note and sends only the note after the matching turn", async () => {
+  const { fm, signal, note, rows, call } = fixture();
+  const cid = "hub-" + randomUUID();
+  const sharingConsent = { exposureId: "exposure", consentId: "consent" };
+  fm.hubMemberExposureApi = { sharingPolicy: () => ({ ...sharingConsent, legacy: false,
+    policy: { level: 2, version: 1, text: "Share release dates." } }) };
+  fm.deliverToInstance = vi.fn(async () => true);
+  await fm.deliverHubQuestion({ agent: "worker", correlationId: cid, sharingConsent, text: "Private question",
+    stillCurrent: () => true, beforeInput: async () => true });
+  const { meta } = fm.deliverToInstance.mock.calls[0][1];
+  expect(meta).toMatchObject({ correlation_id: cid, hub_sharing_policy: "answer-only" });
+  signal("hub_question_input", cid, { answerOnly: true, contactLimit: true });
+  await expect(call("reply", { text: "early" })).rejects.toThrow(/hub_owner_note/);
+  expect(await note("old")).toEqual({ queued: true, replaced: false });
+  signal("hub_question_turn_state", cid, { answerOnly: true, contactLimit: true });
+  expect(await note("summary")).toEqual({ queued: true, replaced: true });
+  signal("hub_question_turn_ended", "hub-" + randomUUID());
+  expect(rows()).toEqual([]);
+  signal("hub_question_turn_ended", cid);
+  await vi.waitFor(() => expect(rows().map((r: any) => r.text)).toEqual([marked]));
+  expect(await note("late")).toHaveProperty("error");
+});
+
+it("requires the live daemon and correlation on IPC for a saved-policy room note", async () => {
+  const { fm, signal, cid, end, rows } = fixture();
   signal("hub_question_input", cid, { answerOnly: true });
-  expect(await note("summary")).toHaveProperty("error");
-  end();
-  start();
+  expect(rows()).toEqual([]);
   const send = vi.fn(() => true);
   fm.instanceIpcClients.set("worker", { send });
   fm.touchActivity = fm.setTopicIcon = vi.fn();
