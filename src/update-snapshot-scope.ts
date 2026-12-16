@@ -34,8 +34,9 @@ export const isAgentSecretUserState = (rel: string): boolean => underAgentSecret
 
 const linuxMachines = under("runtime-linux-machines.json"), linuxDispatch = under("runtime-linux-dispatch");
 export const isLinuxPairingState = (rel: string) => linuxMachines(rel) || linuxDispatch(rel);
-/** Earlier updaters could snapshot these stores. Restoring them would undo later revocations. */
-export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel);
+export const isAssistantInboxState = under("assistant-inbox");
+/** Earlier updaters could snapshot these stores. Never rewind revocations or notification sequences. */
+export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -68,6 +69,8 @@ export const EXCLUDED: readonly Rule[] = [
   // Keep Linux revocations and connection generations across Go back.
   { rule: "runtime-linux-machines.json", kind: "user-state", match: linuxMachines },
   { rule: "runtime-linux-dispatch/", kind: "user-state", match: linuxDispatch },
+  // Rewinding a consumer sequence can replay acknowledged events or reuse a spent cursor.
+  { rule: "assistant-inbox/", kind: "user-state", match: isAssistantInboxState },
   { rule: LOCAL_PANE_LAYOUT_FLOOR, kind: "user-state", match: exactly(LOCAL_PANE_LAYOUT_FLOOR) },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
   { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },
@@ -192,6 +195,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("hub-classic-private.json", "post-commit", "Hub ClassicBot sharing"),
   home("hub-contact-windows.json", "post-commit", "Hub contact windows"),
   home("hub-policy-reminded.json", "post-commit", "Hub sharing-policy reminders already sent (M-4097 P3)"),
+  home("assistant-inbox/events.sqlite", "post-commit", "personal assistant reply notifications"),
   home("muse-door-tokens.json", "post-commit", "Muse door owner tokens (muse-door-tokens)"),
   home("pending-owner-notices.json", "post-commit", "owner notices"),
   home("skipped-skills.json", "post-commit", "skill sync"),

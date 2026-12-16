@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { classify, isAgentSecretUserState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
+import { classify, isAgentSecretUserState, isAssistantInboxState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
 import { keepWithdrawnWebSignins } from "./update-restore-web-signin.js";
 import { keepWithdrawnCredentials } from "./update-restore-credentials.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
@@ -204,6 +204,9 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
       try { header = JSON.parse(lines[0]!) as Header; }
       catch { throw new Manual("restore.log's header can't be read"); }   // a damaged header: manual, never a crash (Fable #4525 nit)
       if (header.schema !== 1 || header.manifestSha256 !== manifestSha256) throw new Manual("restore.log's header doesn't match this snapshot");
+      if (header.units.some(unit => isAssistantInboxState(unit.rel)) || header.containers.some(isAssistantInboxState)) {
+        throw new Manual("the previous restore planned changes to the personal assistant inbox");
+      }
       if (header.units.some(unit => isLinuxPairingState(unit.rel)) || header.containers.some(isLinuxPairingState)) {
         throw new Manual("the previous restore planned changes to paired Linux computers");
       }
