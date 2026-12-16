@@ -164,7 +164,7 @@ describe("M-4095: Claude's MCP tool permission card", () => {
     // 2.1.339 audit's (M-4263: the hints in the other order; claude-2.1.339-prompt-footer-m4263.test.ts holds them), and
     // the 2.1.340 audit's (M-4285; claude-2.1.340-screens.test.ts holds them), the 2.1.341 audit's (M-4359, lower-case hints),
     // and the 2.1.346 audit's (M-4447; claude-2.1.346-screens.test.ts holds them), and the 2.1.347 audit's cut-row
-    // captures (M-4594; claude-2.1.347-screens.test.ts holds them).
+    // captures (M-4594; claude-2.1.347-screens.test.ts holds them), and the 2.1.348 audit's (M-4644; claude-2.1.348-screens.test.ts).
     expect(hits.filter(f => !f.includes("-file-send-"))).toEqual(["claude-2.1.317-mcp-permission.pane.txt",
       "claude-2.1.334-mcp-permission-3opt-cut-down.pane.txt", "claude-2.1.334-mcp-permission-3opt-cut.pane.txt",
       "claude-2.1.339-mcp-tool-prompt-160-down.pane.txt", "claude-2.1.339-mcp-tool-prompt-160.pane.txt",
@@ -175,7 +175,8 @@ describe("M-4095: Claude's MCP tool permission card", () => {
       "claude-2.1.341-mcp-tool-prompt-44-down.pane.txt", "claude-2.1.341-mcp-tool-prompt-44.pane.txt",
       "claude-2.1.346-mcp-tool-prompt-160-down.pane.txt", "claude-2.1.346-mcp-tool-prompt-160.pane.txt",
       "claude-2.1.346-mcp-tool-prompt-44-down.pane.txt", "claude-2.1.346-mcp-tool-prompt-44.pane.txt",
-      "claude-2.1.347-mcp-tool-prompt-3opt-cut-down.pane.txt", "claude-2.1.347-mcp-tool-prompt-3opt-cut.pane.txt"]);
+      "claude-2.1.347-mcp-tool-prompt-3opt-cut-down.pane.txt", "claude-2.1.347-mcp-tool-prompt-3opt-cut.pane.txt",
+      "claude-2.1.348-mcp-tool-prompt-3opt-cut-down.pane.txt", "claude-2.1.348-mcp-tool-prompt-3opt-cut.pane.txt"]);
     for (const f of hits.filter(f => f.includes("-file-send-"))) {
       const p = readFileSync(join(fixtures, f), "utf8");
       expect(claudeFileSendCardActive(p), f).toBe(true);
