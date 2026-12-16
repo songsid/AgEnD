@@ -1911,6 +1911,7 @@ export async function fetchMuseUsage(): Promise<Omit<ProviderUsage, "id" | "name
 export function providersForConfig(
   config: UsageFleetConfig,
   base: UsageProvider[] = DEFAULT_PROVIDERS,
+  inventory: { includeIdleDefaults?: boolean } = {},
 ): UsageProvider[] {
   return base.flatMap(provider => {
     const backendName = usageBackendForProviderId(provider.id);
@@ -1933,7 +1934,7 @@ export function providersForConfig(
     // since this config was read); unlike filesystem scanning this row is
     // harmless when no shared instance is live.
     const shared = hasEffectiveSharedBinding(config, backendName);
-    const idleKiro = provider.id === "kiro" && !shared
+    const idleKiro = inventory.includeIdleDefaults && provider.id === "kiro" && !shared
       && kiroStoreHasLogin(kiroDefaultHome());
     if (provider.id === "codex" || idleKiro || shared) {
       rows.push({
@@ -2231,12 +2232,13 @@ export async function fetchAllUsage(
   accountId?: string,
   statusChecked = false,
   admit?: (id: string) => boolean,
+  inventory: { includeIdleDefaults?: boolean } = {},
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
   // up on the next snapshot, not on the next restart. Callers that already hold
   // the config pass it; the rest get it read here, behind the same five-minute
   // cache as the snapshot itself.
-  const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
+  const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS, inventory)
     .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id)));
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
     try {

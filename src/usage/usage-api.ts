@@ -63,6 +63,10 @@ export function usageProviderIdForBackend(backend: string | undefined): string |
   return hostFacts(backend, "usage")?.providerId ?? null;
 }
 
+function isIdleKiroDefault(provider: ProviderUsage): boolean {
+  return provider.id === "kiro" && provider.defaultLogin === true;
+}
+
 /** Filter a cached all-provider snapshot without mutating the shared cache. */
 export function filterUsageProviders(
   payload: UsagePayload,
@@ -80,7 +84,7 @@ export function filterUsageProviders(
         if (opts.adminPanel && isIdleUsageAccount(provider)) return true;
         // Only the newly enumerated idle Kiro default has this tag. Keep it out
         // of legacy unscoped consumers too, including tools without a bindings callback.
-        if (provider.id === "kiro" && provider.defaultLogin) return false;
+        if (isIdleKiroDefault(provider)) return false;
         return !active || active.has(provider.id) || (opts.hostLogins === true && isHostLoginUsageProvider(provider.id));
       })
       .map(provider => ({
@@ -538,6 +542,8 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     ? cache.payload : undefined;
   const order: string[] = [];
   const waits = new Map<string, number>();
+  // Only this internal snapshot serves both panel scopes. Ordinary reads and
+  // observers must never receive the extra shared store beside named profiles.
   const fresh = await fetchAllUsage(undefined, undefined, false, id => {
     order.push(id);
     if (id === "muse") return true; // Local reply files have no service floor.
@@ -550,7 +556,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     }
     if (force) batchForcedAt.set(id, now);
     return true;
-  });
+  }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
   const snapshot = withStaleFallback(fresh);
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
@@ -597,7 +603,8 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        for (const observer of usageObservers) { try { observer(observed); } catch { /* usage reads must survive observer failure */ } }
+        const ordinary = { ...observed, providers: observed.providers.filter(p => !isIdleKiroDefault(p)) };
+        for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
       }
       return answer;
     })
@@ -729,7 +736,7 @@ export async function refreshUsageAccount(
   }
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
-    const result = await fetchAllUsage(undefined, id, checked);
+    const result = await fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" });
     if (!owns()) return;
     const receipt = result.providers[0]?.read;
     if (receipt) {
