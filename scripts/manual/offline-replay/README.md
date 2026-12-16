@@ -76,3 +76,26 @@ Both candidates stopped before typing at the unfamiliar 120-column quota launch.
 The captures contain 357 Muse frames and 236 Codex frames. Comparing the same file to itself produces zero changes. Independent runs of the previous build produced **3/9 Muse and 9/9 Codex** strict differences, chiefly short-lived paints, rotating tips and retry timing. Reviewers found no new flow in these controls. The comparison remains advisory. A full-step match against a reviewed variant reduces some noise but cannot guarantee a quiet independent run. Of 11 changed candidate journeys, 10 have only intermediate differences. Inspect them before attributing a change to a release. For example, a bare Muse Thinking paint can still classify idle. Sampling every 75 ms can miss shorter transitions. Neither transient idle nor a proposed key authorizes input.
 
 The first Codex calibration exited before reaching a composer with its default background server. The two comparable builds both use --no-daemon. A separate run would be needed to assess the default server. A changed or incomplete result requires human review. These files do not authorize another CLI family or any audit status change.
+
+## Optional redraw notes (Python 3.10+)
+
+Keep the strict two-file comparison. For a second view, run
+`python3 -B redraws.py PREVIOUS.json OTHER.json` on classified files. The
+exit codes have the same meaning. Each case retains its strict status.
+Reviewed differences appear under notes with both sides of the edit.
+Unrecognized differences stay under changes. Incomplete cases remain
+incomplete. This view does not participate in input admission.
+
+The advisory view aligns first. Four digest-pinned pilot fixtures define
+the exact pairs of whole steps that were reviewed, including terminal
+profile, normalized text, order and detector decisions. A differing paint
+must occur once and be replaced within the same step in less than 100 ms.
+The only separate exception is the reviewed pair of complete Codex restore
+sequences with two rotating tips. A third tip still alerts. Changing the
+reference files requires explicit review. No new run teaches the filter.
+
+For an independent check, use the same isolation and grant procedure with
+`control-muse` or `control-codex`. Each runs only the previous binary twice
+in fresh homes. Classify both previous.json and repeat.json, then compare
+those fresh files to each other in both views. Count incomplete cases
+separately. Keep new data out of the frozen rules.

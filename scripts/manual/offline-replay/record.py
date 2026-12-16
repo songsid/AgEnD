@@ -234,11 +234,14 @@ def journey(case, cli, version, home, width, step):
     return None
 
 
-def replay(cli):
+def replay(cli, *, control=False):
     previous, candidate = PINS[cli]
     remaining = 10 * 1024 * 1024
     missing = 0
-    for label, version in (("previous", previous), ("repeat", previous), ("candidate", candidate)):
+    runs = [("previous", previous), ("repeat", previous)]
+    if not control:
+        runs.append(("candidate", candidate))
+    for label, version in runs:
         cases = {}
         for step in ("start", "resume", "effort", "invalid-effort" if cli == "muse" else "high",
                      "permission", "quota", "retry"):
@@ -269,7 +272,7 @@ def replay(cli):
                 (OUT/(label+".json")).write_text(json.dumps(cases, ensure_ascii=False))
 
 
-    print("coverage", 27 - missing, "observed,", missing, "incomplete")
+    print("coverage", 9 * len(runs) - missing, "observed,", missing, "incomplete")
 
 
 def guard():
@@ -293,6 +296,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["calibrate"]:
             calibrate()
+        elif sys.argv[1:] in (["control-muse"], ["control-codex"]):
+            replay(sys.argv[1].split("-")[1], control=True)
         elif len(sys.argv) == 2 and sys.argv[1] in PINS:
             replay(sys.argv[1])
         elif sys.argv[1:] == ["calibrate-codex"]:
