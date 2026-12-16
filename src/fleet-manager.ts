@@ -25145,6 +25145,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         usageHold: isOpenCodeLimit(pauseReason)
           ? { model: pauseReason === "opencode2_ultra" ? "Google AI Ultra" : "OpenCode 2", since: pausedAt ?? 0 }
           : this.daemons.get(name)?.usageHold?.() ?? null,
+        connectorSignin: this.daemons.get(name)?.connectorSignin?.() ?? null,
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),

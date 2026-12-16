@@ -393,6 +393,12 @@ export class NeedsYouHub {
       return this.ctx.t("needs.mcp_missing_line", this.ctx.t("needs.reason.mcp_missing"),
         this.ctx.t("needs.mcp_missing_detail", m.names.join(this.ctx.t("needs.mcp_missing_sep")), m.from, m.to));
     }
+    // M-4600 (#5372): which connectors the turn waits on, and where to connect them.
+    if (item.connectorSignin) {
+      const c = item.connectorSignin;
+      return this.ctx.t("needs.connector_signin_line", this.ctx.t("needs.reason.connector_signin", c.connectors.join(this.ctx.t("needs.mcp_missing_sep"))),
+        this.ctx.t("needs.connector_signin_step"));
+    }
     const reason = item.runtimeUpdate ? this.ctx.t("runtime.update.attention") : item.reason === "usage_limit"
       ? this.ctx.t("needs.reason.usage_limit", item.detail || "Claude")
       : this.ctx.t(`needs.reason.${item.kiroChoice ? "kiro_choice" : item.reason}`);

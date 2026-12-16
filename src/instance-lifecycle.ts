@@ -1570,6 +1570,8 @@ export class InstanceLifecycle {
     // #2822: a usage-limit hold began or ended — Needs you lists it while it lasts.
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
+    // M-4600 (#5372): a claude.ai connector sign-in held for the person began or ended — Needs you lists it while it lasts.
+    daemon.on("connector_signin", () => this.ctx.onAttentionChanged?.(name));
     // M-4293: Claude's sign-in ended (or works again) — Needs you offers Connect account while it holds.
     daemon.on("signin_lost", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("signin_held", safeHandler((data: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }) => {
