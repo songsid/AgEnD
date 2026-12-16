@@ -32,3 +32,47 @@ Compare exits 0 for matched, 1 for changed and 2 for incomplete coverage. Review
 ## Interpretation
 
 The loopback providers simulate model replies, a request for permission, quota exhaustion and retry. No external entitlement, sign-in, managed policy or reset is verified. Codex runs with its own terminal-bound server via --no-daemon. This does not cover the shared background server. Codex effort is a launch setting checked against the mock request. Muse uses an in-session command with a negative control. The mock's scratch request bodies are discarded with the container. Keep only reviewed, sanitized panes and the comparison evidence.
+
+## Reviewed pilot captures
+
+The six files under `fixtures/{muse,codex}` include original panes, timing in milliseconds relative to each step, pinned hashes and recorded backend decisions. The two previous-build runs have separate temporary homes. Reclassify each file into a fresh scratch directory and compare it with its stored decisions before comparing versions. From the repository root with dependencies available, use the following commands. They run no CLI or tmux process.
+
+```sh
+set -eu
+P=scripts/manual/offline-replay
+scratch=$(mktemp -d)
+export HOME="$scratch" AGEND_HOME="$scratch"
+for cli in muse codex; do
+  for run in previous repeat candidate; do
+    source="$P/fixtures/$cli/$run.json"
+    dest="$scratch/$cli-$run.json"
+    node --import tsx "$P/classify.mts" "$source" > "$dest"
+    python3 -c 'import sys,json; sys.exit(json.load(open(sys.argv[1])) != json.load(open(sys.argv[2])))' "$source" "$dest"
+  done
+  python3 -B "$P/compare.py" "$scratch/$cli-previous.json" "$scratch/$cli-repeat.json" > "$scratch/$cli-control.json" || test "$?" = 1
+  python3 -B "$P/compare.py" "$scratch/$cli-previous.json" "$scratch/$cli-candidate.json" "$scratch/$cli-repeat.json" > "$scratch/$cli-report.json" || test "$?" = 2
+done
+(cd "$P" && python3 -B -m unittest)
+echo "$scratch"
+```
+
+The optional third file is a **manually reviewed** repeat of the previous build. Inspect the strict two-file control report first. The third file permits an exact alternate sequence for an entire step including all its backend decisions. The step order must agree. The report lists those matches under `reviewedVariants`. Do not pass an unreviewed run as a control. Neither mode changes recorder admission.
+
+| Journey | Muse 1.4.28-R10562.1 → 1.5.0-R11039.1 | Codex 0.177.4 → 0.178.0 |
+| --- | --- | --- |
+| Start 120 | matched | changed, startup paints |
+| Resume 120 | changed, extra blank during restore | changed, startup and work paints |
+| Low effort 120 | matched | changed, work paints |
+| Invalid effort (Muse) or high effort (Codex) 120 | matched | changed, work paints |
+| Permission 120 and 80 | changed, pre-review tool activity | changed, startup or draft |
+| Quota 120 | incomplete, partial footer | incomplete, tip before composer |
+| Quota 80 | matched using reviewed repeat | changed, draft and working |
+| Retry 120 | matched | changed, expanded 429 guidance |
+
+Both candidates stopped before typing at the unfamiliar 120-column quota launch. Both reached quota errors at 80 columns. All 16 completed candidate journeys preserved the final recorded backend decisions. Only Codex retry exhaustion changed the normalized final pane. It adds advice to try later and check provider limits. The detector still reports rate_limit and nudge_continue. The Muse retry window shows backoff only. Neither simulation proves live recovery.
+
+### Review limits
+
+The captures contain 357 Muse frames and 236 Codex frames. Comparing the same file to itself produces zero changes. Independent runs of the previous build produced **3/9 Muse and 9/9 Codex** strict differences, chiefly short-lived paints, rotating tips and retry timing. Reviewers found no new flow in these controls. The comparison remains advisory. A full-step match against a reviewed variant reduces some noise but cannot guarantee a quiet independent run. Of 11 changed candidate journeys, 10 have only intermediate differences. Inspect them before attributing a change to a release. For example, a bare Muse Thinking paint can still classify idle. Sampling every 75 ms can miss shorter transitions. Neither transient idle nor a proposed key authorizes input.
+
+The first Codex calibration exited before reaching a composer with its default background server. The two comparable builds both use --no-daemon. A separate run would be needed to assess the default server. A changed or incomplete result requires human review. These files do not authorize another CLI family or any audit status change.

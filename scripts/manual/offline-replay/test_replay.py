@@ -133,3 +133,75 @@ class DraftCheck(unittest.TestCase):
              patch.object(record, "snapshot", return_value=newline), patch.object(record, "tm") as tm:
             self.assertFalse(record.confirm_draft("muse", "replay marker", [{"pane": empty}]))
             tm.assert_not_called()
+
+
+class PilotNoise(unittest.TestCase):
+    def test_codex_animations_and_retry_counts(self):
+        for a, b in [
+            ("  Worked for <1s • 14:41", "  Worked for 2s • 14:43"),
+            ("• Working (0s • esc to interrupt)", "◦ Working (7s • esc to interrupt)"),
+            ("• Running echo probe", "◦ Running echo probe"),
+            ("• Server is busy, reconnecting 1/5 (0s • esc to interrupt)",
+             "◦ Server is busy, reconnecting 1/5 (1s • esc to interrupt)"),
+        ]:
+            self.assertEqual(review(sample(a, b), sample(a))["status"], "matched")
+        self.assertEqual(review(sample(a), sample(b.replace("1/5", "2/5")))["status"], "changed")
+
+    def test_unclassified_or_lost_frames(self):
+        for flag in ("gap", "decision"):
+            case = sample("idle")
+            if flag == "gap":
+                case["frames"][0]["gap"] = True
+            else:
+                del case["frames"][0]["decision"]
+            self.assertEqual(review(sample("idle"), case)["status"], "incomplete")
+
+    def test_reviewed_variant_is_whole_step_only(self):
+        base = dict(sample("idle", "waiting", "reply"), sha256="abc")
+        repeat = dict(sample("idle", "working", "reply"), sha256="abc")
+        self.assertEqual(review(base, repeat)["status"], "changed")
+        self.assertEqual(review(base, repeat, repeat)["reviewedVariants"], ["turn"])
+        for frames in (["idle", "working", "waiting", "reply"], ["idle", "reply"],
+                       ["idle", "working", "new menu", "reply"]):
+            self.assertEqual(review(base, sample(*frames), repeat)["status"], "changed")
+        self.assertEqual(review(base, repeat, dict(repeat, sha256="bad"))["status"], "incomplete")
+        self.assertEqual(review(base, dict(repeat, incomplete="timeout"), repeat)["status"], "incomplete")
+
+
+class PilotFixtures(unittest.TestCase):
+    def test_baseline_and_observed_input_boundaries(self):
+        import json
+        from pathlib import Path
+        import record
+        from admission import submit
+        from compare import compare
+
+        for cli, adapter in (("muse", record.muse), ("codex", record.codex)):
+            path = Path(__file__).parent / "fixtures" / cli
+            runs = [json.loads((path / (label + ".json")).read_text())
+                    for label in ("previous", "repeat", "candidate")]
+            for i, cases in enumerate(runs):
+                self.assertEqual(len(cases), 9)
+                for key, case in cases.items():
+                    step, width = key.rsplit("-", 1)
+                    version = list(record.PINS[cli])[int(i == 2)]
+                    self.assertEqual(case["version"], version)
+                    self.assertEqual(case["sha256"], record.PINS[cli][version])
+                    if step == "start":
+                        continue
+                    launch = [f for f in case["frames"] if f["step"] == "launch"]
+                    sent = []
+                    submit(step, launch, adapter.reviewed(int(width), step), lambda: launch[-1]["pane"],
+                           sent.append, cli=cli, settled=adapter.reviewed(int(width), step, settled=True))
+                    held = i == 2 and key == "quota-120"
+                    self.assertEqual(bool(sent), not held, (cli, i, key))
+                    self.assertEqual(bool(case.get("incomplete")), held)
+                    if held:
+                        self.assertEqual(case["frames"], launch)
+                        self.assertNotIn("lastAction", case)
+            previous, repeat, candidate = runs
+            self.assertTrue(all(c["status"] == "matched" for c in compare(previous, previous).values()))
+            report = compare(previous, candidate, repeat)
+            self.assertEqual(report["quota-120"]["status"], "incomplete")
+            if cli == "codex":
+                self.assertEqual(report["retry-120"]["status"], "changed")
