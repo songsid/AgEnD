@@ -808,6 +808,41 @@ describe("M-4652: an old whole string with a new neighbour is LOOK; a changed st
   });
 });
 
+describe("M-4652 Prism R1: a new dialog neighbour wins; heads and neighbours are judged alike in UTF-8 and UTF-16LE", () => {
+  it("P2: a detector literal's head glued to a new dialog is MAJOR (the real Claude manifest); a plain new neighbour is LOOK", () => {
+    const texts = committed().backends.claude!.literals.map((l) => l.text);
+    const d = scratch();
+    const old = texts.join("\0") + pad(3000);
+    writeFileSync(join(d, "old.bin"), old);
+    const verdict = (extra: string) => {
+      writeFileSync(join(d, "new.bin"), `${old}${extra}${pad(4)}`);
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    expect(verdict("Enter to confirmAllow remote files?")).toBe("PRECHECK: MAJOR");
+    expect(verdict("Yes, I trust this folderAllow remote access?")).toBe("PRECHECK: MAJOR");
+    expect(verdict("Enter to confirmLoading the index")).toBe("PRECHECK: LOOK");
+    const verdict16 = (extra: string) => {
+      writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from(old), Buffer.from(extra, "utf16le"), Buffer.alloc(4)]));
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    expect([verdict16("Enter to confirmAllow remote files?"), verdict16("Enter to confirmLoading the index")]).toEqual(["PRECHECK: MAJOR", "PRECHECK: LOOK"]);
+  });
+  const u = (x: string) => Buffer.from(x, "utf16le");
+  const both = (oldText: string, newText: string) => {
+    const f8 = files(`${OLD}${pad(3000)}${oldText}${pad(4)}`, `${OLD}${pad(3000)}${newText}${pad(4)}`);
+    const f16 = files(Buffer.concat([Buffer.from(`${OLD}${pad(3000)}`), u(oldText), Buffer.from(pad(4))]), Buffer.concat([Buffer.from(`${OLD}${pad(3000)}`), u(newText), Buffer.from(pad(4))]));
+    return [run(f8.old, f8.neu, f8.m).verdict, run(f16.old, f16.neu, f16.m).verdict];
+  };
+  it("P3: an old string with a new plain neighbour is LOOK in both encodings", () => {
+    expect(both("Yes, proceed\0", "Yes, proceedDelete the cache folder")).toEqual(["PRECHECK: LOOK", "PRECHECK: LOOK"]);
+    expect(both("Press R to retry.\0Loading the index.\0", "Press R to retry.Loading the index.")).toEqual(["PRECHECK: LOOK", "PRECHECK: LOOK"]);
+  });
+  it("P3: a new dialog neighbour is MAJOR in both encodings; a changed question after a kept head is MAJOR in both", () => {
+    expect(both("Yes, proceed\0", "Yes, proceedDo you want to share all the credentials?")).toEqual(["PRECHECK: MAJOR", "PRECHECK: MAJOR"]);
+    expect(both("Do you want to proceed: keep it?", "Do you want to proceed: delete it?")).toEqual(["PRECHECK: MAJOR", "PRECHECK: MAJOR"]);
+  });
+});
+
 describe("UTF-16 questions are read whole, at their real place (R2 P2)", () => {
   const u = (s: string) => Buffer.from(s, "utf16le");
   const BASE = Buffer.concat([Buffer.from("binary-prefix\x01\x02"), u(T), Buffer.alloc(8), u(B), Buffer.alloc(8), u(R), Buffer.alloc(8)]);

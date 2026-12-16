@@ -85,8 +85,6 @@ VARIANT_MIN_WORDS = 3
 VARIANT_GAP = 24                     # characters between two of the literal's words, at most
 WORD_RE = re.compile(r"[A-Za-z0-9]+")
 MIN_HEAD = 8                         # bytes: a head shorter than this is no evidence that an old string is the same
-# A minified identifier or telemetry name ("tengu_device_mcp_reconsent_prompt_shown") glued after a string: a string start.
-IDENT_RE = re.compile(rb"[a-z][a-z0-9]*_[a-z0-9_]+")
 PROMPT_RE = re.compile(b"|".join(b"(?:" + p + b")" for p in PROMPTS))
 # UTF-16LE text: anchored on ASCII code units (xx 00), with short stretches of other BMP characters between them
 # ("share 私密 credentials"); plain UTF-8 text never matches (it has no 00 bytes).
@@ -450,88 +448,131 @@ def split_parts(cand, gone):
     return out
 
 
-def _ends_old_string(data, prefix, at_least_one=64):
-    """True when some occurrence of `prefix` in `data` ends a string there: the byte after it ends a string (a control
-    character, quote or backslash), or the next string begins there with an upper-case letter right after sentence
-    punctuation or a lower-case word (the pool joins `boundaries` reads). A punctuation mark followed by a space is
-    inside a string ("Do you want to proceed: keep …"), never its end."""
-    punct = prefix[-1:] in (b".", b"?", b"!", b":")
-    tail = prefix.decode("utf-8", "replace")
-    word = tail.rsplit(" ", 1)[-1]
-    lower_join = len(tail) >= 3 and tail[-3:].isalpha() and tail[-3:].islower() and not any(ch.isupper() for ch in word)
-    at, seen = data.find(prefix), 0
+ENCODINGS = ("utf-8", "utf-16-le")       # the two text forms prompt_matches reads (heads and neighbours are looked up in both)
+IDENT_TEXT_RE = re.compile(r"[a-z][a-z0-9]*_[a-z0-9_]+")
+
+
+def _ends_old_string(data, prefix, enc, at_least_one=64):
+    """True when some occurrence of `prefix` (text) in `data`, in encoding `enc`, ends a string there: the character after
+    it ends a string (a control character, quote or backslash, or the data ends), or the next string begins there with
+    an upper-case letter right after sentence punctuation or a lower-case word (the pool joins `boundaries` reads), or a
+    glued identifier begins there. A punctuation mark followed by a space is inside a string ("Do you want to proceed:
+    keep …"), never its end. UTF-16LE is read in whole code units."""
+    pb = prefix.encode(enc)
+    unit = 2 if enc == "utf-16-le" else 1
+    punct = prefix[-1:] in (".", "?", "!", ":")
+    word = prefix.rsplit(" ", 1)[-1]
+    lower_join = len(prefix) >= 3 and prefix[-3:].isalpha() and prefix[-3:].islower() and not any(ch.isupper() for ch in word)
+    at, seen = data.find(pb), 0
     while at >= 0 and seen < at_least_one:
-        nxt = data[at + len(prefix):at + len(prefix) + 1]
-        if not nxt or nxt[0] < 0x20 or nxt in (b'"', b"'", b"`", b"\\") or ((punct or lower_join) and b"A" <= nxt <= b"Z"):
-            return True
-        if IDENT_RE.match(data, at + len(prefix)):
-            return True
-        at, seen = data.find(prefix, at + 1), seen + 1
+        if (at % unit) == 0:
+            after = data[at + len(pb):at + len(pb) + 64 * unit]
+            after = after[:len(after) - len(after) % unit].decode(enc, "replace")
+            nxt = after[:1]
+            if not nxt or ord(nxt) < 0x20 or nxt in "\"'`\\" or ((punct or lower_join) and "A" <= nxt <= "Z"):
+                return True
+            if IDENT_TEXT_RE.match(after):
+                return True
+            seen += 1
+        at = data.find(pb, at + 1)
     return False
 
 
-def _first_string(b):
-    """`b` up to the first pool join it shows itself (punctuation run into the next character, or a lower-case word into
+def _find_text(data, text, enc):
+    """Whether `text` occurs in `data` in encoding `enc` (UTF-16LE only at a code-unit boundary)."""
+    tb = text.encode(enc)
+    if enc != "utf-16-le":
+        return data.find(tb) >= 0
+    at = data.find(tb)
+    while at >= 0:
+        if at % 2 == 0:
+            return True
+        at = data.find(tb, at + 1)
+    return False
+
+
+def _first_string(text):
+    """`text` up to the first pool join it shows itself (punctuation run into the next character, or a lower-case word into
     an upper-case letter): the neighbour after a join is one string, not everything glued after it."""
-    m = re.search(rb"[.?!)](?=[^\s.?!)])|[a-z](?=[A-Z])", b)
-    return b[:m.end()] if m and m.end() >= MIN_HEAD else b
+    m = re.search(r"[.?!)](?=[^\s.?!)])|[a-z](?=[A-Z])", text)
+    return text[:m.end()] if m and len(text[:m.end()].encode("utf-8")) >= MIN_HEAD else text
 
 
 def old_string_heads(path, cands, limit):
-    """M-4652, set-based and position-free: for each fresh hit, the longest head of it (at least MIN_HEAD characters) that
-    the old release holds anywhere, and whether the old release holds that head as a whole string (it ends a string
-    there). An old string with only a new neighbour shows here as a complete head; a string new to the release has none.
-    A hit the old release holds byte for byte (only what followed it there differs) is complete as it is. So is a head
-    that ends where the hit itself shows a pool join — sentence punctuation or a closing parenthesis run straight into the
-    next character that is no space ("subdirs)admin", "back.Couldn", "finishes.(?i)"), or a lower-case word into an upper-case letter ("retryThis") — when
-    the old release holds that head anywhere: the old string, with a new neighbour. The neighbour after such a join is
-    judged on its own (`tails`): whether the old release holds it anywhere.
+    """M-4652, set-based and position-free: for each fresh hit, the longest head of it (at least MIN_HEAD bytes in UTF-8)
+    that the old release holds anywhere, in UTF-8 or in UTF-16LE, and whether the old release holds that head as a whole
+    string (it ends a string there). An old string with only a new neighbour shows here as a complete head; a string new
+    to the release has none. A hit the old release holds in full (only what followed it there differs) is complete as it
+    is. So is a head that ends where the hit itself shows a pool join — sentence punctuation or a closing parenthesis run
+    straight into the next character that is no space ("subdirs)admin", "back.Couldn", "finishes.(?i)"), or a lower-case
+    word into an upper-case letter ("retryThis") — when the old release holds that head anywhere: the old string, with a
+    new neighbour. The neighbour after such a join is judged on its own (`tails`): whether the old release holds it
+    anywhere, in either form. All positions are in characters, so both forms are judged alike.
     Returns ({cand: (head or None, complete)}, {cand: (neighbour text, the old release holds it)})."""
     best = {c: (None, False) for c in cands}
     tails = {}
-    enc = {c: c.encode("utf-8") for c in cands}
-    blobs_seen = []
+    min_chars = {}
+    for c in cands:
+        k = 0
+        while k < len(c) and len(c[:k].encode("utf-8")) < MIN_HEAD:
+            k += 1
+        min_chars[c] = k
+    cut_sets = {}
+    for c in cands:
+        cuts = set(boundaries(c)) | {m.start() for m in re.finditer(r"(?<=[a-z])(?=[a-z][a-z0-9]*_[a-z0-9_]+)", c)}
+        joins = {k for k in cuts if 0 < k < len(c) and c[k - 1].islower() and c[k].isupper()}
+        joins |= {m.end() for m in re.finditer(r"[.?!)](?=[^\s.?!)])", c)}
+        cut_sets[c] = (cuts, joins)
+    def note_tail(c, rest, held):
+        prev = tails.get(c)
+        if prev is None or prev[0] != rest:
+            tails[c] = (rest, held)
+        elif held and not prev[1]:
+            tails[c] = (rest, True)
     for _, data in blobs(path, limit, [], []):
-        blobs_seen.append(len(data))
         for c, (t, held) in list(tails.items()):
-            if not held and data.find(t.encode("utf-8")) >= 0:
+            if not held and any(_find_text(data, t, e) for e in ENCODINGS):
                 tails[c] = (t, True)
-        for c, b in enc.items():
-            if len(b) < MIN_HEAD or data.find(b[:MIN_HEAD]) < 0:
+        for c in cands:
+            mk = min_chars[c]
+            if mk == 0 or len(c.encode("utf-8")) < MIN_HEAD:
                 continue
-            lo, hi = MIN_HEAD, len(b)
-            while lo < hi:                               # the longest present head (present heads are prefix-closed)
-                mid = (lo + hi + 1) // 2
-                if data.find(b[:mid]) >= 0:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            if lo == len(b):
-                best[c] = (c, True)                      # every byte of it is in the old release
-                tails.pop(c, None)
-                continue
-            cuts = {len(c[:i].encode("utf-8")) for i in boundaries(c)} | {m.start() for m in re.finditer(rb"(?<=[a-z])(?=[a-z][a-z0-9]*_[a-z0-9_]+)", b)}
-            joins = {k for k in cuts if 0 < k < len(b) and b[k - 1:k].islower() and b[k:k + 1].isupper()}
-            joins |= {m.end() for m in re.finditer(rb"[.?!)](?=[^\s.?!)])", b)}
-            heads = sorted({lo} | {k for k in cuts | joins if MIN_HEAD <= k < lo}, reverse=True)
-            for k in heads:                              # the longest head that ends an old string there
-                if (k in joins and k <= lo) or _ends_old_string(data, b[:k]):
-                    head = b[:k].decode("utf-8", "replace")
-                    if not best[c][1] or len(head) > len(best[c][0] or ""):
-                        best[c] = (head, True)
-                        rest = _first_string(b[k:]).decode("utf-8", "replace").strip()
-                        if rest:
-                            tails[c] = (rest, data.find(rest.encode("utf-8")) >= 0)
+            cuts, joins = cut_sets[c]
+            for enc in ENCODINGS:
+                if not _find_text(data, c[:mk], enc):
+                    continue
+                lo, hi = mk, len(c)
+                while lo < hi:                           # the longest present head, in characters (prefix-closed)
+                    mid = (lo + hi + 1) // 2
+                    if _find_text(data, c[:mid], enc):
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                if lo == len(c):
+                    best[c] = (c, True)                  # all of it is in the old release
+                    tails.pop(c, None)
                     break
-            else:
-                if not best[c][1] and len(b[:lo]) > len((best[c][0] or "").encode("utf-8")):
-                    best[c] = (b[:lo].decode("utf-8", "replace"), False)
-    if len(blobs_seen) > 1:                              # a neighbour found in a later file than its head: look again
-        want = [c for c, (_, held) in tails.items() if not held]
-        for _, data in blobs(path, limit, [], []) if want else ():
+                heads = sorted({lo} | {k for k in cuts | joins if mk <= k < lo}, reverse=True)
+                for k in heads:                          # the longest head that ends an old string there
+                    if (k in joins and k <= lo) or _ends_old_string(data, c[:k], enc):
+                        head = c[:k]
+                        if not best[c][1] or len(head) > len(best[c][0] or ""):
+                            best[c] = (head, True)
+                            rest = _first_string(c[k:]).strip()
+                            if rest:
+                                note_tail(c, rest, any(_find_text(data, rest, e) for e in ENCODINGS))
+                            else:
+                                tails.pop(c, None)
+                        break
+                else:
+                    if not best[c][1] and len(c[:lo]) > len(best[c][0] or ""):
+                        best[c] = (c[:lo], False)
+    want = [c for c, (_, held) in tails.items() if not held]
+    if want:                                             # a neighbour that sits in another file than its head: look again
+        for _, data in blobs(path, limit, [], []):
             for c in want:
                 t, held = tails[c]
-                if not held and data.find(t.encode("utf-8")) >= 0:
+                if not held and any(_find_text(data, t, e) for e in ENCODINGS):
                     tails[c] = (t, True)
     return best, tails
 
@@ -771,14 +812,16 @@ def main(argv):
         if split and not whole:
             hints.append("the old release has %s… (only a neighbouring string changed?)" % json.dumps(split[0][0][:40], ensure_ascii=False))
         tail, tail_held = tails.get(c, ("", True))
-        if whole and not tail_held and DIALOG_RE.search(tail) and not matched_literal(tail):
-            whole = False                                # the new neighbour is itself a dialog-shaped string the old release lacks
+        # A new dialog-shaped neighbour after a join is a new dialog, whatever the head is (an old string or a literal).
+        new_neighbour = bool(tail) and not tail_held and bool(DIALOG_RE.search(tail)) and not matched_literal(tail)
+        if new_neighbour:
+            whole = False
             hints.append("its neighbour %s is new and dialog-shaped" % json.dumps(tail[:60], ensure_ascii=False))
-        known = matched_literal(c) if DIALOG_RE.search(c) and not whole else None
+        known = matched_literal(c) if DIALOG_RE.search(c) and not whole and not new_neighbour else None
         if known:
             hints.append("AgEnD already matches %s" % json.dumps(known[:60], ensure_ascii=False))
         if DIALOG_RE.search(c) and not whole and not known:
-            if head:
+            if head and not new_neighbour:
                 hints.append("the old release has only its head %s, never as a whole string" % json.dumps(head[:60], ensure_ascii=False))
             new_dialogs.append(entry)
         else:
