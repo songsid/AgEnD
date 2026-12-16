@@ -19,7 +19,7 @@ Install a supported Node.js version for Windows (22.14 or later in 22.x, 23.6 or
 3. For the manual ZIP route, download the offered ZIP, extract it on Windows and start `connect-agend.bat`. Open **Manual options** in the Fleet dashboard and enter its one-time pairing code at the prompt. Compare the fingerprint in the Runtime window with the one in **Settings → Runtime** before approving that computer. Refuse an unexpected request.
 4. Select the connected computer's card, refresh its CLI inventory, then choose that computer when setting up an agent. Its working folder and any named account stay on that PC. Offline cards show the last inventory; reconnect before dispatching work.
 
-![Manual pairing request showing the example Windows computer and the fingerprint to compare with its terminal.](/AgEnD/assets/windows-runtime/approval.en.png)
+<img src="/AgEnD/assets/windows-runtime/approval.en.png" width="1366" height="846" alt="Manual pairing request showing the example Windows computer and the fingerprint to compare with its terminal." loading="lazy">
 
 ## Update, recover or revoke
 

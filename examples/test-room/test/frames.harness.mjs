@@ -17,6 +17,24 @@ const content = JSON.parse(html.match(/<script id="content" type="application\/j
 const members = [{ id: "agent-a", name: "Agent A", state: "idle" }];
 const SIZES = { "16x9": [1280, 720], wide: [1600, 640], "phone-landscape": [844, 390], tall: [900, 760], "phone-portrait": [390, 844], "4x3": [1024, 768], focusPanel: [1221, 807], short: [844, 286] };
 const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}), args: ["--no-sandbox"] });
+async function checkPanel(page, selector) {
+  const panel = page.locator(selector);
+  const bounds = await panel.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+      && el.scrollWidth <= el.clientWidth;
+  });
+  assert(bounds, selector + " fits the stage");
+  const controls = await panel.locator("button:visible, select:visible").evaluateAll(elements =>
+    elements.map(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).borderRadius,
+      el.matches("select") ? parseFloat(getComputedStyle(el).fontSize) : null]));
+  assert(controls.length);
+  for (const [w, h, radius, inputSize] of controls) {
+    assert(w >= 44 && h >= 44 && radius === "8px", selector + " touch control " + [w, h, radius]);
+    if (inputSize !== null) assert(inputSize >= 16);
+  }
+}
+
 const result = {};
 try {
   for (const [name, [width, height]] of Object.entries(SIZES)) {
@@ -33,6 +51,8 @@ try {
     await page.evaluate(({ manifest, members, cast }) => window.host("init", { scene: { id: "x", name: "room" }, members, manifest, saved: null, mode: "live", visible: true, pack: null,
       caps: ["members", "state", "env", "talk.open", "talk.anchor", "talk.phone", "scene.actions", "save"], save: null }), { manifest, members, cast });
     await page.locator("#cast:not([hidden])").waitFor();
+    await checkPanel(page, "#cast");
+    if (out && name === "phone-portrait") await page.screenshot({ path: join(out, "phone-cast.png") });
     for (const c of content.characters) await page.locator(`select[data-character="${c.id}"]`).selectOption("agent-a");
     await page.locator("#cast-save").click();
     await page.locator("#cast").waitFor({ state: "hidden" });
@@ -76,6 +96,8 @@ try {
     const [s, ox, oy] = (await page.locator("#room").getAttribute("data-view")).split(" ").map(Number);
     await page.mouse.click(ox + spot.x * s, oy + (spot.y - 30) * s);
     await page.locator("#menu:not([hidden])").waitFor();
+    await checkPanel(page, "#menu");
+    if (out && name === "phone-portrait") await page.screenshot({ path: join(out, "phone-menu.png") });
     await page.locator('#menu [data-control="talk"]').click();
     const open = await page.evaluate(() => window.sent.findLast((m) => m.type === "talk.open"));
     await page.evaluate((req) => window.host("talk.result", { req, id: "agent-a", ok: true, reason: "opened" }), open.req);

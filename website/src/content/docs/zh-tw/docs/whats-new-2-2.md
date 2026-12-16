@@ -4,8 +4,8 @@ description: "從 AgEnD 2.1 升級會注意到的變化：網頁聊天、集中�
 ---
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-dark.webp" width="880" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/readme/hero-light.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/readme/hero-dark.webp" width="880" height="495" alt="AgEnD 的網頁儀表板（示範資料）：側欄有六個 agent 和各自的狀態；與 agent Pixel 的對話裡有一張 bundle 大小的表格、一段程式碼、已選的「Ship it」回覆按鈕、一份附件報告，以及列出五個 AI 服務的用量面板。旁邊是一支手機的示意圖，呈現同一段對話，並附上 Discord 與 Telegram 的標誌。"><br><small>英文畫面</small>
 </p>
 
 這是 2.2 的頁面，保留供參考。目前的正式版請看[2.3 更新重點](/AgEnD/zh-tw/docs/whats-new/)。
@@ -22,8 +22,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 在瀏覽器和 agent 聊天
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/chat-light.webp" width="760" alt="與 agent Atlas 的網頁聊天：端點延遲表格、一段 SQL 程式碼、已選的「Apply on staging」回覆按鈕、agent 傳來的延遲圖，以及輸入框上方兩個待送出的檔案。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/chat-dark.webp" width="760" alt="與 agent Atlas 的網頁聊天：端點延遲表格、一段 SQL 程式碼、已選的「Apply on staging」回覆按鈕、agent 傳來的延遲圖，以及輸入框上方兩個待送出的檔案。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/chat-light.webp" width="760" height="971" alt="與 agent Atlas 的網頁聊天：端點延遲表格、一段 SQL 程式碼、已選的「Apply on staging」回覆按鈕、agent 傳來的延遲圖，以及輸入框上方兩個待送出的檔案。示範資料。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.2/chat-dark.webp" width="760" height="971" alt="與 agent Atlas 的網頁聊天：端點延遲表格、一段 SQL 程式碼、已選的「Apply on staging」回覆按鈕、agent 傳來的延遲圖，以及輸入框上方兩個待送出的檔案。示範資料。"><br><small>英文畫面</small>
 </p>
 
 - **用一次性登入碼登入。** 在 General 傳 `/web`。選 **💻 AgEnD 電腦**，可在執行 AgEnD 的那台電腦上登入；選 **🌐 其他裝置**，則透過臨時公開連結，從手機或另一台電腦登入。登入碼只能用一次，五分鐘內有效。連結不再帶任何密碼。
@@ -36,8 +36,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 - **不需要聊天平台也能用。** fleet 可以只靠網頁 dashboard 運作。在瀏覽器裡就能設定：輸入 bot token、邀請 Discord bot。AgEnD 已經在跑一個連線時，再新增的連線不必重新啟動就會生效。
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/preview-light.webp" width="760" alt="agent Quill 傳來的 HTML 頁面，在聊天旁的預覽面板中開啟：一份發佈檢查清單，四項已完成兩項。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/preview-dark.webp" width="760" alt="agent Quill 傳來的 HTML 頁面，在聊天旁的預覽面板中開啟：一份發佈檢查清單，四項已完成兩項。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/preview-light.webp" width="760" height="584" alt="agent Quill 傳來的 HTML 頁面，在聊天旁的預覽面板中開啟：一份發佈檢查清單，四項已完成兩項。示範資料。">
+  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/preview-dark.webp" width="760" height="584" alt="agent Quill 傳來的 HTML 頁面，在聊天旁的預覽面板中開啟：一份發佈檢查清單，四項已完成兩項。示範資料。"><br><small>英文畫面</small>
 </p>
 
 詳見[網頁 dashboard 指南](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md)，或網站上的[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
@@ -45,8 +45,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 讓 dashboard 有你的樣子（2.2.5）
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/appearance-light.webp" width="680" alt="agent Sage 用自己外觀的聊天：青綠色主題與加框的對話框，展開的身分卡上有書背圖案的橫幅、頭像與兩行介紹，標題下方的 Docs 小工具顯示已審 75% 與 2 個待審 PR，訊息後方飄落著粉紅花瓣。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/appearance-dark.webp" width="680" alt="agent Sage 用自己外觀的聊天：青綠色主題與加框的對話框，展開的身分卡上有書背圖案的橫幅、頭像與兩行介紹，標題下方的 Docs 小工具顯示已審 75% 與 2 個待審 PR，訊息後方飄落著粉紅花瓣。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/appearance-light.webp" width="680" height="892" alt="agent Sage 用自己外觀的聊天：青綠色主題與加框的對話框，展開的身分卡上有書背圖案的橫幅、頭像與兩行介紹，標題下方的 Docs 小工具顯示已審 75% 與 2 個待審 PR，訊息後方飄落著粉紅花瓣。示範資料。">
+  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/appearance-dark.webp" width="680" height="892" alt="agent Sage 用自己外觀的聊天：青綠色主題與加框的對話框，展開的身分卡上有書背圖案的橫幅、頭像與兩行介紹，標題下方的 Docs 小工具顯示已審 75% 與 2 個待審 PR，訊息後方飄落著粉紅花瓣。示範資料。"><br><small>英文畫面</small>
 </p>
 
 - **Agent 的主題。** agent 可以替自己的聊天設定外觀：淺色與深色的配色、強調色、對話框、字型、背景圖、自己的頭像，以及工作中的標籤。已登入的管理員可以從聊天的 **⋯** 選單鎖定或重設它。
@@ -62,8 +62,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 等你處理的事，集中在一個清單
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/needs-light.webp" width="680" alt="「等你處理」頁面：一個權限請求、一則傳送失敗、一個沒有回應的 agent（附 Restart 與 Keep waiting 按鈕）、一個等人登入而暫停的 agent，以及一個當掉的 agent。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/needs-dark.webp" width="680" alt="「等你處理」頁面：一個權限請求、一則傳送失敗、一個沒有回應的 agent（附 Restart 與 Keep waiting 按鈕）、一個等人登入而暫停的 agent，以及一個當掉的 agent。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/needs-light.webp" width="680" height="723" alt="「等你處理」頁面：一個權限請求、一則傳送失敗、一個沒有回應的 agent（附 Restart 與 Keep waiting 按鈕）、一個等人登入而暫停的 agent，以及一個當掉的 agent。示範資料。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.2/needs-dark.webp" width="680" height="723" alt="「等你處理」頁面：一個權限請求、一則傳送失敗、一個沒有回應的 agent（附 Restart 與 Keep waiting 按鈕）、一個等人登入而暫停的 agent，以及一個當掉的 agent。示範資料。"><br><small>英文畫面</small>
 </p>
 
 **等你處理**（Needs you）會集中列出所有 bot 的提示、權限請求、登入、當掉的 agent，以及無法確認的投遞。它在 General 是一則即時更新的訊息，在網頁 app 裡是一個頁面。你在任何地方處理過的事（Discord、Telegram 或網頁），都會從每個清單上消失。詳見[等你處理](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md#等你處理uineeds)。
@@ -71,8 +71,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 訪客，以及在瀏覽器背後替你背書的帳號（2.2.5）
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/guests-light.webp" width="640" alt="設定 → 網頁 → 訪客：已開啟訪客登入與訪客聊天，勾選 Sage 與 Quill 作為開放的 Discord 伺服器訪客可用的 agent，下方列出 Mina Park、Ana Silva 與 Leo 三個訪客帳號，各自附上可用的 agent、session 與最後活動時間，其中 Leo 被限縮為只能用 Sage。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/guests-dark.webp" width="640" alt="設定 → 網頁 → 訪客：已開啟訪客登入與訪客聊天，勾選 Sage 與 Quill 作為開放的 Discord 伺服器訪客可用的 agent，下方列出 Mina Park、Ana Silva 與 Leo 三個訪客帳號，各自附上可用的 agent、session 與最後活動時間，其中 Leo 被限縮為只能用 Sage。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/guests-light.webp" width="640" height="831" alt="設定 → 網頁 → 訪客：已開啟訪客登入與訪客聊天，勾選 Sage 與 Quill 作為開放的 Discord 伺服器訪客可用的 agent，下方列出 Mina Park、Ana Silva 與 Leo 三個訪客帳號，各自附上可用的 agent、session 與最後活動時間，其中 Leo 被限縮為只能用 Sage。示範資料。">
+  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/guests-dark.webp" width="640" height="831" alt="設定 → 網頁 → 訪客：已開啟訪客登入與訪客聊天，勾選 Sage 與 Quill 作為開放的 Discord 伺服器訪客可用的 agent，下方列出 Mina Park、Ana Silva 與 Leo 三個訪客帳號，各自附上可用的 agent、session 與最後活動時間，其中 Leo 被限縮為只能用 Sage。示範資料。"><br><small>英文畫面</small>
 </p>
 
 - **訪客登入**（預設關閉；**設定 → 網頁 → 訪客**）。不是 fleet 管理員的人可以用自己的 Discord 或 Telegram 帳號登入，只看得到他們在聊天中本來就能用的 agent。每次訪客登入都會在 General 通知，而且訪客只能聊天：不能下指令，也看不到 Fleet 與設定。
@@ -84,8 +84,8 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 不只一個 Claude 帳號
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-light.webp" width="340" alt="用量面板：每個 Claude 帳號（work 與 personal）各一列，另有 Codex，各自顯示這次工作階段與每週的用量。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-dark.webp" width="340" alt="用量面板：每個 Claude 帳號（work 與 personal）各一列，另有 Codex，各自顯示這次工作階段與每週的用量。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-light.webp" width="340" height="722" alt="用量面板：每個 Claude 帳號（work 與 personal）各一列，另有 Codex，各自顯示這次工作階段與每週的用量。示範資料。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.2/usage-dark.webp" width="340" height="722" alt="用量面板：每個 Claude 帳號（work 與 personal）各一列，另有 Codex，各自顯示這次工作階段與每週的用量。示範資料。"><br><small>英文畫面</small>
 </p>
 
 - **Claude Code 的多組登入（credential profile）。** 和 Codex、kiro-cli 一樣，instance 可以用 `backend_options.claude-code.credential_profile` 改用另一個 claude.ai 帳號。在聊天裡用 `/login claude-code <profile>` 讓這個 profile 登入。用量會每個 profile 各列一行；把 agent 換到別的 profile 時，對話會保留。詳見 [credential profiles](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md#credential-profiles同一-backend-的多個帳號)。
@@ -95,16 +95,16 @@ AgEnD 2.2 在 Telegram 和 Discord 之外，多了一個網頁 app。你可以�
 ## 看得到 fleet 在做什麼
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/org-light.webp" width="760" alt="組織圖：product 團隊（Pixel、Atlas、Quill）與 support 團隊（Sage、Orbit、Comet），每個 agent 都標出狀態。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/org-dark.webp" width="760" alt="組織圖：product 團隊（Pixel、Atlas、Quill）與 support 團隊（Sage、Orbit、Comet），每個 agent 都標出狀態。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/org-light.webp" width="760" height="686" alt="組織圖中，General 在兩個團隊上方，小地圖可以幫你找到位置。">
+  <img class="light:sl-hidden" src="/AgEnD/assets/whats-new-2.2/org-dark.webp" width="760" height="686" alt="組織圖中，General 在兩個團隊上方，小地圖可以幫你找到位置。"><br><small>英文畫面</small>
 </p>
 
 - **用量。** 用量面板（◔）會顯示每個訂閱的剩餘額度，寬螢幕時放在右側。
 - **Fleet → 用量（2.2.5）。** 依 agent、backend、模型、profile 或 team 顯示每個 agent 的 token、請求數與依牌價換算的 API 等值（不是實際花費），附每日趨勢、日曆熱度圖與 CSV 下載。
 
 <p align="center">
-  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-page-light.webp" width="760" alt="Fleet → 用量（全部天數）：API 等值合計 $822、1.1B token，六個 agent 依 API 等值排序並列出 token、請求數與訊息數，兩個 Codex agent 標示「未回報快取寫入」，下方是前幾名 agent 的每日堆疊趨勢與每日合計的日曆熱度圖。示範資料。">
-  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-page-dark.webp" width="760" alt="Fleet → 用量（全部天數）：API 等值合計 $822、1.1B token，六個 agent 依 API 等值排序並列出 token、請求數與訊息數，兩個 Codex agent 標示「未回報快取寫入」，下方是前幾名 agent 的每日堆疊趨勢與每日合計的日曆熱度圖。示範資料。">
+  <img class="dark:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-page-light.webp" width="760" height="1210" alt="Fleet → 用量（全部天數）：API 等值合計 $822、1.1B token，六個 agent 依 API 等值排序並列出 token、請求數與訊息數，兩個 Codex agent 標示「未回報快取寫入」，下方是前幾名 agent 的每日堆疊趨勢與每日合計的日曆熱度圖。示範資料。">
+  <img class="light:sl-hidden" src="https://raw.githubusercontent.com/songsid/AgEnD/main/docs/assets/whats-new-2.2/usage-page-dark.webp" width="760" height="1210" alt="Fleet → 用量（全部天數）：API 等值合計 $822、1.1B token，六個 agent 依 API 等值排序並列出 token、請求數與訊息數，兩個 Codex agent 標示「未回報快取寫入」，下方是前幾名 agent 的每日堆疊趨勢與每日合計的日曆熱度圖。示範資料。"><br><small>英文畫面</small>
 </p>
 
 - **紀錄分頁**（需手動開啟，`web.log_tab: true`）。逐步顯示 instance 的提示、回覆和工具呼叫，秘密值會遮蔽，支援 Claude Code 和 Codex。
