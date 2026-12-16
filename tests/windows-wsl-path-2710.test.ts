@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildBatch, caseOut, psq, runBatch, type BatchResults, type PsCase } from './support/installer-ps-batch-b.js';
+import { registerExecutableFixture } from './support/process-guard.js';
 
 const installer = resolve('website/public/install-agend.ps1');
 const source = readFileSync(installer, 'utf8');
@@ -33,6 +34,8 @@ fs.writeFileSync(process.env.WSL_ARGV,JSON.stringify(a));
 if(a[0]!=='-u'||a[1]!==process.env.WSL_EXPECTED){process.stderr.write('wslpath: '+a[1]+'\\n');process.exit(1);}
 process.stdout.write(process.env.WSL_CONVERTED||'/mnt/c/ProgramData/AgEnD-install/step.sh');
 `); chmodSync(join(bin, 'wslpath'), 0o755);
+// M-2239 P2-5: both are private stand-ins, never Windows' own — registered, so the guard's Windows rule lets them run.
+registerExecutableFixture(join(bin, 'wsl.exe')); registerExecutableFixture(join(bin, 'wslpath'));
 }
 
 /** Per-case state: its own ProgramData, install log, shim call log and argv; env the shims read. */
@@ -66,7 +69,7 @@ foreach($attempt in 1,2){$f,$w=New-WslScriptFile "echo ok\`r\`n";Write-Output ('
       { name: `fail-${code}`, body: `$null = Use-PathCase 'fail-${code}' @{ WSL_FAIL_CODE = '${code}' }
 try{New-WslScriptFile 'echo never';throw 'unexpected success'}catch{Write-Output ('FAILED='+$_.Exception.Message)}` },
       { name: `fail-${code}-count`, body: `$d = Join-Path ${psq(batch)} 'fail-${code}'
-Write-Output (@(Get-ChildItem (Join-Path $d 'AgEnD-install') -Filter '*.sh').Count)` },
+Write-Output (@(Get-ChildItem $d -Recurse -Filter '*.sh').Count)` },
     ]),
     { name: 'malformed', body: `$null = Use-PathCase 'malformed'
 function Invoke-BoundedWsl {return @{Code=0;Text="WSL_OK\`n/mnt/c/file"}}
