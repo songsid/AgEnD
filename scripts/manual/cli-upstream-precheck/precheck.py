@@ -12,22 +12,25 @@ it cannot start a CLI or reach the network.
 For each literal of the backend in manifest.json (generated from src/: build-manifest.ts) it counts the occurrences
 in both artifacts, then looks for prompt-like strings that only the new artifact has. The last line is the verdict:
 
-    PRECHECK: MAJOR | MINOR | NONE
+    PRECHECK: MAJOR | LOOK | NONE
 
-MAJOR  a literal that the old artifact has is missing from the new one; or a new prompt-like string sits near a known
-       detector literal (a dialog, approval, trust, onboarding, resume, error, chrome surface); or the old artifact
-       shows too few of the backend's literals for this check to see the CLI at all; or either artifact could not be
-       read in full (unreadable, too large, a broken archive or gzip); or the run failed. Never NONE by omission.
-MINOR  counts changed, a literal appeared, or new prompt-like strings away from every known detector literal.
+MAJOR  (M-4652) a literal that the old artifact has is missing from the new one (its count drops to 0); or a dialog- or
+       option-set-shaped string ("Do you want …?", "Yes, …", "(y/n)", "1. Yes", "Enter to confirm", "Esc to …") that
+       the old artifact holds nowhere as a whole string (set-based, position-free: an old string beside a new neighbour
+       is not new); or the old artifact shows too few of the backend's literals for this check to see the CLI at all;
+       or either artifact could not be read in full (unreadable, too large, a broken archive or gzip); or the run
+       failed. Never NONE by omission.
+LOOK   counts changed, a literal appeared, or new prompt-like strings that are old strings beside new neighbours or not
+       dialog-shaped (retry, rate-limit, resume wording): printed with their bytes and hints for a quick look.
 NONE   nothing of the above.
 
 A native binary keeps its strings side by side with no separator, so two strings may be read as one. A "new" string
 that is one half of such an old pair (cut at a string boundary), whose other half is still somewhere in the new
-artifact, carries a hint that only the string order may have changed (#1636). It is still a new prompt: the bytes
-cannot show the two halves are still shown together.
+artifact, carries a hint that only the string order may have changed (#1636); a string the old release holds whole,
+now beside a new neighbour, carries one too. Both are LOOK unless the string is dialog-shaped and new (M-4652).
 
 A hit with a run of two or more spaces inside it may be two pooled strings read as one. It stays what it is (the
-verdict and BASIS never change for it), and the run lists it under POSSIBLE NEIGHBOUR REORDERS with how often each
+annotation never changes the verdict or BASIS), and the run lists it under POSSIBLE NEIGHBOUR REORDERS with how often each
 part occurs alone in both releases, so a quick look starts from the evidence (kiro-cli 2.35.1 → 2.36.0: "Kiro rate
 limit reached:" now before "    q login", each part once in each release; #2883: spaces prove no boundary).
 """
@@ -54,14 +57,36 @@ PROMPTS = [
     rb"Are you sure" + TEXT + rb"{0,120}?\?",
     rb"(?:Press|press|Hit|hit) (?:Enter|enter|Esc|esc|Escape|Tab|tab|Space|space|[Cc]trl\+[A-Za-z]|[A-Za-z0-9])(?: again)? to " + TEXT + rb"{2,60}",
     rb"(?:Allow|Approve|Trust|Accept|Deny|Reject|Grant) " + TEXT + rb"{2,100}?\?",
-    rb"\((?:y/n|Y/n|y/N|yes/no)\)",
+    # the question with it ("(y/n)" alone is under 12 characters); no format verb or identifier in it ("%vsshconfig(yes/no)")
+    rb"[A-Z][a-z ]" + rb"[^\x00-\x1f\"'`\\%_]{1,100}?\((?:y/n|Y/n|y/N|yes/no)\)",
     rb"Yes, (?:and |allow|I trust|I accept|proceed|continue|don't ask)" + TEXT + rb"{0,60}",
     rb"No, (?:and |exit|cancel|tell|keep)" + TEXT + rb"{0,60}",
     rb"(?:[Ee]sc|[Cc]trl\+[Cc]) to (?:interrupt|cancel|exit|go back)",
     rb"[Rr]etrying in " + TEXT + rb"{1,40}",
     rb"(?:[Rr]ate limit(?:ed)?|[Uu]sage limit) " + TEXT + rb"{2,80}",
     rb"(?:[Rr]esume|[Cc]ontinue) (?:this |the |from |previous )" + TEXT + rb"{2,80}",
+    # M-4652: option sets and their key hints ("1. Yes" … "2. No", "Enter to confirm · Esc to cancel", "↑/↓ to choose").
+    rb"[1-9]\. (?:Yes|No)\b" + TEXT + rb"{0,60}",
+    rb"(?:[Ee]nter|[Rr]eturn) to (?:confirm|select|choose|continue|submit|approve)" + TEXT + rb"{0,60}",
+    rb"(?:[Ee]sc|[Ee]scape) to (?:decline|reject|deny|close|skip)" + TEXT + rb"{0,40}",
+    rb"(?:\xe2\x86\x91\xe2\x86\x93|\xe2\x86\x91/\xe2\x86\x93) to (?:choose|select|navigate|move)" + TEXT + rb"{0,40}",
 ]
+# M-4652: the shapes of a dialog or an option set — a question to the person, an option label, a key hint. A prompt-like
+# string of this shape that the old release has nowhere (set-based, position-free) is MAJOR; retry, rate-limit and
+# resume/continue wording is prompt-like but not a dialog by itself (LOOK) unless it asks a question.
+DIALOG_RE = re.compile(r"(?:[Dd]o you want|[Ww]ould you like|[Aa]re you sure|(?:[Rr]esume|[Cc]ontinue) [^?]{2,80}\?|(?:Allow|Approve|Trust|Accept|Deny|Reject|Grant) [^?]{2,100}\?"
+                       r"|\((?:y/n|Y/n|y/N|yes/no)\)|Yes, |No, |[1-9]\. (?:Yes|No)\b|(?:Press|press|Hit|hit) \S+(?: again)? to "
+                       r"|(?:[Ee]nter|[Rr]eturn) to |(?:[Ee]sc|[Ee]scape|[Cc]trl\+[Cc]) to |\u2191(?:/)?\u2193 to )")
+# M-4652 (kiro-cli 3.11.0): a detector literal's words in order, with short gaps, in a string the old release does not
+# have: the CLI reworded the text a matcher reads ("Enter Start URL" → "Enter your work email or start URL") while an
+# old copy kept the literal's count above 0. Only literals of three words or more on these surfaces are followed.
+VARIANT_SURFACES = {"dialog", "approval", "trust", "onboarding", "resume"}
+VARIANT_MIN_WORDS = 3
+VARIANT_GAP = 24                     # characters between two of the literal's words, at most
+WORD_RE = re.compile(r"[A-Za-z0-9]+")
+MIN_HEAD = 8                         # bytes: a head shorter than this is no evidence that an old string is the same
+# A minified identifier or telemetry name ("tengu_device_mcp_reconsent_prompt_shown") glued after a string: a string start.
+IDENT_RE = re.compile(rb"[a-z][a-z0-9]*_[a-z0-9_]+")
 PROMPT_RE = re.compile(b"|".join(b"(?:" + p + b")" for p in PROMPTS))
 # UTF-16LE text: anchored on ASCII code units (xx 00), with short stretches of other BMP characters between them
 # ("share 私密 credentials"); plain UTF-8 text never matches (it has no 00 bytes).
@@ -425,6 +450,158 @@ def split_parts(cand, gone):
     return out
 
 
+def _ends_old_string(data, prefix, at_least_one=64):
+    """True when some occurrence of `prefix` in `data` ends a string there: the byte after it ends a string (a control
+    character, quote or backslash), or the next string begins there with an upper-case letter right after sentence
+    punctuation or a lower-case word (the pool joins `boundaries` reads). A punctuation mark followed by a space is
+    inside a string ("Do you want to proceed: keep …"), never its end."""
+    punct = prefix[-1:] in (b".", b"?", b"!", b":")
+    tail = prefix.decode("utf-8", "replace")
+    word = tail.rsplit(" ", 1)[-1]
+    lower_join = len(tail) >= 3 and tail[-3:].isalpha() and tail[-3:].islower() and not any(ch.isupper() for ch in word)
+    at, seen = data.find(prefix), 0
+    while at >= 0 and seen < at_least_one:
+        nxt = data[at + len(prefix):at + len(prefix) + 1]
+        if not nxt or nxt[0] < 0x20 or nxt in (b'"', b"'", b"`", b"\\") or ((punct or lower_join) and b"A" <= nxt <= b"Z"):
+            return True
+        if IDENT_RE.match(data, at + len(prefix)):
+            return True
+        at, seen = data.find(prefix, at + 1), seen + 1
+    return False
+
+
+def _first_string(b):
+    """`b` up to the first pool join it shows itself (punctuation run into the next character, or a lower-case word into
+    an upper-case letter): the neighbour after a join is one string, not everything glued after it."""
+    m = re.search(rb"[.?!)](?=[^\s.?!)])|[a-z](?=[A-Z])", b)
+    return b[:m.end()] if m and m.end() >= MIN_HEAD else b
+
+
+def old_string_heads(path, cands, limit):
+    """M-4652, set-based and position-free: for each fresh hit, the longest head of it (at least MIN_HEAD characters) that
+    the old release holds anywhere, and whether the old release holds that head as a whole string (it ends a string
+    there). An old string with only a new neighbour shows here as a complete head; a string new to the release has none.
+    A hit the old release holds byte for byte (only what followed it there differs) is complete as it is. So is a head
+    that ends where the hit itself shows a pool join — sentence punctuation or a closing parenthesis run straight into the
+    next character that is no space ("subdirs)admin", "back.Couldn", "finishes.(?i)"), or a lower-case word into an upper-case letter ("retryThis") — when
+    the old release holds that head anywhere: the old string, with a new neighbour. The neighbour after such a join is
+    judged on its own (`tails`): whether the old release holds it anywhere.
+    Returns ({cand: (head or None, complete)}, {cand: (neighbour text, the old release holds it)})."""
+    best = {c: (None, False) for c in cands}
+    tails = {}
+    enc = {c: c.encode("utf-8") for c in cands}
+    blobs_seen = []
+    for _, data in blobs(path, limit, [], []):
+        blobs_seen.append(len(data))
+        for c, (t, held) in list(tails.items()):
+            if not held and data.find(t.encode("utf-8")) >= 0:
+                tails[c] = (t, True)
+        for c, b in enc.items():
+            if len(b) < MIN_HEAD or data.find(b[:MIN_HEAD]) < 0:
+                continue
+            lo, hi = MIN_HEAD, len(b)
+            while lo < hi:                               # the longest present head (present heads are prefix-closed)
+                mid = (lo + hi + 1) // 2
+                if data.find(b[:mid]) >= 0:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            if lo == len(b):
+                best[c] = (c, True)                      # every byte of it is in the old release
+                tails.pop(c, None)
+                continue
+            cuts = {len(c[:i].encode("utf-8")) for i in boundaries(c)} | {m.start() for m in re.finditer(rb"(?<=[a-z])(?=[a-z][a-z0-9]*_[a-z0-9_]+)", b)}
+            joins = {k for k in cuts if 0 < k < len(b) and b[k - 1:k].islower() and b[k:k + 1].isupper()}
+            joins |= {m.end() for m in re.finditer(rb"[.?!)](?=[^\s.?!)])", b)}
+            heads = sorted({lo} | {k for k in cuts | joins if MIN_HEAD <= k < lo}, reverse=True)
+            for k in heads:                              # the longest head that ends an old string there
+                if (k in joins and k <= lo) or _ends_old_string(data, b[:k]):
+                    head = b[:k].decode("utf-8", "replace")
+                    if not best[c][1] or len(head) > len(best[c][0] or ""):
+                        best[c] = (head, True)
+                        rest = _first_string(b[k:]).decode("utf-8", "replace").strip()
+                        if rest:
+                            tails[c] = (rest, data.find(rest.encode("utf-8")) >= 0)
+                    break
+            else:
+                if not best[c][1] and len(b[:lo]) > len((best[c][0] or "").encode("utf-8")):
+                    best[c] = (b[:lo].decode("utf-8", "replace"), False)
+    if len(blobs_seen) > 1:                              # a neighbour found in a later file than its head: look again
+        want = [c for c, (_, held) in tails.items() if not held]
+        for _, data in blobs(path, limit, [], []) if want else ():
+            for c in want:
+                t, held = tails[c]
+                if not held and data.find(t.encode("utf-8")) >= 0:
+                    tails[c] = (t, True)
+    return best, tails
+
+
+def variant_patterns(literals):
+    """(literal index, words, compiled pattern) for every literal VARIANT_SURFACES follows: its words, lower-cased, in order,
+    each a whole word, with up to VARIANT_GAP string characters between two of them (matched against lower-cased bytes)."""
+    out = []
+    gap = rb"[^\x00-\x1f\"'`\\]{1,%d}?" % VARIANT_GAP
+    for i, l in enumerate(literals):
+        if l.get("surface") not in VARIANT_SURFACES or l.get("retiredAfter"):
+            continue
+        words = WORD_RE.findall(l["text"].lower())
+        if len(words) < VARIANT_MIN_WORDS or len(words) > 12:
+            continue
+        body = gap.join(re.escape(w.encode("ascii")) for w in words)
+        body = body.replace(gap, rb"(?![a-z0-9])" + gap + rb"(?<![a-z0-9])")   # whole words inside (the ends: _word_edge)
+        out.append((i, words, re.compile(body)))
+    return out
+
+
+def _word_edge(data, at):
+    """True when the byte at `at`, beside a match, does not continue its word: no letter or digit there, or an upper-case
+    letter — a native pool glues strings with no separator ("start URLFailed", "URLEnter Start")."""
+    if at < 0 or at >= len(data):
+        return True
+    c = data[at:at + 1]
+    return not c.isalnum() or c.isupper()
+
+
+def literal_variants(new, old, literals, limit):
+    """M-4652: {variant text: literal index} — strings of the new release that hold a followed literal's words in order but
+    are not the literal (worded or cased differently), and that the old release has nowhere, in any byte form. UTF-8
+    text only (a second read of each release, only for the literals followed)."""
+    pats = variant_patterns(literals)
+    if not pats:
+        return {}
+    found = {}
+    for _, data in blobs(new, limit, [], []):
+        low = data.lower()
+        for i, words, rx in pats:
+            if low.find(max(words, key=len).encode("ascii")) < 0:
+                continue
+            for m in rx.finditer(low):
+                raw = data[m.start():m.end()]
+                if not (_word_edge(data, m.start() - 1) and _word_edge(data, m.end())):
+                    continue
+                if b"_" in raw or raw.count(b" ") < len(words) - 1:
+                    continue                             # an identifier or a code, not text a person reads
+                if len(WORD_RE.findall(raw.decode("utf-8", "replace"))) <= len(words):
+                    continue                             # no word added: a case change only, which a case-blind regex reads too
+                if re.search(rb"[.?!:;,] ", raw):
+                    continue                             # across a sentence or clause end: the words of two
+                if any(ch == 0x7f for ch in raw) or "\ufffd" in raw.decode("utf-8", "replace"):
+                    continue                             # binary bytes between the words: no text
+                text = raw.decode("utf-8", "replace")
+                if text == literals[i]["text"] or literals[i]["text"] in text:
+                    continue
+                found.setdefault(text, i)
+    if not found:
+        return {}
+    want = {t: forms(t) for t in found}
+    seen = set()
+    for _, data in blobs(old, limit, [], []):
+        for t, fs in want.items():
+            if t not in seen and any(f in data for f in fs):
+                seen.add(t)
+    return {t: i for t, i in sorted(found.items()) if t not in seen}
+
+
 def rests_present(path, rests, limit):
     """Which of `rests` occur in the artifact, in any of a literal's byte forms (a second read, only when needed)."""
     want = {r: forms(r) for r in rests}
@@ -547,8 +724,8 @@ def main(argv):
     show("COUNT CHANGED", changed)
     show("APPEARED (not in old, in new)", appeared)
 
-    # Every prompt-like string the old release does not have is new; beside a known detector literal, it is MAJOR. What
-    # it looks like (embedded docs, an old prompt with another neighbour) is said as a hint for the auditor, not used.
+    # Every prompt-like string the old release does not have is fresh. M-4652: it is MAJOR only when it is dialog-shaped and
+    # the old release holds it nowhere as a whole string (below); the rest is LOOK. Hints are for the auditor.
     fresh = sorted(c for c in p_new if c not in p_old)
     # #2883 (leader: conservative): a fresh hit with a run of spaces inside may be two pooled strings read as one. It
     # stays fresh — the verdict and BASIS are untouched — and its parts' counts alone, in both releases, are listed.
@@ -562,29 +739,66 @@ def main(argv):
     splits = {c: split_parts(c, gone_prompts) for c in fresh}
     wanted = sorted({rest for parts in splits.values() for _, rest in parts})
     have = rests_present(new, wanted, limit) if wanted else set()
-    on_surface, elsewhere = [], []
+    # M-4652: set-based — does the old release hold a fresh hit's own string anywhere (as a whole string)? A dialog- or
+    # option-set-shaped string it holds nowhere is new to the release: MAJOR. Everything else is LOOK, with its bytes.
+    heads, tails = old_string_heads(old, fresh, limit) if fresh else ({}, {})
+    lit_texts = {l["text"] for l in literals if len(l["text"]) >= MIN_HEAD}
+
+    def matched_literal(c):
+        """The detector literal this hit is, whole or as its head before a pool join — AgEnD already reads that text. A
+        regex's text run may lack a leading character class ("[Ee]nter to confirm" → "nter to confirm")."""
+        for k in [len(c)] + sorted(boundaries(c), reverse=True):
+            h = c[:k].strip()
+            for t in (h, h[1:]):
+                if t in lit_texts:
+                    return t
+        return None
+    new_dialogs, look = [], []
     for c in fresh:
         hints = []
+        head, whole = heads.get(c, (None, False))
         glued = [(o, rest) for o, rest in splits[c] if rest in have]
         if glued:
             hints.append("the old release had it glued to %s, which the new one still has elsewhere (only the string order changed?)" % json.dumps(glued[0][1][:40], ensure_ascii=False))
+        if whole:
+            hints.append("the old release has %s as a whole string: only its neighbour is new" % json.dumps(head[:60], ensure_ascii=False))
         if MARKDOWN_RE.search(c):
             hints.append("has markdown ** (embedded docs?)")
-        split = neighbour_candidates(c, p_old)
-        if split:
-            hints.append("the old release has %s… (only a neighbouring string changed?)" % json.dumps(split[0][0][:40], ensure_ascii=False))
         surfaces = sorted({literals[i]["surface"] for i in p_new[c]})
         loud = [s_ for s_ in surfaces if s_ not in QUIET_SURFACES]
-        (on_surface if loud else elsewhere).append((c, loud or surfaces, sorted(p_new[c])[:3], hints))
-    print("\nNEW PROMPT-LIKE STRINGS near a known detector literal: %d" % len(on_surface))
-    for c, surfaces, near, hints in on_surface:
-        print("  [%s] %s   near %s%s" % (",".join(surfaces), json.dumps(c[:140], ensure_ascii=False), "; ".join(json.dumps(literals[i]["text"][:40], ensure_ascii=False) for i in near),
-                                     ("   hint: " + "; ".join(hints)) if hints else ""))
-    print("\nNEW PROMPT-LIKE STRINGS elsewhere: %d" % len(elsewhere))
-    for c, _, _, hints in elsewhere[:40]:
-        print("  " + json.dumps(c[:140], ensure_ascii=False) + (("   hint: " + "; ".join(hints)) if hints else ""))
-    if len(elsewhere) > 40:
-        print("  … %d more" % (len(elsewhere) - 40))
+        entry = (c, loud or surfaces, sorted(p_new[c])[:3], hints)
+        split = neighbour_candidates(c, p_old)
+        if split and not whole:
+            hints.append("the old release has %s… (only a neighbouring string changed?)" % json.dumps(split[0][0][:40], ensure_ascii=False))
+        tail, tail_held = tails.get(c, ("", True))
+        if whole and not tail_held and DIALOG_RE.search(tail) and not matched_literal(tail):
+            whole = False                                # the new neighbour is itself a dialog-shaped string the old release lacks
+            hints.append("its neighbour %s is new and dialog-shaped" % json.dumps(tail[:60], ensure_ascii=False))
+        known = matched_literal(c) if DIALOG_RE.search(c) and not whole else None
+        if known:
+            hints.append("AgEnD already matches %s" % json.dumps(known[:60], ensure_ascii=False))
+        if DIALOG_RE.search(c) and not whole and not known:
+            if head:
+                hints.append("the old release has only its head %s, never as a whole string" % json.dumps(head[:60], ensure_ascii=False))
+            new_dialogs.append(entry)
+        else:
+            look.append(entry)
+
+    variants = literal_variants(new, old, literals, limit)
+
+    def show_hits(title, hits, limit_n):
+        print("\n%s: %d" % (title, len(hits)))
+        for c, surfaces, near, hints in hits[:limit_n]:
+            tag = ("[%s] " % ",".join(surfaces)) if near else ""
+            where_ = ("   near %s" % "; ".join(json.dumps(literals[i]["text"][:40], ensure_ascii=False) for i in near)) if near else ""
+            print("  %s%s%s%s" % (tag, json.dumps(c[:140], ensure_ascii=False), where_, ("   hint: " + "; ".join(hints)) if hints else ""))
+        if len(hits) > limit_n:
+            print("  … %d more" % (len(hits) - limit_n))
+    show_hits("NEW DIALOG-SHAPED STRINGS (the old release has none of them anywhere)", new_dialogs, 40)
+    print("\nVARIANTS OF A DETECTOR LITERAL (its words in order, worded or cased differently; the old release has none of them): %d" % len(variants))
+    for t, i in list(variants.items())[:40]:
+        print("  [%s] %s   variant of %s   (%s)" % (literals[i]["surface"], json.dumps(t[:140], ensure_ascii=False), json.dumps(literals[i]["text"][:60], ensure_ascii=False), where(literals[i])))
+    show_hits("NEW PROMPT-LIKE STRINGS to look at (an old string beside a new neighbour, or not dialog-shaped)", look, 40)
     print("\nPOSSIBLE NEIGHBOUR REORDERS (a run of spaces inside a new hit; evidence only, the verdict is unchanged): %d" % len(joined))
     for c in sorted(joined)[:20]:
         frags = " | ".join("%s (old %d, new %d)" % (json.dumps(t[:60], ensure_ascii=False), in_old[t], in_new[t]) for t in joined[c])
@@ -602,26 +816,28 @@ def main(argv):
         reasons_major.append("only %d of the backend's literals were found in the old artifact: this check cannot see the CLI's text (compressed or encoded?) — audit by hand" % len(present))
     if missing:
         reasons_major.append("%d detector literal(s) missing: %s" % (len(missing), "; ".join("[%s] %s" % (literals[i]["surface"], json.dumps(literals[i]["text"][:60], ensure_ascii=False)) for i in missing[:5])))
-    if on_surface:
-        reasons_major.append("%d new prompt-like string(s) on a known surface: %s" % (len(on_surface), "; ".join("[%s] %s" % (",".join(sf), json.dumps(c[:60], ensure_ascii=False)) for c, sf, _, _ in on_surface[:5])))
+    if new_dialogs:
+        reasons_major.append("%d dialog-shaped string(s) new to the release: %s" % (len(new_dialogs), "; ".join(json.dumps(c[:60], ensure_ascii=False) for c, _, _, _ in new_dialogs[:5])))
+    if variants:
+        reasons_major.append("%d reworded variant(s) of a detector literal: %s" % (len(variants), "; ".join("%s (of %s)" % (json.dumps(t[:60], ensure_ascii=False), json.dumps(literals[i]["text"][:40], ensure_ascii=False)) for t, i in list(variants.items())[:5])))
     if changed:
         reasons_minor.append("%d literal count(s) changed" % len(changed))
     if appeared:
         reasons_minor.append("%d literal(s) appeared" % len(appeared))
-    if elsewhere:
-        reasons_minor.append("%d new prompt-like string(s) away from known literals" % len(elsewhere))
-    verdict = "MAJOR" if reasons_major else "MINOR" if reasons_minor else "NONE"
+    if look:
+        reasons_minor.append("%d new prompt-like string(s) to look at (old strings with new neighbours, or not dialog-shaped)" % len(look))
+    verdict = "MAJOR" if reasons_major else "LOOK" if reasons_minor else "NONE"
     print("")
     for r in reasons_major + reasons_minor:
         print("REASON: " + r)
-    # For triage only — the verdict is the next line. "hard": nothing explains it; "hinted": a new prompt near a
-    # literal that carries a hint (embedded docs? another neighbour?) the bytes cannot prove either way.
+    # For triage only — the verdict is the next line. "hard": what makes it MAJOR; "hinted": LOOK hits beside a known
+    # detector literal (the ones an auditor's quick look starts with).
     # The BASIS line's format is fixed (the daily schedule parses it): "BASIS: hard=<int>; hinted=<int>".
-    hinted = sum(1 for _, _, _, h in on_surface if h)
+    hinted = sum(1 for _, sf, near, _ in look if near and any(x not in QUIET_SURFACES for x in sf))
     coverage = 1 if len(present) < MIN_COVERAGE else 0
-    hard = len(missing) + len(incomplete) + coverage + len(on_surface) - hinted
-    print("BASIS-DETAIL: missing %d, incomplete %d, coverage %d, unhinted new prompts %d, hinted new prompts %d" % (
-        len(missing), len(incomplete), coverage, len(on_surface) - hinted, hinted))
+    hard = len(missing) + len(incomplete) + coverage + len(new_dialogs) + len(variants)
+    print("BASIS-DETAIL: missing %d, incomplete %d, coverage %d, new dialog-shaped strings %d, literal variants %d, look hits near a literal %d" % (
+        len(missing), len(incomplete), coverage, len(new_dialogs), len(variants), hinted))
     print("BASIS: hard=%d; hinted=%d" % (hard, hinted))
     print("PRECHECK: " + verdict)
     return 4 if verdict == "MAJOR" and incomplete else 0
