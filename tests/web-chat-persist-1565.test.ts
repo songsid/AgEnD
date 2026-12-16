@@ -367,6 +367,27 @@ describe("the fleet restores the configured instances only", () => {
     expect(sizes()).toEqual([1, 1]);
   });
 
+  it("services timers between slow files of one message without publishing a partial history", async () => {
+    const h = home();
+    vi.stubEnv("AGEND_HOME", h);
+    const fm = new fleetManagerModule.FleetManager(h) as any;
+    clearInterval(fm.sessionPruneTimer);
+    fm.fleetConfig = { defaults: {}, instances: { alpha: { working_directory: "/w/alpha" } } };
+    const path = put(join(inboxOf(h, "alpha"), "a.txt"), "hello");
+    const attachments = ["a", "b"].map(c => ({ id: c.repeat(32), path, name: "a.txt", mime: "text/plain", kind: "document", size: 5 }));
+    writeFileSync(fileOf(h, "alpha"), JSON.stringify({ format: 1, instance: "alpha", owner: OWNERS.alpha,
+      messages: [{ boot: "aa", id: 1, instance: "alpha", sender: "x", text: "kept", ts: "2026-10-10T00:00:00Z", attachments }] }));
+    const restore = fm.webFiles.restoreServed.bind(fm.webFiles);
+    const calls = vi.spyOn(fm.webFiles, "restoreServed").mockImplementationOnce((...args) => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      return restore(...args);
+    });
+    const between = new Promise(resolve => setImmediate(() => resolve([calls.mock.calls.length, fm.webChatHistory.list("alpha").length])));
+    await fm.restoreWebChat(fm.fleetConfig);
+    expect(await between).toEqual([1, 0]);
+    expect(fm.webChatHistory.list("alpha")[0].attachments.map((a: { id: string }) => a.id)).toEqual(attachments.map(a => a.id));
+  });
+
   it("fleet.yaml's instances are restored; a file of a name no longer configured is left alone (not shown)", async () => {
     const h = home();
     vi.stubEnv("AGEND_HOME", h);

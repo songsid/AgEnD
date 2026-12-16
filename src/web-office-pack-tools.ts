@@ -26,6 +26,7 @@
  * - office_pack_check has its own, looser budget (#2695): 60 batches and 1 GiB of wire bytes an hour per agent, counted
  *   when a batch's first part is taken — the fleet's receiving, parsing and PNG walk are the cost, whatever the verdict.
  */
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -402,8 +403,11 @@ export class OfficePackTools {
         const drop = got.batch.options.drop_invalid_overrides === true;
         // Only a check is read-only. Keep all mutations in their original order.
         if (tool === "office_pack_check" && got.batch.bytes > MiB) {
-          return this.uploads.check(got.batch, instance, this.now()).then(items =>
-            Array.isArray(items) ? measureSyncWork("office.packFit", () => this.check(items, drop)) : items.refused);
+          return this.uploads.check(got.batch, instance, this.now()).then(async items => {
+            if (!Array.isArray(items)) return items.refused;
+            while (!measureSyncWork("office.packFit", () => this.deps.skins.loadNextDirectory())) await yieldToLoop();
+            return measureSyncWork("office.packFit", () => this.check(items, drop));
+          });
         }
         const items = decodePackBatch(got.batch, instance, this.now());
         if (!Array.isArray(items)) return items.refused;

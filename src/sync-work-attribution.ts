@@ -16,8 +16,9 @@ const bursts = new Map<string, Burst>();
 
 // Fixed names only. The reporter can still read the active step if the loop
 // never returns to noteSyncWork. Index zero means outside these steps.
-export const liveSteps = ["", "boot.eventLog", "boot.classicLoad", "boot.classicAdapters", "boot.hubIncarnations",
-  "boot.cliProbes", "boot.chatRead", "boot.chatRestore", "boot.chatSweep", "office.pack", "office.packFit"];
+export const liveSteps = ["", "boot.pid", "boot.eventLog", "boot.classicLoad", "boot.classicAdapters", "boot.hubIncarnations",
+  "boot.cliProbes", "boot.chatRead", "boot.chatRestore", "boot.chatSweep", "office.pack", "office.packFit",
+  "fleet.inboxRotation", "fleet.uploadSweep"];
 export const liveStep = new Int32Array(new SharedArrayBuffer(4));
 
 /** Observation only; record slow synchronous stretches without per-call logs or timers. */

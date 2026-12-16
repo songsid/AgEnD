@@ -266,11 +266,33 @@ export class OfficeSkinStore {
   readonly dir: string;
   constructor(dataDir: string, private readonly now: () => number = () => Date.now(), private readonly hooks: SkinStoreHooks = {}) { this.dir = join(dataDir, "web-office-skins"); }
 
+  // Large checks can yield between directories on a cold store. A synchronous
+  // reader or writer arriving meanwhile finishes the same scan before use.
+  private loading?: Generator<void, State>;
+  loadNextDirectory(): boolean {
+    if (this.state) return true;
+    const scan = this.loading ??= this.scan();
+    try {
+      const next = scan.next();
+      if (!next.done) return false;
+      this.state = next.value;
+      this.loading = undefined;
+      return true;
+    } catch (error) {
+      this.loading = undefined;
+      throw error;
+    }
+  }
+
   private load(): State {
-    if (this.state) return this.state;
+    while (!this.loadNextDirectory()) { /* synchronous store API */ }
+    return this.state!;
+  }
+
+  private *scan(): Generator<void, State> {
     let names: string[];
     try { names = readdirSync(this.dir); }
-    catch (err) { return (this.state = (err as NodeJS.ErrnoException).code === "ENOENT" ? { packs: new Map(), previous: new Map(), away: new Set() } : "unreadable"); }
+    catch (err) { return (err as NodeJS.ErrnoException).code === "ENOENT" ? { packs: new Map(), previous: new Map(), away: new Set() } : "unreadable"; }
     const packs = new Map<string, Kept>(), previous = new Map<string, Kept>(), away = new Set<string>(), kept: string[] = [], stray: string[] = [];
     const read = (dir: string, file: string, id = dir): Kept | null => {
       try {
@@ -280,6 +302,7 @@ export class OfficeSkinStore {
       } catch { return null; }
     };
     for (const n of names.sort()) {
+      yield;
       // An upload or a delete a restart cut short: never offered, removed.
       if (/^\.(?:up|rm)-[0-9a-f]{16}$/.test(n)) { try { rmSync(join(this.dir, n), { recursive: true, force: true }); } catch { /* next time */ } continue; }
       const k = KEPT.exec(n);
@@ -298,10 +321,12 @@ export class OfficeSkinStore {
       if (ok && (prev || !existsSync(join(this.dir, n, PREVIOUS_FILE)))) this.sweep(join(this.dir, n), ok.record, prev?.record);
     }
     for (const n of stray) {
+      yield;
       if (kept.includes(n)) continue;
       try { renameSync(join(this.dir, n), join(this.dir, keptDir(n))); kept.push(n); } catch { /* left as it is: not offered */ }
     }
     for (const id of kept) {
+      yield;
       // The id uploaded again meanwhile (a host before #2692 sees it free): that pack is the one; the old previous goes.
       if (packs.has(id) || existsSync(join(this.dir, id))) { if (packs.has(id)) try { rmSync(join(this.dir, keptDir(id)), { recursive: true, force: true }); } catch { /* next time */ } continue; }
       // A pack.json there is a deleted version's that a crash left (remove's, or restore's before its rename): never
@@ -310,7 +335,7 @@ export class OfficeSkinStore {
       const prev = read(keptDir(id), PREVIOUS_FILE, id);
       if (prev) { previous.set(id, prev); away.add(id); this.sweep(join(this.dir, keptDir(id)), prev.record); }
     }
-    return (this.state = { packs, previous, away });
+    return { packs, previous, away };
   }
 
   readable(): boolean { return this.load() !== "unreadable"; }

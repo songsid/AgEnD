@@ -453,7 +453,7 @@ import { ReplyButtonStore, parseReplyButtons, replyButtonClickText, replyButtons
 import { ReplyButtonsController, type ReplyButtonsView } from "./reply-buttons-controller.js";
 import { parsePoll, type PollRender } from "./reply-polls.js";
 import { isUploadRequest, limitRequestReceive, publicAttachment, sweepOrphanedUploads, UPLOAD_REQUEST_TIMEOUT_MS, uploadLimits, WebFileLedger } from "./web-upload.js";
-import { REPLY_FILES_MAX_BYTES, snapshotReplyFile, sweepReplySnapshots, webFilesDir } from "./web-reply-files.js";
+import { REPLY_FILES_MAX_BYTES, snapshotReplyFile, sweepReplySnapshotSteps, webFilesDir } from "./web-reply-files.js";
 import type { ActiveDecisionRow } from "./daemon.js";
 import { cardPicture, handleViewRequest, humanCards, identityColors, instanceTeams, isViewPath, personBannerFocus, personIdentityColour, profileIdentities, resolveInstanceIdentity, setPersonBannerFocus, setPersonIdentityColour } from "./view-api.js";
 import { autoIdentityColor, identityColorValue } from "./web-identity-color.js";
@@ -17251,12 +17251,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async startAllWithinDeadline(configPath: string, deadline: StartupMemoryDeadline): Promise<void> {
     // The CLI owns fleet.lock before startAll. A crash can leave the old PID
     // behind for the whole of settings recovery and tmux setup.
-    const lease = captureProcessFleetLease(this.dataDir);
+    const lease = measureSyncWork("boot.pid", () => captureProcessFleetLease(this.dataDir));
     const pidPath = join(this.dataDir, "fleet.pid");
-    if (lease) atomicWriteFileSync(pidPath, String(process.pid), {
+    if (lease) measureSyncWork("boot.pid", () => atomicWriteFileSync(pidPath, String(process.pid), {
       mode: 0o600,
       beforeRename: () => { if (!lease.current()) throw new Error("Fleet lease changed during startup"); },
-    });
+    }));
     if (!this.structuredLoginCleanupFailed) this.reopenLoginWindow();                           // a stopAll → startAll restart must accept login windows again
     this.loginController?.reopen();
     const startupStartedAt = Date.now();
@@ -17455,7 +17455,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.classicChannels?.rotateLogs();
     this.rotateInboxes();
     // Web uploads no message took before this restart (#1273).
-    this.sweepOrphanedWebUploads();
+    measureSyncWork("fleet.uploadSweep", () => this.sweepOrphanedWebUploads());
 
     // Auto-create/adopt a general dispatcher — ONLY for the primary adapter.
     const channelConfigs = fleet.channels ?? (fleet.channel ? [fleet.channel] : []);
@@ -18180,6 +18180,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * mirroring classic chat-log rotation (same 7-day retention). M-3281: never a file the web chat still shows.
    */
   private rotateInboxes(retentionDays = 7): number {
+    return measureSyncWork("fleet.inboxRotation", () => this.rotateInboxFiles(retentionDays));
+  }
+
+  private rotateInboxFiles(retentionDays: number): number {
     const cutoff = Date.now() - retentionDays * 86400_000;
     // M-3281: a file the web chat still shows stays (device + inode), so it is there to keep when its message is archived.
     const shown = this.webFiles.shownFiles();
@@ -18216,7 +18220,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { deleted, nextDueInMs } = sweepOrphanedUploads(join(getAgendHome(), "workspaces"), Date.now(), undefined, owned);
     if (deleted > 0) this.logger.info({ deleted }, "Removed web uploads no message took before the restart");
     if (nextDueInMs !== null) {
-      const t = setTimeout(() => this.sweepOrphanedWebUploads(), Math.max(1_000, nextDueInMs + 1_000));
+      const t = setTimeout(() => measureSyncWork("fleet.uploadSweep", () => this.sweepOrphanedWebUploads()), Math.max(1_000, nextDueInMs + 1_000));
       t.unref?.();
     }
   }
@@ -30950,13 +30954,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         restoreKept: (entry, instance, keptDir) => this.webFiles.restoreKept(entry, instance, keptDir),
       });
       let restored = 0;
-      // Keep validation, file registration and publication of each history together.
-      // Let timers and sockets run between instances before starting the dashboard.
+      // A single inbox can contain thousands of slow disk lookups. Never
+      // yield within a file's identity checks or charge the wait to a step.
+      const runSteps = async (label: string, steps: Generator<void, number>) => {
+        try {
+          for (;;) {
+            const step = measureSyncWork(label, () => {
+              const until = performance.now() + 10;
+              let next = steps.next();
+              while (!next.done && performance.now() < until) next = steps.next();
+              return next;
+            });
+            if (step.done) return step.value;
+            await yieldToLoop();
+            if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return 0;
+          }
+        } finally { steps.return(0); }
+      };
       for (const name of names) {
         if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
         const rows = measureSyncWork("boot.chatRead", () => store.load(name));
-        if (!rows) continue;
-        restored += measureSyncWork("boot.chatRestore", () => this.webChatHistory.restore(name, rows));
+        if (rows) restored += await runSteps("boot.chatRestore", this.webChatHistory.restoreSteps(name, rows));
         await yieldToLoop();
       }
       // #1770: before any instance replies, the snapshots no restored message holds (it left the history while the
@@ -30966,7 +30984,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
         const dir = webFilesDir(getAgendHome(), name);
         if (!dir) continue;
-        swept += measureSyncWork("boot.chatSweep", () => sweepReplySnapshots(dir, this.webFiles.heldSnapshots(name)));
+        swept += await runSteps("boot.chatSweep", sweepReplySnapshotSteps(dir, this.webFiles.heldSnapshots(name)));
         await yieldToLoop();
       }
       if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;

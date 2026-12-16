@@ -146,7 +146,7 @@ describe("#2642 fleet startup with a slow main chat connection", () => {
     });
     const send = vi.fn();
     const ping = createSdNotifier({ socket: "fixture", pid: () => process.pid, recordedPid: () => recordedFleetPid(fm.dataDir),
-      warn: () => undefined, send });
+      warn: () => null, send });
     ping("WATCHDOG=1");
     expect(send).toHaveBeenCalledTimes(held ? 1 : 0);
     await booted;

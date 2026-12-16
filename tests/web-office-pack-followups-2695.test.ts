@@ -99,6 +99,17 @@ describe("(a) office_pack_check has its own budget", () => {
     expect(skins.get("snug")).toBeFalsy();
   }, 15_000);
 
+  it("a cold pack scan yields and cannot replace a write made between directories", async () => {
+    const { t, dir } = tools({ approval: "apply" });
+    expect(await send(t, "office_pack_upload", [SOURCE()])).toMatchObject({ applied: [{ id: "snug" }] });
+    const cold = new OfficeSkinStore(dir);
+    expect(cold.loadNextDirectory()).toBe(false);
+    expect(cold.get("snug")).toBeTruthy();
+    expect(cold.remove("snug").ok).toBe(true);
+    expect(cold.loadNextDirectory()).toBe(true);
+    expect(cold.get("snug")).toBeFalsy();
+  });
+
   it("the stated defaults: 60 batches and 1 GiB of wire bytes an hour, room for several of the largest batch", () => {
     expect([OFFICE_PACK_TOOL_LIMITS.checkBatchesPerHour, OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour]).toEqual([60, 1024 * 1024 * 1024]);
     expect(OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour).toBeGreaterThan(4 * PACK_BATCH_WIRE_BYTES);

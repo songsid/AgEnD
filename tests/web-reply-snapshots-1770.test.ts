@@ -15,7 +15,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeRoom, REPLY_FILES_MAX_BYTES, snapshotExt, snapshotReplyFile, sweepReplySnapshots, webFilesDir } from "../src/web-reply-files.js";
+import { makeRoom, REPLY_FILES_MAX_BYTES, snapshotExt, snapshotReplyFile, sweepReplySnapshotSteps, sweepReplySnapshots, webFilesDir } from "../src/web-reply-files.js";
 import { MAX_SERVED_BYTES, WebFileLedger } from "../src/web-upload.js";
 import { WebChatHistory } from "../src/web-chat-history.js";
 
@@ -152,6 +152,18 @@ describe("#1770: the per-instance byte cap and the startup sweep", () => {
     const r = await snap(put(join(outside, "new.png"), PNG), ID("9"), { maxDirBytes: 15 });
     expect(r).toMatchObject({ ok: true, evicted: [ID("1"), ID("2")] });
     expect(readdirSync(dirOf())).toEqual([`${ID("9")}.png`]);
+  });
+
+  it("a directory swap between sweep steps cannot redirect a removal", () => {
+    const name = `${ID("1")}.png`;
+    seed(name, 4, 10);
+    const steps = sweepReplySnapshotSteps(dirOf(), new Set());
+    expect(steps.next().done).toBe(false);
+    renameSync(dirOf(), dirOf() + ".old");
+    mkdirSync(dirOf());
+    put(join(dirOf(), name), "new");
+    expect(steps.next().done).toBe(true);
+    expect(readFileSync(join(dirOf(), name), "utf8")).toBe("new");
   });
 
   it("the sweep removes snapshots no message holds and stopped copies; keeps held ones, other names, links and directories", () => {
