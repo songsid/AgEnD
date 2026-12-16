@@ -337,7 +337,7 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     });
     const row = await get(true);
     expect(row.plan ?? null).toBeNull();
-    expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_managed_source" : "usage.hint.statusline_token_minutes");
+    expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_token_waiting" : "usage.hint.statusline_token_minutes");
     expect(row.renewOnRefresh).toBe(true);
     expect(await get(false)).not.toHaveProperty("renewOnRefresh");
     expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("renewOnRefresh");

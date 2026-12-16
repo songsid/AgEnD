@@ -12,7 +12,7 @@ const actor={adapterId:"host",userId:"operator"},value="synthetic-"+"x".repeat(4
 const prior={id:"claude",name:"Claude",status:"ok",hint:"old account",metrics:[{key:"weekly",label:"Weekly",value:42,unit:"%"}],identity:"old@example.com",plan:"max",stale:true} as unknown as ProviderUsage;
 it.each(["api-key","setup-token"] as const)("%s does not query a prior subscription and drops its identity/meters",async kind=>{
  const r=rig();r.vault.write(null,0,{kind,value},actor);const fetch=vi.fn(()=>{throw Error("no provider calls allowed");});vi.stubGlobal("fetch",fetch);
- const out=await fetchClaudeUsage();expect(out.metrics).toEqual([]);expect(out.hintI18n?.key).toBe("usage.hint.claude_managed_source");expect(fetch).not.toHaveBeenCalled();
+ const out=await fetchClaudeUsage();expect(out.metrics).toEqual([]);expect(out.hintI18n?.key).toBe(kind === "setup-token" ? "usage.hint.claude_token_waiting" : "usage.hint.claude_managed_source");expect(fetch).not.toHaveBeenCalled();
  const publicView=redactManagedClaudeUsage(prior);expect(publicView.metrics).toEqual([]);expect(JSON.stringify(publicView)).not.toContain("old@example.com");expect(JSON.stringify(publicView)).not.toContain("old account");
 });
 it("serving an already-cached subscription snapshot rechecks the source after a managed save",async()=>{
