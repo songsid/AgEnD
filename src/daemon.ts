@@ -2565,7 +2565,7 @@ export class Daemon extends EventEmitter {
     this.logger.info("A claude.ai connector sign-in ended (its authenticate call returned)");
     this.emit("connector_signin", { name: this.name, held: this.connectorSigninHeld.size > 0 });
   }
-  /** The turn is over (or the transcript restarted): no call is waiting any more. */
+  /** A new turn, a new transcript, or the agent stopping: no authenticate call of the old one is waiting any more. */
   private clearConnectorSignin(): void {
     this.connectorAuthOpen.clear();
     if (!this.connectorSigninHeld.size) return;
@@ -2847,6 +2847,7 @@ export class Daemon extends EventEmitter {
    */
   private noteClaudePrompt(_prompt?: ClaudePromptObservation): void {
     ++this.transcriptEventSeq;
+    this.clearConnectorSignin();   // M-4600: a new turn supersedes the old one: none of its authenticate calls waits now
   }
 
   /**
@@ -7012,6 +7013,7 @@ export class Daemon extends EventEmitter {
   async stop(options: { nativePane?: "detach" | "close" } = {}): Promise<void> {
     this.publishWorkingState("before_stop");
     this.logger.info("Stopping daemon instance");
+    this.clearConnectorSignin();   // M-4600: the agent stops (or restarts): its waiting sign-in goes with it
     this.clearQuitRelaunchWatch();
     this.fenceDeliveryWritesForStop();
     this.requestContextHelper?.revoke();
@@ -7912,7 +7914,8 @@ export class Daemon extends EventEmitter {
       // the last tool pinned to the progress line for the rest of the session.
       this.publishActivity(null);
       this.resetToolProgress();
-      this.clearConnectorSignin();   // M-4600: the turn ended, so no authenticate call is waiting any more
+      // M-4600 (leader): NOT the connector sign-in — during that very wait the pane can look idle, and the person still
+      // needs the notice. It clears on its authenticate call's result, a new turn, or a restart/stop.
       // Must run before the mcpRestartPending branch below: the pane text is the
       // only copy of the answer, and the revival restart is about to clear it.
       if (acceptedIdle) this.maybeProxyReplyOnTurnEnd(pane);

@@ -132,7 +132,30 @@ describe("M-4600: the daemon holds the sign-in while the authenticate call waits
     expect(daemon.connectorSignin()).toBeNull();
   });
 
-  it("the turn's end clears it (a call interrupted, or never answered), and so does a new transcript", () => {
+  it("a new turn clears it (the person sent something new: the old turn and its calls are over)", () => {
+    const { daemon, record, changes } = wired();
+    const monitor = new TranscriptMonitor(tmp(), logger) as any;
+    monitor.on("tool_use", (name: string, _i: unknown, id?: string) => daemon.noteConnectorAuthUse(name, id));
+    monitor.on("connector_signin_held", (h: unknown) => daemon.noteConnectorSigninHeld(h));
+    monitor.on("user_prompt", (p: unknown) => daemon.noteClaudePrompt(p));
+    monitor.processEntry(CALLS); monitor.processEntry(HELD_DRIVE);
+    expect(daemon.connectorSignin()?.connectors).toEqual(["Google Drive"]);
+    daemon.noteClaudePrompt({ at: Date.now(), fromNewInput: true });
+    expect(daemon.connectorSignin()).toBeNull();
+    expect(changes).toEqual([true, false]);
+    record(HELD_SLIDES);
+    expect(daemon.connectorSignin(), "the old turn's open calls went with it").toBeNull();
+  });
+
+  it("an idle-looking pane keeps it (leader: during this wait the pane can look idle; the person still needs the notice)", () => {
+    const { daemon, record } = wired();
+    record(CALLS); record(HELD_DRIVE);
+    daemon.instanceState = "busy";
+    daemon.applyInstanceStateSnapshot({ state: "idle", observedAt: Date.now() }, "❯ \n");
+    expect(daemon.connectorSignin()?.connectors).toEqual(["Google Drive"]);
+  });
+
+  it("the agent stopping clears it, and so does a new transcript", () => {
     const a = wired();
     a.record(CALLS); a.record(HELD_DRIVE);
     a.daemon.clearConnectorSignin();
@@ -142,14 +165,18 @@ describe("M-4600: the daemon holds the sign-in while the authenticate call waits
     expect(a.changes).toEqual([true, false]);
   });
 
-  it("the daemon wires these from its own transcript monitor, and clears at the pane's idle edge and on a transcript reset", () => {
+  it("the daemon wires these from its own transcript monitor; it clears on a new prompt, at stop and on a transcript reset — never at the idle edge", () => {
     const src = readFileSync(new URL("../src/daemon.ts", import.meta.url), "utf8");
     expect(src).toContain(`this.transcriptMonitor.on("connector_signin_held", (held: ClaudeConnectorSigninHeld) => this.noteConnectorSigninHeld(held));`);
     expect(src).toContain(`this.noteConnectorAuthUse(name, id);`);
     expect(src).toContain(`this.noteConnectorAuthResult(name);`);
     expect(src).toContain(`this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());`);
     const idleEdge = src.slice(src.indexOf(`if (snapshot.state === "idle" && previous !== "idle") {`));
-    expect(idleEdge.slice(0, 1200)).toContain("this.clearConnectorSignin();");
+    expect(idleEdge.slice(0, 1200), "never the idle edge").not.toContain("this.clearConnectorSignin();");
+    const stop = src.slice(src.indexOf("  async stop(options: { nativePane?:"));
+    expect(stop.slice(0, 400)).toContain("this.clearConnectorSignin();");
+    const prompt = src.slice(src.indexOf("  private noteClaudePrompt("));
+    expect(prompt.slice(0, 300)).toContain("this.clearConnectorSignin();");
   });
 });
 
