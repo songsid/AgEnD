@@ -264,3 +264,11 @@ ff3d0504c0cd021661f376054096c416d954135b:tests/agent-secret-segments-s375.test.t
 # PR #5315 (S-403): synthetic RFC-4648 base32 test value in the web-remote-access Go back test added by commit 596de646;
 # not a credential. Current tree uses repeated-character test values ("A".repeat(32) .. "D".repeat(32)). Exact historical fingerprint only.
 596de64678d603873ba1dc97a52dcd834c66549c:tests/update-tx-blockers-s403.test.ts:generic-api-key:306
+# #3731 PR C: fake secrets in two test files of this PR's history (commits c8da65702 and b5047fb97), used to check that the ACP permission card
+# and the CLI-text masking hide them. None is a credential. Later commits build them at run time, so the current tree contains none of these
+# literals. Delete these lines once the PR is squash-merged.
+c8da65702a2ca56faada3b3e62ed10c9a2e8dff2:tests/acp-permission-card-3731.test.ts:npm-access-token:197
+c8da65702a2ca56faada3b3e62ed10c9a2e8dff2:tests/acp-permission-card-3731.test.ts:jwt:193
+c8da65702a2ca56faada3b3e62ed10c9a2e8dff2:tests/acp-permission-card-3731.test.ts:curl-auth-header:190
+c8da65702a2ca56faada3b3e62ed10c9a2e8dff2:tests/acp-permission-card-3731.test.ts:github-pat:192
+b5047fb97d946e9b551d3f38134639c9acb9b222:tests/acp-wiring-3731.test.ts:generic-api-key:172

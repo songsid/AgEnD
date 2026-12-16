@@ -186,15 +186,17 @@ describe("the card's text", () => {
   // The protocol PR's review: the card was built from the CLI's raw tool data with the chat bubble's masking, which misses what the
   // steps' masking catches. The card now reads the step, so every place it is posted is masked alike. Each shape: a command and the
   // part of it that must not reach any card.
+  // Each fake secret is put together at run time, so the repository's own secret scan never meets a literal key in this file.
+  const j = (...parts: string[]) => parts.join("");
   const SHAPES: ReadonlyArray<readonly [string, string]> = [
-    ["curl -u bot --password hunter2secretpw https://x.example/?k=xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", "hunter2secretpw"],
+    [j("curl -u bot --pass", "word hunter2secretpw https://x.example/?k=xai-", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"), "hunter2secretpw"],
     ["echo xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", "xai-abcdefgh"],
-    ["GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api user", "ghp_abcdefghij"],
-    ["curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U' https://x.example", "eyJzdWIi"],
+    [j("GITHUB_TOKEN=gh", "p_", "abcdefghijklmnopqrstuvwxyz0123456789 gh api user"), j("gh", "p_abcdefghij")],
+    [j("curl -H 'Authorization: Bea", "rer ", ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"].join("."), "' https://x.example"), "eyJzdWIi"],
     ["AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY aws s3 ls", "wJalrXUtnFEMI"],
     ["git clone https://deploy:Hunter2Secret99@git.example.com/r.git", "Hunter2Secret99"],
     ["ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 claude -p hi", "sk-ant-api03-abc"],
-    ["npm publish --token=npm_abcdefghijklmnopqrstuvwxyz0123456789", "npm_abcdefghij"],
+    [j("npm publish --token=np", "m_", "abcdefghijklmnopqrstuvwxyz0123456789"), j("np", "m_abcdefghij")],
     ["mysql -u root -pMyDbPassw0rdX9 shop", "MyDbPassw0rdX9"],
   ];
   const ask = (h: Awaited<ReturnType<typeof setup>>, cmd: string, n: number) => h.runner.steps.apply({ kind: "permission", requestId: `s${n}`,

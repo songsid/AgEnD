@@ -169,7 +169,7 @@ describe("agy 1.5.27 and later call AgEnD's reply through call_mcp_tool (\"MCP T
 });
 
 describe("every text the CLI supplies leaves one line, masked and bounded", () => {
-  const TOKEN = "xai-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ";
+  const TOKEN = ["xai", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"].join("-");   // put together at run time: no literal key for the secret scan
   it("cliText and cliList: one line, the steps' masking, a bound", () => {
     expect(cliText(`line one\n  ${TOKEN}\n${"x".repeat(500)}`, 80)).not.toMatch(/\n|xai-abc/);
     expect(cliText(`a\n${TOKEN}`, 80)).toContain("[REDACTED]");
