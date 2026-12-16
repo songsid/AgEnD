@@ -29,7 +29,7 @@ Re-read `fleet.yaml` without restarting the fleet process:
 agend reload
 ```
 
-New instances start, removed ones stop, changed ones are reconfigured in place.
+In topic mode, missing topics are created for newly added agents just as at startup. New instances start, removed ones stop, changed ones are reconfigured in place.
 
 ## Fleet
 

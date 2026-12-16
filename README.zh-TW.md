@@ -52,7 +52,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 🚀 **Fleet 管理** — 一個 bot、N 個專案。每個 Telegram forum topic 或 Discord 頻道，就是一個獨立的 agent session。
 
-🔄 **多後端支援** — Claude Code、Codex、OpenCode、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
+🔄 **多後端支援** — Claude Code、Codex、OpenCode 1.x、OpenCode 2、Kiro CLI、Antigravity CLI、Grok Build、Meta Muse Code，自由切換或混用，也可以在聊天裡用 `/backend` 把 agent 換到另一個 CLI。
 
 💬 **網頁聊天與儀表板** — 傳 `/web`，用一次性登入碼登入：在這台電腦上，或透過臨時公開連結從手機登入。每個 agent 的網頁聊天和它的頻道是同一段對話，可以傳檔案、預覽圖片與 HTML、按 Stop 中止，也支援回覆按鈕和投票。旁邊還有每個終端機的即時 **View**、fleet 頁面和設定；fleet 也可以只靠瀏覽器運作。詳見[網頁 dashboard 指南](docs/web-dashboard.zh-TW.md)。
 
@@ -176,13 +176,14 @@ graph LR
 |---------|------|------|
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `claude`（OAuth）或 `ANTHROPIC_API_KEY` |
 | OpenAI Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex`（ChatGPT 登入）或 `OPENAI_API_KEY` |
-| OpenCode | `curl -fsSL https://opencode.ai/install \| bash` | `opencode`（設定 provider） |
+| OpenCode（1.x） | `curl -fsSL https://opencode.ai/install \| bash` | `opencode`（設定 provider） |
+| OpenCode 2 | 設定 → **AI 帳號與金鑰** 或 `/login opencode2`（將 `@opencode/cli` 安裝到 `~/.opencode/agend-v2`） | 在 OpenCode 2 內設定供應商 |
 | Kiro CLI | `curl -fsSL https://cli.kiro.dev/install \| bash` | `kiro-cli login`（AWS Builder ID） |
 | Antigravity CLI | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy`（Google Sign-In） |
 | Grok Build | `curl -fsSL https://x.ai/cli/install.sh \| bash` | `grok`（x.ai OAuth device flow）。CLI 需 1.0.13 以上，舊版會被伺服器拒絕，請執行 `grok update` |
 | Meta Muse Code | `mkdir -p "$HOME/.local/bin" && curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$HOME/.local/bin/muse" && chmod +x "$HOME/.local/bin/muse" && MUSE_LAUNCHER_INSTALL=1 "$HOME/.local/bin/muse"`（launcher 會把 binary 放在自己旁邊，所以要先存檔） | `muse login` |
 
-**也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode 與 Muse 只能安裝；Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
+**也可以在聊天室用 `/login <backend>` 安裝**（僅限 fleet 管理員），不必 SSH 進主機：CLI 還沒安裝時，`/login` 會在 fleet 視窗執行上表的指令，到安裝程式實際放置的位置找到 CLI，把那個目錄加進 fleet 的 PATH，並在支援時提供登入。OpenCode（1.x）、OpenCode 2 與 Muse 只能安裝（OpenCode 2 會另外安裝到 `~/.opencode/agend-v2`，不更動 PATH 或 OpenCode 1.x），Antigravity 可安裝，但沒有獨立的遠端登入流程。單獨輸入 `/login` 會列出可用的登入及缺少 CLI 的安裝操作。
 
 **AgEnD 2.4.4 已檢查的 CLI 版本**
 
@@ -194,7 +195,8 @@ graph LR
 | Antigravity (agy) | 1.5.30 |
 | Grok CLI | 1.0.106 |
 | Muse | 1.4.28-R10562.1 |
-| OpenCode | 1.19.6 |
+| OpenCode（1.x） | 1.19.6 |
+| OpenCode 2 | 2.5.1 |
 
 ## 系統需求
 
@@ -329,4 +331,4 @@ channels:
 
 MIT
 
-AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/9396c3c8588df8a66b31acf2bb5f771f919b095d/THIRD_PARTY_NOTICES.md#cli-provider-marks)。
+AgEnD 中出現的第三方商標、標誌和圖示（支援的 CLI 的標誌）皆屬於其各自的擁有者，僅用來辨識支援的執行環境，不代表與其有任何關聯或獲得其背書。各標誌的來源與授權見 [THIRD_PARTY_NOTICES.md](https://github.com/songsid/AgEnD/blob/fb9f6cdcb8d2ac04549f2c21c0df19882471873d/THIRD_PARTY_NOTICES.md#cli-provider-marks)。
