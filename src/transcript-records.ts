@@ -5,17 +5,10 @@ import { claudeFollowRecords, type FollowObservation } from "./workspace-follow-
 import { isClaudeMainRecord, type ClaudeModelRecord } from "./claude-model-observation.js";
 import type { Compaction } from "./compaction-divider.js";
 export interface ClaudePromptObservation { at: number | null; fromNewInput: boolean }
-/**
- * M-4600 (#5372): a claude.ai connector's sign-in that Claude holds for the person — its `authenticate` tool call waits,
- * and the transcript records a system/informational row marked `heldToConnectors: true`. `link`: an https address the
- * row's own text carries (the step to take), if any; `at`: when Claude wrote it.
- */
-export interface ClaudeConnectorSigninHeld { text: string; link: string | null; at: number | null }
-const HTTPS_LINK = /https:\/\/[^\s<>()"'`]+/;
 
 export type TranscriptRecordEvent =
-  | ["tool_use", string, unknown, string?] | ["tool_result", string, unknown]
-  | ["connector_signin_held", ClaudeConnectorSigninHeld] | ["connector_auth_call", string, string]
+  | ["tool_use", string, unknown] | ["tool_result", string, unknown]
+  | ["connector_auth_call", string, string, number | null]
   | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
@@ -170,14 +163,9 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
     const ended = claudeTaskNotificationCall(entry);
     if (ended) emit("background_task", "ended", ended);
     // #2834: Claude's own status notes (e.g. its usage-limit auto-continue) — a system record, not model output.
-    if (entry.type === "system" && entry.subtype === "informational" && (typeof entry.content === "string" || entry.heldToConnectors === true)) {
+    if (entry.type === "system" && entry.subtype === "informational" && typeof entry.content === "string") {
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
-      const text = typeof entry.content === "string" ? entry.content : "";
-      // M-4600 (#5372): a connector sign-in held for the person (its `authenticate` call waits for it).
-      if (entry.heldToConnectors === true) {
-        emit("connector_signin_held", { text, link: HTTPS_LINK.exec(text)?.[0]?.replace(/[.,;:!?]+$/, "") ?? null, at: Number.isFinite(at) ? at : null });
-      }
-      if (typeof entry.content === "string") emit("system_informational", entry.content, Number.isFinite(at) ? at : null);   // when Claude wrote it: a reset already past is old
+      emit("system_informational", entry.content, Number.isFinite(at) ? at : null);   // when Claude wrote it: a reset already past is old
       return;
     }
     const msg = entry.message;
@@ -225,11 +213,13 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
 
     for (const block of contents) {
       if (block.type === "tool_use") {
-        emit("tool_use", block.name ?? "unknown", block.input ?? {}, typeof block.id === "string" ? block.id : undefined);
-        // M-4600: a claude.ai connector's authenticate call (its own event, so a resumed transcript's history never
-        // seeds a live sign-in: the monitor drops it as history, as it does the held rows).
+        emit("tool_use", block.name ?? "unknown", block.input ?? {});
+        // M-4600 (#5372): a claude.ai connector's `authenticate` call. It returns only once the connector is connected
+        // on the account (claude.ai or the Claude app) — the turn waits, silently, until then. Its own event, so a resumed
+        // transcript's history never seeds a live sign-in (the monitor drops it as history); `at`: when Claude wrote it.
         if (typeof block.name === "string" && typeof block.id === "string" && /^mcp__claude_ai_.+__authenticate$/.test(block.name)) {
-          emit("connector_auth_call", block.name, block.id);
+          const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+          emit("connector_auth_call", block.name, block.id, Number.isFinite(at) ? at : null);
         }
       } else if (block.type === "tool_result") {
         emit("tool_result", block.tool_use_id ?? "unknown", block.content);

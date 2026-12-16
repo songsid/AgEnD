@@ -87,8 +87,8 @@ export interface NeedsYouItem {
   signInChecklist?: { backend: string };
   /** M-3749: the missing MCP servers and the profiles, for each surface to word in its own language (detail is the fallback). */
   mcpMissing?: { names: string[]; from: string; to: string };
-  /** M-4600 (#5372): the claude.ai connectors whose first sign-in Claude holds for the person, and the link to open if Claude gave one. */
-  connectorSignin?: { connectors: string[]; link: string | null };
+  /** M-4600 (#5372): the claude.ai connectors an agent's turn waits on (to be connected on the account). */
+  connectorSignin?: { connectors: string[] };
 }
 
 export type NeedsYouReason =
@@ -186,8 +186,8 @@ export interface InstanceInput {
   backendMissing?: { backend: string; binary: string; since: number; fix: string } | null;
   /** M-3749: MCP servers it had under its previous credential profile (`from`) and does not have now (`to`) — names only. */
   mcpMissing?: { names: string[]; from: string; to: string; since: number } | null;
-  /** M-4600 (#5372): a claude.ai connector sign-in Claude holds for the person (its authenticate call waits). */
-  connectorSignin?: { connectors: string[]; since: number; link: string | null } | null;
+  /** M-4600 (#5372): claude.ai connectors whose authenticate call waits (the turn is held until they are connected). */
+  connectorSignin?: { connectors: string[]; since: number } | null;
 }
 
 export interface DeliveryInput {
@@ -366,7 +366,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     if (inst.connectorSignin?.connectors.length) {
       const c = inst.connectorSignin;
       items.push({ id: `connector-signin:${inst.name}:${c.since}`, type: "instance", instance: inst.name, reason: "connector_signin",
-        detail: oneLine(c.connectors.join(", ")), since: c.since, connectorSignin: { connectors: [...c.connectors], link: c.link } });
+        detail: oneLine(c.connectors.join(", ")), since: c.since, connectorSignin: { connectors: [...c.connectors] } });
     }
     if (inst.backendMissing) {
       const m = inst.backendMissing;

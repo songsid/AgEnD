@@ -60,7 +60,7 @@ import { latestOpenCodeLimit, openCodePaneLimit } from "./opencode2-quota.js";
 import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
-import type { ClaudeConnectorSigninHeld, ClaudePromptObservation } from "./transcript-records.js";
+import type { ClaudePromptObservation } from "./transcript-records.js";
 import { TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
@@ -2532,71 +2532,53 @@ export class Daemon extends EventEmitter {
     return this.usageLimitHold ? { ...this.usageLimitHold } : null;
   }
 
-  // M-4600 (#5372): a claude.ai connector's first sign-in. Its `authenticate` tool call waits (minutes, silently) while
-  // Claude holds the sign-in for the person: the open calls by tool_use id; the ones a heldToConnectors row named; and,
-  // where a row names no single open connector (Prism on #5373: the row carries no call id), a held group — every open
-  // call is listed until all of them resolve, never an arbitrary one labelled with the row's link.
-  private readonly connectorAuthOpen = new Map<string, string>();
-  private readonly connectorSigninHeld = new Map<string, { connector: string; since: number; link: string | null }>();
-  private connectorSigninGroup: { since: number; link: string | null } | null = null;
-  /** The connector sign-ins Claude holds for the person now (Needs you lists them), the oldest first; null when none. */
-  connectorSignin(): { connectors: string[]; since: number; link: string | null } | null {
-    const held = [...this.connectorSigninHeld.values()].sort((a, b) => a.since - b.since);
-    const group = this.connectorSigninGroup;
-    if (!held.length && !group) return null;
-    const connectors = [...new Set([...held.map(h => h.connector), ...(group ? this.connectorAuthOpen.values() : [])])];
-    if (!connectors.length) return null;
-    const since = Math.min(...held.map(h => h.since), group?.since ?? Infinity);
-    // A link only where it is unambiguous: one named sign-in's own, or a group's when it covers a single connector.
-    const named = held.filter(h => h.link);
-    const link = named.length === 1 && !group ? named[0]!.link : !held.length && group && connectors.length === 1 ? group.link : null;
-    return { connectors, since, link };
+  // M-4600 (#5372): a claude.ai connector's first use. Its `authenticate` tool call returns only once the connector is
+  // connected on the account (in claude.ai or the Claude app); until then the turn waits, silently — 28 minutes in the
+  // report, with no card or link anywhere. A live call still open after the grace below is listed in Needs you (an account
+  // already connected answers at once, so it never flashes); its own tool_result ends it.
+  static readonly CONNECTOR_SIGNIN_GRACE_MS = 10_000;
+  private readonly connectorAuthOpen = new Map<string, { connector: string; since: number; timer: ReturnType<typeof setTimeout> | null }>();
+  /** The connectors whose authenticate call waits past the grace now (Needs you lists them), the oldest first; null when none. */
+  connectorSignin(): { connectors: string[]; since: number } | null {
+    const waiting = [...this.connectorAuthOpen.values()].filter(c => c.timer === null).sort((a, b) => a.since - b.since);
+    return waiting.length ? { connectors: [...new Set(waiting.map(c => c.connector))], since: waiting[0]!.since } : null;
   }
   /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
   static connectorOfAuthTool(name: string): string | null {
     const m = /^mcp__claude_ai_(.+)__authenticate$/.exec(name);
     return m ? m[1]!.replace(/_+/g, " ").trim() || null : null;
   }
-  private noteConnectorAuthUse(name: string, id: string | undefined): void {
+  /** A live authenticate call: listed once it has waited the grace (from when Claude wrote it), unless its result comes first. */
+  private noteConnectorAuthCall(name: string, id: string, at: number | null): void {
     const connector = Daemon.connectorOfAuthTool(name);
-    if (connector && id) this.connectorAuthOpen.set(id, connector);
-  }
-  /**
-   * A heldToConnectors row. It carries no call id: it is that call's only where its text names exactly one open
-   * connector not yet held; otherwise every open call is held as a group (listed until all of them resolve).
-   */
-  private noteConnectorSigninHeld(held: ClaudeConnectorSigninHeld): void {
-    if (!this.connectorAuthOpen.size) { this.logger.debug("A connector sign-in row with no open authenticate call — nothing to show"); return; }
-    const since = held.at ?? Date.now(), text = held.text.toLowerCase();
-    const named = [...this.connectorAuthOpen].filter(([id, c]) => !this.connectorSigninHeld.has(id) && text.includes(c.toLowerCase()));
-    if (named.length === 1) {
-      const [id, connector] = named[0]!;
-      this.connectorSigninHeld.set(id, { connector, since, link: held.link });
-      this.logger.info({ connector }, "Waiting for a claude.ai connector sign-in");
-    } else {
-      this.connectorSigninGroup = { since: Math.min(since, this.connectorSigninGroup?.since ?? Infinity), link: this.connectorSigninGroup?.link ?? held.link };
-      this.logger.info({ connectors: [...this.connectorAuthOpen.values()] }, "Waiting for a claude.ai connector sign-in (not attributable to one call: listed as a group)");
-    }
-    this.emit("connector_signin", { name: this.name, held: true });
+    if (!connector || this.connectorAuthOpen.has(id)) return;
+    const since = at ?? Date.now();
+    const timer = setTimeout(() => {
+      const call = this.connectorAuthOpen.get(id);
+      if (!call || call.timer !== timer) return;
+      call.timer = null;
+      this.logger.info({ connector }, "Waiting for a claude.ai connector to be connected (its authenticate call has not returned)");
+      this.emit("connector_signin", { name: this.name, held: true });
+    }, Math.max(0, since + Daemon.CONNECTOR_SIGNIN_GRACE_MS - Date.now()));
+    timer.unref?.();
+    this.connectorAuthOpen.set(id, { connector, since, timer });
   }
   private noteConnectorAuthResult(id: string): void {
-    if (!this.connectorAuthOpen.delete(id)) return;
-    const named = this.connectorSigninHeld.delete(id);
-    // A group ends when none of its calls is open any more.
-    const groupEnded = !!this.connectorSigninGroup && ![...this.connectorAuthOpen.keys()].some(k => !this.connectorSigninHeld.has(k));
-    if (groupEnded) this.connectorSigninGroup = null;
-    if (!named && !this.connectorSigninGroup && !groupEnded) return;
-    this.logger.info("A claude.ai connector sign-in call returned");
+    const call = this.connectorAuthOpen.get(id);
+    if (!call) return;
+    this.connectorAuthOpen.delete(id);
+    if (call.timer) { clearTimeout(call.timer); return; }   // answered within the grace: never listed
+    this.logger.info({ connector: call.connector }, "A claude.ai connector's authenticate call returned");
     this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
   }
   /** A new turn, a new transcript, or the agent stopping: no authenticate call of the old one is waiting any more. */
   private clearConnectorSignin(): void {
+    const listed = this.connectorSignin() !== null;
+    for (const call of this.connectorAuthOpen.values()) if (call.timer) clearTimeout(call.timer);
     this.connectorAuthOpen.clear();
-    if (!this.connectorSigninHeld.size && !this.connectorSigninGroup) return;
-    this.connectorSigninHeld.clear();
-    this.connectorSigninGroup = null;
-    this.emit("connector_signin", { name: this.name, held: false });
+    if (listed) this.emit("connector_signin", { name: this.name, held: false });
   }
+
 
   /** #2834: Claude's account is out of API credits — its own record; the same pause as the pane pattern it replaces. */
   static readonly CREDIT_BALANCE_LOW = CLAUDE_CREDIT_BALANCE_LOW;
@@ -4493,9 +4475,8 @@ export class Daemon extends EventEmitter {
       this.transcriptMonitor.on("api_error", (text: string, status: number | null, at: number | null, errorKind: string | null) =>
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
-      this.transcriptMonitor.on("connector_signin_held", (held: ClaudeConnectorSigninHeld) => this.noteConnectorSigninHeld(held));
-      // Live calls only (a resumed transcript's history never seeds a sign-in: the monitor drops it as history).
-      this.transcriptMonitor.on("connector_auth_call", (name: string, id: string) => this.noteConnectorAuthUse(name, id));
+      // M-4600: live calls only (a resumed transcript's history never seeds a sign-in: the monitor drops it as history).
+      this.transcriptMonitor.on("connector_auth_call", (name: string, id: string, at: number | null) => this.noteConnectorAuthCall(name, id, at));
       // M-4600: a new transcript — a new session, or Claude's own move to another file (Prism on #5373: an automatic path
       // change emits workspace_reset only): no authenticate call of the old one is waiting.
       this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());
