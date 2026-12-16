@@ -39,7 +39,7 @@ import {
   isSharedCredentialProfile,
   listConfiguredProfiles,
 } from "../backend/credential-profile.js";
-import { claudeKeychainService } from "../backend/claude-code.js";
+import { claudeConfigDirFor, claudeKeychainService } from "../backend/claude-code.js";
 import { readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
 import { homedir, userInfo } from "node:os";
 import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
@@ -501,12 +501,16 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
  return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
 }
-/** The current saved setup-token of a named profile and its agents' freshest bound statusline reading, or null. */
-function tokenStatusline(profile:string|null,now:number):StatuslineRateLimits|null{
- if(!profile||!isCredentialProfileName(profile))return null;
- let m;try{m=readClaudeCredentialSelection(getAgendHome(),profile);}catch{return null;}
- if(!m||m.source!=="managed"||m.kind!=="setup-token"||m.state==="not-connected"||m.state==="needs-replacement")return null;
- return readTokenStatuslineRateLimits({profile,id:m.id,revision:m.revision,profileHome:credentialProfileHome(getAgendHome(),"claude-code",profile)},getAgendHome(),now);
+/** The freshest statusline bound to this account's current saved subscription token. */
+function tokenStatusline(profile: string | null, now: number): StatuslineRateLimits | null {
+  if (profile !== null && !isCredentialProfileName(profile)) return null;
+  const home = getAgendHome();
+  let m;
+  try { m = readClaudeCredentialSelection(home, profile); } catch { return null; }
+  if (!m || m.source !== "managed" || m.kind !== "setup-token" || m.state === "not-connected" || m.state === "needs-replacement") return null;
+  // Default launches bind profile: null and use Claude's own config directory.
+  const profileHome = profile === null ? claudeConfigDirFor(null) : credentialProfileHome(home, "claude-code", profile);
+  return readTokenStatuslineRateLimits({ profile, id: m.id, revision: m.revision, profileHome }, home, now);
 }
 /** A setup-token profile's statusline reading as meters, with when it was last seen (minutes, then hours). */
 export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Date.now()):Omit<ProviderUsage,"id"|"name">{
