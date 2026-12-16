@@ -5,7 +5,7 @@ mode=${1:?mode}
 kit=${2:?absolute scratch directory}
 head=${3:?approved commit}
 image=sha256:61bcdd3309ca3324e32aa4d78683d5d3d618fd943609ce4b9a96450807b3c235
-case "$mode" in calibrate) ;; *) exit 2 ;; esac
+case "$mode" in calibrate|calibrate-codex) ;; *) exit 2 ;; esac
 test "$(git rev-parse HEAD)" = "$head"
 test -z "$(git status --porcelain -- scripts/manual/offline-replay)"
 test -d "$kit/bin"

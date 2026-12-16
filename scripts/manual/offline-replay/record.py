@@ -93,7 +93,8 @@ trust_level = "trusted"
 [tui]
 status_line = ["context-remaining"]
 ''')
-        args = []
+        # Keep the app server in this terminal process tree, as in codex-receipt-3578.
+        args = ["--no-daemon", "--no-alt-screen"]
     if resume:
         args.extend(["resume", resume])
     cmd = shlex.join(["env", "-i", *(f"{k}={v}" for k, v in env.items()), str(binary), *args])
@@ -121,8 +122,10 @@ def observe(seconds):
     return frames
 
 
-def calibrate():
+def calibrate(only=None):
     for cli, pins in PINS.items():
+        if only and cli != only:
+            continue
         with provider(cli):
             version = next(iter(pins))
             for width in (120, 80):
@@ -161,6 +164,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["calibrate"]:
             calibrate()
+        elif sys.argv[1:] == ["calibrate-codex"]:
+            calibrate("codex")
         else:
             raise SystemExit("unknown mode")
     finally:
