@@ -14,7 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
-import { redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
 import { readFileSync, statSync } from "node:fs";
@@ -293,14 +293,15 @@ export function usageRefreshContext(id: string) {
 
 /**
  * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
- * rejected or expired — its error row, or the last known numbers kept with that error (`staleCause: "expired"`).
+ * rejected or expired. A Codex usage 401 qualifies for guarded keep-alive even while its meters show a usage error.
  */
 export function usageReadsRejected(providerId: string, now: number = Date.now()): boolean {
   if (!cache || now - cache.at > STALE_MAX_MS) return false;
   const p = cache.payload.providers.find(x => x.id === providerId);
   return !!p && readsRejected(p);
 }
-const readsRejected = (p: ProviderUsage): boolean => p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired";
+const readsRejected = (p: ProviderUsage): boolean =>
+  p[codexUsage401] === true || (p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired");
 /**
  * M-4296: a Claude usage read the server refused (401/403) with an access token that had not expired — its error row,
  * or the last known numbers kept with that error. Unlike `readsRejected`, an access token that only lapsed (normal for
@@ -357,6 +358,7 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
     // The row as it is now (its name, a profile, the default login), with the numbers as they were.
     id: p.id, name: p.name, ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.profile ? { profile: p.profile } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
     ...(p.backend ? { backend: p.backend } : {}),
+    ...(p[codexUsage401] ? { [codexUsage401]: true as const } : {}),
     stale: true, cachedAt: new Date(good.at).toISOString(), staleCause: cause,
     ...(hint.hint !== undefined ? { hint: hint.hint } : {}), ...(hint.hintI18n ? { hintI18n: hint.hintI18n } : {}),
     metrics: good.provider.metrics.map(m => ageMetric(m, now)),
