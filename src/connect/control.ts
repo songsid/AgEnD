@@ -65,7 +65,8 @@ export class OwnerAppControl {
     this.peers.add(peer);
     let bytes = Buffer.alloc(0), handled = false;
     let timer = setTimeout(() => peer.destroy(), 2000);
-    peer.on("close", () => { clearTimeout(timer); this.peers.delete(peer); });
+    const connection = new AbortController();
+    peer.on("close", () => { connection.abort(); clearTimeout(timer); this.peers.delete(peer); });
     peer.on("error", () => peer.destroy());
     peer.on("data", (chunk: Buffer) => {
       if (handled || this.stopped) return;
@@ -83,7 +84,7 @@ export class OwnerAppControl {
             || Object.keys(request).sort().join() !== "id,input,operation" || typeof request.id !== "string"
             || !/^[0-9a-f-]{36}$/.test(request.id)) throw new Error("Invalid connector request.");
           id = request.id;
-          const result = await dispatchOwnerApp(this.service, request.operation, request.input, () => !this.stopped && !peer.destroyed);
+          const result = await dispatchOwnerApp(this.service, request.operation, request.input, () => !this.stopped && !peer.destroyed, connection.signal);
           this.respond(peer, { id, ok: true, result });
         } catch {
           this.respond(peer, { id, ok: false, message: "The connector call was refused or the Fleet is unavailable. No administrative operation is offered." });

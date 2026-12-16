@@ -3068,7 +3068,9 @@ export function handleWebRequest(
       const startAgent = ctx.museDoorStartAgent
         ? (args: unknown, current: () => boolean) => ctx.museDoorStartAgent!(record.id, record.personLabel, { user: via.user, userId: via.userId, source: via.source }, args, current)
         : undefined;
-      const answer = await answerMuseDoor(service, { record, current: authorized, startAgent }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
+      const connection = new AbortController();
+      res.once("close", () => connection.abort());
+      const answer = await answerMuseDoor(service, { record, current: authorized, startAgent, signal: connection.signal }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
       if (res.destroyed) return;
       if (!answer) { res.writeHead(202); res.end(); return; }
       json(res, 200, answer);
