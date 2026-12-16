@@ -14,6 +14,7 @@
  * when the loop came back. Linux only (elsewhere /proc does not have these); never more than one report per stall;
  * observation only — it changes nothing about scheduling, and its worker never keeps the process alive.
  */
+import { liveStep, liveSteps } from "./sync-work-attribution.js";
 import { Worker } from "node:worker_threads";
 
 export const HEARTBEAT_MS = 1_000;
@@ -45,10 +46,11 @@ const tick = () => {
   }
   if (reported || now - since < stallMs) return;
   reported = true;
+  const step = workerData.liveSteps[Atomics.load(workerData.liveStep, 0)];
   const stat = read("stat"), close = stat.lastIndexOf(")"), state = close > 0 ? stat.slice(close + 2).split(" ")[0] : "?";
   const stack = read("stack").split("\n").slice(0, 12).join(" | ");
   write("ERROR", "The fleet's main thread has not run for " + Math.round((now - since) / 1000) + " s (#3009 stall report): state=" + state
-    + " wchan=" + read("wchan") + " syscall=" + read("syscall") + " stack=" + stack);
+    + " wchan=" + read("wchan") + " syscall=" + read("syscall") + " stack=" + stack + (step ? " step=" + step : ""));
 };
 const timer = setInterval(tick, checkMs);
 require("node:worker_threads").parentPort.on("message", m => { if (m === "stop") { clearInterval(timer); process.exit(0); } });
@@ -65,7 +67,7 @@ export function startStallReporter(opts: {
   let worker: Worker;
   try {
     worker = new Worker(STALL_WORKER_SOURCE, { eval: true, workerData: {
-      shared, logFile: opts.logFile, tid: opts.tid ?? process.pid,
+      shared, liveStep, liveSteps, logFile: opts.logFile, tid: opts.tid ?? process.pid,
       stallMs: opts.stallMs ?? STALL_REPORT_MS, checkMs: opts.checkMs ?? CHECK_MS, procRoot: opts.procRoot ?? "/proc/self/task",
     } });
   } catch {

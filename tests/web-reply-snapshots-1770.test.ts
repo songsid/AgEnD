@@ -240,7 +240,7 @@ describe("#1770: the fleet — a reply's files are served from their snapshot, a
     const fm = new FleetManager(home) as any;
     clearInterval(fm.sessionPruneTimer);
     fm.fleetConfig = fleet;
-    fm.restoreWebChat(fleet);
+    await fm.restoreWebChat(fleet);
     fm.getInstanceIdle = () => true; fm.clearCancelButton = () => {}; fm.reactDone = () => {};
     const events: any[] = [];
     const emit = fm.emitSseEvent.bind(fm);

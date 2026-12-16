@@ -79,6 +79,26 @@ const pngs = (dir: string) => readdirSync(dir).filter(n => n.endsWith(".png")).s
 const ORPHAN = `${"a".repeat(32)}.png`;
 
 describe("(a) office_pack_check has its own budget", () => {
+  it("checks large batches off the loop, with the same answer and digest validation", async () => {
+    const { t, skins } = tools();
+    const source = SOURCE();
+    const batch = encodePackBatch([source] as never)!;
+    const padded = Buffer.concat([batch, Buffer.alloc(1024 * 1024, 32)]);
+    const run = (bytes: Buffer, corrupt = false) => sendPackBatchInParts(bytes, {}, async args => {
+      if (corrupt) (args.part as { sha256: string }).sha256 = "0".repeat(64);
+      return t.handle("alpha", "office_pack_check", args);
+    });
+    const small = await run(batch);
+    expect(small.result).toBe("PACK OK");
+    let settled = false;
+    const checking = run(padded).finally(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(await checking).toEqual(small);
+    expect(await run(padded, true)).toMatchObject({ error: "pack_part", message: expect.stringMatching(/sha256/) });
+    expect(skins.get("snug")).toBeFalsy();
+  }, 15_000);
+
   it("the stated defaults: 60 batches and 1 GiB of wire bytes an hour, room for several of the largest batch", () => {
     expect([OFFICE_PACK_TOOL_LIMITS.checkBatchesPerHour, OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour]).toEqual([60, 1024 * 1024 * 1024]);
     expect(OFFICE_PACK_TOOL_LIMITS.checkBytesPerHour).toBeGreaterThan(4 * PACK_BATCH_WIRE_BYTES);

@@ -14,11 +14,22 @@ const recent: SlowSyncWork[] = [];
 interface Burst { endedAt: number; totalMs: number; count: number; entry: SlowSyncWork | null; }
 const bursts = new Map<string, Burst>();
 
+// Fixed names only. The reporter can still read the active step if the loop
+// never returns to noteSyncWork. Index zero means outside these steps.
+export const liveSteps = ["", "boot.eventLog", "boot.classicLoad", "boot.classicAdapters", "boot.hubIncarnations",
+  "boot.cliProbes", "boot.chatRead", "boot.chatRestore", "boot.chatSweep", "office.pack", "office.packFit"];
+export const liveStep = new Int32Array(new SharedArrayBuffer(4));
+
 /** Observation only; record slow synchronous stretches without per-call logs or timers. */
 export function measureSyncWork<T>(caller: string, operation: () => T): T {
   const startedAt = performance.now();
+  const step = liveSteps.indexOf(caller);
+  const outer = step > 0 ? Atomics.exchange(liveStep, 0, step) : 0;
   try { return operation(); }
-  finally { noteSyncWork(caller, startedAt); }
+  finally {
+    if (step > 0) Atomics.store(liveStep, 0, outer);
+    noteSyncWork(caller, startedAt);
+  }
 }
 
 /**

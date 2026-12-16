@@ -4,6 +4,7 @@
  * boundary inert (the early-dashboard-2398 harness).
  */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { acquireFleetLock, setProcessFleetLock } from "../src/fleet-lock.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +63,7 @@ afterEach(async () => {
 });
 
 /** A fleet with a main Discord bot carrying a ClassicBot channel, plus a second bot. `main` is the main bot's login. */
-function boot(main: () => Promise<void>, monitoring?: boolean) {
+function boot(main: () => Promise<void>, monitoring?: boolean, beforeStart?: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "startup-slow-chat-2642-"));
   vi.stubEnv("AGEND_HOME", dir); vi.stubEnv("HOME", dir);
   vi.stubEnv("MAIN_TOKEN", "t1"); vi.stubEnv("SECOND_TOKEN", "t2");
@@ -130,12 +131,29 @@ instances:
     classicStarts.push((args[0] as { instanceName: string }).instanceName); return true;
   });
   setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [] }));
+  beforeStart?.(dir);
   const booted = fm.startAll(config) as Promise<void>;
   fleets.push({ fm, dir, boot: booted });
   return { fm, booted, classicStarts };
 }
 
 describe("#2642 fleet startup with a slow main chat connection", () => {
+  it.each([true, false])("replaces a crashed PID before the first startup wait only under the fleet lease (held=%s)", async held => {
+    const { recordedFleetPid, createSdNotifier } = await vi.importActual<typeof import("../src/sd-notify.js")>("../src/sd-notify.js");
+    const { fm, booted } = boot(async () => {}, false, dir => {
+      writeFileSync(join(dir, "fleet.pid"), String(process.pid + 1));
+      if (held) setProcessFleetLock(acquireFleetLock(dir));
+    });
+    const send = vi.fn();
+    const ping = createSdNotifier({ socket: "fixture", pid: () => process.pid, recordedPid: () => recordedFleetPid(fm.dataDir),
+      warn: () => undefined, send });
+    ping("WATCHDOG=1");
+    expect(send).toHaveBeenCalledTimes(held ? 1 : 0);
+    await booted;
+    ping("WATCHDOG=1");
+    expect(send).toHaveBeenCalledTimes(held ? 2 : 1);
+  });
+
   it.each([true, false])("monitoring enabled=%s adds no timer wait to chat login or READY", async enabled => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {

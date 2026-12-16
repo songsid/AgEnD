@@ -182,6 +182,7 @@ import { TunnelPurposeLane } from "./tunnel/purpose-lane.js";
 import { ManagedTunnel } from "./tunnel/manager.js";
 import { withinBudget } from "./monotonic-budget.js";
 import type { LoginCodeOwner } from "./web-login.js";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { RuntimeCpuProfiler, ProfileBusyError, profileDuration, type ProfileTicket } from "./runtime-cpu-profile.js";
 import { ProfileControlServer } from "./profile-control.js";
@@ -17248,6 +17249,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async startAllWithinDeadline(configPath: string, deadline: StartupMemoryDeadline): Promise<void> {
+    // The CLI owns fleet.lock before startAll. A crash can leave the old PID
+    // behind for the whole of settings recovery and tmux setup.
+    const lease = captureProcessFleetLease(this.dataDir);
+    const pidPath = join(this.dataDir, "fleet.pid");
+    if (lease) atomicWriteFileSync(pidPath, String(process.pid), {
+      mode: 0o600,
+      beforeRename: () => { if (!lease.current()) throw new Error("Fleet lease changed during startup"); },
+    });
     if (!this.structuredLoginCleanupFailed) this.reopenLoginWindow();                           // a stopAll → startAll restart must accept login windows again
     this.loginController?.reopen();
     const startupStartedAt = Date.now();
@@ -17340,19 +17349,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     await this.cleanUpFleetTmuxWindows(fleet);
 
-    const pidPath = join(this.dataDir, "fleet.pid");
-    writeFileSync(pidPath, String(process.pid), "utf-8");
+    // Embedded starts without the CLI lease retain the original publication point.
+    if (!lease) writeFileSync(pidPath, String(process.pid), "utf-8");
+    else if (!lease.current()) throw new Error("Fleet lease changed during startup");
 
-    this.eventLog = this.openEventLog();
+    this.eventLog = measureSyncWork("boot.eventLog", () => this.openEventLog());
 
     // Initialize classic channel manager. The primary adapter (channels[0])
     // migrates legacy single-bot entries and names without a suffix. Classic
     // routing does NOT go through the routing engine (single-key, can't hold two
     // bots in one channel) — it resolves per-bot via getInstanceByChannel.
-    this.classicChannels = new ClassicChannelManager(this.dataDir, this.logger, this.getConfigHistory());
+    const classic = measureSyncWork("boot.classicLoad", () => {
+      this.classicChannels = new ClassicChannelManager(this.dataDir, this.logger, this.getConfigHistory());
+      return this.classicChannels;
+    });
     const classicAdapters = fleet.channels?.length ? fleet.channels : (fleet.channel ? [fleet.channel] : []);
-    this.classicChannels.configureAdapters(classicAdapters);
-    this.observeHubAgentIncarnations();
+    measureSyncWork("boot.classicAdapters", () => classic.configureAdapters(classicAdapters));
+    measureSyncWork("boot.hubIncarnations", () => this.observeHubAgentIncarnations());
     // The unrecoverable-id report is deliberately NOT sent here: no adapter
     // exists yet at this point in startAll(), so notifyFleetError would find
     // nothing to deliver through, drop the message silently, AND burn its
@@ -17360,16 +17373,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // is up — see the adapterStartup continuation below.
     // Restore the persisted bot binding so replies/cancel go through the right
     // bot after a restart (before this, inbound would re-bind lazily).
-    for (const ch of this.classicChannels.getAll()) {
+    for (const ch of classic.getAll()) {
       if (ch.adapterId) this.instanceWorldBinding.set(ch.instanceName, ch.adapterId);
     }
 
     // #3526: catalogs belong to the fleet, including a fleet with no chat adapter.
-    this.probeCliEnvs();
+    measureSyncWork("boot.cliProbes", () => this.probeCliEnvs());
 
     // #1565: the web chat as it was before this process — the configured instances' only (fleet.yaml and ClassicBot
     // rooms), before the dashboard serves anything; from now on every change is written back (off the loop).
-    this.restoreWebChat(fleet);
+    await this.restoreWebChat(fleet, deadline);
+    if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
     this.initializeNativeInstances(true);
     this.startSearchIndex(fleet);
 
@@ -21332,7 +21346,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ? this.appearanceTools.handle(instanceName, tool, args)
         : tool === "office_view" || tool === "office_set" ? this.officeActs.handle(instanceName, tool, args)
         : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
-        : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
+        : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? measureSyncWork("office.pack", () => this.officePackTools.handle(instanceName, tool, args))
         : this.webAppearance.handleTool(instanceName, tool, args);
       if (result instanceof Promise) {
         void result.then(
@@ -21898,7 +21912,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (tool === "get_web_appearance" || tool === "preview_web_appearance") return this.appearanceTools.handle(instance, tool, args);
     if (tool === "office_view" || tool === "office_set") return this.officeActs.handle(instance, tool, args);   // #2578
     if (tool === "scene_actions" || tool === "scene_act") return this.sceneTool(instance, tool, args, requestContextAdmission);   // #4657
-    if (OFFICE_PACK_IPC.has(`fleet_${tool}`)) return this.officePackTools.handle(instance, tool, args);       // #2692
+    if (OFFICE_PACK_IPC.has(`fleet_${tool}`)) return measureSyncWork("office.pack", () => this.officePackTools.handle(instance, tool, args));       // #2692
     return this.webAppearance.handleTool(instance, tool, args);
   }
 
@@ -30921,7 +30935,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #1565: restore the web chat history of the configured instances from disk and keep writing it back. A file that
    * is skipped says so in the log; nothing here stops the fleet.
    */
-  private restoreWebChat(fleet: FleetConfig): void {
+  private async restoreWebChat(fleet: FleetConfig, deadline = this.startupMemoryDeadline): Promise<void> {
     try {
       const store = new WebChatDiskStore({ home: getAgendHome(), logger: this.logger, ownerOf: (name) => this.webChatOwner(name) });
       const names = new Set<string>([...Object.keys(fleet.instances ?? {}), ...(this.classicChannels?.getAll().map(c => c.instanceName) ?? [])]);
@@ -30936,14 +30950,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         restoreKept: (entry, instance, keptDir) => this.webFiles.restoreKept(entry, instance, keptDir),
       });
       let restored = 0;
-      for (const name of names) restored += this.webChatHistory.restore(name, store.load(name));
+      // Keep validation, file registration and publication of each history together.
+      // Let timers and sockets run between instances before starting the dashboard.
+      for (const name of names) {
+        if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
+        const rows = measureSyncWork("boot.chatRead", () => store.load(name));
+        if (!rows) continue;
+        restored += measureSyncWork("boot.chatRestore", () => this.webChatHistory.restore(name, rows));
+        await yieldToLoop();
+      }
       // #1770: before any instance replies, the snapshots no restored message holds (it left the history while the
       // fleet was down, or a copy stopped midway) are removed.
       let swept = 0;
       for (const name of names) {
+        if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
         const dir = webFilesDir(getAgendHome(), name);
-        if (dir) swept += sweepReplySnapshots(dir, this.webFiles.heldSnapshots(name));
+        if (!dir) continue;
+        swept += measureSyncWork("boot.chatSweep", () => sweepReplySnapshots(dir, this.webFiles.heldSnapshots(name)));
+        await yieldToLoop();
       }
+      if (this.shuttingDown || this.startupMemoryDeadline !== deadline) return;
       if (swept) this.logger.info({ swept }, "Removed web reply snapshots no message holds");
       this.webChatStore = store;
       this.webChatHistory.setStore(store);

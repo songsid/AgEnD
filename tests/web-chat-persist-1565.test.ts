@@ -349,6 +349,24 @@ describe("the file", () => {
 });
 
 describe("the fleet restores the configured instances only", () => {
+  it("lets the event loop run between two histories and waits for the last one", async () => {
+    const h = home();
+    vi.stubEnv("AGEND_HOME", h);
+    const fm = new fleetManagerModule.FleetManager(h) as any;
+    clearInterval(fm.sessionPruneTimer);
+    fm.fleetConfig = { defaults: {}, instances: { alpha: { working_directory: "/w/alpha" }, beta: { working_directory: "/w/beta" } } };
+    for (const instance of ["alpha", "beta"]) {
+      mkdirSync(join(h, "workspaces", instance), { recursive: true });
+      writeFileSync(fileOf(h, instance), JSON.stringify({ format: 1, instance, owner: OWNERS[instance],
+        messages: [{ boot: "aa", id: 1, instance, sender: "x", text: "kept", ts: "2026-10-10T00:00:00Z" }] }));
+    }
+    const sizes = () => ["alpha", "beta"].map(name => fm.webChatHistory.list(name).length);
+    const between = new Promise(resolve => setImmediate(() => resolve(sizes())));
+    await fm.restoreWebChat(fm.fleetConfig);
+    expect(await between).toEqual([1, 0]);
+    expect(sizes()).toEqual([1, 1]);
+  });
+
   it("fleet.yaml's instances are restored; a file of a name no longer configured is left alone (not shown)", async () => {
     const h = home();
     vi.stubEnv("AGEND_HOME", h);
@@ -366,7 +384,7 @@ describe("the fleet restores the configured instances only", () => {
     writeFileSync(fileOf(h, "alpha"), JSON.stringify(rows));
     const fleet = { defaults: {}, instances: { alpha: { working_directory: "/w/alpha" } } };
     fm.fleetConfig = fleet;
-    fm.restoreWebChat(fleet);
+    await fm.restoreWebChat(fleet);
     expect([fm.webChatHistory.list("alpha").map((m: WebChatMessage) => m.text), fm.webChatHistory.list("ghost"), existsSync(fileOf(h, "ghost"))]).toEqual([["kept"], [], true]);
     expect(lstatSync(fileOf(h, "alpha")).isFile()).toBe(true);
     // Its file is served again by the fleet's own ledger, by id.
