@@ -20,6 +20,7 @@ import { sectionPath } from "/assets/app-route.js";
 import { backendLabel } from "/assets/instance-nav.js";
 import {AgentRuntimeSettings} from "./agent-runtime-settings.js";
 import { AgentConnectorsRow } from "./agent-connectors-row.js";
+import { SoulReminderField, soulReminderSuggested } from "./agent-soul-reminder.js";   // M-4553: a new module
 import { isGeneralForm, reportsToChoices, rt } from "./reports-to-field.js";   // M-4329: a new module (never a stale named import)
 import { AgentSecrets, sx } from "./agent-secrets.js";
 import "./settings-strings.js";
@@ -498,6 +499,8 @@ export function AgentFields({ m, cat, onDelete, idPrefix = "" }) {
         <${Override} inherit=${f.inherit.lightweight} onInherit=${setInherit("lightweight")} inherited=${inh("lightweight", defaults.lightweight ?? false, null)}>
           <label class="check"><input aria-label=${tn("lightweight")} type="checkbox" disabled=${f.inherit.lightweight} checked=${shown("lightweight", f.lightweight, defaults.lightweight ?? false)}
             onChange=${(e) => set("lightweight")(e.target.checked)} /><span>${pt("checkEnable")}</span></label></${Override}></div>
+      ${windows ? null : html`<${SoulReminderField} f=${f} set=${set} backend=${f.backend || defaults.backend || "claude-code"} idPrefix=${idPrefix}
+        suggested=${soulReminderSuggested(ctx.fleet, name, isGeneralForm(name, f.general_topic, inst))} />`}
     </div>${windows ? null : html`<${AgentConnectorsRow} fleet=${ctx.fleet} inst=${inst} f=${f} set=${set} live=${ctx.live && ctx.live[name]} idPrefix=${idPrefix} />`}</${Card}>
     ${/* M-4302: the agent's secrets — their own reads and writes, not this form's. */ ""}
     ${windows || inst.machine_id ? null : html`<${Card} title=${sx("title")} span=${true}><${AgentSecrets} name=${name} /></${Card}>`}</div>`;

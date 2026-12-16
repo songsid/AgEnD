@@ -133,6 +133,11 @@ export interface HostCapabilities {
   readonly signOut: Cap<{ binary: string; args: readonly string[] } | { remove: readonly string[] }>;
   /** "Keep sign-in alive". */
   readonly keepAlive: Cap;
+  /**
+   * M-4553 (#5301): the CLI records its own compactions (automatic, and AgEnD's /compact) in a transcript AgEnD reads — the daemon's
+   * `compaction` event — so the soul.md reminder follows them. `no`: only an AgEnD /compact is known (Details says so).
+   */
+  readonly transcriptCompactions: Cap;
   /** The CLI has a card on Settings → Accounts (`rank`: its place there). */
   readonly accountCard: Cap<{ rank: number }>;
   /**
@@ -145,6 +150,8 @@ export interface HostCapabilities {
    *    window is never hidden; this is what a CLI is expected to report, and tests/cli-registry-usage-shape.test.ts fails when a real payload carries a kind that is not listed here.
    */
   readonly usage: Cap<{ providerId: string; name: string; rank: number; profileRows: boolean; hostRows: boolean; pools: "single" | "several"; windows: readonly UsageWindowKind[] }>;
+  /** Persists its session id on idle observations so a crash or reboot before stop/pause does not orphan the conversation. */
+  readonly idleSessionCheckpoint: Cap;
 }
 
 /** The kinds of window a usage limit can have (see `host.usage.windows`). */
@@ -219,7 +226,7 @@ export interface CliSpec {
 }
 
 /** `host.install`, `runtime.signIn`, …: every capability's address, in the order the specs and the gap report list them. */
-export const HOST_CAPABILITIES = Object.freeze(["install", "update", "chatLogin", "dashboardSignIn", "structuredSignIn", "firstRunSignIn", "authCheck", "identity", "namedAccounts", "signOut", "keepAlive", "accountCard", "usage"] as const satisfies readonly (keyof HostCapabilities)[]);
+export const HOST_CAPABILITIES = Object.freeze(["install", "update", "chatLogin", "dashboardSignIn", "structuredSignIn", "firstRunSignIn", "authCheck", "identity", "namedAccounts", "signOut", "keepAlive", "transcriptCompactions", "accountCard", "usage", "idleSessionCheckpoint"] as const satisfies readonly (keyof HostCapabilities)[]);
 export const RUNTIME_CAPABILITIES = Object.freeze(["provider", "install", "update", "signIn", "namedAccounts", "signOut", "accountRows", "authStatus", "identity", "usage"] as const satisfies readonly (keyof RuntimeCapabilities)[]);
 // Compile-time: the two lists above name every field of the interfaces (a capability added to an interface and not here fails the build).
 const _hostListed: [Exclude<keyof HostCapabilities, typeof HOST_CAPABILITIES[number]>] extends [never] ? true : never = true;

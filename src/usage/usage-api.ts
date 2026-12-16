@@ -281,6 +281,16 @@ function isExpiredFailure(p: ProviderUsage): boolean {
     || /expired|unauthori[sz]ed|\b401\b|\b403\b|invalid api key|token (?:was )?(?:rejected|revoked)/i.test(p.error ?? "");
 }
 
+/** Snapshot only. Never log the submitted id, provider text or credential data. */
+export function usageRefreshContext(id: string) {
+  const row = cache?.payload.providers.find(p => p.id === id);
+  if (!row) return null;
+  const source = row.hintI18n?.key.startsWith("usage.hint.statusline_") ? "statusline"
+    : row.via === "usage-signin" || ((id === "claude" || id.startsWith("claude:")) && row.metrics.length && !row.observedAt)
+      ? "token" : "unknown";
+  return { profile: row.profile ?? "default", source } as const;
+}
+
 /**
  * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
  * rejected or expired — its error row, or the last known numbers kept with that error (`staleCause: "expired"`).

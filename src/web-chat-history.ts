@@ -493,6 +493,28 @@ export function isWebMessageId(messageId: string): boolean {
 }
 
 export class WebChatHistory {
+  private readonly answerWaiters = new Set<(entry: WebChatMessage) => void>();
+
+  /** One-shot notification only. Never retain a request past its deadline or pass reply data to a waiter. */
+  waitForAnswer(instance: string, after: { boot: string; id: number } | undefined, ms: number, signal?: AbortSignal): Promise<void> {
+    // Under pressure degrade to the ordinary non-blocking read.
+    if (signal?.aborted || this.answerWaiters.size >= 32) return Promise.resolve();
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.answerWaiters.delete(wake);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const wake = (entry: WebChatMessage) => {
+        if (entry.instance === instance && (after?.boot !== entry.boot || this.at(entry) > after.id)) finish();
+      };
+      const timer = setTimeout(finish, ms);
+      this.answerWaiters.add(wake);
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  }
+
   private nextId = 1;
   /** This process's generation: ids are only unique within it. */
   readonly boot: string;
@@ -792,6 +814,7 @@ export class WebChatHistory {
     // #1565: a file leaves with its message — nothing is served under its id any more.
     if (evicted.length) this.dropFiles(entry.instance, evicted);
     this.persist(entry.instance);
+    if (entry.role === "agent") for (const wake of this.answerWaiters) wake(entry);
     return entry;
   }
 

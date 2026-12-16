@@ -27,6 +27,18 @@ export function targetUpdateTx(run: (command: string, args: string[]) => { statu
   try { return updateTxOf({ agend: { updateTx: JSON.parse(r.stdout) } }); } catch { return 0; }
 }
 
+/** Classify S-230's durable request-context installation state for gate (b), failing closed to "unknown" on any read error. */
+export function requestContextPhaseOf(read: () => { mode: "active" | "draining" | "off" } | null): "off" | "on" | "unknown" {
+  try {
+    const state = read();
+    if (!state || state.mode === "off") return "off";
+    if (state.mode === "active" || state.mode === "draining") return "on";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export interface PhaseInputs {
   /** The switch: on unless `AGEND_UPDATE_TX` is "0" (S-261). */
   switchedOn: boolean;

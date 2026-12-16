@@ -107,6 +107,7 @@ const HOT_KEY_PROBES: Record<string, unknown> = {
   log_level: "debug",
   cross_instance_visibility: "summary",
   board_cards_at_once: 3,
+  reread_soul_after_compact: true,   // M-4553
   dashboard: { appearance: false, task_board: true },
   office_access: true,
   office_pack_access: true,

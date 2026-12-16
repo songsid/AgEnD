@@ -43,7 +43,10 @@ export interface NeedsYouItem {
   /** delivery: the outbox row; Acknowledge offered. */
   deliveryId?: string;
   /** M-4350 PR 2: sub_topic_uncommitted — the card's values (F1–F5); its buttons post /ui/sub-topics/pending. */
-  subTopicPending?: { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; /** This card's decision id: its click names it. */ id: string };
+  subTopicPending?: { child: string; parent: string; title: string; path: string; branch?: string; files?: string[]; /** This card's decision id: its click names it. */ id: string;
+    /** M-4558: no discard digest could be made (a nested repository, or a worktree that couldn't be read): Discard keeps
+     *  it until the person has cleaned it up. */
+    unchecked?: true };
   /** missed (Telegram downtime): the persisted row; Acknowledge offered. */
   missedId?: string;
   /** auth_paused (#2233): the login the dashboard can sign in for it (its backend, and its credential profile). */
@@ -439,7 +442,8 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // uncommitted work: nothing is removed until a person chooses (the page posts /ui/sub-topics/pending).
   for (const d of inputs.subTopicDeletes ?? []) items.push({
     id: `sub-topic:${d.child}`, type: "instance", instance: d.child, reason: "sub_topic_uncommitted", detail: d.path, since: d.since,
-    subTopicPending: { ...(d.files ? { files: d.files } : {}), child: d.child, parent: d.parent, title: d.title, path: d.path, ...(d.branch ? { branch: d.branch } : {}), id: d.id },
+    subTopicPending: { ...(d.files ? { files: d.files } : {}), child: d.child, parent: d.parent, title: d.title, path: d.path, ...(d.branch ? { branch: d.branch } : {}), id: d.id,
+      ...(d.preview ? {} : { unchecked: true as const }) },
   });
 
   // Hub proposals remain display-only in the member owner's local inbox.

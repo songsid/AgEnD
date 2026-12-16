@@ -26,6 +26,7 @@
  *   bounded children) — never a CLI.
  */
 import { claudeUserSettings, hasClaudeEnvToken } from "./claude-env-login.js";
+import { discoverOpenCode2, type OpenCode2Cache } from "./backend/opencode2-probe.js";
 import { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
 export { parseVersion, parseRelease, staticBackendVersion, STATIC_VERSION_FILES } from "./backend-version-static.js";
 import { homedir } from "node:os";
@@ -107,6 +108,8 @@ export function availabilityState(a: { installed: boolean | null; version: strin
 
 /** What the store needs from the host; tests pass fakes (no CLI, no account, no network). */
 export interface AvailabilityProbes {
+  /** Resolve and verify candidates together, without running the chosen CLI twice. */
+  openCode2?: typeof discoverOpenCode2;
   /** The executable's path, null when it is not installed, undefined when there was no answer in time. */
   resolve(backend: string): Promise<string | null | undefined>;
   /** `<path> --version`, parsed; null when there is no answer. */
@@ -120,6 +123,7 @@ export interface AvailabilityProbes {
 }
 
 export class BackendAvailabilityStore {
+  private readonly openCode2Cache: OpenCode2Cache = new Map();
   private rows = new Map<string, BackendAvailability & { signature: string | null }>();
   private queue: Promise<void> = Promise.resolve();
   private pending = new Set<string>();
@@ -182,6 +186,9 @@ export class BackendAvailabilityStore {
   freshVersion(backend: string, selectedPath?: string): Promise<{ path: string; version: string } | null> {
     if (!this.rows.has(backend)) return Promise.resolve(null);
     const run = this.queue.then(async () => {
+      if (!selectedPath && backend === "opencode2" && this.probes.openCode2) {
+        return (await this.probes.openCode2({ fresh: true }).catch(() => null)) ?? null;
+      }
       let path: string | null | undefined;
       try { path = selectedPath ?? await this.probes.resolve(backend); } catch { path = undefined; }
       if (!path) return null;
@@ -195,17 +202,24 @@ export class BackendAvailabilityStore {
   private async probeOne(backend: string, force: boolean): Promise<void> {
     const previous = this.rows.get(backend)!;
     let path: string | null | undefined;
-    try { path = await this.probes.resolve(backend); } catch { path = undefined; }
+    let verified: string | undefined;
+    if (backend === "opencode2" && this.probes.openCode2) {
+      const found = await this.probes.openCode2({ fresh: force, cache: this.openCode2Cache }).catch(() => undefined);
+      path = found && found.path;
+      verified = found?.version;
+    } else {
+      try { path = await this.probes.resolve(backend); } catch { path = undefined; }
+    }
     // No answer: keep what was known (fail open — never turn a usable backend into "unknown" or worse on a timeout).
     if (path === undefined) { this.rows.set(backend, { ...previous, checkedAt: previous.checkedAt === null ? null : this.now() }); return; }
     const signature = path ? await this.probes.signature(backend, path).catch(() => null) : "absent";
     // Nothing changed since the last full probe: no CLI is started (the leader's cost rule).
-    if (!force && signature !== null && signature === previous.signature && previous.checkedAt !== null) {
+    if (!force && (!verified || verified === previous.version) && signature !== null && signature === previous.signature && previous.checkedAt !== null) {
       this.rows.set(backend, { ...previous, checkedAt: this.now() }); return;
     }
     let version: string | null = null, auth: AuthState = "unknown";
     if (path) {
-      version = await this.probes.version(backend, path).catch(() => null);
+      version = verified ?? await this.probes.version(backend, path).catch(() => null);
       // Both majors install "opencode". A confirmed v2 binary cannot launch
       // legacy agents. Keep the signature so a restored v1 is picked up.
       if (backend === "opencode" && version?.startsWith("2.")) {
@@ -272,8 +286,8 @@ export async function findExecutableIn(binary: string, dirs: readonly string[]):
 /** Found the way the launch finds it (resolveBinary): on PATH, else in a known install directory. */
 export async function resolveBackendBinary(backend: string): Promise<string | null | undefined> {
   if (backend === "opencode2") {
-    const { discoverOpenCode2 } = await import("./backend/opencode2-probe.js");
-    return (await discoverOpenCode2())?.path ?? null;
+    const found = await discoverOpenCode2({ fresh: true });
+    return found && found.path;
   }
   const selected = backend === "codex" ? codexHostSelection() : null;
   if (selected) return findExecutableIn("codex", [dirname(selected.binary)]);
@@ -288,19 +302,27 @@ export async function resolveBackendBinary(backend: string): Promise<string | nu
 }
 
 /** Whether `systemd-run --user --scope` works here (Linux with a user manager); learned once. */
-let scopeWorks: Promise<boolean> | null = null;
-function canScope(): Promise<boolean> {
+let scopeWorks: Promise<boolean | undefined> | null = null;
+function canScope(): Promise<boolean | undefined> {
   if (process.platform !== "linux") return Promise.resolve(false);
-  return scopeWorks ??= answer(spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", "MemoryMax=64M", "--", "echo", "ok"]), 5000).then(a => a === "ok");
+  return scopeWorks ??= answer(spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", "MemoryMax=64M", "--", "echo", "ok"]), 5000).then(a => {
+    if (a !== undefined) return a === "ok";
+    scopeWorks = null; // A missed deadline says nothing about host capabilities.
+    return undefined;
+  });
 }
 /** The cap a `--version` run gets: no CLI started for a probe can take the fleet's memory (one OOM took a fleet down). */
 export const VERSION_PROBE_MEMORY = "512M";
 
 /** Whether `unshare -rn` works here (a user and a network namespace, so a CLI runs with no network); learned once. */
-let netlessWorks: Promise<boolean> | null = null;
-function canRunNetless(): Promise<boolean> {
+let netlessWorks: Promise<boolean | undefined> | null = null;
+function canRunNetless(): Promise<boolean | undefined> {
   if (process.platform !== "linux") return Promise.resolve(false);
-  return netlessWorks ??= answer(spawnProbeCommand("unshare", ["-rn", "--", "echo", "ok"]), 3000).then(a => a === "ok");
+  return netlessWorks ??= answer(spawnProbeCommand("unshare", ["-rn", "--", "echo", "ok"]), 3000).then(a => {
+    if (a !== undefined) return a === "ok";
+    netlessWorks = null; // A missed deadline says nothing about host capabilities.
+    return undefined;
+  });
 }
 /** Each CLI's own "do not update" switches, set for a `--version` run (belt and braces: there is no network anyway). */
 export const NO_UPDATE_ENV: Readonly<Record<string, string>> = {
@@ -324,12 +346,20 @@ async function openCodeFile(path: string): Promise<string | null> {
  *    with the CLIs' no-update switches, a deadline and (where systemd can) a memory cap; muse never (STATIC_VERSION_FILES);
  * 3. else unknown — never a networked `--version`. No version is no "too old" claim: the backend stays selectable.
  */
+export async function probeOpenCode2Version(path: string): Promise<string | null | undefined> {
+  const known = await staticBackendVersion("opencode2", path);
+  if (known) return known;
+  const line = await offlineVersionLine(path, true);
+  if (line === undefined) return undefined;
+  return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
+}
+
 export async function probeBackendVersion(backend: string, path: string): Promise<string | null> {
+  if (backend === "opencode2") return await probeOpenCode2Version(path) ?? null;
   if (backend === "opencode") return legacyOpenCodeVersion(path);
   const known = await staticBackendVersion(backend, path);
   if (known || STATIC_VERSION_FILES[backend]) return known;
-  const line = await offlineVersionLine(path, backend === "opencode2");
-  if (backend === "opencode2") return line?.match(/^opencode v(2\.\d+\.\d+)$/)?.[1] ?? null;
+  const line = await offlineVersionLine(path, false);
   return parseVersion(line);
 }
 
@@ -358,11 +388,12 @@ export async function openCodeLaunchMajor(path: string): Promise<1 | 2 | null> {
 }
 
 async function offlineVersionLine(path: string, requireScope: boolean) {
-  if (!(await canRunNetless())) return null;
+  const netless = await canRunNetless();
+  if (!netless) return netless === undefined ? undefined : null;
   const argv = ["unshare", "-rn", "--", "env", ...Object.entries(NO_UPDATE_ENV).map(([k, v]) => `${k}=${v}`), path, "--version"];
   const scoped = await canScope();
   // OpenCode 2 probes can land on the shared 1.x binary. Never run it uncapped.
-  if (requireScope && !scoped) return null;
+  if (requireScope && !scoped) return scoped === undefined ? undefined : null;
   const child = scoped
     ? spawnProbeCommand("systemd-run", ["--user", "--scope", "-q", "-p", `MemoryMax=${VERSION_PROBE_MEMORY}`, "--", ...argv])
     : spawnProbeCommand(argv[0]!, argv.slice(1));
@@ -487,6 +518,7 @@ export async function structuredLoginMarker(backend: string, path: string): Prom
 
 /** The host's probes. */
 export const hostAvailabilityProbes: AvailabilityProbes = {
+  openCode2: discoverOpenCode2,
   resolve: resolveBackendBinary,
   version: probeBackendVersion,
   loginMarker: structuredLoginMarker,

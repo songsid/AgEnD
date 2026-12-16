@@ -11,9 +11,12 @@ const LEGACY_PAUSED_MARKER_FILE = "paused-state.json";
  */
 export const PAUSE_REASON_FILE = "paused-reason";
 /** `error`: a non-auth error pause (e.g. model capacity exhausted); `auth`: a login failure. */
-export type PauseReason = "idle" | "warm_cap" | "operator" | "auth" | "stale_auth" | "error" | "quota";
+export type PauseReason = "idle" | "warm_cap" | "operator" | "auth" | "stale_auth" | "error" | "quota" | import("./opencode2-quota.js").OpenCodeLimit;
+export function isOpenCodeLimit(reason: string | null | undefined): reason is import("./opencode2-quota.js").OpenCodeLimit {
+  return reason === "opencode2_ultra" || reason === "opencode2_rate";
+}
 export type WakeReason = "message" | "schedule" | "operator" | "coordinator" | "sign_in";
-const PAUSE_REASONS: readonly PauseReason[] = ["idle", "warm_cap", "operator", "auth", "stale_auth", "error", "quota"];
+const PAUSE_REASONS: readonly PauseReason[] = ["idle", "warm_cap", "operator", "auth", "stale_auth", "error", "quota", "opencode2_ultra", "opencode2_rate"];
 
 export function hasPausedMarker(instanceDir: string): boolean {
   return existsSync(join(instanceDir, PAUSED_MARKER_FILE))

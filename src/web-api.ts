@@ -641,6 +641,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
   /** Manual renewal must recheck the same admin before the optional model call. */
+  usageRefreshContext?(id: string): { profile: string; source: "token" | "statusline" | "unknown" } | null;
   refreshAccountUsage?(id: string, generation: number, current: () => boolean, renewIfDue: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
     retryAfterSec?: number; inProgress?: true; updated?: true;
@@ -2373,6 +2374,14 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
     if (url.pathname === "/ui/accounts/usage-refresh") {
       const target = z.strictObject({ id: z.string().min(1).max(192), renewIfDue: z.literal(true).optional() }).safeParse(body);
       if (!target.success) { json(res, 400, { error: "accounts_args" }); return; }
+      // Capture the pre-press source. A peer disconnect can precede the provider result.
+      const reading = ctx.usageRefreshContext?.(target.data.id);
+      res.once("close", () => {
+        if (res.writableFinished && res.statusCode < 400) return;
+        const profile = reading && validCredentialProfileName(reading.profile) ? reading.profile : null;
+        const failure = res.writableFinished ? { status: res.statusCode } : { transport: "client_disconnected" };
+        ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
+      });
       const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.renewIfDue === true);
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
@@ -3061,7 +3070,9 @@ export function handleWebRequest(
       const startAgent = ctx.museDoorStartAgent
         ? (args: unknown, current: () => boolean) => ctx.museDoorStartAgent!(record.id, record.personLabel, { user: via.user, userId: via.userId, source: via.source }, args, current)
         : undefined;
-      const answer = await answerMuseDoor(service, { record, current: authorized, startAgent }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
+      const connection = new AbortController();
+      res.once("close", () => connection.abort());
+      const answer = await answerMuseDoor(service, { record, current: authorized, startAgent, signal: connection.signal }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
       if (res.destroyed) return;
       if (!answer) { res.writeHead(202); res.end(); return; }
       json(res, 200, answer);
@@ -6480,6 +6491,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
             ts,
             thread_id: topicId != null ? String(topicId) : "",
             source: "web",
+            ...(room ? { test_room: "1" } : {}),
             ...(guest ? { web_guest: "1" } : {}),          // #1920: "[user:…@web:g#…]" (authority none)
             adapter_id: syncAdapter?.id,
             ...reactions.meta,

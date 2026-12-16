@@ -58,7 +58,7 @@ export interface DaemonDeliveryPort {
   /** #1201: the CLI's transcript shows this attempt's delivery consumed (see DeliveryOutbox.markConsumed). */
   markConsumed?(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult;
   /** M-4293: a delivered message the CLI swallowed (its sign-in had ended) and could not send again in time. */
-  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string): boolean;
+  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string, opts?: { closeObligation?: boolean }): boolean;
 }
 
 /** #1201: how the CLI took the delivery — as its own turn, or absorbed into the running turn at a tool boundary. */
@@ -1623,6 +1623,19 @@ export class DeliveryOutbox extends EventEmitter {
     return admitted;
   }
 
+  /**
+   * S-406 (Fable #5307): admit, and in the same SQLite transaction `then` — what this admission brings with it (the target's
+   * inherited contact origin, whose store shares this database). Both or neither: a `then` that throws rolls the admission
+   * back, so a delivery never goes out without it; a refused admission runs no `then`. Otherwise exactly admit().
+   */
+  admitWith(input: NewOutboxDelivery, then: (admitted: { delivery: OutboxDelivery; inserted: boolean }) => void): { delivery: OutboxDelivery; inserted: boolean } {
+    // A legacy admission (scoped false): it keeps admit()'s guard against reusing a request-context operation's identity
+    // (s222), and its working-reference notes (Fable #5307).
+    const admitted = this.db.transaction(() => { const a = this.admitInternal(input, false); then(a); return a; })();
+    if (admitted.inserted) this.emit("request_context_admitted");
+    return admitted;
+  }
+
   private admitInternal(input: NewOutboxDelivery, scoped: boolean): { delivery: OutboxDelivery; inserted: boolean } {
     // M-3770 part 3 (Fable (a)): the update's trial admits nothing durable; the source retries after the commit.
     if (this.admissionsRefused()) throw updateTrialRefusal();
@@ -1997,7 +2010,7 @@ export class DeliveryOutbox extends EventEmitter {
     }
     const now = new Date().toISOString();
     // S-349: only each target lane's head is read (and only a head is ever parsed): the oldest waiting row per target,
-    // through idx_delivery_target_state_seq, one row per state. A head that a newer row of its own thread replaces is
+    // through idx_delivery_target_state_seq, one row per state. A head that a newer tick of its own schedule replaces (#2815) is
     // cancelled first and the lane's next row becomes its head, so lanes are ordered by the heads that remain — the
     // order the whole-queue scan gave. A non-head row of an overtaken thread waits until it reaches the head.
     const lanes = this.db.prepare(`
@@ -2070,35 +2083,29 @@ export class DeliveryOutbox extends EventEmitter {
   }
 
   /**
-   * #2785 (b): a message still waiting while a newer one from the same sender to the same target on the same thread
-   * (correlation_id) waits behind it is not delivered — the newer one replaces it (a review round for an older PR head, a
-   * CI result since overtaken). Only agents' messages (fleet_inbound, steer) that never began: a row with any attempt
-   * other than an aborted one keeps its place. The dropped row is `cancelled`, its reason naming the newer delivery, and
-   * stays readable (delivery_status, Fleet traffic). A reply obligation opens only on delivery, from the delivered row's own
-   * payload: a row that requires a reply is replaced only by one that requires one too, else it keeps its place (#2797
-   * review — an update without requires_reply must not swallow the request it follows).
-   *
    * #2815: a silent schedule's ticks are one thread per schedule. Each tick is a `raw_paste` with its own correlation id
    * (`schedule:<id>:<run>`), so ticks queued while the target was stuck were all pasted back to back once it was free;
-   * now a newer tick of the same schedule replaces the older ones that never began, by the same rule.
+   * a newer tick of the same schedule replaces the older ones that never began (a row with any attempt other than an
+   * aborted one keeps its place). The dropped row is `cancelled`, its reason naming the newer delivery, and stays readable.
+   *
+   * M-4561 (user decision 12-15): agents' messages (fleet_inbound, steer) are never replaced here. A newer message from
+   * the same sender to the same target on the same correlation_id queues behind the older one and both are delivered,
+   * in order — #2785 (b) used to cancel the older one, which also made the steer "queued behind it" notice untrue.
    */
   private supersedeHead(row: OutboxRow, now: string): boolean {
+    const scheduleOf = (item: OutboxRow) => item.kind === "raw_paste" && item.correlation_id
+      ? /^schedule:([^:]+):/.exec(item.correlation_id)?.[1] : undefined;
     const keyOf = (item: OutboxRow) => {
-      if (!item.correlation_id) return null;
-      if (item.kind === "fleet_inbound" || item.kind === "steer") return `${item.source_instance}\u0000${item.target_instance}\u0000${item.correlation_id}`;
-      const schedule = item.kind === "raw_paste" ? /^schedule:([^:]+):/.exec(item.correlation_id)?.[1] : undefined;
+      const schedule = scheduleOf(item);
       return schedule ? `schedule\u0000${item.source_instance}\u0000${item.target_instance}\u0000${schedule}` : null;
     };
     const key = keyOf(row);
     if (!key) return false;
-    // S-349: the newest waiting row of this one thread (a thread lives in one target lane), read through the
-    // correlation index: the same correlation id, or one schedule's `schedule:<id>:` range.
-    const schedule = row.kind === "raw_paste" ? /^schedule:([^:]+):/.exec(row.correlation_id!)?.[1] : undefined;
-    const thread = (schedule === undefined
-      ? this.db.prepare(`SELECT * FROM deliveries WHERE correlation_id=? AND target_instance=? AND state IN ('queued','retry_wait')
-          ORDER BY created_seq DESC`).all(row.correlation_id, row.target_instance)
-      : this.db.prepare(`SELECT * FROM deliveries WHERE correlation_id>=? AND correlation_id<? AND target_instance=? AND state IN ('queued','retry_wait')
-          ORDER BY created_seq DESC`).all(`schedule:${schedule}:`, `schedule:${schedule};`, row.target_instance)) as OutboxRow[];
+    // S-349: the newest waiting row of this one schedule (a thread lives in one target lane), read through the
+    // correlation index: one schedule's `schedule:<id>:` range.
+    const schedule = scheduleOf(row)!;
+    const thread = this.db.prepare(`SELECT * FROM deliveries WHERE correlation_id>=? AND correlation_id<? AND target_instance=? AND state IN ('queued','retry_wait')
+          ORDER BY created_seq DESC`).all(`schedule:${schedule}:`, `schedule:${schedule};`, row.target_instance) as OutboxRow[];
     const members = thread.filter(item => keyOf(item) === key);
     const newest = members[0];
     if (!newest || newest.delivery_id === row.delivery_id) return false;
@@ -2294,7 +2301,7 @@ export class DeliveryOutbox extends EventEmitter {
    * not be sent again within the age limit: delivered → failed, with the sender's notice. Only this target's own
    * delivered row moves; any other state (already failed, cancelled, another target) is left as it is.
    */
-  markNotDelivered(deliveryId: string, targetInstance: string, reason: string): boolean {
+  markNotDelivered(deliveryId: string, targetInstance: string, reason: string, opts: { closeObligation?: boolean } = {}): boolean {
     const now = new Date().toISOString();
     const text = reason.slice(0, 300);
     const changed = this.db.transaction((): boolean => {
@@ -2306,6 +2313,10 @@ export class DeliveryOutbox extends EventEmitter {
       `).run(now, now, text, deliveryId, targetInstance);
       if (moved.changes !== 1) return false;
       this.insertFailureNotice(row, "failed", text, now);
+      // S-406 (M-4547 P2-2): a final "not delivered" ends this ask's open reply obligation in the same transaction, so no
+      // reminder follows for a message the owner never got. A later delivered re-ask reopens the tuple as before.
+      if (opts.closeObligation) this.db.prepare("UPDATE reply_obligations SET state='expired',expired_at=? WHERE request_delivery_id=? AND state='open'")
+        .run(now, deliveryId);
       return true;
     })();
     if (changed) this.emit("state", { deliveryId, state: "failed" });

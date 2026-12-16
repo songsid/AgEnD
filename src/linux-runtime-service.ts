@@ -12,6 +12,7 @@ export interface LinuxServiceEnv {
   manage: UserManager;
   bundle: Buffer;
   worker?: {
+    diagnose?(dir: string): { backend: string; reason: string }[];
     ready(dir: string): boolean;
     run(dir: string, environment: "native" | "wsl2"): Promise<void>;
     disconnect(dir: string): void;

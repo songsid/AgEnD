@@ -15,8 +15,11 @@ export const KIRO_CLI_SPEC = {
     namedAccounts: yes({ env: "XDG_DATA_HOME", home: "relocate-home", carry: "handover" }),
     signOut: yes({ binary: "kiro-cli", args: ["logout"] }),
     keepAlive: toVerify("Whether Kiro's token needs a keep-alive run (Claude Code and Codex have one) has not been checked."),
+    /** M-4553 (#5301): its own compactions are recorded in a transcript AgEnD reads (the soul.md reminder follows them). */
+    transcriptCompactions: toVerify("AgEnD follows a /compact it sent through the pane; whether Kiro's own automatic compactions can be seen (#5301) has not been checked."),
     accountCard: yes({ rank: 2 }),
     usage: yes({ providerId: "kiro", name: "Kiro", rank: 4, profileRows: true, hostRows: false, pools: "single", windows: ["monthly"] }),
+    idleSessionCheckpoint: byDesign("Kiro pins its session id at launch and checkpoints on lifecycle transitions rather than idle polling."),
   },
   runtime: {
     provider: yes({

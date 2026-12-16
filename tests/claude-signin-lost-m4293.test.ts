@@ -267,7 +267,7 @@ describe("M-4293: after the sign-in — sent again once, with its note; past 24 
     vi.setSystemTime(Date.parse("2026-12-10T14:40:00Z"));
     await next.reconcileQueuedHandoffs();
     expect(pushed).toEqual([]);
-    expect(notDelivered).toEqual([["d-1", "general", expect.stringContaining("24 hours")]]);
+    expect(notDelivered).toEqual([["d-1", "general", expect.stringContaining("24 hours"), { closeObligation: true }]]);
     expect(w.store.list()).toEqual([]);
   });
 
@@ -307,7 +307,7 @@ describe("M-4293 (Fable 2): the 24-hour promise holds while nobody reconnects", 
     expect(notDelivered, "not yet 24 h").toEqual([]);
     vi.setSystemTime(Date.parse("2026-12-10T14:40:00Z"));
     w.daemon.sweepSignInHeld();
-    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and it was not connected again within 24 hours"]]);
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and it was not connected again within 24 hours", { closeObligation: true }]]);
     expect(w.store.list()).toEqual([]);
     w.daemon.freezeRuntimeMonitors();
     expect(w.daemon.signInHeldSweep).toBeNull();
@@ -324,7 +324,7 @@ describe("M-4293 (Fable 2): the 24-hour promise holds while nobody reconnects", 
     w.daemon.deliveryOutbox = { markNotDelivered: (...a: unknown[]) => { notDelivered.push(a); return true; } };
     await w.daemon.reconcileQueuedHandoffs();
     expect(pushed).toEqual([]);
-    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate"]]);
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate", { closeObligation: false }]]);
     expect(w.store.list()).toEqual([]);
   });
 
@@ -339,7 +339,7 @@ describe("M-4293 (Fable 2): the 24-hour promise holds while nobody reconnects", 
     w.daemon.pushChannelMessage = () => { throw new Error("not sent"); };
     w.daemon.deliveryOutbox = { markNotDelivered: (...a: unknown[]) => { notDelivered.push(a); return true; } };
     await w.daemon.reconcileQueuedHandoffs();
-    expect(notDelivered).toEqual([["d-1", "general", "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"]]);
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time", { closeObligation: true }]]);
   });
 });
 

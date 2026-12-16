@@ -28,6 +28,7 @@ capability (cheap/fast vs deep reasoning), or the backend needs one to behave
 | antigravity | account default | |
 | muse | account default | `list_models` reads the provider catalog muse caches on disk (no models subcommand) |
 | opencode | provider default | ids are **`provider/model`**, as `opencode models` prints them |
+| opencode2 | provider default | ids are **`provider/model`**, as `<opencode2> models` prints them |
 
 ## Discover real names
 
@@ -52,6 +53,7 @@ Underlying commands, if you need them by hand:
 | kiro-cli | `kiro-cli chat --list-models --format json` |
 | grok | `grok models` |
 | opencode | `opencode models` |
+| opencode2 | `<opencode2> models` (via `list_models({ backend: "opencode2" })`) |
 | antigravity | `agy models` |
 | codex | `codex debug models` (with its CODEX_HOME set) — refreshes `models_cache.json` when it is older than a few minutes |
 | claude-code | fixed alias set (no command) |

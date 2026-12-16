@@ -19,7 +19,7 @@ export interface OpencodeCursor { after: number; ids: string[] }
 export interface OpencodeScanInput {
   dbPath: string;
   cutoff: number;
-  instances: Array<{ name: string; cwds: string[]; cursor: OpencodeCursor | null }>;
+  instances: Array<{ name: string; cwds: string[]; byCompletion?: boolean; cursor: OpencodeCursor | null }>;
 }
 export interface OpencodeScanOutput {
   instances: Array<{ name: string; turns: Turn[]; cursor: OpencodeCursor; failed: boolean }>;
@@ -31,12 +31,13 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 const ms = (v: unknown): number | null => { const n = num(v); return n ? (n <= 1e12 ? n * 1000 : n) : null; };
 
 /** The turn one assistant message records, or null (not an assistant's, not finished, or no tokens). */
-export function opencodeTurn(data: unknown): Turn | null {
+export function opencodeTurn(data: unknown, byCompletion = false): Turn | null {
   const d = data as { role?: unknown; modelID?: unknown; model?: { id?: unknown }; tokens?: Record<string, unknown>; cost?: unknown; time?: { created?: unknown; completed?: unknown } } | null;
   if (!d || typeof d !== "object" || !d.tokens || typeof d.tokens !== "object") return null;
   if (d.role !== undefined && d.role !== "assistant") return null;
-  const t = ms(d.time?.created);
-  if (t === null || ms(d.time?.completed) === null) return null;
+  const created = ms(d.time?.created), completed = ms(d.time?.completed);
+  if (created === null || completed === null) return null;
+  const t = byCompletion ? completed : created;
   const tk = d.tokens, cache = (tk.cache ?? {}) as Record<string, unknown>;
   const input = num(tk.input), read = num(cache.read), write = num(cache.write), output = num(tk.output), reasoning = num(tk.reasoning);
   if (!input && !read && !write && !output && !reasoning) return null;
@@ -56,8 +57,19 @@ export function scanOpencodeUsage(input: OpencodeScanInput): OpencodeScanOutput 
     const rows: Array<{ id: string; u: number; data: string; dir: string | null }> = [];
     if (tables.has("message") && tables.has("session"))
       rows.push(...db.prepare("SELECT m.id AS id, m.time_updated AS u, m.data AS data, s.directory AS dir FROM message m LEFT JOIN session s ON s.id = m.session_id WHERE m.time_updated >= ?").all(from) as typeof rows);
-    if (tables.has("session_message") && tables.has("session_v2"))
-      rows.push(...db.prepare("SELECT sm.id AS id, sm.time_updated AS u, sm.data AS data, s.directory AS dir FROM session_message sm LEFT JOIN session_v2 s ON s.id = sm.session_id WHERE sm.type = 'assistant' AND sm.time_updated >= ?").all(from) as typeof rows);
+    if (tables.has("session_message") && tables.has("session_v2")) {
+      // OpenCode 2.5.1 stats counts assistant steps from the fork boundary onward.
+      // Older stores lack fork metadata. Never attribute inherited history to the new directory.
+      const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('session_v2')").pluck().all());
+      const fork = columns.has("fork_session_id") && columns.has("time_created")
+        ? "AND (s.fork_session_id IS NULL OR sm.time_created >= s.time_created)" : "";
+      const directories = JSON.stringify(input.instances.flatMap(i => i.cwds));
+      const messages = db.prepare(`SELECT sm.id, sm.time_updated AS u, sm.data, s.directory AS dir
+        FROM session_message sm JOIN session_v2 s ON s.id = sm.session_id
+        WHERE sm.type = 'assistant' AND sm.time_updated >= ? ${fork}
+          AND s.directory IN (SELECT value FROM json_each(?))`);
+      for (const row of messages.iterate(from, directories)) rows.push(row as typeof rows[number]);
+    }
     rows.sort((a, b) => a.u - b.u || a.id.localeCompare(b.id));
     return {
       instances: input.instances.map((inst) => {
@@ -68,7 +80,7 @@ export function scanOpencodeUsage(input: OpencodeScanInput): OpencodeScanOutput 
           if (r.u < after || r.dir === null || !cwds.has(r.dir) || seen.has(r.id)) continue;
           let data: unknown;
           try { data = JSON.parse(r.data); } catch { continue; }
-          const turn = opencodeTurn(data);
+          const turn = opencodeTurn(data, inst.byCompletion);
           if (!turn) continue;                                   // not finished yet: read again once it is updated
           seen.add(r.id); ids.push(r.id); turns.push(turn); last = Math.max(last, r.u);
         }

@@ -1,12 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
+import { enrollLinuxAccount } from "../src/linux-runtime-readiness.js";
 import { linuxServiceWorker } from "../src/linux-runtime-connection.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 import { runtimeClaimFingerprint } from "../src/runtime-protocol.js";
@@ -62,7 +63,10 @@ async function install(home: string) {
   }
   expect(call("install")).toMatchObject({ installed: true, enabled: false });
   expect(readFileSync(entry).equals(readFileSync(source))).toBe(true);
-  return { call, folder, run() {
+  return { call, folder, doctor() {
+    const check = spawnSync(process.execPath, ["--import", preload, entry, "doctor"], { cwd: home, env, timeout: 5000 });
+    return JSON.parse(check.stdout.toString());
+  }, run() {
     const child = spawn(process.execPath, ["--import", preload, entry, "run", profile], {
       cwd: home, env, timeout: 15_000, killSignal: "SIGKILL",
     });
@@ -99,7 +103,7 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       await once(server, "listening");
       const address = server.address();
       if (!address || typeof address === "string") throw Error("missing-loopback");
-      const { call, folder, run } = await install(home);
+      const { call, folder, run, doctor } = await install(home);
       const start = () => { const handle = run(); active.push(handle); return handle; };
       const unavailable = { code: 78, stdout: '{"ok":false,"error":"unavailable"}\n' };
       expect(await start().exited).toMatchObject(unavailable);
@@ -110,6 +114,8 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       linux.approve(machineId, runtimeClaimFingerprint(pair.claimSecret));
       const result = linux.claim({ platform: "linux", machineId, claimSecret: pair.claimSecret });
       if (result.status !== "approved") throw Error("fixture-approval");
+      // Keep this extensionless Node fixture on CommonJS even inside an ESM TMPDIR.
+      writeFileSync(join(home, "package.json"), '{"type":"commonjs"}');
       const executable = join(home, "fixture-only");
       const recording = readFileSync(join(fixtures, "codex-0.177.4.jsonl"), "utf8");
       writeFileSync(executable, "#!" + process.execPath + "\n" +
@@ -119,15 +125,34 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
         'else { let text = ""; process.stdin.setEncoding("utf8").on("data", c => text += c).on("end", () => {' +
         'require("node:fs").writeFileSync(process.env.HOME + "/last-prompt", text); process.stdout.write(' +
         JSON.stringify(recording) + '); }); }', { mode: 0o700 });
+      const launcher = join(home, "fixture-link");
+      symlinkSync(executable, launcher);
+      const account = enrollLinuxAccount({ backend: "codex", name: "test", executable: launcher, profile: folder }, folder);
+      const releases = join(home, "claude/versions");
+      mkdirSync(releases, { recursive: true, mode: 0o755 });
+      const selected = join(home, "fixture-version-link");
+      const original = join(releases, "2.1.9");
+      writeFileSync(original, '#!/bin/sh\necho \'{"loggedIn":true}\'', { mode: 0o700 });
+      symlinkSync(original, selected);
+      const versioned = enrollLinuxAccount({ backend: "claude-code", name: "another", executable: selected, profile: folder }, folder);
       const file = join(folder, "fixture.json");
       writeFileSync(file, JSON.stringify({
         origin: "https://127.0.0.1:" + address.port, credential: result.credential,
-        policy: { machineId, home, roots: [], accounts: [{ backend: "codex", name: "test", executable, profile: folder }] },
+        policy: { machineId, home, roots: [], accounts: [account, versioned] },
       }), { mode: 0o600 });
       const waitReady = () => vi.waitFor(() => {
-        expect(linux.inventory(machineId)?.accounts[0].status).toBe("ready");
+        expect(linux.inventory(machineId)?.accounts.map(a => a.status)).toEqual(["ready", "ready"]);
       }, { timeout: 5000 });
       chat = await scratchChat(dir, linux, machineId);
+      const updated = join(releases, "2.1.10");
+      copyFileSync(original, updated);
+      function pointTo(path: string) {
+        rmSync(selected);
+        symlinkSync(path, selected);
+      }
+      pointTo(updated);
+      expect(doctor().issues).toBeUndefined();
+      expect(JSON.parse(readFileSync(versioned.pin!.file, "utf8")).version).toBe("2.1.9");
       const first = start();
       await waitReady();
       expect((await chat.send("disabled")).status).toBe(503);
@@ -189,6 +214,10 @@ describe.skipIf(process.platform !== "linux" || !process.getuid?.() || process.a
       redirect = true;
       expect(await start().exited).toMatchObject(unavailable);
       expect(links).toHaveLength(5);
+      pointTo(original);
+      expect(doctor().issues).toEqual([{ backend: "claude-code", reason: "rebind-required:downgrade" }]);
+      pointTo(join(folder, "agend-runtime.mjs"));
+      expect(doctor().issues).toEqual([{ backend: "claude-code", reason: "rebind-required:outside-root" }]);
       expect(call("disconnect")).toMatchObject({ paired: false });
       expect(existsSync(file)).toBe(false);
       expect(await start().exited).toMatchObject(unavailable);

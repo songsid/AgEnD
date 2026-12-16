@@ -46,6 +46,7 @@ describe("host lists, as they were", () => {
       "claude": "claude-code", "claude-code": "claude-code", "codex": "codex", "grok": "grok", "kiro": "kiro-cli", "kiro-cli": "kiro-cli",
       "agy": "antigravity", "antigravity": "antigravity", "opencode": "opencode", "opencode2": "opencode2",
     });
+    expect(hostIds("idleSessionCheckpoint")).toEqual(["opencode", "opencode2"]);
   });
 
   it("the login flows' safety flags: who may be given a browser terminal or a public link, and who is declined", () => {

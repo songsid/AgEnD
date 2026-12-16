@@ -10,6 +10,8 @@ On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add o
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
 
+For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
+
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
 **Chat & connections → Connect your app** copies a setup prompt for the person's Claude Code, Codex or another MCP app.
@@ -68,7 +70,7 @@ temporary public link** where allowed), titled **Connect an AI account: <CLI · 
 provider's official website, or **Open the authorization terminal** + its one-time access code (this browser only, no DM). While it runs every admin page shows
 "Connecting your X account (started on <device>)" with **Open**; another browser sees no code and may **Cancel connecting**. Ends
 when the browser session ends. A missing CLI is not installed here (the dialog says the install command). `opencode` (1.x) and `opencode2` (OpenCode 2):
-no dashboard sign-in. Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
+no dashboard sign-in (OpenCode 2 installs/updates its checked version into `~/.opencode/agend-v2` without changing `PATH` or OpenCode 1.x, and is host-only with no Windows Runtime row; configure providers inside OpenCode 2). Config: `web_terminal.*` (as `/login`). Default Kiro, Claude Code and Codex
 accounts sign in with named browser controls instead (#2599): Kiro's account method, Start URL and region and Claude's
 code are entered in the browser, Codex shows its link and device code. A **named** Claude Code account signs in the same
 way as its default one (alpha); named Codex and Kiro accounts keep the dialog above (the terminal stays the fallback). A
@@ -93,6 +95,8 @@ install and an npm copy is still on the computer (also after a restart). This of
 see the `concepts` skill, "managed Claude credentials".
 
 In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. Fleet Usage keeps the totals already counted.
+
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
 
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity
@@ -128,7 +132,9 @@ card offers, and what it means:
 - **Limits today.** `/login agy` in chat is still **not** supported (it is declined; only the dashboard connects agy), and
   chat `/login <backend> <profile>` does not cover agy accounts. The first-install page is unchanged. The first start of
   an agent on a brand-new named account has not been verified with a real account yet. Usage is read from agy's own token
-  file (every quota pool with every window); an individual quota cap is shown on the account whose agent hit it.
+  file (every quota pool with every window); an individual quota cap is shown on the account whose agent hit it. HTTP 403
+  `SUBSCRIPTION_REQUIRED` or permission denials explain subscription or permission requirements instead of asking to sign
+  in again, keeping last-known usage as a stale error when available.
 
 **Agents** — **New agent** (alpha: with an **Account** field); per agent **Settings**, **Pause / Wake**, **Start / Stop** (direct), ⋯ **Delete agent**
 (staged; "Delete agent "*name*" and its chat topic (on Discord, its channel and history)?" — on Apply the agent is stopped
@@ -137,7 +143,7 @@ categories **Overview**, **Basic info**, **Runtime & model**, **Workspace**, **C
 and written on **Save**. Basic info holds **Agent instructions** (was System prompt) with **Export** (the agent's portable
 settings as `<role>.agend-agent.yaml`; never accounts, folders, channel ids, keys or permissions) and **Load template**
 (shows what it fills in and skips, then fills the form). Runtime & model has **Account** (a disconnected one can't be
-chosen) and **Reasoning effort** under the model (「推理強度」; **Model default** = not set). It writes `instances.<name>.*` (an "Inherit" box removes the key, and the field then says what it inherits:
+chosen) and **Reasoning effort** under the model (「推理強度」; **Model default** = not set; for OpenCode 2 with Gemini 4 Neon or Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` — applies on restart, and OpenCode 2's footer may still show its saved preference). It writes `instances.<name>.*` (an "Inherit" box removes the key, and the field then says what it inherits:
 "Inherited: 30 min · change in Shared agent settings"; a value nobody set anywhere is marked "default"):
 | Label | Key | Applies |
 |---|---|---|
@@ -151,6 +157,7 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | Require a delivered reply | `reply_completion_guard` | now |
 | Daily tips (an on / off switch; always posted in General, never by DM) | `tips` | now |
 | Lightweight mode, Fallback model | `lightweight`, `model_failover` | agent |
+| Read soul.md after a compaction (off by default, per agent only, never a fleet default: after the agent's conversation is compacted, AgEnD tells it to read its soul.md; only when it keeps a soul.md and has no soul.declined; Claude Code and Codex after any compaction, other AI tools only after a /compact sent from AgEnD) | `reread_soul_after_compact` | now |
 | Agent instructions (was System prompt) | `systemPrompt` | agent |
 | Tags | `tags` | now |
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
@@ -164,7 +171,7 @@ under **Manual options**, a pairing code. Each computer: its CLIs (**Install a C
 that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **This PC → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`). If detection fails, the card shows the reason and keeps the last list when one is available.
 If AgEnD refuses to create a persistent local Windows Agent because another Windows account can modify the folder where it keeps the Agent's files, leave the permissions in place and choose **Run once per message (default)** or use WSL.
 
-**Notifications → Host monitoring** (「主機監測」): **Monitor this computer** and **Include agent footprint** are off by default; off is explicitly saved as false. On a supported computer, **View host health** opens Fleet → Host health. Sampling runs every 30–60 seconds; local history is capped at 64 MiB. It uses a background history worker; memory and write costs vary by computer. Agent footprint is a separate opt-in: one bounded process snapshot per minute. The administrator page shows CPU as a share of total computer capacity, descendant RSS estimates, known output-file sizes, and shared service overhead separately. Workspaces are not scanned. Turning monitoring off asks before deleting its history, then waits for physical close and cleanup; a failed cleanup is not a clean Off state. Off starts no monitoring collector, timer, worker or history file.
+**Notifications → Host monitoring** (「主機監測」): **Monitor this computer** is on by default. A saved `monitoring.enabled: false` stays off, including values saved automatically by earlier versions. **Include agent footprint** is off by default. If monitoring was saved as off, choose **Turn on** or **Don't show again** to clear the suggestion for the whole Fleet. On a supported computer, **View host health** opens Fleet → Host health. Sampling runs every 30–60 seconds; local history is capped at 64 MiB. It uses a background history worker; memory and write costs vary by computer. Agent footprint is a separate opt-in: one bounded process snapshot per minute. The administrator page shows CPU as a share of total computer capacity, descendant RSS estimates, known output-file sizes, and shared service overhead separately. Workspaces are not scanned. Turning monitoring off asks before deleting its history, then waits for physical close and cleanup; a failed cleanup is not a clean Off state. Off starts no monitoring collector, timer, worker or history file.
 
 **Notifications → This computer's clock** (「這台電腦的時鐘」; Linux and WSL, on this computer's own dashboard only, shown whether or not monitoring is on): Automatic time sync on/off, and how far the clock is from the Hub (while connected) and, on WSL, from Windows. **Sync time now** (「立即校時」) is a confirmed change that runs `hwclock -s` on WSL (on other Linux, restarts systemd-timesyncd when it is the active time service, else `hwclock -s`), offered only when AgEnD runs as root or with CAP_SYS_TIME; otherwise the row shows the `sudo` command to copy. It shows the offsets before and after, and each sync goes to the event log.
 

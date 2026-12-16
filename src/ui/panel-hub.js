@@ -52,7 +52,6 @@ import { HubChatSplit } from "./hub-chat-split.js";
 import { HubRoomPage } from "./hub-room-thread.js";
 import { hubPopoutPath, isHubPopout, openHubRoomWindow, receiveHubRoomDraft } from "./hub-popout.js";
 import * as hubRoomThread from "./hub-room-thread.js";
-import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
 // #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
 // an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
 import * as hubComposer from "./hub-room-composer.js";
@@ -271,7 +270,7 @@ function setSession(next) {
   if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) {
     const signed = (x) => (x && x.login ? `${x.login}\n${x.csrf || ""}` : null);
     if (typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(signed(was), signed(next));
-    else forgetHubDrafts();
+    else hubComposer.forgetHubDrafts?.();
     hubRoomThread.forgetHubOutbox?.();
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
@@ -703,6 +702,9 @@ function noteRoomChanged(d) {
   if (d.removed === true) {
     if (!s.rooms.some((r) => r.id === d.roomId)) return;
     stampRow(d.roomId);
+    // Prism on #5287: its unsent files and draft go too — not the room open here (its page's closed effect does that,
+    // and its banner says why).
+    if (roomParam() !== d.roomId) releaseRoomDraft(d.roomId, signedInAs());
     roomsStore.set({ rooms: roomParam() === d.roomId ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, hiddenFromList: true } : r)) : s.rooms.filter((r) => r.id !== d.roomId) });
     return;
   }
@@ -755,7 +757,15 @@ export function refreshRooms() {
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
     if (refused && groupsOn) { roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
-    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+    // The list as this page will show it: the Hub's read, with what the page learned after the read started (keepNewer).
+    const rooms = r.ok ? keepNewer(r.rooms || [], since) : null;
+    // Prism on #5287: a room this list held that the reconciled list no longer has (a removal event missed) releases its
+    // draft too — judged on that same reconciled list, so a room added while the read was out keeps its draft.
+    if (rooms) {
+      const now = new Set(rooms.map((x) => x && x.id)), who = signedInAs();
+      for (const was of roomsStore.get().rooms || []) if (was && !now.has(was.id) && was.id !== roomParam()) releaseRoomDraft(was.id, who);
+    }
+    roomsStore.set(r.ok ? { loaded: true, rooms, hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
   }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
     .finally(() => { if (roomsReading === read) roomsReading = null; });
   roomsReading = read;
@@ -770,11 +780,28 @@ async function refreshRoomsAfterWrite() {
   await refreshRooms();
 }
 async function removeChat(room) {
+  // Prism on #5287: the sign-in this removal belongs to, taken before the request — a completion that lands after the
+  // session changed (signed out, renewed with a new CSRF) touches nothing of the new one.
+  const who = signedInAs();
   const result = await hubClient().updateRoom(room.id, room.assistant ? { assistantChatHidden: true } : { hideChatGrant: room.grantId });
-  if (!result.ok) { toast(errText(result), false); return; }
+  if (!result.ok) { if (signedInAs() === who) toast(errText(result), false); return; }
+  // M-4523 (Carbon on #5287): its unsent files and draft go with it.
+  releaseRoomDraft(room.id, who);
   await refreshRoomsAfterWrite();
-  if (roomParam() === room.id) navigate("/ui/hub");
+  if (who && signedInAs() === who && roomParam() === room.id) navigate("/ui/hub");
 }
+/**
+ * M-4523 (Carbon, Prism on #5287): a chat gone from me — removed here, removed by the Hub, or missing from an
+ * authoritative list read — takes its unsent files and draft with it (a held reload with no chip to remove, otherwise).
+ * Only under the sign-in `who` it belongs to, and only while that sign-in is still this page's. Through the namespaces:
+ * an older module a tab kept has neither call.
+ */
+function releaseRoomDraft(roomId, who) {
+  if (!who || signedInAs() !== who || typeof roomId !== "string") return;
+  for (const kind of ["room", "ask"]) { hubRoomThread.forgetHubRoomFiles?.(`${kind}\n${who}\n${roomId}`); hubComposer.clearHubDraft?.(`${kind}\n${who}\n${roomId}`); }
+}
+/** Tests only: this page's Hub session as if read now (a renewal: the same login, a new CSRF). */
+export function setHubSessionForTests(next) { setSession(next); }
 // M-4116: what this page learned about a room's unread after a list read started is newer than that read's answer. Each
 // change is stamped with a counter (not a clock) in `unreadAt`, and every source of the Hub's own count in `seenAt`: a
 // stream count when it arrives, a list read at its START (it may carry anything the Hub had from then on). A list read
@@ -1333,10 +1360,10 @@ function HubRoomView({ room: given }) {
   const [sheet, setSheet] = useState(false);
   // M-4394: the question typed here stays for the page's life when another chat is opened (the Fleet chat's drafts).
   const draftKey = `ask\n${signedInAs() || ""}\n${given.id}`;
-  const [draft, setDraft] = useState(() => hubDraft(draftKey)?.text || "");
-  useLayoutEffect(() => { keepHubDraft(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
+  const [draft, setDraft] = useState(() => hubComposer.hubDraft?.(draftKey)?.text || "");
+  useLayoutEffect(() => { hubComposer.keepHubDraft?.(draftKey, { text: draft }); }, [draftKey, draft]);   // as drawn: see RoomComposer
   // #5146 review: a refused question put back while this view is the chat's (restoreHubDraft's fence decides).
-  useLayoutEffect(() => watchHubDraft(draftKey, (d) => setDraft(d.text || "")), [draftKey]);
+  useLayoutEffect(() => hubComposer.watchHubDraft?.(draftKey, (d) => setDraft(d.text || "")), [draftKey]);
   // S-353: the box as it is now, for a refusal that lands after the person typed something new (see send).
   const draftRef = useRef(""); draftRef.current = draft;
   const [sending, setSending] = useState(false);
@@ -1402,8 +1429,8 @@ function HubRoomView({ room: given }) {
     const was = draft; setDraft(""); draftRef.current = "";
     // M-4394 (#5146 review): the chat's draft is empty from this send on, whether or not this view is still here when the
     // answer comes; a refusal puts it back unless something newer was typed for the chat since, or the session ended.
-    keepHubDraft(draftKey, null);
-    const since = hubDraftVersion(draftKey), epoch = hubDraftEpoch();
+    hubComposer.keepHubDraft?.(draftKey, null);
+    const since = hubComposer.hubDraftVersion?.(draftKey), epoch = hubComposer.hubDraftEpoch?.();
     // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
     // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it.
     const sendHold = {};
@@ -1415,7 +1442,12 @@ function HubRoomView({ room: given }) {
       queueMicrotask(() => { hubComposer.finishHubDraftSend?.(draftKey, since); holdSend(sendHold, false); });
     }
     setSending(false);
-    if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
+    if (!r.ok) {
+      if (hubComposer.restoreHubDraft) hubComposer.restoreHubDraft(draftKey, { text: was }, since, epoch);
+      else if (!draftRef.current) setDraft(was); // Pre-draft-store tab: keep any newer text in this box.
+      setMsg(r.code === "sharing-paused" ? null : errText(r));
+      return;
+    }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
     const sent = new Set(chosen.map((f) => f.key));
     setFiles(filesRef.current.filter((f) => !sent.has(f.key))); refreshRooms();
@@ -2369,4 +2401,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); hubComposer.forgetHubDrafts?.(); hubRoomThread.forgetHubOutbox?.(); }

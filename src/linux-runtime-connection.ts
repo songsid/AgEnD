@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket, type ClientOptions } from "ws";
 import { RUNTIME_CONNECT_PATH } from "./runtime-protocol.js";
 import { linuxMachineId } from "./linux-runtime-identity.js";
+import { launcherIssue } from "./linux-runtime-launcher.js";
 import type { LinuxPolicy } from "./linux-runtime-readiness.js";
 import type { LinuxServiceEnv } from "./linux-runtime-service.js";
 import { LinuxTurns } from "./linux-runtime-turns.js";
@@ -82,6 +83,13 @@ function session(worker: LinuxTurnWorker, pair: Pairing, environment: "native" |
 export function linuxServiceWorker(binding: LocalBinding,
   dial: Dial = (url, options) => new WebSocket(url, options)): NonNullable<LinuxServiceEnv["worker"]> {
   return {
+    diagnose(folder) {
+      const accounts = binding.read(folder)?.policy.accounts ?? [];
+      return accounts.flatMap(account => {
+        const reason = launcherIssue(account, "doctor");
+        return reason ? [{ backend: account.backend, reason }] : [];
+      });
+    },
     ready(folder) {
       const pair = binding.read(folder);
       if (!pair) return false;

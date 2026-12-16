@@ -141,7 +141,7 @@ Fix all errors before `agend reload`; warnings are advisory.
 - `channel.mode` left out → it is `topic` (say so explicitly if you mean another mode)
 - Wrong indentation (YAML is indent-sensitive)
 - `topic_id` as string vs number (both work, but be consistent)
-- `backend` typo (valid: `claude-code`, `codex`, `opencode`, `kiro-cli`, `antigravity`, `grok`, `muse`); `gemini-cli` was removed in 2.1.12 — use `antigravity`
+- `backend` typo (valid: `claude-code`, `codex`, `opencode`, `opencode2`, `kiro-cli`, `antigravity`, `grok`, `muse`); `gemini-cli` was removed in 2.1.12 — use `antigravity`
 - `model` using wrong format for the backend
 - YAML anchors/aliases (`&x` … `*x`) are fine, but a Settings or tool edit of one place gives that place its own
   value; the others keep theirs (#2208). To change every place, edit fleet.yaml itself.
@@ -153,6 +153,6 @@ Fix all errors before `agend reload`; warnings are advisory.
 
 **After editing config:**
 ```bash
-agend reload              # hot-reload (SIGHUP) — behavior switches apply without restart
+agend reload              # hot-reload (SIGHUP) — creates missing topics for new agents in topic mode and applies behavior switches without restart
 agend restart             # if channel or other cold defaults changed (--yes from a fleet session)
 ```

@@ -18,11 +18,12 @@ const cooldown = 30 * minute;
 const testCooldown = 30_000;
 const lifetime = 24 * 60 * minute;
 const maxAttempts = 3;
-const defaults = { host: "", port: 25, security: "starttls", user: "", sender: "" } as const;
+const defaults = { language: "follow", host: "", port: 25, security: "starttls", user: "", sender: "" } as const;
 const boundedLine = (x: string) => x.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 160);
 const mailbox = (s: string) => s.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
 const prefsInput = z.strictObject({ enabled: z.boolean(), mention: z.boolean(), direct: z.boolean(), answer: z.boolean(), lang: z.enum(["en", "zh-TW"]) });
 const configInput = z.strictObject({
+  language: z.enum(["follow", "en", "zh-TW"]).optional(),
   enabled: z.boolean(), host: z.string().max(253).refine(s => !s || /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(s)),
   port: z.number().int().min(1).max(65535), security: z.enum(["starttls", "required", "tls", "none"]),
   user: z.string().max(256).refine(s => !/[\r\n\0]/.test(s)), password: z.string().max(4096).refine(s => !/[\r\n\0]/.test(s)).optional(),
@@ -43,7 +44,7 @@ function prefs(db: Database.Database, person: string): PrefRow {
 function exportPrefs(p: PrefRow) {
   return { enabled: !!p.enabled, mention: !!p.mention, direct: !!p.direct, answer: !!p.answer, lang: p.lang };
 }
-function configured(row: SettingsRow): HubSmtpSettings {
+function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "follow" } {
   return { ...defaults, ...JSON.parse(row.config) };
 }
 function sameSettings(a: SettingsRow, b: SettingsRow) {
@@ -59,6 +60,10 @@ const words = {
     open: "開啟 Hub", unsubscribe: "關閉這類電子郵件通知", tail: "這是自動通知，請勿回覆。",
     test: "Hub 電子郵件測試", testBody: "你的 Hub 可以寄送電子郵件。" },
 };
+
+function emailWords(language: Lang | "follow", person: PrefRow) {
+  return words[language === "follow" ? person.lang : language];
+}
 
 export class HubEmail {
   private readonly passwordKey: Buffer;
@@ -95,6 +100,8 @@ export class HubEmail {
       let row = settings(db);
       if (valid?.success) {
         const { enabled, password, ...cfg } = valid.data, old = configured(row);
+        // An older admin tab saves SMTP settings without the language field.
+        cfg.language ??= old.language;
         if (enabled && (!cfg.host || !cfg.sender) || cfg.user && cfg.security === "none" || password && !cfg.user) throw new HubProtocolError("invalid");
         const same = cfg.host === old.host && cfg.port === old.port && cfg.security === old.security && cfg.user === old.user;
         const credential = cfg.user && password ? this.seal(password, cfg) : cfg.user && same ? row.credential : null;
@@ -190,7 +197,7 @@ export class HubEmail {
       return { ok: false, reason: "directory" };
     }
     if (!to) return { ok: false, reason: "no-address" };
-    const text = words[this.core.atomic(db => prefs(db, person), fence).lang];
+    const text = emailWords(cfg.language, this.core.atomic(db => prefs(db, person), fence));
     if (!sameSettings(row, this.core.atomic(settings, fence))) throw new HubProtocolError("stale");
     try { await this.deliver(cfg, this.password(row, cfg), { to, subject: text.test, text: `${text.testBody}\n\n${text.tail}` }); }
     catch (error) {
@@ -216,8 +223,8 @@ export class HubEmail {
       }
     }
   }
-  private content(person: string, p: PrefRow, events: readonly MailEvent[], to: string): HubEmailMessage {
-    const copy = words[p.lang], hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
+  private content(person: string, p: PrefRow, language: Lang | "follow", events: readonly MailEvent[], to: string): HubEmailMessage {
+    const copy = emailWords(language, p), hub = new URL("/ui/hub", this.core.deps.config.webOrigin);
     const rows = [...new Map(events.map(e => [JSON.stringify([e.kind, e.who, e.place]), e])).values()];
     const lines = rows.map(e => `${copy.kind[e.kind]} · ${boundedLine(e.who)} · ${boundedLine(e.place)}`);
     const unsubscribe = new URL("/hub/email/unsubscribe", hub);
@@ -278,6 +285,7 @@ export class HubEmail {
       }
     }
     if (this.stopped) return;
+    const cfg = configured(row);
     const batch = this.core.atomic(db => {
       if (!sameSettings(row, settings(db))) return null;
       const p = prefs(db, person);
@@ -295,10 +303,9 @@ export class HubEmail {
       // Reserve before SMTP. A crash after relay acceptance cannot cause an immediate duplicate after restart.
       db.prepare(`INSERT INTO hub_email_delivery(person,next_at) VALUES(?,?)
         ON CONFLICT(person) DO UPDATE SET next_at=excluded.next_at`).run(person, this.core.now() + cooldown);
-      return { allowed, message: this.content(person, p, allowed, to) };
+      return { allowed, message: this.content(person, p, cfg.language, allowed, to) };
     });
     if (!batch) return;
-    const cfg = configured(row);
     try { await this.deliver(cfg, this.password(row, cfg), batch.message); }
     catch (error) { this.failed(person, row, batch.allowed, emailFailure(error)); return; }
     if (!this.stopped) this.core.atomic(db => {

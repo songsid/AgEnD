@@ -56,7 +56,8 @@ describe("S-261 gate (b): the request-context mode as the update transaction see
 
   it("Fable #5177 (1): the fleet's /update/idle answer carries its request-context check, as barrier.arm does", () => {
     const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
-    expect(fm).toMatch(/res\.end\(JSON\.stringify\(fleetIdleAnswer\(this\.updateBarrierSnapshot\(\), this\.updateRequestContextOn\(\)\)\)\);/);
+    expect(fm).toContain("res.end(JSON.stringify(this.updateIdleAnswer()));");
+    expect(fm).toMatch(/private updateIdleAnswer\(\) \{\s*return fleetIdleAnswer\(this\.updateBarrierSnapshot\(\), process\.env\.AGEND_UPDATE_TX !== "0" && this\.updateRequestContextOn\(\)\);/);
     expect(fm).toMatch(/private armUpdateBarrier\(attempt: UpdateAttemptRecord\): ControlResult \{[\s\S]{0,300}?if \(this\.updateRequestContextOn\(\)\) return \{ status: "ok", value: "refused" \};/);
   });
 

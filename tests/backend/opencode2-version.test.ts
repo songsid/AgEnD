@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { staticBackendVersion } from "../../src/backend-version-static.js";
 import { discoverOpenCode2 } from "../../src/backend/opencode2-probe.js";
 
-const spawn = vi.hoisted(() => vi.fn<(command: string, args: string[]) => string | null>());
+const spawn = vi.hoisted(() => vi.fn<(command: string, args: string[]) => string | null | Promise<string | null>>());
 vi.mock("../../src/binary-probe.js", async original => ({
   ...await original<typeof import("../../src/binary-probe.js")>(),
   spawnProbeCommand(command: string, args: string[]) {
@@ -93,6 +93,40 @@ describe("OpenCode 2 uses the #2078 version probe", () => {
     spawn.mockReturnValue(null);
     expect(await openCodeLaunchMajor("/fixture/.opencode/bin/opencode")).toBeNull();
     expect(spawn.mock.calls.some(([, args]) => args.includes("--version"))).toBe(false);
+  });
+
+  it.runIf(process.platform === "linux")("keeps availability unknown after a netless capability timeout and retries", async () => {
+    const { BackendAvailabilityStore, hostAvailabilityProbes } = await import("../../src/backend-availability.js");
+    const store = new BackendAvailabilityStore(["opencode2"], {
+      ...hostAvailabilityProbes, openCode2: () => discover("/fixture/shared"),
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      spawn.mockImplementationOnce(() => {
+        queueMicrotask(() => vi.advanceTimersByTime(3000));
+        return new Promise<string | null>(() => {});
+      });
+      await store.refresh();
+      expect(spawn.mock.calls.map(([command]) => command)).toEqual(["unshare"]);
+      expect(store.get("opencode2")?.state).toBe("unknown");
+      spawn.mockImplementation((_command, args) => args.includes("--version") ? "opencode v2.5.1" : "ok");
+      await store.refresh();
+      expect(store.get("opencode2")).toMatchObject({ state: "usable", version: "2.5.1" });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.runIf(process.platform === "linux")("keeps a version deadline distinct from a wrong major", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      spawn.mockImplementation((_command, args) => {
+        if (!args.includes("--version")) return "ok";
+        queueMicrotask(() => vi.advanceTimersByTime(5000));
+        return new Promise<string | null>(() => {});
+      });
+      expect(await discover("/fixture/shared")).toBeUndefined();
+      spawn.mockReturnValue("opencode v1.19.6");
+      expect(await discover("/fixture/shared")).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(["unshare", "systemd-run"])("does not execute a CLI without %s", async unavailable => {

@@ -57,7 +57,7 @@ To roll back, the update first copies the installed AgEnD next to it, under `<np
 
 Free some space and run it again. The copy is removed when the update ends. One left by an update that was killed is removed by the next one. A rollback that could not finish keeps its copy on purpose, names it in its message and leaves a `kept.txt` in it; remove that directory yourself once you no longer need it.
 
-`agend reload` re-reads `fleet.yaml` and reconciles instances: new instances are started, removed instances are stopped, and changed configs are applied — without restarting the fleet process.
+`agend reload` re-reads `fleet.yaml` and reconciles instances: in topic mode it creates missing topics for newly added agents (just as at startup, unless the primary connection changed awaiting a restart), starts new instances, stops removed ones, and applies changed configs — without restarting the fleet process.
 
 ### Who stopped the fleet
 

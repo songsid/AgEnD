@@ -12,6 +12,7 @@ import { t } from "./locale.js";
 import { MIN_UPDATE_TX, updateTxOf } from "./update-phase.js";
 import { askFleet, commitHandsOverMailbox, nextControlSeq, proveTrial, type CommitAskDeps } from "./update-control.js";
 import { defaultJournalIo, readCurrent, type AttemptRecord, type JournalIo } from "./update-journal.js";
+import { systemdIsUser, type OwnedService } from "./install-ownership.js";
 import type { CommitHands } from "./update-forward.js";
 
 type Check = { ok: true } | { ok: false; reason: string };
@@ -143,7 +144,7 @@ export type RefreshOutcome =
  * the definition applies at the next restart. systemd only (launchd keeps Phase 1 until S-260): a daemon-reload only
  * when the unit changed and the manager says it needs one.
  */
-export function refreshServiceDefinition(i: { bin: string; version: string; service: { kind: "systemd" | "launchd"; unit: string; fragmentPath: string } | null }, x: RefreshEnv): RefreshOutcome {
+export function refreshServiceDefinition(i: { bin: string; version: string; service: OwnedService | null }, x: RefreshEnv): RefreshOutcome {
   const command = `${i.bin} install --no-activate`;
   if (!i.service) return { kind: "unchanged", note: "no service definition to refresh (a hand-started fleet)" };
   if (i.service.kind !== "systemd") return { kind: "skipped", warning: t("update.refresh.launchd"), command };
@@ -158,7 +159,7 @@ export function refreshServiceDefinition(i: { bin: string; version: string; serv
   // S-261 (the #5177 proof run): systemd is asked whether it needs a reload WHETHER OR NOT the bytes changed — an install
   // that rewrote identical bytes (an older target's installer does) still left NeedDaemonReload=yes, and the next update
   // read "unit reload pending" (admin-only). A reload only when systemd says it needs one.
-  const user = x.uid() !== 0 ? ["--user"] : [];
+  const user = systemdIsUser(i.service, x.uid()) ? ["--user"] : [];
   const shown = x.run("systemctl", [...user, "show", "-p", "NeedDaemonReload", "--value", i.service.unit]);
   let reloaded = false;
   if (shown.status === 0 && shown.stdout.trim() === "yes") {

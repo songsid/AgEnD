@@ -260,7 +260,7 @@ describe("a Windows agent's pane transcript (the native runner's): the baseline 
 describe("the fleet: a status row in the agent's web chat", () => {
   const fm = (history = new WebChatHistory({ boot: "b1" }), record = false) => {
     const emitted: any[] = [];
-    const self = { compactionsTold: new Map<string, number>(), webChatHistory: history,
+    const self = { compactionsTold: new Map<string, number>(), webChatHistory: history, remindSoulAfterCompact: () => {},   // M-4553: its own test
       emitSseEvent: (e: string, data: any) => { emitted.push([e, data]); if (record) history.record(data); } };
     const note = (name: string, msg: Record<string, unknown>) => (FleetManager.prototype as any).noteCompaction.call(self, name, msg);
     return { emitted, note };

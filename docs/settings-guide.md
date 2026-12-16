@@ -69,7 +69,7 @@ If Claude has ended a subscription sign-in, choose the account and sign in again
 Fleet administrators use the host's account cards and the separate rows for paired computers. An agent without an explicit profile follows its backend's Fleet default, initially the default connection. The connection state comes from the CLI.
 
 - **Connect / Reconnect** opens the available provider flow. **Add account** creates a named profile for a supported CLI. Select **Fleet default**, switch an agent's account, or use **Move agents here**. **Disconnect** signs out; **Remove** deletes an unused named profile. Read the affected agents and ClassicBot rooms first.
-- **Keep connection alive** is off until selected per account. Optional **Backup renewal** for Claude is also off. Installation and account options depend on the backend and machine. An absent CLI may offer **Install**; an older one may offer **Update**. Claude's npm install can offer **Switch to native install** and then a separate cleanup.
+- **Keep connection alive** is off until selected per account. Optional **Backup renewal** for Claude is also off. Installation and account options depend on the backend and machine. An absent CLI may offer **Install**; an older one may offer **Update**. Claude's npm install can offer **Switch to native install** and then a separate cleanup. OpenCode 2 (`opencode2`) installs and updates its checked version in `~/.opencode/agend-v2` on the host without changing your OpenCode 1.x command (host-only, no dashboard sign-in; configure your provider in OpenCode 2).
 - **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
 
 ![AI accounts & keys tab in the example Fleet](../website/public/assets/settings-guide/accounts.en.png)
@@ -128,6 +128,8 @@ Manage Fleet-wide dashboard features, storage and branding. Fleet administrators
 ## Access & security
 
 Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
+
+For live reply notifications, give the helper its own token and choose the agents to follow. The helper connects through the fixed link. It shows which agent replied, without the message text. Reading replies is a separate step and may include other conversations with that agent. Check the helper for a ready event. In Settings › Access & security › Personal assistant, the token's last use shows recent activity. Revoke that token to disconnect the helper.
 
 Searching Settings for **Preview address** opens **Public & sharing**. If a fixed hostname is missing, the page focuses the prerequisite. On **Guests**, check the current chat permission and the result after saving. Guests can use chat only when guest sign-in is enabled.
 

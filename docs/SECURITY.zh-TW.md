@@ -102,32 +102,34 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 公開 cookie 為 Secure `__Host-`，綁定單次入口。 Gateway 拒絕本機 header token、cookie 與碼；公開碼與 session 都綁定單次入口。公開工作階段預設最長八小時、閒置 30 分鐘登出，並受帳號與公開連結的期限限制。關閉入口會使其失效，延長期限須使用固定主機名稱。每次公開登入都須在五秒內確認所屬 General 收到 🔐 公開通知，不受 `notify_login` 影響；確認前候選 session 不可用也不持久化。登入碼外洩仍可授予完整 web-admin 權限。Cloudflare 終止 TLS；光轉傳連結不會登入，但會暴露端點供猜碼、耗盡共用 breaker。完整 Origin 與 CSRF 保護瀏覽器寫入；Host 檢查不是身分認證。到期、停用、私送關閉、revoke、owner／binding 失效與 shutdown 都先關存取、撤回公開憑證，再清子行程；無法確認停止時封鎖下一條 tunnel。
 
-**透過管理員固定網域的網頁授權（#2453），需自行開啟，預設關閉。** `web.verified_authority.named_link: true` 讓管理員自己 named tunnel 網域上的 session 也能透過帳號的確認卡授權（#1939 §0.2）。
+**透過管理員固定網域的網頁授權（#2453），自決策 7933bf90 起預設開啟（之前預設關閉）。** 除非設定 `web.verified_authority.named_link: false`，管理員自己 named tunnel 網域上的 session 也能取得授權（#1939 §0.2、§0.4）。預設值本身不會授予任何權限：每個 session 仍須由帳號證明，可用私下傳送的 /web 登入碼或確認卡。
 - **哪些請求算數。** 只有 gateway 鎖定的主機正好是設定的網域時，請求才會標為 named。任何 header 都無法設定或改變這一點。Quick tunnel 的請求由下方的臨時公開連結選項決定。
 - **開啟**和其他被擋下的設定變更一樣，且不能透過公開連結提出。自 AGEND-122 起，已登入的管理員可以從任何能連到 dashboard 的地方按「直接套用」確認（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）；確認者自己開啟了「要我的驗證碼」開關時改用驗證碼，但要求驗證碼時不能透過連結確認。從另一台裝置確認時一定會發 Notice，因為開啟連結就是讓網際網路進來的那項變更。「在 AgEnD 電腦上」指 loopback 請求、loopback Host、沒有轉送 header。本機的 port-forward（`ssh -L`、IDE 的連接埠轉送）到達時一模一樣，所以也算這台電腦；能建立它的人本來就有主機，這與威脅模型一致。quick-link 選項規則相同。
 - **關閉**立即生效，所有 named-link session 的回執都會視為無（`downgraded: named_link_off`）。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
-- **開啟即接受的風險。** Cloudflare 終止 TLS，看得到流量，包括 session cookie。已授權的 named-link session 的 cookie 若被盜，在以下任一情況前都能從任何地方重播：
+- **開啟即接受的風險。** Cloudflare 終止 TLS，看得到流量，包括 session cookie。named-link 管理員 session 的 cookie 若被盜，在以下任一情況結束這個 session 之前，都能從任何地方重播：
   - 公開工作階段所設定的閒置或存續時間上限；
-  - `max_session_hours`；
   - 通知卡上的「不是我」；
   - `/web revoke`；
-  - 關閉選項。
-- **named-link session 永遠不能作為自行確認待處理設定變更的授權。**
+  - 輪替網頁 token（`agend web-token rotate`）。
+
+  關閉選項會立即結束這個 session 的授權和它的「直接套用」。`max_session_hours` 只結束它的授權（它的訊息帶給 Agent 的權限）：在上述任一情況發生前，session 仍保持登入，管理員頁面和下方的「直接套用」都還能用。
+- **確認待處理的設定變更（AGEND-122）。** 這個選項開啟且 `loopback_only` 關閉時，named-link 管理員 session 可以按「直接套用」確認待處理的變更；確認者被要求輸入驗證碼時除外（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。這是設定角色，每次請求都會重新檢查。它不看這個 session 的授權，帳號一旦不再是該連線的管理員就會結束。從來不能透過公開連結提出的設定，現在仍然不能。
 
 **透過臨時公開連結的網頁授權（#1939 §0.3），自 #2819 起預設開啟。** `/web` 開出的臨時公開連結（quick tunnel，`*.trycloudflare.com`）上的 session 也能透過帳號的確認卡授權，除非設定 `web.verified_authority.quick_link: false`。預設值本身不會授予任何權限：每個 session 仍須由帳號在私訊中確認。
 - **哪些請求算數。** 所有不是 named 的 gateway 請求，只依監聽端判定；任何 header 都無法設定或改變。session 必須屬於目前這次開放，而每個 quick 網址都是新的一次。
 - **重新開啟**（從 `false` 改成 `true` 或移除這個鍵）和其他被擋下的設定變更一樣，且不能透過公開連結修改：已登入的管理員可從任何裝置按「直接套用」確認，確認者自己開啟了「要我的驗證碼」開關時，則用他自己的驗證碼，從另一台裝置確認會發 Notice（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）。依目前生效的值判斷（沒設定代表預設的開；`true`／`false` 以外的值視為關）。經臨時連結進來的 session 只有在這個選項開啟時才能確認；固定連結與 `named_link` 也一樣。每次開啟（包括第一次）都會在同一次寫入中移動撤銷世代：到目前為止給出的所有授權都會結束，瀏覽器需要重新確認。從未設定這個鍵的 fleet，更新到 #2819 後第一次啟動時也是如此。
 - **關閉**立即生效，所有 quick-link session 的回執都會視為無（`downgraded: quick_link_off`），那些 session 的授權也會被刪除。再開啟會推進撤銷 epoch，那些回執不會回來。
 - **`loopback_only`** 仍然優先。
-- **開啟期間接受的風險。** quick 網址是網際網路上的公開位址：任何拿到它的人都能到登入頁。屏障和固定網域相同：私下傳給允許帳號的登入碼，以及該帳號對這個 session 的確認。Cloudflare 的 quick tunnel 服務終止 TLS，看得到流量，包括 session cookie；AgEnD 啟動 quick tunnel 時前面沒有任何驗證。已授權的 quick-link session 的 cookie 若被盜，在以下任一情況前都能從任何地方重播：
+- **開啟期間接受的風險。** quick 網址是網際網路上的公開位址：任何拿到它的人都能到登入頁。屏障和固定網域相同：私下傳給允許帳號的登入碼，以及該帳號對這個 session 的確認。Cloudflare 的 quick tunnel 服務終止 TLS，看得到流量，包括 session cookie；AgEnD 啟動 quick tunnel 時前面沒有任何驗證。quick-link 管理員 session 的 cookie 若被盜，在以下任一情況結束這個 session 之前，都能從任何地方重播：
   - 公開工作階段所設定的閒置或存續時間上限；
-  - `max_session_hours`；
   - 通知卡上的「不是我」；
   - `/web revoke`；
   - 按「關閉」或連結到期；
-  - 關閉選項。
-- **quick-link session 永遠不能作為自行確認待處理設定變更的授權。**
+  - 輪替網頁 token（`agend web-token rotate`）。
+
+  關閉選項會立即結束這個 session 的授權和它的「直接套用」。`max_session_hours` 只結束它的授權：在上述任一情況發生前，session 的管理員頁面和「直接套用」都還能用。
+- **確認待處理的設定變更（AGEND-122）。** quick-link 管理員 session 按「直接套用」確認的條件與上方固定網域相同，只是改看這個選項而不是 `named_link`。
 
 **登入並未保護所有本機 HTTP 讀取。** 任何能連到 listener 並帶允許 `Host` 的人，都能讀取 `/view` 及其 GET API，包括 `/api/pane/<instance>`、個人資料、頭像與排序。Listener 只綁定 `127.0.0.1`，但這仍然包括：
 - 本機的其他使用者與程式；

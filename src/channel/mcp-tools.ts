@@ -127,6 +127,8 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Ask another instance a question and expect a reply. Wrapper around send_to_instance with request_kind=query and requires_reply=true."],
   ["delegate_task", schemas.DelegateTaskArgs,
     "Delegate a task to another instance and expect a result report back. Supports steer=true for a mid-turn supplement. Optional forwards grants explicit read-only access to delivered references you can read; mentions grant nothing. Wrapper around send_to_instance with request_kind=task and requires_reply=true."],
+  ["hub_owner_note", schemas.HubOwnerNoteArgs,
+    "Use hub_owner_note to leave your owner a text note of up to 1,000 characters while answering a Hub question. AgEnD sends it after the turn ends, even if the answer fails or is cancelled. A new note replaces the previous one. Write your own summary and leave out private Hub details."],
   ["report_result", schemas.ReportResultArgs,
     "Report results back to an instance that delegated a task or asked a question. Wrapper around send_to_instance with request_kind=report."],
   ["delivery_status", schemas.DeliveryStatusArgs,

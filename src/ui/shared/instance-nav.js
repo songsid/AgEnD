@@ -168,7 +168,7 @@ export function filterSidebar(groupNames, instByGroup, rosterByName, query, labe
 export function instanceTooltip(it) {
   const context = it.context_pct != null && Number.isFinite(it.context_pct) ? `${Math.round(Math.min(100, Math.max(0, it.context_pct)))}%` : tn("tooltipUnavailable");
   const status = it.startup_phase === "queued" ? t("app.statusQueued") : it.startup_phase === "starting" ? t("app.statusStarting")
-    : STATUS_KEYS[it.status] ? tn(STATUS_KEYS[it.status]) : it.status || tn("statusUnknown");
+    : it.status === "paused" && it.quota_paused ? tn("statusQuotaPaused") : STATUS_KEYS[it.status] ? tn(STATUS_KEYS[it.status]) : it.status || tn("statusUnknown");
   const line = (key, value) => tn(key, { value });
   const lines = [];
   const name = nameOf(it);
@@ -472,6 +472,7 @@ export function avatarOf(it) {
 }
 /** The status dot on the avatar: needs you, crashed, paused, stopped, looks stuck, working, idle — colour AND a label. */
 export function dotState(it, exec, awaiting) {
+  if (it?.status === "paused" && it.quota_paused) return "quota";
   if (awaiting != null) return "needs";
   if (it?.startup_phase === "queued") return "queued";
   if (it?.startup_phase === "starting") return "starting";
@@ -481,6 +482,7 @@ export function dotState(it, exec, awaiting) {
   return exec === "stuck" ? "stuck" : exec === "working" ? "working" : "idle";
 }
 const DOT = {
+  quota: ["warn", () => tn("statusQuotaPaused")],
   queued: ["off", () => t("app.statusQueued")], starting: ["busy", () => t("app.statusStarting")],
   needs: ["warn", () => t("app.needsYou")], crashed: ["bad", () => t("app.statusCrashed")], paused: ["off hollow", () => t("app.statusPaused")],
   stopped: ["off", () => t("app.statusStopped")], stuck: ["warn", () => t("app.statusStuck")], working: ["busy", () => t("app.statusWorking")],

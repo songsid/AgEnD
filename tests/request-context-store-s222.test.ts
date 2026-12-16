@@ -179,3 +179,10 @@ it("S-230 observes raw and scoped inserts once, after their complete owned admis
   scoped.admitWithRequestContext(input(), context(), binding()); scoped.admitWithRequestContext(input(), context(), binding());
   expect(observed).toHaveBeenCalledTimes(1);
 });
+it("S-406 (Fable #5307): admitWith is a legacy admission too — it cannot reuse a request-context operation, and runs no step", () => {
+  const box = open(); box.admitWithRequestContext(input(), context(), binding());
+  const then = vi.fn();
+  expect(() => box.admitWith(input(), then)).toThrow(/required for scoped retry/);
+  expect(() => box.admitWith({ ...input(), operationId: "different-op" }, then)).toThrow(/required for scoped retry/);
+  expect(then).not.toHaveBeenCalled();
+});

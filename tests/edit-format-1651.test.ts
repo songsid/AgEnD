@@ -59,9 +59,9 @@ describe("Discord: always Markdown, so an edit is what it was", () => {
     (adapter as unknown as { _fetchTextChannel(id: string): Promise<unknown> })._fetchTextChannel = async () => ({
       messages: { fetch: async () => ({ edit: async (body: unknown) => { edits.push(body); } }) },
     });
-    await adapter.editMessage("g1", "m1", "**bold**", "t1", { format: "markdown" });
-    await adapter.editMessage("g1", "m1", "**bold**", "t1", { format: "html" });
-    await adapter.editMessage("g1", "m1", "**bold**", "t1");
+    await adapter.editMessage("g1", "2".repeat(17), "**bold**", "t1", { format: "markdown" });
+    await adapter.editMessage("g1", "2".repeat(17), "**bold**", "t1", { format: "html" });
+    await adapter.editMessage("g1", "2".repeat(17), "**bold**", "t1");
     expect(edits).toEqual(["**bold**", "**bold**", "**bold**"]);
   });
 });

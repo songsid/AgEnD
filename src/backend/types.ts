@@ -810,6 +810,10 @@ export interface CliBackend {
    * `…`), the envelope's trailing message_id never reaches the screen; the lead marker does. Only with a readable box.
    */
   readTakenMarkers?(pane: string): string[];
+
+  /** A readerless CLI can still prove an owned human write from its newest
+   * submitted bubble and empty busy composer. Never authorizes a retry. */
+  confirmsHumanSubmission?(pane: string, wire: string): boolean;
   /**
    * #5068: a busy hand-off (supportsQueuedInput) only into a positively empty box: whatever is typed there would go into
    * the queue with the paste on the one Enter (muse). Checked when the hand-off is chosen and on the last capture

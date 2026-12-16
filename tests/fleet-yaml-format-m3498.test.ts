@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import yaml from "js-yaml";
+import { NativeHostMonitoring } from "../src/host-monitoring-platform.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { parseDocument } from "yaml";
 import { stringifyFleetYaml } from "../src/fleet-yaml-stringify.js";
@@ -23,14 +24,16 @@ function fixture(monitoring = "") {
 it.each(["", "monitoring:\n  enabled: false  # keep aligned comment\n"])("startup additions preserve every existing line and beta.16 readability (%s)", async monitoring => {
   const { fm, path, source } = fixture(monitoring);
   try {
+    vi.spyOn(NativeHostMonitoring.prototype, "host").mockReturnValue({ cpu: { value: null }, memory: { value: null } });
+    vi.spyOn(NativeHostMonitoring.prototype, "disks").mockReturnValue({ result: Promise.resolve({ volumes: [] }), stopped: Promise.resolve(), cancel() {} });
     (fm as any).startHostMonitoringRuntime();
     const result = readFileSync(path, "utf8");
     const oldLines = source.split("\n").slice(0, -1), newLines = result.split("\n");
     // Only added keys: no existing line may be reformatted, including odd but valid whitespace.
     expect(newLines.slice(0, oldLines.length)).toEqual(oldLines);
     const saved = yaml.load(result) as any;
-    expect(saved.monitoring).toEqual({ enabled: false, agent_footprint: false });
-    expect(beta16(saved.monitoring)).toEqual({ enabled: false, agent_footprint: false });
+    expect(saved.monitoring).toEqual({ enabled: monitoring === "", agent_footprint: false });
+    expect(beta16(saved.monitoring)).toEqual({ enabled: monitoring === "", agent_footprint: false });
     expect(saved.defaults.systemPrompt).toBe(long);
     expect(saved.unknown_extension).toEqual({ compact: true, items: ["one", "two"] });
     fm.saveFleetConfig();
