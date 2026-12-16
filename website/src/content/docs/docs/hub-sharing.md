@@ -24,7 +24,7 @@ To use **Paste a list**, an administrator must turn on **Administration → Peop
 
 In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 names, accounts or emails separated by commas, semicolons, tabs or line breaks. Choose **Find these people**. Unique exact matches are ticked. Check partial matches yourself, distinguish namesakes by department when shown or confirm the account when it is absent, and correct entries that were not found. Choose **Add N people** when the selection is right. When allowing someone to ask, finish with **Apply**.
 
-![Review of pasted people showing exact matches, choices for ambiguous names and unresolved entries.](/AgEnD/assets/hub-sharing/paste.en.png)
+<img src="/AgEnD/assets/hub-sharing/paste.en.png" width="818" height="783" alt="Review of pasted people showing exact matches, choices for ambiguous names and unresolved entries." loading="lazy">
 
 ## Pause or stop sharing
 
@@ -46,7 +46,7 @@ Use **Administration → Roles and permissions** to review roles, assign people 
 
 Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
 
-![People picker for the allowed list, with the candidate matches shown before anyone is added.](/AgEnD/assets/hub-sharing/allowed.en.png)
+<img src="/AgEnD/assets/hub-sharing/allowed.en.png" width="860" height="1081" alt="People picker for the allowed list, with the candidate matches shown before anyone is added." loading="lazy">
 
 ## Optional apps and personal agents
 

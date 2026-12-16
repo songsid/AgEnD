@@ -47,20 +47,20 @@ const docsBase = '/AgEnD';
     </div>
 
     <!-- Badge -->
-    <p class="text-sm text-text-muted">{t(locale, 'hero.badges')}</p>
+    <p class="text-sm text-text-secondary">{t(locale, 'hero.badges')}</p>
   </div>
 
   <!-- 2.2 Hero image -->
   <div class="relative z-10 mt-12 w-full max-w-5xl mx-auto px-4">
     <img
       src="/AgEnD/assets/readme/hero-dark.webp"
-      alt="The AgEnD web dashboard showing six agents with their status, a chat with a table, code blocks and a chosen reply button, and the same conversation on a phone beside it. Made-up demo data."
-      class="w-full rounded-2xl shadow-2xl border border-border"
+      alt={t(locale, 'hero.alt')}
+      class="mx-auto w-full max-w-[880px] h-auto"
       width="880"
-      height="550"
+      height="495"
       loading="eager"
-      style="max-height: 55vw; object-fit: cover; object-position: top;"
     />
+    {locale === 'zh-tw' && <small class="block mt-2 text-center text-text-secondary">{t(locale, 'imageFallback')}</small>}
   </div>
 
   <!-- Scroll indicator -->

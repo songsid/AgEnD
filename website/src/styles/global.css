@@ -7,7 +7,7 @@
   --color-border: #30363d;
   --color-text-primary: #f0f6fc;
   --color-text-secondary: #8b949e;
-  --color-text-muted: #484f58;
+  --color-text-muted: #8b949e;
   --color-accent: #2AABEE;
   --color-accent-dim: rgba(42, 171, 238, 0.1);
   --color-success: #7ee787;
@@ -22,6 +22,11 @@
   html {
     font-family: var(--font-family-sans);
   }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
 }
 
 /* Dot grid background for hero */

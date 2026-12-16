@@ -37,7 +37,7 @@ The steps, in order, are in [Upgrading from 2.2 to 2.3](upgrade-2.3.md). In shor
 
 ### Task board (Fleet › Tasks)
 
-<p align="center"><img src="assets/whats-new-2.3/task-board.webp" width="760" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question, “Which scores count: ranked games only?”."></p>
+<p align="center"><img src="assets/whats-new-2.3/task-board.webp" width="760" height="536" alt="The task board, with made-up demo data: the Leaderboard project with one card each in To do, In progress and Blocked; the blocked card shows its question, “Which scores count: ranked games only?”."></p>
 
 - The board has projects, main tasks (`M-n`) and subtasks (`S-n`). A main task follows its subtasks' progress. You can use dependencies, comments and history, drag cards, and filter. Public links are read-only.
 - Agents are told when a card is assigned, sent back, answered, commented on, confirmed or cancelled. Changes made within 10 seconds are combined into one message.
@@ -55,7 +55,7 @@ The steps, in order, are in [Upgrading from 2.2 to 2.3](upgrade-2.3.md). In shor
 
 ### Office view
 
-<p align="center"><img src="assets/whats-new-2.3/office.webp" width="760" alt="The Office view, with made-up demo data: a pixel-art office with rooms called Work, Lounge, Help desk and Nap corner; the desks are free and three demo agents wait in the Lounge, one asking “Anything for me?”."></p>
+<p align="center"><img src="assets/whats-new-2.3/office.webp" width="760" height="442" alt="The Office view, with made-up demo data: a pixel-art office with rooms called Work, Lounge, Help desk and Nap corner; the desks are free and three demo agents wait in the Lounge, one asking “Anything for me?”."></p>
 
 - **Fleet → Org chart → Office** is a third view next to Canvas and List. It draws the fleet as a small pixel office: each team is a room and each agent has a desk.
 - You can see what each agent is doing. Working agents type, idle agents drink tea, paused agents sleep, and agents that need you raise a hand. Messages travel along the corridors between desks.
@@ -64,7 +64,7 @@ The steps, in order, are in [Upgrading from 2.2 to 2.3](upgrade-2.3.md). In shor
 
 ### Chat
 
-<p align="center"><img src="assets/whats-new-2.3/chat-sending.webp" width="460" alt="A message in the web chat, “Deploy the demo build to staging”, marked “Sending…” while it is on its way."></p>
+<p align="center"><img src="assets/whats-new-2.3/chat-sending.webp" width="460" height="100" alt="A message in the web chat, “Deploy the demo build to staging”, marked “Sending…” while it is on its way."></p>
 
 - **Reply to a message.** Hover and press ↩, right-click, swipe left or long-press on a phone, or press **R**.
 - **Native replies.** A reply sent from the web to a message that came from Discord or Telegram is posted there as a native reply to that message.
@@ -84,7 +84,7 @@ The steps, in order, are in [Upgrading from 2.2 to 2.3](upgrade-2.3.md). In shor
 
 ### Usage panel
 
-<p align="center"><img src="assets/whats-new-2.3/usage-compact.webp" width="300" alt="The usage panel in compact mode, with made-up demo data: five accounts across Claude, Codex and Kiro, each with its plan and one bar per window."></p>
+<p align="center"><img src="assets/whats-new-2.3/usage-compact.webp" width="300" height="525" alt="The usage panel in compact mode, with made-up demo data: five accounts across Claude, Codex and Kiro, each with its plan and one bar per window."></p>
 
 - A **Full / Compact** switch sits by the title. Compact groups rows by provider, a few lines per account: the account name, plan and reset time, then a bar and a percentage for its shorter and longer window where it has them (under two days, such as 5 hours, and two days or more, such as a week or a month). Antigravity gets a line per quota pool. Your choice syncs to all your devices.
 - Each Claude sign-in has its own row: the default account and every credential profile. When a quota is used up, the row shows 100% and the reset time. When the account is rate-limited, it shows "Rate limited".

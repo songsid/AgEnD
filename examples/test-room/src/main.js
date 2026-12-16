@@ -296,9 +296,16 @@ function openMenu(id, at) {
   ui.menu.dataset.who = id;
   const r = canvas.getBoundingClientRect(), sr = ui.stage.getBoundingClientRect();
   const left = view.ox + at.x * view.s + (r.left - sr.left), top = view.oy + at.y * view.s + (r.top - sr.top);
-  ui.menu.style.left = `${Math.min(Math.max(4, left + 12), sr.width - 170)}px`;
-  ui.menu.style.top = `${Math.min(Math.max(4, top - 60), sr.height - 260)}px`;
-  ui.menu.hidden = false;
+  showPopover(ui.menu, left + 12, top - 60);
+}
+
+function showPopover(panel, left, top) {
+  panel.hidden = false;
+  panel.style.left = "4px";
+  panel.style.top = "4px";
+  const { width, height } = ui.stage.getBoundingClientRect();
+  panel.style.left = `${Math.max(4, Math.min(left, width - panel.offsetWidth - 4))}px`;
+  panel.style.top = `${Math.max(4, Math.min(top, height - panel.offsetHeight - 4))}px`;
 }
 
 function openGifts(id) {
@@ -314,10 +321,9 @@ function openGifts(id) {
     ui.gifts.append(b);
     showGestureButton(b);
   }
-  ui.gifts.style.left = ui.menu.style.left;
-  ui.gifts.style.top = ui.menu.style.top;
+  const { offsetLeft, offsetTop } = ui.menu;
   ui.menu.hidden = true;
-  ui.gifts.hidden = false;
+  showPopover(ui.gifts, offsetLeft, offsetTop);
 }
 
 // ── Talking: the host's docked dialogue (face) or phone; the scene marks who is talked to ──

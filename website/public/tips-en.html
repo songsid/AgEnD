@@ -10,17 +10,18 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
-    :root { color-scheme: dark; --bg:#0d1117; --surface:#161b22; --raised:#1c2129; --border:#30363d; --text:#f0f6fc; --secondary:#8b949e; --muted:#6e7681; --accent:#2aabee; --accent-dim:rgba(42,171,238,.1); }
+    :root { color-scheme: dark; --bg:#0d1117; --surface:#161b22; --raised:#1c2129; --border:#30363d; --text:#f0f6fc; --secondary:#8b949e; --muted:var(--secondary); --accent:#2aabee; --accent-dim:rgba(42,171,238,.1); }
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
     body { margin:0; background:var(--bg); color:var(--text); font-family:Inter,"Noto Sans TC",system-ui,sans-serif; line-height:1.65; }
     body::before { content:""; position:fixed; inset:0; pointer-events:none; opacity:.22; background-image:radial-gradient(circle,var(--border) 1px,transparent 1px); background-size:24px 24px; mask-image:linear-gradient(to bottom,black,transparent 42rem); }
-    a { color:inherit; }
+    a { color:inherit; display:inline-flex; align-items:center; min-height:44px; min-width:44px; border-radius:8px; }
+    a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     nav { position:sticky; top:0; z-index:10; height:64px; border-bottom:1px solid rgba(48,54,61,.7); background:rgba(13,17,23,.86); backdrop-filter:blur(14px); }
     .nav-inner { max-width:1152px; height:100%; margin:auto; padding:0 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
     .brand { color:var(--accent); font:700 18px/1 "JetBrains Mono",monospace; text-decoration:none; }
     .nav-actions { display:flex; align-items:center; gap:12px; font-size:14px; color:var(--secondary); }
-    .nav-actions a { text-decoration:none; border:1px solid var(--border); border-radius:10px; padding:6px 11px; transition:.2s ease; }
+    .nav-actions a { text-decoration:none; border:1px solid var(--border); padding:6px 11px; transition:.2s ease; }
     .nav-actions a:hover { color:var(--text); border-color:var(--secondary); }
     main { position:relative; max-width:1152px; margin:auto; padding:72px 24px 96px; }
     .hero { max-width:780px; margin-bottom:64px; }
@@ -28,7 +29,7 @@
     h1 { margin:13px 0 16px; font-size:clamp(42px,7vw,72px); line-height:1.02; letter-spacing:-.045em; }
     .hero p { color:var(--secondary); font-size:18px; margin:0; }
     .jump-links { display:flex; flex-wrap:wrap; gap:10px; margin-top:28px; }
-    .jump-links a { text-decoration:none; color:var(--secondary); background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:7px 13px; font-size:13px; }
+    .jump-links a { text-decoration:none; color:var(--secondary); background:var(--surface); border:1px solid var(--border); padding:7px 13px; font-size:13px; }
     .jump-links a:hover { color:var(--accent); border-color:var(--accent); }
     .tips-section { margin-top:72px; }
     .section-heading { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-bottom:20px; border-bottom:1px solid var(--border); margin-bottom:20px; }
@@ -36,10 +37,10 @@
     .section-heading p { margin:0; color:var(--secondary); }
     .level-count { white-space:nowrap; color:var(--muted); font:500 13px/1.4 "JetBrains Mono",monospace; }
     .tips-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-    .tip-card { position:relative; display:grid; grid-template-columns:64px 1fr; gap:14px; align-items:start; padding:18px; background:rgba(22,27,34,.94); border:1px solid var(--border); border-radius:14px; transition:transform .2s ease,border-color .2s ease; }
+    .tip-card { position:relative; display:grid; grid-template-columns:64px 1fr; gap:12px; align-items:start; padding:16px; background:rgba(22,27,34,.94); border:1px solid var(--border); border-radius:12px; transition:transform .2s ease,border-color .2s ease; }
     .tip-card:hover { transform:translateY(-2px); border-color:var(--accent); }
     .tip-card:target { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-dim); }
-    .tip-id { padding-top:2px; color:var(--accent); font:600 11px/1.5 "JetBrains Mono",monospace; text-decoration:none; }
+    .tip-id { align-items:flex-start; padding-top:2px; color:var(--accent); font:600 11px/1.5 "JetBrains Mono",monospace; text-decoration:none; }
     .tip-card p { margin:0; color:#d8dee4; font-size:14px; }
     .tags { grid-column:2; display:flex; flex-wrap:wrap; gap:6px; margin-top:2px; }
     .tag { color:var(--secondary); background:var(--raised); border:1px solid var(--border); border-radius:999px; padding:2px 8px; font:500 10px/1.5 "JetBrains Mono",monospace; }

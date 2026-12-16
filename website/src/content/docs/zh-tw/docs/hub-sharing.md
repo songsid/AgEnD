@@ -24,7 +24,7 @@ AgEnD Hub 是實驗性功能，預設關閉。先用組織帳號把自己的 Fle
 
 在可選多人的搜尋框下按「貼上名單」。一次可貼最多 50 個姓名、帳號或 email，用逗號、分號、頓號、定位字元或換行分隔。按「查詢這些人」後，唯一且完全符合的人會自動勾選；部分符合的要自行勾選，同名且有部門資料時請核對部門，沒有時請確認帳號，查無結果的項目可更正後再查。核對完按「新增 N 人」。若正在允許他人提問，最後還要按「套用」。
 
-![逐筆核對查詢結果，可選擇同名者並保留查無結果的項目。](/AgEnD/assets/hub-sharing/paste.zh-TW.png)
+<img src="/AgEnD/assets/hub-sharing/paste.zh-TW.png" width="818" height="783" alt="逐筆核對查詢結果，可選擇同名者並保留查無結果的項目。" loading="lazy">
 
 ## 暫停或停止分享
 
@@ -46,7 +46,7 @@ Agent 那一列的「暫停分享」會立即停止接受新問題。有權限�
 
 在「已連接的 Fleet」可查看 AgEnD 版本與上次連接時間。建議版本可幫助擁有者判斷是否需在自己的電腦更新。到「設定 → 通知」檢查新連接的 Fleet；遇到不認識的連接，核對擁有者後可撤銷。
 
-![允許名單的人員選擇畫面，管理員可在新增前核對對象。](/AgEnD/assets/hub-sharing/allowed.zh-TW.png)
+<img src="/AgEnD/assets/hub-sharing/allowed.zh-TW.png" width="860" height="1081" alt="允許名單的人員選擇畫面，管理員可在新增前核對對象。" loading="lazy">
 
 ## 選用的 App 與個人 Agent
 

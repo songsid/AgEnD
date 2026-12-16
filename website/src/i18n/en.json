@@ -10,6 +10,7 @@
     "notes": "Engineering Notes"
   },
   "hero": {
+    "alt": "The AgEnD web dashboard, with made-up demo data: a sidebar of six agents with their status, a chat with the agent Pixel that shows a table of bundle sizes, a code block, a chosen “Ship it” reply button, an attached report and a usage panel with five AI providers. Beside it, an illustration of a phone showing the same conversation, with the Discord and Telegram logos.",
     "tagline": "Your AI fleet,",
     "taglineAccent": "one chat away.",
     "subtitle": "Agent Engineering Daemon — manage coding agents from Telegram, Discord or the browser. 7 backends, fleet mode, agent collaboration, zero babysitting.",
@@ -325,7 +326,7 @@
         "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\"/></svg>",
         "imgLight": "org-light.webp",
         "imgDark": "org-dark.webp",
-        "alt": "The org chart: the product team (Pixel, Atlas, Quill) and the support team (Sage, Orbit, Comet), each agent with its state. Made-up demo data."
+        "alt": "The org chart shows General above two teams, with a minimap to help you find your way."
       }
     ]
   },
