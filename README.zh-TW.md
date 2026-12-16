@@ -193,7 +193,7 @@ graph LR
 | Claude Code | 2.1.346 |
 | Codex | 0.177.3 |
 | Kiro CLI | 3.10.2 |
-| Antigravity (agy) | 1.5.30 |
+| Antigravity (agy) | 1.5.32 |
 | Grok CLI | 1.0.106 |
 | Muse | 1.4.28-R10562.1 |
 | OpenCode（1.x） | 1.19.6 |
