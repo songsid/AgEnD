@@ -162,6 +162,8 @@ import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
+import { MuseDoorStream } from "./muse-door-stream.js";
+import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
 import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
@@ -5376,7 +5378,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const inChannel = route.adapter !== WEB_ONLY_REPLY_SINK;
         if (!routeToolCall(route.adapter, "reply", args, route.thread, (result, error) => {
           if (error) return failed();
-          void this.showWebReply(agent, args, undefined, identity, { buttons: null, inChannel, replyResult: result,
+          void this.showWebReply(agent, args, undefined, identity, { localReply: false, buttons: null, inChannel, replyResult: result,
             sentAs: inChannel ? { adapterId: route.adapter.id, result } : undefined }).catch(failed);
         })) failed();
       } catch { failed(); }
@@ -6431,6 +6433,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       } catch { return false; }
     });
   }
+  private webPersonTurn(instance: string) {
+    const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
+    return daemon?.scenePersonTurn?.() ?? null;
+  }
   /**
    * The character the current turn of `instance` is with, when one agent plays several characters in a Test Room scene:
    * the one the person's message that started the turn was to (recorded with it only with the scene's talkCharacter
@@ -6439,9 +6445,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * character while a turn is open (character_busy), so every reply of that turn belongs to the one it started with.
    */
   sceneTurnCharacter(instance: string): string | null | undefined {
-    const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
     let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
-    try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { return undefined; }
+    try { turn = this.webPersonTurn(instance); } catch { return undefined; }
     return turn ? this.webChatHistory.findByMessageId(instance, turn.messageId)?.character ?? null : undefined;
   }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
@@ -15969,6 +15974,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private tunnelPurposeLane: TunnelPurposeLane | null = null;
   private previewTunnel: ManagedTunnel | null = null;
   private publicWebLink: PublicWebLink | null = null;
+  private assistantStream?: MuseDoorStream;
+  private getAssistantStream(): MuseDoorStream {
+    if (this.shuttingDown) throw new Error("inbox-unavailable");
+    return this.assistantStream ??= new MuseDoorStream({
+      home: this.dataDir,
+      owned: () => new Set(Object.keys(this.fleetConfig?.instances ?? {})),
+      bindingOk: record => !this.shuttingDown && checkMuseDoorBinding(record, {
+        isOwnerAdmin: (user, adapter) => this.museDoorOwnerCurrent(user, adapter),
+        isSessionLive: handle => !!this.webSessions?.findByHandle(handle),
+      }),
+    });
+  }
+  // Keep recording for disconnected helpers after a restart. Never create a journal for an unused door.
+  private withAssistantStream(use: (stream: MuseDoorStream) => void) {
+    if (this.shuttingDown || !existsSync(join(this.dataDir, "assistant-inbox", "events.sqlite"))) return;
+    try { use(this.getAssistantStream()); }
+    catch { this.logger.warn("Personal assistant inbox unavailable"); }
+  }
+  assistantTokenRevoked(id: string) { this.withAssistantStream(stream => stream.revoke(id)); }
+
   /** #1723: the public link's preview tunnel — a manager and lease of its own, never the fleet's one tunnel lane. */
   private getPreviewTunnel(): ManagedTunnel {
     return this.previewTunnel ??= new ManagedTunnel({ dataDir: join(this.dataDir, PUBLIC_PREVIEW_TUNNEL_DIR),
@@ -16119,6 +16144,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       permitted: owner => this.publicOwnerCurrent(owner),
       reserve: id => this.getTunnelLane().reserve("dashboard", id),
       createGateway: (exposureId, current, open, failed, named) => createPublicWebGateway({ ...named, exposureId, isCurrent: current, isOpen: open, onError: failed,
+        assistant: named ? () => this.getAssistantStream() : undefined,
         dispatch: (req, res) => this.dispatchWebHttp(req, res, this.fleetConfig?.health_port ?? 19280) }),
       revoke: (id, keep) => {
         this.webLoginCodes?.revokeAudience(id);
@@ -21276,7 +21302,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
               inChannel = outAdapter !== WEB_ONLY_REPLY_SINK
                 && this.landedInOwnChannel(instanceName, replyAdapterId, result);
             } catch { /* not known: not the channel's (fail closed), and the bookkeeping below still runs */ }
-            replyBookkeeping = this.afterReplyRouted(instanceName, args, senderSessionName, buttonsView, inChannel, replyAdapterId ? { adapterId: replyAdapterId, result } : undefined, replyIdentity, result)
+            replyBookkeeping = this.afterReplyRouted(instanceName, args, senderSessionName, buttonsView, inChannel, replyAdapterId ? { adapterId: replyAdapterId, result } : undefined, replyIdentity, result, !classicChannelId && !restrictedRoute && (inChannel || outAdapter === WEB_ONLY_REPLY_SINK))
               .catch(err => { this.logger.warn({ err, instanceName }, "Reply bookkeeping failed after confirmed delivery"); });
           } catch (err) {
             this.logger.warn({ err, instanceName }, "Reply delivered but post-delivery bookkeeping failed");
@@ -21385,7 +21411,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return {
       adapter: WEB_ONLY_REPLY_SINK,
       delivered: (args: Record<string, unknown>, result: unknown) => {
-        void this.afterReplyRouted(instance, args, instance, null, false, undefined, identity, result);
+        void this.afterReplyRouted(instance, args, instance, null, false, undefined, identity, result, true);
       },
     };
   }
@@ -21396,7 +21422,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result => { void this.afterReplyRouted(instance, args, instance, null, false, undefined, identity, result); };
   }
 
-  private afterReplyRouted(instanceName: string, args: Record<string, unknown>, senderSessionName?: string, buttons: ReplyButtonsView | null = null, inChannel = false, sentAs?: { adapterId: string; result: unknown }, identity: WebChatIdentity = this.webChatIdentity(instanceName), replyResult: unknown = sentAs?.result): Promise<void> {
+  private afterReplyRouted(instanceName: string, args: Record<string, unknown>, senderSessionName?: string, buttons: ReplyButtonsView | null = null, inChannel = false, sentAs?: { adapterId: string; result: unknown }, identity: WebChatIdentity = this.webChatIdentity(instanceName), replyResult: unknown = sentAs?.result, localReply = false): Promise<void> {
     // A reply is NOT proof the turn is over (#410) — but it is not proof of
     // more work either. Split the difference: an instance that is clearly
     // idle loses the button now; one that looks busy keeps it (re-posted
@@ -21417,11 +21443,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (isClassic) {
       ClassicChannelManager.logMessage(instanceName, "bot", args.text as string ?? "", new Date());
     }
-    return this.showWebReply(instanceName, args, senderSessionName, identity, { buttons, inChannel, sentAs, replyResult });
+    return this.showWebReply(instanceName, args, senderSessionName, identity, { buttons, inChannel, sentAs, replyResult, localReply });
   }
 
   private async showWebReply(instanceName: string, args: Record<string, unknown>, senderSessionName: string | undefined,
-    identity: WebChatIdentity, delivery?: { buttons: ReplyButtonsView | null; inChannel: boolean;
+    identity: WebChatIdentity, delivery?: { localReply: boolean; buttons: ReplyButtonsView | null; inChannel: boolean;
       sentAs?: { adapterId: string; result: unknown }; replyResult?: unknown }): Promise<void> {
     const { buttons, inChannel, sentAs, replyResult } = delivery ?? {};
     // AGEND-181: the id the reply call returned (also on a fleet with no adapter: web-only), the row's anchor.
@@ -21447,6 +21473,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // turn is the one the person's message to that character started — the dashboard keeps it in that conversation.
     // A reply that quotes a kept message (reply_to) is in that message's conversation; else in the current turn's.
     const character = (quotedRow ? quotedRow.character : this.sceneTurnCharacter(instanceName)) ?? undefined;
+    // A plain web chat also has a person turn. Only a Test Room input carries the room marker.
+    let notify = false;
+    if (delivery?.localReply && !character && (!senderSessionName || senderSessionName === instanceName)) {
+      try { notify = !this.webPersonTurn(instanceName)?.testRoom; }
+      catch { /* an uncertain origin never emits a notice */ }
+    }
     // #1774: the instance this reply is for — removed while its files were being copied (a same-name replacement
     // registered meanwhile included), the reply is no longer its to show: no chat made again, none of the new one's
     // touched, and the copies made for it go. A replacement's own replies are its own.
@@ -21470,7 +21502,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         ...(typeof returned === "string" && returned ? { anchor: returned } : {}),   // AGEND-181: what the reply call returned
         ...(character ? { character } : {}),
         ...(reserved !== undefined ? { reserved } : {}), // #1774
-      });
+      }, notify);
     };
     const before = this.webReplyOrder.get(instanceName);
     // #1774: a removal of this instance still going decides whether a reply sent before it began is shown — it waits.
@@ -23541,6 +23573,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.clearNoncePromptsForInstance(name);
       // #1774: removed — its replies still copying their files are no one's to show, replaced or not (a failed removal
       // throws above: its replies stay its own).
+      this.withAssistantStream(stream => stream.removed(name));
       this.webChatRemovals.set(name, { below: removedBelow, ...(removedDaemon !== undefined ? { daemon: removedDaemon } : {}) });
     } finally {
       if (this.webChatRemovalsPending.get(name) === removalPending) this.webChatRemovalsPending.delete(name);
@@ -31602,7 +31635,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       ...(before !== null ? { before } : {}) });
   }
 
-  emitSseEvent(event: string, data: unknown): void {
+  emitSseEvent(event: string, data: unknown, localReply = false): void {
     // S-351: a status event is a change notice: the frame itself is built once per burst (markStatusDirty).
     if (event === "status") { this.markStatusDirty(); return; }
     // #4945 review: any other live event may move what the status shows (an instance's working state, its last reply, an
@@ -31645,6 +31678,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         compaction: m.compaction,                        // M-4428 PR3: a compaction line (status only)
         before: m.before,                                // … and the row it stands before
       });
+      if (localReply && recorded.role === "agent") this.withAssistantStream(stream => stream.record(recorded));
       // A sending page's own id for its pending bubble rides on the live copy only: never recorded, never replayed.
       const clientId = typeof (data as { clientId?: unknown }).clientId === "string" ? (data as { clientId: string }).clientId : "";
       broadcastSseEvent(this.sseClients, event, clientId ? { ...recorded, clientId } : recorded, onError, this.webChatHistory.cursorOf(recorded));
@@ -35303,6 +35337,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // because we asked it to. Set synchronously — doStopAll runs to its first
     // await in the same tick as the signal handler, so no event can slip in.
     this.shuttingDown = true;
+    this.assistantStream?.close();
+    this.assistantStream = undefined;
     if (this.requestContextDrainTimer) clearTimeout(this.requestContextDrainTimer);
     this.requestContextDrainTimer = undefined;
     if (this.requestContextCollectionTimer) clearInterval(this.requestContextCollectionTimer);

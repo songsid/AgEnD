@@ -203,8 +203,10 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
  * M-4320 (#5053): the Fleet's Muse door — one MCP route for a bound owner
  * token. Passed on the fixed (named) link only; the quick tunnel refuses it.
  */
+const INBOX_PATH = "/mcp/fleet/events";
+const TICKET_PATH = "/mcp/fleet/events/ticket";
 export function isPublicMuseDoorRoute(method: string, path: string): boolean {
-  return method === "POST" && path === "/mcp/fleet";
+  return method === "POST" && (path === "/mcp/fleet" || path === TICKET_PATH);
 }
 /**
  * M-4320 (#5053): the door's token routes ride the fixed link only (named
@@ -298,6 +300,11 @@ function isPublicPrivilegedSettingsRoute(method: string, path: string): boolean 
   return false;
 }
 
+function assistantHeaders(req: IncomingMessage) {
+  return req.headers.origin === undefined && req.headers.cookie === undefined
+    && req.headersDistinct.host?.length === 1 && req.headersDistinct.authorization?.length === 1;
+}
+
 export interface PublicGateway {
   readonly server: Server;
   readonly readinessMarker: string;
@@ -312,6 +319,7 @@ export function createPublicWebGateway(opts: {
   isCurrent(): boolean;
   isOpen(): boolean;
   dispatch(req: IncomingMessage, res: ServerResponse): void;
+  assistant?: () => Pick<import("./muse-door-stream.js").MuseDoorStream, "ticket" | "upgrade">;
   onError?(): void;
   create?: typeof createServer;
   /** Tests: the connection limits (PUBLIC_GATEWAY_MAX_SOCKETS, _QUEUE, _WAIT_MS). */
@@ -375,6 +383,16 @@ export function createPublicWebGateway(opts: {
       if (!named && isPublicMuseDoorRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       if (!named && isPublicMuseDoorSettingsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
+      if (url.pathname === TICKET_PATH) {
+        if (!named || host.endsWith(".trycloudflare.com") || !opts.assistant || raw !== TICKET_PATH || req.method !== "POST") return reject(res, 404);
+        if (!assistantHeaders(req)) return reject(res, 403);
+        const expected = host;
+        const timer = setTimeout(() => req.destroy(), PUBLIC_GATEWAY_RECEIVE_MS);
+        res.once("close", () => clearTimeout(timer));
+        void opts.assistant().ticket(req, res, { exposureId: opts.exposureId,
+          isCurrent: () => host === expected && opts.isCurrent() && opts.isOpen() });
+        return;
+      }
       opts.dispatch(req, res);
     } catch {
       if (!res.headersSent) reject(res, 400); else res.destroy();
@@ -400,8 +418,17 @@ export function createPublicWebGateway(opts: {
     socket.once("close", () => { clearTimeout(entry.timer); const i = waiting.indexOf(entry); if (i >= 0) waiting.splice(i, 1); });
     waiting.push(entry);
   });
-  // Upgrades are never accepted, but they still leave HTTP's ordinary connection accounting.
-  server.on("upgrade", (_req, socket) => socket.destroy());
+  // Only the exact fixed-link inbox may leave HTTP. Upgraded sockets still occupy gateway slots.
+  server.on("upgrade", (req, socket, head) => {
+    try {
+      if (!opts.assistant || !opts.hostname || !host || host.endsWith(".trycloudflare.com") || publicTunnelHostname(opts.hostname) !== host
+        || !opts.isCurrent() || !opts.isOpen() || req.headers.host !== host || req.method !== "GET"
+        || req.url !== INBOX_PATH || req.headers.upgrade?.toLowerCase() !== "websocket"
+        || !assistantHeaders(req) || req.headers["transfer-encoding"] !== undefined
+        || req.headers["content-length"] !== undefined) return socket.destroy();
+      opts.assistant().upgrade(req, socket, head, opts.exposureId);
+    } catch { socket.destroy(); }
+  });
   server.on("connect", (_req, socket) => socket.destroy());
   server.on("clientError", (_err, socket) => socket.destroy());
   server.on("error", () => { host = null; opts.onError?.(); });

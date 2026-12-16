@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,6 +23,19 @@ beforeEach(() => {
 afterEach(() => { inbox.close(); rmSync(dir, { recursive: true, force: true }); });
 
 describe("personal assistant reply inbox", () => {
+  it.each(["directory", "file", "link"])("refuses unsafe journal %s on reopen", mode => {
+    if (mode === "directory") chmodSync(join(dir, "assistant-inbox"), 0o750);
+    if (mode === "file") chmodSync(file, 0o640);
+    if (mode === "link") linkSync(file, join(dir, "second"));
+    expect(() => new MuseDoorInbox(dir)).toThrow("inbox-unavailable");
+  });
+
+  it("does not record to a selection that lost another member", () => {
+    const initial = inbox.select(token, ["A", "B"], owned);
+    expect(inbox.record("fleet", reply(1), new Set(["A"]))).toEqual([]);
+    expect(inbox.replay(token, initial, owned)).toMatchObject({ high: 0, events: [] });
+  });
+
   it("starts empty, deduplicates, and resumes independently from each durable checkpoint after reopen", () => {
     expect(inbox.record("fleet", reply(1), owned)).toEqual([]);
     const initial = inbox.select(token, ["B", "A"], owned);
