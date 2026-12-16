@@ -143,13 +143,14 @@ function agyRetryPromptActive(pane: string): boolean {
   return fence === null;
 }
 
-// M-4646: agy 1.5.32's subagent approval. The option labels are in that binary's string table, and its changelog
-// resets the selection and waits before accepting a key when a pending approval rotates in. The live rows have not
-// been captured (the account is rate-limited), so this match is the labels themselves: an allow row and "No, deny
-// access" on their own rows near the bottom, outside a code fence. An unselected option is indented two columns,
-// the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. AgEnD sends no key.
-const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?Yes, allow (?:once|for this task|for this conversation)[ \t]*$/;
-const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?No, deny access[ \t]*$/;
+// M-4646: agy 1.5.32's approval. The binary's string table has several allow and deny families (a tool call, a
+// command, a URL, and the always-allow / always-deny rows). Its changelog resets the selection and waits before
+// accepting a key when a pending approval rotates in. The live rows have not been captured (the account is
+// rate-limited), so a row matches when it starts with one of those families. An unselected option is indented two
+// columns, the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. A
+// copy inside a code fence is ignored. AgEnD sends no key.
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?(?:Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve)/;
+const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?(?:No, and always deny |No, deny|No, decline)/;
 const AGY_PERMISSION_TAIL_ROWS = 12;
 function agyPermissionPromptActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n");
@@ -908,16 +909,17 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
     };
   }
 
-  /** agy 1.5.32's allow-once / deny approval. Never keyed: the person chooses in the pane. */
+  /** agy 1.5.32's approval families. Never keyed: the person chooses in the pane. */
   private permissionHoldDialog(): RuntimeDialog {
     return {
-      pattern: /Yes, allow once|Yes, allow for this task|Yes, allow for this conversation|No, deny access/,
+      // The same families as the row matchers. This is only the prefilter; agyPermissionPromptActive is the gate.
+      pattern: /Yes, allow |Yes, and always allow |Yes, grant permission|Yes, approve|No, and always deny |No, deny|No, decline/,
       isActive: agyPermissionPromptActive,
       keys: [],
       holdOnly: true,
       blocksDelivery: true,
       inputBlocked: true,
-      description: "Antigravity is asking whether to allow a tool call — waiting for a person",
+      description: "Antigravity is asking for permission — waiting for a person",
     };
   }
 
