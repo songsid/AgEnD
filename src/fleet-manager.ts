@@ -38193,17 +38193,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
     const now = Date.now();
     if ((!this.goBackOfferCache || now - this.goBackOfferCache.at > 600_000) && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
-      try {
-        const view = webGoBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false }));
-        // The setup's reason whatever the offer: the page shows it only while no step back is offered.
-        const path = this.previousUpdatePathNow();
-        this.goBackOfferCache = { view: path ? { ...view, previousPath: path } : view, at: now };
-      }
+      try { this.goBackOfferCache = { view: this.goBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
       catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
     }
     const view = this.goBackOfferCache?.view ?? null;
     if (view?.eligible && !(view.eligible.expiresAt > now)) return { eligible: null, unavailable: view.unavailable };
     return view;
+  }
+
+  /** GET /ui/update's Go back view from an offer read (records only, or verified): M-4664 adds why this Fleet updates the
+   *  previous way, only when no step back is offered (an offered one keeps S-327's shape; the step back is the records'). */
+  private goBackView(offer: Parameters<typeof webGoBackView>[0]): ReturnType<typeof webGoBackView> {
+    const view = webGoBackView(offer);
+    const path = view.eligible ? null : this.previousUpdatePathNow();
+    return path ? { ...view, previousPath: path } : view;
   }
 
   /** M-4664: why this Fleet's updates take the previous path (so Go back is never offered), or null. Never throws. */
@@ -38217,7 +38220,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
   private webGoBackChanges(attemptId: string): WebGoBackChanges {
     const offer = readGoBackOffer(this.dataDir);
-    this.goBackOfferCache = { view: webGoBackView(offer), at: Date.now() };       // the verified read replaces the records-only one
+    this.goBackOfferCache = { view: this.goBackView(offer), at: Date.now() };     // the verified read replaces the records-only one
     const entry = offer.eligible.find(e => e.attemptId === attemptId);
     if (!entry) return { ok: false, status: 409, error: "go_back_unavailable" };
     const changed = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));

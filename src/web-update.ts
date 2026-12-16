@@ -139,8 +139,8 @@ export function hostTimeZone(): string | null {
 export interface WebGoBackView {
   eligible: { attemptId: string; from: string; version: string; committedAt: number; expiresAt: number } | null;
   unavailable: string | null;
-  /** M-4664: why this Fleet's updates take the previous path (no trial, so never Go back), or absent when they don't. The
-   *  page names it only while no step back is offered. */
+  /** M-4664: why this Fleet's updates take the previous path (no trial, so never Go back): only with no step back offered,
+   *  and absent when its updates run as trials. */
   previousPath?: PreviousUpdatePath;
 }
 
