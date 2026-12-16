@@ -1,4 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import { randomUUID } from "node:crypto";
+import { OwnerAppControl, ownerAppSocketPath } from "../src/connect/control.js";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,16 +15,16 @@ import { WebChatHistory } from "../src/web-chat-history.js";
 
 function fixture() {
   const history = new WebChatHistory();
-  let identity = {};
+  let identity = {}, visible = true;
   const service = createOwnerAppService({
-    history, current: () => true, agents: () => [{ name: "A", backend: "test", status: "idle" }],
+    history, current: () => true, agents: () => visible ? [{ name: "A", backend: "test", status: "idle" }] : [],
     identity: () => identity, board: () => null, deliver: async () => false,
   });
   const append = (text: string, instance = "A", role = "agent", reserved?: number) =>
     history.record({ instance, role, text, sender: instance, ts: new Date().toISOString(), reserved });
   const read = (args: object, signal?: AbortSignal) =>
     dispatchOwnerApp(service, "read_answer", { agent: "A", ...args }, () => true, signal);
-  return { history, service, append, read, replace: () => { identity = {}; } };
+  return { history, service, append, read, hide: () => { visible = false; }, replace: () => { identity = {}; } };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -94,6 +97,53 @@ describe("read_answer wait", () => {
     await vi.advanceTimersByTimeAsync(1);
     await refusal;
     expect(list).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks membership even when the agent identity and the connection stay current", async () => {
+    const { history, read, hide, append } = fixture();
+    const list = vi.spyOn(history, "list");
+    const pending = read({ wait_ms: 10_000 });
+    hide();
+    append("no longer visible");
+    await expect(pending).rejects.toThrow("does not belong");
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it.skipIf(process.platform === "win32")("releases the local wait when its Unix peer closes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aw-"));
+    const { service, history } = fixture();
+    const control = new OwnerAppControl(dir, service);
+    const arm = vi.spyOn(history, "waitForAnswer");
+    try {
+      await control.listen();
+      const peer = connect(ownerAppSocketPath(dir));
+      try {
+        peer.write(JSON.stringify({ id: randomUUID(), operation: "read_answer", input: { agent: "A", wait_ms: 10_000 } }) + "\n");
+        await vi.waitFor(() => expect(arm).toHaveBeenCalledOnce());
+        const pending = arm.mock.results[0]!.value as Promise<void>;
+        const released = vi.fn();
+        void pending.then(released);
+        expect(arm.mock.calls[0]![3]?.aborted).toBe(false);
+        peer.destroy();
+        await vi.waitFor(() => expect(released).toHaveBeenCalledOnce(), { timeout: 1000 });
+        expect(arm.mock.calls[0]![3]?.aborted).toBe(true);
+      } finally { peer.destroy(); }
+    } finally {
+      await control.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not wake before the requested cursor", async () => {
+    vi.useFakeTimers();
+    const { read, history, append } = fixture();
+    const after = history.pollCursor().replace(/-0$/, "-1");
+    const pending = read({ after, wait_ms: 500 });
+    append("at cursor");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(1);
+    append("past cursor");
+    expect(await pending).toMatchObject({ answers: [{ text: "past cursor" }] });
   });
 
   it("refuses an agent replaced under the same name", async () => {
