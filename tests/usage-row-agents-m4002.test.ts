@@ -264,21 +264,30 @@ it("each usage row names its CLI from the usage spec's provider id", () => {
 });
 
 it.each([
-  ["en", "Refresh usage for Claude (Han2). If its usage sign-in has expired or is about to, AgEnD renews it, which may use a little of your quota."],
-  ["zh-TW", "重新整理 Claude (Han2) 的用量。如果用量登入已過期或快到期，AgEnD 會一併更新，可能會用掉少量額度。"],
-] as const)("discloses quota use before expiry in both the tooltip and accessible label (%s)", async (lang, warning) => {
-  const p = await mount(lang, true, INSTANCES, [{ ...PROVIDERS[1], renewOnRefresh: true }]);
+  ["en", "Refresh usage for Claude (Han2)", "Renew usage sign-in", "This may use a little of your quota."],
+  ["zh-TW", "重新整理 Claude (Han2) 的用量", "立即更新用量登入", "這可能會用掉少量額度。"],
+] as const)("keeps refresh free even on a renewable account and discloses cost on renewal (%s)", async (lang, label, renew, cost) => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount(lang, true, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
-  expect(button.getAttribute("title")).toBe(warning);
-  expect(button.getAttribute("aria-label")).toBe(warning);
+  expect(button.getAttribute("title")).toBe(label);
+  expect(button.getAttribute("aria-label")).toBe(label);
+  const action = p.root.querySelector(".u-account-renew")!;
+  expect(action.textContent).toContain(cost);
+  expect(action.querySelector("button")!.getAttribute("title")).toContain("Claude Haiku");
+  expect(action.querySelector("button")!.textContent).toBe(renew);
+  expect(action.querySelector("button")!.getAttribute("aria-label")).toContain(cost);
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [a] }) }));
+  (globalThis as any).fetch = post;
+  fire(button, "click"); await settle(20);
+  expect(post).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id });
 });
 
-it.each([true, false])("refreshes and requests renewal once on the warned account (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1], renewOnRefresh: true };
+it.each([true, false])("requests renewal only on the separate action and shows both results (compact %s)", async compact => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
   const p = await mount("en", compact, INSTANCES, [a]);
-  const button = p.root.querySelector(".u-account-refresh")!;
-  expect(button.getAttribute("title")).toContain("may use a little of your quota");
-  expect(button.getAttribute("aria-label")).toBe(button.getAttribute("title"));
+  const button = p.root.querySelector(".u-account-renew button")!;
   const calls: unknown[] = [];
   let release!: () => void;
   const wait = new Promise<void>(done => { release = done; });
@@ -288,19 +297,19 @@ it.each([true, false])("refreshes and requests renewal once on the warned accoun
     return { ok: true, json: async () => ({ providers: [a], result: "pending" }) };
   };
   fire(button, "click"); await settle();
-  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.hasAttribute("disabled")).toBe(true);
   expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
   release(); await settle(20);
-  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, { id: "claude:Han2", renewIfDue: true }]]);
+  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, { id: "claude:Han2", action: "renew-usage-signin" }]]);
   expect(!!rowOf(p, "Han2")).toBe(compact);
   const result = p.root.querySelector(".u-account-result")!;
   expect(result.querySelector("button")).toBeFalsy();
-  expect(p.root.textContent).not.toContain("little of your quota");
+  expect(result.textContent).toContain("No new usage reading.");
   expect(result.textContent).toContain("Renewal is still pending");
 });
 
 it.each([true, false])("keeps brief renewal feedback on the right account across other presses and stale polls (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1]!, renewOnRefresh: true }, b = PROVIDERS[2]!;
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true }, b = PROVIDERS[2]!;
   const intervals = vi.spyOn(globalThis, "setInterval");
   const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
   const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
@@ -315,17 +324,20 @@ it.each([true, false])("keeps brief renewal feedback on the right account across
     const target = body.id === a.id ? a : b;
     return { ok: !fail, json: async () => ({ providers: [target], result: target === a ? "pending" : null }) };
   };
-  const refresh = async (index: number) => {
-    fire(p.root.querySelectorAll(".u-account-refresh")[index]!, "click"); await settle(20);
+  const renew = async () => {
+    fire(p.root.querySelector(".u-account-renew button")!, "click"); await settle(20);
+  };
+  const refreshOther = async () => {
+    fire(p.root.querySelectorAll(".u-account-refresh")[1]!, "click"); await settle(20);
   };
   const pending = () => expect(p.root.textContent).toContain("Renewal is still pending");
-  await refresh(0);
+  await renew();
   pending();
-  await refresh(1);
+  await refreshOther();
   pending();
-  expect(posts).toEqual([{ id: a.id, renewIfDue: true }, { id: b.id }]);
+  expect(posts).toEqual([{ id: a.id, action: "renew-usage-signin" }, { id: b.id }]);
   fail = true;
-  await refresh(1);
+  await refreshOther();
   pending();
   fail = false;
   const poll = async (rows: unknown[]) => {
@@ -336,25 +348,38 @@ it.each([true, false])("keeps brief renewal feedback on the right account across
   pending();
   const buttons = p.root.querySelectorAll(".u-account-refresh");
   expect(buttons[0]!.getAttribute("title")).toBe("Refresh usage for Claude (spare)");
-  expect(buttons[1]!.getAttribute("title")).toContain("quota");
-  await refresh(1);
-  expect(posts.at(-1)).toEqual({ id: a.id, renewIfDue: true });
+  expect(buttons[1]!.getAttribute("title")).toBe("Refresh usage for Claude (Han2)");
+  await renew();
+  expect(posts.at(-1)).toEqual({ id: a.id, action: "renew-usage-signin" });
   await poll([b, { ...a, via: "usage-signin" }]);
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
-  await refresh(1);
+  await renew();
   pending();
   await poll([b]);
   await poll([a, b]);
   expect(p.root.querySelector(".u-account-result")).toBeFalsy();
 });
 
+it("reports a renewed login separately from a throttled read without repeating the request", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount("en", false, INSTANCES, [a]);
+  const post = vi.fn(async () => ({ ok: true, json: async () => ({
+    providers: [PROVIDERS[1]], result: "renewed", retryAfterSec: 17,
+  }) }));
+  (globalThis as any).fetch = post;
+  const button = p.root.querySelector(".u-account-renew button")!;
+  fire(button, "click"); fire(button, "click"); await settle(20);
+  expect(post).toHaveBeenCalledOnce();
+  expect(p.root.querySelector(".u-account-result")?.textContent).toContain("Usage sign-in renewed. Try refreshing again in 17 seconds.");
+});
+
 it.each([true, false])("replaces the no-meters hint from the renewal response without a poll (compact %s)", async compact => {
-  const a = { ...PROVIDERS[1]!, renewOnRefresh: true, metrics: [], hint: "Saved credentials have no subscription meters." };
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true, metrics: [], hint: "Saved credentials have no subscription meters." };
   const p = await mount("en", compact, INSTANCES, [a]);
   expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
-  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
+  expect(p.root.querySelector(".u-account-renew")?.textContent).toContain("quota");
   const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
-    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed",
+    providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed", updated: true,
   }) }));
   // The renewed meter starts a local rolling-window read. Keep that separate from the account refresh and reject a panel poll.
   const read = (globalThis as any).fetch;
@@ -364,14 +389,16 @@ it.each([true, false])("replaces the no-meters hint from the renewal response wi
     windows.push(url);
     return read(url, init);
   };
-  fire(p.root.querySelector(".u-account-refresh")!, "click");
+  fire(p.root.querySelector(".u-account-renew button")!, "click");
   await settle(20);
   expect(windows).toHaveLength(1);
   expect(post).toHaveBeenCalledOnce();
   expect(post.mock.calls[0]![0]).toBe(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`);
-  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, renewIfDue: true });
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, action: "renew-usage-signin" });
   expect(p.root.textContent).not.toContain("no subscription meters");
   expect(p.root.textContent).toContain("60%");
+  expect(p.root.textContent).toContain("Usage sign-in renewed. Usage updated.");
+  expect(p.root.querySelector(".u-account-renew")).toBeFalsy();
 });
 
 it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {

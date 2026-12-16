@@ -327,20 +327,20 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
       { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [], plan: "old private plan" },
     ] }));
-    const get = (admin: boolean) => new Promise<ProviderUsage & { renewOnRefresh?: boolean }>((resolve, reject) => {
+    const get = (admin: boolean) => new Promise<ProviderUsage & { canRenewUsageSignin?: boolean }>((resolve, reject) => {
       const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
       handleUsageRequest({ method: "GET" } as import("node:http").IncomingMessage,
         res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1"), {
           fleetConfig: null, logger: { debug: reject } as unknown as import("pino").Logger,
-          accountUsageForPanel: (_req, _url, rows) => admin ? rows.map(row => ({ ...row, renewOnRefresh: true })) : rows,
+          accountUsageForPanel: (_req, _url, rows) => admin ? rows.map(row => ({ ...row, canRenewUsageSignin: true })) : rows,
         });
     });
     const row = await get(true);
     expect(row.plan ?? null).toBeNull();
     expect(row.hintI18n?.key).toBe(mode === "empty" ? "usage.hint.claude_managed_source" : "usage.hint.statusline_token_minutes");
-    expect(row.renewOnRefresh).toBe(true);
-    expect(await get(false)).not.toHaveProperty("renewOnRefresh");
-    expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("renewOnRefresh");
+    expect(row.canRenewUsageSignin).toBe(true);
+    expect(await get(false)).not.toHaveProperty("canRenewUsageSignin");
+    expect((await getUsageSnapshot()).providers[0]).not.toHaveProperty("canRenewUsageSignin");
   });
 
   it.skipIf(process.platform === "darwin").each(["symlink", "hardlink"])("never reuses stale meters from a %s", async kind => {

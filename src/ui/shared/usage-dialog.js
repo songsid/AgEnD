@@ -22,6 +22,10 @@ export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 // Register these messages here so a tab retaining the older shared view dictionary can render it.
 register("usagePanel", {
   en: {
+    renew: "Renew usage sign-in",
+    renewHint: "AgEnD checks the usage sign-in first. If it hasn't renewed, Claude Haiku gets one request to reply OK.",
+    cost: "This may use a little of your quota.",
+    noReading: "No new usage reading.",
     updated: "Usage updated.",
     mismatch: "The usage sign-in looks like a different account. In AI accounts & keys, sign in again with the agent's account or disconnect the usage sign-in.",
     agentReading: "Showing the agent’s reading from {0}.",
@@ -33,6 +37,10 @@ register("usagePanel", {
     usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
   },
   "zh-TW": {
+    renew: "立即更新用量登入",
+    renewHint: "AgEnD 會先檢查用量登入。如果還沒更新，會請 Claude Haiku 回覆一次 OK。",
+    cost: "這可能會用掉少量額度。",
+    noReading: "這次未取得新用量。",
     updated: "用量已更新。",
     mismatch: "用量登入看起來是另一個帳號。請到「AI 帳號與金鑰」用 Agent 的帳號重新登入，或中斷用量登入的連接。",
     agentReading: "顯示的是 Agent 在 {0} 的用量。",
@@ -69,13 +77,16 @@ function readingTime(timestamp) {
 
 function refreshNotice(answer, row) {
   const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
-  if (renewal) return { message: renewal };
+  return { ...readNotice(answer, row), renewal };
+}
+
+function readNotice(answer, row) {
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
   if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
   if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
   const value = readingTime(row.observedAt ?? row.cachedAt);
   if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
-  return refreshFailure(row);
+  return answer.result ? { message: "usagePanel.noReading" } : refreshFailure(row);
 }
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -478,7 +489,7 @@ export function UsageBody({ owner }) {
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
           return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
-            (notice.message !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
+            (notice.renewal !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
       }
     } catch {
@@ -497,7 +508,7 @@ export function UsageBody({ owner }) {
     return () => clearTimeout(timer);
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
-  const request = async (p, renewIfDue) => {
+  const request = async (p, renew = false) => {
     if (active.current) return;
     const token = reads.begin(true);
     if (!token) return;
@@ -506,7 +517,7 @@ export function UsageBody({ owner }) {
     try {
       const r = await lease.fetch(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: p.id, ...(renewIfDue ? { renewIfDue: true } : {}) }),
+        body: JSON.stringify({ id: p.id, ...(renew ? { action: "renew-usage-signin" } : {}) }),
       });
       if (!reads.live(token)) return;
       if (!r.ok) throw new Error("usage");
@@ -526,26 +537,37 @@ export function UsageBody({ owner }) {
   };
   const refresh = p => {
     if (!showReports || !p.id) return null;
-    // A tab with an older dictionary must never authorize an undisclosed quota cost.
-    const warning = tn("usageRefreshAndRenew", { account: p.name });
-    const renewIfDue = p.renewOnRefresh === true && warning !== "view.usageRefreshAndRenew";
-    const label = renewIfDue ? warning : tn("usageRefreshAccount", { account: p.name });
+    const label = tn("usageRefreshAccount", { account: p.name });
     return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
-      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p, renewIfDue); }}>
+      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
+    const renewal = showReports && p.id && p.canRenewUsageSignin === true && !p.usageSigninMismatch;
+    const cost = t("usagePanel.cost");
+    const label = t("usagePanel.renew");
+    return html`${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
+      <div class="u-account-renew note">
+        <button type="button" class="btn btn-sm" disabled=${!!busy}
+          title=${t("usagePanel.renewHint")} aria-label=${[p.name, label, cost].join(" ")} onClick=${() => request(p, true)}>${label}</button>
+        <span>${cost}</span>
+      </div>`}${outcome(p)}`;
+  };
+  const outcome = p => {
     const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     if (p.usageSigninMismatch) {
       const time = p.metrics?.length && p.hintI18n?.key?.startsWith("usage.hint.statusline_token_") && readingTime(p.observedAt);
       const progress = status && ["view.usageRefreshing", "usagePanel.inProgress", "usagePanel.wait", "usagePanel.waitOne"].includes(status.message);
       return html`<div class="u-account-result note" role="status">
+        ${status?.renewal && t(status.renewal)}
         ${progress ? t(status.message, status.value) + " " : ""}${t("usagePanel.mismatch")}
         ${time ? t("usagePanel.agentReading", time) : ""}
       </div>`;
     }
     if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
-    return html`<div class="u-account-result note" role="status">${t(status.message, status.value)}</div>`;
+    return html`<div class="u-account-result note" role="status">
+      ${status.renewal ? t(status.renewal) + " " : ""}${t(status.message, status.value)}
+    </div>`;
   };
   const ordered = (providers) => {
     const rank = new Map(order.map((id, i) => [id, i]));

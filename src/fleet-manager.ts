@@ -29785,10 +29785,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private usagePanelRow(row: import("./usage/providers.js").ProviderUsage): import("./usage/providers.js").ProviderUsage & {
-    renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean;
+    canRenewUsageSignin?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean;
   } {
     switch (this.usageRefreshAction(row)) {
-      case "renew": return { ...row, renewOnRefresh: true };
+      case "renew": return { ...row, canRenewUsageSignin: true };
       case "missing": return { ...row, needsUsageSignin: true };
       case "mismatch": return { ...row, usageSigninMismatch: true };
       default: return row;
@@ -29816,24 +29816,23 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   readonly usageRefreshContext = usageRefreshContext;
 
-  async refreshAccountUsage(id: string, generation: number, current: () => boolean, renewIfDue: boolean) {
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean, explicitRenewal: boolean) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
     const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
       const profile = target.profile;
       if (!profile || !live()) return false;
       const action = this.usageRefreshAction(target);
-      if (action === "status") {
-        // No known expiry, so never arm a model fallback, even with a stale opt-in.
+      if (action === "status" || (action === "renew" && !explicitRenewal)) {
+        // Plain refresh and unknown expiry can only do the free status check.
         const outcome = await this.withUsageSigninReservation(profile,
           () => refreshUsageSignin(this.dataDir, profile, this.usageSigninStatus));
         if (!outcome) return "skip-status";
         result = outcome === "refreshed" ? "renewed" : outcome === "needs_sign_in" ? "ended" : "pending";
       } else {
-        // Older tabs that never displayed the cost can only request an ordinary usage read.
-        if (action === "ended" && renewIfDue) result = "ended";
+        if (action === "ended" && explicitRenewal) result = "ended";
         // Suppress the provider's automatic status run for an ineligible profile.
-        if (action !== "renew" || !renewIfDue) return target.id === `claude:${profile}` ? "skip-status" : false;
+        if (action !== "renew" || !explicitRenewal) return target.id === `claude:${profile}` ? "skip-status" : false;
         result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
       }
       return result === "renewed" ? "renewed" : true;
