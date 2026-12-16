@@ -29,20 +29,21 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); for (const v of vau
 const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
 const NOW = Date.now(), H = 3_600_000;
 
-function rig(kind: "setup-token" | "api-key" = "setup-token") {
+function rig(kind: "setup-token" | "api-key" = "setup-token", profile: string | null = "work", customDir = true) {
   const home = mkdtempSync(join(tmpdir(), "claude-token-meter-")); dirs.push(home);
-  vi.stubEnv("HOME", home); vi.stubEnv("AGEND_HOME", home); vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "claude"));
+  vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home); vi.stubEnv("AGEND_HOME", home);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", customDir ? join(home, "claude") : undefined);
   writeFileSync(join(home, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
   const vault = new ClaudeCredentialVault(home); vaults.push(vault);
-  const record = vault.write("work", 0, { kind, value }, actor);
-  const profileHome = join(home, "credential-profiles", "claude-code", "work");
+  const record = vault.write(profile, 0, { kind, value }, actor);
+  const profileHome = profile === null ? join(home, customDir ? "claude" : ".claude") : join(home, "credential-profiles", "claude-code", profile);
   /** An agent's statusline and its launch spec (references only, as the real ones). */
   const agent = (name: string, o: { five?: number; week?: number; fiveReset?: number; weekReset?: number; ageMs?: number; launchMatches?: boolean;
     binding?: Partial<{ profile: string; id: string; revision: number; kind: string }>; transcriptHome?: string } = {}) => {
     const dir = join(home, "instances", name); mkdirSync(dir, { recursive: true });
     const launch = randomUUID();
-    const binding = { home, profile: "work", id: record.id, revision: record.revision, kind: "setup-token", ...o.binding };
-    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding, env: { AGEND_CLAUDE_LAUNCH_ID: o.launchMatches === false ? randomUUID() : launch, CLAUDE_CONFIG_DIR: profileHome }, ready: true }));
+    const binding = { home, profile, id: record.id, revision: record.revision, kind, ...o.binding };
+    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding, env: { AGEND_CLAUDE_LAUNCH_ID: o.launchMatches === false ? randomUUID() : launch, ...(profile ? { CLAUDE_CONFIG_DIR: profileHome } : {}) }, ready: true }));
     const file = join(dir, "statusline.json");
     writeFileSync(file, JSON.stringify({
       transcript_path: join(o.transcriptHome ?? profileHome, "projects", "-work", "s.jsonl"), _agendLaunchId: launch,
@@ -69,6 +70,31 @@ it("a setup-token profile shows its agent's 5h and weekly meters, with reset tim
   const fetched = await fetchClaudeUsage(join(r.profileHome), { profile: "work" });
   expect(meters(fetched)).toEqual(["Session 12", "Weekly 44"]);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("M-4602: a saved default setup-token uses its own statusline (custom config dir: %s)", async customDir => {
+  const r = rig("setup-token", null, customDir);
+  const fetch = vi.fn(() => { throw Error("no provider calls allowed"); }); vi.stubGlobal("fetch", fetch);
+  r.agent("default-agent", { five: 21, week: 57 });
+  r.agent("named", { ageMs: 1000, binding: { profile: "work" } });
+  r.agent("elsewhere", { ageMs: 1000, transcriptHome: join(r.home, customDir ? ".claude" : "claude") });
+  const cached: ProviderUsage = { ...row, id: "claude", profile: undefined, defaultLogin: true, plan: "old plan" };
+  for (const out of [await fetchClaudeUsage(), await fetchClaudeUsage(undefined, { besideProfiles: true }), redactManagedClaudeUsage(cached, NOW)]) {
+    expect(meters(out)).toEqual(["Session 21", "Weekly 57"]);
+    expect(out.metrics.map(m => m.windowMs)).toEqual([5 * H, 7 * 24 * H]);
+    expect(out.plan).toBeNull();
+    expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_minutes", args: ["default-agent", 5] });
+    expect(out.hint).toContain("no API call");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  r.vault.write(null, r.record.revision, { kind: "setup-token", value: value + "2" }, actor);
+  expect(redactManagedClaudeUsage(cached, NOW).metrics).toEqual([]);
+});
+
+it("M-4602: a default API key cannot use statusline meters", async () => {
+  const r = rig("api-key", null);
+  r.agent("default-agent", { binding: { kind: "setup-token" } });
+  expect((await fetchClaudeUsage()).metrics).toEqual([]);
 });
 
 it("hours old: still shown up to 24 h with the age in hours; a window that reset since is dropped; older than 24 h: none", () => {
