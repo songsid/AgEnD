@@ -235,9 +235,13 @@ describe("M-3770 §5.5: the states the table doesn't cover go to manual-recovery
     expect(restoreHome(s.home, s.attempt, gone)).toMatchObject({ ok: false, manual: true, reason: expect.stringMatching(/fleet\.yaml is in a state/) });
   });
 
-  it.each(["units", "containers"])("#5285: refuse an older restore plan touching Linux pairing state in %s", part => {
+  it.each([
+    ["units", "runtime-linux-machines.json", "paired Linux"],
+    ["containers", "runtime-linux-machines.json", "paired Linux"],
+    ["units", "assistant-inbox", "personal assistant inbox"],
+    ["containers", "assistant-inbox", "personal assistant inbox"],
+  ])("refuse an older restore plan with %s touching %s", (part, file, reason) => {
     const s = scenario();
-    const file = "runtime-linux-machines.json";
     writeFileSync(join(s.home, file), "revoked");
     expect(() => restoreHome(s.home, s.attempt, { ...gone, io: { step: name => {
       if (name === "header") throw Error("interrupt");
@@ -247,7 +251,7 @@ describe("M-3770 §5.5: the states the table doesn't cover go to manual-recovery
     header[part].push(part === "units" ? { rel: file } : file);
     writeFileSync(path, JSON.stringify(header) + "\n");
     expect(restoreHome(s.home, s.attempt, gone)).toMatchObject({
-      ok: false, manual: true, reason: expect.stringContaining("paired Linux"),
+      ok: false, manual: true, reason: expect.stringContaining(reason),
     });
     expect(readFileSync(join(s.home, file), "utf8")).toBe("revoked");
   });
