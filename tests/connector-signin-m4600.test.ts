@@ -36,12 +36,15 @@ function wired() {
   const dir = tmp();
   const daemon = new Daemon("worker", { working_directory: dir, log_level: "silent" } as any, dir, false, undefined, undefined, logger) as any;
   const monitor = new TranscriptMonitor(tmp(), logger) as any;
-  monitor.on("tool_use", (name: string, _input: unknown, id?: string) => daemon.noteConnectorAuthUse(name, id));
+  monitor.on("connector_auth_call", (name: string, id: string) => daemon.noteConnectorAuthUse(name, id));
   monitor.on("tool_result", (id: string) => daemon.noteConnectorAuthResult(id));
   monitor.on("connector_signin_held", (held: unknown) => daemon.noteConnectorSigninHeld(held));
+  monitor.on("user_prompt", (p: unknown) => daemon.noteClaudePrompt(p));
+  monitor.on("reset", () => daemon.clearConnectorSignin());
+  monitor.on("workspace_reset", () => daemon.clearConnectorSignin());
   const changes: boolean[] = [];
   daemon.on("connector_signin", (e: { held: boolean }) => changes.push(e.held));
-  return { daemon, record: (e: unknown) => monitor.processEntry(e), changes };
+  return { daemon, monitor, record: (e: unknown) => monitor.processEntry(e), changes };
 }
 
 describe("M-4600: the transcript records", () => {
@@ -69,11 +72,17 @@ describe("M-4600: the transcript records", () => {
       .map(e => e[0])).toEqual(["system_informational"]);
   });
 
-  it("a tool_use carries its id (to match its tool_result)", () => {
+  it("a tool_use carries its id; a claude.ai authenticate call is also its own event (with that id)", () => {
     expect(events(CALLS).filter(e => e[0] === "tool_use")).toEqual([
       ["tool_use", "mcp__claude_ai_Google_Drive__authenticate", {}, "toolu_drive01"],
       ["tool_use", "mcp__claude_ai_Google_Slides__authenticate", {}, "toolu_slides01"],
     ]);
+    expect(events(CALLS).filter(e => e[0] === "connector_auth_call")).toEqual([
+      ["connector_auth_call", "mcp__claude_ai_Google_Drive__authenticate", "toolu_drive01"],
+      ["connector_auth_call", "mcp__claude_ai_Google_Slides__authenticate", "toolu_slides01"],
+    ]);
+    const other = { ...CALLS, message: { ...CALLS.message, content: [{ type: "tool_use", id: "t1", name: "mcp__github__authenticate", input: {} }] } };
+    expect(events(other).map(e => e[0])).not.toContain("connector_auth_call");
   });
 });
 
@@ -118,33 +127,72 @@ describe("M-4600: the daemon holds the sign-in while the authenticate call waits
     expect(Daemon.connectorOfAuthTool("mcp__claude_ai_Google_Drive__complete_authentication")).toBeNull();
   });
 
-  it("a held row from a resumed transcript's history is not told again (an old sign-in shows nothing)", () => {
-    const { daemon, record } = wired();
-    const monitor = new TranscriptMonitor(tmp(), logger) as any;
+  it("a resumed transcript's history never seeds a live sign-in (Prism on #5373: old open calls, then a live Slides call)", () => {
+    const { daemon, monitor, record } = wired();
     monitor.historyBefore = Date.parse(HELD_SLIDES.timestamp);
-    const told: unknown[] = [];
-    monitor.on("connector_signin_held", (h: unknown) => told.push(h));
-    monitor.processEntry(CALLS); monitor.processEntry(HELD_DRIVE);
-    expect(told).toEqual([]);
-    monitor.processEntry({ ...HELD_DRIVE, timestamp: "2026-12-15T13:00:00.000Z" });   // written after the start: told
-    expect(told).toHaveLength(1);
-    record(CALLS);
+    record(CALLS); record(HELD_DRIVE);                       // history: an old call and its old held row
     expect(daemon.connectorSignin()).toBeNull();
+    record({ type: "assistant", timestamp: "2026-12-15T13:20:00.000Z", message: { role: "assistant", model: "claude-opus-5-5",
+      content: [{ type: "tool_use", id: "fresh", name: "mcp__claude_ai_Google_Slides__authenticate", input: {} }] } });
+    record({ ...HELD_SLIDES, timestamp: "2026-12-15T13:20:01.000Z" });
+    expect(daemon.connectorSignin()).toEqual({ connectors: ["Google Slides"], since: Date.parse("2026-12-15T13:20:01.000Z"), link: null });
   });
 
   it("a new turn clears it (the person sent something new: the old turn and its calls are over)", () => {
     const { daemon, record, changes } = wired();
-    const monitor = new TranscriptMonitor(tmp(), logger) as any;
-    monitor.on("tool_use", (name: string, _i: unknown, id?: string) => daemon.noteConnectorAuthUse(name, id));
-    monitor.on("connector_signin_held", (h: unknown) => daemon.noteConnectorSigninHeld(h));
-    monitor.on("user_prompt", (p: unknown) => daemon.noteClaudePrompt(p));
-    monitor.processEntry(CALLS); monitor.processEntry(HELD_DRIVE);
+    record(CALLS); record(HELD_DRIVE);
     expect(daemon.connectorSignin()?.connectors).toEqual(["Google Drive"]);
     daemon.noteClaudePrompt({ at: Date.now(), fromNewInput: true });
     expect(daemon.connectorSignin()).toBeNull();
     expect(changes).toEqual([true, false]);
     record(HELD_SLIDES);
     expect(daemon.connectorSignin(), "the old turn's open calls went with it").toBeNull();
+  });
+
+  it("Claude moving to another transcript file (the polling path's workspace_reset) clears it (Prism on #5373)", async () => {
+    const { daemon, monitor, record } = wired();
+    const dir = tmp();
+    const { writeFileSync } = await import("node:fs");
+    const oldFile = join(dir, "old.jsonl"), newFile = join(dir, "new.jsonl");
+    writeFileSync(oldFile, ""); writeFileSync(newFile, "");
+    record(CALLS); record(HELD_DRIVE);
+    expect(daemon.connectorSignin()?.connectors).toEqual(["Google Drive"]);
+    monitor.transcriptPath = oldFile;
+    monitor.resolveTranscriptPath = async () => newFile;
+    await monitor._doPoll();
+    expect(daemon.connectorSignin()).toBeNull();
+  });
+
+  it("a row naming one open connector is that call's: Slides held, Drive returns — Slides still waits, named Slides (Prism on #5373)", () => {
+    const { daemon, record } = wired();
+    record(CALLS); record(HELD_SLIDES); record(RESULT_DRIVE);
+    expect(daemon.connectorSignin()?.connectors).toEqual(["Google Slides"]);
+    record(RESULT_SLIDES);
+    expect(daemon.connectorSignin()).toBeNull();
+  });
+
+  it("…in either order (Drive held, Slides returns)", () => {
+    const { daemon, record } = wired();
+    record(CALLS); record(HELD_DRIVE); record(RESULT_SLIDES);
+    expect(daemon.connectorSignin()?.connectors).toEqual(["Google Drive"]);
+  });
+
+  it("a row naming no single open connector holds them as a group: listed until every one has returned, no link guessed", () => {
+    const { daemon, record } = wired();
+    record(CALLS);
+    record({ ...HELD_DRIVE, content: "Finish signing in to your connectors: https://claude.ai/settings/connectors" });
+    expect(daemon.connectorSignin()).toEqual({ connectors: ["Google Drive", "Google Slides"], since: Date.parse(HELD_DRIVE.timestamp), link: null });
+    record(RESULT_DRIVE);
+    expect(daemon.connectorSignin()).toEqual({ connectors: ["Google Slides"], since: Date.parse(HELD_DRIVE.timestamp), link: "https://claude.ai/settings/connectors" });
+    record(RESULT_SLIDES);
+    expect(daemon.connectorSignin()).toBeNull();
+  });
+
+  it("a single call with an unnamed row: that one connector, with the row's link", () => {
+    const { daemon, record } = wired();
+    record({ ...CALLS, message: { ...CALLS.message, content: [CALLS.message.content[0]] } });
+    record({ ...HELD_DRIVE, content: "Sign in: https://claude.ai/settings/connectors" });
+    expect(daemon.connectorSignin()).toEqual({ connectors: ["Google Drive"], since: Date.parse(HELD_DRIVE.timestamp), link: "https://claude.ai/settings/connectors" });
   });
 
   it("an idle-looking pane keeps it (leader: during this wait the pane can look idle; the person still needs the notice)", () => {
@@ -168,7 +216,8 @@ describe("M-4600: the daemon holds the sign-in while the authenticate call waits
   it("the daemon wires these from its own transcript monitor; it clears on a new prompt, at stop and on a transcript reset — never at the idle edge", () => {
     const src = readFileSync(new URL("../src/daemon.ts", import.meta.url), "utf8");
     expect(src).toContain(`this.transcriptMonitor.on("connector_signin_held", (held: ClaudeConnectorSigninHeld) => this.noteConnectorSigninHeld(held));`);
-    expect(src).toContain(`this.noteConnectorAuthUse(name, id);`);
+    expect(src).toContain(`this.transcriptMonitor.on("connector_auth_call", (name: string, id: string) => this.noteConnectorAuthUse(name, id));`);
+    expect(src).toContain(`this.transcriptMonitor.on("workspace_reset", () => this.clearConnectorSignin());`);
     expect(src).toContain(`this.noteConnectorAuthResult(name);`);
     expect(src).toContain(`this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());`);
     const idleEdge = src.slice(src.indexOf(`if (snapshot.state === "idle" && previous !== "idle") {`));

@@ -15,7 +15,7 @@ const HTTPS_LINK = /https:\/\/[^\s<>()"'`]+/;
 
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown, string?] | ["tool_result", string, unknown]
-  | ["connector_signin_held", ClaudeConnectorSigninHeld]
+  | ["connector_signin_held", ClaudeConnectorSigninHeld] | ["connector_auth_call", string, string]
   | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
@@ -226,6 +226,11 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
     for (const block of contents) {
       if (block.type === "tool_use") {
         emit("tool_use", block.name ?? "unknown", block.input ?? {}, typeof block.id === "string" ? block.id : undefined);
+        // M-4600: a claude.ai connector's authenticate call (its own event, so a resumed transcript's history never
+        // seeds a live sign-in: the monitor drops it as history, as it does the held rows).
+        if (typeof block.name === "string" && typeof block.id === "string" && /^mcp__claude_ai_.+__authenticate$/.test(block.name)) {
+          emit("connector_auth_call", block.name, block.id);
+        }
       } else if (block.type === "tool_result") {
         emit("tool_result", block.tool_use_id ?? "unknown", block.content);
         if (entry.isSidechain !== true && typeof block.tool_use_id === "string" && ASYNC_AGENT_LAUNCHED.test(toolResultText(block.content).trimStart())) {

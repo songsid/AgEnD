@@ -2533,14 +2533,24 @@ export class Daemon extends EventEmitter {
   }
 
   // M-4600 (#5372): a claude.ai connector's first sign-in. Its `authenticate` tool call waits (minutes, silently) while
-  // Claude holds the sign-in for the person: the open calls by tool_use id, and those a heldToConnectors row marked.
+  // Claude holds the sign-in for the person: the open calls by tool_use id; the ones a heldToConnectors row named; and,
+  // where a row names no single open connector (Prism on #5373: the row carries no call id), a held group — every open
+  // call is listed until all of them resolve, never an arbitrary one labelled with the row's link.
   private readonly connectorAuthOpen = new Map<string, string>();
   private readonly connectorSigninHeld = new Map<string, { connector: string; since: number; link: string | null }>();
+  private connectorSigninGroup: { since: number; link: string | null } | null = null;
   /** The connector sign-ins Claude holds for the person now (Needs you lists them), the oldest first; null when none. */
   connectorSignin(): { connectors: string[]; since: number; link: string | null } | null {
-    if (!this.connectorSigninHeld.size) return null;
     const held = [...this.connectorSigninHeld.values()].sort((a, b) => a.since - b.since);
-    return { connectors: [...new Set(held.map(h => h.connector))], since: held[0]!.since, link: held.find(h => h.link)?.link ?? null };
+    const group = this.connectorSigninGroup;
+    if (!held.length && !group) return null;
+    const connectors = [...new Set([...held.map(h => h.connector), ...(group ? this.connectorAuthOpen.values() : [])])];
+    if (!connectors.length) return null;
+    const since = Math.min(...held.map(h => h.since), group?.since ?? Infinity);
+    // A link only where it is unambiguous: one named sign-in's own, or a group's when it covers a single connector.
+    const named = held.filter(h => h.link);
+    const link = named.length === 1 && !group ? named[0]!.link : !held.length && group && connectors.length === 1 ? group.link : null;
+    return { connectors, since, link };
   }
   /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
   static connectorOfAuthTool(name: string): string | null {
@@ -2551,25 +2561,40 @@ export class Daemon extends EventEmitter {
     const connector = Daemon.connectorOfAuthTool(name);
     if (connector && id) this.connectorAuthOpen.set(id, connector);
   }
-  /** A heldToConnectors row: the oldest open authenticate call not yet held is the one waiting for the person. */
+  /**
+   * A heldToConnectors row. It carries no call id: it is that call's only where its text names exactly one open
+   * connector not yet held; otherwise every open call is held as a group (listed until all of them resolve).
+   */
   private noteConnectorSigninHeld(held: ClaudeConnectorSigninHeld): void {
-    const id = [...this.connectorAuthOpen.keys()].find(k => !this.connectorSigninHeld.has(k));
-    if (!id) { this.logger.debug("A connector sign-in row with no open authenticate call — nothing to show"); return; }
-    this.connectorSigninHeld.set(id, { connector: this.connectorAuthOpen.get(id)!, since: held.at ?? Date.now(), link: held.link });
-    this.logger.info({ connector: this.connectorAuthOpen.get(id) }, "Waiting for a claude.ai connector sign-in");
+    if (!this.connectorAuthOpen.size) { this.logger.debug("A connector sign-in row with no open authenticate call — nothing to show"); return; }
+    const since = held.at ?? Date.now(), text = held.text.toLowerCase();
+    const named = [...this.connectorAuthOpen].filter(([id, c]) => !this.connectorSigninHeld.has(id) && text.includes(c.toLowerCase()));
+    if (named.length === 1) {
+      const [id, connector] = named[0]!;
+      this.connectorSigninHeld.set(id, { connector, since, link: held.link });
+      this.logger.info({ connector }, "Waiting for a claude.ai connector sign-in");
+    } else {
+      this.connectorSigninGroup = { since: Math.min(since, this.connectorSigninGroup?.since ?? Infinity), link: this.connectorSigninGroup?.link ?? held.link };
+      this.logger.info({ connectors: [...this.connectorAuthOpen.values()] }, "Waiting for a claude.ai connector sign-in (not attributable to one call: listed as a group)");
+    }
     this.emit("connector_signin", { name: this.name, held: true });
   }
   private noteConnectorAuthResult(id: string): void {
-    this.connectorAuthOpen.delete(id);
-    if (!this.connectorSigninHeld.delete(id)) return;
-    this.logger.info("A claude.ai connector sign-in ended (its authenticate call returned)");
-    this.emit("connector_signin", { name: this.name, held: this.connectorSigninHeld.size > 0 });
+    if (!this.connectorAuthOpen.delete(id)) return;
+    const named = this.connectorSigninHeld.delete(id);
+    // A group ends when none of its calls is open any more.
+    const groupEnded = !!this.connectorSigninGroup && ![...this.connectorAuthOpen.keys()].some(k => !this.connectorSigninHeld.has(k));
+    if (groupEnded) this.connectorSigninGroup = null;
+    if (!named && !this.connectorSigninGroup && !groupEnded) return;
+    this.logger.info("A claude.ai connector sign-in call returned");
+    this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
   }
   /** A new turn, a new transcript, or the agent stopping: no authenticate call of the old one is waiting any more. */
   private clearConnectorSignin(): void {
     this.connectorAuthOpen.clear();
-    if (!this.connectorSigninHeld.size) return;
+    if (!this.connectorSigninHeld.size && !this.connectorSigninGroup) return;
     this.connectorSigninHeld.clear();
+    this.connectorSigninGroup = null;
     this.emit("connector_signin", { name: this.name, held: false });
   }
 
@@ -4449,9 +4474,8 @@ export class Daemon extends EventEmitter {
         this.adapter.react(chatId, messageId, "🫡")
           .catch(e => this.logger.debug({ err: (e as Error).message }, "Ack react failed"));
       };
-      this.transcriptMonitor.on("tool_use", (name: string, input: unknown, id?: string) => {
+      this.transcriptMonitor.on("tool_use", (name: string, input: unknown) => {
         this.noteClaudeOutput();
-        this.noteConnectorAuthUse(name, id);
         this.logger.debug({ tool: name }, "Tool use");
         ackIfPending();
         this.recordRecentEvent({ type: "tool_use", name, preview: this.summarizeTool(name, input) });
@@ -4470,8 +4494,12 @@ export class Daemon extends EventEmitter {
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
       this.transcriptMonitor.on("connector_signin_held", (held: ClaudeConnectorSigninHeld) => this.noteConnectorSigninHeld(held));
-      // M-4600: a new transcript (a new session): no authenticate call of the old one is waiting.
+      // Live calls only (a resumed transcript's history never seeds a sign-in: the monitor drops it as history).
+      this.transcriptMonitor.on("connector_auth_call", (name: string, id: string) => this.noteConnectorAuthUse(name, id));
+      // M-4600: a new transcript — a new session, or Claude's own move to another file (Prism on #5373: an automatic path
+      // change emits workspace_reset only): no authenticate call of the old one is waiting.
       this.transcriptMonitor.on("reset", () => this.clearConnectorSignin());
+      this.transcriptMonitor.on("workspace_reset", () => this.clearConnectorSignin());
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
       this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
