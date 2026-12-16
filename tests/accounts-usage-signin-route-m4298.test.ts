@@ -70,6 +70,10 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
     expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false);
     expect((await f.call("POST", f.session(), { ...body, renewIfDue: true }, path)).status).toBe(200);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), false);
+    const renewal = { ...body, action: "renew-usage-signin" };
+    expect((await f.call("POST", f.session(), { ...renewal, renewIfDue: true }, path)).status).toBe(400);
+    expect((await f.call("POST", f.session(), renewal, path)).status).toBe(200);
     expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
     expect(f.renew).not.toHaveBeenCalled();
   });
@@ -116,7 +120,7 @@ describe("POST /ui/accounts/claude-usage", () => {
       if (renewIfDue && current()) fallback();
       return { providers: [], result: null };
     });
-    expect(await f.call("POST", headers, { id: "claude:work", renewIfDue: true }, "/ui/accounts/usage-refresh"))
+    expect(await f.call("POST", headers, { id: "claude:work", action: "renew-usage-signin" }, "/ui/accounts/usage-refresh"))
       .toEqual({ status: 409, body: { error: "accounts_session_changed" } });
     expect(fallback).not.toHaveBeenCalled();
   });

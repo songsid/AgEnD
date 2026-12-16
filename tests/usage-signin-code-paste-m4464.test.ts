@@ -385,14 +385,14 @@ describe("FleetManager: what a usage sign-in may touch", () => {
           state: mode === "disconnected" ? "not-connected" : mode === "needs replacement" ? "needs-replacement" : "verified" });
       }
       const session = h.fm.webSessions.create({ tier: "admin", surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
-      const row = await new Promise<{ renewOnRefresh?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean }>(resolve => {
+      const row = await new Promise<{ canRenewUsageSignin?: boolean; needsUsageSignin?: boolean; usageSigninMismatch?: boolean }>(resolve => {
         const req = { method: "GET", headers: { cookie: "agend_session=" + session.sessionId } };
         const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers[0]) };
         handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
           new URL("http://localhost/api/ai-usage?keys=1"), h.fm);
       });
       const due = mode === "expired" || mode === "due";
-      expect(row.renewOnRefresh).toBe(due ? true : undefined);
+      expect(row.canRenewUsageSignin).toBe(due ? true : undefined);
       expect(row.usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
       expect(row.needsUsageSignin).toBe(mode === "missing" ? true : undefined);
       const result = await h.press(true); // Even a stale or forged opt-in must pass the live check.
@@ -400,7 +400,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.status).toHaveBeenCalledTimes(due || mode === "unknown expiry" ? 1 : 0);
       if (mode === "ended") expect(result.result).toBe("ended");
       expect(result.providers[0].usageSigninMismatch).toBe(mode === "different seat" ? true : undefined);
-      expect(result.providers[0].renewOnRefresh).toBe(due ? true : undefined);
+      expect(result.providers[0].canRenewUsageSignin).toBe(due ? true : undefined);
       expect(h.fetch).toHaveBeenCalledOnce();
     });
 
@@ -413,7 +413,7 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       });
       const result = await h.press();
       expect(h.fallback).not.toHaveBeenCalled();
-      expect(result.providers[0]).not.toHaveProperty("renewOnRefresh");
+      expect(result.providers[0]).not.toHaveProperty("canRenewUsageSignin");
     });
 
     it.each([["success", "renewed"], ["blanked", "ended"], ["error", "pending"]])(
@@ -467,9 +467,9 @@ describe("FleetManager: what a usage sign-in may touch", () => {
         return h.fm.accountUsageForPanel({ method: "GET", headers: { cookie: "agend_session=" + session.sessionId } },
           new URL("http://localhost/api/ai-usage"), rows);
       };
-      expect(view("admin").map((row: any) => row.renewOnRefresh)).toEqual([true, undefined, undefined]);
+      expect(view("admin").map((row: any) => row.canRenewUsageSignin)).toEqual([true, undefined, undefined]);
       expect(view("read")).toEqual(rows);
-      expect(rows[0]).not.toHaveProperty("renewOnRefresh");
+      expect(rows[0]).not.toHaveProperty("canRenewUsageSignin");
       rememberSeat("Han2", "different");
       expect(view("admin").map((row: any) => row.usageSigninMismatch)).toEqual([true, undefined, undefined]);
       expect(view("read")).toEqual(rows);
@@ -505,13 +505,22 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(h.fetch).toHaveBeenCalledOnce();
     });
 
-    it.each(["healthy", "unwarned", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
+    it.each([-1, 120_000])("plain refresh checks a due login for free (expiry offset %i)", async offset => {
+      const h = await panel();
+      h.save(Date.now() + offset);
+      expect(await h.press(false)).toMatchObject({ result: "pending" });
+      expect(h.status).toHaveBeenCalledOnce();
+      expect(h.fallback).not.toHaveBeenCalled();
+      expect(h.fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each(["healthy", "other CLI", "other mode", "missing", "ended"])("refreshes without manual renewal for %s", async mode => {
       const h = await panel(mode === "other CLI" ? "codex:Han2" : "claude:Han2");
       if (mode === "healthy") h.save(Date.now() + 3_600_000);
       if (mode === "other mode") h.fm.claudeCredentialMetadata.mockReturnValue(null);
       if (mode === "missing") rmSync(h.file);
       if (mode === "ended") h.save(0);
-      expect(await h.press(mode !== "unwarned")).toMatchObject({ result: mode === "ended" ? "ended" : null });
+      expect(await h.press(true)).toMatchObject({ result: mode === "ended" ? "ended" : null });
       expect(h.status).not.toHaveBeenCalled();
       expect(h.fallback).not.toHaveBeenCalled();
       expect(h.fetch).toHaveBeenCalledOnce();
