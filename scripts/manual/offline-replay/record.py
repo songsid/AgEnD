@@ -154,8 +154,27 @@ def calibrate(only=None):
 
 
 def emit(text):
-    # One fixed literal submission. No menu navigation, grants or detector-proposed keys.
-    tm("send-keys", "-t", "audit", "-l", "--", text + "\r")
+    tm("set-buffer", "--", text)
+    tm("paste-buffer", "-p", "-d", "-t", "audit")
+
+
+def confirm_draft(cli, text, frames):
+    # Sending CR in the same burst as text inserts a newline in Muse. Wait for
+    # the exact draft, and refuse even a transient extra option before Enter.
+    empty = frames[-1]["pane"]
+    marker = "\n❯\n" if cli == "muse" else "\n› Ask Codex to do anything\n"
+    prompt = "❯" if cli == "muse" else "›"
+    if empty.count(marker) != 1:
+        return False
+    expected = empty.replace(marker, f"\n{prompt} {text}\n")
+    typed = observe(.55, "draft")
+    frames.extend(typed)
+    if not typed or any(f.get("gap") or f["pane"] not in (empty, expected) for f in typed):
+        return False
+    if typed[-1]["pane"] != expected or snapshot() != expected:
+        return False
+    tm("send-keys", "-t", "audit", "Enter")
+    return True
 
 
 def dead():
@@ -176,9 +195,17 @@ def journey(case, cli, version, home, width, step):
         return "no active terminal"
     if step == "start":
         return None
-    if not submit(step, frames, adapter.reviewed(width, step), snapshot, emit, cli=cli,
+    submitted = []
+    if not submit(step, frames, adapter.reviewed(width, step), snapshot, submitted.append, cli=cli,
                   settled=adapter.reviewed(width, step, settled=True)):
         return "unreviewed or unstable startup, no input sent"
+    text, = submitted
+    if snapshot() != frames[-1]["pane"]:
+        return "composer changed before paste"
+    emit(text)
+    case["lastAction"] = "paste"
+    if not confirm_draft(cli, text, frames):
+        return "draft changed or unfamiliar, Enter withheld"
     case["lastAction"] = step
     response = observe(4 if step == "permission" else 3, step)
     frames.extend(response)
@@ -206,6 +233,7 @@ def journey(case, cli, version, home, width, step):
 def replay(cli):
     previous, candidate = PINS[cli]
     remaining = 10 * 1024 * 1024
+    missing = 0
     for label, version in (("previous", previous), ("repeat", previous), ("candidate", candidate)):
         cases = {}
         for step in ("start", "resume", "effort", "invalid-effort" if cli == "muse" else "high",
@@ -232,8 +260,12 @@ def replay(cli):
                     case["incomplete"] = "output cap"
                 else:
                     remaining -= size
+                missing += int("incomplete" in case)
                 print(label, name, len(case["frames"]), case.get("incomplete", "observed"))
                 (OUT/(label+".json")).write_text(json.dumps(cases, ensure_ascii=False))
+
+
+    print("coverage", 27 - missing, "observed,", missing, "incomplete")
 
 
 def guard():

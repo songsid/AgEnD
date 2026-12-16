@@ -94,3 +94,39 @@ class Pilot(unittest.TestCase):
                 reason = record.journey({"frames": []}, cli, "test", Path("unused"), 120, "permission")
                 self.assertIn("no input sent", reason)
                 emit.assert_not_called()
+
+
+class DraftCheck(unittest.TestCase):
+    def test_enter_only_after_exact_draft(self):
+        from unittest.mock import patch
+        import record
+        import codex
+        import muse
+        for adapter in (codex, muse):
+            empty, = adapter.reviewed(120, "quota", settled=True)
+            marker = "❯" if adapter == muse else "› Ask Codex to do anything"
+            typed = empty.replace(marker, marker[0] + " replay marker")
+            for observed, last, ok in (([empty, typed], typed, True),
+                                       ([typed, "Allow?", typed], typed, False),
+                                       ([typed], "Allow?", False),
+                                       ([empty], empty, False),
+                                       ([typed + " extra"], typed, False)):
+                frames = [{"pane": empty}]
+                with patch.object(record, "observe", return_value=[{"pane": p} for p in observed]), \
+                     patch.object(record, "snapshot", return_value=last), patch.object(record, "tm") as tm:
+                    self.assertEqual(record.confirm_draft(adapter.__name__, "replay marker", frames), ok)
+                    if ok:
+                        tm.assert_called_once_with("send-keys", "-t", "audit", "Enter")
+                    else:
+                        tm.assert_not_called()
+
+    def test_burst_newline_is_not_a_submission(self):
+        from unittest.mock import patch
+        import muse
+        import record
+        empty, = muse.reviewed(120, "resume")
+        newline = empty.replace("❯", "❯ replay marker\n")
+        with patch.object(record, "observe", return_value=[{"pane": newline}]), \
+             patch.object(record, "snapshot", return_value=newline), patch.object(record, "tm") as tm:
+            self.assertFalse(record.confirm_draft("muse", "replay marker", [{"pane": empty}]))
+            tm.assert_not_called()
