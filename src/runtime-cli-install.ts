@@ -73,23 +73,23 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.347",
-    // M-4595: 2.1.347, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.347 and of @anthropic-ai/claude-code-win32-x64@2.1.347
-    // (its optional dependency), read 2026-12-15; each equals its downloaded tarball's sha512, and the win32 package still holds claude.exe.
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.348",
+    // M-4657: 2.1.348, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.348 and of @anthropic-ai/claude-code-win32-x64@2.1.348
+    // (its optional dependency), read 2026-12-16; each equals its downloaded tarball's sha512, and the win32 package still holds claude.exe. (2.1.347 was M-4595.)
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-+0F1CvWmu5Rdo3tQdp7VdIOksVmgmFeUYgQwncRtxwmFfJ6ZzNaajEw738TXZyKoLzC8BimuZYYqN7JGIpyOGw==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-vzXroKHb0puGbXM+di816WKxdRh307fgvvjmxJKVCR31XqQkgHBW4wSZHAdmRS7nMta+VpZT68+aNmbwk72a8g==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-k21/BPgQ1JIJCwVS19sMIf5s5dXYMkbNZC0KFYbGu4BMZxG96jyIOFpLOaGnlPFenXK5DKayWLW1Oc4zissufw==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-noGrZBB6olZ9wU5EFlxPm0qTivBCdvYiVfl3xVW6zHsdcSjz83R8w5JB/5kfcyaRCjke+/hg5VBCWO0/UyLkmg==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
   codex: {
-    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.177.4",
-    // M-4551: 0.177.4, the registry's dist.integrity of @openai/codex@0.177.4 and of its win32-x64 build
-    // (npm:@openai/codex@0.177.4-win32-x64), read 2026-12-15; each equals its downloaded tarball's sha512, and the package still holds
-    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.3 was M-4449.)
+    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.178.0",
+    // M-4657: 0.178.0, the registry's dist.integrity of @openai/codex@0.178.0 and of its win32-x64 build
+    // (npm:@openai/codex@0.178.0-win32-x64), read 2026-12-16; each equals its downloaded tarball's sha512 (and Sentinel's values), and the package still holds
+    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.4 was M-4551.)
     integrity: {
-      "node_modules/@openai/codex": "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
-      "node_modules/@openai/codex-win32-x64": "sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==",
+      "node_modules/@openai/codex": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
+      "node_modules/@openai/codex-win32-x64": "sha512-/U9I4O4fMDw6NHxvFhgtWnE0LVnQHIOz/dE8ktVFCH/K6dE/3AeDTa2/02KJ9/Itle7zxIyTjYepypJJmLnzAg==",
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
