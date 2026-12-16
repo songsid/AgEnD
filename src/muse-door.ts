@@ -34,6 +34,7 @@ export interface MuseDoorRequest {
   record: MuseDoorTokenRecord | null;
   /** M-4357: this request's authority, checked live before and after the call and carried into a send. */
   current?: () => boolean;
+  signal?: AbortSignal;
   /** M-4349: the door's start_agent, when this Fleet offers it. Called with the call's arguments and its authority. */
   startAgent?: (args: unknown, current: () => boolean) => Promise<unknown>;
 }
@@ -126,7 +127,7 @@ export async function answerMuseDoor(
         : args;
       try {
         const authority = auth.current ?? (() => true);
-        const result = await dispatchOwnerApp(service, params.name, filled, () => authority() && service.current());
+        const result = await dispatchOwnerApp(service, params.name, filled, () => authority() && service.current(), auth.signal);
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
       } catch (err) {
         return rpcError(id, -32602, err instanceof Error ? err.message : "the call failed");
