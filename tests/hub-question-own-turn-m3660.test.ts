@@ -103,6 +103,21 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
     expect(resumed.d.hubAnswerTurn).toBeNull();
   });
 
+  it("admits a deferred note during a saved-policy direct question without opening owner chat", async () => {
+    const { d, hub, setQuiet } = rig();
+    const cid = `hub-${randomUUID()}`;
+    setQuiet(true);
+    d.pushChannelMessage("Hub question", { ...hub(cid), hub_sharing_policy: "answer-only" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(d.hubAnswerTurn).toMatchObject({ correlationId: cid, answerOnly: true });
+    const dispatch = vi.fn(() => true);
+    const peer = { current: () => true, send: vi.fn(() => true), dispatch };
+    d.handleTrackedToolCall({ tool: "reply", args: { text: "early" }, requestId: 1 }, undefined, peer);
+    expect(dispatch).not.toHaveBeenCalled();
+    d.handleTrackedToolCall({ tool: "hub_owner_note", args: { text: "summary" }, requestId: 2 }, undefined, peer);
+    expect(dispatch).toHaveBeenCalledWith("hub_owner_note", { text: "summary" }, expect.any(Function));
+  });
+
   it("checks tool calls before dispatch for live, restored and unreadable answer turns", async () => {
     // A room question's correlation id, so the react below targets this turn's own question (Prism P3).
     const first = rig(), cid = `hub-room-${randomUUID()}`;
