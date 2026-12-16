@@ -99,6 +99,25 @@ describe("(a) office_pack_check has its own budget", () => {
     expect(skins.get("snug")).toBeFalsy();
   }, 15_000);
 
+  it("submits large uploads in order and keeps the second version on disk", async () => {
+    const { t, dir } = tools({ approval: "apply" });
+    const upload = (seed: number) => {
+      const batch = encodePackBatch([SOURCE({ seed })] as never)!;
+      const padded = Buffer.concat([batch, Buffer.alloc(1024 * 1024, 32)]);
+      return sendPackBatchInParts(padded, {}, async args => {
+        const result = t.handle("alpha", "office_pack_upload", args);
+        expect(result).not.toBeInstanceOf(Promise);
+        return result;
+      });
+    };
+    const first = await upload(1), second = await upload(9);
+    const store = new OfficeSkinStore(dir);
+    const previous = store.records().previous.get("snug")!.sha;
+    expect(first).toMatchObject({ applied: [{ id: "snug", version: previous }] });
+    expect(second).toMatchObject({ applied: [{ id: "snug", version: store.get("snug")!.sha, replaced: previous }] });
+    expect(store.get("snug")!.sha).not.toEqual(previous);
+  });
+
   it("a cold pack scan yields and cannot replace a write made between directories", async () => {
     const { t, dir } = tools({ approval: "apply" });
     expect(await send(t, "office_pack_upload", [SOURCE()])).toMatchObject({ applied: [{ id: "snug" }] });

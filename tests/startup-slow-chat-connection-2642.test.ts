@@ -3,8 +3,8 @@
  * settles (or fails); the connection is recorded when it does settle. Real boot ordering, every process/tmux/provider
  * boundary inert (the early-dashboard-2398 harness).
  */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { acquireFleetLock, setProcessFleetLock } from "../src/fleet-lock.js";
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { releaseProcessFleetLock, acquireFleetLock, setProcessFleetLock } from "../src/fleet-lock.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -152,6 +152,101 @@ describe("#2642 fleet startup with a slow main chat connection", () => {
     await booted;
     ping("WATCHDOG=1");
     expect(send).toHaveBeenCalledTimes(held ? 2 : 1);
+  });
+
+  it.each(["before rename", "after tmux setup"])("fails boot on lease loss %s without overwriting the other PID", async when => {
+    const atomic = await import("../src/atomic-write.js");
+    const write = atomic.atomicWriteFileSync;
+    const other = String(process.pid + 1);
+    const { fm, booted } = boot(async () => {}, false, dir => {
+      const pid = join(dir, "fleet.pid");
+      writeFileSync(pid, other);
+      setProcessFleetLock(acquireFleetLock(dir));
+      if (when === "before rename") {
+        vi.spyOn(atomic, "atomicWriteFileSync").mockImplementation((file, data, options) => {
+          if (file !== pid) return write(file, data, options);
+          write(file, data, { ...options, beforeRename(temp) {
+            releaseProcessFleetLock();
+            options?.beforeRename?.(temp);
+          } });
+        });
+      }
+    });
+    if (when === "after tmux setup") {
+      vi.spyOn(fm, "cleanUpFleetTmuxWindows").mockImplementation(async () => {
+        releaseProcessFleetLock();
+        writeFileSync(join(fm.dataDir, "fleet.pid"), other);
+      });
+    }
+    await expect(booted).rejects.toThrow("Fleet lease changed during startup");
+    expect(readFileSync(join(fm.dataDir, "fleet.pid"), "utf8")).toBe(other);
+    expect(fm.startHealthServer).not.toHaveBeenCalled();
+  });
+
+  it("a stop between restored files leaves the unfinished history unpublished and ends boot", async () => {
+    const { WebChatDiskStore } = await import("../src/web-chat-store.js");
+    const load = vi.spyOn(WebChatDiskStore.prototype, "load");
+    const { fm, booted } = boot(async () => {}, false, dir => {
+      const instance = "general", wd = join(dir, "workspaces", instance);
+      mkdirSync(join(wd, "inbox"));
+      const path = join(wd, "inbox", "file.txt");
+      writeFileSync(path, "a");
+      const attachments = ["a", "b"].map(c => ({ id: c.repeat(32), path, name: "file.txt", mime: "text/plain", kind: "document", size: 1 }));
+      writeFileSync(join(wd, "web-chat.json"), JSON.stringify({ format: 1, instance, owner: "dir:" + wd,
+        messages: [{ instance, boot: "aa", id: 1, sender: "x", text: "history", ts: "2026-10-10T00:00:00Z", attachments }] }));
+    });
+    const init = vi.spyOn(fm, "initializeNativeInstances");
+    const restore = fm.webFiles.restoreServed.bind(fm.webFiles);
+    let stop: Promise<void> | undefined;
+    const files = vi.spyOn(fm.webFiles, "restoreServed").mockImplementationOnce((...args) => {
+      setImmediate(() => { stop = fm.stopAll(); });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      return restore(...args);
+    });
+    await booted;
+    expect(stop).toBeDefined();
+    await stop;
+    expect(files).toHaveBeenCalledOnce();
+    expect(load.mock.calls.map(([name]) => name)).toEqual(["general"]);
+    expect(fm.webChatHistory.list("general")).toEqual([]);
+    expect(init).not.toHaveBeenCalledWith(true);
+    expect(fm.startHealthServer).not.toHaveBeenCalled();
+  });
+
+  it("a replacement startup deadline closes a yielded snapshot scan before another removal or native init", async () => {
+    const snapshots = await import("../src/web-reply-files.js");
+    const sweep = snapshots.sweepReplySnapshotSteps;
+    const name = "a".repeat(32) + ".png";
+    const { fm, booted } = boot(async () => {}, false, dir => {
+      const folder = join(dir, "workspaces", "general", "web-files");
+      mkdirSync(folder);
+      writeFileSync(join(folder, name), "held");
+    });
+    const init = vi.spyOn(fm, "initializeNativeInstances");
+    const closed = vi.fn();
+    const scans = vi.spyOn(snapshots, "sweepReplySnapshotSteps").mockImplementation((dir, held) => {
+      const steps = sweep(dir, held);
+      if (dir !== join(fm.dataDir, "workspaces", "general", "web-files")) return steps;
+      const next = steps.next.bind(steps);
+      vi.spyOn(steps, "next").mockImplementationOnce(() => {
+        const first = next();
+        setImmediate(() => { fm.startupMemoryDeadline = null; });
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        return first;
+      });
+      const finish = steps.return.bind(steps);
+      vi.spyOn(steps, "return").mockImplementation(value => {
+        closed();
+        return finish(value);
+      });
+      return steps;
+    });
+    await booted;
+    expect(closed).toHaveBeenCalledOnce();
+    expect(scans).toHaveBeenCalledOnce();
+    expect(readFileSync(join(fm.dataDir, "workspaces", "general", "web-files", name), "utf8")).toBe("held");
+    expect(init).not.toHaveBeenCalledWith(true);
+    expect(fm.startHealthServer).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("monitoring enabled=%s adds no timer wait to chat login or READY", async enabled => {
