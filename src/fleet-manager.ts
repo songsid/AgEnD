@@ -72,6 +72,7 @@ import { requestContextDigest } from "./request-context-store.js";
 import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
 import { updateRequestContextMode } from "./update-request-context.js";
+import { detectPlatform, getServicePath, getSystemServicePath } from "./service-installer.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
 import type { RequestContextStartPreparation, RequestContextDaemonWork } from "./request-context-start.js";
@@ -520,7 +521,7 @@ import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.j
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
-import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
+import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, previousUpdatePath, webGoBackView, webProgressOf, webUpdateTarget, type PreviousUpdatePath, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
@@ -38192,12 +38193,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
     const now = Date.now();
     if ((!this.goBackOfferCache || now - this.goBackOfferCache.at > 600_000) && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
-      try { this.goBackOfferCache = { view: webGoBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
+      try {
+        const view = webGoBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false }));
+        // The setup's reason whatever the offer: the page shows it only while no step back is offered.
+        const path = this.previousUpdatePathNow();
+        this.goBackOfferCache = { view: path ? { ...view, previousPath: path } : view, at: now };
+      }
       catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
     }
     const view = this.goBackOfferCache?.view ?? null;
     if (view?.eligible && !(view.eligible.expiresAt > now)) return { eligible: null, unavailable: view.unavailable };
     return view;
+  }
+
+  /** M-4664: why this Fleet's updates take the previous path (so Go back is never offered), or null. Never throws. */
+  private previousUpdatePathNow(): PreviousUpdatePath | null {
+    try {
+      const servicePath = getServicePath() ?? getSystemServicePath();
+      return previousUpdatePath({ servicePath, platform: detectPlatform(), requestContext: updateRequestContextMode(this.dataDir) });
+    } catch { return null; }
   }
 
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
