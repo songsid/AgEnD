@@ -108,10 +108,7 @@ const STALE_MAX_MS = 60 * 60 * 1000;
  * say nothing; a window that has reset since is marked as such (`resetPassed`) at any age.
  */
 const LAST_KNOWN_MAX_MS = 7 * 24 * 60 * 60 * 1000;
-/** Cap for Retry-After backoff. Prevents a single 429 from locking /usage for days.
- * Note: the backoff is global — one provider's 429 blocks force-refresh for all
- * providers (because fetchAllUsage fetches all at once). Per-provider backoff would
- * require a larger refactor; this is an accepted trade-off. */
+/** Respect a service's Retry-After across its accounts, independently of local account cooldowns. */
 const RETRY_AFTER_MAX_MS = 15 * 60 * 1000; // 15 minutes
 
 let cache: { at: number; ttlMs: number; payload: UsagePayload; owner: UsageOwner } | null = null;
@@ -146,7 +143,8 @@ const sameOwner = (a: UsageOwner, b: UsageOwner) =>
   a.configKey !== null && a.configKey === b.configKey && a.museRevision === b.museRevision;
 let inflight: { promise: Promise<UsagePayload>; owner: UsageOwner } | null = null;
 const accountForcedAt = new Map<string, number>();
-const preparingVendors = new Set<string>();
+const batchForcedAt = new Map<string, number>();
+const preparingAccounts = new Set<string>();
 let accountRead: Promise<void> | null = null;
 let lastForcedFetchStartedAt: number | null = null;
 /**
@@ -170,7 +168,8 @@ export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null
   configKeyMemo = null;
   inflight = null;
   accountForcedAt.clear();
-  preparingVendors.clear();
+  batchForcedAt.clear();
+  preparingAccounts.clear();
   accountRead = null;
   lastForcedFetchStartedAt = null;
   lastGood.clear();
@@ -463,14 +462,13 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   // fetch (notably when Kiro refreshed its token just after that fetch). Only
   // repeated force requests are floored to protect vendor endpoints.
   const now = Date.now();
-  // Within a Retry-After window, even a force refresh must use the cache.
-  const anyBackoffActive = retryAfterUntil.size > 0
-    && [...retryAfterUntil.values()].some(until => until > now);
-  const accountCooling = [...accountForcedAt.values()].some(at => now - at < FORCE_FLOOR_MS);
-  const effectiveForce = !anyBackoffActive && !accountCooling && force && (
-    lastForcedFetchStartedAt === null
-    || now - lastForcedFetchStartedAt >= FORCE_FLOOR_MS
-  );
+  // A whole-snapshot adapter has no row selector. Keep its conservative batch limit.
+  const selectable = fetcher === fetchAllUsage;
+  const effectiveForce = force && (selectable || (
+    ![...retryAfterUntil.values()].some(until => until > now) &&
+    ![...accountForcedAt.values()].some(at => now - at < FORCE_FLOOR_MS) &&
+    (lastForcedFetchStartedAt === null || now - lastForcedFetchStartedAt >= FORCE_FLOOR_MS)
+  ));
   const owner: UsageOwner = { configKey: usageConfigKey(now), museRevision: museUsageRevision() };
   const ownCache = cache && sameOwner(cache.owner, owner) ? cache : null;
   if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
@@ -505,6 +503,59 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   });
 }
 
+function serviceRetryEnd(id: string): number {
+  const service = id.split(":")[0];
+  let until = -Infinity;
+  for (const [key, end] of retryAfterUntil) if (key.split(":")[0] === service) until = Math.max(until, end);
+  return until;
+}
+
+function clearElapsed(now: number) {
+  for (const marks of [accountForcedAt, batchForcedAt]) {
+    for (const [id, at] of marks) if (now - at >= FORCE_FLOOR_MS) marks.delete(id);
+  }
+  for (const [id, end] of retryAfterUntil) if (end <= now) retryAfterUntil.delete(id);
+}
+
+/** Select before starting any reads. Blocked rows never enter last-good storage or quota history as a fresh sample. */
+async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; attempted: boolean; transient: boolean }> {
+  if (fetcher !== fetchAllUsage) {
+    const payload = await fetcher();
+    const snapshot = withStaleFallback(payload);
+    return { snapshot, answer: snapshot, attempted: true, transient: hasTransientEmpty(payload) };
+  }
+  const now = Date.now();
+  clearElapsed(now);
+  const previous = cache && sameOwner(cache.owner, owner) ? cache.payload : undefined;
+  const order: string[] = [];
+  const waits = new Map<string, number>();
+  const fresh = await fetchAllUsage(undefined, undefined, false, id => {
+    order.push(id);
+    const until = Math.max(serviceRetryEnd(id),
+      (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS,
+      (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
+    if (until > now) {
+      waits.set(id, until);
+      return false;
+    }
+    if (force) batchForcedAt.set(id, now);
+    return true;
+  });
+  const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
+  const snapshot = withStaleFallback(fresh);
+  if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
+  const attempted = order.length > waits.size;
+  const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  const updated = new Map(snapshot.providers.map(p => [p.id, p]));
+  snapshot.providers = order.flatMap(id => (waits.has(id) ? saved : updated).get(id) ?? []);
+  if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
+  const answer = { ...snapshot, providers: snapshot.providers.map(p => {
+    const until = waits.get(p.id);
+    return until && until > Date.now() ? deferred(p, now, until, serviceRetryEnd(p.id) > now) : p;
+  }) };
+  return { snapshot, answer, attempted, transient };
+}
+
 /**
  * The fetch for `owner`: joins the one in flight when it belongs to the same config; one for another config is waited
  * out first (never a second vendor round in parallel), then the read is decided again and this config gets its own. Its result is cached under the
@@ -514,11 +565,11 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   if (inflight && sameOwner(inflight.owner, owner)) return inflight.promise;
   // Another config's fetch: wait it out, then decide again (its result is never this read's).
   if (inflight) return inflight.promise.then(() => undefined, () => undefined).then(again);
-  if (effectiveForce) lastForcedFetchStartedAt = Date.now();
-  const promise = fetcher()
-    .then(payload => {
-      const transient = hasTransientEmpty(payload);
-      const resolved = withStaleFallback(payload);
+  const startedAt = Date.now();
+  const promise = readBatch(owner, effectiveForce)
+    .then(({ snapshot: resolved, answer, attempted, transient }) => {
+      if (!attempted) return answer;
+      if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       // Extend cache TTL to the longest Retry-After deadline so we don't
       // hammer vendor endpoints during a backoff window.
       const maxRetryAfterMs = retryAfterUntil.size > 0
@@ -535,7 +586,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
         for (const observer of usageObservers) { try { observer(resolved); } catch { /* usage reads must survive observer failure */ } }
       }
-      return resolved;
+      return answer;
     })
     .finally(() => { if (inflight?.promise === promise) inflight = null; });
   inflight = { promise, owner };
@@ -609,16 +660,11 @@ export async function refreshUsageAccount(
   const row = visible();
   if (!row) return null;
   const now = Date.now();
-  const vendor = id.split(":")[0]!;
-  for (const [key, at] of accountForcedAt) if (now - at >= FORCE_FLOOR_MS) accountForcedAt.delete(key);
-  const retryEnd = () => {
-    let end = -Infinity;
-    for (const [key, until] of retryAfterUntil) if (key.split(":")[0] === vendor) end = Math.max(end, until);
-    return end;
-  };
-  const floorEnd = () => (lastForcedFetchStartedAt ?? -Infinity) + FORCE_FLOOR_MS;
+  clearElapsed(now);
+  const retryEnd = () => serviceRetryEnd(id);
+  const floorEnd = () => (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS;
   const limited = (row: ProviderUsage, attempted = false) => {
-    const end = Math.max(floorEnd(), (accountForcedAt.get(vendor) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
+    const end = Math.max(floorEnd(), (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS, retryEnd());
     // A 429 after a real read is distinct from waiting without a read.
     const answer = attempted && row.read ? { ...row, read: { ...row.read, reason: "rate" as const, retryAt: new Date(end).toISOString() } }
       : deferred(row, pressedAt, end, retryEnd() > Date.now());
@@ -626,17 +672,17 @@ export async function refreshUsageAccount(
       retryAfterSec: Math.max(1, Math.ceil((end - Date.now()) / 1000)) };
   };
   const waitUntil = floorEnd();
-  if (preparingVendors.has(vendor)) return { row: deferred(row, pressedAt), inProgress: true };
-  if (accountForcedAt.has(vendor) || retryEnd() > now) return limited(row);
+  if (preparingAccounts.has(id)) return { row: deferred(row, pressedAt), inProgress: true };
+  if (accountForcedAt.has(id) || retryEnd() > now) return limited(row);
   // A forced full read throttles meter GETs. It didn't perform the user's
   // explicit renewal, so allow that step and wait out the floor outside the slot.
   if (now < waitUntil && !beforeRead) return limited(row);
-  if (now >= waitUntil) accountForcedAt.set(vendor, now);
-  // A slow sign-in check reserves only its vendor. Cached reads and other
+  if (now >= waitUntil) accountForcedAt.set(id, now);
+  // A slow sign-in check reserves only its account. Cached reads and other
   // vendors can proceed until we actually need the shared provider slot.
   let checked = false;
   if (beforeRead) {
-    preparingVendors.add(vendor);
+    preparingAccounts.add(id);
     try {
       // A poll during status can replace the object without changing who
       // owns the row. Check the live session and latest visibility before fallback.
@@ -646,7 +692,7 @@ export async function refreshUsageAccount(
       });
       checked = !!outcome;
       if (now < waitUntil && checked && outcome !== "skip-status") {
-        accountForcedAt.set(vendor, Date.now());
+        accountForcedAt.set(id, Date.now());
         const remaining = waitUntil - Date.now();
         if (outcome === "renewed" && remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
       }
@@ -660,9 +706,9 @@ export async function refreshUsageAccount(
       if (!latest) return null;
       if ((now < waitUntil && outcome !== "renewed") || Date.now() < floorEnd() || retryEnd() > Date.now()) return limited(latest);
     } finally {
-      preparingVendors.delete(vendor);
+      preparingAccounts.delete(id);
     }
-    accountForcedAt.set(vendor, Date.now());
+    accountForcedAt.set(id, Date.now());
   }
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
