@@ -266,6 +266,10 @@ it("reviews old copies on demand, confirms a single receipt and offers restore",
   fire(panel().querySelector(".btn-primary"), "click");
   await settle(5);
   expect(text(panel())).toContain("Restore by");
+  // M-4665 (#5329 nit): the cleaned row is still listed with Restore, so the summary must not say there are none.
+  const status = () => text(panel().querySelector("[role=status]"));
+  expect(status()).toBe("Nothing left to clean up. You can still restore the copies below.");
+  expect(text(panel())).not.toContain("No old copies to clean up.");
   await click("Restore");
   expect(posts.map(p => p.body)).toEqual([{ action: "list" }, { action: "clean", id: "r1" }, { action: "restore", id: "r1" }]);
 });
