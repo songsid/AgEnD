@@ -642,7 +642,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
   /** Manual renewal must recheck the same admin before the optional model call. */
   usageRefreshContext?(id: string): { profile: string; source: "token" | "statusline" | "unknown" } | null;
-  refreshAccountUsage?(id: string, generation: number, current: () => boolean, explicitRenewal: boolean): Promise<{
+  refreshAccountUsage?(id: string, generation: number, current: () => boolean, explicitRenewal: boolean, includeIdle: boolean): Promise<{
     providers: import("./usage/providers.js").ProviderUsage[]; result: "renewed" | "pending" | "ended" | null;
     retryAfterSec?: number; inProgress?: true; updated?: true;
   } | null>;
@@ -2385,7 +2385,8 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
         const failure = res.writableFinished ? { status: res.statusCode } : { transport: "client_disconnected" };
         ctx.logger.info({ profile, source: reading?.source ?? "unknown", ...failure }, "Account usage refresh failed");
       });
-      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current, target.data.action === "renew-usage-signin");
+      const result = await ctx.refreshAccountUsage?.(target.data.id, usageKeysGeneration(url), current,
+        target.data.action === "renew-usage-signin", !gatewayRequestContext(req));
       if (!current()) { json(res, 409, { error: "accounts_session_changed" }); return; }
       json(res, result ? 200 : 409, result ?? { error: "usage_unavailable" });
       return;

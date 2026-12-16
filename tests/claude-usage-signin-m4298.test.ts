@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentUsage } from "../src/usage/agent-output.js";
-import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
@@ -318,6 +318,25 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
+  });
+
+  it("an expired usage sign-in stays eligible for an explicit renewal even with local meters", async () => {
+    const r = rig();
+    login(r.usageDir, { expiresAt: NOW - 1 });
+    const id = "claude:work";
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [
+      { id, name: "Claude", profile: "work", status: "ok", metrics: [] },
+    ] }));
+    const row = (await getUsageSnapshot()).providers[0]!;
+    expect(meters(row)).toEqual(["Session 12", "Weekly 44"]);
+    expect(row.recordOnly).toBeUndefined();
+    let current = true;
+    const beforeRead = vi.fn(async () => {
+      current = false; // Stop before any external read.
+      return false;
+    });
+    expect(await refreshUsageAccount(id, () => [id], () => current, beforeRead)).toBeNull();
+    expect(beforeRead).toHaveBeenCalledOnce();
   });
 
   it.each(["empty", "statusline"])("keeps the admin renewal flag after final GET redaction (%s)", async mode => {

@@ -459,6 +459,43 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       } finally { release(); await disconnect; }
     });
 
+    it("expands idle defaults only for an admin session, including a targeted press", async () => {
+      const h = fleet(false);
+      vi.stubEnv("AGEND_HOME", h.dir);
+      const { bindGuestRequest } = await import("../src/web-guest-access.js");
+      const ids = ["codex", "grok", "kiro", "muse", "antigravity", "other"];
+      const providers = ids.map(id => ({ id, name: id, fetch: vi.fn(async () => ({
+        status: "ok" as const, metrics: id === "muse" ? [] : [{ label: "Weekly", type: "percent" as const, used: 14 }],
+      })) }));
+      setUsageProvidersForTests(providers);
+      setUsageFetcherForTests(null);
+      h.fm.getActiveUsageProviderIds = () => new Set(["grok"]);
+      const view = async (who: "admin" | "read" | "guest" | "public") => {
+        const remote = who === "public", exposureId = "e".repeat(32);
+        const session = h.fm.webSessions.create({ tier: who === "read" ? "read" : "admin",
+          surface: remote ? "gateway" : "local", ...(remote ? { exposureId } : {}), label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+        const req = { method: "GET", headers: { cookie: (remote ? "__Host-" : "") + "agend_session=" + session.sessionId } };
+        if (remote) {
+          const { bindGatewayRequest } = await import("../src/web-request-context.js");
+          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true });
+        }
+        if (who === "guest") bindGuestRequest(req, { owner: { adapterId: "test", userId: "guest" }, scope: () => new Set<string>(), current: () => true });
+        return new Promise<string[]>(resolve => {
+          const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers.map((p: ProviderUsage) => p.id)) };
+          handleUsageRequest(req as import("node:http").IncomingMessage, res as unknown as import("node:http").ServerResponse,
+            new URL("http://localhost/api/ai-usage?keys=1&admin=1"), h.fm);
+        });
+      };
+      expect(await view("admin")).toEqual(["codex", "grok", "kiro", "antigravity"]);
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, false)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, true)).toMatchObject({ providers: [{ id: "codex" }] });
+      expect(await h.fm.refreshAccountUsage("other", 1, () => true, false, true)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false, true)).toBeNull();
+      for (const who of ["guest", "read", "public"] as const) expect(await view(who)).toEqual(["grok"]);
+      expect((await getUsageSnapshot(false, h.fm.getActiveUsageProviderIds())).providers.map(p => p.id)).toEqual(["grok"]);
+      expect(providers.map(p => p.fetch.mock.calls.length)).toEqual([2, 1, 1, 1, 1, 1]);
+    });
+
     it("marks only eligible Claude rows in an admin session, without changing the shared rows", async () => {
       const h = await panel();
       const rows = ["claude:Han2", "codex:Han2", "claude:other"].map(id => ({ id, profile: "Han2" }));

@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
 import { deferred, measured } from "./read-receipt.js";
-import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, isIdleUsageAccount, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
 import { readFileSync, statSync } from "node:fs";
@@ -35,7 +35,7 @@ export interface UsageApiContext {
   readonly logger: Logger;
   /** Providers used by running or paused fleet/Classic instances. */
   getActiveUsageProviderIds?(): ReadonlySet<string>;
-  accountUsageForPanel?(req: IncomingMessage, url: URL, rows: ProviderUsage[]): ProviderUsage[];
+  accountUsageForPanel?(req: IncomingMessage, url: URL, rows: ProviderUsage[], adminRows: () => ProviderUsage[]): ProviderUsage[];
 }
 
 /**
@@ -63,11 +63,15 @@ export function usageProviderIdForBackend(backend: string | undefined): string |
   return hostFacts(backend, "usage")?.providerId ?? null;
 }
 
+function isIdleKiroDefault(provider: ProviderUsage): boolean {
+  return provider.id === "kiro" && provider.defaultLogin === true;
+}
+
 /** Filter a cached all-provider snapshot without mutating the shared cache. */
 export function filterUsageProviders(
   payload: UsagePayload,
   providerIds?: Iterable<string>,
-  opts: { hostLogins?: boolean } = {},
+  opts: { hostLogins?: boolean; adminPanel?: boolean } = {},
 ): UsagePayload {
   const active = providerIds
     ? (providerIds instanceof Set ? providerIds : new Set(providerIds))
@@ -76,7 +80,13 @@ export function filterUsageProviders(
     ...payload,
     providers: payload.providers
       // #2236: with `hostLogins`, a host credential profile stays though no running instance uses it.
-      .filter(provider => !active || active.has(provider.id) || (opts.hostLogins === true && isHostLoginUsageProvider(provider.id)))
+      .filter(provider => {
+        if (opts.adminPanel && isIdleUsageAccount(provider)) return true;
+        // Only the newly enumerated idle Kiro default has this tag. Keep it out
+        // of legacy unscoped consumers too, including tools without a bindings callback.
+        if (isIdleKiroDefault(provider)) return false;
+        return !active || active.has(provider.id) || (opts.hostLogins === true && isHostLoginUsageProvider(provider.id));
+      })
       .map(provider => ({
         ...provider,
         metrics: provider.metrics.filter(m => isVisibleUsageMetric(m, provider)),
@@ -526,9 +536,14 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   }
   const now = Date.now();
   clearElapsed(now);
-  const previous = cache && sameOwner(cache.owner, owner) ? cache.payload : undefined;
+  // A new Muse frame invalidates only the relay row, which is always reread below.
+  // It must not remove unrelated accounts waiting on their service or manual floor.
+  const previous = cache && owner.configKey !== null && cache.owner.configKey === owner.configKey
+    ? cache.payload : undefined;
   const order: string[] = [];
   const waits = new Map<string, number>();
+  // Only this internal snapshot serves both panel scopes. Ordinary reads and
+  // observers must never receive the extra shared store beside named profiles.
   const fresh = await fetchAllUsage(undefined, undefined, false, id => {
     order.push(id);
     if (id === "muse") return true; // Local reply files have no service floor.
@@ -541,7 +556,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     }
     if (force) batchForcedAt.set(id, now);
     return true;
-  });
+  }, { includeIdleDefaults: true });
   const transient = hasTransientEmpty(fresh); // Inspect before a last-good row masks a token rollover.
   const snapshot = withStaleFallback(fresh);
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
@@ -588,7 +603,8 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        for (const observer of usageObservers) { try { observer(observed); } catch { /* usage reads must survive observer failure */ } }
+        const ordinary = { ...observed, providers: observed.providers.filter(p => !isIdleKiroDefault(p)) };
+        for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
       }
       return answer;
     })
@@ -639,8 +655,8 @@ export async function getUsageSnapshot(force = false, providerIds?: Iterable<str
   return projectUsage(await usage(force, opts.allowStale === true), providerIds);
 }
 
-function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): UsagePayload {
-  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true }));
+function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>, adminPanel = false): UsagePayload {
+  const payload = withCapacity(filterUsageProviders(reageStale(snapshot, Date.now()), providerIds, { hostLogins: true, adminPanel }));
   return {...payload,providers:payload.providers.map(p => redactManagedClaudeUsage(p))};
 }
 
@@ -649,6 +665,7 @@ function projectUsage(snapshot: UsagePayload, providerIds?: Iterable<string>): U
 export async function refreshUsageAccount(
   id: string, active: () => Iterable<string>, current: () => boolean,
   beforeRead?: (row: ProviderUsage, current: () => boolean) => Promise<boolean | "renewed" | "skip-status">,
+  adminPanel = false,
 ): Promise<{ row: ProviderUsage; retryAfterSec?: number; inProgress?: true; updated?: true } | null> {
   const pressedAt = Date.now();
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
@@ -661,7 +678,7 @@ export async function refreshUsageAccount(
       { configKey: usageConfigKey(), museRevision: reply ? snapshot.owner.museRevision : museUsageRevision() });
   };
   if (!owns()) return null;
-  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active()).providers.find(p => p.id === id);
+  const visible = (candidate = snapshot) => projectUsage(candidate.payload, active(), adminPanel).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
   // Projection has already checked the live binding and scanned the status lines.
@@ -719,7 +736,7 @@ export async function refreshUsageAccount(
   }
   const read = Promise.resolve().then(async () => {
     if (!owns() || !visible()) return;
-    const result = await fetchAllUsage(undefined, id, checked);
+    const result = await fetchAllUsage(undefined, id, checked, undefined, { includeIdleDefaults: adminPanel && id === "kiro" });
     if (!owns()) return;
     const receipt = result.providers[0]?.read;
     if (receipt) {
@@ -1037,12 +1054,16 @@ export function handleUsageRequest(
 
   // #1585: the panel opens from the last snapshot at once (refreshing behind it); never a browser or proxy cache — the
   // snapshot lives in this process, behind the same gate as every read, and goes when a request may not see it.
-  getUsageSnapshot(usageForce(req, url), ctx.getActiveUsageProviderIds?.(), { allowStale: true })
-    .then(payload => {
+  usage(usageForce(req, url), true)
+    .then(snapshot => {
+      const active = ctx.getActiveUsageProviderIds?.();
+      const payload = projectUsage(snapshot, active);
       // Managed redaction rebuilds empty and statusline rows. Apply the
       // session-only renewal warning last, outside the shared snapshot.
-      const safe = payload.providers.map(p => redactManagedClaudeUsage(p));
-      const providers = ctx.accountUsageForPanel?.(req, url, safe) ?? safe;
+      const safe = payload.providers;
+      // Check session authority after the await. Guest links always retain the ordinary projection.
+      const providers = guestRequestOf(req) ? safe : ctx.accountUsageForPanel?.(req, url, safe,
+        () => projectUsage(snapshot, active, true).providers) ?? safe;
       json(res, 200, usagePayloadForKeys({ ...payload, providers }, usageKeysGeneration(url)));
     })
     .catch(err => {

@@ -712,3 +712,16 @@ it("a manual batch compares each service reading and replaces earlier notices wh
   expect(p.root.textContent).not.toContain("Usage updated.");
   expect(p.root.textContent).not.toContain("Checked just now.");
 });
+
+it.each([true, false])("keeps an idle default visible and refreshable alongside a named login (compact %s)", async compact => {
+  const idle = { ...PROVIDERS[3]!, id: "codex", name: "Codex (default)", profile: undefined, defaultLogin: true };
+  const p = await mount("en", compact, INSTANCES, [idle, PROVIDERS[3]]);
+  const buttons = [...p.root.querySelectorAll(".u-account-refresh")];
+  expect(buttons).toHaveLength(2);
+  const post = vi.fn(async (_url: string, _init: any) => ({ ok: true, json: async () => ({ providers: [idle], updated: true }) }));
+  (globalThis as any).fetch = post;
+  fire(buttons.find(b => b.getAttribute("title")?.includes("(default)"))!, "click");
+  await settle(20);
+  expect(JSON.parse(post.mock.calls[0]![1].body)).toEqual({ id: "codex" });
+  expect(p.root.textContent).toContain("Usage updated.");
+});

@@ -2,16 +2,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialProfileStoreHome } from "../src/backend/credential-profile.js";
 import { fetchAllUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
-import { filterUsageProviders, formatUsageSummary } from "../src/usage/usage-api.js";
+import { filterUsageProviders, formatUsageSummary, getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { agentUsage } from "../src/usage/agent-output.js";
 
 let root: string;
 const saved = process.env.AGEND_HOME;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "usage-unused-3883-")); process.env.AGEND_HOME = root; });
-afterEach(() => { setUsageProvidersForTests(null); rmSync(root, { recursive: true, force: true }); if (saved === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = saved; });
+afterEach(() => { vi.unstubAllEnvs(); setUsageProvidersForTests(null); rmSync(root, { recursive: true, force: true }); if (saved === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = saved; });
 function login(backend: string, profile: string) {
   const home = credentialProfileStoreHome(root, backend, profile);
   mkdirSync(home, { recursive: true });
@@ -47,4 +47,48 @@ describe("#3883 logged-in profiles survive their last agent moving away", () => 
     setUsageProvidersForTests([{ id: "codex", name: "Codex", fetch: async home => ({ status: home ? "ok" : "no-credentials", metrics }) }]);
     expect((await fetchAllUsage({ instances: {} })).providers).toEqual([]);
   });
+});
+
+it("discovers a signed-in Kiro default beside a named binding only for the admin panel", async () => {
+  login("kiro-cli", "named");
+  const home = join(root, "shared");
+  vi.stubEnv("KIRO_CLI_HOME", home);
+  setUsageProvidersForTests([{ id: "kiro", name: "Kiro", fetch: async () => ({ status: "ok", metrics }) }]);
+  const config = { instances: { worker: { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "named" } } } } };
+  const ids = (s: Awaited<ReturnType<typeof fetchAllUsage>>) => s.providers.map(p => p.id);
+  expect(ids(await fetchAllUsage(config))).toEqual(["kiro:named"]);
+  mkdirSync(home);
+  const db = new Database(join(home, "data.sqlite3"));
+  db.exec("CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT)");
+  db.prepare("INSERT INTO auth_kv VALUES (?, ?)").run("kirocli:odic:token", JSON.stringify({ access_token: "synthetic" }));
+  db.close();
+  const snapshot = await fetchAllUsage(config, undefined, false, undefined, { includeIdleDefaults: true });
+  expect(ids(filterUsageProviders(snapshot, [], { hostLogins: true, adminPanel: true }))).toEqual(["kiro", "kiro:named"]);
+  expect(ids(filterUsageProviders(snapshot, [], { hostLogins: true }))).toEqual(["kiro:named"]);
+  expect(ids(filterUsageProviders(snapshot))).toEqual(["kiro:named"]);
+
+  // Warm the real shared cache from a tool. Only the local admin may act on its extra row.
+  writeFileSync(join(root, "fleet.yaml"), JSON.stringify(config));
+  setUsageFetcherForTests(null);
+  const observed: string[][] = [];
+  const stop = onUsageSnapshot(batch => observed.push(ids(batch)));
+  try {
+    expect(ids(await getUsageSnapshot())).toEqual(["kiro:named"]);
+    expect(observed).toEqual([["kiro:named"]]);
+    const active = () => ["kiro:named"];
+    expect(await refreshUsageAccount("kiro", active, () => true)).toBeNull();
+    expect(await refreshUsageAccount("kiro", active, () => true, undefined, true)).toMatchObject({ row: { id: "kiro" } });
+    expect(ids(await getUsageSnapshot())).toEqual(["kiro:named"]);
+  } finally {
+    stop();
+    setUsageFetcherForTests(null);
+  }
+});
+
+it("omits missing credentials and a signed-out Kiro store from idle admin accounts", () => {
+  const snapshot = { fetchedAt: new Date().toISOString(), providers: [
+    { id: "codex", name: "Codex", status: "no-credentials" as const, metrics: [] },
+    { id: "kiro", name: "Kiro", status: "ok" as const, metrics: [], hintI18n: { key: "usage.hint.kiro_signed_out" as const } },
+  ] };
+  expect(filterUsageProviders(snapshot, [], { hostLogins: true, adminPanel: true }).providers).toEqual([]);
 });

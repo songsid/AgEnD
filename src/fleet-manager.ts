@@ -29828,10 +29828,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Keep credential mode out of public views, shared snapshots and the usage ledger. */
-  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[]) {
+  accountUsageForPanel(req: IncomingMessage, url: URL, rows: import("./usage/providers.js").ProviderUsage[],
+    adminRows: () => typeof rows = () => rows) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    return this.withOpenCodeAllowance(rows.map(row => this.usagePanelRow(row)));
+    const visible = auth.session.surface === "local" ? adminRows() : rows;
+    return this.withOpenCodeAllowance(visible.map(row => this.usagePanelRow(row)));
   }
 
   private withOpenCodeAllowance(visible: import("./usage/providers.js").ProviderUsage[]) {
@@ -29848,7 +29850,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   readonly usageRefreshContext = usageRefreshContext;
 
-  async refreshAccountUsage(id: string, generation: number, current: () => boolean, explicitRenewal: boolean) {
+  async refreshAccountUsage(id: string, generation: number, current: () => boolean, explicitRenewal: boolean, includeIdle = false) {
     const allowed = () => current() && this.fleetConfig?.web?.usage_panel !== false;
     let result: "renewed" | "pending" | "ended" | null = null;
     const refresh = await refreshUsageAccount(id, () => this.getActiveUsageProviderIds(), allowed, async (target, live) => {
@@ -29868,7 +29870,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         result = await this.renewUsageSignin(profile, () => live() && this.usageRefreshAction(target) === "renew", false);
       }
       return result === "renewed" ? "renewed" : true;
-    });
+    }, includeIdle);
     if (!refresh || !allowed()) return null;
     const { row, ...feedback } = refresh;
     const display = this.usagePanelRow(row);
