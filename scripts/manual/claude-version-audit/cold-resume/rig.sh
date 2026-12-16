@@ -12,6 +12,8 @@ R=${RIG:?set RIG to a scratch directory}; T() { tmux -S "$R/sock" "$@"; }
 case ${1:-} in
 up)
   v=${2:?version patch, e.g. 319}; mkdir -p "$R/frames" "$R/w1"; git -C "$R/w1" init -q 2>/dev/null || true
+  # M-4644: a second `up` in the same RIG found the last run's proxy.port and used that dead port (no flags reached the CLI).
+  rm -f "$R/proxy.port" "$R/mock.pid" "$R/flags.pid" "$R/netns.pid"
   printf '{}' > "$R/flags.json"
   cat > "$R/netns.sh" <<EOF
 ip link set lo up
