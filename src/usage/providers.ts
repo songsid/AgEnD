@@ -2210,13 +2210,14 @@ export async function fetchAllUsage(
   config?: Parameters<typeof listConfiguredProfiles>[0],
   accountId?: string,
   statusChecked = false,
+  admit?: (id: string) => boolean,
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
   // up on the next snapshot, not on the next restart. Callers that already hold
   // the config pass it; the rest get it read here, behind the same five-minute
   // cache as the snapshot itself.
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
-    .filter(p => accountId === undefined || p.id === accountId);
+    .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id)));
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
     try {
       const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
