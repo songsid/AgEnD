@@ -1,3 +1,4 @@
+import { measured, projected, type UsageRead } from "./read-receipt.js";
 import { agyArgonPool, agyModelPool } from "./agy-pool.js";
 import { claudeSubscriptionSuppressed, readClaudeCredentialSelection } from "../claude-credential-launch.js";
 import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refreshUsageSignin, rememberSeat, usageSigninDue, type UsageSigninStatusRunner } from "./claude-usage-signin.js";
@@ -116,6 +117,7 @@ export const codexUsage401 = Symbol("codexUsage401");
 export interface ProviderUsage {
   [codexUsage401]?: true;
   [usageGrant]?: string;
+  read?: UsageRead;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
   id: string;
@@ -505,9 +507,9 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  const token=tokenStatusline(profile,now);
  const account = { id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
    ...(provider.defaultLogin ? { defaultLogin: true as const } : {}), ...(provider.backend ? { backend: provider.backend } : {}) };
- if (token?.reading) return { ...account, ...tokenStatuslineUsage(token.reading, now) };
- if (token) return { ...account, status: "ok", metrics: [], hint: "Usage will appear here when an agent on this account replies and reports usage.", hintI18n: i18n("usage.hint.claude_token_waiting") };
- return {...account,status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+ if (token?.reading) return projected(provider, { ...account, ...tokenStatuslineUsage(token.reading, now) });
+ if (token) return projected(provider, { ...account, status: "ok", metrics: [], hint: "Usage will appear here when an agent on this account replies and reports usage.", hintI18n: i18n("usage.hint.claude_token_waiting") });
+ return projected(provider, {...account,status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]});
 }
 /** A connected subscription token may have no reading yet. Return null only for ineligible sources. */
 function tokenStatusline(profile: string | null, now: number): { reading: StatuslineRateLimits | null } | null {
@@ -2215,7 +2217,7 @@ export async function fetchAllUsage(
   // cache as the snapshot itself.
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS)
     .filter(p => accountId === undefined || p.id === accountId);
-  const results = await Promise.all(providers.map(async (p): Promise<ProviderUsage> => {
+  const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
     try {
       const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
@@ -2232,6 +2234,11 @@ export async function fetchAllUsage(
     } catch (err) {
       return { id: p.id, name: p.name, ...rowTags(p), status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }
+  };
+  const results = await Promise.all(providers.map(async p => {
+    const requestedAt = new Date().toISOString();
+    const row = await readOne(p);
+    return measured(row, requestedAt, new Date().toISOString());
   }));
   return {
     fetchedAt: new Date().toISOString(),

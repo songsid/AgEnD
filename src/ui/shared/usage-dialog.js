@@ -22,6 +22,20 @@ export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 // Register these messages here so a tab retaining the older shared view dictionary can render it.
 register("usagePanel", {
   en: {
+    requested: "Requested {0}",
+    checked: "Last successful service check {0}",
+    recorded: "Recorded {0}",
+    service: "Service",
+    signin: "Usage sign-in",
+    statusline: "Agent status line",
+    reply: "Agent reply",
+    empty: "No reading yet",
+    read: "Usage read",
+    saved: "Last known usage",
+    unchanged: "No newer record",
+    failed: "Couldn’t read usage",
+    cooldown: "Waiting between refreshes",
+    rate: "The service limited requests.",
     renew: "Renew usage sign-in",
     renewHint: "AgEnD checks the usage sign-in first. If it hasn't renewed, Claude Haiku gets one request to reply OK.",
     cost: "This may use a little of your quota.",
@@ -37,6 +51,20 @@ register("usagePanel", {
     usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
   },
   "zh-TW": {
+    requested: "要求時間 {0}",
+    checked: "上次成功查詢服務的時間 {0}",
+    recorded: "紀錄時間 {0}",
+    service: "服務",
+    signin: "用量登入",
+    statusline: "Agent 狀態列",
+    reply: "Agent 回覆",
+    empty: "還沒有讀數",
+    read: "已讀取用量",
+    saved: "上次的用量",
+    unchanged: "沒有較新的紀錄",
+    failed: "無法讀取用量",
+    cooldown: "等待下次重新整理",
+    rate: "服務限制了查詢次數。",
     renew: "立即更新用量登入",
     renewHint: "AgEnD 會先檢查用量登入。如果還沒更新，會請 Claude Haiku 回覆一次 OK。",
     cost: "這可能會用掉少量額度。",
@@ -75,6 +103,48 @@ function readingTime(timestamp) {
     : dateTimeText(observed, { year: "numeric", month: "numeric", day: "numeric", ...hm });
 }
 
+function remaining(row, now) {
+  const until = Date.parse(row.read?.retryAt);
+  return Number.isFinite(until) ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
+}
+
+// A passive poll can return the same underlying reading while the press is cooling down.
+// Keep only the wait for that exact reading. Never carry old meters or capability flags.
+function keepWait(previous, next) {
+  if (!previous?.providers) return next;
+  const waits = new Map(previous.providers.filter(p => remaining(p, Date.now())).map(p => [p.id, p]));
+  if (!waits.size) return next;
+  return { ...next, providers: next.providers.map(row => {
+    const old = waits.get(row.id);
+    if (!old || !row.read || row.read.retryAt || row.read.source !== old.read.source ||
+        row.read.recordedAt !== old.read.recordedAt || row.read.requestedAt > old.read.requestedAt ||
+        readingKey(row) !== readingKey(old)) return row;
+    return { ...row, read: { ...row.read, retryAt: old.read.retryAt, reason: old.read.reason } };
+  }) };
+}
+
+// Keep this outside the clickable compact row. Details must work without hover.
+function ReadDetails({ row, wait, reveal }) {
+  const r = row.read;
+  if (!r) return null;
+  const source = r.source === "none" ? "" : t("usagePanel." + r.source);
+  const result = r.result === "waiting" ? (wait ? r.reason : "noReading")
+    : r.result === "busy" ? "inProgress" : r.result === "record" ? "read" : r.result;
+  const summary = [source, t("usagePanel." + result)].filter(Boolean);
+  if (wait && r.result !== "waiting") summary.push(t("usagePanel." + r.reason));
+  if (wait) summary.push(t(wait === 1 ? "usagePanel.waitOne" : "usagePanel.wait", wait));
+  const detail = row.stale ? staleNote(row).detail || staleNote(row).mark
+    : row.status === "error" ? usageText(row.error || "", row.errorI18n)
+    : !row.metrics?.length ? usageText(row.hint || "", row.hintI18n) : "";
+  return html`<details class="u-read-details note" open=${reveal}>
+    <summary>${summary.join(" · ")}</summary>
+    <div>${t("usagePanel.requested", readingTime(r.requestedAt) || "—")}</div>
+    <div>${t("usagePanel.checked", readingTime(r.serviceAt) || "—")}</div>
+    <div>${t("usagePanel.recorded", readingTime(r.recordedAt) || "—")}</div>
+    ${detail && html`<div>${usageHint(detail)}</div>`}
+  </details>`;
+}
+
 function refreshNotice(answer, row) {
   const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
   return { ...readNotice(answer, row), renewal };
@@ -82,9 +152,10 @@ function refreshNotice(answer, row) {
 
 function readNotice(answer, row) {
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
+  if (answer.retryAfterSec > 0 && row.read?.retryAt) return { message: null };
   if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
   if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
-  const value = readingTime(row.observedAt ?? row.cachedAt);
+  const value = readingTime(row.read?.recordedAt ?? row.observedAt ?? row.cachedAt);
   if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
   return answer.result ? { message: "usagePanel.noReading" } : refreshFailure(row);
 }
@@ -465,6 +536,19 @@ export function UsageBody({ owner }) {
   useEffect(() => { setExpanded(new Set()); }, [compact]);
   const toggleOne = (id) => setExpanded((was) => { const next = new Set(was); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const [busy, setBusy] = useState(null);
+  const [now, setNow] = useState(Date.now);
+  // One timer for this panel, armed only while a retry is pending. Never retry automatically.
+  const retryUntil = Math.max(0, ...(data?.providers || []).map(p => Date.parse(p.read?.retryAt) || 0));
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    if (retryUntil <= Date.now()) return;
+    const timer = lease.interval(() => {
+      tick();
+      if (Date.now() >= retryUntil) lease.clear(timer);
+    }, 1000);
+    return () => lease.clear(timer);
+  }, [lease, retryUntil]);
   const active = useMemo(() => ({ current: null }), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
   const updateRow = (id, notice) => {
@@ -489,7 +573,7 @@ export function UsageBody({ owner }) {
       const d = await r.json();
       if (!d || !Array.isArray(d.providers)) throw new Error("no providers");
       if (reads.live(token)) {
-        setData(d); setFailed(false);
+        setData(previous => force ? d : keepWait(previous, d)); setFailed(false);
         setFeedback(old => new Map([...old].filter(([id, notice]) => {
           const row = d.providers.find(item => item.id === id);
           return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
@@ -543,16 +627,18 @@ export function UsageBody({ owner }) {
     if (!showReports || !p.id) return null;
     const label = tn("usageRefreshAccount", { account: p.name });
     return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
-      aria-busy=${busy === p.id} disabled=${!!busy} onClick=${e => { e.stopPropagation(); request(p); }}>
+      aria-busy=${busy === p.id} disabled=${!!busy || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
     const renewal = showReports && p.id && p.canRenewUsageSignin === true && !p.usageSigninMismatch;
     const cost = t("usagePanel.cost");
     const label = t("usagePanel.renew");
-    return html`${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
+    const wait = remaining(p, now);
+    return html`<${ReadDetails} row=${p} wait=${wait} reveal=${feedback.has(p.id)} />
+      ${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
       <div class="u-account-renew note">
-        <button type="button" class="btn btn-sm" disabled=${!!busy}
+        <button type="button" class="btn btn-sm" disabled=${!!busy || wait > 0}
           title=${t("usagePanel.renewHint")} aria-label=${[p.name, label, cost].join(" ")} onClick=${() => request(p, true)}>${label}</button>
         <span>${cost}</span>
       </div>`}${outcome(p)}`;
@@ -569,8 +655,9 @@ export function UsageBody({ owner }) {
       </div>`;
     }
     if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
+    if (!status.message && !status.renewal) return null;
     return html`<div class="u-account-result note" role="status">
-      ${status.renewal ? t(status.renewal) + " " : ""}${t(status.message, status.value)}
+      ${status.renewal ? t(status.renewal) + " " : ""}${status.message && t(status.message, status.value)}
     </div>`;
   };
   const ordered = (providers) => {
