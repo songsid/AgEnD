@@ -87,3 +87,27 @@ it("a failed first read has a request time and reason but no invented service or
   const read = (await getUsageSnapshot()).providers[0]?.read;
   expect(read).toEqual({ source: "service", result: "failed", reason: "transient", requestedAt: start, completedAt: start });
 });
+
+it("a local-only projection drops the old service wait even on the identical observation", () => {
+  const row: ProviderUsage = { id: "claude", name: "Claude", ...good, metrics: [metric], observedAt: start };
+  const previous = measured(row, later, later);
+  previous.read.result = "waiting";
+  previous.read.reason = "cooldown";
+  previous.read.retryAt = later;
+  const now = projected(previous, { ...row, recordOnly: true });
+  expect(now.read).toEqual({ source: "statusline", result: "unchanged", requestedAt: later, completedAt: later, recordedAt: start });
+});
+
+it("every forced batch checks Muse reply files even while the direct account waits", async () => {
+  vi.useFakeTimers({ now: new Date(start), toFake: ["Date"] });
+  const local = vi.fn(async () => ({ ...good, metrics: [metric], observedAt: new Date().toISOString() }));
+  const direct = vi.fn(async () => ({ ...good, metrics: [metric] }));
+  setUsageProvidersForTests([{ id: "muse", name: "Muse", fetch: local }, { id: "demo", name: "Demo", fetch: direct }]);
+  await getUsageSnapshot(true);
+  vi.advanceTimersByTime(1000);
+  const result = await getUsageSnapshot(true);
+  expect(result.providers[0]?.read).toMatchObject({ source: "reply", result: "record", recordedAt: new Date().toISOString() });
+  expect(result.providers[1]?.read?.result).toBe("waiting");
+  expect(local).toHaveBeenCalledTimes(2);
+  expect(direct).toHaveBeenCalledOnce();
+});
