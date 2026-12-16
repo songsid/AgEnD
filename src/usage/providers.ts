@@ -115,6 +115,8 @@ function grantVersion(dir: string): string | undefined {
 export const codexUsage401 = Symbol("codexUsage401");
 
 export interface ProviderUsage {
+  /** Only a local agent observation can supply this row. */
+  recordOnly?: true;
   [codexUsage401]?: true;
   [usageGrant]?: string;
   read?: UsageRead;
@@ -505,7 +507,9 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
- const account = { id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
+ const dir = token && profile ? claudeUsageSigninDir(getAgendHome(), profile) : null;
+ const local = token && (!dir || readUsageSigninLogin(dir).state === "missing");
+ const account = { ...(local ? { recordOnly: true as const } : {}), id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
    ...(provider.defaultLogin ? { defaultLogin: true as const } : {}), ...(provider.backend ? { backend: provider.backend } : {}) };
  if (token?.reading) return projected(provider, { ...account, ...tokenStatuslineUsage(token.reading, now) });
  if (token) return projected(provider, { ...account, status: "ok", metrics: [], hint: "Usage will appear here when an agent on this account replies and reports usage.", hintI18n: i18n("usage.hint.claude_token_waiting") });

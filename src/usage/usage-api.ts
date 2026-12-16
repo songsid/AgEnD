@@ -14,7 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
-import { deferred } from "./read-receipt.js";
+import { deferred, measured } from "./read-receipt.js";
 import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
@@ -518,7 +518,7 @@ function clearElapsed(now: number) {
 }
 
 /** Select before starting any reads. Blocked rows never enter last-good storage or quota history as a fresh sample. */
-async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; attempted: boolean; transient: boolean }> {
+async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; attempted: boolean; transient: boolean }> {
   if (fetcher !== fetchAllUsage) {
     const payload = await fetcher();
     const snapshot = withStaleFallback(payload);
@@ -531,6 +531,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   const waits = new Map<string, number>();
   const fresh = await fetchAllUsage(undefined, undefined, false, id => {
     order.push(id);
+    if (id === "muse") return true; // Local reply files have no service floor.
     const until = Math.max(serviceRetryEnd(id),
       (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS,
       (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
@@ -546,6 +547,9 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  // Observers use fetchedAt when a service has no observation timestamp.
+  // Only the panel and cache may include deferred rows under this batch clock.
+  const observed = { ...snapshot };
   const updated = new Map(snapshot.providers.map(p => [p.id, p]));
   snapshot.providers = order.flatMap(id => (waits.has(id) ? saved : updated).get(id) ?? []);
   if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
@@ -553,7 +557,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     const until = waits.get(p.id);
     return until && until > Date.now() ? deferred(p, now, until, serviceRetryEnd(p.id) > now) : p;
   }) };
-  return { snapshot, answer, attempted, transient };
+  return { snapshot, answer, observed, attempted, transient };
 }
 
 /**
@@ -567,7 +571,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   if (inflight) return inflight.promise.then(() => undefined, () => undefined).then(again);
   const startedAt = Date.now();
   const promise = readBatch(owner, effectiveForce)
-    .then(({ snapshot: resolved, answer, attempted, transient }) => {
+    .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient }) => {
       if (!attempted) return answer;
       if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       // Extend cache TTL to the longest Retry-After deadline so we don't
@@ -584,7 +588,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        for (const observer of usageObservers) { try { observer(resolved); } catch { /* usage reads must survive observer failure */ } }
+        for (const observer of usageObservers) { try { observer(observed); } catch { /* usage reads must survive observer failure */ } }
       }
       return answer;
     })
@@ -650,15 +654,18 @@ export async function refreshUsageAccount(
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
   let snapshot = cache;
+  const reply = id === "muse";
   const owns = (candidate = snapshot) => {
     configKeyMemo = null;
     return current() && candidate === cache && sameOwner(snapshot.owner, candidate.owner) && sameOwner(snapshot.owner,
-      { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+      { configKey: usageConfigKey(), museRevision: reply ? snapshot.owner.museRevision : museUsageRevision() });
   };
   if (!owns()) return null;
   const visible = (candidate = snapshot) => projectUsage(candidate.payload, active()).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
+  // Projection has already checked the live binding and scanned the status lines.
+  if (row.recordOnly) return { row: measured(row, new Date(pressedAt).toISOString(), new Date().toISOString()) };
   const now = Date.now();
   clearElapsed(now);
   const retryEnd = () => serviceRetryEnd(id);
@@ -677,11 +684,11 @@ export async function refreshUsageAccount(
   // A forced full read throttles meter GETs. It didn't perform the user's
   // explicit renewal, so allow that step and wait out the floor outside the slot.
   if (now < waitUntil && !beforeRead) return limited(row);
-  if (now >= waitUntil) accountForcedAt.set(id, now);
+  if (!reply && now >= waitUntil) accountForcedAt.set(id, now);
   // A slow sign-in check reserves only its account. Cached reads and other
   // vendors can proceed until we actually need the shared provider slot.
   let checked = false;
-  if (beforeRead) {
+  if (beforeRead && !reply) {
     preparingAccounts.add(id);
     try {
       // A poll during status can replace the object without changing who

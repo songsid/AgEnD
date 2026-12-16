@@ -171,3 +171,24 @@ it("#4730 review: with 70 old launch specs piled up, the running launch's (newes
   listing.byName = true;                                                       // the current spec is listed last of 71
   try { expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 44"]); } finally { listing.byName = false; }
 });
+
+it("checks only the current token's local record even immediately after a forced batch", async () => {
+  const r = rig("setup-token", null);
+  const { getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } = await import("../src/usage/usage-api.js");
+  const { setUsageProvidersForTests } = await import("../src/usage/providers.js");
+  const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [] }));
+  const action = vi.fn(async () => false);
+  setUsageProvidersForTests([{ id: "claude", name: "Claude", fetch }]);
+  try {
+    expect((await getUsageSnapshot(true)).providers[0]).toMatchObject({ recordOnly: true, metrics: [] });
+    r.agent("worker", { week: 62 });
+    const result = await refreshUsageAccount("claude", () => [], () => true, action);
+    expect(result?.row.read).toMatchObject({ source: "statusline", result: "unchanged" });
+    expect(meters(result!.row)).toEqual(["Session 12", "Weekly 62"]);
+    expect(action).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    setUsageProvidersForTests(null);
+    setUsageFetcherForTests(null);
+  }
+});

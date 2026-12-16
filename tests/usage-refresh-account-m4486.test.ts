@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { usageRefreshContext, getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { onUsageSnapshot, usageRefreshContext, getUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { type ProviderUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
 
 afterEach(() => {
@@ -272,4 +272,44 @@ it("a blocked batch row keeps its original observation, eligible services refres
   const next = await getUsageSnapshot(true);
   expect(next.providers[2]?.read?.reason).toBe("cooldown");
   expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([2, 1, 1]);
+});
+
+it("a partial batch sends observers only attempted rows and a fully deferred batch sends nothing", async () => {
+  const { rows, press } = await fixture();
+  await press("one:a");
+  vi.advanceTimersByTime(15_000);
+  const observations: string[][] = [];
+  const stop = onUsageSnapshot(snapshot => observations.push(snapshot.providers.map(row => row.id)));
+  try {
+    const batch = await getUsageSnapshot(true);
+    expect(batch.providers.map(row => row.id)).toEqual(["one:a", "one:b", "two:a"]);
+    expect(observations).toEqual([["one:b", "two:a"]]);
+    vi.advanceTimersByTime(1000);
+    await getUsageSnapshot(true);
+    expect(observations).toHaveLength(1);
+    vi.advanceTimersByTime(14_000);
+    // A batch that skipped this account cannot extend its manual deadline.
+    expect((await press("one:a"))?.retryAfterSec).toBeUndefined();
+    expect((await press("one:b"))?.retryAfterSec).toBe(15);
+    expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([2, 1, 1]);
+  } finally {
+    stop();
+  }
+});
+
+it("checks local Muse records repeatedly without a service wait or a sign-in action", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 10 }],
+    observedAt: new Date(Date.now() - 5000).toISOString() }));
+  setUsageProvidersForTests([{ id: "muse", name: "Muse", fetch }]);
+  await getUsageSnapshot(true);
+  const action = vi.fn(async () => false);
+  for (let n = 0; n < 2; n++) {
+    vi.advanceTimersByTime(100);
+    const answer = await refreshUsageAccount("muse", () => ["muse"], () => true, action);
+    expect(answer?.row.read).toMatchObject({ source: "reply", result: "unchanged" });
+    expect(answer?.retryAfterSec).toBeUndefined();
+  }
+  expect(action).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(3);
 });

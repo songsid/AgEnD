@@ -660,3 +660,55 @@ it.each([["en", true], ["zh-TW", false]] as const)("shows separate local clocks 
     clock.mockRestore();
   }
 });
+
+it.each([["en", true], ["zh-TW", false]] as const)("checks independent rows and compares service numbers and local records in %s", async (lang, compact) => {
+  const at = "2026-01-01T00:00:00Z";
+  const later = "2026-01-01T00:01:00Z";
+  const direct = { ...PROVIDERS[3]!, read: { source: "service", result: "read", serviceAt: at, recordedAt: at } };
+  const local = { ...PROVIDERS[1]!, recordOnly: true, read: { source: "statusline", result: "unchanged", recordedAt: at } };
+  const p = await mount(lang, compact, INSTANCES, [direct, local]);
+  const buttons = () => [...p.root.querySelectorAll(".u-account-refresh")];
+  const record = () => buttons().find(b => b.getAttribute("title")?.includes("Han2"))!;
+  const check = buttons().find(b => b !== record())!;
+  expect(record().getAttribute("aria-label")).toBe(lang === "en" ? "Check the latest record for Claude (Han2)" : "查看 Claude (Han2) 的最新紀錄");
+  let resume!: () => void;
+  const held = new Promise<void>(done => { resume = done; });
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (_: string, init: any) => {
+    const id = JSON.parse(init.body).id;
+    calls.push(id);
+    if (id === direct.id) await held;
+    const row = id === direct.id ? { ...direct, read: { ...direct.read, serviceAt: later, recordedAt: later } }
+      : { ...local, read: { ...local.read, recordedAt: later } };
+    return { ok: true, json: async () => ({ providers: [row], updated: id === direct.id }) };
+  };
+  fire(check, "click"); await settle(20);
+  expect(record().hasAttribute("disabled")).toBe(false);
+  fire(record(), "click"); await settle(20);
+  expect(p.root.textContent).toContain(lang === "en" ? "New usage record received." : "已收到新的用量紀錄。");
+  expect(p.root.textContent).not.toContain(lang === "en" ? "No newer record" : "沒有較新的紀錄");
+  resume(); await settle(20);
+  expect(p.root.textContent).toContain(lang === "en" ? "Checked just now. Usage is unchanged." : "剛剛已查詢，用量沒有變化。");
+  fire(record(), "click"); await settle(20);
+  expect(p.root.textContent).not.toContain(lang === "en" ? "New usage record received." : "已收到新的用量紀錄。");
+  expect(calls).toEqual([direct.id, local.id, local.id]);
+});
+
+it("a manual batch compares each service reading and replaces earlier notices when a row must wait", async () => {
+  const time = new Date().toISOString();
+  const read = { source: "service", result: "read", serviceAt: time, recordedAt: time, requestedAt: time };
+  const a = { ...PROVIDERS[3]!, read }, b = { ...PROVIDERS[4]!, read };
+  const p = await mount("en", false, INSTANCES, [a, b]);
+  const changed = { ...b, metrics: [pct("Weekly", 28)] };
+  let rows: unknown[] = [changed, a];
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ fetchedAt: time, providers: rows }) });
+  const press = async () => { fire(p.root.querySelector(".u-foot button")!, "click"); await settle(20); };
+  await press();
+  expect(p.root.textContent).toContain("Checked just now. Usage is unchanged.");
+  expect(p.root.textContent).toContain("Usage updated.");
+  rows = [a, changed].map(row => ({ ...row, read: { ...read, result: "waiting", reason: "cooldown", retryAt: new Date(Date.now() + 25000).toISOString() } }));
+  await press();
+  expect(p.root.textContent).toContain("Waiting between refreshes");
+  expect(p.root.textContent).not.toContain("Usage updated.");
+  expect(p.root.textContent).not.toContain("Checked just now.");
+});
