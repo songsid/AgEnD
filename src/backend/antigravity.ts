@@ -143,6 +143,36 @@ function agyRetryPromptActive(pane: string): boolean {
   return fence === null;
 }
 
+// M-4646: agy 1.5.32's subagent approval. The option labels are in that binary's string table, and its changelog
+// resets the selection and waits before accepting a key when a pending approval rotates in. The live rows have not
+// been captured (the account is rate-limited), so this match is the labels themselves: an allow row and "No, deny
+// access" on their own rows near the bottom, outside a code fence. An unselected option is indented two columns,
+// the same as reply text, so a copy is recognised by what follows it: a composer or more transcript. AgEnD sends no key.
+const AGY_PERMISSION_ALLOW_ROW = /^ {0,2}(?:[>❯›] )?Yes, allow (?:once|for this task|for this conversation)[ \t]*$/;
+const AGY_PERMISSION_DENY_ROW = /^ {0,2}(?:[>❯›] )?No, deny access[ \t]*$/;
+const AGY_PERMISSION_TAIL_ROWS = 12;
+function agyPermissionPromptActive(pane: string): boolean {
+  const rows = pane.replace(/\r/g, "").split("\n");
+  const nonBlank: number[] = [];
+  for (let i = rows.length - 1; i >= 0 && nonBlank.length < AGY_PERMISSION_TAIL_ROWS; i--) if (rows[i]!.trim()) nonBlank.push(i);
+  const allow = nonBlank.find(i => AGY_PERMISSION_ALLOW_ROW.test(rows[i]!));
+  const deny = nonBlank.find(i => AGY_PERMISSION_DENY_ROW.test(rows[i]!));
+  if (allow === undefined || deny === undefined || allow > deny || deny - allow > 8) return false;
+  // A composer or more transcript under the options means this is a quote, not the live approval.
+  const after = rows.slice(deny + 1).filter(row => row.trim() !== "");
+  const hint = (row: string) => /Navigate|Confirm|·/.test(row);
+  const footer = (row: string) => hint(row) || /^\? for shortcuts/.test(row.trim()) || /^Context \d+% used/.test(row.trim());
+  if (after.length > 2 || !after.every((row, i) => (i === after.length - 1 ? footer(row) : hint(row)))) return false;
+  let fence: string | null = null;
+  for (const row of rows.slice(0, allow)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
+    if (!marker) continue;
+    if (fence === null) fence = marker;
+    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  }
+  return fence === null;
+}
+
 // M-3143: exact title and option arguments recovered offline from agy 1.5.9.
 // A narrow pane can split any label across physical rows; capture-pane can also
 // trim whitespace at a wrap. Preserve the original row structure for quote and
@@ -225,7 +255,7 @@ const AGY_COLLAPSED_PASTE = /\[Pasted text #\d+ (?:\+\d+ lines?|\d+ chars)\]/g;
 const AGY_BOX_MAX_ROWS = 40;
 
 function locateAgyInputBox(pane: string): { box: InputBox; rows: string[]; top: number } | null {
-  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane)) return null;
+  if (agyFeedbackSurveyActive(pane) || agyRetryPromptActive(pane) || agyPermissionPromptActive(pane)) return null;
   const rows = pane.replace(/\r/g, "").split("\n").map(row => row.trimEnd());
   let bottom = -1, footer: string | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -820,8 +850,9 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       // and this cap line must not be reported again on the next scan (#4506).
       // The quota summary API cannot see this cap — its buckets read 0% used
       // while the CLI is blocked — so this pane line is the only source of truth.
+      // 1.5.32's second "quota reached" phrase is "third-party quota reached".
       {
-        pattern: /(?:Individual|Organization) quota reached[^\n]*/i,
+        pattern: /(?:Individual|Organization|third-party) quota reached[^\n]*/i,
         type: "quota",
         action: "notify",
         message: "Antigravity quota reached",
@@ -860,6 +891,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
         autoResolutionKey: "antigravity-folder-trust",
       },
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
     ];
   }
 
@@ -873,6 +905,19 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       blocksDelivery: true,
       inputBlocked: true,
       description: "Antigravity folder trust needs human confirmation",
+    };
+  }
+
+  /** agy 1.5.32's allow-once / deny approval. Never keyed: the person chooses in the pane. */
+  private permissionHoldDialog(): RuntimeDialog {
+    return {
+      pattern: /Yes, allow once|Yes, allow for this task|Yes, allow for this conversation|No, deny access/,
+      isActive: agyPermissionPromptActive,
+      keys: [],
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      description: "Antigravity is asking whether to allow a tool call — waiting for a person",
     };
   }
 
@@ -892,6 +937,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       },
       ...agyOnboardingDialogs(),
       this.trustHoldDialog(),
+      this.permissionHoldDialog(),
       {
         // M-3933: agy 1.5.20's error-retry prompt. Enter would resend the failed message (a pasted message would be lost
         // or the old one duplicated), so AgEnD never answers it: deliveries are held and, if it stays, a person is asked.
