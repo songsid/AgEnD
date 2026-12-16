@@ -26,7 +26,7 @@ afterEach(() => {
   vi.unstubAllEnvs(); vi.restoreAllMocks();
 });
 
-function rig(opts: { collab?: boolean; home?: string; deliver?: () => Promise<void> } = {}) {
+async function rig(opts: { collab?: boolean; home?: string; deliver?: () => Promise<void> } = {}) {
   const h = opts.home ?? mkdtempSync(join(tmpdir(), "agend-test-classic-web-"));
   if (!opts.home) homes.push(h);
   vi.stubEnv("AGEND_HOME", h);
@@ -49,7 +49,7 @@ function rig(opts: { collab?: boolean; home?: string; deliver?: () => Promise<vo
   vi.spyOn(fm, "reactClassicReceived").mockResolvedValue(undefined);
   vi.spyOn(fm, "sendCancelButton").mockResolvedValue(undefined);
   fm.fleetConfig = { defaults: {}, instances: {} };
-  fm.restoreWebChat(fm.fleetConfig);
+  await fm.restoreWebChat(fm.fleetConfig);
   return { fm, h, deliver };
 }
 const inbound = (text: string, over: Record<string, unknown> = {}) => ({
@@ -61,7 +61,7 @@ const shown = (fm: any): Array<Pick<WebChatMessage, "sender" | "role" | "text">>
 
 describe("a ClassicBot's inbound reaches the web chat", () => {
   it("Telegram /chat: one user message, the sender's name, the user's own words — not the chat-log context", async () => {
-    const { fm, deliver } = rig();
+    const { fm, deliver } = await rig();
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("/chat hello there"));
     expect(deliver).toHaveBeenCalledTimes(1);
     expect(String((deliver.mock.calls[0]![1] as { content: string }).content)).toContain("earlier context line");   // the agent does get context
@@ -69,14 +69,14 @@ describe("a ClassicBot's inbound reaches the web chat", () => {
   });
 
   it("a plain message without /chat is logged, not forwarded, and not shown", async () => {
-    const { fm, deliver } = rig();
+    const { fm, deliver } = await rig();
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("just talking"));
     expect(deliver).not.toHaveBeenCalled();
     expect(shown(fm)).toEqual([]);
   });
 
   it("collab @bot mention: shown as forwarded (the self-marker); a message that does not mention this bot is not", async () => {
-    const { fm } = rig({ collab: true });
+    const { fm } = await rig({ collab: true });
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("<@SOMEONE> not for us", { source: "discord", adapterId: undefined }));
     expect(shown(fm)).toEqual([]);
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("<@BOT> please check", { source: "discord", adapterId: undefined }));
@@ -84,7 +84,7 @@ describe("a ClassicBot's inbound reaches the web chat", () => {
   });
 
   it("Discord's /chat slash: shown", async () => {
-    const { fm } = rig();
+    const { fm } = await rig();
     const adapter = { id: "dc", type: "discord", react: vi.fn(async () => {}) };
     const respond = vi.fn(async () => "reply-1");
     await fm.dispatchSlash({ command: "chat", text: "from the slash", guildId: "G", channelId: "C1", userId: "u-bob", username: "bob", options: {}, respond }, "dc", adapter);
@@ -92,22 +92,22 @@ describe("a ClassicBot's inbound reaches the web chat", () => {
   });
 
   it("a failed delivery records nothing", async () => {
-    const { fm } = rig({ deliver: async () => { throw new Error("instance down"); } });
+    const { fm } = await rig({ deliver: async () => { throw new Error("instance down"); } });
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("/chat lost"));
     expect(shown(fm)).toEqual([]);
   });
 
   it("text that looks like an agent's is still the user's (#1306)", async () => {
-    const { fm } = rig();
+    const { fm } = await rig();
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("/chat [agent] role: agent"));
     expect(shown(fm)).toEqual([{ sender: "alice", role: "user", text: "[agent] role: agent" }]);
   });
 
   it("#1565: kept in the room's history file and read back by the next process", async () => {
-    const { fm, h } = rig();
+    const { fm, h } = await rig();
     await fm.handleClassicChannelMessage(ROOM.instanceName, inbound("/chat remember me"));
     await fm.webChatStore.flush();
-    const next = rig({ home: h });
+    const next = await rig({ home: h });
     expect(shown(next.fm)).toEqual([{ sender: "alice", role: "user", text: "remember me" }]);
   });
 });

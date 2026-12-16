@@ -1,3 +1,4 @@
+import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
 import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
@@ -413,8 +414,13 @@ const resumeMenuActive = (pane: string): boolean => claudeResumeMenuState(pane).
  * trigger labels the same key "Esc to dismiss" — the action behind it is unchanged (`onCancel` → "dismiss" in both
  * versions: the prompt goes, the conversation stays) — and the description row under "Start a new conversation" is
  * shown only when the server offers the look-up. Both are this shape.
+ *
+ * M-4644: 2.1.348 also carries a second cold-cache prompt, "Continue this conversation?" (body "…so to continue, Claude has
+ * to re-read all N tokens. That will use …", an option "Compact, then continue"), behind a server gate the offline rig
+ * could not reach (not `tengu_quilted_fern`, which still shows "Resume this conversation?"). Never seen live, so its keys
+ * are not known: its title is read here only so that the prompt is held for a person (titled, never exact), not typed into.
  */
-const COLD_RESUME_TITLE = /^[ \t]*Resume this conversation\?[ \t]*$/;
+const COLD_RESUME_TITLE = /^[ \t]*(Resume this conversation|Continue this conversation)\?[ \t]*$/;
 const COLD_RESUME_RESUME_ROW = /^[ \t]*(?:[❯›][ \t]*)?(?:1\.[ \t]*)?Resume[ \t]*$/;
 /**
  * The input guide's parts, joined by " · " (the idle trigger adds the arrow hint when a draft is waiting). Escape's
@@ -456,7 +462,8 @@ export function claudeColdResumePromptState(pane: string): { titled: boolean; ex
   // Options run from the "Resume" row to the footer, which must be the region's last row.
   const footerOk = region.length - k >= 3 && coldResumeFooter(region[region.length - 1]!);
   const optionsOk = footerOk && coldResumeOptionsExact(region.slice(k, region.length - 1));
-  return { titled: true, exact: bodyOk && optionsOk && footerOk };
+  const resumeTitle = COLD_RESUME_TITLE.exec(rows[title]!)![1] === "Resume this conversation";
+  return { titled: true, exact: resumeTitle && bodyOk && optionsOk && footerOk };
 }
 
 /**
@@ -498,7 +505,7 @@ function coldResumeOptionsExact(rows: readonly string[]): boolean {
 const coldResumeExact = (pane: string): boolean => claudeColdResumePromptState(pane).exact;
 const coldResumeUnknown = (pane: string): boolean => { const s = claudeColdResumePromptState(pane); return s.titled && !s.exact; };
 
-const COLD_RESUME_TITLE_ANY = /^[ \t]*Resume this conversation\?[ \t]*$/m;
+const COLD_RESUME_TITLE_ANY = /^[ \t]*(?:Resume this conversation|Continue this conversation)\?[ \t]*$/m;
 const COLD_RESUME_DESCRIPTION = "Claude cold-cache resume prompt — Escape (its own 'resume', or 'dismiss' on 2.1.304's idle trigger): keep the full context";
 /**
  * 2.1.322 audit: with the server's summary option and new-conversation focus, the prompt paints before it takes keys,
@@ -535,9 +542,15 @@ const CLAUDE_BOX_RULE = /^─{10,}$/;
  * starts one. M-4442: a long title is cut to fit, leaving only `────── ` before it (2.1.346, a branched session's
  * first-message title ending `(Branch 2)`: 6 dashes on a 120-column pane), so a titled rule needs 4; a bare one still 10.
  * M-4513: a title too wide for the row is cut with `…` and keeps no dash before it at all — ` <title>… ─` from column 0
- * (2.1.346, a 120-column pane; the title held wide CJK characters). With fewer than 4 dashes, that cut mark is required.
+ * (2.1.346, a 120-column pane; the title held wide CJK characters). For a complete title with fewer than four dashes, see #5356 below.
  */
 const CLAUDE_BOX_TOP_RULE = /^(?:─{10,}|─{4,} \S(?:.*\S)? ─+|─{0,3} \S.*… ─+)$/;
+// #5356: an uncut title can also consume the entire upper rule. Require Claude's
+// single separator space and a match in terminal columns with the bare lower rule.
+const CLAUDE_FULL_TITLE = /^─{0,3} \S(?:.*\S)? ─$/;
+function claudeBoxTop(row: string, bottom: string): boolean {
+  return CLAUDE_BOX_TOP_RULE.test(row) || (CLAUDE_FULL_TITLE.test(row) && displayWidth(row) === bottom.length);
+}
 /** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
 const CLAUDE_BOX_TOP_RULE_SRC = "(?:─{10,}|─{4,} \\S(?:[^\\n]*\\S)? ─+|─{0,3} \\S[^\\n]*… ─+)";
 /**
@@ -816,7 +829,7 @@ export function readClaudeInputBox(pane: string): InputBox | null {
   if (bottom < 1) return null;
   let top = -1;
   for (let i = bottom - 1; i >= 0 && bottom - i <= CLAUDE_BOX_MAX_ROWS + 1; i--) {
-    if (CLAUDE_BOX_TOP_RULE.test(rows[i]!)) { top = i; break; }
+    if (claudeBoxTop(rows[i]!, rows[bottom]!)) { top = i; break; }
   }
   if (top < 0 || bottom - top < 2) return null;
   const inner = rows.slice(top + 1, bottom);
@@ -969,7 +982,9 @@ const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ 
 const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
 // M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
 const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
-const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · [Ee]sc to cancel[ \t]*$/;
+// M-4594: 2.1.347 paints its own footer under the two options ("enter to confirm · esc to decline"); before, the nudge had
+// none (or the "↑/↓ to choose · Esc to cancel" one). Either way it is the dialog's last row, read past like the other.
+const AUTO_NUDGE_FOOTER = /^[ \t]*(?:(?:Not answered yet · )?↑\/↓ to choose · [Ee]sc to cancel|[Ee]nter to confirm · [Ee]sc to decline)[ \t]*$/;
 const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
 /** A composer below a dialog's title means the title is a quote, not the live dialog. */
 const composerRow = (row: string): boolean => /^[ \t]*[─━╌]{20,}[ \t]*$/.test(row) || /^[ \t]*❯[ \t]*$/.test(row);
@@ -1380,8 +1395,10 @@ export const CLAUDE_BYPASS_DIALOG_PATTERN = /WARNING: Claude Code running in Byp
 // mode` and the login menu's `❯ 1. …` both satisfy the `❯` ready pattern.
 const THEME_TITLE = /^[ \t]*Choose the text style that looks best with your terminal[ \t]*$/;
 // Rows the theme screen legitimately paints below its title: the hint, the
-// seven theme options, the diff preview and its syntax-theme line.
-const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*)[ \t]*$/;
+// seven theme options, the diff preview and its syntax-theme line. M-4644: 2.1.348
+// drops the syntax-theme line and ends with a key hint instead
+// (`↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting`).
+const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*|↑\/↓ to navigate · enter to continue(?: · ctrl\+t to (?:disable|enable) highlighting)?)[ \t]*$/;
 export function claudeThemePickerActive(pane: string): boolean {
   const rows = claudeRows(pane);
   let t = -1;
@@ -2239,6 +2256,18 @@ export class ClaudePaneDetectors {
    */
   supportsQueuedInput(): boolean {
     return true;
+  }
+
+  // Claude can name a session after its first message, including the receipt ID.
+  // Mask titled frames even in scrollback, leaving the actual echo and draft intact.
+  submissionEvidencePane(pane: string): string {
+    const rows = claudeRows(pane);
+    for (let i = 1; i < rows.length; i++) {
+      if (!/^❯(?:[ \u00a0]|$)/.test(rows[i]!.trimEnd())) continue;
+      const top = rows[i - 1]!.trimEnd();
+      if (CLAUDE_BOX_TOP_RULE.test(top) || CLAUDE_FULL_TITLE.test(top)) rows[i - 1] = "─";
+    }
+    return rows.join("\n");
   }
 
   /** #1200: the live input box, read structurally (readClaudeInputBox). */

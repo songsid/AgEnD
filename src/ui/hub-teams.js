@@ -93,8 +93,8 @@ export function TeamSuggestions({ client, kind = "person", teamId, disabled, onP
       onInput=${e => { epoch.current++; controller.current?.abort(); setQuery(e.target.value); setAnswer(null); setBusy(false); }}
       onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); void search(); } }} /></label>
       <button type="button" class="btn hub-team-button" disabled=${disabled || busy || !searchablePeopleQuery(query)} onClick=${search}>${ht("search")}</button></div>
-    <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : hits.length ? "" : ht("noMatches")}</p>
-    ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
+    <p class="note" role="status">${busy ? ht("searching") : !answer ? ht(kind === "group" ? "groupHint" : "searchHint") : !answer.ok ? answer.status === 429 ? ht("busy") : ht("searchFailed") : answer.accountUnavailable ? pasteText("unavailable") : hits.length ? "" : ht("noMatches")}</p>
+    ${hits.length ? html`<ul class="hub-team-hits">${hits.map(row => html`<li key=${row.id}><span class="grow"><strong>${row.name}</strong>${row.fromDirectory ? html`<small class="note"> · ${pasteText("directory")}</small>` : null}${row.login ? html`<small class="note"> · ${row.login}</small>` : null}</span>
       <button type="button" class="btn hub-team-button" disabled=${disabled} aria-label=${ht("choose", row.name)} onClick=${() => { epoch.current++; controller.current?.abort(); onPick(row); setQuery(""); setAnswer(null); }}>${ht("pick")}</button></li>`)}</ul>` : null}
     ${kind === "person" && onPickMany && typeof client.teamResolve === "function" ? html`<${PeoplePaste} resolve=${(entries) => client.teamResolve(entries, teamId)}
       view=${(c) => ({ id: c?.id || "", name: c?.name || "", detail: [c?.login, c?.department].filter(Boolean).join(" · ") })}

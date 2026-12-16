@@ -198,8 +198,8 @@ describe("inactive SQL role writer", () => {
     expect(w.db.prepare("SELECT id FROM hub_audit WHERE action='role.root-self-use-activated'").all()).toHaveLength(1);
     expect(w.db.prepare("SELECT id FROM hub_role_notices").all()).toHaveLength(2);
     expect(await w.writer.previewRootSelf(rootBrowser.ctx)).toMatchObject({ ok: false, code: "conflict" });
-    const forged = w.saved(); forged.assignments.push(a("root-generic", w.root));
-    expect(await w.writer.preview(forged, rootBrowser.ctx)).toMatchObject({ ok: false, code: "self-target" });
+    const ordinary = w.saved(); ordinary.assignments.push(a("root-generic", w.root));
+    expect(await w.writer.preview(ordinary, rootBrowser.ctx)).toMatchObject({ ok: true });
     const revoked = w.saved(); revoked.assignments = revoked.assignments.filter(a => a.id !== own.id); revoked.roles = revoked.roles.filter(r => r.id !== own.roleId);
     expect(await w.apply(revoked)).toMatchObject({ok:true});
     expect(await w.writer.previewRootSelf(rootBrowser.ctx)).toMatchObject({ok:false,code:"conflict"});
@@ -351,8 +351,25 @@ it("does not turn a root directory blip into a last-admin refusal for an unrelat
  expect(await w.writer.apply(next,preview.previewDigest,w.browser.ctx)).toMatchObject({ok:true});expect(w.saved().assignments.some(a=>a.id==="member1")).toBe(true);
 });
 
-// M-3259: only the configured root's carried Group permissions operation keeps beta.8 behaviour.
-it.each(["root","auxiliary"] as const)("M3259 %s own-group raise is scoped to the allowed-list operation",async who=>{
+it.each(["person", "group"] as const)("lets a delegated manager reduce their own %s quota but refuses an increase", async kind => {
+  const w = await fixture(), before = w.saved();
+  before.roles.push({id:"delegate", name:"Assigner", kind:"custom", permissions:["roles.assign"], defaultMaxFleets:0});
+  before.assignments[0]!.roleId = "delegate";
+  before.assignments.push({
+    ...a("managed", w.actor), maxFleets:2,
+    subject: kind === "person" ? {kind, person:w.actor} : {kind, group:w.group, dn:"CN=Members"},
+  });
+  if (kind === "group") w.memberships.set(w.actor.objectId, [w.group.objectId]);
+  w.db.prepare("UPDATE hub_group_policy SET body=?").run(JSON.stringify(before));
+  const next = w.saved();
+  next.assignments[1]!.maxFleets = 3;
+  expect(await w.writer.preview(next, w.browser.ctx)).toEqual({ok:false, code:"self-target"});
+  expect(w.saved()).toEqual(before);
+  next.assignments[1]!.maxFleets = 1;
+  expect(await w.apply(next)).toMatchObject({ok:true, revision:2});
+  expect(w.saved().assignments.find(row => row.id === "managed")!.maxFleets).toBe(1);
+});
+it.each(["root","auxiliary"] as const)("M3259 %s own-group raise through the allowed list",async who=>{
  const w=await fixture(),actor=who==="root"?w.root:w.actor,ctx=(await w.context(actor)).ctx;
  w.memberships.set(actor.objectId,[w.group.objectId]);
  const shortcut=projectRoleAllowedList(w.saved());shortcut.groups=[{group:w.group,dn:"CN=Members",allow:["pair_fleet"],maxFleets:2}];
@@ -375,10 +392,33 @@ it.each(["root","auxiliary"] as const)("M3259 %s own-team raise is scoped to the
   expect(w.saved().teams?.[0]).toMatchObject({allow:["pair_fleet"],maxFleets:2});
  }else expect(preview).toMatchObject({ok:false,code:"self-target"});
 });
-it.each(["root","auxiliary"] as const)("M3259 %s cannot raise their own group through the roles editor",async who=>{
+it.each(["root","auxiliary"] as const)("checks %s own-group increases through the roles editor",async who=>{
  const w=await fixture(),actor=who==="root"?w.root:w.actor,ctx=(await w.context(actor)).ctx;w.memberships.set(actor.objectId,[w.group.objectId]);
  const next=w.saved();next.assignments.push({id:"strict-group",roleId:BUILTIN_ROLE_IDS.member,subject:{kind:"group",group:w.group,dn:"CN=Members"},scope:{kind:"hub"},maxFleets:2,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:0});
- expect(await w.writer.preview(next,ctx)).toMatchObject({ok:false,code:"self-target"});
+ if (who === "auxiliary") {
+   expect(await w.writer.preview(next,ctx)).toMatchObject({ok:false,code:"self-target"});
+   return;
+ }
+ expect(await w.apply(next,ctx)).toMatchObject({ok:true,revision:2});
+ const row = w.db.prepare("SELECT e.body FROM hub_role_events e JOIN hub_audit a ON a.id=e.id WHERE a.action='role.assigned'").get() as {body:string};
+ expect(JSON.parse(row.body)).toMatchObject({before:null,after:{id:"strict-group",subject:{kind:"group",group:w.group}}});
+ expect(w.audit.verifyChain().ok).toBe(true);
+});
+it("audits a configured administrator's own person assignment and quota edit", async () => {
+  const w = await fixture(), {ctx} = await w.context(w.root);
+  const initial = w.saved();
+  initial.assignments.push({...a("own", w.root), maxFleets: 1});
+  expect(await w.apply(initial, ctx)).toMatchObject({ok:true, revision:2});
+  const edit = w.saved();
+  edit.assignments.find(row => row.id === "own")!.maxFleets = 2;
+  expect(await w.apply(edit, ctx)).toMatchObject({ok:true, revision:3});
+  const rows = w.db.prepare("SELECT e.body FROM hub_role_events e JOIN hub_audit a ON a.id=e.id WHERE a.action='role.assigned'").all() as {body:string}[];
+  expect(rows).toHaveLength(2);
+  expect(rows.map(row => JSON.parse(row.body))).toContainEqual(expect.objectContaining({
+    before: expect.objectContaining({id:"own", maxFleets:1}),
+    after: expect.objectContaining({id:"own", maxFleets:2, subject:expect.objectContaining({kind:"person", person:w.root})}),
+  }));
+  expect(w.audit.verifyChain().ok).toBe(true);
 });
 it("M3259 configured root can raise an upgraded own-group Fleet limit from1to2",async()=>{
  const w=await fixture(),ctx=(await w.context(w.root)).ctx;w.memberships.set(w.root.objectId,[w.group.objectId]);
@@ -431,7 +471,7 @@ it.each(["person", "group"] as const)("only the configured admin can widen Membe
   expect(w.saved().assignments).toEqual(expect.arrayContaining(before.assignments));
 });
 
-it("refuses a configured administrator's role edit bundled with a widening of their own group assignment", async () => {
+it("allows a configured administrator's role edit bundled with a widening of their own group assignment", async () => {
   const w = await fixture();
   w.memberships.set(w.root.objectId, [w.group.objectId]);
   const before = w.saved();
@@ -446,8 +486,9 @@ it("refuses a configured administrator's role edit bundled with a widening of th
   next.assignments.find(assignment => assignment.id === "root-group")!.maxFleets = 2;
 
   const { ctx } = await w.context(w.root);
-  expect(await w.writer.preview(next, ctx)).toEqual({ ok: false, code: "self-target" });
-  expect(w.saved()).toEqual(before);
+  expect(await w.apply(next, ctx)).toMatchObject({ok:true, revision:2});
+  expect(w.saved().assignments.find(row => row.id === "root-group")!.maxFleets).toBe(2);
+  expect(w.saved().roles.find(row => row.id === BUILTIN_ROLE_IDS.member)!.permissions).toContain("rooms.create");
 });
 
 it("M4080 re-observes the acting admin for a nested group used only by an owner grant", async () => {

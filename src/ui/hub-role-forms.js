@@ -59,7 +59,7 @@ const dateValue=at=>at?new Date(at-new Date(at).getTimezoneOffset()*60000).toISO
 export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,already,room=50}){
  const candidates=useRef(new Map()),[revision,setRevision]=useState(0);
  const search=useMemo(()=>async(requested,q)=>{const out=await client.roleSearch(requested,q);if(!out.ok)return out;
-  if(requested==="person")return {...out,people:out.candidates.map(row=>({person:row.key,displayName:row.name,login:row.login}))};
+  if(requested==="person")return {...out,people:out.candidates.map(row=>({person:row.key,displayName:row.name,login:row.login,fromDirectory:row.fromDirectory}))};
   // Retain recent rendered hits while the shared picker fetches its next query. No key is reconstructed.
   for(const row of out.candidates)candidates.current.set(row.key.objectId,row);while(candidates.current.size>256)candidates.current.delete(candidates.current.keys().next().value);
   return {...out,groups:out.candidates.map(row=>({objectId:row.key.objectId,cn:row.name,dn:row.dn}))};
@@ -67,7 +67,7 @@ export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,alread
  const groups=useMemo(()=>({searchGroups:q=>search("group",q)}),[search]);
  // M-3975: a pasted list (people only) when several may be picked; resolved by POST /hub/v1/roles/resolve.
  const resolve=useMemo(()=>multiple&&typeof client.roleResolve==="function"?async entries=>{const out=await client.roleResolve(entries);
-  return Array.isArray(out?.resolved)?{...out,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(c=>({person:c.key,displayName:c.name,login:c.login}))}))}:out;}:undefined,[client,multiple]);
+  return Array.isArray(out?.resolved)?{...out,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(c=>({person:c.key,displayName:c.name,login:c.login,fromDirectory:c.fromDirectory}))}))}:out;}:undefined,[client,multiple]);
  return kind==="person"?html`<${PeopleSearch} key=${revision} search=${search} disabled=${disabled} id=${id} resolve=${resolve} already=${already}
   onPickMany=${rows=>{// Only as many as the selection has room for (at most 50 in all); the rest come back as not added (Prism, #4652).
    const fit=rows.slice(0,Math.max(0,room));for(const row of fit)onPick({kind:"person",key:row.person,name:row.displayName,login:row.login});
@@ -221,7 +221,7 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const failed=answer?[answer.people,answer.groups].filter(out=>!out?.ok):[],limited=failed.some(out=>out?.status===429);
  const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
   :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
-  :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
+  :answer.people.accountUnavailable?pasteText("unavailable"):!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
  open.current=hits.length>0&&shown;
  return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))close();}}>
   <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
@@ -229,7 +229,7 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
   <p id=${`${id}Note`} class="note" role="status">${note}</p>
   ${failed.length&&!busy?html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${()=>setRetry(n=>n+1)}>${subjectText("retry")}</button>`:null}
   ${hits.length&&shown?html`<ul class="hub-as-hits" aria-label=${ra("results")}>${hits.map(row=>{const on=has(row);return html`<li key=${row.kind+personKey(row.key)}><label class="hub-as-hit">
-    <input type="checkbox" checked=${on} disabled=${disabled||!on&&full} onChange=${()=>onToggle(row)}/>${who(row)}</label></li>`;})}</ul>`:null}
+    <input type="checkbox" checked=${on} disabled=${disabled||!on&&full} onChange=${()=>onToggle(row)}/>${who(row)}${row.fromDirectory?html`<small class="note">${pasteText("directory")}</small>`:null}</label></li>`;})}</ul>`:null}
  </div>`;
 }
 /** A person or AD group as the drawer lists it: the name, then the sign-in name or "AD group" with the group's path. */
@@ -252,7 +252,7 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
  const add=row=>{setSelected(old=>old.some(s=>same(s,row))||old.length>=50?old:[...old,row]);if(row.kind==="person")onRemember(row);};
  const toggle=row=>{if(has(row))setSelected(old=>old.filter(s=>!same(s,row)));else add(row);};
  const resolve=useMemo(()=>typeof client.roleResolve==="function"?async entries=>{const out=await client.roleResolve(entries);
-  return Array.isArray(out?.resolved)?{...out,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(c=>({person:c.key,displayName:c.name,login:c.login}))}))}:out;}:undefined,[client]);
+  return Array.isArray(out?.resolved)?{...out,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(c=>({person:c.key,displayName:c.name,login:c.login,fromDirectory:c.fromDirectory}))}))}:out;}:undefined,[client]);
  const check=()=>{if(!valid||busy)return;const policy=copy(view.policy);
   for(const subject of selected){const replacement={id:assignment?.id||`assignment:${crypto.randomUUID()}`,roleId,subject:subject.kind==="person"?{kind:"person",person:subject.key}:{kind:"group",group:subject.key,dn:subject.dn},scope:!scoped||whole?{kind:"hub"}:{kind:"group",group:scope.key,dn:scope.dn},startsAt,expiresAt,maxFleets:limit===""?null:Number(limit),assignedBy:assignment?.assignedBy||view.actor,assignedAt:assignment?.assignedAt||0};
    if(assignment)policy.assignments=policy.assignments.map(row=>row.id===assignment.id?replacement:row);else policy.assignments.push(replacement);

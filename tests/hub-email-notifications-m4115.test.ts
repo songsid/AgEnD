@@ -667,8 +667,11 @@ it.each(["zh-TW", "en"] as const)("applies %s to queued mail, then restores the 
   await f.tick(15 * minute);
   const check = (index: number, lang: string) => {
     const message = f.mail.received[index]!;
-    const subject = message.subject.replace(/=\?UTF-8\?B\?([^?]+)\?=/gi, (_, data) => Buffer.from(data, "base64").toString());
-    expect(subject).toBe(lang === "en" ? "Unread activity on your Hub" : "Hub 有未讀動態");
+    expect(message.subject).toBe(lang === "en" ? "[Team Hub] Hub Admin mentioned you in Sample Room" : "[Team Hub] Hub Admin 在「Sample Room」提及你");
+    expect(message.html).toContain(`<html lang="${lang}">`);
+    expect(message.html).toContain(`href="https://hub.example.test/ui/hub?room=${f.room}"`);
+    expect(message.mime).toMatch(/Content-Type: multipart\/alternative/i);
+    expect(message.mime).toContain('From: "Team Hub (AgEnD Hub)" <hub@example.test>');
     for (const phrase of lang === "en"
       ? ["You have unread activity", "Mention ·", "Open Hub:", "Turn off emails for (Mention)", "Please don't reply."]
       : ["你的 Hub 有未讀動態。", "提及你 ·", "開啟 Hub:", "關閉這類電子郵件通知 (提及你)", "這是自動通知，請勿回覆。"]) {
@@ -682,4 +685,20 @@ it.each(["zh-TW", "en"] as const)("applies %s to queued mail, then restores the 
   await f.configure(follow);
   await f.tick(30 * minute);
   check(1, personal);
+});
+
+it("keeps the display name on legacy saves, sends it with the original address and allows clearing it", async () => {
+  const f = await fixture();
+  const custom = { ...f.settings, senderName: "Studio Notices" };
+  expect((await f.configure(custom)).defaultSenderName).toBe("Team Hub (AgEnD Hub)");
+  expect((await f.configure()).senderName).toBe(custom.senderName);
+  expect((await f.r.call(f.admin, "PUT", "/hub/v1/admin/email", { ...custom, senderName: "X\r\nBcc: x@example.test" })).status).toBe(400);
+  await f.post("@Aster private content");
+  await f.tick(15 * minute);
+  const message = f.mail.received[0]!;
+  expect(message.mime).toContain("From: Studio Notices <hub@example.test>");
+  expect(message.html).not.toContain("private content");
+  expect(message.html).toContain(message.text.match(/https:\/\/hub.example.test\/hub\/email\/unsubscribe#[^\s]+/)![0]);
+  const cleared = { ...custom, senderName: " " };
+  expect((await f.configure(cleared)).senderName).toBe("");
 });

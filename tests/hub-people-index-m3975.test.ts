@@ -109,6 +109,44 @@ describe("the people index", () => {
       read: async () => { calls.read++; return read(); }, current: () => alive, now: () => 1_000_000, ...over });
     return { index, calls, retire: () => { alive = false; } };
   };
+  it("#5359 limits directory feedback to exact admin misses and leaves both copies of the index alone", async () => {
+    const { index } = setup(); index.setEnabled(true); await index.refresh();
+    const saved = () => readFileSync(join(home, HUB_PEOPLE_INDEX_FILE), "utf8"), before = saved();
+    const d = withHubPeopleIndex(make(), index), search = d.searchGrantPeople!.bind(d);
+    const check = vi.fn(), exactAdmin = vi.fn(async () => check);
+    f.all = [person(9, "Outside")];
+    await search("Xming", { exactAdmin }); await search("alex.wang@example.test", { exactAdmin });
+    await search("Alex Wang", { exactAdmin }); await search("u*", { exactAdmin });
+    expect(exactAdmin).not.toHaveBeenCalled();
+    expect(await search("user9")).toMatchObject({ people: [] });
+    expect(await search("user9", { exactAdmin: async () => null })).toMatchObject({ people: [] });
+    expect(f.pages).toHaveLength(0);
+    expect(await search("user", { exactAdmin })).toMatchObject({ people: [] });
+    expect(f.pages[0].filter).toBe("(&(&(objectClass=person)(!(objectClass=computer)))(|(sAMAccountName=user)))");
+    const response = await search("USER9", { exactAdmin });
+    expect(response).toEqual({ ok: true, truncated: false, people: [{ person: { realm: "corp", objectId: uuidOf(9) },
+      displayName: "Outside", login: "user9", fromDirectory: true }] });
+    expect(check).toHaveBeenCalledTimes(4);
+    f.pages = [];
+    expect(await d.resolveGrantPeople!(["xming", "user9", "USER9@example.test"], { exactAdmin, includeDepartment: true }))
+      .toMatchObject({ rows: [{ match: "exact" }, ...Array(2).fill({ match: "exact", people: [{ fromDirectory: true, department: "Design" }] })] });
+    expect(f.pages).toHaveLength(1);
+    expect(f.pages[0].filter).toContain("(mail=USER9@example.test)");
+    expect(f.pages[0].filter).not.toContain("xming");
+    expect(index.search("user9")).toMatchObject({ people: [] }); expect(saved()).toBe(before);
+  });
+  it("#5359 excludes outside-base entries and refuses ambiguous, disabled or expired accounts without exposing them", async () => {
+    const { index } = setup(); index.setEnabled(true); await index.refresh();
+    const d = withHubPeopleIndex(make(), index), opts = { exactAdmin: async () => () => {} };
+    f.all = [person(9, "Secret", { dn: "CN=Secret,DC=unrelated" })];
+    expect(await d.searchGrantPeople!("user9", opts)).toEqual({ ok: true, truncated: false, people: [] });
+    for (const rows of [[person(9, "Disabled", { userAccountControl: "514" })], [person(9, "Expired", { accountExpires: "1" })],
+      [person(9, "One"), person(10, "Two", { sAMAccountName: "user9" })]]) {
+      f.all = rows;
+      expect(await d.searchGrantPeople!("user9", opts)).toEqual({ ok: true, truncated: false, people: [], accountUnavailable: true });
+      expect(await d.resolveGrantPeople!(["user9"], opts)).toEqual({ ok: true, rows: [{ entry: "user9", match: "none", people: [], accountUnavailable: true }] });
+    }
+  });
   it("is off by default and serves nothing; turning it on writes a private file and a refresh fills it", async () => {
     const { index } = setup();
     expect(index.status()).toMatchObject({ enabled: false, state: "off", count: 0 });

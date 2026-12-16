@@ -155,3 +155,15 @@ it("roles: a pasted batch takes only the room left in the 50-person selection (4
   expect(onPick).toHaveBeenCalledTimes(1);
   expect(p.root.querySelector(".hub-paste-done")?.textContent).toBe("Not added: b (back in the box). Over the limit of 50. Added 1.");
 });
+
+it.each([["en", "From the organization directory", "Account unavailable"], ["zh-TW", "來自組織目錄", "帳號無法使用"]])(
+  "#5359 %s marks a directory result and offers no choice for a disabled account", async (lang, source, unavailable) => {
+    const { p } = await mount(lang, { resolve: async () => ({ resolved: [
+      { entry: "outside", match: "exact", candidates: [{ ...person("p1", "Outside"), fromDirectory: true }] },
+      { entry: "disabled", match: "none", candidates: [], accountUnavailable: true },
+    ] }) });
+    await click(p, "button.hub-paste-open"); await type(p, "outside, disabled"); await click(p, "button.hub-paste-find");
+    expect(p.root.textContent).toContain(source);
+    expect(p.root.textContent).toContain(unavailable);
+    expect(p.root.querySelectorAll(".hub-paste-row input")).toHaveLength(1);
+  });

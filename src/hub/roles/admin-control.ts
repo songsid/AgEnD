@@ -9,6 +9,8 @@ import type {HubDirectory} from "../directory/types.js";
 import type {HubDirectoryReads} from "../directory/admission.js";
 import type {HubAuditStore} from "../audit/index.js";
 import type {HubRequestContext,PersonKey} from "../types.js";
+import {exactPickerAdmin} from "../group-admin.js";
+import {directorySource} from "../people-resolve.js";
 import {personKeyString} from "../identity.js";
 import {rememberRoomPeople} from "../rooms/directory.js";
 import {HubProtocolError,epoch,person,uuid,identifier,plain,validated,parseStrictJson} from "../validation.js";
@@ -24,7 +26,7 @@ const applyInput=z.strictObject({policy:z.unknown(),previewDigest:digest});
 const rootInput=z.strictObject({previewDigest:digest});
 const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(validPeopleQuery)});
 const auditInput=z.strictObject({cursor:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),from:epoch.optional(),to:epoch.optional(),person:plain(256).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),action:z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/).optional()}).refine(q=>q.from===undefined||q.to===undefined||q.from<=q.to);
-const personHit=z.strictObject({person,displayName:plain(256),login:plain(256)});
+const personHit=z.strictObject({fromDirectory:z.literal(true).optional(),person,displayName:plain(256),login:plain(256)});
 const groupHit=z.strictObject({objectId:uuid,cn:plain(256),dn:plain(4096)});
 const auditActor=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("person"),person}),z.object({kind:z.literal("local-host")}),z.object({kind:z.literal("member"),fleetId:identifier}),
@@ -63,20 +65,22 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
    const personLabels=[...ids].map(id=>({id,name:personLabel(id)}));
    const out={personLabels,policy:canAssign?selected.policy:null,permissions:ROLE_PERMISSIONS,root,actor:selected.actor,management:selected.permissions,rootSelfUsed};selected.assert();proof?.assertCurrent();return out;
   },
-  async search(ctx,input){
+  async search(ctx,input,feedback={}){
    const query=validated(searchInput,input),proof=await management.require(ctx,"roles.assign");live(ctx);proof.assertCurrent();
    const at=now();for(const [key,b]of buckets)if(at<b.at||at-b.at>=60000)buckets.delete(key);
    const id=JSON.stringify([proof.actor.person,proof.actor.sessionId]),bucket=buckets.get(id);if(bucket?bucket.count>=30:buckets.size>=1024)throw new HubProtocolError("backpressure");buckets.set(id,{at:bucket?.at??at,count:(bucket?.count??0)+1});
+   const exact=exactPickerAdmin(()=>management.require(ctx,"hub.admin"));
    const people=directory.searchGrantPeople,groups=directory.searchPolicyGroups,realm=directory.realm;
    let out:RoleDirectoryCandidate[];
    if(query.kind==="person"){
-    if(!people)throw new HubProtocolError("unavailable");const found=await reads.withDirectoryRead(proof.actor.person,()=>people.call(directory,query.q));
-    if(!found.ok)throw new HubProtocolError("unavailable");out=validated(z.array(personHit).max(20),found.people).map(row=>({kind:"person",key:row.person,name:row.displayName||row.login,login:row.login}));
+    if(!people)throw new HubProtocolError("unavailable");const found=await reads.withDirectoryRead(proof.actor.person,()=>people.call(directory,query.q,exact));
+    if(!found.ok)throw new HubProtocolError("unavailable");if(found.accountUnavailable)feedback.accountUnavailable=true;
+    out=validated(z.array(personHit).max(20),found.people).map(row=>({...directorySource(row),kind:"person",key:row.person,name:row.displayName||row.login,login:row.login}));
    }else{
     if(!groups||directory.groupPolicy!=="ad-direct-guid")throw new HubProtocolError("unavailable");const found=await reads.withDirectoryRead(proof.actor.person,()=>groups.call(directory,query.q));
     if(!found.ok)throw new HubProtocolError("unavailable");out=validated(z.array(groupHit).max(20),found.groups).map(row=>({kind:"group",key:{realm,objectId:row.objectId},name:row.cn,dn:row.dn}));
    }
-   live(ctx);proof.assertCurrent();if(directory.realm!==realm||directory.searchGrantPeople!==people||directory.searchPolicyGroups!==groups||out.some(row=>row.key.realm!==realm))throw new HubProtocolError("unavailable");
+   live(ctx);proof.assertCurrent();exact.check();if(directory.realm!==realm||directory.searchGrantPeople!==people||directory.searchPolicyGroups!==groups||out.some(row=>row.key.realm!==realm))throw new HubProtocolError("unavailable");
    if(query.kind==="person")db.transaction(()=>{live(ctx);proof.assertCurrent();rememberRoomPeople(db,out.map(row=>({id:personKeyString(row.key),login:row.login!,displayName:row.name})),now());live(ctx);proof.assertCurrent();}).immediate();
    return out;
   },
@@ -85,9 +89,10 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
    const body=validated(z.strictObject({entries:resolveEntries}),input),proof=await management.require(ctx,"roles.assign");live(ctx);proof.assertCurrent();
    const at=now();for(const [key,b]of buckets)if(at<b.at||at-b.at>=60000)buckets.delete(key);
    const id=JSON.stringify([proof.actor.person,proof.actor.sessionId]),bucket=buckets.get(id);const units=pasteUnits(body.entries);if(bucket?bucket.count+units>30:buckets.size>=1024)throw new HubProtocolError("backpressure");buckets.set(id,{at:bucket?.at??at,count:(bucket?.count??0)+units});
+   const exact=exactPickerAdmin(()=>management.require(ctx,"hub.admin"));
    const resolve=directory.resolveGrantPeople,people=directory.searchGrantPeople,realm=directory.realm;
-   const found:GrantPersonResolve=resolve?await reads.withDirectoryRead(proof.actor.person,()=>resolve.call(directory,body.entries)):{ok:false,reason:"unsupported"};
-   live(ctx);proof.assertCurrent();if(directory.realm!==realm||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("unavailable");
+   const found:GrantPersonResolve=resolve?await reads.withDirectoryRead(proof.actor.person,()=>resolve.call(directory,body.entries,exact)):{ok:false,reason:"unsupported"};
+   live(ctx);proof.assertCurrent();exact.check();if(directory.realm!==realm||directory.resolveGrantPeople!==resolve||directory.searchGrantPeople!==people)throw new HubProtocolError("unavailable");
    const out=mapResolved(found,realm,body.entries,p=>({kind:"person" as const,key:p.person,name:p.displayName||p.login,login:p.login}));
    if(out.resolved)db.transaction(()=>{live(ctx);proof.assertCurrent();rememberRoomPeople(db,out.resolved!.flatMap(row=>row.candidates).map(row=>({id:personKeyString(row.key),login:row.login,displayName:row.name})),now());live(ctx);proof.assertCurrent();}).immediate();
    return out;

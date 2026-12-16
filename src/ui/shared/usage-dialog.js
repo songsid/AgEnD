@@ -97,7 +97,7 @@ const usageHint = meter.usageHint ?? (text => text);
 
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
 /** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
-export const USAGE_KEYS = 3;
+export const USAGE_KEYS = 4;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
@@ -274,10 +274,14 @@ export function compactPools(p) {
   return [...pools.values()].map((x) => ({ ...x, worst: x.metrics.reduce((a, b) => ((b.used ?? 0) > (a.used ?? 0) ? b : a)) }));
 }
 const pctOf = (m) => Math.min(100, Math.max(0, m.used ?? 0));
+function waitingForUsage(p) {
+  return !p.usageSigninMismatch && p.hintI18n?.key === "usage.hint.claude_token_waiting";
+}
 /** What a login says instead of numbers (not logged in, an error), or "" when it has numbers. */
 function rowNote(p) {
   if (p.status === "error") return usageText(p.error || tn("usage.error_fallback"), p.errorI18n);
   if (p.status === "no-credentials") return tn("usage.not_logged_in");
+  if (waitingForUsage(p)) return usageText(p.hint, p.hintI18n);
   return "";
 }
 /**
@@ -601,7 +605,7 @@ export function UsageBody({ owner }) {
           : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
           : p.status === "no-credentials" ? html`<p class="note">${tn("usage.not_logged_in")}</p>${p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : null}`
           : html`${(p.metrics || []).map((m, j) => html`<${UsageMetric} key=${j} m=${m} />`)}
-            ${p.usageSigninMismatch || (p.needsUsageSignin && !p.metrics?.length) ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
+            ${p.usageSigninMismatch || (p.needsUsageSignin && !p.metrics?.length && !waitingForUsage(p)) ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
       ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}

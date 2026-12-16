@@ -869,7 +869,7 @@ export class HubGroupRooms {
       if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
     }, this.fence(ctx)));
   }
-  async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false) {
+  async candidates(ctx: HubRequestContext, q: string, kind: string, discovery = false, feedback: import("../people-resolve.js").SearchFeedback = {}) {
     if (q.length > 64 || /[\u0000-\u001f\u007f]/.test(q) || !["person", "team", "group", "agent"].includes(kind)) throw new HubProtocolError("invalid");
     const me = await this.who(ctx), access = await prepareRoomCreation(this.core, ctx, me,
       db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_group_rooms r ON r.id=m.room_id
@@ -893,7 +893,7 @@ export class HubGroupRooms {
       return this.directory.search(ctx, me, q.trim(), kind as "person" | "group", () => this.core.atomic(db => {
         if (!allowed(db)) throw new HubRoomRefusal(403, "denied");
         groupAdmin();
-      }, this.fence(ctx)));
+      }, this.fence(ctx)), feedback);
     }
     if (kind === "team") {
       const viewer = await teamVisibility(ctx, me);

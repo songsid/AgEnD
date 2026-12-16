@@ -401,6 +401,15 @@ it.each([true, false])("replaces the no-meters hint from the renewal response wi
   expect(p.root.querySelector(".u-account-renew")).toBeFalsy();
 });
 
+it.each([
+  ["en", true, false], ["zh-TW", true, true], ["en", false, true], ["zh-TW", false, false],
+] as const)("shows the waiting hint in %s (compact %s, missing sign-in %s)", async (lang, compact, needsUsageSignin) => {
+  const row = { ...PROVIDERS[1]!, metrics: [], needsUsageSignin, hint: "fallback", hintI18n: { key: "usage.hint.claude_token_waiting" } };
+  const p = await mount(lang, compact, INSTANCES, [row]);
+  expect(p.root.textContent).toContain(lang === "en" ? "Usage will appear here" : "使用這個帳號的 Agent 回覆並回報用量後");
+  if (needsUsageSignin) expect(p.root.textContent).toContain(lang === "en" ? "add a usage sign-in" : "新增用量登入");
+});
+
 it.each([true, false])("points to adding a missing usage sign-in without a quota warning (compact %s)", async compact => {
   const p = await mount("en", compact, INSTANCES, [{ ...PROVIDERS[1]!, needsUsageSignin: true, metrics: [] }]);
   expect(p.root.textContent).toContain("add a usage sign-in in Settings");

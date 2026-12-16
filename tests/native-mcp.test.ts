@@ -113,6 +113,13 @@ describe("Hub room native MCP scope",()=>{
     online=true;const active=await invoke(f,call("online-"+tool,tool as string,args as Record<string,unknown>)).done();
     expect(active.status).toBe(200);expect(JSON.parse(active.value.content[0].text)).toMatchObject({ok:true});expect(remote).toHaveBeenCalledOnce();
   });
+  it("assigns a trusted operation identity to a native Hub introduction",async()=>{
+    const f=fixture();
+    f.ctx.hubSetIntro=vi.fn(async()=>({ok:true}));
+    const response=await invoke(f,call("intro","hub_set_intro",{text:"Hello"})).done();
+    expect(response.status).toBe(200);
+    expect(f.ctx.hubSetIntro).toHaveBeenCalledWith(expect.objectContaining({agent:name}),"Hello",expect.any(String));
+  });
   it("retains post operation identity and retires the exact native caller during a suspended call",async()=>{
     const f=fixture();f.ctx.hubRoomToolsAvailable=()=>true;
     let release!:()=>void;const wait=new Promise<void>(r=>{release=r;});

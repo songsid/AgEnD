@@ -251,7 +251,10 @@ describe("the 7-day inbox rotation leaves a file the web chat still shows", () =
     const webFiles = new WebFileLedger();
     webFiles.registerServed({ path: shown, instance: "alpha" });
     const { FleetManager } = await import("../src/fleet-manager.js");
-    const deleted = (FleetManager.prototype as any).rotateInboxes.call({ dataDir: join(home, "data"), webFiles, logger: { info() {} } });
+    const fleet = Object.assign(Object.create(FleetManager.prototype), {
+      dataDir: join(home, "data"), webFiles, logger: { info() {} },
+    });
+    const deleted = fleet.rotateInboxes();
     expect([deleted, existsSync(shown), existsSync(stray)]).toEqual([1, true, false]);
   }, 120_000);                                                             // (fleet-manager.js is a large module to load)
 });

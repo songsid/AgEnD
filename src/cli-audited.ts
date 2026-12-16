@@ -30,7 +30,10 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.340: isolated audit (M-4285, #5018): the mv prompt under accept-edits is held for a person (tests/claude-2.1.340-screens.test.ts).
   // 2.1.341: isolated audit (M-4359, #5086): the dialogs' lower-case key hint rows are read (tests/claude-2.1.341-screens.test.ts, tests/claude-hint-key-case-m4359.test.ts).
   // 2.1.346: isolated audit (M-4447, #5186): no detector change; the precheck's screens captured live. Windows x64 installs pin it (M-4449).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346"]),
+  // 2.1.347: isolated audit (M-4594, #5367) restored detection of the auto-mode nudge. Windows x64 installs pin it (M-4595).
+  // 2.1.348: isolated audit (M-4644, #5386): the onboarding theme picker's new key hint is read, and the unseen "Continue this conversation?" prompt is held for a person.
+  // Windows x64 installs pin it (M-4657).
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -43,8 +46,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // picker matcher reads the `Update available · a → b` layout Codex has drawn since at least 0.174.
   // 0.177.1: December 11 watch; audited, a precheck false positive (M-4415).
   // 0.177.3: December 12 watch; audited (M-4448): the new rate-limit timeout diagnostic appears only in the CLI's log, no detector change.
-  // 0.177.4: December 13 watch. The extra status_line match is a source path. Windows x64 installs pin this release.
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3", "0.177.4"]),
+  // 0.177.4: December 13 watch. The extra status_line match is a source path. Mirrored in M-4551. Windows x64 installs pinned it (M-4551).
+  // 0.178.0: isolated audit (M-4645, #5387): no detector change; the update picker still reads its release-notes line. Windows x64 installs pin it (M-4657).
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1", "0.177.3", "0.177.4", "0.178.0"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).
@@ -57,7 +61,9 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 3.10.0: December 9 watch, static precheck against 3.9.0 MINOR: no detector literal changed, no new prompt near a detector (M-4288).
   // 3.10.1: December 10 watch, static precheck against 3.10.0 NONE (M-4361).
   // 3.10.2: December 11 watch, static precheck against 3.10.1 NONE (M-4412).
-  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2"]),
+  // 3.10.3: December 15 watch, audited against 3.10.2 (M-4595).
+  // 3.11.0: isolated audit (M-4647, #5384): its organization sign-in prompt is recognized.
+  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2", "3.10.3", "3.11.0"]),
   // tests/fixtures/agy-1.3.5-audit, agy-1.3.6-audit; 1.5.3, 1.5.9, 1.5.12 and 1.5.13 on the maintainer's ledger (1.5.12/1.5.13 shipped in M-3477; 1.5.14 in M-3500; 1.5.15 in M-3550: static precheck against 1.5.14 MINOR, one more "esc to cancel" literal).
   // 1.5.17 / 1.5.18: both audited on the maintainer ledger, mirrored in M-3815.
   // 1.5.19: audited on the maintainer ledger (2026-11-28 watch; static precheck against 1.5.18 MINOR, hard=0: one renamed approval-panel label; its
@@ -74,7 +80,10 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.5.28: December 10 watch; audited, unaffected, no code change (M-4360). Windows x64 installs pin this one's download (M-4361).
   // 1.5.29: December 11 watch; audited, a precheck false positive (M-4415). Windows x64 installs pin this one's download (M-4412).
   // 1.5.30: December 12 watch; marked audited 12-12. Windows x64 installs pin this one's download (M-4449).
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30"]),
+  // 1.5.31: December 15 watch, audited (M-4595). Windows x64 installs pin this download.
+  // 1.5.32: December 16 watch (M-4646). Tool, command and URL approvals are held for a person. The folder-trust wording is unchanged.
+  // Windows x64 installs pin this one's download.
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
@@ -85,7 +94,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // another build of the same x.y.z is not that audited release. Older entries keep their numbers (1.4.14 was R7309.1,
   // 1.4.15 was R8339.1, 1.4.20 was R8619.1; fixtures retain the exact provenance).
   // 1.4.28-R10562.1: December 9 watch; isolated live audit against 1.4.25-R9361.1, structured questions held and answerable from the chat (M-4287, #5017).
-  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1"]),
+  // 1.5.0-R11039.1: isolated audit (M-4648), no detector change: approvals and structured questions held, saved-ID resume recovered; browser approval and Peer messages static only.
+  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
   // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
   opencode2: Object.freeze(["2.5.1"]),

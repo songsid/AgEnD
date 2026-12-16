@@ -6,11 +6,11 @@ import { he } from "./hub-email-strings.js";
 
 register("hubEmailLanguage", {
   en: {
-    label: "Notification email language", follow: "Follow each person's Hub language (default)",
+    senderName: "Sender display name", label: "Notification email language", follow: "Follow each person's Hub language (default)",
     "zh-TW": "Always Traditional Chinese", en: "Always English",
   },
   "zh-TW": {
-    label: "電子郵件通知語言", follow: "跟隨每個人的 Hub 語言（預設）",
+    senderName: "寄件者顯示名稱", label: "電子郵件通知語言", follow: "跟隨每個人的 Hub 語言（預設）",
     "zh-TW": "一律使用繁體中文", en: "一律使用英文",
   },
 });
@@ -59,7 +59,7 @@ export function HubEmailAdmin({ client, scope }) {
   if (saved === undefined) return html`<${Skeleton} variant="rows" lines=${4} />`;
   if (!saved || !form) return html`<p role="alert">${he("unavailable")}</p>`;
   const set = (key, value) => { setForm({ ...form, [key]: value }); setFeedback(null); };
-  const fields = ["enabled", "host", "port", "security", "user", "sender", "language"];
+  const fields = ["enabled", "host", "port", "security", "user", "sender", "senderName", "language"];
   const changed = fields.some(key => form[key] !== saved[key]) || !!form.password;
   const save = async e => {
     e.preventDefault();
@@ -80,9 +80,9 @@ export function HubEmailAdmin({ client, scope }) {
     if (refreshed.ok) setSaved(refreshed);
     setBusy(false);
   };
-  const input = (key, type = "text", opts = {}) => html`<label class="field"><span>${he(key)}</span>
+  const input = (key, type = "text", opts = {}) => html`<label class="field"><span>${opts.label ?? he(key)}</span>
     <input id=${`hub-email-${key}`} type=${type} value=${form[key]} disabled=${busy}
-      min=${opts.min} max=${opts.max} autocomplete=${opts.autocomplete ?? "off"} placeholder=${opts.placeholder}
+      maxlength=${opts.maxLength} min=${opts.min} max=${opts.max} autocomplete=${opts.autocomplete ?? "off"} placeholder=${opts.placeholder}
       required=${opts.required} onInput=${e => set(key, e.currentTarget.value)} /></label>`;
   return html`<section class="card" id="hub-admin-email">
     <h3>${he("title")}</h3>
@@ -99,6 +99,7 @@ export function HubEmailAdmin({ client, scope }) {
         <label class="field"><span>${he("security")}</span><select value=${form.security} disabled=${busy} onChange=${e => set("security", e.currentTarget.value)}>
           ${["starttls", "required", "tls", "none"].map(key => html`<option key=${key} value=${key}>${he(key)}</option>`)}</select></label>
         ${input("sender", "email", { required: form.enabled })}
+        ${input("senderName", "text", { label: t("hubEmailLanguage.senderName"), maxLength: 120, placeholder: saved.defaultSenderName })}
         ${input("user")}
         ${input("password", "password", { autocomplete: "new-password", placeholder: saved.hasPassword ? he("savedPassword") : "" })}
       </div>

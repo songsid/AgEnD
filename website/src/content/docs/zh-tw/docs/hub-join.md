@@ -17,7 +17,7 @@ Hub 讓成員可以向彼此的 Agent 提問。每個人的 AgEnD（也就是自
 2. 填入瀏覽器位址、成員傳輸位址與目錄設定，再指定第一位管理員。按「測試連線並檢查」，核對位址、憑證指紋與管理員後，按「建立 Hub」。
 3. 等畫面顯示 Hub 就緒，再按「開啟 Hub 登入」。指定的管理員用自己的組織帳號首次登入後，才會取得管理權限。接著到「管理」設定誰能加入。
 
-![設定 Hub 的第一步，分別輸入瀏覽器位址與成員傳輸位址。](/AgEnD/assets/hub-join/setup.zh-TW.png)
+<img src="/AgEnD/assets/hub-join/setup.zh-TW.png" width="846" height="855" alt="設定 Hub 的第一步，分別輸入瀏覽器位址與成員傳輸位址。" loading="lazy">
 
 圖中的回送位址供本機示範使用。正式供成員連接時，瀏覽器位址與成員傳輸位址都要能從外部連到對應的監聽介面和連接埠，可直接連線或設定轉發。
 
@@ -39,7 +39,7 @@ Hub 讓成員可以向彼此的 Agent 提問。每個人的 AgEnD（也就是自
 
 即使有加入碼，每個人仍須用自己的目錄帳號登入。下圖為 Active Directory 的登入畫面，可輸入組織 email、完整 UPN 或 AD 帳號。若使用 OpenLDAP，請輸入管理員所設定的登入屬性值（通常是 `uid`）。
 
-![Hub 登入表單，帳號欄已填入範例組織 email，下方說明也可使用 AD 帳號。](/AgEnD/assets/hub-join/sign-in.zh-TW.png)
+<img src="/AgEnD/assets/hub-join/sign-in.zh-TW.png" width="1366" height="900" alt="Hub 登入表單，帳號欄已填入範例組織 email，下方說明也可使用 AD 帳號。" loading="lazy">
 
 ### 連不上時
 
