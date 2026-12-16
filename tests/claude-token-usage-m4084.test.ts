@@ -38,7 +38,7 @@ function rig(kind: "setup-token" | "api-key" = "setup-token", profile: string | 
   const record = vault.write(profile, 0, { kind, value }, actor);
   const profileHome = profile === null ? join(home, customDir ? "claude" : ".claude") : join(home, "credential-profiles", "claude-code", profile);
   /** An agent's statusline and its launch spec (references only, as the real ones). */
-  const agent = (name: string, o: { five?: number; week?: number; fiveReset?: number; weekReset?: number; ageMs?: number; launchMatches?: boolean;
+  const agent = (name: string, o: { noWindows?: boolean; five?: number; week?: number; fiveReset?: number; weekReset?: number; ageMs?: number; launchMatches?: boolean;
     binding?: Partial<{ profile: string; id: string; revision: number; kind: string }>; transcriptHome?: string } = {}) => {
     const dir = join(home, "instances", name); mkdirSync(dir, { recursive: true });
     const launch = randomUUID();
@@ -47,7 +47,7 @@ function rig(kind: "setup-token" | "api-key" = "setup-token", profile: string | 
     const file = join(dir, "statusline.json");
     writeFileSync(file, JSON.stringify({
       transcript_path: join(o.transcriptHome ?? profileHome, "projects", "-work", "s.jsonl"), _agendLaunchId: launch,
-      rate_limits: { five_hour: { used_percentage: o.five ?? 12, resets_at: Math.floor((o.fiveReset ?? NOW + 2 * H) / 1000) }, seven_day: { used_percentage: o.week ?? 44, resets_at: Math.floor((o.weekReset ?? NOW + 50 * H) / 1000) } },
+      rate_limits: o.noWindows ? undefined : { five_hour: { used_percentage: o.five ?? 12, resets_at: Math.floor((o.fiveReset ?? NOW + 2 * H) / 1000) }, seven_day: { used_percentage: o.week ?? 44, resets_at: Math.floor((o.weekReset ?? NOW + 50 * H) / 1000) } },
     }));
     const at = (NOW - (o.ageMs ?? 5 * 60_000)) / 1000; utimesSync(file, at, at);
   };
@@ -97,13 +97,27 @@ it("M-4602: a default API key cannot use statusline meters", async () => {
   expect((await fetchClaudeUsage()).metrics).toEqual([]);
 });
 
+it.each([null, "work"])("waits for the first usable reading on %s", profile => {
+  const r = rig("setup-token", profile);
+  const account = profile ? row : { ...row, id: "claude", profile: undefined };
+  for (const rendered of [false, true]) {
+    if (rendered) r.agent("starting", { noWindows: true });
+    const out = redactManagedClaudeUsage(account, NOW);
+    expect(out.metrics).toEqual([]);
+    expect(out.hintI18n?.key).toBe("usage.hint.claude_token_waiting");
+    expect(out.hint).toBe("Usage will appear here when an agent on this account replies and reports usage.");
+  }
+  r.agent("active");
+  expect(meters(redactManagedClaudeUsage(account, NOW))).toEqual(["Session 12", "Weekly 44"]);
+});
+
 it("hours old: still shown up to 24 h with the age in hours; a window that reset since is dropped; older than 24 h: none", () => {
   const r = rig(); r.agent("agent1", { ageMs: 5 * H, fiveReset: NOW - H });
   const out = redactManagedClaudeUsage(row, NOW);
   expect(meters(out)).toEqual(["Weekly 44"]);
   expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["agent1", 5] });
   const old = rig(); old.agent("agent1", { ageMs: 25 * H });
-  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_managed_source");
+  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_token_waiting");
 });
 
 it("the freshest bound reading wins across the profile's agents", () => {
@@ -136,6 +150,7 @@ it("a known-bad token (needs replacement) shows no meters", () => {
   expect(redactManagedClaudeUsage(row, NOW).metrics).toHaveLength(2);
   r.vault.observeRequest("work", r.record.id, r.record.revision, "setup-token", { at: NOW, outcome: "auth-error" });
   expect(r.vault.metadata("work")?.state).toBe("needs-replacement");
+  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_managed_source");
   expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
 });
 

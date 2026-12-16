@@ -502,11 +502,14 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
- if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
- return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
+ const account = { id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
+   ...(provider.defaultLogin ? { defaultLogin: true as const } : {}), ...(provider.backend ? { backend: provider.backend } : {}) };
+ if (token?.reading) return { ...account, ...tokenStatuslineUsage(token.reading, now) };
+ if (token) return { ...account, status: "ok", metrics: [], hint: "Usage will appear here when an agent on this account replies and reports usage.", hintI18n: i18n("usage.hint.claude_token_waiting") };
+ return {...account,status:"ok",hint:"Saved credentials have no subscription meters. Manage this connection in Settings → AI accounts & keys → Accounts.",hintI18n:i18n("usage.hint.claude_managed_source"),metrics:[]};
 }
-/** The freshest statusline bound to this account's current saved subscription token. */
-function tokenStatusline(profile: string | null, now: number): StatuslineRateLimits | null {
+/** A connected subscription token may have no reading yet. Return null only for ineligible sources. */
+function tokenStatusline(profile: string | null, now: number): { reading: StatuslineRateLimits | null } | null {
   if (profile !== null && !isCredentialProfileName(profile)) return null;
   const home = getAgendHome();
   let m;
@@ -514,7 +517,7 @@ function tokenStatusline(profile: string | null, now: number): StatuslineRateLim
   if (!m || m.source !== "managed" || m.kind !== "setup-token" || m.state === "not-connected" || m.state === "needs-replacement") return null;
   // Default launches bind profile: null and use Claude's own config directory.
   const profileHome = profile === null ? claudeConfigDirFor(null) : credentialProfileHome(home, "claude-code", profile);
-  return readTokenStatuslineRateLimits({ profile, id: m.id, revision: m.revision, profileHome }, home, now);
+  return { reading: readTokenStatuslineRateLimits({ profile, id: m.id, revision: m.revision, profileHome }, home, now) };
 }
 /** A setup-token profile's statusline reading as meters, with when it was last seen (minutes, then hours). */
 export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Date.now()):Omit<ProviderUsage,"id"|"name">{
@@ -589,7 +592,7 @@ async function usageSigninUsage(profile:string, statusChecked = false, now:numbe
   if(!due && read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
- const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);
+ const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now)?.reading;
  const verdict=judgeSeat(
   weekly&&typeof weekly.used==="number"?{usedPercent:weekly.used,resetsAtMs:weekly.resetsAt?Date.parse(weekly.resetsAt):null,observedAtMs:now}:null,
   agents?.sevenDay?{usedPercent:agents.sevenDay.usedPercent,resetsAtMs:agents.sevenDay.resetsAtMs,observedAtMs:agents.observedAtMs}:null,now);
