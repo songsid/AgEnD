@@ -35,6 +35,7 @@ export function projected(previous: ProviderUsage, visible: ProviderUsage): Prov
   const read = previous.read;
   if (!read) return visible;
   const next = measured(visible, read.requestedAt, read.completedAt);
+  if (visible.recordOnly) return next;
   if (read.source !== next.read.source || read.recordedAt !== next.read.recordedAt) return next;
   return { ...visible, read };
 }

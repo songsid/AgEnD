@@ -14,7 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
-import { deferred } from "./read-receipt.js";
+import { deferred, measured } from "./read-receipt.js";
 import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
@@ -531,6 +531,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   const waits = new Map<string, number>();
   const fresh = await fetchAllUsage(undefined, undefined, false, id => {
     order.push(id);
+    if (id === "muse") return true; // Local reply files have no service floor.
     const until = Math.max(serviceRetryEnd(id),
       (accountForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS,
       (batchForcedAt.get(id) ?? -Infinity) + FORCE_FLOOR_MS);
@@ -650,15 +651,18 @@ export async function refreshUsageAccount(
   while (accountRead || inflight) await (accountRead ?? inflight!.promise);
   if (!cache) return null;
   let snapshot = cache;
+  const reply = id === "muse";
   const owns = (candidate = snapshot) => {
     configKeyMemo = null;
     return current() && candidate === cache && sameOwner(snapshot.owner, candidate.owner) && sameOwner(snapshot.owner,
-      { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+      { configKey: usageConfigKey(), museRevision: reply ? snapshot.owner.museRevision : museUsageRevision() });
   };
   if (!owns()) return null;
   const visible = (candidate = snapshot) => projectUsage(candidate.payload, active()).providers.find(p => p.id === id);
   const row = visible();
   if (!row) return null;
+  // Projection has already checked the live binding and scanned the status lines.
+  if (row.recordOnly) return { row: measured(row, new Date(pressedAt).toISOString(), new Date().toISOString()) };
   const now = Date.now();
   clearElapsed(now);
   const retryEnd = () => serviceRetryEnd(id);
@@ -677,11 +681,11 @@ export async function refreshUsageAccount(
   // A forced full read throttles meter GETs. It didn't perform the user's
   // explicit renewal, so allow that step and wait out the floor outside the slot.
   if (now < waitUntil && !beforeRead) return limited(row);
-  if (now >= waitUntil) accountForcedAt.set(id, now);
+  if (!reply && now >= waitUntil) accountForcedAt.set(id, now);
   // A slow sign-in check reserves only its account. Cached reads and other
   // vendors can proceed until we actually need the shared provider slot.
   let checked = false;
-  if (beforeRead) {
+  if (beforeRead && !reply) {
     preparingAccounts.add(id);
     try {
       // A poll during status can replace the object without changing who

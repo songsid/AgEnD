@@ -33,6 +33,9 @@ register("usagePanel", {
     read: "Usage read",
     saved: "Last known usage",
     unchanged: "No newer record",
+    same: "Checked just now. Usage is unchanged.",
+    checkRecord: "Check the latest record for {account}",
+    newRecord: "New usage record received.",
     failed: "Couldn’t read usage",
     cooldown: "Waiting between refreshes",
     rate: "The service limited requests.",
@@ -62,6 +65,9 @@ register("usagePanel", {
     read: "已讀取用量",
     saved: "上次的用量",
     unchanged: "沒有較新的紀錄",
+    same: "剛剛已查詢，用量沒有變化。",
+    checkRecord: "查看 {account} 的最新紀錄",
+    newRecord: "已收到新的用量紀錄。",
     failed: "無法讀取用量",
     cooldown: "等待下次重新整理",
     rate: "服務限制了查詢次數。",
@@ -145,15 +151,34 @@ function ReadDetails({ row, wait, reveal }) {
   </details>`;
 }
 
-function refreshNotice(answer, row) {
-  const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
-  return { ...readNotice(answer, row), renewal };
+const recordOnly = row => row.recordOnly || row.id === "muse";
+
+// Observation clocks and reset countdowns change independently of the numbers.
+function numbers(row) {
+  return JSON.stringify([row.plan, row.metrics.map(m => [m.label, m.type, m.scope, m.used, m.value, m.limit, m.unit])]);
 }
 
-function readNotice(answer, row) {
+function refreshNotice(answer, row, previous) {
+  const renewal = { renewed: "view.usageRenewed", pending: "view.usageStillPending", ended: "view.usageEnded" }[answer.result];
+  return { ...readNotice(answer, row, previous), renewal };
+}
+
+function readNotice(answer, row, previous) {
   if (answer.inProgress) return { message: "usagePanel.inProgress" };
   if (answer.retryAfterSec > 0 && row.read?.retryAt) return { message: null };
   if (answer.retryAfterSec > 0) return { message: answer.retryAfterSec === 1 ? "usagePanel.waitOne" : "usagePanel.wait", value: answer.retryAfterSec };
+  const r = row.read;
+  if (r && !row.stale && row.metrics?.length) {
+    if (recordOnly(row) && ["record", "unchanged"].includes(r.result)) {
+      const before = Date.parse(previous?.read?.recordedAt ?? previous?.observedAt);
+      const newer = Date.parse(r.recordedAt) > (Number.isFinite(before) ? before : -Infinity);
+      return { message: newer ? "usagePanel.newRecord" : "usagePanel.unchanged", reading: readingKey(row) };
+    }
+    if (r.result === "read" && r.serviceAt && previous?.metrics?.length &&
+        previous.read?.source === r.source && numbers(previous) === numbers(row)) {
+      return { message: "usagePanel.same", reading: readingKey(row) };
+    }
+  }
   if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
   const value = readingTime(row.read?.recordedAt ?? row.observedAt ?? row.cachedAt);
   if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
@@ -535,7 +560,7 @@ export function UsageBody({ owner }) {
   const [expanded, setExpanded] = useState(() => new Set());
   useEffect(() => { setExpanded(new Set()); }, [compact]);
   const toggleOne = (id) => setExpanded((was) => { const next = new Set(was); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const [busy, setBusy] = useState(null);
+  const [busy, setBusy] = useState(() => new Set());
   const [now, setNow] = useState(Date.now);
   // One timer for this panel, armed only while a retry is pending. Never retry automatically.
   const retryUntil = Math.max(0, ...(data?.providers || []).map(p => Date.parse(p.read?.retryAt) || 0));
@@ -549,7 +574,7 @@ export function UsageBody({ owner }) {
     }, 1000);
     return () => lease.clear(timer);
   }, [lease, retryUntil]);
-  const active = useMemo(() => ({ current: null }), [lease]);
+  const active = useMemo(() => new Set(), [lease]);
   const [feedback, setFeedback] = useState(() => new Map());
   const updateRow = (id, notice) => {
     setFeedback(old => new Map(old).set(id, notice));
@@ -562,7 +587,7 @@ export function UsageBody({ owner }) {
   };
   // Refresh (force) supersedes a read on its way; the minute's tick waits for it.
   const load = async (force) => {
-    if (active.current) return;
+    if (active.size) return;
     const token = reads.begin(force);
     if (!token) return;
     try {
@@ -579,6 +604,12 @@ export function UsageBody({ owner }) {
           return row && (!notice.reading || notice.reading === readingKey(row)) && !notice.failed &&
             (notice.renewal !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
+        if (force) for (const row of d.providers) {
+          if (["record", "unchanged", "read"].includes(row.read?.result)) {
+            updateRow(row.id, refreshNotice({ updated: row.read.result === "read" }, row,
+              data?.providers.find(p => p.id === row.id)));
+          }
+        }
       }
     } catch {
       if (!reads.live(token)) return;
@@ -587,7 +618,7 @@ export function UsageBody({ owner }) {
     }
     finally { reads.end(token); }
   };
-  useEffect(() => { setBusy(null); setFeedback(new Map()); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
+  useEffect(() => { setBusy(new Set()); setFeedback(new Map()); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
   // #1585: the server answered with the last snapshot while it fetches a fresh one — read again shortly (the same
   // cache: no vendor call of its own) so the fresh numbers replace it without waiting for the minute's tick.
   useEffect(() => {
@@ -597,37 +628,37 @@ export function UsageBody({ owner }) {
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
   const request = async (p, renew = false) => {
-    if (active.current) return;
-    const token = reads.begin(true);
-    if (!token) return;
-    active.current = p.id;
-    setBusy(p.id);
+    if (!lease.current() || active.has(p.id)) return;
+    // Invalidate a pending poll once. Independent presses may finish in either order.
+    if (!active.size) reads.end(reads.begin(true));
+    active.add(p.id);
+    setBusy(new Set(active));
     try {
       const r = await lease.fetch(`/ui/accounts/usage-refresh?keys=${USAGE_KEYS}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: p.id, ...(renew ? { action: "renew-usage-signin" } : {}) }),
       });
-      if (!reads.live(token)) return;
+      if (!lease.current()) return;
       if (!r.ok) throw new Error("usage");
       const answer = await r.json();
-      if (!reads.live(token)) return;
+      if (!lease.current()) return;
       const row = answer.providers?.[0];
       if (row?.id !== p.id) throw new Error("usage");
       setData(old => ({ ...old, providers: old.providers.map(item => item.id === p.id ? row : item) }));
-      updateRow(p.id, refreshNotice(answer, row));
+      updateRow(p.id, refreshNotice(answer, row, p));
     } catch {
-      if (reads.live(token)) updateRow(p.id, refreshFailure(p));
+      if (lease.current()) updateRow(p.id, refreshFailure(p));
     } finally {
-      reads.end(token);
-      active.current = null;
-      if (lease.current()) setBusy(null);
+      active.delete(p.id);
+      if (lease.current()) setBusy(new Set(active));
     }
   };
   const refresh = p => {
     if (!showReports || !p.id) return null;
-    const label = tn("usageRefreshAccount", { account: p.name });
+    const label = recordOnly(p) ? t("usagePanel.checkRecord").replace("{account}", () => p.name)
+      : tn("usageRefreshAccount", { account: p.name });
     return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
-      aria-busy=${busy === p.id} disabled=${!!busy || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p); }}>
+      aria-busy=${busy.has(p.id)} disabled=${busy.has(p.id) || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
   const result = p => {
@@ -638,13 +669,13 @@ export function UsageBody({ owner }) {
     return html`<${ReadDetails} row=${p} wait=${wait} reveal=${feedback.has(p.id)} />
       ${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
       <div class="u-account-renew note">
-        <button type="button" class="btn btn-sm" disabled=${!!busy || wait > 0}
+        <button type="button" class="btn btn-sm" disabled=${busy.has(p.id) || wait > 0}
           title=${t("usagePanel.renewHint")} aria-label=${[p.name, label, cost].join(" ")} onClick=${() => request(p, true)}>${label}</button>
         <span>${cost}</span>
       </div>`}${outcome(p)}`;
   };
   const outcome = p => {
-    const status = busy && busy === p.id ? { message: "view.usageRefreshing" } : feedback.get(p.id);
+    const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     if (p.usageSigninMismatch) {
       const time = p.metrics?.length && p.hintI18n?.key?.startsWith("usage.hint.statusline_token_") && readingTime(p.observedAt);
       const progress = status && ["view.usageRefreshing", "usagePanel.inProgress", "usagePanel.wait", "usagePanel.waitOne"].includes(status.message);
@@ -700,7 +731,7 @@ export function UsageBody({ owner }) {
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
-        <button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
+        <button type="button" class="btn btn-sm" disabled=${busy.size > 0} onClick=${() => load(true)}>${tn("usageRefresh")}</button></div>`;
   }
   return content;
 }

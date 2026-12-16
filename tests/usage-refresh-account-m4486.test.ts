@@ -273,3 +273,20 @@ it("a blocked batch row keeps its original observation, eligible services refres
   expect(next.providers[2]?.read?.reason).toBe("cooldown");
   expect(rows.map(r => r.fetch.mock.calls.length)).toEqual([2, 1, 1]);
 });
+
+it("checks local Muse records repeatedly without a service wait or a sign-in action", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const fetch = vi.fn(async () => ({ status: "ok" as const, metrics: [{ type: "percent" as const, label: "Weekly", used: 10 }],
+    observedAt: new Date(Date.now() - 5000).toISOString() }));
+  setUsageProvidersForTests([{ id: "muse", name: "Muse", fetch }]);
+  await getUsageSnapshot(true);
+  const action = vi.fn(async () => false);
+  for (let n = 0; n < 2; n++) {
+    vi.advanceTimersByTime(100);
+    const answer = await refreshUsageAccount("muse", () => ["muse"], () => true, action);
+    expect(answer?.row.read).toMatchObject({ source: "reply", result: "unchanged" });
+    expect(answer?.retryAfterSec).toBeUndefined();
+  }
+  expect(action).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
