@@ -26,6 +26,9 @@
  * - office_pack_check has its own, looser budget (#2695): 60 batches and 1 GiB of wire bytes an hour per agent, counted
  *   when a batch's first part is taken — the fleet's receiving, parsing and PNG walk are the cost, whatever the verdict.
  */
+import { setImmediate as yieldToLoop } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
+import { measureSyncWork } from "./sync-work-attribution.js";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -213,10 +216,22 @@ const PART_IDLE_MS = 60_000;
  */
 export class OfficePackUploads {
   private readonly pending = new Map<string, Incoming>();
+  private checkingBytes = 0;
+  private checks: Promise<void> = Promise.resolve();
+
+  // Serialize large checks. Count the queued bytes against the same receive
+  // budget until the worker exits, including while another check runs.
+  check(batch: Incoming, instance: string, now: number): Promise<Checked[] | Refused> {
+    this.checkingBytes += batch.bytes;
+    const result = this.checks.then(() => checkInWorker(batch, instance, now))
+      .finally(() => { this.checkingBytes -= batch.bytes; });
+    this.checks = result.then(() => {}, () => {});
+    return result;
+  }
   constructor(private readonly clock: () => number = () => performance.now()) {}
   forget(instance: string): void { for (const k of [...this.pending.keys()]) if (k.startsWith(`${instance}\u0000`)) this.pending.delete(k); }
   /** `admit`: asked once a batch's first part is valid, with the batch's wire bytes; an answer refuses the batch. */
-  accept(instance: string, tool: string, args: Record<string, unknown>, admit?: (bytes: number) => OfficePackAnswer | null): { done: false; answer: OfficePackAnswer } | { done: true; doc: unknown; options: Record<string, unknown> } {
+  accept(instance: string, tool: string, args: Record<string, unknown>, admit?: (bytes: number) => OfficePackAnswer | null): { done: false; answer: OfficePackAnswer } | { done: true; batch: Incoming } {
     const key = `${instance}\u0000${tool}`, now = this.clock();
     const fail = (message: string): { done: false; answer: OfficePackAnswer } => { this.pending.delete(key); return { done: false, answer: refuse("pack_part", message) }; };
     for (const [k, p] of this.pending) if (now - p.last >= PART_IDLE_MS) this.pending.delete(k);
@@ -246,14 +261,11 @@ export class OfficePackUploads {
     } else if (args.drop_invalid_overrides !== undefined) return fail("options go on part 0");
     const up = this.pending.get(key);
     if (!up || (index !== 0 && p.upload !== up.id) || index !== up.next || bytes !== up.bytes || count !== up.count || p.sha256 !== up.sha256) return fail("part: not the next part of this batch");
-    if ([...this.pending.values()].reduce((n, x) => n + x.received, chunk.length) > 2 * PACK_BATCH_WIRE_BYTES) return fail("too much arriving at once: try again shortly");
+    if ([...this.pending.values()].reduce((n, x) => n + x.received, this.checkingBytes + chunk.length) > 2 * PACK_BATCH_WIRE_BYTES) return fail("too much arriving at once: try again shortly");
     up.chunks.push(chunk); up.received += chunk.length; up.next++; up.last = now;
     if (up.next < up.count) return { done: false, answer: { upload: up.id, received: up.received } };
     this.pending.delete(key);
-    const all = Buffer.concat(up.chunks);
-    if (all.length !== up.bytes || sha256(all) !== up.sha256) return { done: false, answer: refuse("pack_part", "the batch's sha256 does not match") };
-    try { return { done: true, doc: JSON.parse(all.toString("utf8")), options: up.options }; }
-    catch { return { done: false, answer: refuse("pack_part", "the batch is not JSON") }; }
+    return { done: true, batch: up };
   }
 }
 
@@ -379,7 +391,7 @@ export class OfficePackTools {
   }
 
   /** The tool call, from the instance its connection (or agent token) belongs to. */
-  handle(instance: string, tool: string, args: Record<string, unknown>): OfficePackAnswer {
+  handle(instance: string, tool: string, args: Record<string, unknown>): OfficePackAnswer | Promise<OfficePackAnswer> {
     switch (tool) {
       case "office_pack_list": {
         const v = validateArgs(OfficePackListArgs, args ?? {}, tool);
@@ -388,8 +400,16 @@ export class OfficePackTools {
       case "office_pack_check": case "office_pack_upload": {
         const got = this.uploads.accept(instance, tool, args ?? {}, tool === "office_pack_check" ? bytes => this.admitCheck(instance, bytes) : undefined);
         if (!got.done) return got.answer;
-        const drop = got.options.drop_invalid_overrides === true;
-        const items = this.decode(got.doc, instance);
+        const drop = got.batch.options.drop_invalid_overrides === true;
+        // Only a check is read-only. Keep all mutations in their original order.
+        if (tool === "office_pack_check" && got.batch.bytes > MiB) {
+          return this.uploads.check(got.batch, instance, this.now()).then(async items => {
+            if (!Array.isArray(items)) return items.refused;
+            while (!measureSyncWork("office.packFit", () => this.deps.skins.loadNextDirectory())) await yieldToLoop();
+            return measureSyncWork("office.packFit", () => this.check(items, drop));
+          });
+        }
+        const items = decodePackBatch(got.batch, instance, this.now());
         if (!Array.isArray(items)) return items.refused;
         return tool === "office_pack_check" ? this.check(items, drop) : this.submit(instance, { action: "upload", items, drop });
       }
@@ -437,24 +457,6 @@ export class OfficePackTools {
       left: this.limiter.left(instance),
       check_left: this.checkLimiter.left(instance),
     };
-  }
-
-  /** The batch document, each pack checked as the web upload checks it. */
-  private decode(doc: unknown, instance: string): Checked[] | Refused {
-    if (!isObj(doc) || !Array.isArray(doc.packs) || !doc.packs.length || Object.keys(doc).some(k => k !== "packs")) return no("pack_invalid", "a batch: { packs: [...] }");
-    if (doc.packs.length > PACK_BATCH_LIMITS.packs) return no("pack_invalid", `at most ${PACK_BATCH_LIMITS.packs} packs in one batch`);
-    const items: Checked[] = [], ids = new Set<string>();
-    for (const [i, body] of doc.packs.entries()) {
-      const c = checkSkinUpload(body, `agent:${instance}`, this.now());
-      const at = doc.packs.length > 1 ? `packs[${i}]` : "the pack";
-      if (!c.ok) return no(c.error, `${at}: ${c.detail ?? c.error}`, { pack: i });
-      if (ids.has(c.record.id.toLowerCase())) return no("pack_invalid", `${at}: "${c.record.id}" is in the batch twice`, { pack: i });
-      ids.add(c.record.id.toLowerCase());
-      items.push(c);
-    }
-    const total = items.reduce((n, c) => n + c.record.bytes, 0);
-    if (total > PACK_BATCH_LIMITS.bytes) return no("pack_invalid", `at most ${mib(PACK_BATCH_LIMITS.bytes)} of pictures in one batch`);
-    return items;
   }
 
   /** Whether the checked packs may go in now: the pack count, the disk budget, the offices' overrides. */
@@ -714,4 +716,49 @@ export function summaryOf(v: PackChangeView): string {
     case "restore": return t("office_packs.restore_pending", ids) + (v.drops?.length ? ` ${dropsText(v.drops)}` : "");
     case "style": return t("office_packs.style", v.office ?? "", v.style ?? "");
   }
+}
+
+/** Identical wire integrity and image checks for both execution paths. */
+export function decodePackBatch(batch: Pick<Incoming, "chunks" | "bytes" | "sha256">, instance: string, now: number): Checked[] | Refused {
+  const all = Buffer.concat(batch.chunks);
+  if (all.length !== batch.bytes || sha256(all) !== batch.sha256) return no("pack_part", "the batch's sha256 does not match");
+  let doc: unknown;
+  try { doc = JSON.parse(all.toString("utf8")); }
+  catch { return no("pack_part", "the batch is not JSON"); }
+  if (!isObj(doc) || !Array.isArray(doc.packs) || !doc.packs.length || Object.keys(doc).some(k => k !== "packs")) return no("pack_invalid", "a batch: { packs: [...] }");
+  if (doc.packs.length > PACK_BATCH_LIMITS.packs) return no("pack_invalid", `at most ${PACK_BATCH_LIMITS.packs} packs in one batch`);
+  const items: Checked[] = [], ids = new Set<string>();
+  for (const [i, body] of doc.packs.entries()) {
+    const c = checkSkinUpload(body, `agent:${instance}`, now);
+    const at = doc.packs.length > 1 ? `packs[${i}]` : "the pack";
+    if (!c.ok) return no(c.error, `${at}: ${c.detail ?? c.error}`, { pack: i });
+    if (ids.has(c.record.id.toLowerCase())) return no("pack_invalid", `${at}: "${c.record.id}" is in the batch twice`, { pack: i });
+    ids.add(c.record.id.toLowerCase());
+    items.push(c);
+  }
+  const total = items.reduce((n, c) => n + c.record.bytes, 0);
+  if (total > PACK_BATCH_LIMITS.bytes) return no("pack_invalid", `at most ${mib(PACK_BATCH_LIMITS.bytes)} of pictures in one batch`);
+  return items;
+}
+
+function checkInWorker(batch: Incoming, instance: string, now: number): Promise<Checked[] | Refused> {
+  const failed = no("pack_check", "The pack check couldn't finish. Try again in a moment; if it keeps failing, use a smaller pack.");
+  return new Promise<Checked[] | Refused>((resolve) => {
+    const entry = new URL("./web-office-pack-worker.ts", import.meta.url).href;
+    const options = {
+      execArgv: [], workerData: { entry, batch, instance, now },
+      // The last chunk may be a slice of Node's shared allocation pool.
+      transferList: batch.chunks.filter(b => b.byteLength === b.buffer.byteLength).map(b => b.buffer as ArrayBuffer),
+      resourceLimits: { maxOldGenerationSizeMb: 512 },
+    };
+    const worker = import.meta.url.endsWith(".ts")
+      ? new Worker(`const {workerData} = require("node:worker_threads"); import("tsx/esm/api").then(({tsImport}) => tsImport(workerData.entry, workerData.entry));`,
+          { ...options, eval: true })
+      : new Worker(new URL("./web-office-pack-worker.js", import.meta.url), options);
+    let answer: Checked[] | Refused = failed;
+    const timer = setTimeout(() => { void worker.terminate(); }, 60_000);
+    worker.once("message", result => { answer = result; });
+    worker.once("error", () => { answer = failed; });
+    worker.once("exit", code => { clearTimeout(timer); resolve(code === 0 ? answer : failed); });
+  }).catch(() => failed);
 }

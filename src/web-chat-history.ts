@@ -563,6 +563,14 @@ export class WebChatHistory {
    * messages it restored. Only for an instance with nothing recorded yet in this process.
    */
   restore(instance: string, rows: unknown[] | null): number {
+    const steps = this.restoreSteps(instance, rows);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /** Boot can give timers a turn between files. Publish only a complete history. */
+  *restoreSteps(instance: string, rows: unknown[] | null): Generator<void, number> {
     if (!Array.isArray(rows) || this.byInstance.has(instance)) return 0;
     const seen = new Set<string>();
     const out: Array<{ message: WebChatMessage; files: RestoredFile[]; posts: WebChatPost[]; retiredNativeIds: string[] }> = [];
@@ -577,12 +585,13 @@ export class WebChatHistory {
     // The newest within the bounds, in their order.
     let chars = 0, from = out.length;
     while (from > 0 && out.length - from < this.perInstance && chars + out[from - 1]!.message.text.length <= this.perInstanceChars) chars += out[--from]!.message.text.length;
-    const kept = out.slice(from).map((r) => {
-      const message = this.restoreFiles(r, instance);
+    const kept: WebChatMessage[] = [];
+    for (const r of out.slice(from)) {
+      const message = yield* this.restoreFiles(r, instance);
       if (r.posts.length) this.posts.set(message, r.posts);
       if (r.retiredNativeIds.length) this.retiredNativeIds.set(message, r.retiredNativeIds);
-      return message;
-    });
+      kept.push(message);
+    }
     if (!kept.length) return 0;
     this.byInstance.set(instance, { messages: kept, chars });
     for (const m of kept) {
@@ -593,10 +602,10 @@ export class WebChatHistory {
   }
 
   /** #1565: a restored row's files served again (only the rows kept: an older one's file is never registered). */
-  private restoreFiles(r: { message: WebChatMessage; files: RestoredFile[] }, instance: string): WebChatMessage {
+  private *restoreFiles(r: { message: WebChatMessage; files: RestoredFile[] }, instance: string): Generator<void, WebChatMessage> {
     if (!r.files.length) return r.message;
     const seen = new Set<string>();
-    r.message.attachments = r.files.map((f) => {
+    const restore = (f: RestoredFile): WebChatAttachment | WebChatGoneAttachment => {
       const gone: WebChatGoneAttachment = { gone: true, kind: f.kind, name: f.name, size: f.size, mime: f.mime };
       // One id, one file: a second row naming an id again is shown as unavailable rather than served twice.
       if (!f.id || !f.path || !this.files || seen.has(f.id)) return gone;
@@ -604,7 +613,12 @@ export class WebChatHistory {
       if (!served || served.id !== f.id) return gone;
       seen.add(f.id);
       return { id: served.id, kind: served.kind, name: f.name, size: served.size, mime: served.mime, ...drawnSize(served) };
-    });
+    };
+    r.message.attachments = [];
+    for (const file of r.files) {
+      r.message.attachments.push(restore(file));
+      yield;
+    }
     return r.message;
   }
 
