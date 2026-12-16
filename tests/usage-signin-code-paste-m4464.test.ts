@@ -471,9 +471,14 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       setUsageFetcherForTests(null);
       h.fm.getActiveUsageProviderIds = () => new Set(["grok"]);
       const view = async (who: "admin" | "read" | "guest" | "public") => {
+        const remote = who === "public", exposureId = "e".repeat(32);
         const session = h.fm.webSessions.create({ tier: who === "read" ? "read" : "admin",
-          surface: "local", label: "test", tokenEpoch: tokenEpoch("scratch-token") });
-        const req = { method: "GET", headers: who === "public" ? {} : { cookie: "agend_session=" + session.sessionId } };
+          surface: remote ? "gateway" : "local", ...(remote ? { exposureId } : {}), label: "test", tokenEpoch: tokenEpoch("scratch-token") });
+        const req = { method: "GET", headers: { cookie: (remote ? "__Host-" : "") + "agend_session=" + session.sessionId } };
+        if (remote) {
+          const { bindGatewayRequest } = await import("../src/web-request-context.js");
+          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true });
+        }
         if (who === "guest") bindGuestRequest(req, { owner: { adapterId: "test", userId: "guest" }, scope: () => new Set<string>(), current: () => true });
         return new Promise<string[]>(resolve => {
           const res = { writeHead: vi.fn(), end: (body: string) => resolve(JSON.parse(body).providers.map((p: ProviderUsage) => p.id)) };
@@ -482,9 +487,10 @@ describe("FleetManager: what a usage sign-in may touch", () => {
         });
       };
       expect(await view("admin")).toEqual(["codex", "grok", "kiro", "antigravity"]);
-      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false)).toMatchObject({ providers: [{ id: "codex" }] });
-      expect(await h.fm.refreshAccountUsage("other", 1, () => true, false)).toBeNull();
-      expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, false)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, true)).toMatchObject({ providers: [{ id: "codex" }] });
+      expect(await h.fm.refreshAccountUsage("other", 1, () => true, false, true)).toBeNull();
+      expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false, true)).toBeNull();
       for (const who of ["guest", "read", "public"] as const) expect(await view(who)).toEqual(["grok"]);
       expect((await getUsageSnapshot(false, h.fm.getActiveUsageProviderIds())).providers.map(p => p.id)).toEqual(["grok"]);
       expect(providers.map(p => p.fetch.mock.calls.length)).toEqual([2, 1, 1, 1, 1, 1]);

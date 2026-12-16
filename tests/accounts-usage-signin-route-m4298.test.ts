@@ -7,13 +7,15 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, request, type Server } from "node:http";
+import { bindGatewayRequest } from "../src/web-request-context.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 
 describe("POST /ui/accounts/claude-usage", () => {
   const servers: Server[] = [];
   afterEach(async () => { for (const s of servers.splice(0)) await new Promise<void>(r => s.close(() => r())); });
-  async function fixture() {
+  async function fixture(gateway = false) {
+    const exposureId = "e".repeat(32);
     const token = "usage-signin-scratch-token";
     const sessions = new WebSessionStore({});
     const add = vi.fn(() => ({ ok: true } as any));
@@ -27,13 +29,15 @@ describe("POST /ui/accounts/claude-usage", () => {
     const ctx = { accountTranscriptCopies: copies, logger: { info }, usageRefreshContext: (id: string) => id === "claude:work"
       ? { profile: "work", source: "statusline" } : null, refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
-    const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
+    const server = createServer((req, res) => {
+      if (gateway) bindGatewayRequest(req, { surface: "gateway", exposureId, expectedOrigin: origin, isCurrent: () => true });
+      if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
     await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
     const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const session = (tier: "admin" | "read" | "guest" = "admin") => {
-      const made = sessions.create({ tier, surface: "local", label: "Firefox on Linux", tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "g1" } } : {}) });
-      return { cookie: `agend_session=${made.sessionId}`, origin, "x-agend-csrf": csrfTokenFor(made.sessionId), "content-type": "application/json" } as Record<string, string>;
+      const made = sessions.create({ tier, surface: gateway ? "gateway" : "local", ...(gateway ? { exposureId } : {}), label: "Firefox on Linux", tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "g1" } } : {}) });
+      return { cookie: (gateway ? "__Host-" : "") + `agend_session=${made.sessionId}`, origin, "x-agend-csrf": csrfTokenFor(made.sessionId), "content-type": "application/json" } as Record<string, string>;
     };
     const call = (method: string, headers: Record<string, string>, body?: unknown, path = "/ui/accounts/claude-usage") => new Promise<{ status: number; body: any }>((resolve, reject) => {
       const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
@@ -68,14 +72,20 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect((await f.call("POST", f.session(), { ...body, renew: true }, path)).status).toBe(400);
     expect(f.refresh).not.toHaveBeenCalled();
     expect((await f.call("POST", f.session(), body, path)).status).toBe(200);
-    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false);
+    expect(f.refresh).toHaveBeenCalledWith(body.id, 1, expect.any(Function), false, true);
     expect((await f.call("POST", f.session(), { ...body, renewIfDue: true }, path)).status).toBe(200);
-    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), false);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), false, true);
     const renewal = { ...body, action: "renew-usage-signin" };
     expect((await f.call("POST", f.session(), { ...renewal, renewIfDue: true }, path)).status).toBe(400);
     expect((await f.call("POST", f.session(), renewal, path)).status).toBe(200);
-    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true);
+    expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true, true);
     expect(f.renew).not.toHaveBeenCalled();
+  });
+  it("keeps the existing scope for a public-link admin pressing refresh", async () => {
+    const f = await fixture(true);
+    const result = await f.call("POST", f.session(), { id: "codex" }, "/ui/accounts/usage-refresh?keys=1");
+    expect(result.status).toBe(200);
+    expect(f.refresh).toHaveBeenCalledWith("codex", 1, expect.any(Function), false, false);
   });
   it("logs the failed press with only the known profile, reading source and HTTP status", async () => {
     const f = await fixture(), headers = f.session(), path = "/ui/accounts/usage-refresh";
