@@ -1,7 +1,7 @@
-// M-4240 S1: a named Codex account's login lives in its own folder, which a bare `codex` (the default ~/.codex) never
-// touches — so its "Token rejected" / "Access token expired" row names a fix that works: an agent on that account (its
-// next request refreshes the login, through the link into that folder), else Reconnect in Settings → Accounts. The
-// default login keeps "Run `codex` once". Both stay "expired" rows.
+// M-4240 / #5381: only local token expiry warrants login instructions. A refusal to read usage
+// does not establish that the login stopped working for model requests.
+import { getUsageSnapshot, rejectedUsageProviderIds, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
+import type { ProviderUsage } from "../src/usage/providers.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,20 +22,46 @@ const future = () => Math.floor(Date.now() / 1000) + 3600, past = () => Math.flo
 
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) })); });
 afterEach(() => {
+  vi.useRealTimers();
+  setUsageFetcherForTests(null);
   vi.unstubAllGlobals();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   if (original === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = original;
 });
 
-describe("M-4240 S1: a named Codex account's rejected or expired login names the fix that works for it", () => {
-  it("a profile's 401/403: message an agent on it, or Reconnect — never `codex` (that refreshes the default login)", async () => {
-    for (const status of [401, 403]) {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status, json: async () => ({}) }));
-      const r = await fetchCodexUsage(login(future()));
-      expect(r).toMatchObject({ status: "error", errorI18n: { key: "usage.error.codex_profile_token_rejected" } });
-      expect(r.error).toContain("Reconnect in Settings → Accounts");
-      expect(r.error).not.toContain("`codex`");
+describe("Codex usage failures and login expiry", () => {
+  it.each([401, 403])("HTTP %i affects usage only, with or without a previous reading", async status => {
+    vi.useFakeTimers();
+    const request = vi.fn().mockResolvedValue({ ok: false, status });
+    vi.stubGlobal("fetch", request);
+    for (const profile of [undefined, "work"]) {
+      const dir = login(future());
+      const path = join(dir, "auth.json");
+      const before = readFileSync(path);
+      process.env.CODEX_HOME = dir;
+      const id = profile ? "codex:work" : "codex";
+      const failure: ProviderUsage = { id, name: "Codex", ...await fetchCodexUsage(profile ? dir : undefined) };
+      expect(failure).toMatchObject({ status: "error", error: `Usage request failed (HTTP ${status}).`,
+        errorI18n: { key: "usage.error.http", args: [status] } });
+      expect(readFileSync(path)).toEqual(before);
+      let next = failure;
+      setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [next] }));
+      const cold = await getUsageSnapshot();
+      expect(cold.providers[0]).toMatchObject(failure);
+      expect(rejectedUsageProviderIds(cold)).toEqual([]);
+      expect(usageReadsRejected(id)).toBe(false);
+      vi.advanceTimersByTime(600_000);
+      next = { id, name: "Codex", status: "ok", metrics: [{ type: "percent", label: "Session", used: 32 }] };
+      await getUsageSnapshot();
+      vi.advanceTimersByTime(600_000);
+      next = failure;
+      const cached = await getUsageSnapshot();
+      expect(cached.providers[0]).toMatchObject({ stale: true, staleCause: "error", hint: failure.error,
+        hintI18n: failure.errorI18n, metrics: [{ used: 32 }] });
+      expect(rejectedUsageProviderIds(cached)).toEqual([]);
+      expect(usageReadsRejected(id)).toBe(false);
     }
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("a profile's expired access token: the same fix, and the request isn't made", async () => {
@@ -44,17 +70,21 @@ describe("M-4240 S1: a named Codex account's rejected or expired login names the
     const r = await fetchCodexUsage(login(past()));
     expect(r).toMatchObject({ status: "error", errorI18n: { key: "usage.error.codex_profile_token_expired" } });
     expect(r.error).not.toContain("`codex`");
+    expect(rejectedUsageProviderIds({ fetchedAt: new Date().toISOString(),
+      providers: [{ id: "codex:work", name: "Codex", ...r }] })).toEqual(["codex:work"]);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("the default login keeps \"Run `codex` once\" (rejected and expired)", async () => {
-    process.env.CODEX_HOME = login(future());
-    expect(await fetchCodexUsage()).toMatchObject({ errorI18n: { key: "usage.error.token_rejected", args: ["codex"] } });
+  it("the default login keeps its local expiry guidance", async () => {
     process.env.CODEX_HOME = login(past());
-    expect(await fetchCodexUsage()).toMatchObject({ errorI18n: { key: "usage.error.codex_token_expired" } });
+    const row = await fetchCodexUsage();
+    expect(row).toMatchObject({ errorI18n: { key: "usage.error.codex_token_expired" } });
+    expect(rejectedUsageProviderIds({ fetchedAt: new Date().toISOString(),
+      providers: [{ id: "codex", name: "Codex", ...row }] })).toEqual(["codex"]);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("both keys are registered copy, in English and zh-TW, on the server and in the dashboard, and read as an expired row", () => {
+  it("keeps expiry guidance and legacy rejected rows readable in both locales", () => {
     const view = readFileSync(join(__dirname, "..", "src", "ui", "shared", "view-strings.js"), "utf8");
     const api = readFileSync(join(__dirname, "..", "src", "usage", "usage-api.ts"), "utf8");
     for (const key of ["usage.error.codex_profile_token_rejected", "usage.error.codex_profile_token_expired"]) {

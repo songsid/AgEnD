@@ -276,6 +276,8 @@ const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
 function isExpiredFailure(p: ProviderUsage): boolean {
+  // #5381: keep a Codex usage HTTP error out of both the expired badge and the login keep-alive signal.
+  if ((p.id === "codex" || p.id.startsWith("codex:")) && p.errorI18n?.key === "usage.error.http") return false;
   if (p.errorI18n?.key === "usage.error.agy_access_denied") return false; // Reason codes and HTTP 403 describe permissions.
   return EXPIRED_ERROR_KEYS.has(p.errorI18n?.key ?? "")
     || /expired|unauthori[sz]ed|\b401\b|\b403\b|invalid api key|token (?:was )?(?:rejected|revoked)/i.test(p.error ?? "");

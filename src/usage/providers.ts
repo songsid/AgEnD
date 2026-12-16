@@ -1410,11 +1410,7 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   } catch {
     return { status: "error", error: "Could not reach chatgpt.com.", errorI18n: i18n("usage.error.unreachable", "chatgpt.com"), metrics: [] };
   }
-  if (res.status === 401 || res.status === 403) {
-    return profile
-      ? { status: "error", error: "Token rejected. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_rejected"), metrics: [] }
-      : { status: "error", error: "Token rejected. Run `codex` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "codex"), metrics: [] };
-  }
+  // #5381: 401/403 here only establish that the usage request failed. The model API can still accept the login.
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
 
   let body: Record<string, unknown>;
