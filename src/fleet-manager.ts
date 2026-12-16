@@ -883,8 +883,12 @@ export function isOrphanInstanceWindowName(name: string): boolean {
 const CANCEL_BTN_RETRY_INTERVAL_MS = 5 * 60_000;
 /** #1753: a carried conversation this large is logged as a warning (it is still carried). */
 const CARRY_LARGE_BYTES = 256 * 1024 * 1024;
+class CodexRestartDeferred extends Error {}
+
 /** restartSingleInstance's options. `carry` (#1753): a credential-profile switch; its outcome is written into `result`. */
 export interface RestartOpts {
+  /** A switch cannot invalidate credentials or stop a CLI if new work arrived in the restart queue. */
+  codexIdle?: () => Promise<(() => boolean) | null>;
   /** Internal ownership of a complete migration workflow. Never supplied by tool input. */
   kiroMigration?: symbol;
   freshStart?: boolean;
@@ -15410,7 +15414,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // publish, then queue behind it as this instance's next transition. The
     // spawn gate is taken inside the transition, never the other way round, so
     // the start being waited for can still get its own gate slot.
-    this.lifecycle.invalidate(name);
+    // A conditional restart must keep the active agent's credentials usable until its final idle check.
+    if (!opts?.codexIdle) this.lifecycle.invalidate(name);
     const gap = { carry: opts?.carry, reached: false };
     this.restartGaps.set(name, gap);
     const run = this.lifecycle.runTransition(name, transition => this.spawnGate.run({
@@ -15528,6 +15533,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
+    if (opts?.codexIdle) {
+      // The spawn gate and wake slot may have waited behind another task. Re-read
+      // the pane here and keep the final synchronous check adjacent to the stop.
+      const idle = await opts.codexIdle();
+      if (!idle?.()) throw new CodexRestartDeferred();
+      this.lifecycle.invalidate(name);
+    }
     if (config) {
       await this.stopInstance(name, transition);
       await betweenStopAndStart(() => {
@@ -32227,6 +32239,54 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
   }
 
+  /** The setting is already saved. A newer switch (including a successful inline one)
+   * or a different daemon/lifecycle retires the previous fallback for this name. */
+  private readonly codexSwitches = new Map<string, symbol>();
+
+  private async applyCodexSwitch(name: string, model: string | null, effort: string | null,
+    callerCurrent?: () => boolean): Promise<OwnSwitchOutcome | "deferred" | "stale"> {
+    const daemon = this.daemons.get(name), pin = this.lifecyclePin(name), token = Symbol(name);
+    const owner = daemon?.getInteractionSnapshot().owner;
+    this.codexSwitches.set(name, token);
+    const current = () => this.codexSwitches.get(name) === token && pin()
+      && this.daemons.get(name) === daemon && (!callerCurrent || callerCurrent())
+      && (!daemon || !owner || sameInteractionOwner(owner, daemon.getInteractionSnapshot().owner));
+    const clear = () => { if (this.codexSwitches.get(name) === token) this.codexSwitches.delete(name); };
+    const attempt = async () => {
+      if (!daemon || !this.keepAliveAgentIdle(name) || this.isInstanceRestarting(name)) return false;
+      const capture = async () => {
+        const proof = await daemon.codexSwitchRestartIdle();
+        return proof && (() => current() && this.keepAliveAgentIdle(name) && proof());
+      };
+      const idle = await capture();
+      if (!idle?.() || this.isInstanceRestarting(name)) return false;
+      try {
+        await this.restartSingleInstance(name, { ownerCurrent: current, codexIdle: capture });
+        return true;
+      } catch (err) {
+        if (err instanceof CodexRestartDeferred) return false;
+        throw err;
+      }
+    };
+    let deferred = false;
+    try {
+      const result = await this.runCodexRuntimeSwitch(name, model, effort);
+      if (!current()) return "stale";
+      if (result.outcome === "switched" || await attempt()) return result;
+      if (!current() || !daemon) return "stale";
+      deferred = true;
+      void (async () => {
+        while (current()) {
+          await new Promise<void>(resolve => setTimeout(resolve, 5_000).unref());
+          if (!current() || await attempt()) return;
+        }
+      })().catch(err => this.logger.warn({ err, name }, "Deferred Codex restart failed")).finally(clear);
+      return "deferred";
+    } finally {
+      if (!deferred) clear();
+    }
+  }
+
   /**
    * M-3175: codex's `/model [NAME] --reasoning=LEVEL` in the running session. The daemon types it only into an idle pane of a
    * codex at 0.164.0 or later (else `not_sent`, with the reason) and reports what codex recorded. Its wait for idle is part of
@@ -33564,16 +33624,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return `${warn}${t("effort.runtime_success", instanceName, applied)}`;
     }
     // M-3175: codex 0.164+ takes the effort in the running session (`/model [MODEL] --reasoning=L`, its configured model named
-    // when known); restarted when the switch was not typed or not confirmed. The effort is already saved above.
-    if (backendName === "codex" && this.instanceIpcClients.get(instanceName)) {
+    // when known). If the switch fails, restart only once idle. The effort is already saved above.
+    if (backendName === "codex" && (this.instanceIpcClients.has(instanceName) || this.daemons.has(instanceName))) {
       const resolved = this.resolveInstanceModel(instanceName);
       const model = resolved.source === "instance" || resolved.source === "fleet-default" ? resolved.model : null;
-      const result = await this.runCodexRuntimeSwitch(instanceName, model, applied);
-      if (opts?.current && !opts.current()) return t("menu.instance_replaced", this.shownInstanceName(instanceName));
+      const result = await this.applyCodexSwitch(instanceName, model, applied, opts?.current);
+      if (result === "deferred") return warn + t("effort.when_idle", instanceName, applied);
+      if (result === "stale") return t("menu.instance_replaced", this.shownInstanceName(instanceName));
       if (result.outcome === "switched") return `${warn}${t("effort.codex_switched", instanceName, applied)}`;
       const why = this.codexSwitchFallbackReason(result);
-      this.logger.info({ instanceName, effort: applied, result }, "Codex runtime effort switch fell back to a restart");
-      await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
       return `${warn}${t("effort.codex_restarted", instanceName, applied, why)}`;
     }
     await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
@@ -33693,16 +33752,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     // M-3175: codex 0.164+ switches in the running session; saved first (a fallback restart launches from it), restarted when
-    // the switch was not typed or not confirmed.
-    if (backendName === "codex" && this.instanceIpcClients.get(instanceName)) {
+    // idle if the switch was not typed or not confirmed.
+    if (backendName === "codex" && (this.instanceIpcClients.has(instanceName) || this.daemons.has(instanceName))) {
       if (!this.persistInstanceModel(instanceName, model)) return `${warn}${t("model.persist_failed", instanceName)}`;
       const effort = this.codexSwitchEffort(instanceName, model);
-      const result = await this.runCodexRuntimeSwitch(instanceName, model, effort);
-      if (opts?.current && !opts.current()) return t("menu.instance_replaced", this.shownInstanceName(instanceName));
+      const result = await this.applyCodexSwitch(instanceName, model, effort, opts?.current);
+      if (result === "deferred") return warn + t("model.when_idle", instanceName, model);
+      if (result === "stale") return t("menu.instance_replaced", this.shownInstanceName(instanceName));
       if (result.outcome === "switched") return `${warn}${t("model.codex_switched", instanceName, model)}${this.effortSuffix(instanceName)}`;
       const why = this.codexSwitchFallbackReason(result);
-      this.logger.info({ instanceName, model, result }, "Codex runtime model switch fell back to a restart");
-      await this.restartSingleInstance(instanceName, { ownerCurrent: opts?.current });
       return `${warn}${t("model.codex_restarted", instanceName, model, why)}${this.effortSuffix(instanceName)}`;
     }
 

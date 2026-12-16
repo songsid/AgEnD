@@ -158,6 +158,8 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
 | Status emojis (Received, Queued, Processing, Delivered, Failed, …) | `status_emojis` | agent |
 
+If a Codex model or effort change needs a restart, AgEnD waits until the agent is idle.
+
 **Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
 the page (all this computer's own Windows needs; then **This PC → Detect again**); **Runtime policies** hold **Allow
 other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
