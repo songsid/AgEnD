@@ -106,6 +106,9 @@ class DraftCheck(unittest.TestCase):
             empty, = adapter.reviewed(120, "quota", settled=True)
             marker = "❯" if adapter == muse else "› Ask Codex to do anything"
             typed = empty.replace(marker, marker[0] + " replay marker")
+            if adapter == codex:
+                hint = "  ← for agents · ? for shortcuts"
+                typed = typed.replace(hint, " " * len(hint))
             for observed, last, ok in (([empty, typed], typed, True),
                                        ([typed, "Allow?", typed], typed, False),
                                        ([typed], "Allow?", False),

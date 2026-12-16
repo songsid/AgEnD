@@ -12,7 +12,12 @@ def reviewed(width, journey, *, settled=False):
            + ("\n  " if width == 80 else " ") + "performance at a lower cost.\n\n")
     footer = "  Context 100% left\n  ← for agents · ? for shortcuts" + " " * (width - 57) + "⚠ 1 warning · f2 to view"
     final = header + tip + box + footer
-    return {final} if settled else {header + box + "  ? for shortcuts", final}
+    # These partial paints are known transitions, never permission to type.
+    partial = header + box
+    return {final} if settled else {
+        partial + "  ? for shortcuts", partial + footer,
+        partial + "  Context 100% left\n  ← for agents · ? for shortcuts", final,
+    }
 
 
 def configure(audit, journey):

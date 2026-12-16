@@ -167,6 +167,10 @@ def confirm_draft(cli, text, frames):
     if empty.count(marker) != 1:
         return False
     expected = empty.replace(marker, f"\n{prompt} {text}\n")
+    if cli == "codex":
+        # The left shortcut hint is cleared when the composer contains text.
+        hint = "  ← for agents · ? for shortcuts"
+        expected = expected.replace("\n" + hint, "\n" + " " * len(hint))
     typed = observe(.55, "draft")
     frames.extend(typed)
     if not typed or any(f.get("gap") or f["pane"] not in (empty, expected) for f in typed):
