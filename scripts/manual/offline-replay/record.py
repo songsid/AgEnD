@@ -1,9 +1,11 @@
 """Container-only offline pilot. The classifier runs separately, after teardown."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -26,6 +28,38 @@ PINS = {
 def tm(*args, check=True):
     return subprocess.run(["tmux", "-S", "/tmp/replay.sock", "-f", "/dev/null", *args],
                           text=True, capture_output=True, check=check, timeout=4).stdout
+
+
+@contextmanager
+def provider(cli):
+    audit = ROOT / "audit"
+    audit.mkdir(exist_ok=True)
+    if cli == "muse":
+        port = 18800
+        (audit/"mockcatalog").write_text('{"data":[{"id":"mock-model"}]}')
+        (audit/"mockmode").write_text("text")
+        cmd = [sys.executable, "-B", "/mock.py"]
+    else:
+        port = 18762
+        cmd = ["/usr/local/bin/node", "/mock.mjs"]
+    proc = subprocess.Popen(cmd, env={"PORT": str(port), "HOME": str(ROOT),
+                                     "MOCK_MODE_FILE": str(audit/"mockmode"),
+                                     "MOCK_LOG": str(audit/"mock.log")})
+    try:
+        for _ in range(100):
+            if proc.poll() is not None:
+                raise RuntimeError("mock exited before startup")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                    break
+            except OSError:
+                time.sleep(.05)
+        else:
+            raise RuntimeError("mock did not listen")
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=4)
 
 
 def launch(cli, version, home, width, permission=False, effort="high", resume=None):
@@ -64,7 +98,9 @@ status_line = ["context-remaining"]
         args.extend(["resume", resume])
     cmd = shlex.join(["env", "-i", *(f"{k}={v}" for k, v in env.items()), str(binary), *args])
     tm("new-session", "-d", "-s", "audit", "-x", str(width), "-y", "36" if width == 120 else "24",
-       "-c", str(WORK), "exec " + cmd)
+       "-c", str(WORK), "tmux -S /tmp/replay.sock wait-for begin; exec " + cmd)
+    tm("set-option", "-t", "audit", "remain-on-exit", "on")
+    tm("wait-for", "-S", "begin")
 
 
 def snapshot():
@@ -87,15 +123,21 @@ def observe(seconds):
 
 def calibrate():
     for cli, pins in PINS.items():
-        version = next(iter(pins))
-        for width in (120, 80):
-            for permission in ([False, True] if cli == "muse" else [False]):
-                name = f"{cli}-{width}-{'ask' if permission else 'normal'}"
-                launch(cli, version, ROOT/name, width, permission)
-                frames = observe(6)
-                (OUT/(name+".json")).write_text(json.dumps(frames, ensure_ascii=False))
-                print(name, len(frames))
-                tm("kill-server", check=False)
+        with provider(cli):
+            version = next(iter(pins))
+            for width in (120, 80):
+                for permission in ([False, True] if cli == "muse" else [False]):
+                    name = f"{cli}-{width}-{'ask' if permission else 'normal'}"
+                    print("starting", name)
+                    launch(cli, version, ROOT/name, width, permission)
+                    frames = observe(6)
+                    (OUT/(name+".json")).write_text(json.dumps(frames, ensure_ascii=False))
+                    print(name, len(frames))
+                    if tm("display-message", "-p", "-t", "audit", "#{pane_dead}").strip() == "1":
+                        raise RuntimeError("early exit in " + name)
+                    if not frames[-1]["pane"].strip():
+                        raise RuntimeError("blank " + name)
+                    tm("kill-server", check=False)
 
 
 def guard():
