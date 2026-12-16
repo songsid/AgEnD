@@ -6602,6 +6602,28 @@ export class Daemon extends EventEmitter {
     );
   }
 
+  /** A busy switch may have timed out with a stale idle badge. Require a fresh
+   * pane and retain a synchronous veto until the fleet actually stops this CLI. */
+  async codexSwitchRestartIdle(): Promise<(() => boolean) | null> {
+    const tmux = this.tmux, owner = this.interactionOwner(), epoch = this.deliveryEpoch;
+    const turn = this.turnReplyGuard.snapshot(), revision = this.requestContextPendingWork.revision;
+    const current = () => {
+      const state = this.requestContextLaunchObservation();
+      return this.tmux === tmux && sameInteractionOwner(owner, state.observation.owner)
+        && this.deliveryEpoch === epoch && this.requestContextPendingWork.revision === revision
+        && !state.starting && !state.stopping && !this.runtimeMonitorsFrozen && !this.pendingWork.hasPendingWork()
+        && !state.transcriptOpen && !state.queuedInputs && !state.paneWriteBusy && !state.pendingCalls && !state.responseWaiters
+        && state.observation.executionState === "idle" && state.observation.backgroundWork !== true
+        && state.observation.turn?.generation === turn?.generation
+        && (!state.observation.turn || state.observation.turn.cancelled || state.observation.turn.completionDelivered);
+    };
+    if (!tmux || !current()) return null;
+    const pane = await tmux.capturePane(2000).catch(() => null);
+    if (!pane || !current() || !this.paneAuthoritativelyIdle(pane) || this.inputTransientInPane(pane)
+      || this.backend?.backgroundWorkRunning?.(pane) === true) return null;
+    return current;
+  }
+
   /**
    * M-3175: before typing a codex `/model … --reasoning=…`: the pane authoritatively idle (bounded), the RUNNING codex at a
    * version that has the inline form (an older one would send the line to the model as a prompt), and what the switch is

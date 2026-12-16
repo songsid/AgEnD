@@ -239,13 +239,115 @@ describe("M-3175: /model and /effort on a codex instance — in place when codex
     const fm: any = new FleetManager(dataDir);
     fm.loadConfig(configPath);
     fm.instanceEffortMetadata = () => ({ strategy: "restart", levels: opts.levels ?? ["low", "medium", "high", "xhigh", "max"] });
-    const send = vi.fn((msg: any) => { if (msg.runtime_switch) queueMicrotask(() => fm.runtimeSwitchWaiters.get(msg.runtime_switch.id)?.(answer)); return true; });
+    const send = vi.fn((msg: any) => {
+      if (msg.runtime_switch) queueMicrotask(() => fm.runtimeSwitchWaiters.get(msg.runtime_switch.id)?.(answer));
+      return true;
+    });
     fm.instanceIpcClients.set("cx", { connected: true, send } as never);
+    fm.instanceStateCache.set("cx", { state: "idle" });
+    fm.daemons.set("cx", codexDaemon({ text: PANE_ON_SUCCESS }));
     const restart = vi.fn(async () => {});
     fm.restartSingleInstance = restart;
     const saved = () => (yaml.load(readFileSync(configPath, "utf-8")) as any).instances.cx;
     return { fm, send, restart, saved, configPath, cleanup: () => rmSync(dataDir, { recursive: true, force: true }) };
   }
+  it.each(["effort", "model"])("keeps the in-flight task alive past the 60s busy refusal for %s", async change => {
+    vi.useFakeTimers();
+    const f = fleet({ outcome: "not_sent", reason: "busy" });
+    try {
+      const daemon = f.fm.daemons.get("cx");
+      const turn = daemon.turnReplyGuard.arm({ chatId: "fixture", messageId: "initial-task",
+        deliveredText: "First task", deliveredAt: Date.now() });
+      f.fm.instanceStateCache.set("cx", { state: "working" });
+      f.send.mockImplementationOnce((msg: any) => {
+        setTimeout(() => f.fm.runtimeSwitchWaiters.get(msg.runtime_switch.id)?.({ outcome: "not_sent", reason: "busy" }), 60_000);
+        return true;
+      });
+      const reply = change === "effort" ? f.fm.applyEffort("cx", "high") : f.fm.applyModel("cx", "gpt-6-astra");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(f.restart).not.toHaveBeenCalled();
+      expect(await reply).toContain("next idle");
+      expect(f.saved()[change]).toBe(change === "effort" ? "high" : "gpt-6-astra");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(f.restart).not.toHaveBeenCalled();
+      // Even an idle-looking pane between tools cannot end the outstanding task.
+      f.fm.instanceStateCache.set("cx", { state: "idle" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.restart).not.toHaveBeenCalled();
+      expect(daemon.turnReplyGuard.snapshot().target.messageId).toBe("initial-task");
+      expect(daemon.turnReplyGuard.complete(turn)).toBe(true);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(f.restart).toHaveBeenCalledOnce();
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { f.cleanup(); }
+  });
+  it("vetoes the queued restart before invalidation when another task arrives, then retries after completion", async () => {
+    vi.useFakeTimers();
+    const f = fleet({ outcome: "not_confirmed" });
+    try {
+      const d = codexDaemon({ text: PANE_ON_SUCCESS });
+      f.fm.daemons.set("cx", d);
+      delete f.fm.restartSingleInstance; // exercise the actual transition and final stop boundary
+      f.fm.stopInstance = vi.fn(async () => ({ backgroundWorkEnded: false }));
+      f.fm.startInstance = vi.fn(async () => {});
+      f.fm.acquireWakeSlot = vi.fn(async () => { d.pendingWork.recordInbound(); return undefined; });
+      const epoch = f.fm.lifecycle.epochOf("cx");
+      expect(await f.fm.applyEffort("cx", "high")).toContain("next idle");
+      expect(f.fm.acquireWakeSlot).toHaveBeenCalledOnce();
+      expect(f.fm.lifecycle.epochOf("cx")).toBe(epoch);
+      expect(f.fm.stopInstance).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.fm.stopInstance).not.toHaveBeenCalled();
+      d.pendingWork.recordIdle();
+      f.fm.acquireWakeSlot.mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(f.fm.stopInstance).toHaveBeenCalledOnce();
+      expect(f.fm.startInstance).toHaveBeenCalledOnce();
+      expect(f.fm.lifecycle.epochOf("cx")).toBeGreaterThan(epoch);
+    } finally { f.cleanup(); }
+  });
+  it("does not trust a stale idle badge or a missing pane, even on IPC timeout", async () => {
+    vi.useFakeTimers();
+    const f = fleet({});
+    try {
+      const screen = { text: PANE_ON_SUCCESS.replace("› Ask", "• Working (3s • esc to interrupt)\n\n› Ask") };
+      const d = codexDaemon(screen);
+      f.fm.daemons.set("cx", d);
+      f.send.mockReturnValue(true);
+      const reply = f.fm.applyModel("cx", "gpt-6-astra");
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(await reply).toContain("next idle");
+      screen.text = "";
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(f.restart).not.toHaveBeenCalled();
+      screen.text = PANE_ON_SUCCESS;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.restart).toHaveBeenCalledOnce();
+    } finally { f.cleanup(); }
+  });
+  it.each(["replacement", "respawn", "epoch", "newer switch", "shutdown"])("retires a pending fallback on %s", async cause => {
+    vi.useFakeTimers();
+    const f = fleet({ outcome: "not_sent", reason: "busy" });
+    try {
+      f.fm.instanceStateCache.delete("cx"); // unknown is not idle
+      expect(await f.fm.applyEffort("cx", "high")).toContain("next idle");
+      if (cause === "replacement") f.fm.daemons.set("cx", { codexSwitchRestartIdle: async () => () => true });
+      if (cause === "respawn") f.fm.daemons.get("cx").spawnGeneration++;
+      if (cause === "epoch") f.fm.lifecycle.invalidate("cx");
+      if (cause === "shutdown") f.fm.shuttingDown = true;
+      if (cause === "newer switch") {
+        f.send.mockImplementationOnce((msg: any) => {
+          f.fm.runtimeSwitchWaiters.get(msg.runtime_switch.id)?.({ outcome: "switched" });
+          return true;
+        });
+        expect(await f.fm.applyModel("cx", "gpt-6-astra")).toContain("no restart");
+      }
+      f.fm.instanceStateCache.set("cx", { state: "idle" });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(f.restart).not.toHaveBeenCalled();
+      expect(f.fm.codexSwitches.size).toBe(0);
+    } finally { f.cleanup(); }
+  });
   it("a model, confirmed by codex: no restart; typed with the effort a restart would launch with; saved", async () => {
     const f = fleet({ outcome: "switched", confirmed: true, shown: "gpt-6-astra high" }, { effort: "high" });
     try {
@@ -321,6 +423,7 @@ describe("M-3175: /model and /effort on a codex instance — in place when codex
   it("a codex instance that is not running is saved and restarted as before (nothing typed)", async () => {
     const f = fleet({ outcome: "switched", confirmed: true });
     f.fm.instanceIpcClients.delete("cx");
+    f.fm.daemons.delete("cx");
     try {
       await f.fm.applyModel("cx", "gpt-6-astra");
       expect([f.send.mock.calls.length, f.restart.mock.calls.length, f.saved().model]).toEqual([0, 1, "gpt-6-astra"]);
