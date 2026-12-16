@@ -10,6 +10,10 @@ import subprocess
 import sys
 import time
 
+import codex
+import muse
+from admission import submit
+
 ROOT = Path("/home/u")
 OUT = ROOT / "out"
 WORK = ROOT / "work"
@@ -44,6 +48,8 @@ def provider(cli):
         cmd = ["/usr/local/bin/node", "/mock.mjs"]
     proc = subprocess.Popen(cmd, env={"PORT": str(port), "HOME": str(ROOT),
                                      "MOCK_MODE_FILE": str(audit/"mockmode"),
+                                     "BODY_LOG": str(audit/"requests"),
+                                     "MOCK_TEXT": "mock reply ok",
                                      "MOCK_LOG": str(audit/"mock.log")})
     try:
         for _ in range(100):
@@ -108,16 +114,20 @@ def snapshot():
     return tm("capture-pane", "-p", "-t", "audit").rstrip("\n")
 
 
-def observe(seconds):
+def observe(seconds, step="launch"):
     frames = []
     start = time.monotonic()
     while time.monotonic() - start < seconds:
         pane = snapshot()
         ms = round((time.monotonic() - start) * 1000)
+        if frames and ms - frames[-1]["until"] > 500:
+            frames[-1]["gap"] = True
         if frames and frames[-1]["pane"] == pane:
             frames[-1]["until"] = ms
         else:
-            frames.append(dict(ms=ms, until=ms, pane=pane))
+            frames.append(dict(step=step, ms=ms, until=ms, pane=pane))
+        if len(frames) >= 100:
+            break
         time.sleep(.075)
     return frames
 
@@ -143,6 +153,89 @@ def calibrate(only=None):
                     tm("kill-server", check=False)
 
 
+def emit(text):
+    # One fixed literal submission. No menu navigation, grants or detector-proposed keys.
+    tm("send-keys", "-t", "audit", "-l", "--", text + "\r")
+
+
+def dead():
+    return tm("display-message", "-p", "-t", "audit", "#{pane_dead}").strip() != "0"
+
+
+def journey(case, cli, version, home, width, step):
+    adapter = muse if cli == "muse" else codex
+    audit = ROOT/"audit"
+    adapter.configure(audit, step)
+    effort = "low" if cli == "codex" and step == "effort" else "high"
+    launch(cli, version, home, width, step == "permission", effort)
+    frames = case["frames"]
+    frames.extend(observe(2))
+    if any(f.get("gap") for f in frames):
+        return "capture gap"
+    if dead() or not frames or not frames[-1]["pane"].strip():
+        return "no active terminal"
+    if step == "start":
+        return None
+    if not submit(step, frames, adapter.reviewed(width, step), snapshot, emit, cli=cli,
+                  settled=adapter.reviewed(width, step, settled=True)):
+        return "unreviewed or unstable startup, no input sent"
+    case["lastAction"] = step
+    response = observe(4 if step == "permission" else 3, step)
+    frames.extend(response)
+    if dead() or not any(adapter.reached(step, f["pane"]) for f in response):
+        return "expected response not observed"
+    if cli == "codex" and step in ("high", "effort"):
+        if not codex.effort_seen(audit, effort):
+            return "effort not confirmed by mock"
+        case["effort"] = effort
+    if step == "resume":
+        sid = adapter.session(home)
+        if not sid:
+            return "no unique saved session"
+        tm("kill-server")
+        time.sleep(.25)
+        launch(cli, version, home, width, resume=sid)
+        resumed = observe(3, "restored")
+        frames.extend(resumed)
+        if dead() or not adapter.reached(step, resumed[-1]["pane"]) or adapter.session(home) != sid:
+            return "saved marker or session identity missing after resume"
+        case["sameSession"] = True
+    return None
+
+
+def replay(cli):
+    previous, candidate = PINS[cli]
+    remaining = 10 * 1024 * 1024
+    for label, version in (("previous", previous), ("repeat", previous), ("candidate", candidate)):
+        cases = {}
+        for step in ("start", "resume", "effort", "invalid-effort" if cli == "muse" else "high",
+                     "permission", "quota", "retry"):
+            for width in ((120, 80) if step in ("permission", "quota") else (120,)):
+                name = f"{step}-{width}"
+                case = dict(profile=[cli, width, 36 if width == 120 else 24, "C.UTF-8", "pilot-1"],
+                            version=version, sha256=PINS[cli][version], frames=[])
+                cases[name] = case
+                try:
+                    with provider(cli):
+                        issue = journey(case, cli, version, ROOT/f"{label}-{name}", width, step)
+                    if issue:
+                        case["incomplete"] = issue
+                finally:
+                    tm("kill-server", check=False)
+                if len(case["frames"]) >= 100:
+                    case["incomplete"] = "frame cap"
+                if any(f.get("gap") for f in case["frames"]):
+                    case["incomplete"] = "capture gap"
+                size = len(json.dumps(case, ensure_ascii=False).encode())
+                if size > remaining:
+                    case["frames"] = []
+                    case["incomplete"] = "output cap"
+                else:
+                    remaining -= size
+                print(label, name, len(case["frames"]), case.get("incomplete", "observed"))
+                (OUT/(label+".json")).write_text(json.dumps(cases, ensure_ascii=False))
+
+
 def guard():
     if (not Path("/.dockerenv").exists() or os.getuid() == 0 or
             os.environ.get("HOME") != str(ROOT) or Path.cwd() != ROOT or
@@ -164,6 +257,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["calibrate"]:
             calibrate()
+        elif len(sys.argv) == 2 and sys.argv[1] in PINS:
+            replay(sys.argv[1])
         elif sys.argv[1:] == ["calibrate-codex"]:
             calibrate("codex")
         else:
