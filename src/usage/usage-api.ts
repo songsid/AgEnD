@@ -518,7 +518,7 @@ function clearElapsed(now: number) {
 }
 
 /** Select before starting any reads. Blocked rows never enter last-good storage or quota history as a fresh sample. */
-async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; attempted: boolean; transient: boolean }> {
+async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot: UsagePayload; answer: UsagePayload; observed?: UsagePayload; attempted: boolean; transient: boolean }> {
   if (fetcher !== fetchAllUsage) {
     const payload = await fetcher();
     const snapshot = withStaleFallback(payload);
@@ -547,6 +547,9 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   if (!waits.size) return { snapshot, answer: snapshot, attempted: true, transient };
   const attempted = order.length > waits.size;
   const saved = new Map(previous?.providers.map(p => [p.id, p]));
+  // Observers use fetchedAt when a service has no observation timestamp.
+  // Only the panel and cache may include deferred rows under this batch clock.
+  const observed = { ...snapshot };
   const updated = new Map(snapshot.providers.map(p => [p.id, p]));
   snapshot.providers = order.flatMap(id => (waits.has(id) ? saved : updated).get(id) ?? []);
   if (!attempted && previous) snapshot.fetchedAt = previous.fetchedAt;
@@ -554,7 +557,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     const until = waits.get(p.id);
     return until && until > Date.now() ? deferred(p, now, until, serviceRetryEnd(p.id) > now) : p;
   }) };
-  return { snapshot, answer, attempted, transient };
+  return { snapshot, answer, observed, attempted, transient };
 }
 
 /**
@@ -568,7 +571,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   if (inflight) return inflight.promise.then(() => undefined, () => undefined).then(again);
   const startedAt = Date.now();
   const promise = readBatch(owner, effectiveForce)
-    .then(({ snapshot: resolved, answer, attempted, transient }) => {
+    .then(({ snapshot: resolved, answer, observed = resolved, attempted, transient }) => {
       if (!attempted) return answer;
       if (effectiveForce) lastForcedFetchStartedAt = startedAt;
       // Extend cache TTL to the longest Retry-After deadline so we don't
@@ -585,7 +588,7 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
       // Recheck the source owner after the fetch. Unknown/config-switched reads are not notice evidence.
       configKeyMemo = null;
       if (sameOwner(owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-        for (const observer of usageObservers) { try { observer(resolved); } catch { /* usage reads must survive observer failure */ } }
+        for (const observer of usageObservers) { try { observer(observed); } catch { /* usage reads must survive observer failure */ } }
       }
       return answer;
     })
