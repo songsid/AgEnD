@@ -86,6 +86,8 @@ async function fleet() {
   fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp" } }, defaults: {} };
   vi.spyOn(fm, "runningAgendVersion").mockReturnValue("2.3.5-beta.2");
+  // M-4664: this host's own setup (its service file) never decides these answers: a Fleet that updates by trial.
+  vi.spyOn(fm, "previousUpdatePathNow").mockReturnValue(null);
   fm.refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   fm.initializeWebAuthTokens(); fm.startHealthServer(0);
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
@@ -137,6 +139,20 @@ describe("S-327: Go back on the dashboard's routes", () => {
       expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
       expect(goBack.verify).toEqual([false, true]);
       expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+    } finally { await f.stop(); }
+  });
+
+  it("M-4664: why Go back isn't offered rides only a view with no step back, from either read; an offered one keeps its shape", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      f.fm.previousUpdatePathNow.mockReturnValue("mac");
+      // An offered step back (the records): the reason never joins it, and never makes anything eligible.
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: expect.objectContaining({ attemptId: ID }), unavailable: null });
+      // The confirmation's verified read finds none: the view it leaves carries the reason, as the records-only read does.
+      goBack.eligible = false;
+      expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended", previousPath: "mac" });
     } finally { await f.stop(); }
   });
 

@@ -72,6 +72,7 @@ import { requestContextDigest } from "./request-context-store.js";
 import { RETIRABLE_LEGACY_DISPOSITIONS } from "./request-context-migration.js";
 import { RequestContextBoot, readRequestContextBootState } from "./request-context-boot.js";
 import { updateRequestContextMode } from "./update-request-context.js";
+import { detectPlatform, getServicePath, getSystemServicePath } from "./service-installer.js";
 import type {RequestContextControlHost,RequestContextControlPrincipal} from "./request-context-control-api.js";
 import {RequestContextPreparedWork} from "./request-context-work.js";
 import type { RequestContextStartPreparation, RequestContextDaemonWork } from "./request-context-start.js";
@@ -520,7 +521,7 @@ import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.j
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
-import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
+import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, previousUpdatePath, webGoBackView, webProgressOf, webUpdateTarget, type PreviousUpdatePath, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
@@ -38192,7 +38193,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
     const now = Date.now();
     if ((!this.goBackOfferCache || now - this.goBackOfferCache.at > 600_000) && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
-      try { this.goBackOfferCache = { view: webGoBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
+      try { this.goBackOfferCache = { view: this.goBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
       catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
     }
     const view = this.goBackOfferCache?.view ?? null;
@@ -38200,10 +38201,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return view;
   }
 
+  /** GET /ui/update's Go back view from an offer read (records only, or verified): M-4664 adds why this Fleet updates the
+   *  previous way, only when no step back is offered (an offered one keeps S-327's shape; the step back is the records'). */
+  private goBackView(offer: Parameters<typeof webGoBackView>[0]): ReturnType<typeof webGoBackView> {
+    const view = webGoBackView(offer);
+    const path = view.eligible ? null : this.previousUpdatePathNow();
+    return path ? { ...view, previousPath: path } : view;
+  }
+
+  /** M-4664: why this Fleet's updates take the previous path (so Go back is never offered), or null. Never throws. */
+  private previousUpdatePathNow(): PreviousUpdatePath | null {
+    try {
+      const servicePath = getServicePath() ?? getSystemServicePath();
+      return previousUpdatePath({ servicePath, platform: detectPlatform(), requestContext: updateRequestContextMode(this.dataDir) });
+    } catch { return null; }
+  }
+
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
   private webGoBackChanges(attemptId: string): WebGoBackChanges {
     const offer = readGoBackOffer(this.dataDir);
-    this.goBackOfferCache = { view: webGoBackView(offer), at: Date.now() };       // the verified read replaces the records-only one
+    this.goBackOfferCache = { view: this.goBackView(offer), at: Date.now() };     // the verified read replaces the records-only one
     const entry = offer.eligible.find(e => e.attemptId === attemptId);
     if (!entry) return { ok: false, status: 409, error: "go_back_unavailable" };
     const changed = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
