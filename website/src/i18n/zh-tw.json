@@ -323,7 +323,7 @@
       },
       {
         "name": "Fleet 總覽",
-        "desc": "組織圖中，General 在兩個團隊上方，小地圖可以幫你找到位置。",
+        "desc": "組織圖顯示每個 agent 的即時狀態。在網頁上管理排程、team 和 agent 詳細設定。快取頁面顯示每個 agent 的 prompt cache 過期頻率。",
         "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\"/></svg>",
         "imgLight": "org-light.webp",
         "imgDark": "org-dark.webp",
