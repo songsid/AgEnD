@@ -564,7 +564,7 @@ def _word_edge(data, at):
 
 def literal_variants(new, old, literals, limit):
     """M-4652: {variant text: literal index} — strings of the new release that hold a followed literal's words in order but
-    are not the literal (worded or cased differently), and that the old release has nowhere, in any byte form. UTF-8
+    are not the literal (words added: a case change alone is skipped), and that the old release has nowhere, in any byte form. UTF-8
     text only (a second read of each release, only for the literals followed)."""
     pats = variant_patterns(literals)
     if not pats:
@@ -795,7 +795,7 @@ def main(argv):
         if len(hits) > limit_n:
             print("  … %d more" % (len(hits) - limit_n))
     show_hits("NEW DIALOG-SHAPED STRINGS (the old release has none of them anywhere)", new_dialogs, 40)
-    print("\nVARIANTS OF A DETECTOR LITERAL (its words in order, worded or cased differently; the old release has none of them): %d" % len(variants))
+    print("\nVARIANTS OF A DETECTOR LITERAL (its words in order, with words added; the old release has none of them): %d" % len(variants))
     for t, i in list(variants.items())[:40]:
         print("  [%s] %s   variant of %s   (%s)" % (literals[i]["surface"], json.dumps(t[:140], ensure_ascii=False), json.dumps(literals[i]["text"][:60], ensure_ascii=False), where(literals[i])))
     show_hits("NEW PROMPT-LIKE STRINGS to look at (an old string beside a new neighbour, or not dialog-shaped)", look, 40)
