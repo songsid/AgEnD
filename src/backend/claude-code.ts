@@ -414,8 +414,13 @@ const resumeMenuActive = (pane: string): boolean => claudeResumeMenuState(pane).
  * trigger labels the same key "Esc to dismiss" — the action behind it is unchanged (`onCancel` → "dismiss" in both
  * versions: the prompt goes, the conversation stays) — and the description row under "Start a new conversation" is
  * shown only when the server offers the look-up. Both are this shape.
+ *
+ * M-4644: 2.1.348 also carries a second cold-cache prompt, "Continue this conversation?" (body "…so to continue, Claude has
+ * to re-read all N tokens. That will use …", an option "Compact, then continue"), behind a server gate the offline rig
+ * could not reach (not `tengu_quilted_fern`, which still shows "Resume this conversation?"). Never seen live, so its keys
+ * are not known: its title is read here only so that the prompt is held for a person (titled, never exact), not typed into.
  */
-const COLD_RESUME_TITLE = /^[ \t]*Resume this conversation\?[ \t]*$/;
+const COLD_RESUME_TITLE = /^[ \t]*(Resume this conversation|Continue this conversation)\?[ \t]*$/;
 const COLD_RESUME_RESUME_ROW = /^[ \t]*(?:[❯›][ \t]*)?(?:1\.[ \t]*)?Resume[ \t]*$/;
 /**
  * The input guide's parts, joined by " · " (the idle trigger adds the arrow hint when a draft is waiting). Escape's
@@ -457,7 +462,8 @@ export function claudeColdResumePromptState(pane: string): { titled: boolean; ex
   // Options run from the "Resume" row to the footer, which must be the region's last row.
   const footerOk = region.length - k >= 3 && coldResumeFooter(region[region.length - 1]!);
   const optionsOk = footerOk && coldResumeOptionsExact(region.slice(k, region.length - 1));
-  return { titled: true, exact: bodyOk && optionsOk && footerOk };
+  const resumeTitle = COLD_RESUME_TITLE.exec(rows[title]!)![1] === "Resume this conversation";
+  return { titled: true, exact: resumeTitle && bodyOk && optionsOk && footerOk };
 }
 
 /**
@@ -499,7 +505,7 @@ function coldResumeOptionsExact(rows: readonly string[]): boolean {
 const coldResumeExact = (pane: string): boolean => claudeColdResumePromptState(pane).exact;
 const coldResumeUnknown = (pane: string): boolean => { const s = claudeColdResumePromptState(pane); return s.titled && !s.exact; };
 
-const COLD_RESUME_TITLE_ANY = /^[ \t]*Resume this conversation\?[ \t]*$/m;
+const COLD_RESUME_TITLE_ANY = /^[ \t]*(?:Resume this conversation|Continue this conversation)\?[ \t]*$/m;
 const COLD_RESUME_DESCRIPTION = "Claude cold-cache resume prompt — Escape (its own 'resume', or 'dismiss' on 2.1.304's idle trigger): keep the full context";
 /**
  * 2.1.322 audit: with the server's summary option and new-conversation focus, the prompt paints before it takes keys,
@@ -1389,8 +1395,10 @@ export const CLAUDE_BYPASS_DIALOG_PATTERN = /WARNING: Claude Code running in Byp
 // mode` and the login menu's `❯ 1. …` both satisfy the `❯` ready pattern.
 const THEME_TITLE = /^[ \t]*Choose the text style that looks best with your terminal[ \t]*$/;
 // Rows the theme screen legitimately paints below its title: the hint, the
-// seven theme options, the diff preview and its syntax-theme line.
-const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*)[ \t]*$/;
+// seven theme options, the diff preview and its syntax-theme line. M-4644: 2.1.348
+// drops the syntax-theme line and ends with a key hint instead
+// (`↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting`).
+const THEME_BELOW_ROW = /^[ \t]*(?:$|To change this later, run \/theme|[❯›]?[ \t]*(?:✔[ \t]*)?(?:Auto \(match terminal\)|(?:Dark|Light) mode(?: \([^)]*\))?)|[╌─]+|\d+[ \t]+.*|.*Syntax theme:.*|.*Syntax highlighting.*|↑\/↓ to navigate · enter to continue(?: · ctrl\+t to (?:disable|enable) highlighting)?)[ \t]*$/;
 export function claudeThemePickerActive(pane: string): boolean {
   const rows = claudeRows(pane);
   let t = -1;
