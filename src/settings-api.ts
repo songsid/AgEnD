@@ -250,6 +250,7 @@ export interface ChatArchiveFilesControl {
 const GIB = 1024 ** 3;
 
 export interface SettingsApiContext extends AppShellContext {
+  assistantTokenRevoked?(id: string): void;
   requestContextControl?: RequestContextControlHost;
   chatArchiveFiles?(): ChatArchiveFilesControl | null;
   hubFleetUpdates?(): import("./hub/member/updates.js").HubMemberUpdates | null;
@@ -852,7 +853,9 @@ export function handleSettingsRequest(
         const store = new MuseDoorTokens(ctx.dataDir);
         if (path === "/api/settings/muse-door/revoke") {
           if (typeof body.id !== "string") { json(res, 400, { error: "token id required" }, true); return; }
-          json(res, 200, { ok: true, revoked: store.revoke(body.id) }, true); return;
+          const revoked = store.revoke(body.id);
+          if (revoked) ctx.assistantTokenRevoked?.(body.id);
+          json(res, 200, { ok: true, revoked }, true); return;
         }
         if (typeof body.label !== "string" || !body.label) { json(res, 400, { error: "token label required" }, true); return; }
         const actor = caller()!;

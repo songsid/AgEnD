@@ -15,7 +15,7 @@ export interface SceneTurnInput {
 }
 /** What the reply guard says now: its generation and the web message it is armed on (none: no person turn is open). */
 export interface SceneGuardView { generation: number; messageId?: string; cancelledByUser?: boolean }
-export interface ScenePersonTurn { messageId: string; generation: number; serial: number }
+export interface ScenePersonTurn { messageId: string; generation: number; serial: number; testRoom?: true }
 
 /** A person's own web message: source web, typed by a person (not another agent, a schedule, the fleet or a Hub question). */
 export function isPersonWebInput(meta: Readonly<Record<string, string | undefined>>): boolean {
@@ -25,11 +25,13 @@ export function isPersonWebInput(meta: Readonly<Record<string, string | undefine
 
 export class SceneTurnTracker {
   private serial = 0;
+  private testRoom = false;
   private last: SceneTurnInput = { serial: 0, webMessageId: null };
   private armed: { serial: number; generation: number } | null = null;
 
   /** Any input went into the pane. Only a person's web message can become a scene turn's root. */
   noteInput(meta: Readonly<Record<string, string | undefined>> | null): SceneTurnInput {
+    this.testRoom = meta?.test_room === "1";
     this.serial += 1;
     this.armed = null;
     this.last = { serial: this.serial, webMessageId: meta && isPersonWebInput(meta) ? meta.message_id! : null };
@@ -47,6 +49,6 @@ export class SceneTurnTracker {
     const last = this.last, armed = this.armed;
     if (!guard || !last.webMessageId || !armed || armed.serial !== last.serial) return null;
     if (guard.generation !== armed.generation || guard.messageId !== last.webMessageId || guard.cancelledByUser) return null;
-    return { messageId: last.webMessageId, generation: armed.generation, serial: last.serial };
+    return { messageId: last.webMessageId, generation: armed.generation, serial: last.serial, ...(this.testRoom ? { testRoom: true as const } : {}) };
   }
 }
