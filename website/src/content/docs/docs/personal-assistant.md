@@ -42,13 +42,13 @@ A `pending` line proves the Fleet saved the message, not that Muse read it. The 
 
 ## 4. Let agents and rooms reach the assistant
 
-Any agent can send you text and up to five files from its working folder with the `send_to_assistant` tool (or `agend-agent send-to-assistant "text" [relative paths…]`), using relative paths. ClassicBot rooms can use it too; their files are limited to inbox and scratch paths.
+Any agent can send you text and up to five files from its working folder with the `send_to_assistant` tool (or `agend-agent send-to-assistant "text" [relative paths…]`), using relative paths. Hidden files (names starting with a dot) can't be attached. Agents on a remote computer or a Windows runtime can send text only. ClassicBot rooms can use it too; their files are limited to inbox and scratch paths.
 
 A queued result means the Fleet saved the message. It does not confirm that the assistant read it — that needs the helper in step 3 and an integration that consumes the message.
 
 ## 5. Send files and post from the assistant
 
-From the assistant side, over the helper connection, Muse can send a message with files to an agent (up to five files, 25 MiB in total), which starts a turn there. It can also post directly: to an agent's web chat (`web:<agent>`, dashboard only), an agent topic (`topic:<agent>`), General (`general`), or a ClassicBot room (`room:<instance>`). The last three go to the Discord or Telegram chat and need web echo on there — rooms use their own echo setting. A direct post appears in the chat without starting an agent turn.
+From the assistant side, over the helper connection, Muse can send a message with files to an agent (up to five files, 25 MiB in total), which starts a turn there. Agents on a remote computer or a Windows runtime can't receive files: a send with files to them is refused. It can also post directly: to an agent's web chat (`web:<agent>`, dashboard only), an agent topic (`topic:<agent>`), General (`general`), or a ClassicBot room (`room:<instance>`). `general` reaches General only when the Fleet has exactly one General agent; with two, the send is refused. The last three go to the Discord or Telegram chat and need web echo on there — rooms use their own echo setting. A direct post appears in the chat without starting an agent turn.
 
 Everything from the assistant shows as sent by you via Muse; channel copies carry a `[via assistant]` tag. The assistant's messages carry no human approval: they can never approve actions.
 
