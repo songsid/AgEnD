@@ -315,3 +315,80 @@ export async function collectLsRow(input: LsRowInput, env: LsRowEnv): Promise<Ls
 export function collectLsRows(inputs: LsRowInput[], env: LsRowEnv): Promise<LsRow[]> {
   return Promise.all(inputs.map(input => collectLsRow(input, env)));
 }
+
+export interface LsFleetApiInstance {
+  name: string;
+  backend?: string;
+  status?: "running" | "paused" | "stopped" | "crashed";
+  idle?: boolean;
+  state?: "idle" | "working" | "stuck" | "paused" | null;
+  classic?: boolean;
+  channelId?: string;
+  adapterId?: string | null;
+  lastActivity?: number | null;
+  lastAgentTurn?: string | null;
+}
+
+/**
+ * M-4728: the CLI header token for the fleet API. /api/fleet answers 401
+ * without it, which used to leave every running row at the Idle fallback.
+ */
+export function fleetApiTokenHeaders(dataDir: string): Record<string, string> {
+  try {
+    const token = readFileSync(join(dataDir, "web.token"), "utf-8").trim();
+    return token ? { "X-Agend-Token": token } : {};
+  } catch { return {}; }
+}
+
+/**
+ * M-4728: enrich collected rows with idle/state from /api/fleet (mutates rows,
+ * may append classic rows). A refused or unreachable API leaves rows untouched.
+ */
+export async function enrichLsRowsFromFleetApi(
+  rows: LsRow[],
+  opts: {
+    port: number;
+    dataDir: string;
+    classicNames: Set<string>;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<void> {
+  try {
+    const fetchFn = opts.fetchImpl ?? fetch;
+    const resp = await fetchFn(`http://127.0.0.1:${opts.port}/api/fleet`, {
+      signal: AbortSignal.timeout(2000),
+      headers: fleetApiTokenHeaders(opts.dataDir),
+    });
+    const apiData = await resp.json() as { instances?: LsFleetApiInstance[] };
+    for (const inst of apiData.instances ?? []) {
+      let row = rows.find(r => r.name === inst.name);
+      if (!row && inst.classic) {
+        opts.classicNames.add(inst.name);
+        const channelId = inst.channelId ?? "";
+        row = {
+          name: inst.name,
+          backend: inst.backend ?? "claude-code",
+          status: inst.status ?? "stopped",
+          teams: ["(classic)"],
+          source: inst.adapterId?.toLowerCase().includes("telegram") || channelId.startsWith("-") || (channelId.length > 0 && channelId.length < 17) ? "TG" : "DC",
+          context: null,
+          memMb: null,
+          lastActivity: inst.lastActivity ? formatTimeSince(new Date(inst.lastActivity).toISOString()) : null,
+          classic: true,
+          idle: inst.idle,
+          state: inst.state,
+        };
+        rows.push(row);
+      }
+      if (row) {
+        row.idle = inst.idle;
+        if (inst.status) row.status = inst.status;
+        if (inst.backend) row.backend = inst.backend;
+        if (inst.classic) row.classic = true;
+        if (inst.state) row.state = inst.state;
+        if (inst.lastActivity) row.lastActivity = formatTimeSince(new Date(inst.lastActivity).toISOString());
+        if (typeof inst.lastAgentTurn === "string") row.lastAgentTurn = formatTimeSince(inst.lastAgentTurn);
+      }
+    }
+  } catch { /* fleet not running or API unreachable */ }
+}
