@@ -2577,9 +2577,13 @@ program
       // A service file means the service manager owns this fleet. Falling back
       // to a detached process here creates a second fleet when the bus recovers.
       console.error("Failed to start the installed AgEnD service; refusing to start a detached duplicate.");
-      console.error(t("cli.service_retry", process.platform === "darwin" ? `launchctl print ${launchdServiceDomain()}/com.agend.fleet` : systemServicePath ? "systemctl status agend" : "systemctl --user status com.agend.fleet"));
-      // #2356: a service file that cannot run here (never activated, no session for it) would otherwise leave no start.
-      console.error(t("cli.service_direct_hint"));
+      const busHint = !systemServicePath && fleetServiceOwner.userBusHint(undefined, getLocale());
+      if (busHint) console.error(busHint);
+      else {
+        console.error(t("cli.service_retry", process.platform === "darwin" ? `launchctl print ${launchdServiceDomain()}/com.agend.fleet` : systemServicePath ? "systemctl status agend" : "systemctl --user status com.agend.fleet"));
+        // #2356: a service file that cannot run here (never activated, no session for it) would otherwise leave no start.
+        console.error(t("cli.service_direct_hint"));
+      }
       process.exitCode = 1;
     }
   });
@@ -2732,6 +2736,10 @@ program
         : "systemctl status agend";
       if (systemdTarget.state === "unavailable") {
         console.error(`Cannot reach the ${scope} manager; refusing a detached restart that could duplicate the fleet.`);
+        if (systemdTarget.user) {
+          const busHint = fleetServiceOwner.userBusHint(undefined, getLocale());
+          if (busHint) console.error(busHint);
+        }
         console.error(`Check: ${statusCommand}`);
         process.exitCode = 1;
         return;
