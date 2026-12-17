@@ -65,7 +65,7 @@ describe("1. another person's words are a bubble on the left", () => {
       expect(of(/^陳主任$/).className).toContain("msg-person");
       expect(of(/^陳主任$/).className).toContain("agent");                 // left, as the thread draws others
       expect(msgs(pg).filter((m) => m.classList.contains("user")).every((m) => !m.classList.contains("msg-person"))).toBe(true);
-      expect(msgs(pg).filter((m) => /'s agent$/.test(m.querySelector(".sender")?.textContent || "")).every((m) => !m.classList.contains("msg-person"))).toBe(true);
+      expect(msgs(pg).filter((m) => m.querySelector('.sender [data-room-source="agend"]')).every((m) => !m.classList.contains("msg-person"))).toBe(true);
     } finally { await restore(); }
   });
 });

@@ -286,6 +286,17 @@ const quoteWords = (quoted) => {
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
  */
 export function toThreadMessages(messages, { meId, ids, direct = false, expanded = new Set(), summarise = false, names = new Map(), agentBusy = false }) {
+  // Compare identities across loaded messages, including older pages and folded answers.
+  // Repeated posts from one agent do not make its name ambiguous.
+  const senders = new Map();
+  const nameKey = (a) => String(a.name || "").trim().normalize().toLowerCase();
+  for (const { author } of messages) {
+    if (!author?.name || author.kind === "system") continue;
+    const name = nameKey(author);
+    const identity = JSON.stringify([author.kind, author.id, author.owner?.id ?? author.owner?.name]);
+    if (!senders.has(name)) senders.set(name, identity);
+    else if (senders.get(name) !== identity) senders.set(name, null);
+  }
   const stops = messages.filter(m => m?.system?.kind === "agent-mention-stopped"), ordered = messages.filter(m => !stops.includes(m));
   for (const stop of stops) { const parent = ordered.findIndex(m => m.id === stop.system.sourceId); if (parent < 0) ordered.push(stop); else { let i = parent + 1; while (ordered[i]?.system?.sourceId === stop.system.sourceId) i++; ordered.splice(i, 0, stop); } }
   const out = [], byId = new Map(messages.map((m) => [m.id, m]));
@@ -335,6 +346,12 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const quotedId = m.replyTo || m.answerTo || "";
     const quoted = quotedId ? byId.get(quotedId) : null;
     const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
+    const sender = authorLine(author, mine, direct);
+    if (kind === "agent" && !author.via && author.name && author.owner?.name && sourceBadge) {
+      // Older rows have no agentKind. Keep their original ownership line in the source details.
+      if (!author.agentKind) sourceBadge.label = sender;
+      if (senders.get(nameKey(author))) sourceBadge.shortName = String(author.name);
+    }
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
     const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
     const uncertain = direct && kind === "person" && m.receiptStage === "uncertain" && m.stage === "not-answered";
@@ -347,7 +364,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     // (its own queued row counts the open questions before it: exactly that one). Prism #4776: presence alone can't say so.
     // A note on the message itself (right under my bubble), never a line of the thread's own.
     const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDelivery(m, messages) === "queued" && nextAfterMine(m, messages, meId) ? hroom("directBusyNext") : null;
-    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
+    out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender, ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated

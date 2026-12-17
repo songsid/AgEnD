@@ -30,8 +30,9 @@ export function mountSourceAuthor(sender, message, openMember = null) {
   sender.textContent = "";
   // M-3565: an agent's name opens its member card (where its source is said too); else, as before, the source as a toast.
   const tap = () => { if (!(openMember && message.authorMember && openMember(message.authorMember))) toast(source.label, true, { detail: true }); };
+  const name = source.shortName || message.sender;
   render(html`<button type="button" class="hub-source-trigger" title=${source.label}
-    aria-label=${`${message.sender}. ${source.label}`} onClick=${tap}>
-    <${RoomSourceMark} source=${source} decorative=${true} /><span>${message.sender}</span>
+    aria-label=${`${name}. ${source.label}`} onClick=${tap}>
+    <${RoomSourceMark} source=${source} decorative=${true} /><span>${name}</span>
   </button>`, sender);
 }

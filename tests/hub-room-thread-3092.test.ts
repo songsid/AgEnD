@@ -590,7 +590,7 @@ describe("a room on the page", () => {
   it("「Show the other N」 opens a question's remaining answers in place (the thread's own click)", async () => {
     const { pg, restore } = await roomPage("room-weekly");
     try {
-      const answers = () => msgs(pg).filter((m) => /'s agent$/.test(m.querySelector(".sender")?.textContent || "") && /進度/.test(m.textContent)).length;
+      const answers = () => msgs(pg).filter((m) => m.querySelector('.sender [data-room-source="agend"]') && /進度/.test(m.textContent)).length;
       expect(answers()).toBe(3);
       const btn = pg.root.querySelector(".hub-room-page .thread .st-action") as any;
       expect(btn.textContent).toBe("Show 3 more");
