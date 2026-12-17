@@ -156,10 +156,10 @@ describe("the shell", () => {
       client.setHubClient(client.createHubWebClient());
       hubPanel.resetHubSession();
       const pg = await app("hub", "/ui/hub", "Team Hub");
-      // M-3092: the Fleet roster's row (today's chat: waiting marked by the Fleet's working dot and its second line).
+      // M-3092: the Fleet roster's row (today's chat: waiting marked by the Fleet's working dot and its accessible description).
       await until(() => pg.root.querySelector(".hub-side-rooms .v-inst"));
       const row = pg.root.querySelector(".hub-side-rooms .v-inst")!;
-      expect([row.getAttribute("href"), row.querySelector(".inst-name")!.textContent, row.querySelector(".inst-alt")!.textContent, !!row.querySelector(".av-dot.busy")])
+      expect([row.getAttribute("href"), row.querySelector(".inst-name")!.textContent, row.querySelector(".inst-alt")!.textContent, !!row.querySelector(".inst-status.busy")])
         .toEqual(["/ui/hub?room=11111111-2222-4333-8444-555555555555", "Sales numbers", "Waiting for an answer", true]);
       expect([...pg.root.querySelectorAll(".side-nav .side-row .grow")].map((x: any) => x.textContent)).toEqual(["Chats", "My agents", "Search"]);
       expect([pg.root.querySelector(".side-nav .side-new"), pg.root.querySelector("#sidebar .hub-side-rooms .side-new")!.textContent]).toEqual([null, "New chat"]);   // M-3190: it heads the list
