@@ -145,7 +145,7 @@ export interface WebGoBackView {
 }
 
 /** M-4664: the three setups whose updates keep the previous path (update-phase.ts selectUpdatePhase), as Settings names them. */
-export type PreviousUpdatePath = "manual" | "mac" | "approvals";
+export type PreviousUpdatePath = "default" | "manual" | "mac" | "approvals";
 /**
  * M-4664 (2.5.0-alpha.1 Mac testing, M-4663): Go back follows a trial update only. A Fleet with no service (started by
  * hand), a macOS service install, or request-based contact approvals on updates the previous way, so it is never offered

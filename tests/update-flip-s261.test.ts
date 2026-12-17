@@ -1,5 +1,5 @@
 // S-261 (design update-wiring-m3770.md §8.8, leader 12-12): the flip. This release declares `agend.updateTx` 1, the switch
-// is on unless AGEND_UPDATE_TX=0, --resolve and --recover are shown, and gate (b) reads S-230's real installation state on
+// is on only with AGEND_UPDATE_TX=1, --resolve and --recover are shown, and gate (b) reads S-230's real installation state on
 // both sides: selection keeps today's updater and the fleet refuses its barrier while request-context is On (active or
 // draining) or unreadable.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -57,7 +57,7 @@ describe("S-261 gate (b): the request-context mode as the update transaction see
   it("Fable #5177 (1): the fleet's /update/idle answer carries its request-context check, as barrier.arm does", () => {
     const fm = readFileSync(new URL("../src/fleet-manager.ts", import.meta.url), "utf8");
     expect(fm).toContain("res.end(JSON.stringify(this.updateIdleAnswer()));");
-    expect(fm).toMatch(/private updateIdleAnswer\(\) \{\s*return fleetIdleAnswer\(this\.updateBarrierSnapshot\(\), process\.env\.AGEND_UPDATE_TX !== "0" && this\.updateRequestContextOn\(\)\);/);
+    expect(fm).toMatch(/private updateIdleAnswer\(\) \{\s*return fleetIdleAnswer\(this\.updateBarrierSnapshot\(\), process\.env\.AGEND_UPDATE_TX === "1" && this\.updateRequestContextOn\(\)\);/);
     expect(fm).toMatch(/private armUpdateBarrier\(attempt: UpdateAttemptRecord\): ControlResult \{[\s\S]{0,300}?if \(this\.updateRequestContextOn\(\)\) return \{ status: "ok", value: "refused" \};/);
   });
 
@@ -93,11 +93,11 @@ describe("S-261: the flip itself", () => {
     expect(updateTxOf(JSON.parse(read("../package.json")))).toBe(1);
   });
 
-  it("cli.ts: the switch is on unless AGEND_UPDATE_TX=0, and selection reads S-230's mode (Off with the switch off: nothing asked)", () => {
+  it("cli.ts: the switch is on only with AGEND_UPDATE_TX=1, and selection reads S-230's mode (Off with the switch off: nothing asked)", () => {
     const cli = read("../src/cli.ts");
     const block = cli.slice(cli.indexOf("── M-3770 2.5: the update transaction (Phase 2)"), cli.indexOf("── #2264: the target release installs itself ──"));
-    expect(block).toMatch(/const switchedOn = process\.env\.AGEND_UPDATE_TX !== "0";/);
-    expect(block).not.toMatch(/AGEND_UPDATE_TX === "1"/);
+    expect(block).toMatch(/const switchedOn = process\.env\.AGEND_UPDATE_TX === "1";/);
+    expect(block).not.toMatch(/AGEND_UPDATE_TX !== "0"/);
     expect(block).toMatch(/requestContext: switchedOn \? \(await import\("\.\/update-request-context\.js"\)\)\.updateRequestContextMode\(DATA_DIR\) : "off",/);
     expect(block).not.toMatch(/requestContext: "off",/);
   });

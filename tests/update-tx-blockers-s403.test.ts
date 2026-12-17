@@ -563,7 +563,7 @@ describe("S-403 part 4: request-context gate reads real state and fails closed",
     expect(fm.updateRequestContextOn()).toBe(true);
   });
 
-  it("GET /update/idle keeps answering idle/busy when AGEND_UPDATE_TX is off even if request-context is active or throws, and refuses by default or with AGEND_UPDATE_TX=1", async () => {
+  it("GET /update/idle keeps answering idle/busy when AGEND_UPDATE_TX is off even if request-context is active or throws, and refuses only with AGEND_UPDATE_TX=1", async () => {
     const dir = scratch();
     writeFileSync(join(dir, "fleet.yaml"), `health_port: 0\ninstances:\n  dev:\n    working_directory: ${dir}\n    backend: claude-code\n`);
     const fm = new FleetManager(dir) as any;
@@ -605,9 +605,11 @@ describe("S-403 part 4: request-context gate reads real state and fails closed",
       expect(await getIdle()).toEqual({ idle: "idle" });
       expect(fm.armUpdateBarrier({ id: "20261215T000000Z-12345678" })).toEqual({ status: "ok", value: "refused" });
 
-      // S-261: the switch defaults to on in 2.5.
+      // M-4696: default and invalid values stay on the ordinary updater.
       delete process.env.AGEND_UPDATE_TX;
-      expect(await getIdle()).toEqual({ idle: "refused", why: "request-context" });
+      expect(await getIdle()).toEqual({ idle: "idle" });
+      process.env.AGEND_UPDATE_TX = "true";
+      expect(await getIdle()).toEqual({ idle: "idle" });
 
       // Switch ON (AGEND_UPDATE_TX=1): active and throwing both refuse GET /update/idle; off answers idle.
       process.env.AGEND_UPDATE_TX = "1";

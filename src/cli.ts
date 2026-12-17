@@ -1764,6 +1764,11 @@ program
         return;
       }
       if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
+      if (process.env.AGEND_UPDATE_TX !== "1") {
+        console.error(getLocale() === "zh-TW" ? "預設的更新方式不提供退回。" : "The default updater doesn't offer Go back.");
+        process.exitCode = 1;
+        return;
+      }
       await goBackFromCli(opts.goBack);
       return;
     }
@@ -2153,14 +2158,14 @@ program
 
     // ── M-3770 2.5: the update transaction (Phase 2), only where selection says so; Phase 1 below otherwise, unchanged ──
     // The journal comes first (Fable #4551 F1): an open or unresolved attempt refuses either updater. S-261: the switch is
-    // on unless AGEND_UPDATE_TX=0 (the way back to today's updater alone); off, nothing more is asked — no registry read,
+    // opt-in with AGEND_UPDATE_TX=1. Otherwise there is no transaction metadata lookup and
     // no readiness run.
     {
       const phase = await import("./update-phase.js");
       const { readCurrent } = await import("./update-journal.js");
       const journal = readCurrent(DATA_DIR);
       const service = await transactionServiceOf();
-      const switchedOn = process.env.AGEND_UPDATE_TX !== "0";
+      const switchedOn = process.env.AGEND_UPDATE_TX === "1";
       const runQuiet = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf-8", timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] }); return { status: r.status, stdout: r.stdout ?? "" }; };
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.

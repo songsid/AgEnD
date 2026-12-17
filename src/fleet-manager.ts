@@ -2398,9 +2398,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
-  /** Phase 1 still needs an idle/busy answer when transactional updates are explicitly disabled. */
+  /** Phase 1 still needs an idle/busy answer unless transactional updates are enabled. */
   private updateIdleAnswer() {
-    return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX !== "0" && this.updateRequestContextOn());
+    return fleetIdleAnswer(this.updateBarrierSnapshot(), process.env.AGEND_UPDATE_TX === "1" && this.updateRequestContextOn());
   }
 
   private updateControlTick(): void {
@@ -38225,6 +38225,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * replaces this one, so an offer that doesn't verify leaves the card.
    */
   private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
+    if (process.env.AGEND_UPDATE_TX !== "1") return { eligible: null, unavailable: null, previousPath: "default" };
     const now = Date.now();
     if ((!this.goBackOfferCache || now - this.goBackOfferCache.at > 600_000) && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
       try { this.goBackOfferCache = { view: this.goBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
@@ -38253,6 +38254,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
   private webGoBackChanges(attemptId: string): WebGoBackChanges {
+    if (process.env.AGEND_UPDATE_TX !== "1") return { ok: false, status: 409, error: "go_back_unavailable" };
     const offer = readGoBackOffer(this.dataDir);
     this.goBackOfferCache = { view: this.goBackView(offer), at: Date.now() };     // the verified read replaces the records-only one
     const entry = offer.eligible.find(e => e.attemptId === attemptId);
@@ -38269,6 +38271,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * under its locks with S-230's guard. Only the entry offered now; never while an update runs or the fleet stops.
    */
   private async startWebGoBack(person: string, stillAllowed: () => boolean, attemptId: string, setAside: readonly string[]): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    if (process.env.AGEND_UPDATE_TX !== "1") return { ok: false, status: 409, error: "go_back_unavailable" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
     if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return { ok: false, status: 409, error: "update_running" };

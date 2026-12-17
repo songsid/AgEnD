@@ -67,7 +67,7 @@ const { UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV } = await import("../sr
 const { beginUpdateProgress } = await import("../src/update-marker.js");
 
 const dirs: string[] = [];
-afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.verify = []; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.verify = []; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -80,6 +80,7 @@ function raw(port: number, method: string, path: string, headers: Record<string,
 }
 
 async function fleet() {
+  vi.stubEnv("AGEND_UPDATE_TX", "1");
   const dir = mkdtempSync(join(tmpdir(), "agend-web-goback-")); dirs.push(dir);
   const fm = new FleetManager(dir) as any;
   const quiet = () => {};
@@ -351,4 +352,18 @@ describe("S-329: after the restart, how the web Go back ended", () => {
       expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toBeNull();
     } finally { await f.stop(); }
   });
+});
+
+it.each([undefined, "0", "true"])("M-4696 hides retained trials and refuses stale Go back requests with switch %s", async value => {
+  const f = await fleet();
+  try {
+    const admin = f.session("admin");
+    expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack.eligible.attemptId).toBe(ID);
+    vi.stubEnv("AGEND_UPDATE_TX", value);
+    expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: null, previousPath: "default" });
+    expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
+    expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-off-1"), GO())).status).toBe(409);
+    expect(goBack.reads).toBe(1);
+    expect(spawned).toHaveLength(0);
+  } finally { await f.stop(); }
 });
