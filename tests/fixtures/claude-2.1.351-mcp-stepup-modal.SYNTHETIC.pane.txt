@@ -1,0 +1,16 @@
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /home/user/rig/w/m4720-si160
+
+❯ MCPAUTH go
+
+● authsrv - fetch_report (MCP)(id: "r1")
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ "authsrv" needs additional permissions for this tool (it asked for the scope "reports:write"). Re-authenticate now?
+
+ ❯ 1. Re-authenticate in browser
+   2. No
+      The tool call fails with the permission error; other tools keep working
+
+ Enter to confirm · Esc to cancel

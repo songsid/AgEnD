@@ -149,7 +149,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConfigDirFor, claudeJsonPath, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { claudeConfigDirFor, claudeJsonPath, claudeMcpSigninServer, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -2540,8 +2540,18 @@ export class Daemon extends EventEmitter {
   private readonly connectorAuthOpen = new Map<string, { connector: string; since: number; timer: ReturnType<typeof setTimeout> | null }>();
   /** The connectors whose authenticate call waits past the grace now (Needs you lists them), the oldest first; null when none. */
   connectorSignin(): { connectors: string[]; since: number } | null {
-    const waiting = [...this.connectorAuthOpen.values()].filter(c => c.timer === null).sort((a, b) => a.since - b.since);
+    const waiting = [...this.connectorAuthOpen.values()].filter(c => c.timer === null).map(c => ({ connector: c.connector, since: c.since }));
+    // M-4720: Claude's own MCP sign-in modal, held on screen (claude-code.ts: claudeMcpSigninActive) — the same Needs-you item.
+    if (this.mcpSigninHeld) waiting.push(this.mcpSigninHeld);
+    waiting.sort((a, b) => a.since - b.since);
     return waiting.length ? { connectors: [...new Set(waiting.map(c => c.connector))], since: waiting[0]!.since } : null;
+  }
+  /** M-4720: the server whose sign-in modal is held on screen and reported (its notice out); null when none. */
+  private mcpSigninHeld: { connector: string; since: number } | null = null;
+  private setMcpSigninHeld(held: { connector: string; since: number } | null): void {
+    if (!held && !this.mcpSigninHeld) return;
+    this.mcpSigninHeld = held;
+    this.emit("connector_signin", { name: this.name, held: this.connectorSignin() !== null });
   }
   /** `mcp__claude_ai_Google_Drive__authenticate` → "Google Drive"; null for any other tool. */
   static connectorOfAuthTool(name: string): string | null {
@@ -11910,6 +11920,7 @@ export class Daemon extends EventEmitter {
   private retireParkedNotice(owner: "parked" | "answer"): void {
     if (this.parkedNoticeOut !== owner) return;
     this.parkedNoticeOut = null;
+    if (owner === "parked") this.setMcpSigninHeld(null);   // M-4720: the sign-in modal's Needs-you item goes with its notice
     this.emit("dialog_unparked", { name: this.name });
   }
 
@@ -11955,6 +11966,10 @@ export class Daemon extends EventEmitter {
         ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
         ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" } : {}),
         ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) });
+      if (dialog.parkedAdvice === "claude-mcp-signin") {
+        const server = claudeMcpSigninServer(pane);
+        if (server) this.setMcpSigninHeld({ connector: server, since: this.dialogParkedSince });
+      }
     }
   }
 
@@ -15377,6 +15392,7 @@ export class Daemon extends EventEmitter {
     // #2897: a relaunched CLI shows none of the old dialogs — whatever notice was out for one is out of date.
     // A dialog still tracked when the new CLI shows it again is reported afresh (its old notice is gone).
     if (this.parkedNoticeOut) { this.parkedNoticeOut = null; this.dialogParkedReported = false; this.emit("dialog_unparked", { name: this.name }); }
+    this.setMcpSigninHeld(null);   // M-4720: a relaunched CLI shows no sign-in modal
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.lastErrorEpisode = null;
     this.quotaReplay = null;

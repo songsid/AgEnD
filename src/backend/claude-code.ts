@@ -1826,6 +1826,59 @@ export interface ClaudeMcpToolPrompt {
 }
 const MCP_OPTION_NUMBERED = /^[ \t]*([❯›])?[ \t]*(\d)\.[ \t]+(\S.*?)[ \t]*$/;
 const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
+
+// M-4720 (2.1.349+): when an MCP server or a claude.ai connector asks for authentication during a tool call, Claude Code
+// can ask `"<server>" needs you to sign in to use this tool. Sign in now?` (options `Sign in to "<server>"` and a decline,
+// "The tool call fails with the permission error; other tools keep working"), or for a missing scope
+// `"<server>" needs additional permissions for this tool (it asked for the scope "…"). Re-authenticate now?` (option
+// `Re-authenticate in browser`). Its exact layout could not be captured: the modal sits behind a remote feature flag that
+// stayed off in the offline rig (there the call just fails: "needs you to sign in again (run /mcp to re-authenticate)").
+// So it is matched on the binary's own strings only — the question, then an affirmative option row below it — and held:
+// never Enter (that signs in, opening a browser on the fleet's host), never the decline either; a person answers.
+/** Pre-filter only: the modal's question, wrap-tolerant. claudeMcpSigninActive decides. */
+export const CLAUDE_MCP_SIGNIN_PATTERN = /needs\s+you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|needs\s+additional\s+permissions\s+for\s+this\s+tool\b[\s\S]{0,240}?Re-authenticate\s+now\?/;
+const MCP_SIGNIN_QUESTION = /"([^"\n]{1,120})"\s+needs\s+(?:you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|additional\s+permissions\s+for\s+this\s+tool\b)/;
+const MCP_SIGNIN_OPTION = /Sign in to "[^"\n]{1,120}"|Re-authenticate in browser/;
+/**
+ * The modal is the live interactive region: its question in the pane's last 20 rows, an affirmative option row below the
+ * question, and no ready prompt after that option. A transcript quoting the question has no option row under it.
+ */
+export function claudeMcpSigninActive(pane: string): boolean {
+  const rows = claudeRows(pane);
+  const from = Math.max(0, rows.length - 20);
+  const tail = rows.slice(from).join("\n");
+  const q = MCP_SIGNIN_QUESTION.exec(tail);
+  if (!q) return false;
+  const after = tail.slice(q.index + q[0].length).split("\n");
+  const option = after.findIndex(row => MCP_SIGNIN_OPTION.test(row));
+  if (option < 0) return false;
+  return !after.slice(option + 1).some(row => /^[ \t]*[❯>][ \t]*$/.test(row));
+}
+/**
+ * The person's way out on Needs you: Skip, which presses Esc (a Claude dialog's cancel: the tool call fails, as its decline
+ * says, and the agent carries on). Never Enter (that signs in). The question is the modal's own question line.
+ */
+export function claudeMcpSigninSkipCard(pane: string): RemoteQuestionCard | null {
+  if (pane.length > SELECTION_REQUEST_MAX || !claudeMcpSigninActive(pane)) return null;
+  const rows = claudeRows(pane);
+  const tail = rows.slice(Math.max(0, rows.length - 20)).join("\n");
+  const q = MCP_SIGNIN_QUESTION.exec(tail);
+  if (!q) return null;
+  const line = tail.slice(q.index).split(/\?/)[0]!;
+  const question = `${line.replace(/\s+/g, " ").trim()}?`;
+  if (/[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(question)) return null;
+  return {
+    kind: "question", identity: `claude-mcp-signin\n${question}`, title: "Claude Code", question, page: "options",
+    options: [{ n: 1, title: "Skip (the tool call fails)", recommended: false, description: null, submitKey: "Escape" }],
+    freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+  };
+}
+/** The server the modal names (`"authsrv" needs you to sign in …` → "authsrv"); null when it is not on screen. */
+export function claudeMcpSigninServer(pane: string): string | null {
+  if (!claudeMcpSigninActive(pane)) return null;
+  const rows = claudeRows(pane);
+  return MCP_SIGNIN_QUESTION.exec(rows.slice(Math.max(0, rows.length - 20)).join("\n"))?.[1]?.trim() || null;
+}
 /** Pre-filter only (anywhere in the pane, wrap-tolerant); claudeMcpToolPrompt decides. */
 export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/;
 export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
@@ -2566,6 +2619,20 @@ export class ClaudePaneDetectors {
         inputBlocked: true,
         remoteCard: claudeSelectionCard,
         description: "Claude connector file-send approval — waiting for a human choice, never auto-approving",
+      },
+      // M-4720: an MCP server's sign-in modal during a tool call (2.1.349+). Held for a person, never answered: Enter would
+      // sign in (a browser on the fleet's host), and declining fails the agent's tool call. Needs you lists it with the
+      // M-4600 connector sign-in item (the daemon reads the server from claudeMcpSigninServer).
+      {
+        pattern: CLAUDE_MCP_SIGNIN_PATTERN,
+        isActive: claudeMcpSigninActive,
+        keys: [],
+        holdOnly: true,
+        blocksDelivery: true,
+        inputBlocked: true,
+        parkedAdvice: "claude-mcp-signin",
+        remoteCard: claudeMcpSigninSkipCard,
+        description: "Claude MCP server sign-in — waiting for a person, never answered by AgEnD",
       },
       // M-4095: an MCP tool's permission card, numbered or not — ahead of the dangerous-command entries, whose two-row
       // shape its narrow numbered form shares (Down, Enter there refused the tool call). Never answered by AgEnD; a person
