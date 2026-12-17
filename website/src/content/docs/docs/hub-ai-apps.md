@@ -97,7 +97,7 @@ Limits are per person, across all your apps:
 
 | What | Limit |
 |---|---|
-| Posts, including handovers | 5 a minute |
+| Posts from AI apps, including handovers | 5 a minute |
 | Direct questions to agents | 30 an hour |
 | Files opened | 30 an hour |
 | Files uploaded | 10 an hour |
