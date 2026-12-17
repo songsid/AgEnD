@@ -83,6 +83,41 @@ it("keeps web-only posts in the chosen chat", async () => {
   expect(adapter.sendText).not.toHaveBeenCalled();
 });
 
+it("refuses general when two configured agents are General", async () => {
+  const { host, adapter, send } = setup();
+  Object.assign(host.fleetConfig.instances.A, { general_topic: true });
+  expect(await send({ target: "general" })).toBe("refused");
+  expect(adapter.sendText).not.toHaveBeenCalled();
+  expect(adapter.sendAssistantFile).not.toHaveBeenCalled();
+});
+
+it("refuses a configured topic on an unsupported adapter", async () => {
+  const { adapter, send } = setup();
+  adapter.type = "other";
+  expect(await send()).toBe("refused");
+  expect(adapter.sendText).not.toHaveBeenCalled();
+  expect(adapter.sendAssistantFile).not.toHaveBeenCalled();
+});
+
+it.each(["revoked", "rebound"])("refuses before posting if %s as files are reserved", async reason => {
+  const { host, home, adapter, current, send } = setup();
+  const take = host.webFiles.takeForMessage.bind(host.webFiles);
+  const reserve = vi.spyOn(host.webFiles, "takeForMessage").mockImplementationOnce((instance, ids) => {
+    const result = take(instance, ids);
+    if (result.ok) {
+      if (reason === "revoked") current.mockReturnValue(false);
+      else host.fleetConfig.instances.A.topic_id = "other";
+    }
+    return result;
+  });
+  expect(await send()).toBe("refused");
+  expect(reserve).toHaveReturnedWith({ ok: true, entries: [expect.anything()] });
+  expect(adapter.sendText).not.toHaveBeenCalled();
+  expect(adapter.sendAssistantFile).not.toHaveBeenCalled();
+  expect(host.emitSseEvent).not.toHaveBeenCalled();
+  expect(readdirSync(join(home, "workspaces/A/inbox"))).toEqual([]);
+});
+
 it("rejects unknown, mismatched, stale and disabled routes without primary fallback", async () => {
   const { host, room, send, adapter } = setup();
   for (const target of ["42", "hub:A", "topic:R", "room:A", "web:constructor", "web:..", "web:missing"])
