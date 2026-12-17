@@ -26,6 +26,7 @@ register("goback", {
     running: "An update is already running.",
     changed: "What Go back moves aside has changed. Check it again.",
     // M-4664: why Go back is never offered here (this Fleet's updates take the previous path, with no trial).
+    prev_default: "The default updater doesn't offer Go back.",
     prev_manual: "Go back isn't offered here: this Fleet was started by hand, so it updates the previous way.",
     prev_mac: "Go back isn't offered here: a macOS service install updates the previous way.",
     prev_approvals: "Go back isn't offered here: with request-based contact approvals on, this Fleet updates the previous way.",
@@ -44,6 +45,7 @@ register("goback", {
     why_admin: "只有 Fleet 管理員可以退回。", why_network: "連不上 AgEnD。", why_other: "AgEnD 沒有完成這個要求。",
     running: "已經有一個更新在進行中。",
     changed: "會移到一旁的項目有變動，請再確認一次。",
+    prev_default: "預設的更新方式不提供退回。",
     prev_manual: "這裡不提供退回：這個 Fleet 是手動啟動的，會用原本的方式更新。",
     prev_mac: "這裡不提供退回：macOS 服務安裝會用原本的方式更新。",
     prev_approvals: "這裡不提供退回：這個 Fleet 已開啟「依請求核准聯絡」，會用原本的方式更新。",
@@ -71,7 +73,7 @@ export function GoBackRow({ info, deps }) {
   if (!e) {
     // M-4664: no offer because this Fleet's updates take the previous path: one plain line says so (an admin's view only).
     const path = info && info.admin && info.goBack && info.goBack.previousPath;
-    return ["manual", "mac", "approvals"].includes(path) ? html`<p class="note muted s-goback-note" data-goback-previous=${path}>${t(`goback.prev_${path}`)}</p>` : null;
+    return ["default", "manual", "mac", "approvals"].includes(path) ? html`<p class="note muted s-goback-note" data-goback-previous=${path}>${t(`goback.prev_${path}`)}</p>` : null;
   }
   return html`<dl class="s-goback">
       <dt>${t("goback.row")}</dt><dd>${t("goback.until", e.from, when(e.expiresAt))}</dd>

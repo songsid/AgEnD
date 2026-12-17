@@ -34,6 +34,7 @@ describe("M-4664 GET /ui/update's Go back view carries the reason only with no s
   afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
   it("a previous-path setup: previousPath named (the page decides when to show it); a trial setup: none", () => {
     const home = mkdtempSync(join(tmpdir(), "agend-m4664-")); dirs.push(home);
+    vi.stubEnv("AGEND_UPDATE_TX", "1");
     vi.stubEnv("AGEND_HOME", home);
     writeFileSync(join(home, "fleet.yaml"), `instances:\n  dev:\n    working_directory: ${home}\n`);
     const fm = new FleetManager(home) as any;
@@ -68,6 +69,7 @@ const note = () => p.root.querySelector("[data-goback-previous]") as any;
 
 describe("M-4664 Settings says why Go back isn't offered", () => {
   it.each([
+    ["default", "The default updater doesn't offer Go back."],
     ["manual", "Go back isn't offered here: this Fleet was started by hand, so it updates the previous way."],
     ["mac", "Go back isn't offered here: a macOS service install updates the previous way."],
     ["approvals", "Go back isn't offered here: with request-based contact approvals on, this Fleet updates the previous way."],

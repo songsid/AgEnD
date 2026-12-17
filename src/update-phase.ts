@@ -7,8 +7,7 @@
  * version>` (never a dist-tag), and is read again from the INSTALLED package.json before the trial (§10.1). Absent or
  * malformed is 0.
  *
- * S-261 (the flip, leader 12-12): releases declare `updateTx` 1 and the switch is on unless `AGEND_UPDATE_TX` is "0", the
- * way back to today's updater alone.
+ * The package declares transaction capability. Only AGEND_UPDATE_TX=1 opts into using it.
  */
 import { tForLocale, type Locale } from "./locale.js";
 import type { PreflightClass } from "./update-readiness.js";
@@ -40,7 +39,7 @@ export function requestContextPhaseOf(read: () => { mode: "active" | "draining" 
 }
 
 export interface PhaseInputs {
-  /** The switch: on unless `AGEND_UPDATE_TX` is "0" (S-261). */
+  /** The switch: on only with `AGEND_UPDATE_TX=1`. */
   switchedOn: boolean;
   preflightClass: PreflightClass;
   runningTx: number;
