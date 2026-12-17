@@ -41,7 +41,7 @@ import { RequestContextNeed } from "./request-context-control.js";
 import { HostDirectoryNotices, hostDirectoryNoticesOffered } from "./hub-host-security-notices.js";
 // M-3770 1.4: AgEnD's own update in Needs you — only a failure or "can't update here" (design §3.1).
 import { UpdateNeedsItem, updateAttention } from "/assets/update-card-ui.js";
-import { updateStore } from "/assets/app-update.js";
+import { cardDeps, updateStore } from "/assets/app-update.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
@@ -280,7 +280,7 @@ export function NeedsPanel({ navKey }) {
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
       ${verify ? html`<${ContactVerifyNeed} item=${verify} />` : null}
-      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
+      ${updateNeed ? html`<${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath("advanced")}#settings-update`} />` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
         : !items.length && !asks.length && !decidedHere.length ? updateNeed ? null : hostDirectoryNoticesOffered() ? html`<p class="muted">${tn("otherEmpty")}</p>` : html`<${Empty} icon="check" title=${tn("empty")} hint=${tn(chatApp ? "emptyHint" : "emptyHintWeb")} />`
         : groups.map((g) => html`<section key=${JSON.stringify([g.instance, g.items[0]?.type === "config",g.items[0]?.type === 'host', !!g.items[0]?.runtimeUpdate, !g.instance && g.items[0]?.type === "hub"])} class="n-group" aria-label=${g.items[0]?.runtimeUpdate ? runtimeUpdateText("attention") : g.instance}>

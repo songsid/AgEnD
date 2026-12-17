@@ -346,7 +346,7 @@ export function dayTimes(step = 15) { const out = []; for (let m = 0; m < 24 * 6
  * POST /ui/update/answer. The answer's card replaces the store's; 412 carries a fresh pre-flight; 409 card_changed reads
  * again. `refresh` is app-update.js's, `setInfo` writes the store (passed in: this module never imports app-update.js).
  */
-export async function answerCard(body, { refresh, setInfo, getInfo }) {
+export async function answerCard(body, { refresh, setInfo, getInfo, dismissed }) {
   const key = `answer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let res = null, out = null;
   try {
@@ -354,7 +354,15 @@ export async function answerCard(body, { refresh, setInfo, getInfo }) {
     try { out = await res.json(); } catch { out = null; }
   } catch { res = null; }
   const info = getInfo();
-  if (res && res.ok && out && "card" in out) { if (info) setInfo({ ...info, card: out.card }); return { ok: true, card: out.card }; }
+  if (res && res.ok && out && "card" in out) {
+    // A poll may already have shown a different attempt while the POST was in flight.
+    if (body.action === "dismiss") {
+      dismissed?.(body.failureId);
+      if (info?.card?.failureId !== body.failureId) return { ok: true, card: info?.card };
+    }
+    if (info) setInfo({ ...info, card: out.card });
+    return { ok: true, card: out.card };
+  }
   if (res && res.status === 412 && out && out.preflight) {
     if (info) setInfo({ ...info, preflight: out.preflight });
     const first = failedChecks(out.preflight)[0];
@@ -721,13 +729,14 @@ export function updateAttention(info) {
   if ((c.state === "cant" || (info.preflight && info.preflight.class === "stop")) && c.state !== "not-now") return "cant";
   return null;
 }
-export function UpdateNeedsItem({ info, settingsHref }) {
+export function UpdateNeedsItem({ info, settingsHref, deps }) {
   const kind = updateAttention(info);
   if (!kind) return null;
   const c = info.card, fails = failedChecks(info.preflight);
   if (kind === "failed") return html`<section class="n-group uc-needs"><div class="n-item"><strong>${t("update.failed_" + ((c.failed && c.failed.cause) || "other"))}</strong>
     <p class="muted">${c.failed && c.failed.rolledBack ? t("update.unchanged", info.current) : t("update.afterInstall")}</p>
-    <a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a></div></section>`;
+    <div class="n-actions"><a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a>
+      ${deps && c.failureId ? html`<button type="button" class="btn btn-sm" onClick=${() => answerCard({ action: "dismiss", failureId: c.failureId }, deps)}>${t("update.dismiss")}</button>` : null}</div></div></section>`;
   // Can't update here: the reason itself is the one line (the leader's copy pass), with the way to Settings.
   const first = fails[0];
   return html`<section class="n-group uc-needs"><div class="n-item"><strong>${first ? checkRich(first, c.version) : tc("cantTitle")}</strong>
