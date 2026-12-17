@@ -1841,6 +1841,9 @@ img.amb-p { object-fit: contain; }
 .v-inst { align-items: center; }
 /* #1664: favorites — the star after a row (on hover or focus on a desktop, always when starred; on a phone in Edit) */
 .inst-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
+/* The Fleet nav already leaves a gap. Keep the heading centred beside Sort and Edit. */
+.fleet-side > .side-nav + .inst-nav > .side-section { padding-top: 0; }
+.fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
 .inst-head .side-label { flex: 1; min-width: max-content; }
 .fav-edit { margin-right: var(--s-2); display: inline-flex; align-items: center; gap: var(--s-1); }
 .v-li { display: flex; align-items: center; gap: 2px; }

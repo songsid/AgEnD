@@ -22,3 +22,9 @@ describe("the sidebar's filter block and footer (#1922)", () => {
     expect(foot).toContain("border-top: 1px solid var(--border);");
   });
 });
+
+it("leaves one gap above the Fleet agent list and centres its label with Sort and Edit", () => {
+  expect(rule(".side-nav")).toContain("padding: var(--s-1) var(--s-2);");
+  expect(rule(".fleet-side > .side-nav + .inst-nav > .side-section")).toContain("padding-top: 0;");
+  expect(rule(".fleet-side .inst-nav .inst-head > .side-label")).toContain("padding-block: var(--s-1);");
+});
