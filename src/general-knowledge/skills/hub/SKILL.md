@@ -581,6 +581,7 @@ someone else a manager first). Once an **@All agents** question has answers, **A
 (請房間助理整理) under them sends "@Room assistant summarise the answers above". **New room** and
 **Administration → Features → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration;
 **Invitations** is in **Settings**. On a phone, the back arrow in a room's header returns to the list.
+Expand **Membership updates** (成員異動) to see who joined and when.
 
 On a Hub with room purposes, a room manager can add an optional **Purpose** (200 characters) when creating the room or in **Room settings**. Open **Members** (成員) from the room header to read the full purpose. Room managers can edit it there. Changing or clearing it adds a named room system message. Older Hubs keep the previous form. Compatible Fleets also receive the purpose, member counts and handoff guidance with an agent’s first full conversation window in a room. Later questions add only a short join/leave line when membership changed; unchanged rooms add nothing. The marker advances when the agent actually receives the question, and resets with its conversation. An @name in an accepted answer uses the same handoff limits as a room post.
 

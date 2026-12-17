@@ -53,7 +53,8 @@ import { ROOM_PINS_MAX, RoomPinsButton, RoomPinsDialog } from "./hub-room-pins.j
 import { RoomOffice } from "./hub-room-office.js";
 // M-3591: an HTML page in a room opens in the side panel, as in a one-to-one chat (panel-hub.js HubRoomView).
 import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";
-import { msgKey } from "/assets/chat-thread.js";
+import { chatTime, chatTimeFull } from "/assets/chat-time.js";
+import { escAttr, msgKey } from "/assets/chat-thread.js";
 import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
 // M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
@@ -281,6 +282,31 @@ const quoteWords = (quoted) => {
     return { text: "", media: hubFileAttachment(quoted.files[0])?.kind === "photo" ? "photo" : "document" };
   return { text: text.slice(0, 120) };
 };
+// Only routine joins can be grouped. Every other event (especially an administrator
+// entering the room or a change to its purpose) ends the run and remains visible.
+function groupJoins(rows) {
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    const first = rows[i++];
+    if (!first.joined || !rows[i]?.joined) { out.push(first); continue; }
+    const joins = [first];
+    while (rows[i]?.joined) joins.push(rows[i++]);
+    out.push({ boot: first.boot, id: first.id, role: "status", bare: true, sender: "",
+      text: hroom("membershipUpdates", joins.length), joins });
+  }
+  return out;
+}
+
+// The shared thread mounts status cards as HTML. Escape every value, including display names.
+export function membershipCard(row) {
+  if (!row.joins) return "";
+  const entries = row.joins.map(({ ts, text }) => {
+    const time = ts ? `<time class="time" title="${escAttr(chatTimeFull(ts))}">${escAttr(chatTime(ts, { yesterday: hm => t("chat.yesterdayAt", hm) }))}</time>` : "";
+    return `<li>${time}<span>${escAttr(text)}</span></li>`;
+  });
+  return `<details class="hub-membership"><summary>${escAttr(row.text)}</summary><ol>${entries.join("")}</ol></details>`;
+}
+
 /**
  * Seam-1 messages (newest last) → the thread's messages. `ids`: a Map from a message id to its number in this thread
  * (the thread's keys and quotes are numbers), extended here in arrival order and kept by the caller.
@@ -340,7 +366,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       out.push({ boot: BOOT, id, role: "status", sender: "", ts: iso(m.at), text, bare: true, wrap: true });
       continue;
     }
-    if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true }); continue; }
+    if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true, ...(m.system?.kind === "member-joined" ? { joined: true } : {}) }); continue; }
     // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
     // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
     const quotedId = m.replyTo || m.answerTo || "";
@@ -412,7 +438,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     else if (why) out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", text: why, progressOf: m.id, bare: true, wrap: state?.reason === "share-needs-reshare" });
     if (mine && m.warning === "assistant-unavailable") out.push({ boot: BOOT, id: id + 1, role: "status", sender: "", ts: iso(m.at), text: hroom("errAssistant"), bare: true });
   }
-  return out;
+  return direct ? out : groupJoins(out);
 }
 
 /** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
@@ -1492,6 +1518,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     // M-3565: an agent's name opens its member card (its "@ it here", "Chat with it one-to-one"); its source in the card.
     senderBadge: (el, msg) => mountSourceAuthor(el, msg, (id) => focusMember(id)),
     mentionLabels: labels,
+    statusCard: membershipCard,
     // A line's one action: 「展開其餘 N 則」, or 「請房間助理整理」 (spec §10: the same as sending 「@房間助理 整理上面的回答」).
     statusAction: (arg) => { if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
     startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
