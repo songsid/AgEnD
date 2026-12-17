@@ -297,11 +297,11 @@ describe("the adapter against the fake agent", () => {
   it("starts under a release outside a verified range, with one warning in the log and no refusal; one inside every range logs none", async () => {
     const warned: string[] = [];
     const log = { info() {}, error() {}, warn: (_o: object, m?: string) => { warned.push(m ?? ""); } };
-    const newer = adapterFor(fakeProfile(), { env: fakeEnv(tmp(), { FAKE_ACP_VERSION: "1.5.32" }), logger: log });
+    const newer = adapterFor(fakeProfile(), { env: fakeEnv(tmp(), { FAKE_ACP_VERSION: "1.5.33" }), logger: log });
     await newer.adapter.start();
-    expect([newer.adapter.agentVersion, newer.adapter.versionVerified, newer.adapter.health().process]).toEqual(["1.5.32", false, "running"]);
+    expect([newer.adapter.agentVersion, newer.adapter.versionVerified, newer.adapter.health().process]).toEqual(["1.5.33", false, "running"]);
     expect(newer.adapter.unverifiedBehaviours()).toEqual(["ownTool", "interject", "cancelAfterLoad", "asksPermission"]);
-    expect(warned.filter((m) => /unverified version/.test(m))).toEqual([expect.stringMatching(/agy 1\.5\.32 is an unverified version for ownTool .*interject .*cancelAfterLoad .*asksPermission .*: starting anyway/)]);
+    expect(warned.filter((m) => /unverified version/.test(m))).toEqual([expect.stringMatching(/agy 1\.5\.33 is an unverified version for ownTool .*interject .*cancelAfterLoad .*asksPermission .*: starting anyway/)]);
     warned.length = 0;
     // A profile whose every range holds this release: verified, nothing logged.
     const checked = adapterFor(fakeProfile({ verified: { interject: { from: "1.5.9", through: "1.5.9", fixtures: [] } } }), { env: fakeEnv(tmp(), { FAKE_ACP_VERSION: "1.5.9" }), logger: log });
