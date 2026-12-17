@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -8,6 +8,9 @@ import { claudeProjectKey, newestClaudeSession } from "../src/backend/claude-cod
 import { checkResumeId } from "../src/backend/codex-session-lookup.js";
 import { checkRestoreSpace, exportRestore, importRestore } from "../src/restore-archive.js";
 import { planRestore } from "../src/restore-plan.js";
+import { kasBucket } from "../src/backend/kiro-kas-store.js";
+import { resolveKiroV3Resume } from "../src/backend/kiro-v3-identity.js";
+import { resolveKiroIdentity } from "../src/backend/kiro-identity.js";
 import { exportConfig } from "../src/export-import.js";
 
 const id = "01900aaa-1111-4444-9999-aabbccddeeff";
@@ -110,6 +113,49 @@ describe("stopped Fleet private restore", () => {
       try { expect(db.prepare("SELECT * FROM " + table).all()).toHaveLength(count); } finally { db.close(); }
     }
   });
+  it("preserves claimed Kiro legacy and v3 identities while pruning old classic rows", async () => {
+    const cwd = join(root, "project");
+    mkdirSync(cwd);
+    const launch = (ui: string) => ({ workingDirectory: cwd, credentialProfile: null, firstSeen: "", history: [],
+      lastLaunch: { at: "", kiroVersion: null, agendVersion: "fixture", ui, flags: [] } });
+    const agent = { backend: "kiro-cli", working_directory: cwd };
+    put(".agend/fleet.yaml", JSON.stringify({ instances: { classic: agent, modern: agent } }));
+    put(".agend/kiro-engine-ledger.json", JSON.stringify({ classic: launch("legacy"), modern: launch("v3") }));
+    const classic = () => resolveKiroIdentity({ instance: "classic", engine: "v1", workingDirectory: cwd, credentialProfile: null,
+      agendHome: data, launchedBefore: () => true, readStore: () => ({ kind: "ok", sessions: [{ id, updatedAt: 2 }], createdAt: () => 1 }) });
+    expect(classic()).toMatchObject({ mode: "resume", id });
+    const database = ".local/share/kiro-cli/data.sqlite3";
+    const db = sql(database, "CREATE TABLE conversations_v2(key TEXT,conversation_id TEXT); CREATE TABLE settings(value TEXT); INSERT INTO settings VALUES('keep')");
+    for (const key of [id, old]) db.prepare("INSERT INTO conversations_v2 VALUES(?,?)").run(cwd, key);
+    db.close();
+    const modern = () => resolveKiroV3Resume("modern", cwd, null, { agendHome: data,
+      env: { KIRO_HOME: join(home, ".kiro") }, now: new Date("2026-01-01T00:00:00Z") });
+    expect(modern()).toBeNull();
+    const prefix = ".kiro/sessions/" + kasBucket(cwd) + "/sess_mine/";
+    put(prefix + "session.json", JSON.stringify({ createdAt: "2026-01-02T00:00:00Z", lastModifiedAt: "2026-01-02T00:00:00Z" }));
+    put(prefix + "messages.jsonl");
+    expect(modern()).toBe("sess_mine");
+    await exportRestore(data, archive, home);
+    expect(manifest().missing).toBe(0);
+    clean();
+    await importRestore(data, archive, home);
+    expect(classic()).toMatchObject({ mode: "resume", id });
+    expect(modern()).toBe("sess_mine");
+    const restored = new Database(join(home, database), { readonly: true });
+    try {
+      expect(restored.prepare("SELECT conversation_id FROM conversations_v2").pluck().all()).toEqual([id]);
+      expect(restored.prepare("SELECT value FROM settings").pluck().get()).toBe("keep");
+    } finally { restored.close(); }
+  });
+
+  it("normalizes lexical parent segments and trailing slashes before checking for links", async () => {
+    const spelling = home + "/unused/../.agend/";
+    await exportRestore(spelling, archive, home);
+    clean();
+    await importRestore(spelling, archive, home);
+    expect(readFileSync(join(data, "fleet.yaml"), "utf8")).toBe("instances: {}\n");
+  });
+
   it("requires a stop and enough space before writing", async () => {
     expect(() => checkRestoreSpace(root, 1000, 10)).toThrow(/need [0-9.]+ MB, have 10/);
     await expect(exportConfig(data, archive, true, true)).rejects.toThrow(/either/);
@@ -142,6 +188,34 @@ describe("stopped Fleet private restore", () => {
     expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
     writeFileSync(archive, "legacy");
     expect(await importRestore(data, archive, home)).toBe(false);
+  });
+  it.each(["symlink", "hard link", "linked parent"])("refuses a %s at a login input before creating an archive", async kind => {
+    const other = put("unrelated/auth.json", "unrelated");
+    const dir = join(home, ".codex");
+    if (kind === "linked parent") symlinkSync(dirname(other), dir);
+    else {
+      mkdirSync(dir);
+      if (kind === "symlink") symlinkSync(other, join(dir, "auth.json"));
+      else linkSync(other, join(dir, "auth.json"));
+    }
+    await expect(exportRestore(data, archive, home)).rejects.toThrow(/without links/);
+    expect(existsSync(archive)).toBe(false);
+    expect(readFileSync(other, "utf8")).toBe("unrelated");
+  });
+  it("rejects extra payload after the final declared file", async () => {
+    clean();
+    const header = { files: [{ name: "fleet/fleet.yaml", bytes: 1 }], agents: [], missing: 0 };
+    writeFileSync(archive, Buffer.concat([magic, gzipSync(JSON.stringify(header) + "\nxy")]));
+    await expect(importRestore(data, archive, home)).rejects.toThrow("Unexpected restore data");
+    expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
+  });
+  it("refuses an otherwise safe path outside the Fleet allowlist", async () => {
+    clean();
+    const header = { files: [{ name: "fleet/fleet.yaml", bytes: 0 }, { name: "fleet/plugins/x.js", bytes: 0 }], agents: [], missing: 0 };
+    writeFileSync(archive, Buffer.concat([magic, gzipSync(JSON.stringify(header) + "\n")]));
+    await expect(importRestore(data, archive, home)).rejects.toThrow("Unsupported restore entry");
+    expect(existsSync(join(data, "plugins"))).toBe(false);
+    expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
   });
   it.each(["user/../escape", "user/.ssh/config", "fleet/instances/../session-id", "fleet/fleet.yaml"])("rejects foreign or duplicate path %s", async name => {
     clean();

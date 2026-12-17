@@ -61,7 +61,7 @@ export function restorePath(data: string, home: string, name: string): string {
   }
   if (root === "user" && (logins.has(path) || allowedStore(path)
       || /^\.local\/share\/(opencode\/opencode\.db|kiro-cli\/data\.sqlite3)$/.test(path)
-      || /^\.kiro\/sessions\/(cli\/[\w-]+\.(?:jsonl?|history)|[0-9a-f]{16}\/[\w-]+\/(messages\.jsonl|session\.json))$/.test(path)
+      || /^\.kiro\/sessions\/(cli\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}\.(?:jsonl?|history)|[0-9a-f]{16}\/[\w-]+\/(messages\.jsonl|session\.json))$/.test(path)
       || /^\.grok\/sessions\/[^/]+\/[\w-]+\/.+/.test(path)
       || /^\.local\/share\/muse\/sessions\/\d{4}\/\d{2}\/\d{2}\/[a-f0-9-]{36}\/.+/.test(path))) return join(home, ...parts);
   throw new Error("Unsupported restore entry");
@@ -218,7 +218,7 @@ export function planRestore(data: string, home: string) {
       }
       const engine = ui === "legacy" ? "v1" : "v2";
       const current = kiroOwnedConversation({ agendHome: data, instance: name, engine, workingDirectory: cwd, credentialProfile: profile }) ?? (!ui ? id : null);
-      if (!current || !safe(current)) return false;
+      if (!current || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}$/.test(current)) return false;
       if (engine === "v2") {
         const file = "user/.kiro/sessions/cli/" + current + ".json";
         if (!add(file)?.bytes) return false;

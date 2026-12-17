@@ -5,7 +5,7 @@ import {
   realpathSync, rmSync, rmdirSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
@@ -118,6 +118,8 @@ function write(fd: number, bytes: Buffer) {
 }
 
 export async function exportRestore(data: string, output: string, home = homedir()) {
+  data = resolve(data);
+  home = resolve(home);
   await locked(data, async () => {
     const plan = planRestore(data, home);
     const sources = [...plan.files.values()];
@@ -192,10 +194,13 @@ export async function importRestore(data: string, archive: string, home = homedi
   const input = openSync(archive, "r");
   try { readSync(input, magic, 0, magic.length, 0); } finally { closeSync(input); }
   if (!magic.equals(MAGIC)) return false;
+  data = resolve(data);
+  home = resolve(home);
   await locked(data, async () => {
     if (readdirSync(data).some(x => x !== STATE_LEASE_FILE && x !== STATE_LEASE_FILE + "-journal")) {
       throw new Error("Restore requires a clean AgEnD home.");
     }
+    if (realpathSync(data) !== data || realpathSync(home) !== home) throw new Error("Unsafe restore directory");
     const scratch = mkdtempSync(join(data, ".restore-"));
     const paths: string[] = [], installed: string[] = [], created: string[] = [];
     let fd: number | undefined;
@@ -221,7 +226,7 @@ export async function importRestore(data: string, archive: string, home = homedi
           const seen = new Set<string>();
           for (const entry of manifest.files) {
             const path = restorePath(data, home, entry.name);
-            if (seen.has(path) || existsSync(path) || ["-wal", "-shm", "-journal"].some(s => existsSync(path + s))) throw new Error("Restore refuses to overwrite files.");
+            if (seen.has(path) || ["", "-wal", "-shm", "-journal"].some(s => lstatSync(path + s, { throwIfNoEntry: false }))) throw new Error("Restore refuses to overwrite files.");
             seen.add(path);
             paths.push(path);
           }
