@@ -38,7 +38,9 @@
       { "file": "src/backend/claude-transcript-errors.ts",
         "surfaces": { "CLAUDE_MODEL_USAGE_LIMIT": "error", "CLAUDE_USAGE_LIMIT_PAUSE": "error", "CLAUDE_CREDIT_BALANCE_LOW": "error" } },
       { "file": "src/backend/claude-usage-credits.ts", "symbols": ["FOOTER", "TITLE", "FIRST", "claudeUsageCreditsPrompt"],
-        "surfaces": { "FOOTER": "dialog", "TITLE": "dialog", "FIRST": "dialog", "claudeUsageCreditsPrompt": "dialog" } }
+        "surfaces": { "FOOTER": "dialog", "TITLE": "dialog", "FIRST": "dialog", "claudeUsageCreditsPrompt": "dialog" } },
+      { "file": "src/structured-signin.ts", "symbols": ["menu", "structuredSignInPrompt", "CLAUDE_BOXED_CODE_FIELD"],
+        "surfaces": { "menu": "onboarding", "structuredSignInPrompt": "onboarding", "CLAUDE_BOXED_CODE_FIELD": "onboarding" } }
     ],
     "codex": [
       { "file": "src/backend/codex-policy-recourse.ts", "symbols": ["CODEX_POLICY_RECOURSE_TITLE", "codexPolicyRecourseVisible"],
@@ -105,6 +107,8 @@
           "KiroBackend": { "using tool": "tui.js", "Completed in": "tui.js", "bearer token": "engine tar" } } },
       { "file": "src/login-flows.ts", "symbols": ["KIRO_EXPIRED_LOGIN_SCREEN", "KIRO_LOGIN_REQUIRED_SCREEN", "KIRO_LOGIN_SCREEN", "kiro-cli"],
         "surfaces": { "KIRO_EXPIRED_LOGIN_SCREEN": "onboarding", "KIRO_LOGIN_REQUIRED_SCREEN": "onboarding", "KIRO_LOGIN_SCREEN": "onboarding", "kiro-cli": "onboarding" } },
+      { "file": "src/structured-signin.ts", "symbols": ["menu", "structuredSignInPrompt"],
+        "surfaces": { "menu": "onboarding", "structuredSignInPrompt": "onboarding" } },
       { "file": "src/daemon.ts", "symbols": ["LEGACY_NO_CONVERSATION"], "surfaces": { "LEGACY_NO_CONVERSATION": "resume" } },
       { "file": "src/context-percent.ts", "symbols": ["parseContextPercent"], "surfaces": { "parseContextPercent": "idle-busy" } }
     ],
