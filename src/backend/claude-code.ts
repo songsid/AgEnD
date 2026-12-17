@@ -1839,20 +1839,30 @@ const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
 export const CLAUDE_MCP_SIGNIN_PATTERN = /needs\s+you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|needs\s+additional\s+permissions\s+for\s+this\s+tool\b[\s\S]{0,240}?Re-authenticate\s+now\?/;
 /** A question row starts the modal's question: the quoted server first on its row (a box edge allowed), nothing before it. */
 const MCP_SIGNIN_QUESTION_START = /^[ \t]*(?:│[ \t]*)?"([^"\n]{1,120})"[ \t]+needs\b/;
+/** …or the quoted server alone on its row, `needs` starting the next (the name fit, the next word did not). */
+const MCP_SIGNIN_QUESTION_NAME_ROW = /^[ \t]*(?:│[ \t]*)?"[^"\n]{1,120}"[ \t]*(?:│)?[ \t]*$/;
+const mcpSigninQuestionStart = (rows: string[], i: number): boolean => MCP_SIGNIN_QUESTION_START.test(rows[i]!)
+  || (MCP_SIGNIN_QUESTION_NAME_ROW.test(rows[i]!) && i + 1 < rows.length && /^[ \t]*(?:│[ \t]*)?needs\b/.test(rows[i + 1]!));
 const MCP_SIGNIN_QUESTION_FULL = {
   signin: /^"([^"\n]{1,120})" needs you to sign in to use this tool\. Sign in now\?$/,
   stepup: /^"([^"\n]{1,120})" needs additional permissions for this tool \(it asked for the scope "[^"\n]{0,200}"\)\. Re-authenticate now\?$/,
 } as const;
-/** An option row: an optional cursor and number, then the label alone (box edges allowed) — never prose around it. */
-const MCP_SIGNIN_OPTION_ROW = /^[ \t]*(?:│[ \t]*)?(?:[❯›>][ \t]*)?(?:\d\.[ \t]+)?(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+/**
+ * An option row: an optional cursor, then its number, then the label alone (box edges allowed) — never prose around it.
+ * The number is the interactive evidence: a bare label (a transcript quoting the modal) is not an option row.
+ */
+const MCP_SIGNIN_OPTION_ROW = /^[ \t]*(?:│[ \t]*)?(?:[❯›][ \t]*)?\d\.[ \t]+(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+/** After the modal's options nothing else may be live: a new region (a rule), a permission question, a new message or a spinner. */
+const MCP_SIGNIN_LATER_REGION = /^[ \t]*(?:─{20,}[ \t]*$|Do you want to proceed\?|[●⏺✻✽✶✳✢][ \t])|^[ \t]*[❯>][ \t]*$/;
 const MCP_SIGNIN_CONT_ROW = /^[ \t]*(?:│[ \t]*)?(\S.*?)[ \t]*(?:│)?[ \t]*$/;
 export interface ClaudeMcpSignin { variant: "signin" | "stepup"; server: string; question: string; identity: string }
 const mcpCell = (row: string, re: RegExp) => re.exec(row)?.[1] ?? null;
 /**
  * The modal as the current interactive region, from ONE match: the last question that starts its own row in the pane's
- * last 24 rows, read whole (wrapped rows joined) and complete; then, as the next non-blank row, its own affirmative option
- * row — `Sign in to "<the same server>"` for the sign-in question, `Re-authenticate in browser` for the step-up one —
- * whose label may wrap onto the row below; and no ready prompt or later question after it. Server, variant, question and
+ * last 24 rows (the quoted server may sit alone on its row), read whole (wrapped rows joined) and complete; then, as the
+ * next non-blank row, its own numbered affirmative option row — `Sign in to "<the same server>"` for the sign-in
+ * question, `Re-authenticate in browser` for the step-up one — whose label may wrap onto the row below; and nothing live
+ * after it (no rule, permission question, new message, spinner, ready prompt or later question). Server, variant, question and
  * identity all come from this match. A question quoted in prose (not first on its row, or with no option row of its own
  * below) is not it.
  */
@@ -1860,11 +1870,11 @@ export function claudeMcpSignin(pane: string): ClaudeMcpSignin | null {
   const all = claudeRows(pane);
   const rows = all.slice(Math.max(0, all.length - 24));
   let q = -1;
-  for (let i = rows.length - 1; i >= 0; i--) if (MCP_SIGNIN_QUESTION_START.test(rows[i]!)) { q = i; break; }
+  for (let i = rows.length - 1; i >= 0; i--) if (mcpSigninQuestionStart(rows, i)) { q = i; break; }
   if (q < 0) return null;
-  // The question, its wrapped rows joined, up to the row ending in "now?" (at most 4 rows).
+  // The question, its wrapped rows joined, up to the row ending in "now?" (at most 5 rows).
   let text = "", end = -1;
-  for (let i = q; i < Math.min(rows.length, q + 4); i++) {
+  for (let i = q; i < Math.min(rows.length, q + 5); i++) {
     const cell = mcpCell(rows[i]!, MCP_SIGNIN_CONT_ROW);
     if (cell === null) break;
     text = text ? `${text} ${cell}` : cell;
@@ -1892,7 +1902,7 @@ export function claudeMcpSignin(pane: string): ClaudeMcpSignin | null {
     if (next === null || (`${label} ${next}` !== want && `${label}${next}` !== want)) return null;
     last = o + 1;
   }
-  if (rows.slice(last + 1).some(row => /^[ \t]*[❯>][ \t]*$/.test(row) || MCP_SIGNIN_QUESTION_START.test(row))) return null;
+  for (let i = last + 1; i < rows.length; i++) if (MCP_SIGNIN_LATER_REGION.test(rows[i]!) || mcpSigninQuestionStart(rows, i)) return null;
   return { variant, server, question: text, identity: `claude-mcp-signin\n${variant}\n${server}\n${text}` };
 }
 export const claudeMcpSigninActive = (pane: string): boolean => claudeMcpSignin(pane) !== null;

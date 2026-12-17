@@ -113,6 +113,32 @@ describe("M-4720 (Prism #5438): one match decides — controls", () => {
     none(modal.replace(' ❯ 1. Sign in to "authsrv"', ' ❯ 1. Sign in to'));                    // the label cut short, no continuation
     none(modal.replace(' ❯ 1. Sign in to "authsrv"', ' ❯ 1. Sign in to\n      "authsrv" or not'));
   });
+  it("Prism #5438 r2: a transcript quote above the live M-4095 tool card — only the tool card acts", () => {
+    const tool = readFileSync(new URL("./fixtures/claude-2.1.340-mcp-tool-prompt-160.pane.txt", import.meta.url), "utf8");
+    const rule = tool.indexOf("─");
+    const quote = '● The prompt reads:\n "authsrv" needs you to sign in to use this tool. Sign in now?\n Sign in to "authsrv"\n';
+    const combined = tool.slice(0, rule) + quote + tool.slice(rule);
+    none(combined);
+    const hits = acting(combined).map(d => d.description);
+    expect(hits).not.toContain(SIGNIN);
+    expect(hits).toEqual(acting(tool).map(d => d.description));
+    expect(hits.length).toBe(1);
+    // A numbered quote is still followed by the tool card's live region (its rule, its question): not the modal either.
+    none(tool.slice(0, rule) + quote.replace(' Sign in to "authsrv"', ' 1. Sign in to "authsrv"') + tool.slice(rule));
+  });
+  it("Prism #5438 r2: the quote followed by prose and a spinner is not the modal", () => {
+    none(' ▐▛███▛█   Claude Code v2.1.351\n\n● The prompt reads:\n "authsrv" needs you to sign in to use this tool. Sign in now?\n Sign in to "authsrv"\n\n  It asks before the tool call.\n\n✻ Thinking…\n');
+    none(' ▐▛███▛█   Claude Code v2.1.351\n\n● The prompt reads:\n "authsrv" needs you to sign in to use this tool. Sign in now?\n 1. Sign in to "authsrv"\n\n  It asks before the tool call.\n\n✻ Thinking…\n');
+  });
+  it("Prism #5438 r2: the quoted server alone on its row, `needs` on the next — both variants, pairing kept", () => {
+    const w1 = modal.replace('"authsrv" needs', '"authsrv"\n needs');
+    const w2 = stepup.replace('"authsrv" needs', '"authsrv"\n needs');
+    expect(claudeMcpSignin(w1)).toMatchObject({ variant: "signin", server: "authsrv", question: '"authsrv" needs you to sign in to use this tool. Sign in now?' });
+    expect(claudeMcpSignin(w2)).toMatchObject({ variant: "stepup", server: "authsrv" });
+    for (const p of [w1, w2]) expect(acting(p).map(d => d.description)).toEqual([SIGNIN]);
+    none(w1.replace('Sign in to "authsrv"', 'Sign in to "other"'));
+    none(w2.replace("Re-authenticate in browser", 'Sign in to "authsrv"'));
+  });
   it("identity carries variant, server and question (the dialog's requestIdentity)", () => {
     const entry = (backend.getRuntimeDialogs() as any[]).find(d => d.description === SIGNIN);
     expect(entry.requestIdentity(modal)).toBe('claude-mcp-signin\nsignin\nauthsrv\n"authsrv" needs you to sign in to use this tool. Sign in now?');
