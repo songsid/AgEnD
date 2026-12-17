@@ -64,6 +64,17 @@ describe("the list's groups and rows (pure)", () => {
     expect(list.rowView(answer.rooms.find((r: any) => r.assistant))).toMatchObject({ title: "Hub 助理", line2: "Hub 提供的助理，根據這個房間的對話回答。", dot: "ok" });
     expect(list.rowView(answer.rooms.find((r: any) => r.name === "去年專案"))).toMatchObject({ archived: true });
   });
+  it("the open room keeps its badge without jumping ahead of another unread room during read confirmation", () => {
+    const current = { id: "open", kind: "group", unread: 1, lastAt: 30 };
+    const rows = [current, { id: "other", kind: "group", unread: 1, lastAt: 10 },
+      { id: "older", kind: "group", unread: 0, lastAt: 20 }];
+    const ids = (open: string | null) => list.groupRooms(rows, "", [], open)[0].items.map((r: any) => r.id);
+    expect(ids("open")).toEqual(["other", "open", "older"]);
+    expect(list.rowView(current).unread).toBe(1);
+    expect(ids(null)).toEqual(["open", "other", "older"]);
+    current.unread = 0;
+    expect(ids("open")).toEqual(["other", "open", "older"]);
+  });
   it("archived stays last and the Hub assistant stays last, whatever their time or unread (Fable via Muse)", () => {
     const at = (n: number) => 1_000_000 + n;
     const rows = [

@@ -50,15 +50,16 @@ export function countsLine(people, agents) {
   return `${p === 1 ? tr("peopleOne") : tr("peopleMany", String(p))} · ${a === 1 ? tr("agentsOne") : tr("agentsMany", String(a))}`;
 }
 
-const rank = (r) => (r.archived ? 2 : r.unread > 0 ? 0 : 1);
-const order = (a, b) => rank(a) - rank(b) || (b.lastAt || 0) - (a.lastAt || 0) || String(a.name).localeCompare(String(b.name));
-
 /**
  * The list's groups (spec §2): the favourites (S-145: `favs`, ids in their order), rooms, then the chats with one agent
  * (the Hub assistant's last). A favourite is in 「最愛」 only, not also in its own group. `q` filters by the name, an
  * agent's owner and the last line. → [{ key: "favorites" | "rooms" | "agents", items }] (an empty group is left out).
  */
-export function groupRooms(rooms, q = "", favs = []) {
+export function groupRooms(rooms, q = "", favs = [], current = null) {
+  // The open room marks incoming messages read asynchronously. Keep the badge
+  // until confirmed, but don't move it above other unread rooms and back.
+  const rank = (r) => (r.archived ? 2 : r.id !== current && r.unread > 0 ? 0 : 1);
+  const order = (a, b) => rank(a) - rank(b) || (b.lastAt || 0) - (a.lastAt || 0) || String(a.name).localeCompare(String(b.name));
   const needle = String(q || "").trim().toLowerCase();
   const hit = (r) => !needle || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(needle));
   const all = (Array.isArray(rooms) ? rooms : []).filter((r) => r && typeof r.id === "string");
@@ -93,7 +94,7 @@ export function rowView(r) {
 }
 
 const listTime = (ms) => {
-  if (!ms) return "";
+  if (!ms) return null; // Avoid rewriting an empty text node on every stream event.
   const d = new Date(ms), now = new Date();
   return d.toDateString() === now.toDateString() ? timeText(d, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 };
@@ -197,11 +198,7 @@ export function HubRoomRows({ rooms, q = "", current = null, href, onGo, star = 
         ${items.length && context?.room === r.id ? html`<${Menu} key=${context.id} cls="agent-menu hub-room-context" fit=${true} topLayer=${true} ownerKey=${r.id}
           label=${t("agentRow.actions", v.title)} items=${items.map((it) => ({ ...it, onSelect: () => { setContext(null); it.onSelect(); } }))} context=${{ ...context, onClose: () => setContext(null) }} />` : null}</li>`;
   };
-  // M-4116: 「全部標為已讀」 heads the list while any row it shows has unread (the filter does not narrow it: all of them).
-  const unreadRows = onMarkRead ? listed.filter(unreadRow) : [];
-  const readAll = unreadRows.length ? html`<div class="hub-read-all"><button type="button" class="chip-btn icon-only hub-read-all-btn" onClick=${() => onMarkRead(unreadRows)}>
-    <${Icon} name="check" size=${12} />${tr("markAllRead")}</button></div>` : null;
-  return html`${readAll}${groupRooms(visible, q, favs).map((g) => g.key === "favorites"
+  return html`${groupRooms(visible, q, favs, current).map((g) => g.key === "favorites"
     // #1664: 最愛 — always open, its rows moved with ↑ ↓ in Edit, named in the page's language.
     // Its head is drawn as its neighbours' (「房間」, 「Agent」), with the Fleet's star before the name and its Edit after the count.
     ? html`<div key=${g.key} class=${`hub-room-group hub-room-favs${star?.editing ? " fav-editing" : ""}`} data-group="favorites" role="group" aria-label=${tv("favorites")}>

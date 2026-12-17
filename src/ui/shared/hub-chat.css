@@ -28,6 +28,9 @@
 .hub-room-group + .hub-room-group { margin-top: var(--s-2); }
 .av.av-square { border-radius: var(--r-sm); }
 .hub-room-at { flex: none; color: var(--accent); font-weight: var(--fw-semibold); font-size: var(--fs-xs); }
+/* Keep the subtitle as tall as its unread badge, even before the badge arrives.
+   Baseline alignment can add a pixel and move a scrolled list's anchor. */
+.hub-rooms .inst-line2 { min-height: 18px; align-items: center; }
 .inst-line2 > .nav-count { flex: none; height: 18px; min-width: 18px; line-height: 18px; }
 .hub-room-archived .inst-name { color: var(--text-3); }
 /* M-3117: on a phone the Fleet chat's box has a hairline (model-picker.css, which the Hub does not load): the Hub's too. */
@@ -190,8 +193,9 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-side-rooms .fav-head > .side-label { display: flex; align-items: center; gap: var(--s-1); }
 .hub-side-rooms .fav-head > .count { padding-right: var(--s-1); }
 .hub-side-rooms .fav-head > .fav-edit { margin-top: var(--s-2); }   /* on the label's line (side-label is padded above) */
-/* M-4116: 「全部標為已讀」 above the list, at its end edge, as small as the favourites' Edit. */
-.hub-side-rooms .hub-read-all { display: flex; justify-content: flex-end; padding: var(--s-1) var(--s-2) 0; }
+.hub-list-actions { display: flex; min-height: 36px; align-items: center; justify-content: space-between; }
+.hub-list-actions .side-new { min-width: 0; }
+.hub-list-actions .hub-read-all-btn { flex: none; white-space: nowrap; }
 .side-foot > .hub-prefs { flex: 1; min-width: 0; }
 .side-foot > .hub-session-row, .hub-session-row > .menu, .hub-session-row > .menu > .side-row { width: 100%; min-width: 0; }
 /* The foot is the sidebar's bottom: its session menu opens upward (as the dashboard's), never below the screen. */
