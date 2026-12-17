@@ -120,7 +120,7 @@ describe("host lists, as they were", () => {
       "kiro-cli": { binary: "kiro-cli", install: "curl -fsSL https://cli.kiro.dev/install | bash" },
       "codex": { binary: "codex", install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", unattended: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
       "opencode": { binary: "opencode", install: "curl -fsSL https://opencode.ai/install | bash" },
-      "opencode2": { binary: "opencode2", install: 'OPENCODE_DISABLE_AUTOUPDATE=1 npm install --global=false --prefix "$HOME/.opencode/agend-v2" --no-save --no-audit --no-fund @opencode/cli@2.5.1' },
+      "opencode2": { binary: "opencode2", install: 'OPENCODE_DISABLE_AUTOUPDATE=1 npm install --global=false --prefix "$HOME/.opencode/agend-v2" --no-save --no-audit --no-fund @opencode/cli@2.6.1' },
       "antigravity": { binary: "agy", install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
       "grok": { binary: "grok", install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
       "muse": { binary: "muse", install: 'mkdir -p "$HOME/.local/bin" && curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$HOME/.local/bin/muse" && chmod +x "$HOME/.local/bin/muse" && MUSE_LAUNCHER_INSTALL=1 "$HOME/.local/bin/muse"' },

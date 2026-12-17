@@ -51,7 +51,13 @@ MIN_COVERAGE = 3                     # fewer literals than this found in the old
 CHUNK = 1 << 20
 
 TEXT = rb"[^\x00-\x1f\"'`\\]"        # a character inside a string: no control character, quote or backslash
+# A short action question can follow an explanation in the same string. Stop at sentence boundaries
+# so advice ("Sign in now. Need help?") cannot borrow the next sentence's question mark.
+ACTION_QUESTION = (r"(?:Sign in [A-Za-z0-9][A-Za-z0-9 _-]{0,60}|[A-Z][a-z-]{1,20}(?: [A-Za-z-]{1,20}){0,5} now)\?"
+                   r"(?: *\((?:y/n|Y/n|y/N|yes/no)\))?")
+ACTION_RE = re.compile(ACTION_QUESTION)
 PROMPTS = [
+    ACTION_QUESTION.encode("ascii"),
     rb"Do you want (?:to )?" + TEXT + rb"{2,120}?\?",
     rb"Would you like (?:to )?" + TEXT + rb"{2,120}?\?",
     rb"Are you sure" + TEXT + rb"{0,120}?\?",
@@ -74,7 +80,7 @@ PROMPTS = [
 # M-4652: the shapes of a dialog or an option set — a question to the person, an option label, a key hint. A prompt-like
 # string of this shape that the old release has nowhere (set-based, position-free) is MAJOR; retry, rate-limit and
 # resume/continue wording is prompt-like but not a dialog by itself (LOOK) unless it asks a question.
-DIALOG_RE = re.compile(r"(?:[Dd]o you want|[Ww]ould you like|[Aa]re you sure|(?:[Rr]esume|[Cc]ontinue) [^?]{2,80}\?|(?:Allow|Approve|Trust|Accept|Deny|Reject|Grant) [^?]{2,100}\?"
+DIALOG_RE = re.compile(ACTION_QUESTION + r"|(?:[Dd]o you want|[Ww]ould you like|[Aa]re you sure|(?:[Rr]esume|[Cc]ontinue) [^?]{2,80}\?|(?:Allow|Approve|Trust|Accept|Deny|Reject|Grant) [^?]{2,100}\?"
                        r"|\((?:y/n|Y/n|y/N|yes/no)\)|Yes, |No, |[1-9]\. (?:Yes|No)\b|(?:Press|press|Hit|hit) \S+(?: again)? to "
                        r"|(?:[Ee]nter|[Rr]eturn) to |(?:[Ee]sc|[Ee]scape|[Cc]trl\+[Cc]) to |\u2191(?:/)?\u2193 to )")
 # M-4652 (kiro-cli 3.11.0): a detector literal's words in order, with short gaps, in a string the old release does not
@@ -397,7 +403,7 @@ def scan(path, literals, want_offsets, limit, joins=None):
         keys = [o for o, _ in offsets]
         for start, end, raw in prompt_matches(data):
             cand = normalize(raw)
-            if len(cand) < 12:
+            if len(cand) < 12 and not ACTION_RE.fullmatch(cand):
                 continue
             if joins is not None:
                 parts = pool_parts(raw)
@@ -505,6 +511,10 @@ def old_string_heads(path, cands, limit):
     tails = {}
     min_chars = {}
     for c in cands:
+        # The question mark and any immediate choices belong to the dialog, not a pool neighbour.
+        if ACTION_RE.fullmatch(c):
+            min_chars[c] = len(c)
+            continue
         k = 0
         while k < len(c) and len(c[:k].encode("utf-8")) < MIN_HEAD:
             k += 1

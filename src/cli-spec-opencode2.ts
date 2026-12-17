@@ -8,7 +8,7 @@ const hostOnlyLogin = notApplicable("Provider sign-in is managed inside OpenCode
 export const OPENCODE2_SPEC = {
   id: "opencode2",
   host: {
-    install: yes({ binary: "opencode2", command: install2.replace("{version}", "2.5.1") }),
+    install: yes({ binary: "opencode2", command: install2.replace("{version}", "2.6.1") }),
     update: yes({ binary: "opencode2", command: install2 }),
     chatLogin: yes({ aliases: [], mode: "install-only" }),
     dashboardSignIn: hostOnlyLogin, structuredSignIn: hostOnlyLogin, firstRunSignIn: hostOnlyLogin,

@@ -33,7 +33,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.347: isolated audit (M-4594, #5367) restored detection of the auto-mode nudge. Windows x64 installs pin it (M-4595).
   // 2.1.348: isolated audit (M-4644, #5386): the onboarding theme picker's new key hint is read, and the unseen "Continue this conversation?" prompt is held for a person.
   // Windows x64 installs pin it (M-4657).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348"]),
+  // 2.1.351: M-4720, #5438: hold the MCP sign-in question for a person.
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340", "2.1.341", "2.1.346", "2.1.347", "2.1.348", "2.1.351"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
@@ -63,7 +64,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 3.10.2: December 11 watch, static precheck against 3.10.1 NONE (M-4412).
   // 3.10.3: December 15 watch, audited against 3.10.2 (M-4595).
   // 3.11.0: isolated audit (M-4647, #5384): its organization sign-in prompt is recognized.
-  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2", "3.10.3", "3.11.0"]),
+  // 3.11.1: M-4725: audited in the 12-17 CLI watch.
+  "kiro-cli": Object.freeze(["2.29.0", "2.29.1", "2.30.0", "2.33.0", "2.34.0", "2.37.0", "3.0.0", "3.1.0", "3.3.0", "3.5.0", "3.6.0", "3.6.2", "3.7.0", "3.7.1", "3.8.0", "3.8.1", "3.8.2", "3.9.0", "3.10.0", "3.10.1", "3.10.2", "3.10.3", "3.11.0", "3.11.1"]),
   // tests/fixtures/agy-1.3.5-audit, agy-1.3.6-audit; 1.5.3, 1.5.9, 1.5.12 and 1.5.13 on the maintainer's ledger (1.5.12/1.5.13 shipped in M-3477; 1.5.14 in M-3500; 1.5.15 in M-3550: static precheck against 1.5.14 MINOR, one more "esc to cancel" literal).
   // 1.5.17 / 1.5.18: both audited on the maintainer ledger, mirrored in M-3815.
   // 1.5.19: audited on the maintainer ledger (2026-11-28 watch; static precheck against 1.5.18 MINOR, hard=0: one renamed approval-panel label; its
@@ -98,7 +100,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1", "1.5.0-R11039.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
   // M-4507 and #5269: isolated 2.5.1 permission, launch and resume audit.
-  opencode2: Object.freeze(["2.5.1"]),
+  // 2.6.1: M-4725: audited in the 12-17 CLI watch.
+  opencode2: Object.freeze(["2.5.1", "2.6.1"]),
   opencode: Object.freeze(["1.18.34", "1.19.5", "1.19.6"]),
 });
 

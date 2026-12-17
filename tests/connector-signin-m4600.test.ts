@@ -193,8 +193,8 @@ describe("M-4600: Needs you lists it", () => {
   });
 
   it.each([
-    ["en", "Waiting for a claude.ai connector sign-in (Google Drive, Google Slides): connect it in claude.ai's connector settings or the Claude app, signed in to the same account"],
-    ["zh-TW", "等待 claude.ai 連接器登入（Google Drive、Google Slides）：請用同一個帳號，在 claude.ai 的連接器設定或 Claude App 中連接它"],
+    ["en", "Waiting for an MCP sign-in (Google Drive, Google Slides): connect it in claude.ai's connector settings or the Claude app, signed in to the same account"],
+    ["zh-TW", "等待 MCP 登入（Google Drive、Google Slides）：請用同一個帳號，在 claude.ai 的連接器設定或 Claude App 中連接它"],
   ])("the chat line (%s)", (lang, line) => {
     setLocale(lang as "en" | "zh-TW");
     const item = deriveNeedsYou({ ...base, instances: [{ name: "worker", connectorSignin: held }] } as any)[0]!;

@@ -13,6 +13,12 @@ These are the scripts behind the version-gate audits of the claude-code backend,
 
 Both were run on 2026-10-08. `OLD` and `NEW` pick the pair; they default to 292 and 294, so the commands for the first audit stay unchanged.
 
+## 2.1.348 → 2.1.351 (M-4720)
+
+`m4720-screens.sh` (OLD=348 NEW=351) captures the two screens the CLI watch found. It runs inside `unshare -rn` with `IS_SANDBOX=1` (the namespace maps us to root, and Claude refuses the bypass flag as root without it), on a private tmux socket and scratch homes.
+- **MCP sign-in modal** (2.1.349+): `mcp-auth-server.py` is a local HTTP MCP server with an offline OAuth flow (`mcp-auth-browser.sh` stands in for the browser), so each case signs in through `/mcp` first, and its `tools/call` then answers 401 (or 403 `insufficient_scope`). 2.1.351 showed **no modal** in four runs: the call just failed ("needs you to sign in again (run /mcp to re-authenticate)") under a "⚠ 1 MCP server needs authentication · run /mcp" header. The modal is gated by a remote feature flag that stays off offline, and the gate's name could not be read from the binary. AgEnD therefore holds it from the binary's exact strings (`claudeMcpSigninActive`), tested on synthetic fixtures (`tests/fixtures/claude-2.1.351-*.SYNTHETIC.pane.txt`).
+- **Sandbox network card** (changed in 2.1.349): needs bubblewrap and socat; socat can be unpacked from its .deb into `$AUDIT_DIR/bin`. Under the bypass flag (AgEnD's production launch) no card appears: the request goes to the sandbox proxy. Without it, a Bash permission card comes first, the same on 2.1.348 and 2.1.351.
+
 ## Binary identity
 
 | version | sha256 | source |
