@@ -8,7 +8,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
-import type { FleetManager } from "./fleet-manager.js";
+import type { OwnerAppService } from "./connect/protocol.js";
+import type { DeliverVia } from "./connect/service.js";
 import { answerMuseDoor, MAX_BODY, MUSE_DOOR_DEFAULT_AGENT, museDoorOrigin, checkMuseDoorCall, museDoorAuthority, museDoorBearer } from "./muse-door.js";
 import { MuseDoorTokens, type MuseDoorTokenRecord } from "./muse-door-tokens.js";
 import { INBOX_PAGE, MuseDoorInbox, type InboxPosition } from "./muse-door-inbox.js";
@@ -39,8 +40,16 @@ interface Session {
   window: number; received: number; emitted: number;
   lastPing: number; awaitingPong: boolean;
 }
+// The setup host reaches this module through public-link validation. Keep
+// the dependency on the running Fleet behind these injected operations.
+interface ToolHost {
+  museDoorDefaultAgent(): string | null;
+  museDoorService(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: DeliverVia): Promise<OwnerAppService | null>;
+  museDoorStartAgent(tokenId: string, person: string, via: Omit<DeliverVia, "authorityCurrent">,
+    args: unknown, current: () => boolean): Promise<unknown>;
+}
 interface Host {
-  tools?: Pick<FleetManager, "museDoorDefaultAgent" | "museDoorService" | "museDoorStartAgent">;
+  tools?: ToolHost;
   enableMailbox?: boolean;
   dispatch?: (owner: MuseDoorTokenRecord, request: AssistantRequest, current: () => boolean) => ReturnType<AssistantMailbox["receive"]>;
   uploadLimits?: () => import("./web-upload.js").UploadLimits;
