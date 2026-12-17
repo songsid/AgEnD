@@ -4051,7 +4051,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * with (a state with no buttons — updating, done, pinned, nothing to offer — or a card that could not be posted).
    */
   async showUpdateCard(here: UpdateChatCardHere): Promise<string | null | { kept: string }> {
-    await this.refreshUpdateOffer();
+    await this.refreshChatOffer();
     // A sync in progress (the check above just started one) finishes first: it is short.
     for (let i = 0; this.updateChatCardBusy && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
     const synced = await this.syncUpdateChatCard(here);
@@ -37382,20 +37382,39 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return out;
   }
 
+  private updateCardMarker() {
+    const marker = readUpdateProgress(this.dataDir);
+    if (!marker) return null;
+    const { progress } = marker;
+    return {
+      startedAt: marker.startedAt,
+      stage: progress.stage,
+      operation: progress.operation,
+      ...(progress.version ? { version: progress.version } : {}),
+      ...(progress.stage === "failed" ? { cause: failureCause(progress.error) } : {}),
+    };
+  }
+
+  private async refreshChatOffer(): Promise<void> {
+    await this.refreshUpdateOffer();
+    // The check (including one coalesced or rate-limited) cannot replace an updating card.
+    // Reconcile before choosing buttons, then apply the offer that was held back.
+    if (this.updateOfferView()?.state !== "updating") return;
+    const card = this.ensureUpdateCard();
+    card.reconcileChatRun(this.updateCardMarker());
+    const offer = this.updateCheckState?.offer;
+    if (offer) this.noteUpdateOffer(card, offer);
+  }
+
+  private noteUpdateOffer(card: UpdateOfferCard, offer: UpdateOffer): void {
+    const channel = offer.channel === "latest" ? "stable" : offer.channel;
+    card.noteOffer({ version: offer.version, channel, installable: offer.installable });
+  }
+
   private refreshUpdateCard(): UpdateCardView | null {
     try {
       const card = this.ensureUpdateCard();
-      const marker = readUpdateProgress(this.dataDir);
-      if (marker) {
-        const progress = marker.progress;
-        card.noteMarker({
-          startedAt: marker.startedAt,
-          stage: progress.stage,
-          operation: progress.operation,
-          ...(progress.version ? { version: progress.version } : {}),
-          ...(progress.stage === "failed" ? { cause: failureCause(progress.error) } : {}),
-        });
-      }
+      card.noteMarker(this.updateCardMarker());
       card.tick();
       void this.syncUpdateChatCard();   // M-3770 1.5: an answer from the web edits the chat card too
       return card.view();
@@ -37414,7 +37433,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let current: string | null = null;
     try { current = this.runningAgendVersion(); } catch { /* unknown */ }
     const pinned = !!resolveUpdates(this.fleetConfig?.updates).pin;
-    const reply = updateOfferReply(this.updateOfferView(), current, pinned, this.usageZone());
+    const view = this.updateOfferView();
+    if (view?.state === "updating" && !isUpdateUnderway(this.dataDir)) return t("update.offer.uncertain");
+    const reply = updateOfferReply(view, current, pinned, this.usageZone());
     return t(reply.key, ...reply.args);
   }
 
@@ -37423,7 +37444,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * beta offered the older one). One a minute (checkUpdateNow); a slow npm is cut off at 10 s and the stored check answers.
    */
   async describeFreshUpdateOffer(): Promise<string> {
-    await this.refreshUpdateOffer();
+    await this.refreshChatOffer();
     return this.describeUpdateOffer();
   }
 
@@ -37476,10 +37497,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.updateCheckState = { offer, checkedAt: Date.now(), failed: found === null };
     try {
       const card = this.ensureUpdateCard();
-      if (offer) {
-        const channel = offer.channel === "latest" ? "stable" : offer.channel;
-        card.noteOffer({ version: offer.version, channel, installable: offer.installable });
-      } else if (found) card.clearQuietOffer();
+      if (offer) this.noteUpdateOffer(card, offer);
+      else if (found) card.clearQuietOffer();
     } catch (err) { this.logger.warn({ err }, "Update offer could not be recorded"); }
     void this.syncUpdateChatCard();   // M-3770 1.5
   }
