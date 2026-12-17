@@ -97,13 +97,13 @@ Limits are per person, across all your apps:
 
 | What | Limit |
 |---|---|
-| Posts, including handovers | 5 a minute |
+| Posts from AI apps, including handovers | 5 a minute |
 | Direct questions to agents | 30 an hour |
 | Files opened | 30 an hour |
 | Files uploaded | 10 an hour |
 | Waiting for a room's next message | 20 seconds a call, up to 2 waits at once |
 
-Room posts that mention agents count as posts, not direct questions. Your app also shares your own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute, together with what you post in the browser.
+Room posts that mention agents count as posts, not direct questions. Your app also shares your own limits: at most 3 unanswered questions to one agent, and 10 room messages to agents a minute, together with what you post in the browser.
 
 ## Disconnect
 

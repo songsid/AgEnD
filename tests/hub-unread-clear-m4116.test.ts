@@ -134,6 +134,45 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     expect(menuItem(pg, "Mark as read")).toBeUndefined();
   });
 
+  it("keeps the list and every row mounted while the open room gains and clears unread", async () => {
+    const fx = createHubRoomsFixture();
+    for (const room of fx.rooms) room.readUpTo = room.messages.at(-1)?.id ?? null;
+    let hold = false;
+    const { pg, heldReads } = await openRoom(fx, { holdReadUncommitted: () => hold });
+    const room = fx.rooms.find(r => r.id === "room-weekly")!;
+    await until(() => !pg.root.querySelector(".hub-read-all-btn"));
+    const section = pg.root.querySelector("#sidebar .hub-side-rooms .side-section")!;
+    const children = () => [...section.children];
+    const before = children();
+    const nodes = [...section.querySelectorAll(".hub-rooms > [data-room]")];
+    expect(nodes.length).toBeGreaterThan(1);
+    const emptyTime = section.querySelector('[data-room="room-assistant"] .v-meta')!;
+    expect(emptyTime.childNodes.length).toBe(0);
+    section.scrollTop = 42;
+    const stable = () => {
+      expect(children().length).toBe(before.length);
+      before.forEach((node, i) => expect(children()[i] === node).toBe(true));
+      for (const node of nodes) expect(section.querySelector('[data-room="' + node.getAttribute("data-room") + '"]') === node).toBe(true);
+      expect(section.scrollTop).toBe(42);
+    };
+    hold = true;
+    const author = room.messages.find(m => m.author.kind === "person" && m.author.id !== FIXTURE_ME.id)!.author;
+    for (let i = 1; i <= 3; i++) {
+      const message = { id: "incoming-" + i, roomId: room.id, at: Date.now() + i * 60000, text: "Update " + i, author, mentions: [] };
+      room.messages.push(message);
+      fx.emit("message.added", { roomId: room.id, message, unread: 1 });
+      await until(() => heldReads.length > 0 && !!section.querySelector(".hub-read-all-btn"));
+      expect(badge(pg, room.id)).toBe("1");
+      expect(section.querySelector(".hub-read-all-btn")).toBeTruthy();
+      stable();
+      expect(heldReads).toHaveLength(1);
+      heldReads.shift()!();
+      await until(() => !section.querySelector(".hub-read-all-btn"));
+      expect(badge(pg, room.id)).toBeNull();
+      stable();
+    }
+  });
+
   it("Mark all as read reads every unread room, and goes when nothing is unread", async () => {
     const fx = withUnreadRd();
     // a one-to-one with its agent's messages unread too: two rooms to read

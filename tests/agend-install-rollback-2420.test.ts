@@ -403,14 +403,28 @@ describe("#2420 nothing is rolled back unless it is proven safe; what is kept is
     expect(r.calls.some(c => / (stop|start|daemon-reload) /.test(c + " "))).toBe(false);
     expect(r.version()).toBe(NEW);
     expect(r.rollbackDir()).toHaveLength(1);
-    expect(failure(r)).toMatch(/cannot be told, so nothing was rolled back; the previous package is kept in .*\.agend-rollback/);
+    expect(failure(r)).toContain(`AgEnD v${NEW} is installed. We couldn't confirm whether the user unit com.agend.fleet is running.`);
+    expect(failure(r)).toContain(`The previous package (v${OLD}) was not restored. It is saved in ${join(r.prefix, ".agend-rollback", r.rollbackDir()[0])}`);
+    expect(r.log.join("\n")).not.toMatch(/rolling back to|export /);
+  });
+  it.each(["user", "system"] as const)("a private bus during %s activation leaves the package in place", kind => {
+    const r = rig({ kind, running: true, agend: shimRestart, unreadable: true });
+    Object.assign(r.deps.env, { DBUS_SESSION_BUS_ADDRESS: "unix:abstract=private" });
+    Object.assign(r.deps, { platform: "linux", stat: (path: string) => ({ isSocket: () => path === "/run/user/501/bus" }) });
+    expect(r.main()).toBe(1);
+    expect(r.version()).toBe(NEW);
+    expect(r.rollbackDir()).toHaveLength(1);
+    expect(failure(r).includes('export XDG_RUNTIME_DIR=/run/user/501\nexport DBUS_SESSION_BUS_ADDRESS=unix:path="$XDG_RUNTIME_DIR/bus"')).toBe(kind === "user");
+    expect(failure(r)).not.toContain("unix:abstract");
+    expect(r.calls.filter(c => c.startsWith("agend restart"))).toHaveLength(1);
   });
   it.each(["user", "launchd"] as const)("%s: the failed service does not settle stopped: nothing restored, the copy kept", kind => {
     const r = rig({ kind, running: true, agend: (args, m) => { if (args[0] !== "restart") return 0; m.setFleet(5555); return 1; }, stopSticks: true });
     expect(r.main()).toBe(1);
     expect(r.version()).toBe(NEW);
     expect(r.rollbackDir()).toHaveLength(1);
-    expect(failure(r)).toMatch(/could not be stopped .* so nothing was rolled back/);
+    expect(failure(r)).toContain(`AgEnD v${NEW} is installed. We couldn't confirm that`);
+    expect(failure(r)).toContain(`The previous package (v${OLD}) was not restored.`);
   });
   it("the package cannot be copied aside: not updating, nothing changed (npm never runs)", () => {
     const r = rig({ kind: "user", running: true });

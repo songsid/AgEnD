@@ -181,3 +181,34 @@ describe("hybrid and v1 cgroup hosts (WSL): the fleet under its user unit is sti
     expect(managedWith(["4:pids:" + unit, ""].join("\n")).kind).toBe("unknown");
   });
 });
+
+describe("a private session bus after a failed user query", () => {
+  const env = { DBUS_SESSION_BUS_ADDRESS: "unix:abstract=/tmp/private" };
+  const socket = { isSocket: () => true };
+  const options = { platform: "linux", uid: 42, env, stat: () => socket };
+  it("requires a different explicit bus and a real user socket", () => {
+    const bus = "unix:path=/run/user/42/bus";
+    for (const address of ["", bus, bus + ",guid=abc", "unix:abstract=other;" + bus]) {
+      expect(owner.userBusHint({ ...options, env: { DBUS_SESSION_BUS_ADDRESS: address } })).toBeNull();
+    }
+    for (const override of [{ platform: "darwin" }, { uid: -1 }, { stat: () => ({ isSocket: () => false }) },
+      { stat: () => { throw Error("absent"); } }]) {
+      expect(owner.userBusHint({ ...options, ...override })).toBeNull();
+    }
+  });
+  it("keeps ownership checks fail-closed and gives recovery commands only on user query failure", () => {
+    const r = rig();
+    const deps = { ...r.deps, env: { ...r.deps.env, ...env },
+      stat: (p: string) => p === "/run/user/1000/bus" ? socket : r.deps.stat() };
+    expect(owner.updateRefusal(r.home, deps)).not.toContain("export ");
+    r.run.mockReturnValue({ status: 1, stdout: "" });
+    const refusal = owner.updateRefusal(r.home, deps);
+    expect(refusal).toContain("Update not started.");
+    expect(refusal).toContain('export XDG_RUNTIME_DIR=/run/user/1000\nexport DBUS_SESSION_BUS_ADDRESS=unix:path="$XDG_RUNTIME_DIR/bus"');
+    expect(refusal).not.toMatch(/private|kill/);
+    expect(owner.restartRefusal(r.home, service, { ...deps, locale: "zh-TW" })).toContain("D-Bus 位址");
+    expect(owner.restartRefusal(r.home, { ...service, user: false }, deps)).not.toContain("export ");
+    expect(deps.env.DBUS_SESSION_BUS_ADDRESS).toBe(env.DBUS_SESSION_BUS_ADDRESS);
+    expect(deps.signal).not.toHaveBeenCalled();
+  });
+});

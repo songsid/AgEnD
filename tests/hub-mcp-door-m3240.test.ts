@@ -181,8 +181,8 @@ it("Prism #4909: two identical app asks at once: the capped one can't retire the
 });
 it("M-4217: an app's post to agents shares the person's agent pace with their own page posts",async()=>{
   const w=await world(),{e}=await w.exposure(),a=await w.app();
-  for(let i=0;i<5;i++)expect((await rig!.call(w.browser,"POST",`/hub/v1/rooms/${w.roomId}/messages`,{text:`@Project helper ${i}`,mentions:[e.id],idempotencyKey:randomUUID()})).status).toBe(200);
-  expect(await a.call("hub_room_post",{room:w.roomId,text:"Status?",mentions:[e.id]})).toMatchObject({ok:false,code:"agents-paced",retryAt:expect.any(Number),message:expect.stringContaining("5 a minute")});
+  for(let i=0;i<10;i++)expect((await rig!.call(w.browser,"POST",`/hub/v1/rooms/${w.roomId}/messages`,{text:`@Project helper ${i}`,mentions:[e.id],idempotencyKey:randomUUID()})).status).toBe(200);
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"Status?",mentions:[e.id]})).toMatchObject({ok:false,code:"agents-paced",retryAt:expect.any(Number),message:expect.stringContaining("10 a minute")});
   expect(await a.call("hub_room_post",{room:w.roomId,text:"No agents here"})).toMatchObject({ok:true});
 });
 it("uses only current grants for direct asks and keeps ask-result IDs private to the app",async()=>{

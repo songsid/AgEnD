@@ -98,7 +98,9 @@ const SIDEBAR = `(() => {
     brand: brand ? { text: brand.textContent.trim(), title: brand.getAttribute("title"), lines: lines(brand), weight: bs.fontWeight,
       name: (sb.querySelector(".side-head .side-brand-name")?.textContent || "").trim() || null } : null,
     // M-3190 (Argon): 新聊天 / 新房間 head the conversation list (S-296: 聊天, one verb for chatting with agents).
-    listNew: [...sb.querySelectorAll(".hub-side-rooms > .side-section > .side-new")].filter(vis).map((el) => ({ text: (el.querySelector(".grow")?.textContent || "").trim(), cls: el.className })),
+    listNew: [...sb.querySelectorAll(
+      ".hub-side-rooms > .side-section > .hub-list-actions > .side-new, .hub-side-rooms > .side-section > .side-new",
+    )].filter(vis).map((el) => ({ text: (el.querySelector(".grow")?.textContent || "").trim(), cls: el.className })),
     rows, foot: fb ? { bottomGap: Math.round(sb.getBoundingClientRect().bottom - fb.bottom), rows: footRows, settings: !!foot.querySelector("a.hub-settings-row"), settingsCurrent: !!foot.querySelector("a.hub-settings-row.active"), session: !!foot.querySelector(".hub-session-row") } : null,
     label: label ? label.textContent.trim() : null, empty: empty ? { text: empty.textContent.trim(), lines: lines(empty) } : null,
     legacy: [...sb.querySelectorAll(".hub-new, .hub-brand-name, .empty-hint, .hub-list-empty")].filter(vis).map((el) => el.className),
