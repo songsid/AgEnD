@@ -29,7 +29,7 @@ const ids = (list: any) => [...list.children].map((n: any) => Number(/message (\
 /** Run the queued frames and timers until the thread has nothing left to draw (or `max` rounds). */
 async function flush(max = 50) { for (let i = 0; i < max; i++) await new Promise(r => setTimeout(r, 20)); }
 
-function threadAt() {
+function threadAt(focus?: { on: () => boolean; rule: (x: ReturnType<typeof msg>) => boolean }) {
   pg = page({ storage: { agend_tour_done: "1" } });
   const doc = pg.document as any;
   const scroller = doc.createElement("div"), list = doc.createElement("div");
@@ -41,7 +41,7 @@ function threadAt() {
   Object.defineProperty(scroller, "scrollTop", { get: () => top, set: (v: number) => { top = Math.max(0, Math.min(v, list.children.length * 100 - 500)); } });
   const thread = createThread(list, scroller, {
     t: (k: string) => k, tf: (k: string) => k, isUser: (x: any) => x.role === "user", onJump() {}, onEmpty() {},
-    setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+    focus, setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
   });
   return { list, scroller, thread };
 }
@@ -213,6 +213,35 @@ describe("#1908 review: one chunk per frame", () => {
       restore() { g.requestAnimationFrame = saved.raf; g.cancelAnimationFrame = saved.caf; },
     };
   }
+  it("M-4708: scrolling up during Show all anchors the first visible reply even when the tail mounted first", async () => {
+    let on = false;
+    const { list, thread, scroller } = threadAt({ on: () => on, rule: x => x.id === 1 || x.id === 500 });
+    const f = frames();
+    try {
+      const all = many(500);
+      thread.render(all, { restore: null });
+      for (let i = 0; i < 15 && f.queued(); i++) await f.step();
+      expect(list.children.length).toBe(500);
+      on = true;
+      thread.render(all, { refilter: true });
+      expect(ids(list)).toEqual([1, 500]);
+      on = false;
+      thread.render(all, { refilter: true });
+      expect(list.children.length).toBe(THREAD_TAIL + 1);
+      scroller.getBoundingClientRect = () => ({ top: 0, bottom: scroller.clientHeight });
+      for (const node of list.children) node.getBoundingClientRect = () => {
+        const top = [...list.children].indexOf(node) * 100 - scroller.scrollTop;
+        return { top, bottom: top + 100 };
+      };
+      scroller.scrollTop = 0;
+      thread.onScroll();
+      const reply = list.firstChild;
+      await f.step();
+      expect(list.children.length).toBe(THREAD_TAIL + 1 + THREAD_CHUNK);
+      expect(list.firstChild).toBe(reply);
+      expect(reply.getBoundingClientRect().top).toBe(0);
+    } finally { thread.dispose(); f.restore(); }
+  });
   it("a frame draws the tail plus exactly one chunk — not everything at the first fill-in", async () => {
     const { list, thread } = threadAt();
     const f = frames();                                                    // after the page: it brings its own

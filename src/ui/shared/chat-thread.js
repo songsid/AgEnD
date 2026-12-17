@@ -897,7 +897,7 @@ export function createThread(list, scroller, opts) {
     while (lo < hi) { const mid = (lo + hi) >> 1; const r = rect(rows[mid]); if (r && r.bottom > box.top) hi = mid; else lo = mid + 1; }
     for (let i = lo; i < rows.length; i++) {
       const r = rect(rows[i]); if (!r || r.top >= box.bottom) break;
-      if (pred(rows[i])) return true;
+      if (pred(rows[i], r)) return true;
     }
     return false;
   }
@@ -1037,9 +1037,14 @@ export function createThread(list, scroller, opts) {
    * Measured on screen (getBoundingClientRect), so a browser that anchored the scroll itself is not moved twice.
    */
   function screenAnchor() {
-    const top = scroller.getBoundingClientRect?.().top ?? 0;
-    for (const v of nodes.values()) { const r = v.node.getBoundingClientRect?.(); if (r && r.bottom > top) return { node: v.node, at: r.top }; }
-    return null;
+    // A cold open mounts the tail first. Walk in display order, since the first mounted row
+    // may be below the viewport while Show all fills gaps beneath the reader.
+    let anchor = null;
+    inView((x, rect) => {
+      anchor = { node: nodes.get(msgKey(x)).node, at: rect.top };
+      return true;
+    });
+    return anchor;
   }
   /** Draw `next` (this instance's messages). `restore`: the scroll position to return to (null = the bottom). */
   function render(next, renderOpts = {}) {
