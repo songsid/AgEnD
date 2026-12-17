@@ -15,6 +15,7 @@ import { exportConfig } from "../src/export-import.js";
 
 const id = "01900aaa-1111-4444-9999-aabbccddeeff";
 const old = id.replace("1111", "2222");
+const refusal = "Restore stopped: this file isn't a complete AgEnD restore backup, or it was changed after export. No existing file was replaced.\nDetail: ";
 const magic = Buffer.from("AgEnD-restore-v1\n");
 let root: string, home: string, data: string, archive: string;
 function put(rel: string, text = "fixture") {
@@ -184,8 +185,10 @@ describe("stopped Fleet private restore", () => {
     await exportRestore(data, archive, home);
     clean();
     writeFileSync(archive, readFileSync(archive).subarray(0, -4));
-    await expect(importRestore(data, archive, home)).rejects.toThrow();
+    await expect(importRestore(data, archive, home)).rejects.toThrow(refusal + "Incomplete restore archive");
     expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
+    writeFileSync(archive, Buffer.concat([magic, gzipSync("private-sample-invalid\n")]));
+    await expect(importRestore(data, archive, home)).rejects.toMatchObject({ message: refusal + "Invalid restore manifest" });
     writeFileSync(archive, "legacy");
     expect(await importRestore(data, archive, home)).toBe(false);
   });
@@ -206,14 +209,14 @@ describe("stopped Fleet private restore", () => {
     clean();
     const header = { files: [{ name: "fleet/fleet.yaml", bytes: 1 }], agents: [], missing: 0 };
     writeFileSync(archive, Buffer.concat([magic, gzipSync(JSON.stringify(header) + "\nxy")]));
-    await expect(importRestore(data, archive, home)).rejects.toThrow("Unexpected restore data");
+    await expect(importRestore(data, archive, home)).rejects.toThrow(refusal + "Unexpected restore data");
     expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
   });
   it("refuses an otherwise safe path outside the Fleet allowlist", async () => {
     clean();
     const header = { files: [{ name: "fleet/fleet.yaml", bytes: 0 }, { name: "fleet/plugins/x.js", bytes: 0 }], agents: [], missing: 0 };
     writeFileSync(archive, Buffer.concat([magic, gzipSync(JSON.stringify(header) + "\n")]));
-    await expect(importRestore(data, archive, home)).rejects.toThrow("Unsupported restore entry");
+    await expect(importRestore(data, archive, home)).rejects.toThrow(refusal + "Unsupported restore entry");
     expect(existsSync(join(data, "plugins"))).toBe(false);
     expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
   });

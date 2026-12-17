@@ -13,12 +13,23 @@ import Database from "better-sqlite3";
 import { ensureAgendHome } from "./agend-home.js";
 import { readCurrent } from "./update-journal.js";
 import { takeExclusiveLease, STATE_LEASE_FILE } from "./state-lease.js";
-import { planRestore, restorePath, type Source } from "./restore-plan.js";
+import { ArchiveDetail, planRestore, restorePath, type Source } from "./restore-plan.js";
 
 const MAGIC = Buffer.from("AgEnD-restore-v1\n");
 const MAX_HEADER = 8 * 1024 ** 2;
 const MAX_BYTES = 128 * 1024 ** 3;
 const STOP = "Stop the Fleet and its CLIs first.";
+function archiveFailure(operation: "export" | "import", error: unknown): never {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  const detail = error instanceof ArchiveDetail ? error.message
+    : operation === "import" && (code === "Z_DATA_ERROR" || code === "Z_BUF_ERROR") ? "Incomplete restore archive" : null;
+  if (!detail) throw error;
+  const lead = operation === "import"
+    ? "Restore stopped: this file isn't a complete AgEnD restore backup, or it was changed after export. No existing file was replaced."
+    : "Backup stopped. Check the source files and available space, then try again.";
+  throw new Error(lead + "\nDetail: " + detail);
+}
+
 type Entry = { name: string; bytes: number };
 type Manifest = { files: Entry[]; agents: ReturnType<typeof planRestore>["agents"]; missing: number };
 
@@ -44,7 +55,7 @@ function size(bytes: number): string {
 }
 
 export function checkRestoreSpace(dir: string, bytes: number, available?: number) {
-  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_BYTES * 4) throw new Error("Restore size exceeds limit");
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_BYTES * 4) throw new ArchiveDetail("Restore size exceeds limit");
   const free = available ?? (() => {
     const stats = statfsSync(dir);
     return stats.bavail * stats.bsize;
@@ -81,7 +92,7 @@ async function snapshot(source: Source, target: string) {
     for (const id of source.ids!) insert.run(id);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").pluck().all() as string[];
     for (const table of tables) {
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) throw new Error("Unsupported CLI database");
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) throw new ArchiveDetail("Unsupported CLI database");
       let key: string | undefined;
       if (source.filter === "threads") {
         if (table === "_sqlx_migrations") continue;
@@ -103,7 +114,7 @@ async function snapshot(source: Source, target: string) {
 function total(files: Entry[]) {
   let size = 0;
   for (const f of files) {
-    if (!Number.isSafeInteger(f.bytes) || f.bytes < 0 || f.bytes > MAX_BYTES - size) throw new Error("Invalid restore size");
+    if (!Number.isSafeInteger(f.bytes) || f.bytes < 0 || f.bytes > MAX_BYTES - size) throw new ArchiveDetail("Invalid restore size");
     size += f.bytes;
   }
   return size;
@@ -112,7 +123,7 @@ function total(files: Entry[]) {
 function write(fd: number, bytes: Buffer) {
   for (let offset = 0; offset < bytes.length;) {
     const n = writeSync(fd, bytes, offset, bytes.length - offset);
-    if (!n) throw new Error("Short restore write");
+    if (!n) throw new ArchiveDetail("Short restore write");
     offset += n;
   }
 }
@@ -126,7 +137,7 @@ export async function exportRestore(data: string, output: string, home = homedir
     const input = sources.reduce((n, f) => n + f.bytes, 0);
     const dbBytes = sources.reduce((n, f) => n + (f.database ? f.bytes : 0), 0);
     console.log(`Estimated uncompressed size: ${size(input)}.`);
-    if (input > MAX_BYTES) throw new Error("Restore size exceeds limit");
+    if (input > MAX_BYTES) throw new ArchiveDetail("Restore size exceeds limit");
     const dir = dirname(output);
     checkRestoreSpace(dir, input + 2 * dbBytes + MAX_HEADER);
     const scratch = mkdtempSync(join(dir, ".agend-export-"));
@@ -143,12 +154,12 @@ export async function exportRestore(data: string, output: string, home = homedir
       }
       const missing = plan.agents.filter(a => a.status !== "included").length;
       const header = Buffer.from(JSON.stringify({ files: entries, agents: plan.agents, missing } satisfies Manifest) + "\n");
-      if (header.length > MAX_HEADER) throw new Error("Restore manifest exceeds limit");
+      if (header.length > MAX_HEADER) throw new ArchiveDetail("Restore manifest exceeds limit");
       checkRestoreSpace(dir, total(entries) + header.length);
       async function* payload() {
         yield header;
         for (const [i, src] of sources.entries()) {
-          if (realpathSync(src.path) !== src.path) throw new Error("Unsafe restore input");
+          if (realpathSync(src.path) !== src.path) throw new ArchiveDetail("Unsafe restore input");
           const stream = createReadStream(src.path, { fd: openSync(src.path, constants.O_RDONLY | constants.O_NOFOLLOW) });
           let remaining = entries[i].bytes;
           for await (const chunk of stream) {
@@ -174,7 +185,7 @@ export async function exportRestore(data: string, output: string, home = homedir
       }
       rmSync(scratch, { recursive: true, force: true });
     }
-  });
+  }).catch(error => archiveFailure("export", error));
 }
 
 // Create each parent separately. Never follow a link or publish over an existing name.
@@ -213,15 +224,18 @@ export async function importRestore(data: string, archive: string, home = homedi
         if (!manifest) {
           const end = bytes.indexOf(10);
           const n = end < 0 ? bytes.length : end;
-          if (length + n >= MAX_HEADER) throw new Error("Restore manifest exceeds limit");
+          if (length + n >= MAX_HEADER) throw new ArchiveDetail("Restore manifest exceeds limit");
           bytes.copy(header, length, 0, n);
           length += n;
           if (end < 0) return;
-          manifest = JSON.parse(header.toString("utf8", 0, length)) as Manifest;
+          // JSON parser errors may contain private snippets of the manifest.
+          try { manifest = JSON.parse(header.toString("utf8", 0, length)) as Manifest; }
+          catch { throw new ArchiveDetail("Invalid restore manifest"); }
           if (!Array.isArray(manifest?.files) || !Array.isArray(manifest.agents)
+              || manifest.files.some(f => typeof f?.name !== "string")
               || manifest.agents.some(a => typeof a?.name !== "string" || typeof a.cli !== "string"
                 || (a.status !== "included" && a.status !== "conversation not included"))
-              || manifest.missing !== manifest.agents.filter(a => a.status !== "included").length) throw new Error("Invalid restore manifest");
+              || manifest.missing !== manifest.agents.filter(a => a.status !== "included").length) throw new ArchiveDetail("Invalid restore manifest");
           checkRestoreSpace(data, total(manifest.files));
           const seen = new Set<string>();
           for (const entry of manifest.files) {
@@ -230,12 +244,12 @@ export async function importRestore(data: string, archive: string, home = homedi
             seen.add(path);
             paths.push(path);
           }
-          if (!seen.has(join(data, "fleet.yaml"))) throw new Error("Missing Fleet configuration");
+          if (!seen.has(join(data, "fleet.yaml"))) throw new ArchiveDetail("Missing Fleet configuration");
           bytes = bytes.subarray(end + 1);
         }
         while (bytes.length || manifest.files[index]?.bytes === 0) {
           if (fd === undefined) {
-            if (index >= paths.length) throw new Error("Unexpected restore data");
+            if (index >= paths.length) throw new ArchiveDetail("Unexpected restore data");
             fd = openSync(join(scratch, String(index)), "wx", 0o600);
             left = manifest.files[index].bytes;
           }
@@ -251,7 +265,7 @@ export async function importRestore(data: string, archive: string, home = homedi
           try { consume(chunk); done(); } catch (e) { done(e as Error); }
         },
       }));
-      if (!manifest || fd !== undefined || index !== paths.length) throw new Error("Incomplete restore archive");
+      if (!manifest || fd !== undefined || index !== paths.length) throw new ArchiveDetail("Incomplete restore archive");
       stopped(data);
       for (const [i, path] of paths.entries()) {
         const root = manifest.files[i].name.startsWith("fleet/") ? data : home;
@@ -270,6 +284,6 @@ export async function importRestore(data: string, archive: string, home = homedi
       if (fd !== undefined) closeSync(fd);
       rmSync(scratch, { recursive: true, force: true });
     }
-  });
+  }).catch(error => archiveFailure("import", error));
   return true;
 }

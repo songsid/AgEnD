@@ -13,6 +13,9 @@ import { readKiroV3Identity } from "./backend/kiro-v3-identity.js";
 import { museSessionDirs } from "./backend/muse.js";
 import { selectedGeneralHostSession } from "./general-binding.js";
 
+// Only fixed, non-sensitive details belong in the CLI integrity message.
+export class ArchiveDetail extends Error {}
+
 const settings = new Set([
   "fleet.yaml", ".env", "classicBot.yaml", "scheduler.db", "delivery-outbox.db", "events.db",
   "search.db", "profiles.db", "reply-buttons.db", "prompts.db", "config-history.db",
@@ -46,7 +49,7 @@ export function restorePath(data: string, home: string, name: string): string {
   const [root, ...parts] = name.split("/");
   const path = parts.join("/");
   if (!parts.length || !parts.every(safe) || parts.some(s => /^(node_modules|logs?|\.git|\.worktrees)$|\.(sock|pid|log)$|-(shm|wal|journal)$/.test(s))) {
-    throw new Error("Invalid restore path");
+    throw new ArchiveDetail("Invalid restore path");
   }
   if (root === "fleet") {
     if (settings.has(path) || (parts.length > 1 && stores.has(parts[0])) || /^instances\/[^/]+\/session-id$/.test(path)) return join(data, ...parts);
@@ -64,7 +67,7 @@ export function restorePath(data: string, home: string, name: string): string {
       || /^\.kiro\/sessions\/(cli\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}\.(?:jsonl?|history)|[0-9a-f]{16}\/[\w-]+\/(messages\.jsonl|session\.json))$/.test(path)
       || /^\.grok\/sessions\/[^/]+\/[\w-]+\/.+/.test(path)
       || /^\.local\/share\/muse\/sessions\/\d{4}\/\d{2}\/\d{2}\/[a-f0-9-]{36}\/.+/.test(path))) return join(home, ...parts);
-  throw new Error("Unsupported restore entry");
+  throw new ArchiveDetail("Unsupported restore entry");
 }
 
 type Selector = "threads" | "conversations_v2" | "session";
@@ -80,14 +83,14 @@ export function planRestore(data: string, home: string) {
     if (files.has(key)) return files.get(key);
     const path = dest(key);
     if (!existsSync(path)) return;
-    if (files.size >= 65536) throw new Error("Restore manifest exceeds limit");
+    if (files.size >= 65536) throw new ArchiveDetail("Restore manifest exceeds limit");
     const st = lstatSync(path);
     if (!st.isFile() || st.nlink !== 1 || realpathSync(path) !== path) throw new Error("Restore input must be a regular file without links");
     const database = /\.(db|sqlite|sqlite3)$/.test(key);
     let bytes = st.size;
     if (database) for (const suffix of ["-wal", "-shm", "-journal"]) {
       const side = lstatSync(path + suffix, { throwIfNoEntry: false });
-      if (side && (!side.isFile() || side.nlink !== 1)) throw new Error("Unsafe SQLite sidecar");
+      if (side && (!side.isFile() || side.nlink !== 1)) throw new ArchiveDetail("Unsafe SQLite sidecar");
       if (side && suffix !== "-shm") bytes += side.size;
     }
     const source = { path, bytes, database, filter, ids: filter ? new Set<string>() : undefined };
@@ -96,7 +99,7 @@ export function planRestore(data: string, home: string) {
   }
   function tree(key: string, path: string, depth = 0) {
     if (!existsSync(path)) return;
-    if (depth > 32) throw new Error("Restore manifest exceeds limit");
+    if (depth > 32) throw new ArchiveDetail("Restore manifest exceeds limit");
     if (realpathSync(path) !== path) throw new Error("Restore refuses a folder reached through a link. Use the folder's real path.");
     for (const f of readdirSync(path, { withFileTypes: true })) {
       if (!safe(f.name) || /^(node_modules|logs?|cache|\.git|\.worktrees)$|\.(sock|pid|log)$|-(wal|shm|journal)$/.test(f.name)) continue;
