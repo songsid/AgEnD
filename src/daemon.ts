@@ -149,7 +149,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConfigDirFor, claudeJsonPath, claudeMcpSigninServer, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, InteractionObservation, INTERACTION_CONFIRM_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -2548,6 +2548,8 @@ export class Daemon extends EventEmitter {
   }
   /** M-4720: the server whose sign-in modal is held on screen and reported (its notice out); null when none. */
   private mcpSigninHeld: { connector: string; since: number } | null = null;
+  /** M-4720: the identity (variant, server, question) of the sign-in modal being timed; a different one is a new hold. */
+  private mcpSigninParkId: string | null = null;
   private setMcpSigninHeld(held: { connector: string; since: number } | null): void {
     if (!held && !this.mcpSigninHeld) return;
     this.mcpSigninHeld = held;
@@ -11933,14 +11935,29 @@ export class Daemon extends EventEmitter {
       this.heldReasonLoggedKey = null;
       this.dialogParkedInteractionEpisode = null;
       this.dialogParkedReported = false;
+      this.mcpSigninParkId = null;
       // #2897: whatever it posted is out of date — the fleet takes its notices back.
       this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
       return;
     }
     const key = Daemon.dialogKey(dialog);
     const interaction = this.getInteractionSnapshot();
     const episode = this.interactionDialogKey === key ? interaction.episode : null;
+    // M-4720 (Prism #5438 P2): one sign-in modal replaced by another (a different server or question) under the same
+    // pattern key is a new hold — the old one's notice and Needs-you item go now, and the new one waits its own delay.
+    const signin = dialog.parkedAdvice === "claude-mcp-signin" ? claudeMcpSignin(pane) : null;
+    if (signin && this.mcpSigninParkId !== null && signin.identity !== this.mcpSigninParkId && this.dialogParkedKey === key) {
+      this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
+      this.dialogParkedSince = 0;
+    }
+    if (signin) this.mcpSigninParkId = signin.identity;
+    else if (dialog.parkedAdvice !== "claude-mcp-signin") this.mcpSigninParkId = null;
     if (episode !== null && this.dialogParkedInteractionEpisode !== null && episode !== this.dialogParkedInteractionEpisode) {
+      // M-4720: a new episode of the sign-in modal is a new hold — its old notice and Needs-you item go, timed afresh.
+      if (dialog.parkedAdvice === "claude-mcp-signin") this.retireParkedNotice("parked");
+      this.setMcpSigninHeld(null);
       this.dialogParkedSince = 0;
     }
     if (episode !== null) this.dialogParkedInteractionEpisode = episode;
@@ -11966,10 +11983,7 @@ export class Daemon extends EventEmitter {
         ...(dialog.parkedAdvice ? { advice: dialog.parkedAdvice } : {}),
         ...(episode !== null && interaction.kind ? { kind: interaction.kind, episode, backend: this.config.backend ?? "claude-code" } : {}),
         ...(unrecognised ? { unrecognised: true, question: this.unrecognisedPrompt?.shape.question ?? null } : {}) });
-      if (dialog.parkedAdvice === "claude-mcp-signin") {
-        const server = claudeMcpSigninServer(pane);
-        if (server) this.setMcpSigninHeld({ connector: server, since: this.dialogParkedSince });
-      }
+      if (signin) this.setMcpSigninHeld({ connector: signin.server, since: this.dialogParkedSince });
     }
   }
 

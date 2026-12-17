@@ -1835,50 +1835,83 @@ const MCP_OPTION_PLAIN = /^[ \t]*([❯›])?[ \t]*(Yes|No)[ \t]*$/;
 // stayed off in the offline rig (there the call just fails: "needs you to sign in again (run /mcp to re-authenticate)").
 // So it is matched on the binary's own strings only — the question, then an affirmative option row below it — and held:
 // never Enter (that signs in, opening a browser on the fleet's host), never the decline either; a person answers.
-/** Pre-filter only: the modal's question, wrap-tolerant. claudeMcpSigninActive decides. */
+/** Pre-filter only: the modal's question, wrap-tolerant. claudeMcpSignin decides. */
 export const CLAUDE_MCP_SIGNIN_PATTERN = /needs\s+you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|needs\s+additional\s+permissions\s+for\s+this\s+tool\b[\s\S]{0,240}?Re-authenticate\s+now\?/;
-const MCP_SIGNIN_QUESTION = /"([^"\n]{1,120})"\s+needs\s+(?:you\s+to\s+sign\s+in\s+to\s+use\s+this\s+tool\.\s+Sign\s+in\s+now\?|additional\s+permissions\s+for\s+this\s+tool\b)/;
-const MCP_SIGNIN_OPTION = /Sign in to "[^"\n]{1,120}"|Re-authenticate in browser/;
+/** A question row starts the modal's question: the quoted server first on its row (a box edge allowed), nothing before it. */
+const MCP_SIGNIN_QUESTION_START = /^[ \t]*(?:│[ \t]*)?"([^"\n]{1,120})"[ \t]+needs\b/;
+const MCP_SIGNIN_QUESTION_FULL = {
+  signin: /^"([^"\n]{1,120})" needs you to sign in to use this tool\. Sign in now\?$/,
+  stepup: /^"([^"\n]{1,120})" needs additional permissions for this tool \(it asked for the scope "[^"\n]{0,200}"\)\. Re-authenticate now\?$/,
+} as const;
+/** An option row: an optional cursor and number, then the label alone (box edges allowed) — never prose around it. */
+const MCP_SIGNIN_OPTION_ROW = /^[ \t]*(?:│[ \t]*)?(?:[❯›>][ \t]*)?(?:\d\.[ \t]+)?(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+const MCP_SIGNIN_CONT_ROW = /^[ \t]*(?:│[ \t]*)?(\S.*?)[ \t]*(?:│)?[ \t]*$/;
+export interface ClaudeMcpSignin { variant: "signin" | "stepup"; server: string; question: string; identity: string }
+const mcpCell = (row: string, re: RegExp) => re.exec(row)?.[1] ?? null;
 /**
- * The modal is the live interactive region: its question in the pane's last 20 rows, an affirmative option row below the
- * question, and no ready prompt after that option. A transcript quoting the question has no option row under it.
+ * The modal as the current interactive region, from ONE match: the last question that starts its own row in the pane's
+ * last 24 rows, read whole (wrapped rows joined) and complete; then, as the next non-blank row, its own affirmative option
+ * row — `Sign in to "<the same server>"` for the sign-in question, `Re-authenticate in browser` for the step-up one —
+ * whose label may wrap onto the row below; and no ready prompt or later question after it. Server, variant, question and
+ * identity all come from this match. A question quoted in prose (not first on its row, or with no option row of its own
+ * below) is not it.
  */
-export function claudeMcpSigninActive(pane: string): boolean {
-  const rows = claudeRows(pane);
-  const from = Math.max(0, rows.length - 20);
-  const tail = rows.slice(from).join("\n");
-  const q = MCP_SIGNIN_QUESTION.exec(tail);
-  if (!q) return false;
-  const after = tail.slice(q.index + q[0].length).split("\n");
-  const option = after.findIndex(row => MCP_SIGNIN_OPTION.test(row));
-  if (option < 0) return false;
-  return !after.slice(option + 1).some(row => /^[ \t]*[❯>][ \t]*$/.test(row));
+export function claudeMcpSignin(pane: string): ClaudeMcpSignin | null {
+  const all = claudeRows(pane);
+  const rows = all.slice(Math.max(0, all.length - 24));
+  let q = -1;
+  for (let i = rows.length - 1; i >= 0; i--) if (MCP_SIGNIN_QUESTION_START.test(rows[i]!)) { q = i; break; }
+  if (q < 0) return null;
+  // The question, its wrapped rows joined, up to the row ending in "now?" (at most 4 rows).
+  let text = "", end = -1;
+  for (let i = q; i < Math.min(rows.length, q + 4); i++) {
+    const cell = mcpCell(rows[i]!, MCP_SIGNIN_CONT_ROW);
+    if (cell === null) break;
+    text = text ? `${text} ${cell}` : cell;
+    if (/ now\?$/.test(text)) { end = i; break; }
+  }
+  if (end < 0) return null;
+  text = text.replace(/\s+/g, " ");
+  let variant: ClaudeMcpSignin["variant"] | null = null, server = "";
+  for (const v of ["signin", "stepup"] as const) {
+    const m = MCP_SIGNIN_QUESTION_FULL[v].exec(text);
+    if (m) { variant = v; server = m[1]!.trim(); break; }
+  }
+  if (!variant || !server) return null;
+  // The next non-blank row is the affirmative option row; its label may wrap onto the following row.
+  let o = end + 1;
+  while (o < rows.length && rows[o]!.trim() === "") o++;
+  if (o >= rows.length) return null;
+  const label = mcpCell(rows[o]!, MCP_SIGNIN_OPTION_ROW);
+  if (label === null) return null;
+  const want = variant === "signin" ? `Sign in to "${server}"` : "Re-authenticate in browser";
+  let last = o;
+  if (label !== want) {
+    const next = o + 1 < rows.length ? mcpCell(rows[o + 1]!, MCP_SIGNIN_CONT_ROW) : null;
+    // Word-wrapped (a space at the break) or, for a long server name, broken inside the word.
+    if (next === null || (`${label} ${next}` !== want && `${label}${next}` !== want)) return null;
+    last = o + 1;
+  }
+  if (rows.slice(last + 1).some(row => /^[ \t]*[❯>][ \t]*$/.test(row) || MCP_SIGNIN_QUESTION_START.test(row))) return null;
+  return { variant, server, question: text, identity: `claude-mcp-signin\n${variant}\n${server}\n${text}` };
 }
+export const claudeMcpSigninActive = (pane: string): boolean => claudeMcpSignin(pane) !== null;
 /**
  * The person's way out on Needs you: Skip, which presses Esc (a Claude dialog's cancel: the tool call fails, as its decline
- * says, and the agent carries on). Never Enter (that signs in). The question is the modal's own question line.
+ * says, and the agent carries on). Never Enter (that signs in). The question is the modal's own question.
  */
 export function claudeMcpSigninSkipCard(pane: string): RemoteQuestionCard | null {
-  if (pane.length > SELECTION_REQUEST_MAX || !claudeMcpSigninActive(pane)) return null;
-  const rows = claudeRows(pane);
-  const tail = rows.slice(Math.max(0, rows.length - 20)).join("\n");
-  const q = MCP_SIGNIN_QUESTION.exec(tail);
-  if (!q) return null;
-  const line = tail.slice(q.index).split(/\?/)[0]!;
-  const question = `${line.replace(/\s+/g, " ").trim()}?`;
-  if (/[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(question)) return null;
+  if (pane.length > SELECTION_REQUEST_MAX) return null;
+  const m = claudeMcpSignin(pane);
+  if (!m || /[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(m.question)) return null;
   return {
-    kind: "question", identity: `claude-mcp-signin\n${question}`, title: "Claude Code", question, page: "options",
+    kind: "question", identity: m.identity, title: "Claude Code", question: m.question, page: "options",
     options: [{ n: 1, title: t("claude.mcp_signin.skip"), recommended: false, description: null, submitKey: "Escape" }],
     freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
   };
 }
 /** The server the modal names (`"authsrv" needs you to sign in …` → "authsrv"); null when it is not on screen. */
-export function claudeMcpSigninServer(pane: string): string | null {
-  if (!claudeMcpSigninActive(pane)) return null;
-  const rows = claudeRows(pane);
-  return MCP_SIGNIN_QUESTION.exec(rows.slice(Math.max(0, rows.length - 20)).join("\n"))?.[1]?.trim() || null;
-}
+export const claudeMcpSigninServer = (pane: string): string | null => claudeMcpSignin(pane)?.server ?? null;
 /** Pre-filter only (anywhere in the pane, wrap-tolerant); claudeMcpToolPrompt decides. */
 export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/;
 export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
@@ -2626,6 +2659,7 @@ export class ClaudePaneDetectors {
       {
         pattern: CLAUDE_MCP_SIGNIN_PATTERN,
         isActive: claudeMcpSigninActive,
+        requestIdentity: pane => claudeMcpSignin(pane)?.identity ?? null,
         keys: [],
         holdOnly: true,
         blocksDelivery: true,
