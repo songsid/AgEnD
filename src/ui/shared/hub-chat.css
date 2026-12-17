@@ -44,6 +44,17 @@
 .hub-room-page .composer-row .hub-room-hint { display: inline; white-space: normal; }
 /* The room composer's fixed hint and @all bar wrap without leaving a lone word on the last line. */
 .hub-room-hint, .hub-room-allbar { text-wrap: pretty; }
+/* Keep a room event and its time together. Untimed progress and actions keep their own layout. */
+.hub-room-page .msg.status-line:has(> .meta .time[data-ts]) { display: flex; flex-direction: row; gap: var(--s-2); align-items: baseline; }
+.hub-room-page .msg.status-line > .meta { margin: 0; flex: none; }
+.hub-room-page .msg.status-line > .body { min-width: 0; }
+.hub-room-page .msg.status-line:has(.hub-membership) > .meta { display: none; }
+.hub-membership { border-inline-start: 2px solid var(--border); padding-inline-start: var(--s-3); }
+.hub-membership summary { cursor: pointer; color: var(--text-2); }
+.hub-membership ol { margin: var(--s-1) 0 0; padding: 0; list-style: none; }
+.hub-membership li { display: flex; gap: var(--s-2); align-items: baseline; overflow-wrap: anywhere; }
+.hub-membership .time { font-size: var(--fs-xs); }
+@media (pointer: coarse) { .hub-membership summary { line-height: var(--tap); } }
 /* A question's folded answers: a left-aligned link under the last one shown (Lumen), not a centred line. */
 .hub-room-page .msg.status-line:has(.st-action) .st-text { display: none; }
 .hub-room-page .msg.status-line:has(.st-action) .body { justify-content: flex-start; }

@@ -1055,3 +1055,20 @@ describe("Hub message motion (#5242)", () => {
     } finally { delete (MiniElement.prototype as any).animate; restore(); }
   });
 });
+
+it.each([["en", "Membership updates (2)"], ["zh-TW", "成員異動（2）"]])("groups only consecutive routine joins and preserves names and times (%s)", (lang, label) => {
+  i18n.setLang(lang, { store: false });
+  const messages = ["member-joined", "member-joined", "admin-joined", "member-joined", "purpose-changed", "member-joined"]
+    .map((kind, i) => ({ id: String(i), at: Date.now() + i * 60000, author: { kind: "system" },
+      system: { kind, name: "<guest" + i + ">", purpose: "Design" } }));
+  const rows = thread.toThreadMessages(messages, { ids: new Map() });
+  expect(rows).toHaveLength(5);
+  const card = thread.membershipCard(rows[0]);
+  expect(card).toContain("<summary>" + label + "</summary>");
+  expect(card).toMatch(/&lt;guest0&gt;.*&lt;guest1&gt;/);
+  expect(card.match(/<time /g)).toHaveLength(2);
+  expect(rows[1].text).toContain("<guest2>");
+  expect(rows[3].text).toContain("Design");
+  for (const row of rows.slice(1)) expect(thread.membershipCard(row)).toBe("");
+  expect(thread.toThreadMessages(messages, { ids: new Map(), direct: true })).toHaveLength(6);
+});
