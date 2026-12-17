@@ -3671,9 +3671,10 @@ program
   .description("Export configuration for migration to another device")
   .argument("[output]", "Output file path")
   .option("--full", "Include all instance data (not just config)")
-  .action(async (output?: string, opts?: { full?: boolean }) => {
+  .option("--restore", "Back up Fleet state, sign-ins, secrets and each agent's current conversation. Stop the Fleet and its CLIs first.")
+  .action(async (output?: string, opts?: { full?: boolean; restore?: boolean }) => {
     const { exportConfig } = await import("./export-import.js");
-    await exportConfig(DATA_DIR, output, opts?.full ?? false);
+    await exportConfig(DATA_DIR, output, opts?.full ?? false, opts?.restore);
   });
 
 program
