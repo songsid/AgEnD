@@ -1,7 +1,7 @@
 /** #5369. Named-link transport for personal assistant reply notices and opt-in #5422 message transport. */
 import { attachments, FleetMailbox, Occupied, type Send } from "./connect/assistant-mailbox.js";
 import { occupiedMessage } from "./connect/assistant-occupied.js";
-import { decodeMessage, encodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL, type AssistantMailbox } from "./connect/assistant-messages.js";
+import { decodeMessage, encodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL, type AssistantMailbox, type AssistantRequest } from "./connect/assistant-messages.js";
 import { assistantLog, type AssistantLog, type AssistantReason } from "./connect/diagnostics.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -36,6 +36,7 @@ interface Session {
 }
 interface Host {
   enableMailbox?: boolean;
+  dispatch?: (owner: MuseDoorTokenRecord, request: AssistantRequest, current: () => boolean) => ReturnType<AssistantMailbox["receive"]>;
   uploadLimits?: () => import("./web-upload.js").UploadLimits;
   mailbox?: AssistantMailbox;
   assistantLogger?: AssistantLog;
@@ -84,6 +85,13 @@ export class MuseDoorStream {
     if (host.enableMailbox) this.fleetMailbox = new FleetMailbox(host.home,
       id => !!museDoorAuthority(this.tokens, id, host.bindingOk), Date.now,
       id => !this.tokens.list().some(record => record.id === id && !record.revokedAt));
+    if (this.fleetMailbox) this.fleetMailbox.dispatch = async (id, request, current) => {
+      const owner = museDoorAuthority(this.tokens, id, host.bindingOk);
+      if (!owner || !host.dispatch || !current()) return "refused";
+      const outcome = await host.dispatch(owner, request, current).catch(() => "uncertain" as const);
+      assistantLog(host.assistantLogger, "request", { outcome, bytes: request.files.reduce((n, f) => n + f.data.length, 0) });
+      return outcome;
+    };
   }
 
   private prune() {

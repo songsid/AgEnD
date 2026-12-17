@@ -1317,6 +1317,12 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     await this.editButtons(Number(chatId), Number(messageId), { reply_markup: { inline_keyboard: telegramPollKeyboard(poll, Date.now()) } });
   }
 
+  async sendAssistantFile(chatId: string, threadId: string | undefined, caption: string, data: Buffer, name: string): Promise<SentMessage> {
+    const msg = await this.bot.api.sendDocument(Number(chatId), new InputFile(data, name),
+      { ...threadOptions(threadId), caption });
+    return { messageId: String(msg.message_id), chatId, threadId };
+  }
+
   async sendFile(chatId: string, filePath: string, opts?: SendOpts): Promise<SentMessage> {
     const threadId = opts?.threadId;
     const ext = extname(filePath).toLowerCase();

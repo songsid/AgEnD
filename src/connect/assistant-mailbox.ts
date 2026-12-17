@@ -6,7 +6,7 @@ import { basename, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { INBOX_RETAIN, INBOX_TTL, type InboxPosition } from "../muse-door-inbox.js";
 import { sniffUpload, type UploadLimits } from "../web-upload.js";
-import { decodeMessage, encodeMessage, MESSAGE_BYTES, type AssistantDelivery, type AssistantMailbox } from "./assistant-messages.js";
+import { decodeMessage, encodeMessage, type AssistantRequest, MESSAGE_BYTES, type AssistantDelivery, type AssistantMailbox } from "./assistant-messages.js";
 
 export const STORE_BYTES = 100 * 1024 * 1024;
 export function openStore(dir: string, name: string) {
@@ -72,6 +72,7 @@ export class Occupied extends Error {}
 
 export class FleetMailbox implements AssistantMailbox {
   private store?: DatabaseSync;
+  dispatch?: AssistantMailbox["receive"];
   constructor(private home: string, private authorized: (token: string) => boolean, private now = Date.now, private revoked: (token: string) => boolean = () => false) {}
   private get db() {
     if (!this.store) {
@@ -79,6 +80,7 @@ export class FleetMailbox implements AssistantMailbox {
       db.exec(`
         CREATE TABLE IF NOT EXISTS recipient(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT,epoch TEXT,high INTEGER,ack INTEGER);
         CREATE TABLE IF NOT EXISTS message(seq INTEGER PRIMARY KEY,ts INTEGER,frame BLOB);
+        CREATE TABLE IF NOT EXISTS outbound(id TEXT PRIMARY KEY, hash TEXT NOT NULL, ts INTEGER NOT NULL, outcome TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS receipt(id TEXT PRIMARY KEY, hash TEXT, seq INTEGER, ts INTEGER);
       `);
       this.store = db;
@@ -87,7 +89,7 @@ export class FleetMailbox implements AssistantMailbox {
   }
   close() { this.store?.close(); this.store = undefined; }
   private feed() { return this.db.prepare("SELECT * FROM recipient").get() as unknown as Feed | undefined; }
-  private clear() { this.db.exec("DELETE FROM message; DELETE FROM receipt; DELETE FROM recipient"); }
+  private clear() { this.db.exec("DELETE FROM message; DELETE FROM outbound; DELETE FROM receipt; DELETE FROM recipient"); }
   forget(token: string) {
     transaction(this.db, () => { if (this.feed()?.token === token) this.clear(); });
   }
@@ -151,6 +153,22 @@ export class FleetMailbox implements AssistantMailbox {
   acknowledge(token: string, p: InboxPosition) {
     this.db.prepare("UPDATE recipient SET ack=max(ack,?) WHERE token=? AND epoch=? AND high>=?").run(p.after, token, p.epoch, p.after);
   }
-  // Reverse posting is intentionally unavailable until the destination checks land.
-  async receive() { return "refused" as const; }
+  /** Persist an uncertain outcome before handoff. A crash or disconnect never
+   * causes an automatic second send. IDs are scoped to the enrolled token. */
+  async receive(token: string, request: AssistantRequest, current: () => boolean) {
+    const valid = () => current() && this.authorized(token) && this.feed()?.token === token;
+    if (!this.dispatch || !valid()) return "refused" as const;
+    const hash = createHash("sha256").update(encodeMessage(request)).digest("hex");
+    const prior = transaction(this.db, () => {
+      this.db.prepare("DELETE FROM outbound WHERE ts<=?").run(this.now() - INBOX_TTL);
+      const row = this.db.prepare("SELECT hash,outcome FROM outbound WHERE id=?").get(request.id);
+      if (row) return row.hash === hash ? row.outcome as "accepted" | "uncertain" | "refused" : "refused";
+      if (Number(this.db.prepare("SELECT count(*) AS n FROM outbound").get()?.n) >= INBOX_RETAIN) return "refused";
+      this.db.prepare("INSERT INTO outbound VALUES(?,?,?,'uncertain')").run(request.id, hash, this.now());
+    });
+    if (prior) return prior;
+    const result = await this.dispatch(token, request, valid).catch(() => "uncertain" as const);
+    if (valid()) this.db.prepare("UPDATE outbound SET outcome=? WHERE id=? AND hash=?").run(result, request.id, hash);
+    return result;
+  }
 }

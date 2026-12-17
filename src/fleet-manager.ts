@@ -16031,6 +16031,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.shuttingDown) throw new Error("inbox-unavailable");
     return this.assistantStream ??= new MuseDoorStream({
       enableMailbox: true,
+      dispatch: async (owner, request, current) => {
+        const { deliverAssistantRequest } = await import("./connect/assistant-post.js");
+        return deliverAssistantRequest(this, owner, request, current);
+      },
       uploadLimits: () => uploadLimits(this.fleetConfig?.web, { publicLink: true }),
       assistantLogger: this.logger,
       home: this.dataDir,
