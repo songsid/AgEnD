@@ -3666,14 +3666,20 @@ program
   });
 
 // === Export / Import ===
+function archiveCommandError(error: unknown): void {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}
+
 program
   .command("export")
   .description("Export configuration for migration to another device")
   .argument("[output]", "Output file path")
   .option("--full", "Include all instance data (not just config)")
-  .action(async (output?: string, opts?: { full?: boolean }) => {
+  .option("--restore", "Back up Fleet state, sign-ins, secrets and each agent's current conversation. Stop the Fleet and its CLIs first.")
+  .action(async (output?: string, opts?: { full?: boolean; restore?: boolean }) => {
     const { exportConfig } = await import("./export-import.js");
-    await exportConfig(DATA_DIR, output, opts?.full ?? false);
+    await exportConfig(DATA_DIR, output, opts?.full ?? false, opts?.restore).catch(archiveCommandError);
   });
 
 program
@@ -3682,7 +3688,7 @@ program
   .argument("<file>", "Path to export tarball")
   .action(async (file: string) => {
     const { importConfig } = await import("./export-import.js");
-    await importConfig(DATA_DIR, file);
+    await importConfig(DATA_DIR, file).catch(archiveCommandError);
   });
 
 // === Quick management commands ===

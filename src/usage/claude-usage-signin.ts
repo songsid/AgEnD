@@ -27,6 +27,7 @@ export const USAGE_SIGNIN_CHECK_MS = 2 * MIN;
 export const USAGE_SIGNIN_ENDS_SOON_MS = 3 * DAY;
 /** The agents' statusline reading counts as fresh this long (statusline-usage.ts STATUSLINE_MAX_AGE_MS). */
 export const USAGE_SIGNIN_STATUSLINE_FRESH_MS = 60 * MIN;
+export const CLAUDE_USAGE_PROFILE_FOLDER = "claude-code-usage";
 const SETTINGS_FILE = "claude-usage-signin.json";
 
 /** The status and logout commands. Manual renewal reuses the fixed keep-alive fallback. */
@@ -37,7 +38,7 @@ export const USAGE_SIGNIN_ARGS = Object.freeze({
 
 /** The folder that holds every usage sign-in. */
 export function claudeUsageSigninRoot(agendHome: string): string {
-  return join(resolve(agendHome), "credential-profiles", "claude-code-usage");
+  return join(resolve(agendHome), "credential-profiles", CLAUDE_USAGE_PROFILE_FOLDER);
 }
 
 /** A profile's usage sign-in dir, or null for a name that is not a credential profile's. */
