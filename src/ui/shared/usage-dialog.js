@@ -133,6 +133,12 @@ function keepWait(previous, next) {
 function ReadDetails({ row, wait, reveal, notice }) {
   const r = row.read;
   if (!r) return null;
+  // A passive read never opens a healthy row. Manual results share the
+  // account notice's six-second lifetime, including a refresh of all rows.
+  const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
+    (!row.metrics?.length && !row.unlimited) || r.reason === "expired" ||
+    ["failed", "empty", "saved"].includes(r.result);
+  if (!problem && !reveal) return null;
   const source = r.source === "none" ? "" : t("usagePanel." + r.source);
   const result = notice === "usagePanel.newRecord" ? "read" : notice === "usagePanel.unchanged" ? "unchanged"
     : r.result === "waiting" ? (wait ? r.reason : "noReading")
@@ -606,7 +612,10 @@ export function UsageBody({ owner }) {
             (notice.renewal !== "view.usageStillPending" || row.via !== "usage-signin" || row.stale);
         })));
         if (force) for (const row of d.providers) {
-          if (["record", "unchanged", "read"].includes(row.read?.result)) {
+          if (["waiting", "busy"].includes(row.read?.result)) {
+            // The receipt itself carries the countdown or busy state.
+            updateRow(row.id, { message: null, reading: readingKey(row) });
+          } else if (["record", "unchanged", "read"].includes(row.read?.result)) {
             updateRow(row.id, refreshNotice({ updated: row.read.result === "read" }, row,
               data?.providers.find(p => p.id === row.id)));
           }

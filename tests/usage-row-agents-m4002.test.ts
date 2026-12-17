@@ -628,14 +628,15 @@ it.each([["en", true], ["zh-TW", false]] as const)("shows separate local clocks 
     } };
     const p = await mount(lang, compact, INSTANCES, [a]);
     const details = () => p.root.querySelector(".u-read-details")!.textContent!;
-    expect(details()).toContain(en ? "Agent status line" : "Agent 狀態列");
-    expect(details()).toContain(en ? "Last successful service check —" : "上次成功查詢服務的時間 —");
+    expect(p.root.querySelector(".u-read-details")).toBeNull();
     const post = vi.fn(async () => ({ ok: true, json: async () => ({
       providers: [{ ...a, read: { ...a.read, result: "waiting", reason: "rate", retryAt: new Date(start + 3000).toISOString() } }],
       result: "renewed", retryAfterSec: 3,
     }) }));
     (globalThis as any).fetch = post;
     fire(p.root.querySelector(".u-account-renew button")!, "click"); await settle(20);
+    expect(details()).toContain(en ? "Agent status line" : "Agent 狀態列");
+    expect(details()).toContain(en ? "Last successful service check —" : "上次成功查詢服務的時間 —");
     expect(details()).toContain(en ? "Requested" : "要求時間");
     expect(details()).toContain(en ? "Recorded" : "紀錄時間");
     expect(details()).toContain("15:14");
@@ -706,6 +707,7 @@ it("a manual batch compares each service reading and replaces earlier notices wh
   await press();
   expect(p.root.textContent).toContain("Checked just now. Usage is unchanged.");
   expect(p.root.textContent).toContain("Usage updated.");
+  expect(p.root.querySelectorAll(".u-read-details")).toHaveLength(2);
   rows = [a, changed].map(row => ({ ...row, read: { ...read, result: "waiting", reason: "cooldown", retryAt: new Date(Date.now() + 25000).toISOString() } }));
   await press();
   expect(p.root.textContent).toContain("Waiting between refreshes");
@@ -724,4 +726,60 @@ it.each([true, false])("keeps an idle default visible and refreshable alongside 
   await settle(20);
   expect(JSON.parse(post.mock.calls[0]![1].body)).toEqual({ id: "codex" });
   expect(p.root.textContent).toContain("Usage updated.");
+});
+
+describe("source and result visibility", () => {
+  const read = { source: "service", result: "read", serviceAt: "2026-12-17T08:00:00Z" };
+  const healthy = { ...PROVIDERS[3]!, read };
+  it.each([
+    ["Codex 401", { status: "error", metrics: [], error: "Refresh the login.", read: { ...read, result: "failed" } }, "Refresh the login."],
+    ["empty", { metrics: [], hint: "Waiting for a reply.", read: { source: "none", result: "empty" } }, "Waiting for a reply."],
+    ["cached", { stale: true, hint: "Last known numbers." }, "Last known numbers."],
+    ["expired", { stale: true, staleCause: "expired", cachedAt: read.serviceAt, hint: "Reconnect this account.", read: { ...read, result: "saved", reason: "expired" } }, "Reconnect this account."],
+    ["failed sign-in", { status: "no-credentials", metrics: [], hint: "Sign in first." }, "Sign in first."],
+  ] as const)("keeps %s advice", async (_, changes, advice) => {
+    const p = await mount("en", false, INSTANCES, [{ ...healthy, ...changes }]);
+    expect(p.root.querySelector(".u-read-details")?.textContent).toContain(advice);
+  });
+
+  it("keeps a failed reading visible past feedback and hides it on passive recovery", async () => {
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const p = await mount("en", true, INSTANCES, [healthy]);
+      let row: unknown = { ...healthy, read: { ...read, result: "failed", reason: "expired" } };
+      (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ providers: [row] }) });
+      fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20);
+      const end = timers.mock.calls.find(([, ms]) => ms === 6000)![0] as () => void;
+      end(); await settle(20);
+      expect(p.root.querySelector(".u-read-details")?.textContent).toContain("Couldn’t read usage");
+      row = healthy;
+      const poll = intervals.mock.calls.find(([, ms]) => ms === 60_000)![0] as () => void;
+      poll(); await settle(20);
+      expect(p.root.querySelector(".u-read-details")).toBeNull();
+    } finally { intervals.mockRestore(); timers.mockRestore(); }
+  });
+
+  it.each([true, false])("shows only the refreshed account for six seconds, compact=%s", async compact => {
+    const rows = [healthy, { ...PROVIDERS[4]!, read }, { ...PROVIDERS[0]!, metrics: [], unlimited: true, read }];
+    const p = await mount("en", compact, INSTANCES, rows);
+    const details = () => p.root.querySelectorAll(".u-read-details");
+    expect(details()).toHaveLength(0);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      (globalThis as any).fetch = async (_: string, init: any) => ({ ok: true, json: async () => ({
+        providers: rows.filter(row => row.id === JSON.parse(init.body).id), updated: true,
+      }) });
+      const press = async () => { fire(p.root.querySelector(".u-account-refresh")!, "click"); await settle(20); };
+      await press();
+      expect(details()).toHaveLength(1);
+      await press();
+      const ends = timers.mock.calls.filter(([, ms]) => ms === 6000).map(([fn]) => fn as () => void);
+      expect(ends).toHaveLength(2);
+      ends[0]!(); await settle(20);
+      expect(details()).toHaveLength(1);
+      ends[1]!(); await settle(20);
+      expect(details()).toHaveLength(0);
+    } finally { timers.mockRestore(); }
+  });
 });
