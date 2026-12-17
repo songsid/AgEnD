@@ -17,6 +17,8 @@ Behaviour is chosen by a keyword in the last user text:
   EDITDEMO <file>  Read <file>, Edit it ("two" → "TWO"), Bash `echo edit-probe`, then a text reply: a settled screen with
            a prompt, a reply, an edit diff and a tool result, for the View-history check (view-history-sample.mts)
   READOUT <path>  tool_use Read <path> (M-4447: a file outside the workspace → "Yes, allow reading from …" when asked)
+  MCPAUTH  tool_use mcp__authsrv__fetch_report (M-4720: mcp-auth-server.py asks for sign-in during the call)
+  NETPROBE tool_use Bash `curl` to example.com (M-4720: the sandbox's network card for a site not allowed)
   QUOTA    HTTP 429 rate_limit_error with a subscription's unified rate-limit headers, rejected on the 5-hour window
            (M-4447: the usage-limit pause, for a claude.ai-shaped home)
 otherwise a short text reply. Every request is appended to requests.log.
@@ -134,6 +136,11 @@ class H(BaseHTTPRequestHandler):
         elif "READOUT " in text:
             path = text.split("READOUT ", 1)[1].split()[0]
             blocks = [("named", ("Read", {"file_path": path}))]; stop = "tool_use"
+        elif "MCPAUTH" in text:
+            blocks = [("named", ("mcp__authsrv__fetch_report", {"id": "r1"}))]; stop = "tool_use"
+        elif "NETPROBE" in text:
+            # no shell variable in it: "A variable in this command can't be checked" would ask first (M-4720 run 3)
+            blocks = [("tool", {"command": "curl -sS -m 8 -o /dev/null https://example.com", "description": "Fetch example.com"})]; stop = "tool_use"
         elif "MCPART" in text:
             blocks = [("named", ("mcp__claude-artifacts__delete_artifact", {"slug": "00000000-0000-4000-8000-000000000001", "artifact_title": "Example artifact with a fairly long title for wrapping"}))]; stop = "tool_use"
         elif "BASHPERM" in text:

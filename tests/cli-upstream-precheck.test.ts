@@ -362,6 +362,44 @@ describe("precheck.py's verdict", () => {
     const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`));
     expect([r.verdict, /to look at[^\n]*: 1/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
+  for (const encoding of ["utf8", "utf16le"] as const) {
+    it(`M-4721: adding a question mark or answer choices changes the dialog (${encoding})`, () => {
+      const prefix = Buffer.from(committed().backends.claude!.literals.map(l => l.text).join("\0") + pad(3000));
+      const d = scratch(), old = join(d, "old.bin"), next = join(d, "new.bin");
+      const compare = (before: string, after: string) => {
+        writeFileSync(old, Buffer.concat([prefix, Buffer.from(before, encoding), Buffer.alloc(4)]));
+        writeFileSync(next, Buffer.concat([prefix, Buffer.from(after, encoding), Buffer.alloc(4)]));
+        return spawnSync("python3", ["-I", PRECHECK, "claude", old, next], { encoding: "utf8" }).stdout.trim();
+      };
+      for (const [action, choices] of [["Sign in now", "(y/n)"], ["Install now", "(y/n)"], ["Retry now", "(Y/n)"]] as const) {
+        const question = action + "?", full = question + " " + choices;
+        expect.soft(compare(action, question), action).toMatch(/PRECHECK: MAJOR$/);
+        const added = compare(question, full);
+        expect.soft(added, full).toMatch(/PRECHECK: MAJOR$/);
+        expect.soft(added).toContain(JSON.stringify(full));
+        expect.soft(compare(question, pad(150) + question)).toMatch(/PRECHECK: NONE$/);
+      }
+      expect(compare("Sign in now.", "Sign in now. Need help?")).toMatch(/PRECHECK: NONE$/);
+    });
+  }
+  it("M-4721: the MCP sign-in question is MAJOR only when new, even far from a literal", () => {
+    const prompt = '"X" needs you to sign in to use this tool. Sign in now?';
+    const d = scratch(), before = join(d, "before"), after = join(d, "after"), manifest = manifestFile(d);
+    writeFileSync(before, OLD);
+    writeFileSync(after, OLD + pad(2000) + prompt);
+    const r = run(before, after, manifest);
+    expect(r.verdict).toBe("PRECHECK: MAJOR");
+    expect(r.out).toContain('"Sign in now?"');
+    expect(r.out).toContain("new dialog-shaped strings 1");
+    writeFileSync(before, OLD + pad(1000) + prompt);
+    expect(run(before, after, manifest).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4721: short action questions count, plain sign-in advice does not", () => {
+    for (const q of ["Sign in to the server?", "Install as a service now?", "Retry now?"]) {
+      expect(pair(OLD + pad(2000) + q).verdict, q).toBe("PRECHECK: MAJOR");
+    }
+    expect(pair(OLD + pad(2000) + "Sign in now. Need help?").verdict).toBe("PRECHECK: NONE");
+  });
   it("M-4652: a new dialog-shaped string far from every known literal is MAJOR too (set-based, position-free)", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
     expect([r.verdict, /dialog-shaped string\(s\) new to the release/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
