@@ -842,6 +842,7 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
 It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
 it; guests and agents can't update.
+In **Needs you**, an admin can **Dismiss** a failed update. The warning clears automatically when AgEnD is running the target version.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."
@@ -863,7 +864,8 @@ it; guests and agents can't update.
   it waits for. Update now asks once. Non-admins are told privately; the buttons stay. Web-only fleet: no chat card.
 - **`/update now`** in a chat (fleet admin) updates at once, after the machine checks. Bare `/update` checks and says
   where it stands with the card (a web chat: in a dialog; on a phone the top line hides while that dialog or its
-  Update now question is open and returns on close; a desktop keeps it). Progress:
+  Update now question is open and returns on close; a desktop keeps it).
+  If AgEnD can't confirm the update status, try `/update` again in a moment. Progress:
   **Step *n* of 4** — preparing, downloading and installing, installed and restarting, starting ("Closing this page does not affect the update."). A failure says why (**the update source
   could not be reached** / **no permission to install** / **did not finish**), whether anything changed ("AgEnD is still
   v*X*; nothing was changed."), with **Try again** and **See the full log**. After it: **AgEnD is updated to v*X*** ·

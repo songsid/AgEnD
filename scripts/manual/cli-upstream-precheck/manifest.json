@@ -1782,6 +1782,150 @@
      "file": "src/selection-card.ts",
      "line": 46,
      "symbol": "SHELL_TITLE"
+    },
+    {
+     "text": "Use with Builder ID",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with GitHub",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with Google",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with Your Organization",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Claude account with subscription · Pro, Max, Team, or Enterprise",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 61,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Anthropic Console account · API usage billing",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 62,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "3rd-party platform · Amazon Bedrock, Microsoft Foundry, Google Vertex AI",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 63,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "unsupported_prompt",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 65,
+     "symbol": "menu.reason"
+    },
+    {
+     "text": "builder_id",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 76,
+     "symbol": "menu.choices"
+    },
+    {
+     "text": "third_party",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 76,
+     "symbol": "menu.choices"
+    },
+    {
+     "text": "Already logged in, please logout",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 117,
+     "symbol": "structuredSignInPrompt.reason"
+    },
+    {
+     "text": "provider_rejected",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 117,
+     "symbol": "structuredSignInPrompt.reason"
+    },
+    {
+     "text": "relogin_required",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 117,
+     "symbol": "structuredSignInPrompt.reason"
+    },
+    {
+     "text": "Invalid code",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 119,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "Enter your work email or start URL",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 127,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "start_url",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 127,
+     "symbol": "structuredSignInPrompt.phase"
+    },
+    {
+     "text": "Enter Start URL",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 128,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "Enter Region",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 129,
+     "symbol": "structuredSignInPrompt"
     }
    ]
   },
@@ -5288,6 +5432,150 @@
      "file": "src/login-flows.ts",
      "line": 268,
      "symbol": "LOGIN_FLOWS.kiro-cli.failures.pattern"
+    },
+    {
+     "text": "Use with Builder ID",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with GitHub",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with Google",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Use with Your Organization",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 59,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Claude account with subscription · Pro, Max, Team, or Enterprise",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 61,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "Anthropic Console account · API usage billing",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 62,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "3rd-party platform · Amazon Bedrock, Microsoft Foundry, Google Vertex AI",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 63,
+     "symbol": "menu.labels"
+    },
+    {
+     "text": "unsupported_prompt",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 65,
+     "symbol": "menu.reason"
+    },
+    {
+     "text": "builder_id",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 76,
+     "symbol": "menu.choices"
+    },
+    {
+     "text": "third_party",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 76,
+     "symbol": "menu.choices"
+    },
+    {
+     "text": "provider_rejected",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 117,
+     "symbol": "structuredSignInPrompt.reason"
+    },
+    {
+     "text": "relogin_required",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 117,
+     "symbol": "structuredSignInPrompt.reason"
+    },
+    {
+     "text": "Invalid code",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 119,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "Enter your work email or start URL",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 127,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "start_url",
+     "kind": "string",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 127,
+     "symbol": "structuredSignInPrompt.phase"
+    },
+    {
+     "text": "Enter Start URL",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 128,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "Enter Region",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 129,
+     "symbol": "structuredSignInPrompt"
+    },
+    {
+     "text": "Paste code here if prompted",
+     "kind": "regex",
+     "surface": "onboarding",
+     "file": "src/structured-signin.ts",
+     "line": 133,
+     "symbol": "structuredSignInPrompt"
     }
    ]
   },

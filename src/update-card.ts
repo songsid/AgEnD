@@ -13,7 +13,7 @@ import { atomicWriteFileSync } from "./atomic-write.js";
 import { IdleUpdateQueue, IDLE_UPDATE_MIGRATION, type IdleUpdate, type IdleUpdateLaunch } from "./update-idle.js";
 import { compareSemver, installedChannel } from "./update-check.js";
 import { formatFleetTime } from "./tz-utils.js";
-import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { updateMarkerState, readUpdateProgress } from "./update-marker.js";
 import { inUpdatePause, resolveUpdates, type ResolvedUpdates, type UpdatesSettings } from "./update-settings.js";
 
 export const NOT_NOW_MS = 7 * 24 * 60 * 60_000;
@@ -50,6 +50,7 @@ export type UpdateCardChannel = "alpha" | "beta" | "stable";
 export type UpdateFailCause = "network" | "permission" | "other";
 
 export interface UpdateCardView {
+  failureId?: string;
   version: string;
   channel: UpdateCardChannel;
   installable: boolean;
@@ -73,6 +74,7 @@ export interface UpdateOfferInput {
 }
 
 export interface UpdateAnswerBody {
+  failureId?: unknown;
   action?: unknown;
   confirm?: unknown;
   at?: unknown;
@@ -169,6 +171,8 @@ export function updateOfferReply(card: UpdateCardView | null, current: string | 
   }
 }
 
+type CardMarker = { startedAt: number; stage: string; version?: string; operation?: string; cause?: UpdateFailCause };
+
 export class UpdateOfferCard {
   private readonly db: Database.Database;
   private readonly queue: IdleUpdateQueue;
@@ -177,6 +181,8 @@ export class UpdateOfferCard {
   /** Cancel/retarget notifies the queue; ignore that echo so it cannot overwrite the card mid-update. */
   private quiet = 0;
   private timer?: ReturnType<typeof setTimeout>;
+  // Bind a dismissal to this failure, even across retries of the same version.
+  private readonly failureIds = new WeakMap<StoredCard, string>();
   private readonly answers = new Map<string, Promise<UpdateAnswerResult>>();
   /** M-3964: a run that began before this is a previous process's. */
   private readonly openedAt: number;
@@ -205,6 +211,7 @@ export class UpdateOfferCard {
     if (pending && pending.state !== "updating" && !this.isNewer(pending.version)) this.queue.cancel(pending.id, "owner");
     this.reconcileIdleClaim();
     this.settleLeftoverRun();
+    this.clearResolvedFailure();
   }
 
   close(): void {
@@ -219,6 +226,17 @@ export class UpdateOfferCard {
       const current = this.deps.currentVersion();
       return !!current && (compareSemver(version, current) ?? 0) > 0;
     } catch { return false; }
+  }
+
+  // Only the version loaded by this process proves that a manual install has taken effect.
+  private clearResolvedFailure(): void {
+    const card = this.stored;
+    if (card?.state !== "failed" || !card.version) return;
+    try {
+      if (this.deps.currentVersion() !== card.version) return;
+    } catch { return; }
+    this.stored = null;
+    this.save();
   }
 
   // A restart can precede the next registry check by an hour. Keep active runs and their outcomes.
@@ -289,23 +307,35 @@ export class UpdateOfferCard {
    * M-3964: an unpinned run installs the newest on the install's line, which can be newer than the version the card was
    * labelled with (an update check from hours ago). The marker names what was installed; the card settles with it.
    */
-  noteMarker(marker: { startedAt: number; stage: string; version?: string; operation?: string; cause?: UpdateFailCause } | null): void {
+  noteMarker(marker: CardMarker | null): void {
     if (!marker || marker.operation === "full-restart") return;
     if (marker.stage !== "complete" && marker.stage !== "failed") return;
     const card = this.stored;
     if (card?.state !== "updating") return;
     if (card.runAt !== undefined && marker.startedAt + 2_000 < card.runAt) return;
     if (card.runAt === undefined && marker.version && card.version && marker.version !== card.version) return;
-    this.settleRunning(marker.stage === "complete"
-      ? { state: "done", ...(marker.version ? { version: marker.version } : {}) }
-      : { state: "failed", cause: marker.cause ?? "other", rolledBack: false });
+    this.settleRunning({
+      state: marker.stage === "complete" ? "done" : "failed",
+      version: marker.version,
+      cause: marker.cause,
+    });
+  }
+
+  /** Bare /update can be the first reader since launch. Never settle another queue's claim. */
+  reconcileChatRun(marker: CardMarker | null): void {
+    const card = this.stored;
+    if (card?.state !== "updating" || card.owner === "hub" || card.queueId || this.deps.externalBusy()) return;
+    this.noteMarker(marker);
+    // A missing receipt can also belong to this process. Keep the first-marker grace period.
+    this.settleLeftoverRun(true);
   }
 
   settleRunning(outcome: { state: "done" | "failed"; cause?: UpdateFailCause; rolledBack?: boolean; version?: string }): void {
     if (this.stored?.state !== "updating") return;
+    const version = outcome.version || this.stored.version;
     this.stored = outcome.state === "done"
-      ? { ...this.stored, state: "done", owner: "local", ...(outcome.version ? { version: outcome.version } : {}) }
-      : { ...this.stored, state: "failed", owner: "local", failed: { cause: outcome.cause ?? "other", rolledBack: outcome.rolledBack === true } };
+      ? { ...this.stored, version, state: "done", owner: "local" }
+      : { ...this.stored, version, state: "failed", owner: "local", failed: { cause: outcome.cause ?? "other", rolledBack: outcome.rolledBack === true } };
     delete this.stored.queueId;
     delete this.stored.waitingSince;
     this.save();
@@ -393,8 +423,20 @@ export class UpdateOfferCard {
 
   private async apply(by: string, body: UpdateAnswerBody, stillAllowed: () => boolean): Promise<UpdateAnswerResult> {
     const action = body.action;
+    if (action === "dismiss") {
+      const card = this.stored;
+      if (!stillAllowed()) return { ok: false, status: 403, body: { error: "update_needs_an_admin_session" } };
+      if (this.stopped || this.settings().pin || card?.state !== "failed" || typeof body.failureId !== "string"
+        || this.failureIds.get(card) !== body.failureId) {
+        return { ok: false, status: 409, body: { key: "card_changed" } };
+      }
+      // A terminal notice has no wait to cancel and needs no installer preflight.
+      this.stored = null;
+      this.save();
+      return this.ok();
+    }
     if (action !== "when-idle" && action !== "now" && action !== "pick-time" && action !== "not-now" && action !== "cancel") {
-      return { ok: false, status: 400, body: { error: 'action must be "when-idle", "now", "pick-time", "not-now", or "cancel"' } };
+      return { ok: false, status: 400, body: { error: 'action must be "when-idle", "now", "pick-time", "not-now", "cancel", or "dismiss"' } };
     }
     if (this.settings().pin) return { ok: false, status: 409, body: { key: "card_changed", error: "pinned" } };
     this.promote();
@@ -538,6 +580,7 @@ export class UpdateOfferCard {
   private promote(): void {
     if (this.stopped) return;
     this.dropStaleOffer();
+    this.clearResolvedFailure();
     const card = this.stored;
     if (!card) return;
     const now = this.deps.now();
@@ -590,14 +633,15 @@ export class UpdateOfferCard {
    * a previous process that died right after launching may not have let the updater write its first marker yet, and a
    * card settled `failed` then would never be revisited.
    */
-  private settleLeftoverRun(): void {
+  private settleLeftoverRun(checkThisProcess = false): void {
     const card = this.stored;
     if (card?.state !== "updating" || card.owner === "hub") return;
-    if (card.runAt !== undefined && card.runAt >= this.openedAt) return;
+    if (!checkThisProcess && card.runAt !== undefined && card.runAt >= this.openedAt) return;
     // M-3970: the updater may not have written its first marker yet, so a fresh run is left for a later tick.
     if (card.runAt !== undefined && this.deps.now() - card.runAt < LEFTOVER_RUN_GRACE_MS) return;
     if (this.queue.pending()?.state === "updating") return;
-    if (isUpdateInProgress(this.deps.dataDir, this.deps.now())) return;
+    const marker = updateMarkerState(this.deps.dataDir, this.deps.now());
+    if (marker === "active" || marker === "unverifiable") return;
     let current: string | null = null;
     try { current = this.deps.currentVersion() ?? null; } catch { current = null; }
     if (!current) return;
@@ -652,6 +696,7 @@ export class UpdateOfferCard {
   private toView(): UpdateCardView | null {
     const card = this.stored;
     if (!card) return null;
+    if (card.state === "failed" && !this.failureIds.has(card)) this.failureIds.set(card, randomUUID());
     const busy = card.state === "waiting-idle" || card.state === "offered" || card.state === "scheduled" ? this.deps.busyNames().filter(name => name.trim()) : [];
     const waiting = card.state === "waiting-idle" ? busy : [];
     const working = card.state === "waiting-idle" ? [] : busy;
@@ -667,6 +712,7 @@ export class UpdateOfferCard {
       ...(working.length ? { working } : {}),
       ...(card.state === "waiting-idle" && card.waitingSince !== undefined ? { waitingSince: card.waitingSince } : {}),
       ...(card.lastAnswer ? { lastAnswer: card.lastAnswer } : {}),
+      ...(card.state === "failed" ? { failureId: this.failureIds.get(card) } : {}),
       ...(card.state === "failed" && card.failed ? { failed: card.failed } : {}),
     };
   }

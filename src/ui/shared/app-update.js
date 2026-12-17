@@ -119,8 +119,21 @@ function hubLaterActive(laterHub, rec, now = Date.now()) {
 
 export function updateActive(info) { return !!(info && info.progress && ACTIVE.has(info.progress.stage)); }
 
+// A poll or manual check can return an already dismissed failure. Remember only IDs
+// dismissed during that read, so a response reporting a different attempt still applies.
+const pendingReads = new Set();
+async function trackRead(read) {
+  const dismissed = new Set();
+  pendingReads.add(dismissed);
+  try { return await read(dismissed); }
+  finally { pendingReads.delete(dismissed); }
+}
+
 /** Ask the server; a failed read keeps what was known (the server may be restarting). */
 export async function refreshUpdate() {
+  return trackRead(refresh);
+}
+async function refresh(dismissed) {
   let r;
   try { r = await fetch("/ui/update", { cache: "no-store" }); } catch { return null; }
   if (!r.ok) {
@@ -131,17 +144,22 @@ export async function refreshUpdate() {
   try { body = await r.json(); } catch { return null; }
   if (!body || typeof body !== "object" || typeof body.current !== "string") return null;
   const s = updateStore.get();
+  if (dismissed.has(body.card?.failureId)) return s.info;
   updateStore.set({ info: body, loadedVersion: s.loadedVersion || body.current, skew: typeof body.now === "number" ? Date.now() - body.now : 0 });
   return body;
 }
 
 /** POST /ui/update/check: look now. The answer replaces what was known. */
 export async function checkUpdateNow(loginPath = false) {
+  return trackRead(dismissed => check(loginPath, dismissed));
+}
+async function check(loginPath, dismissed) {
   let r;
   try { r = await fetch("/ui/update/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: loginPath ? JSON.stringify({ loginPath: true }) : "{}" }); } catch { return { ok: false, status: 0 }; }
   let body = null;
   try { body = await r.json(); } catch { body = null; }
-  if (r.ok && body && typeof body.current === "string") updateStore.set({ info: body });
+  if (dismissed.has(body?.card?.failureId)) body = updateStore.get().info;
+  else if (r.ok && body && typeof body.current === "string") updateStore.set({ info: body });
   return { ok: r.ok, status: r.status, body };
 }
 
@@ -415,7 +433,9 @@ export function UpdateLine() {
   return html`${line}<${LogDialog} /><${CardDialog} /><${PickTimeHost} />`;
 }
 /** M-3770 1.4: what update-card-ui.js needs from this module, passed in (it never imports this one). */
-export const cardDeps = { refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
+export const cardDeps = {
+  dismissed: id => { for (const ids of pendingReads) ids.add(id); },
+  refresh: () => refreshUpdate(), setInfo: (info) => updateStore.set({ info }), getInfo: () => updateStore.get().info,
   setStarting: (starting) => updateStore.set({ starting }) };
 /** M-3967: the card's dialog steps aside while its own question (Update now, Pick a time) is open, and comes back after a Cancel. */
 const dialogDeps = { ...cardDeps, asking: (open, answered = false) => updateStore.set(open ? { cardAsking: true } : { cardAsking: false, ...(answered ? { cardOpen: false } : {}) }) };
