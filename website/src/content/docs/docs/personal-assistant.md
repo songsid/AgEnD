@@ -7,6 +7,8 @@ Connect your personal assistant (for example Muse) to this Fleet's agents. Then 
 
 You create the token on this computer's local dashboard. Muse uses it over this Fleet's fixed link.
 
+[Setup guide for AI assistants](../assistant-setup/)
+
 ## 1. Create a token
 
 On the local dashboard, open **Settings → Access & security → Personal assistant**. Press **Create token**, give it a **Name**, and press **Create**. **Copy it now. It won't be shown again.**

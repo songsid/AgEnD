@@ -74,6 +74,7 @@
     "discord.js": "^14.27.0",
     "ejs": "^5.0.1",
     "grammy": "^1.44.0",
+    "https-proxy-agent": "7.0.6",
     "js-yaml": "^4.3.2",
     "ldapts": "9.2.0",
     "libavoid-js": "0.4.5",

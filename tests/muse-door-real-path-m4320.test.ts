@@ -86,7 +86,7 @@ describe("POST /mcp/fleet on the real fleet request path", () => {
     const r = await post(fm, { jsonrpc: "2.0", id: 1, method: "tools/list" }, secret);
     expect(r.status).toBe(200);
     expect(((r.body as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)).sort())
-      .toEqual(["list_agents", "read_answer", "send_message", "start_agent", "task_board"]);   // M-4349: the door adds start_agent
+      .toEqual(["list_agents", "read_answer", "send_message", "setup_guide", "start_agent", "task_board"]);   // M-4349: the door adds start_agent
   });
 
   it("a wrong bearer is the door's 401, not a gate refusal", async () => {
@@ -141,7 +141,7 @@ async function shared() {
   } };
 }
 
-it("one personal assistant token lists and calls all five tools and retains operation IDs across transports", async () => {
+it("one personal assistant token lists and calls all six tools and retains operation IDs across transports", async () => {
   const f = await shared();
   try {
     const delivery = vi.spyOn(f.host, "deliver");
@@ -150,6 +150,16 @@ it("one personal assistant token lists and calls all five tools and retains oper
     const web = await f.http("/mcp/fleet", list);
     expect(web.status).toBe(200);
     expect(await f.rpc("tools/list")).toMatchObject({ result: web.body.result });
+    for (const [language, path] of [["en", ""], ["zh-TW", "zh-tw/"]]) {
+      const params = { name: "setup_guide", arguments: { language } };
+      const http = await f.http("/mcp/fleet", { ...list, method: "tools/call", params });
+      const guide = http.body.result.content[0].text;
+      expect(guide).toContain("--token-command");
+      expect(guide).toContain("pending()");
+      const page = await import("node:fs").then(fs => fs.readFileSync("website/src/content/docs/" + path + "docs/assistant-setup.md", "utf8"));
+      expect(page.split("---")[2].trim()).toBe(guide);
+      expect(await f.rpc("tools/call", params)).toMatchObject({ result: http.body.result });
+    }
     const call = async (name: string, args = {}) => {
       const reply = await f.rpc("tools/call", { name, arguments: args });
       if ("error" in reply) throw Error(reply.error.message);

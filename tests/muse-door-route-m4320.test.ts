@@ -85,7 +85,7 @@ describe("POST /mcp/fleet", () => {
     expect(quick.status).toBe(404);
     expect(named.status).toBe(200);
     expect(((named.body as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)).sort())
-      .toEqual(["list_agents", "read_answer", "send_message", "task_board"]);
+      .toEqual(["list_agents", "read_answer", "send_message", "setup_guide", "task_board"]);
   });
 
   it("a local send defaults to the fleet's General and delivers as the owner via Muse", async () => {

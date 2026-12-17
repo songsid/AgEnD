@@ -1,3 +1,4 @@
+import { setupGuide } from "./connect/assistant-setup.js";
 /**
  * M-4320 (#5053): the Fleet's Muse door — plain MCP JSON-RPC over HTTPS,
  * authenticating one bound owner token per call, then serving the owner's own
@@ -72,7 +73,10 @@ export function museDoorToolsList(opts: { startAgent?: boolean } = {}): Array<{ 
       description: `${t.description} Without an agent, ${MUSE_DOOR_DEFAULT_AGENT} answers.`,
       inputSchema: { ...schema, required },
     };
-  }), ...(opts.startAgent ? [START_AGENT_TOOL] : [])];
+  }), {
+    name: "setup_guide", description: "Read the personal assistant setup guide.",
+    inputSchema: { type: "object", properties: { language: { type: "string", enum: ["en", "zh-TW"] } }, additionalProperties: false },
+  }, ...(opts.startAgent ? [START_AGENT_TOOL] : [])];
 }
 
 /**
@@ -110,6 +114,12 @@ export async function answerMuseDoor(
       const params = (m.params ?? {}) as Record<string, unknown>;
       if (typeof params.name !== "string") return rpcError(id, -32602, "tool name is required");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
+      if (params.name === "setup_guide") {
+        if (auth.signal?.aborted || !auth.current?.() || !service.current()) return rpcError(id, -32602, "the call failed");
+        const parsed = z.strictObject({ language: z.enum(["en", "zh-TW"]).default("en") }).safeParse(args);
+        if (!parsed.success) return rpcError(id, -32602, "invalid arguments");
+        return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: setupGuide[parsed.data.language] }], isError: false } };
+      }
       if (params.name === "start_agent" && auth.startAgent) {
         const authority = auth.current ?? (() => false);   // fails closed: start_agent needs the route's per-request check
         try {

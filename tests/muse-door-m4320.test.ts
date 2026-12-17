@@ -54,9 +54,9 @@ describe("muse-door responder", () => {
     expect(await answerMuseDoor(fakeService(), authed, { jsonrpc: "2.0", method: "ping" })).toBeNull();
   });
 
-  it("lists the four connect tools with send_message's agent optional", async () => {
+  it("lists the guide and four connect tools with send_message's agent optional", async () => {
     const names = museDoorToolsList().map(t => t.name).sort();
-    expect(names).toEqual(["list_agents", "read_answer", "send_message", "task_board"]);
+    expect(names).toEqual(["list_agents", "read_answer", "send_message", "setup_guide", "task_board"]);
     const send = museDoorToolsList().find(t => t.name === "send_message")!;
     expect((send.inputSchema as { required: string[] }).required).not.toContain("agent");
   });
@@ -191,4 +191,15 @@ describe("muse-door responder", () => {
       params: { name: "send_message", arguments: { agent: "Nobody", text: "hi" } } });
     expect((res!.error as { code: number }).code).toBe(-32602);
   });
+});
+
+it("setup_guide defaults to English and refuses invalid arguments and stale authority", async () => {
+  const call = (args: unknown, current = true, live = true, signal?: AbortSignal) =>
+    answerMuseDoor({ ...fakeService(), current: () => live }, { ...authed, current: () => current, signal },
+      { jsonrpc: "2.0", method: "tools/call", id: 1, params: { name: "setup_guide", arguments: args } });
+  expect(await call({})).toMatchObject({ result: { content: [{ text: expect.stringContaining("Connect as a personal assistant") }] } });
+  for (const denied of [call({ language: "invalid" }), call({ command: "unexpected" }), call({}, false),
+    call({}, true, false), call({}, true, true, AbortSignal.abort())]) {
+    expect(await denied).toHaveProperty("error.code", -32602);
+  }
 });
