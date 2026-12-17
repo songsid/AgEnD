@@ -362,6 +362,24 @@ describe("precheck.py's verdict", () => {
     const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`));
     expect([r.verdict, /to look at[^\n]*: 1/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
+  it("M-4721: the MCP sign-in question is MAJOR only when new, even far from a literal", () => {
+    const prompt = '"X" needs you to sign in to use this tool. Sign in now?';
+    const d = scratch(), before = join(d, "before"), after = join(d, "after"), manifest = manifestFile(d);
+    writeFileSync(before, OLD);
+    writeFileSync(after, OLD + pad(2000) + prompt);
+    const r = run(before, after, manifest);
+    expect(r.verdict).toBe("PRECHECK: MAJOR");
+    expect(r.out).toContain('"Sign in now?"');
+    expect(r.out).toContain("new dialog-shaped strings 1");
+    writeFileSync(before, OLD + pad(1000) + prompt);
+    expect(run(before, after, manifest).verdict).toBe("PRECHECK: NONE");
+  });
+  it("M-4721: short action questions count, plain sign-in advice does not", () => {
+    for (const q of ["Sign in to the server?", "Install as a service now?", "Retry now?"]) {
+      expect(pair(OLD + pad(2000) + q).verdict, q).toBe("PRECHECK: MAJOR");
+    }
+    expect(pair(OLD + pad(2000) + "Sign in now. Need help?").verdict).toBe("PRECHECK: NONE");
+  });
   it("M-4652: a new dialog-shaped string far from every known literal is MAJOR too (set-based, position-free)", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
     expect([r.verdict, /dialog-shaped string\(s\) new to the release/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
