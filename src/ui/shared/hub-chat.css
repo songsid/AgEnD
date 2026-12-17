@@ -152,7 +152,20 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; position: relative; }
 /* M-3117: the thread is the Fleet chat's (.thread in app.css: its column, padding and a phone's tighter one) — no Hub copy. */
 .hub-room-empty { padding: var(--s-6) var(--s-4); }
-.hub-banner { overflow-wrap: anywhere; margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--surface); color: var(--text-2); }
+/* Reserve the secondary label before shrinking the title. Only names may
+   ellipsize. Long room counts wrap, and an empty label takes no gap. */
+.hub-room-page .hub-chat-title.one-line .s { flex: none; max-inline-size: 55%; }
+.hub-room-page .hub-chat-title.one-line .s:empty { display: none; }
+.hub-room-page[data-room-kind="group"] .hub-chat-title.one-line .s { white-space: normal; overflow-wrap: anywhere; }
+.hub-room-page .hub-chat-head > :is(.hub-room-menu, .hub-room-rail-toggle, .hub-room-tabs) { flex-shrink: 0; }
+
+.hub-banner, .hub-dock .work-bar .lbl { line-break: strict; word-break: normal; overflow-wrap: anywhere; }
+/* Emergency wrapping can strand a closing mark after a long Latin name.
+   In CJK text allow breaks within the name under strict punctuation rules. */
+.hub-banner:is(:lang(zh), :lang(ja), :lang(ko)), .hub-dock .work-bar .lbl:is(:lang(zh), :lang(ja), :lang(ko)) {
+  word-break: break-all; overflow-wrap: normal;
+}
+.hub-banner { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--surface); color: var(--text-2); }
 .hub-banner.danger { background: var(--danger-bg, var(--surface)); color: var(--danger); }
 .hub-banner.warn { background: var(--warn-bg, var(--surface)); color: var(--warn); }
 
@@ -272,7 +285,7 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 /* Keep the active line tall enough for Withdraw. Long agent names may take another
    line, even if a Fleet chat loaded its fixed-height work bar in the same tab. */
 .hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
-.hub-dock .work-bar .lbl { white-space: normal; overflow-wrap: anywhere; }
+.hub-dock .work-bar .lbl { white-space: normal; }
 .hub-dock .work-bar .elapsed { flex: none; }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
