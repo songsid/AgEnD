@@ -1,6 +1,7 @@
 import { occupiedMessage } from "./assistant-occupied.js";
 /** Muse-side receiver. JSON lines are wake signals only. The consumer calls
  * read() locally and removes a row only after handing it to its session. */
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
@@ -55,9 +56,14 @@ export class AssistantQueue {
 const result = z.strictObject({ type: z.literal("result"), id: z.uuid(), outcome: z.enum(["accepted", "refused", "uncertain"]) });
 type Outcome = z.infer<typeof result>["outcome"];
 export type SendRequest = (request: AssistantRequest) => Promise<Outcome>;
+const toolReply = z.union([
+  z.strictObject({ jsonrpc: z.literal("2.0"), id: z.uuid(), result: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ jsonrpc: z.literal("2.0"), id: z.uuid(), error: z.object({ code: z.number(), message: z.string() }) }),
+]);
+export type RequestTools = (method: "tools/list" | "tools/call", params?: Record<string, unknown>) => Promise<z.infer<typeof toolReply>>;
 type Options = {
   /** Only valid on this connection. Never queue a send for automatic replay. */
-  onReady?: (send: SendRequest) => void;
+  onReady?: (send: SendRequest, tools: RequestTools) => void;
   request?: typeof fetch;
   dial?: (url: string, options: WebSocket.ClientOptions) => WebSocket;
   notify: (event: Record<string, unknown>) => void;
@@ -95,19 +101,36 @@ export async function listen(address: string, dir: string, token: string, option
         const ws = options.dial?.(socketUrl, config) ?? new WebSocket(socketUrl, MESSAGE_PROTOCOL, config);
         await new Promise<void>((resolve, reject) => {
           let ready = false;
-          let pending: { id: string; finish(outcome: Outcome): void } | undefined;
-          const send: SendRequest = async request => {
-            if (pending || signal?.aborted || ws.readyState !== WebSocket.OPEN) return "refused";
-            let frame: Buffer;
-            try { frame = encodeMessage(request); } catch { return "refused"; }
-            return new Promise<Outcome>(finish => {
-              // Heartbeats can continue while an adapter stalls. End this session
-              // on timeout so a late result cannot settle a newer request.
+          let pending: { kind: "send" | "tools"; id: string; finish(reply?: Outcome | z.infer<typeof toolReply>): void } | undefined;
+          const available = () => !pending && !signal?.aborted && ws.readyState === WebSocket.OPEN;
+          function transmit(kind: "send" | "tools", id: string, frame: Buffer | string) {
+            return new Promise<Outcome | z.infer<typeof toolReply> | undefined>(resolveReply => {
+              // Heartbeats can continue during a stall. A late response must
+              // never settle another request, including after a reconnect.
               const deadline = setTimeout(() => ws.terminate(), 60_000);
-              pending = { id: request.id, finish: outcome => { clearTimeout(deadline); finish(outcome); } };
+              pending = { kind, id, finish: reply => {
+                pending = undefined;
+                clearTimeout(deadline);
+                resolveReply(reply);
+              } };
               try { ws.send(frame, err => { if (err) ws.terminate(); }); }
               catch { ws.terminate(); }
             });
+          }
+          const send: SendRequest = async request => {
+            if (!available()) return "refused";
+            let frame: Buffer;
+            try { frame = encodeMessage(request); } catch { return "refused"; }
+            const reply = await transmit("send", request.id, frame);
+            return typeof reply === "string" ? reply : "uncertain";
+          };
+          const tools: RequestTools = async (method, params) => {
+            const id = randomUUID();
+            const frame = JSON.stringify({ jsonrpc: "2.0", method, id, params });
+            if (Buffer.byteLength(frame) > 128 * 1024 || !available()) throw new Stop("refused");
+            const reply = await transmit("tools", id, frame);
+            if (!reply || typeof reply === "string") throw new Stop("uncertain");
+            return reply;
           };
           let timer: NodeJS.Timeout;
           const abort = () => ws.terminate();
@@ -116,19 +139,25 @@ export async function listen(address: string, dir: string, token: string, option
           ws.on("open", () => { refresh(); ws.send(JSON.stringify({ type: "resume", ...cursor })); });
           ws.on("ping", refresh);
           ws.on("error", abort);
-          ws.on("close", () => { pending?.finish("uncertain"); clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(); });
+          ws.on("close", () => { pending?.finish(); clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(); });
           ws.on("message", (raw, binary) => {
             if (ws.readyState !== WebSocket.OPEN) return;
             try {
               if (!Buffer.isBuffer(raw)) throw new Stop("frame");
               if (!binary) {
-                if (raw.length > 8192) throw new Stop("control");
+                if (raw.length > 8192 && pending?.kind !== "tools") throw new Stop("control");
                 const data = JSON.parse(raw.toString());
+                if (data?.jsonrpc !== undefined) {
+                  const reply = toolReply.parse(data);
+                  if (pending?.kind !== "tools" || pending.id !== reply.id) throw new Stop("result");
+                  pending.finish(reply);
+                  return;
+                }
+                if (raw.length > 8192) throw new Stop("control");
                 if (data?.type === "result") {
                   const reply = result.parse(data);
-                  if (!pending || pending.id !== reply.id) throw new Stop("result");
+                  if (pending?.kind !== "send" || pending.id !== reply.id) throw new Stop("result");
                   pending.finish(reply.outcome);
-                  pending = undefined;
                   return;
                 }
                 const state = control.parse(data);
@@ -137,7 +166,7 @@ export async function listen(address: string, dir: string, token: string, option
                 ready = true;
                 delay = 1000;
                 notify(state);
-                options.onReady?.(send);
+                options.onReady?.(send, tools);
                 return;
               }
               if (!ready) throw new Stop("early");

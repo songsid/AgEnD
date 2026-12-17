@@ -18,6 +18,7 @@ register("musedoor", {
     tokens: "Tokens",
     empty: "No tokens yet.",
     address: "Address",
+    connections: "Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.",
     setup: "In Muse, add this address and token as a custom connector.",
     cloudAddress: "Address for Muse in the cloud",
     cloudNote: "If Muse runs in the cloud, use this address. It reaches this Fleet while your fixed named link is open.",
@@ -49,6 +50,7 @@ register("musedoor", {
     tokens: "權杖",
     empty: "還沒有權杖。",
     address: "網址",
+    connections: "兩種連線方式共用同一個權杖。MCP 連接器可以呼叫 Fleet 工具。WebSocket（WSS）輔助程式還能透過固定網址收發訊息和檔案。撤銷權杖會中斷這兩種連線。",
     setup: "在 Muse 中把這個網址和權杖新增為自訂連接器。",
     cloudAddress: "雲端 Muse 用的網址",
     cloudNote: "如果 Muse 在雲端執行，請用這個網址。固定網址開啟時，它就能連到這個 Fleet。",
@@ -155,6 +157,7 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
   return html`<section class="card" id="museDoor">
     <h3>${to("title")}</h3>
     <p class="note">${to("lead")}</p>
+    <p class="note">${to("connections")}</p>
     <p class="note">${to("setup")}</p>
     ${cloud ? html`<h4>${to("cloudAddress")}</h4>
     <p class="note">${to("cloudNote")}</p>

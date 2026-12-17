@@ -8,7 +8,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
-import { checkMuseDoorCall, museDoorAuthority, museDoorBearer } from "./muse-door.js";
+import type { OwnerAppService } from "./connect/protocol.js";
+import type { DeliverVia } from "./connect/service.js";
+import { answerMuseDoor, MAX_BODY, MUSE_DOOR_DEFAULT_AGENT, museDoorOrigin, checkMuseDoorCall, museDoorAuthority, museDoorBearer } from "./muse-door.js";
 import { MuseDoorTokens, type MuseDoorTokenRecord } from "./muse-door-tokens.js";
 import { INBOX_PAGE, MuseDoorInbox, type InboxPosition } from "./muse-door-inbox.js";
 import { readBoundedWebBody } from "./web-body.js";
@@ -24,7 +26,11 @@ const resume = z.strictObject({ type: z.literal("resume"), epoch: z.uuid(), afte
 const ack = z.strictObject({ type: z.literal("ack"), epoch: z.uuid(), through: z.number().int().nonnegative() });
 interface Link { exposureId: string; isCurrent(): boolean }
 interface Grant extends InboxPosition { mailbox?: AssistantMailbox; token: string; agents: string[]; expires: number; link: Link }
+const toolRequest = z.strictObject({
+  jsonrpc: z.literal("2.0"), id: z.uuid(), method: z.enum(["tools/list", "tools/call"]), params: z.unknown().optional(),
+});
 interface Session {
+  tool?: AbortController;
   receiving?: boolean;
   connection: number; reason?: AssistantReason;
   // At most INBOX_PAGE entries. A cumulative ack can cover several agents.
@@ -34,7 +40,16 @@ interface Session {
   window: number; received: number; emitted: number;
   lastPing: number; awaitingPong: boolean;
 }
+// The setup host reaches this module through public-link validation. Keep
+// the dependency on the running Fleet behind these injected operations.
+interface ToolHost {
+  museDoorDefaultAgent(): string | null;
+  museDoorService(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: DeliverVia): Promise<OwnerAppService | null>;
+  museDoorStartAgent(tokenId: string, person: string, via: Omit<DeliverVia, "authorityCurrent">,
+    args: unknown, current: () => boolean): Promise<unknown>;
+}
 interface Host {
+  tools?: ToolHost;
   enableMailbox?: boolean;
   dispatch?: (owner: MuseDoorTokenRecord, request: AssistantRequest, current: () => boolean) => ReturnType<AssistantMailbox["receive"]>;
   uploadLimits?: () => import("./web-upload.js").UploadLimits;
@@ -149,6 +164,30 @@ export class MuseDoorStream {
     return g.agents.every(a => owned.has(a));
   }
 
+  /** Same dispatcher, per-token retries and approval rules as POST /mcp/fleet.
+   * The caller never supplies an identity. Recheck after every async boundary. */
+  private async callTool(s: Session, frame: z.infer<typeof toolRequest>, signal: AbortSignal) {
+    const { tools, bindingOk } = this.host;
+    const id = s.grant.token, tokens = this.tokens;
+    const current = () => !signal.aborted && !s.reason && s.ws.readyState === WebSocket.OPEN && this.valid(s.grant);
+    const record = museDoorAuthority(tokens, id, bindingOk);
+    if (!tools || !record || !current()) return this.stop(s, "invalidated");
+    const via = museDoorOrigin(record, () => !!museDoorAuthority(tokens, id, bindingOk));
+    const live = () => new Set(tokens.list().filter(t => t.revokedAt === null).map(t => t.id));
+    const service = await tools.museDoorService(id, live, via);
+    if (!current()) return this.stop(s, "invalidated");
+    if (!service) return this.stop(s, "unavailable");
+    try { tokens.markUsed(id); } catch { /* Last use is advisory. */ }
+    const answer = await answerMuseDoor(service, { record, current, signal,
+      startAgent: (args, valid) => tools.museDoorStartAgent(id, record.personLabel,
+        { user: via.user, userId: via.userId, source: via.source }, args, valid),
+    }, frame, tools.museDoorDefaultAgent() ?? MUSE_DOOR_DEFAULT_AGENT);
+    if (!current() || !answer) return this.stop(s, "invalidated");
+    const json = JSON.stringify(answer);
+    if (Buffer.byteLength(json) > MAX_MESSAGE_FRAME || s.ws.bufferedAmount > 256 * 1024) return this.stop(s, "backpressure");
+    s.ws.send(json);
+  }
+
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, exposureId: string) {
     const refuse = (reason: AssistantReason) => {
       assistantLog(this.host.assistantLogger, "connect", { outcome: "refused", reason });
@@ -173,6 +212,7 @@ export class MuseDoorStream {
       const { connection } = s;
       assistantLog(this.host.assistantLogger, "connect", { connection, epoch: grant.epoch, outcome: "granted", reason: "authorized" });
       ws.on("close", () => {
+        s.tool?.abort();
         this.sessions.delete(s);
         assistantLog(this.host.assistantLogger, "disconnect", { connection, epoch: grant.epoch, reason: s.reason ?? "peer" });
       });
@@ -196,8 +236,19 @@ export class MuseDoorStream {
             }).catch(() => this.stop(s, "unavailable"));
             return;
           }
-          if (data.length > maxFrame) return this.stop(s, "limit");
+          const canCall = grant.mailbox && s.resumed && this.host.tools;
+          if (data.length > (canCall ? MAX_BODY : maxFrame)) return this.stop(s, "limit");
           const frame = JSON.parse(data.toString());
+          if (canCall && frame?.jsonrpc !== undefined) {
+            if (s.receiving) return this.stop(s, "protocol");
+            const request = toolRequest.parse(frame);
+            s.receiving = true;
+            s.tool = new AbortController();
+            void this.callTool(s, request, s.tool.signal).catch(() => this.stop(s, "unavailable"))
+              .finally(() => { s.receiving = false; s.tool = undefined; });
+            return;
+          }
+          if (data.length > maxFrame) return this.stop(s, "limit");
           if (!s.resumed) {
             const cursor = resume.parse(frame);
             assistantLog(this.host.assistantLogger, "replay", { connection, epoch: cursor.epoch, after: cursor.after });
@@ -225,6 +276,7 @@ export class MuseDoorStream {
 
   private stop(s: Session, reason: AssistantReason) {
     s.reason ??= reason;
+    s.tool?.abort();
     s.ws.terminate();
   }
 
