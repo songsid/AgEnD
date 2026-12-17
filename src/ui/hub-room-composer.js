@@ -165,10 +165,10 @@ register("hubWithdrawButton", { en: { label: "Withdraw", title: "Withdraw your l
   "zh-TW": { label: "撤回", title: "撤回你最新的問題（Esc）", titleTouch: "撤回你最新的問題" } });
 // M-4523 (M-4431 item 5): a draft brought back by a reload, whose files could not come with it.
 register("hubDraftFiles", { en: { lost: "Attachments weren't kept. Attach them again." }, "zh-TW": { lost: "附件沒有保留，請重新附加。" } });
-// M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
+// M-4217: a person's messages to agents go at 10 a minute (the box keeps the words; send again in a moment).
 register("hubRoomPace", {
-  en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
-  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 5 則訊息給 Agent。請稍等一下再傳送。" },
+  en: { agentsPaced: "Not sent: you can send agents up to 10 messages a minute. Wait a moment and send it again." },
+  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 10 則訊息給 Agent。請稍等一下再傳送。" },
 });
 /**
  * A refusal in words (spec §4); the network's own failure as the Fleet chat says it. M-3604: only a send that never got an

@@ -180,8 +180,8 @@ it("the agent going offline or paused after the preflight is refused inside the 
 it("the person's agent pace refusing the post leaves the agent out of the room (Prism #4980)", async () => {
   const w = await world(), { e } = await w.agent(), other = await w.agent(w.member, "Other Helper"), a = await w.app(); await w.allowOwnAgents();
   expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/members`, { kind: "agent", id: other.e.id })).status).toBe(200);
-  for (let i = 0; i < 5; i++) expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/messages`, { text: `@Other Helper ${i}`, mentions: [other.e.id], idempotencyKey: randomUUID() })).status).toBe(200);
-  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: "agents-paced" });
+  for (let i = 0; i < 10; i++) expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/messages`, { text: `@Other Helper ${i}`, mentions: [other.e.id], idempotencyKey: randomUUID() })).status).toBe(200);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: "agents-paced", message: expect.stringContaining("10 a minute") });
   expect(w.agentMembers()).toEqual([{ subject: other.e.id }]);
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_room_posts WHERE room_id=? AND author_kind='system' AND author_name='Example Helper'").get(w.roomId)).toEqual({ n: 0 });
   expect(budget()).toEqual({ n: 0 });

@@ -628,7 +628,7 @@ function serviceState(svc, deps) {
     return { known: true, running: running, stopped: false, pid: running ? Number(pid[1]) : 0, state: state ? state[1] : "", runs: runs ? Number(runs[1]) : -1 };
   }
   var r = manage(svc, ["show", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "NeedDaemonReload", svc.unit], deps);
-  if (r.status !== 0 || r.signal) return { known: false };
+  if (r.status !== 0 || r.signal) return { known: false, userQueryFailed: svc.kind === "user" };
   var props = {};
   String(r.stdout).split("\n").forEach(function (line) { var at = line.indexOf("="); if (at > 0) props[line.slice(0, at)] = line.slice(at + 1).trim(); });
   if (!props.ActiveState) return { known: false };
@@ -860,15 +860,23 @@ function main(argv, injected) {
     var rollBack = function (stage, why, hint) {
       if (!preimage || !svc) return fail(stage, why + "; " + hint);
       var name = svc.kind === "launchd" ? "the launchd job " + svc.label : "the " + (svc.kind === "user" ? "user" : "system") + " unit " + svc.unit;
-      var kept = "; the previous package is kept in " + preimage.dir;
-      log("  ↩ " + why + " — rolling back to v" + preimage.version);
+      var keepInstalled = function (state) {
+        keepPreimage = true;
+        var status = state.known ? "We couldn't confirm that " + name + " stopped (" + state.state + ")."
+          : "We couldn't confirm whether " + name + " is running.";
+        var bus = state.userQueryFailed && fleetServiceOwner.userBusHint(deps, "en");
+        return fail(stage, why + ". AgEnD v" + version + " is installed. " + status +
+          " The previous package (v" + preimage.version + ") was not restored. It is saved in " + preimage.dir + "." +
+          (bus ? "\n" + bus + "\n" : " ") + "Check the service status, then run `agend restart`.");
+      };
       var untouched = fleetBefore > 0 && fleetPid(home, deps) === fleetBefore;
       if (!untouched) {
         var now = serviceState(svc, deps);
-        if (!now.known) { keepPreimage = true; return fail(stage, why + ". What runs " + name + " now cannot be told, so nothing was rolled back" + kept + " — check it, then run `agend restart`"); }
+        if (!now.known) return keepInstalled(now);
         var stopped = stopService(svc, deps);
-        if (!stopped.known || !stopped.stopped) { keepPreimage = true; return fail(stage, why + ". " + name + " could not be stopped (" + (stopped.known ? stopped.state : "its state cannot be told") + "), so nothing was rolled back" + kept); }
+        if (!stopped.known || !stopped.stopped) return keepInstalled(stopped);
       }
+      log("  ↩ " + why + " — rolling back to v" + preimage.version);
       var notBack = restorePreimage(root, prefix, preimage);
       if (notBack) { keepPreimage = true; return fail(stage, why + ". " + notBack + " — reinstall it: " + allowScripts.installCommand("@songsid/agend@" + preimage.version)); }
       var restored = [];
