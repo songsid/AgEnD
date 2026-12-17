@@ -42,7 +42,7 @@ unset token
 
 ## 4. 讓 Agent 和房間找到你
 
-任何 Agent 都可以用 `send_to_assistant` 工具（或 `agend-agent send-to-assistant "訊息" [相對路徑…]`），從自己的工作目錄傳訊息和最多 5 個檔案給你，路徑請用相對路徑。名稱以點開頭的隱藏檔不能附加。ClassicBot 房間也可以用，能傳的檔案限於收件匣和暫存路徑。
+任何 Agent 都可以用 `send_to_assistant` 工具（或 `agend-agent send-to-assistant "訊息" [相對路徑…]`），從自己的工作目錄傳訊息和最多 5 個檔案給你，路徑請用相對路徑。遠端電腦或 Windows 執行環境上的 Agent 只能傳送文字。名稱以點開頭的隱藏檔不能附加。ClassicBot 房間也可以用，能傳的檔案限於收件匣和暫存路徑。
 
 排入佇列只表示 Fleet 存好了，不代表助理已讀。要真的送達，需要第 3 步的輔助程式加上會消耗訊息的串接。
 
