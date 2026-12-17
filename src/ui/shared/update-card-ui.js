@@ -721,13 +721,14 @@ export function updateAttention(info) {
   if ((c.state === "cant" || (info.preflight && info.preflight.class === "stop")) && c.state !== "not-now") return "cant";
   return null;
 }
-export function UpdateNeedsItem({ info, settingsHref }) {
+export function UpdateNeedsItem({ info, settingsHref, deps }) {
   const kind = updateAttention(info);
   if (!kind) return null;
   const c = info.card, fails = failedChecks(info.preflight);
   if (kind === "failed") return html`<section class="n-group uc-needs"><div class="n-item"><strong>${t("update.failed_" + ((c.failed && c.failed.cause) || "other"))}</strong>
     <p class="muted">${c.failed && c.failed.rolledBack ? t("update.unchanged", info.current) : t("update.afterInstall")}</p>
-    <a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a></div></section>`;
+    <div class="n-actions"><a class="btn btn-sm" href=${settingsHref}>${t("app.settings")}</a>
+      ${deps && c.failureId ? html`<button type="button" class="btn btn-sm" onClick=${() => answerCard({ action: "dismiss", failureId: c.failureId }, deps)}>${t("update.dismiss")}</button>` : null}</div></div></section>`;
   // Can't update here: the reason itself is the one line (the leader's copy pass), with the way to Settings.
   const first = fails[0];
   return html`<section class="n-group uc-needs"><div class="n-item"><strong>${first ? checkRich(first, c.version) : tc("cantTitle")}</strong>

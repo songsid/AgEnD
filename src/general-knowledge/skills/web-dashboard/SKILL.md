@@ -823,6 +823,7 @@ Load `web-dashboard-settings` for Settings tabs, controls, and configuration key
 the web's top line, Settings → Advanced → **Version and update** (「版本與更新」), and a message in General's chat topic.
 It is edited to the newest version on the install's own line, never one card per version. Only a fleet admin answers
 it; guests and agents can't update.
+In **Needs you**, an admin can **Dismiss** a failed update. The warning clears automatically when AgEnD is running the target version.
 
 - **The card:** **AgEnD *X* is ready.** (「AgEnD X 可以更新了。」) and one line that says only what is true here. On a
   service install it reads "Your work continues; if the new version won't start, AgEnD tries to roll back to *Y*."

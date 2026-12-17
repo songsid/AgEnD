@@ -50,6 +50,7 @@ export type UpdateCardChannel = "alpha" | "beta" | "stable";
 export type UpdateFailCause = "network" | "permission" | "other";
 
 export interface UpdateCardView {
+  failureId?: string;
   version: string;
   channel: UpdateCardChannel;
   installable: boolean;
@@ -73,6 +74,7 @@ export interface UpdateOfferInput {
 }
 
 export interface UpdateAnswerBody {
+  failureId?: unknown;
   action?: unknown;
   confirm?: unknown;
   at?: unknown;
@@ -177,6 +179,8 @@ export class UpdateOfferCard {
   /** Cancel/retarget notifies the queue; ignore that echo so it cannot overwrite the card mid-update. */
   private quiet = 0;
   private timer?: ReturnType<typeof setTimeout>;
+  // Bind a dismissal to this failure, even across retries of the same version.
+  private readonly failureIds = new WeakMap<StoredCard, string>();
   private readonly answers = new Map<string, Promise<UpdateAnswerResult>>();
   /** M-3964: a run that began before this is a previous process's. */
   private readonly openedAt: number;
@@ -205,6 +209,7 @@ export class UpdateOfferCard {
     if (pending && pending.state !== "updating" && !this.isNewer(pending.version)) this.queue.cancel(pending.id, "owner");
     this.reconcileIdleClaim();
     this.settleLeftoverRun();
+    this.clearResolvedFailure();
   }
 
   close(): void {
@@ -219,6 +224,17 @@ export class UpdateOfferCard {
       const current = this.deps.currentVersion();
       return !!current && (compareSemver(version, current) ?? 0) > 0;
     } catch { return false; }
+  }
+
+  // Only the version loaded by this process proves that a manual install has taken effect.
+  private clearResolvedFailure(): void {
+    const card = this.stored;
+    if (card?.state !== "failed" || !card.version) return;
+    try {
+      if (this.deps.currentVersion() !== card.version) return;
+    } catch { return; }
+    this.stored = null;
+    this.save();
   }
 
   // A restart can precede the next registry check by an hour. Keep active runs and their outcomes.
@@ -388,8 +404,20 @@ export class UpdateOfferCard {
 
   private async apply(by: string, body: UpdateAnswerBody, stillAllowed: () => boolean): Promise<UpdateAnswerResult> {
     const action = body.action;
+    if (action === "dismiss") {
+      const card = this.stored;
+      if (!stillAllowed()) return { ok: false, status: 403, body: { error: "update_needs_an_admin_session" } };
+      if (this.stopped || this.settings().pin || card?.state !== "failed" || typeof body.failureId !== "string"
+        || this.failureIds.get(card) !== body.failureId) {
+        return { ok: false, status: 409, body: { key: "card_changed" } };
+      }
+      // A terminal notice has no wait to cancel and needs no installer preflight.
+      this.stored = null;
+      this.save();
+      return this.ok();
+    }
     if (action !== "when-idle" && action !== "now" && action !== "pick-time" && action !== "not-now" && action !== "cancel") {
-      return { ok: false, status: 400, body: { error: 'action must be "when-idle", "now", "pick-time", "not-now", or "cancel"' } };
+      return { ok: false, status: 400, body: { error: 'action must be "when-idle", "now", "pick-time", "not-now", "cancel", or "dismiss"' } };
     }
     if (this.settings().pin) return { ok: false, status: 409, body: { key: "card_changed", error: "pinned" } };
     this.promote();
@@ -533,6 +561,7 @@ export class UpdateOfferCard {
   private promote(): void {
     if (this.stopped) return;
     this.dropStaleOffer();
+    this.clearResolvedFailure();
     const card = this.stored;
     if (!card) return;
     const now = this.deps.now();
@@ -647,6 +676,7 @@ export class UpdateOfferCard {
   private toView(): UpdateCardView | null {
     const card = this.stored;
     if (!card) return null;
+    if (card.state === "failed" && !this.failureIds.has(card)) this.failureIds.set(card, randomUUID());
     const busy = card.state === "waiting-idle" || card.state === "offered" || card.state === "scheduled" ? this.deps.busyNames().filter(name => name.trim()) : [];
     const waiting = card.state === "waiting-idle" ? busy : [];
     const working = card.state === "waiting-idle" ? [] : busy;
@@ -662,6 +692,7 @@ export class UpdateOfferCard {
       ...(working.length ? { working } : {}),
       ...(card.state === "waiting-idle" && card.waitingSince !== undefined ? { waitingSince: card.waitingSince } : {}),
       ...(card.lastAnswer ? { lastAnswer: card.lastAnswer } : {}),
+      ...(card.state === "failed" ? { failureId: this.failureIds.get(card) } : {}),
       ...(card.state === "failed" && card.failed ? { failed: card.failed } : {}),
     };
   }

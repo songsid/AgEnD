@@ -480,7 +480,7 @@ describe("M-3770 1.4: the words", () => {
     const app = await import("/assets/app-store.js");
     const panel = await import("/ui/js/panel-needs.js");
     app.appStore.set({ chatOwner: null, ready: true, needsLoaded: true, needs: [], instances: [], proposals: [], connections: 0 });
-    upd.updateStore.set({ info: ADMIN({ card: CARD({ state: "failed", failed: { cause: "network", rolledBack: true } }) }) });
+    upd.updateStore.set({ info: ADMIN({ card: CARD({ state: "failed", failureId: "attempt", failed: { cause: "network", rolledBack: true } }) }) });
     await p.mount(h(panel.NeedsPanel, { navKey: "needs|s237" })); await settle(6);
     const body = () => p.root.textContent ?? "";
     expect(body()).toContain("Update failed: the update source could not be reached.");
@@ -488,6 +488,11 @@ describe("M-3770 1.4: the words", () => {
     expect(body()).toContain("1 waiting");
     expect(shell.needsCount(app.appStore.get())).toBe(1);
     expect(p.document.title.startsWith("(1) "), p.document.title).toBe(true);                   // the tab's title too (#4487 review P3)
+    answer = r => r.url === "/ui/update/answer" ? { body: { card: null } } : undefined;
+    await press("Dismiss");
+    expect(answers().map(r => r.body)).toEqual([{ action: "dismiss", failureId: "attempt" }]);
+    expect(body()).toContain("Nothing needs you right now");
+    expect(shell.needsCount(app.appStore.get())).toBe(0);
     upd.updateStore.set({ info: ADMIN({ preflight: { class: "stop", checkedAt: 1, pressHere: false, checks: [{ id: "P9", ok: false, code: "container" }] } }) }); await settle(6);
     expect(body()).toContain("AgEnD runs in a container; update the image.");
     expect(p.root.querySelectorAll(".uc-needs").length).toBe(1);                     // once, never twice
