@@ -622,3 +622,18 @@ describe("failed update notices (M-4703)", () => {
     expect(h.cancelHub).not.toHaveBeenCalled();
   });
 });
+
+it("M-4707: chat never settles a Hub or idle-queue launch from an unrelated progress record", async () => {
+  const hub = harness(), local = harness();
+  const version = "2.4.0-beta.1";
+  hub.card.observeHub(hubRow(randomUUID(), version, "updating", hub.now()));
+  local.offer(version);
+  await answer(local, "wait", { action: "when-idle" });
+  local.card.tick();
+  await vi.waitFor(() => expect(local.card.view()?.state).toBe("updating"));
+  for (const h of [hub, local]) {
+    h.setNow(h.now() + LEFTOVER_RUN_GRACE_MS);
+    h.card.reconcileChatRun({ startedAt: h.now(), stage: "complete", version });
+    expect(h.card.view()?.state).toBe("updating");
+  }
+});
