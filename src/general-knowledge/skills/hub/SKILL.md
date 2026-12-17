@@ -254,7 +254,7 @@ Adding people or otherwise widening it keeps connections. The room manager's **A
 Room settings. Turning it off leaves the room listed with a reason but refuses app reads, posts, files and handoffs; browser use remains.
 Limits per person across their apps: five posts a minute (a handoff counts as a post), thirty direct agent questions (room mentions count as posts), thirty
 file opens and ten uploads an hour. An app
-also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
+also shares the person's own limits: at most 3 unanswered questions to one agent, and 10 room messages to agents a minute
 together with the person's own posts.
 An app can wait up to 20 seconds for a room's next message instead of asking again and again. It gets the message as soon as
 it arrives. Each person can have two such waits open across their apps, and the whole Hub sixteen. Disconnecting the app or
@@ -542,8 +542,8 @@ ask until *date*"). Pick one and **Ask**.
 
 You can have up to 3 questions waiting for the same agent. A 4th says "Not sent: you already have 3 questions waiting for
 this agent. You can ask again once one is answered." Nothing is sent, and your words stay in the box. Other people's
-questions and your questions to other agents are counted separately. In a room, you can send agents up to 5 messages a
-minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
+questions and your questions to other agents are counted separately. In a room, you can send agents up to 10 messages a
+minute ("Not sent: you can send agents up to 10 messages a minute…"). Messages to people only, and to the Hub assistant,
 have no limit.
 
 The chat list (the sidebar; on a phone, the Chats page) looks like AgEnD's own chat list. Each chat is a row with the
@@ -989,7 +989,7 @@ The Hub and membership keys default off; Hub-page sharing defaults on. Prefer th
 | A pairing code (Other ways) | 10 minutes, single use |
 | Allow someone to ask | 1, 7, 30 or 90 days |
 | Your unanswered questions to one shared agent | 3 (an answer, a cancel or the 24-hour expiry frees one) |
-| Your room messages that reach agents (an @agent, or @all with agents in the room) | 5 a minute, from the page and your AI apps together |
+| Your room messages that reach agents (an @agent, or @all with agents in the room) | 10 a minute, from the page and your AI apps together |
 | Shared preview pages | 10 active links at once, 8 MB max per page |
 
 ## Not available yet

@@ -118,7 +118,7 @@ export class HubRoomRefusal extends Error {
 /** People chat first; direct agent conversations remain in HubRoomsService. No timers or I/O on import. */
 export class HubGroupRooms {
   private readonly appPosts: boolean;
-  /** M-4217: a person's messages that reach agents, at the AI app's pace (5 a minute); agents' own pace is automation.admit. */
+  /** M-4217: a person's messages that reach agents, at 10 a minute across the browser and AI apps; agents' own pace is automation.admit. */
   private readonly agentPace = new PersonAgentPacer(() => this.core.now());
   /** Display hints only: never retain or reuse an operation permit. */
   private readonly creationHints = new Map<string, RoomCreationHint>();

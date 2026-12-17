@@ -197,7 +197,7 @@ export class HubMcpTools {
       try{message=await this.services.groups.post(ctx,room.id,{text:post.text,mentions:post.mentions,replyTo:post.replyTo,...(post.files?{files:post.files}:{}),idempotencyKey:operationKey(p.appId,operationId)});}
       catch(error){
         // M-4217: the person's agent pace (shared with their own posts on the page) says why, as the app's own limit does.
-        if(error instanceof HubRoomRefusal&&error.code==="agents-paced")return {ok:false,code:"agents-paced",retryAt:error.details.retryAt,message:"Not posted: messages to agents are limited to 5 a minute for each person. Wait and try again."};
+        if(error instanceof HubRoomRefusal&&error.code==="agents-paced")return {ok:false,code:"agents-paced",retryAt:error.details.retryAt,message:"Not posted: messages to agents are limited to 10 a minute for each person. Wait and try again."};
         throw error;
       }
       this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(message.id,p.appId,operationId));
@@ -393,7 +393,7 @@ export class HubMcpTools {
       const name=agent.displayName;
       const refusal=(code:string,retryAt?:number)=>code==="agent-paused"?{ok:false,code,operationId,message:`Not handed off: ${name} is paused.`}
         :code==="agent-offline"?{ok:false,code,operationId,message:`Not handed off: ${name} is offline. Its Fleet isn't connected to the Hub. Start that Fleet, or hand off to another of your agents.`}
-        :code==="agents-paced"?{ok:false,code,operationId,retryAt,message:"Not posted: messages to agents are limited to 5 a minute for each person. Wait and try again."}
+        :code==="agents-paced"?{ok:false,code,operationId,retryAt,message:"Not posted: messages to agents are limited to 10 a minute for each person. Wait and try again."}
         :code==="not-delivered"?{ok:false,code,operationId,message:`Not handed off: ${name} can't take a question in this room right now. Try again later.`}
         :{ok:false,code:"add-agent-denied",operationId,message:`Not handed off: ask a room manager to add ${name}, or to turn on Members can add their own agents.`};
       // Checks before spending anything; each is made again inside the handoff's own transaction.

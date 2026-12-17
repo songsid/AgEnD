@@ -158,10 +158,10 @@ export function allBar(detail) {
 }
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
-// M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
+// M-4217: a person's messages to agents go at 10 a minute (the box keeps the words; send again in a moment).
 register("hubRoomPace", {
-  en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
-  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 5 則訊息給 Agent。請稍等一下再傳送。" },
+  en: { agentsPaced: "Not sent: you can send agents up to 10 messages a minute. Wait a moment and send it again." },
+  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 10 則訊息給 Agent。請稍等一下再傳送。" },
 });
 /**
  * A refusal in words (spec §4); the network's own failure as the Fleet chat says it. M-3604: only a send that never got an
