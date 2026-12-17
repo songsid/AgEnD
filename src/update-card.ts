@@ -13,7 +13,7 @@ import { atomicWriteFileSync } from "./atomic-write.js";
 import { IdleUpdateQueue, IDLE_UPDATE_MIGRATION, type IdleUpdate, type IdleUpdateLaunch } from "./update-idle.js";
 import { compareSemver, installedChannel } from "./update-check.js";
 import { formatFleetTime } from "./tz-utils.js";
-import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
+import { updateMarkerState, readUpdateProgress } from "./update-marker.js";
 import { inUpdatePause, resolveUpdates, type ResolvedUpdates, type UpdatesSettings } from "./update-settings.js";
 
 export const NOT_NOW_MS = 7 * 24 * 60 * 60_000;
@@ -171,6 +171,8 @@ export function updateOfferReply(card: UpdateCardView | null, current: string | 
   }
 }
 
+type CardMarker = { startedAt: number; stage: string; version?: string; operation?: string; cause?: UpdateFailCause };
+
 export class UpdateOfferCard {
   private readonly db: Database.Database;
   private readonly queue: IdleUpdateQueue;
@@ -305,7 +307,7 @@ export class UpdateOfferCard {
    * M-3964: an unpinned run installs the newest on the install's line, which can be newer than the version the card was
    * labelled with (an update check from hours ago). The marker names what was installed; the card settles with it.
    */
-  noteMarker(marker: { startedAt: number; stage: string; version?: string; operation?: string; cause?: UpdateFailCause } | null): void {
+  noteMarker(marker: CardMarker | null): void {
     if (!marker || marker.operation === "full-restart") return;
     if (marker.stage !== "complete" && marker.stage !== "failed") return;
     const card = this.stored;
@@ -317,6 +319,15 @@ export class UpdateOfferCard {
       version: marker.version,
       cause: marker.cause,
     });
+  }
+
+  /** Bare /update can be the first reader since launch. Never settle another queue's claim. */
+  reconcileChatRun(marker: CardMarker | null): void {
+    const card = this.stored;
+    if (card?.state !== "updating" || card.owner === "hub" || card.queueId || this.deps.externalBusy()) return;
+    this.noteMarker(marker);
+    // A missing receipt can also belong to this process. Keep the first-marker grace period.
+    this.settleLeftoverRun(true);
   }
 
   settleRunning(outcome: { state: "done" | "failed"; cause?: UpdateFailCause; rolledBack?: boolean; version?: string }): void {
@@ -617,14 +628,15 @@ export class UpdateOfferCard {
    * a previous process that died right after launching may not have let the updater write its first marker yet, and a
    * card settled `failed` then would never be revisited.
    */
-  private settleLeftoverRun(): void {
+  private settleLeftoverRun(checkThisProcess = false): void {
     const card = this.stored;
     if (card?.state !== "updating" || card.owner === "hub") return;
-    if (card.runAt !== undefined && card.runAt >= this.openedAt) return;
+    if (!checkThisProcess && card.runAt !== undefined && card.runAt >= this.openedAt) return;
     // M-3970: the updater may not have written its first marker yet, so a fresh run is left for a later tick.
     if (card.runAt !== undefined && this.deps.now() - card.runAt < LEFTOVER_RUN_GRACE_MS) return;
     if (this.queue.pending()?.state === "updating") return;
-    if (isUpdateInProgress(this.deps.dataDir, this.deps.now())) return;
+    const marker = updateMarkerState(this.deps.dataDir, this.deps.now());
+    if (marker === "active" || marker === "unverifiable") return;
     let current: string | null = null;
     try { current = this.deps.currentVersion() ?? null; } catch { current = null; }
     if (!current) return;

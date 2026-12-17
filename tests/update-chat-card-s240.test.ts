@@ -6,7 +6,7 @@ import { promptReason } from "../src/prompts/reasons.js";
  * message; a newer version replaces it; never on a web-only fleet; never for an offer that can't be installed here.
  */
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +36,7 @@ const { FleetManager } = await import("../src/fleet-manager.js");
 const { csrfTokenFor, tokenEpoch } = await import("../src/web-session.js");
 const { DELAYED_UPDATE_SCRIPT, DELAYED_UPDATE_SCRIPT_PIN, DELAYED_UPDATE_SCRIPT_NPM_PIN, updateCommand } = await import("../src/update-dispatch.js");
 const realLaunch = await vi.importActual<typeof import("../src/update-launch.js")>("../src/update-launch.js");
-const { readUpdateProgress } = await import("../src/update-marker.js");
+const { readUpdateProgress, beginUpdateProgress, setUpdateProgressStage } = await import("../src/update-marker.js");
 const { hubNoticeDue, hubNoticeKey, HUB_UPDATE_REMIND_MS } = await import("../src/hub-update-notice.js");
 const { setLocale } = await import("../src/locale.js");
 const { updateTonightAt } = await import("../src/fleet-manager.js");
@@ -991,6 +991,91 @@ describe("M-4041: /update now posts only its progress; /update still posts the c
       await vi.advanceTimersByTimeAsync(30_000);
       await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
       expect(g.alerts[1].message).toContain("2.3.5-beta.4");
+    } finally { vi.useRealTimers(); await f.stop(); }
+  });
+});
+
+describe("bare chat update after an earlier run (M-4707)", () => {
+  const current = "2.3.5-beta.2", next = "2.3.5-beta.3";
+  async function setup() {
+    setLocale("en");
+    const f = await fleet();
+    await general(f);
+    f.fm.lookUpUpdateTarget = vi.fn(async () => ({ target: next, fromChannel: true }));
+    vi.spyOn(f.fm, "refreshUpdatePreflight").mockResolvedValue(undefined);
+    const card = f.fm.ensureUpdateCard();
+    card.beginRun(current);
+    return { f, card };
+  }
+
+  it.each(["telegram", "discord"])("%s shows buttons without a web visit when the previous run completed", async platform => {
+    const { f } = await setup();
+    try {
+      beginUpdateProgress(f.dir, { adapterId: "tg", chatId: "-200", messageId: "old" });
+      setUpdateProgressStage(f.dir, "complete", { version: current });
+      const sendText = vi.fn(), notifyAlert = vi.fn(async (_id: string, _alert: any) => ({ messageId: "new" }));
+      const adapter = { id: platform, type: platform, sendText, notifyAlert };
+      f.fm.adapters.set(platform, adapter);
+      let choices;
+      if (platform === "telegram") {
+        const { TopicCommands } = await import("../src/topic-commands.js");
+        vi.spyOn(f.fm, "hasFleetAdmins").mockReturnValue(true);
+        vi.spyOn(f.fm, "isFleetAdmin").mockReturnValue(true);
+        const commands = new TopicCommands(f.fm);
+        expect(await commands.handleGeneralCommand({ text: "/update@Example_bot", adapterId: platform,
+          chatId: "-200", threadId: "9", userId: "1", messageId: "menu", timestamp: new Date() } as any)).toBe(true);
+        choices = notifyAlert.mock.calls[0]?.[1].choices;
+      } else {
+        const respondButtons = vi.fn(async (_text: string, _choices: any[]) => "new");
+        await f.fm.handleUpdateSlash({ command: "update", channelId: "900000000000000002", userId: "1", respond: sendText, respondButtons }, platform);
+        choices = respondButtons.mock.calls[0]?.[1];
+      }
+      expect(sendText).not.toHaveBeenCalled();
+      expect(choices?.map((c: any) => c.label)).toEqual(["Update now", "Update when idle", "Tonight", "Not now"]);
+      expect(f.fm.updateOfferView()).toMatchObject({ version: next, state: "offered" });
+      expect(f.fm.launchInstalledUpdate).not.toHaveBeenCalled();
+    } finally { await f.stop(); }
+  });
+
+  it("does not claim progress in the first-marker gap and recovers a missed offer on a throttled check", async () => {
+    const { f, card } = await setup();
+    try {
+      const words = await f.fm.describeFreshUpdateOffer();
+      expect(words).toBe("AgEnD couldn't confirm the update status. Try /update again in a moment.");
+      expect(card.view().state).toBe("updating");
+      beginUpdateProgress(f.dir, { adapterId: "tg", chatId: "-200", messageId: "old" });
+      setUpdateProgressStage(f.dir, "failed", { version: current });
+      expect(await f.fm.describeFreshUpdateOffer()).toContain(next);
+      expect(f.fm.lookUpUpdateTarget).toHaveBeenCalledTimes(1);
+      expect(card.view().state).toBe("offered");
+    } finally { await f.stop(); }
+  });
+
+  it.each(["live", "owned", "unreadable", "missing", "reopened"])("handles a %s receipt after the launch grace", async state => {
+    const { f, card } = await setup();
+    try {
+      const start = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      if (state === "reopened") {
+        vi.setSystemTime(start + 1000);
+        card.close();
+        f.fm.updateCard = undefined;
+        expect(f.fm.updateOfferView().state).toBe("updating");
+      }
+      vi.setSystemTime(start + 121_000);
+      if (state === "live") beginUpdateProgress(f.dir, { adapterId: "tg", chatId: "-200", messageId: "live" });
+      if (state === "owned") f.fm.webUpdateOwned = { startedAt: start };
+      if (state === "unreadable") writeFileSync(join(f.dir, "update-in-progress.json"), "{");
+      const words = await f.fm.describeFreshUpdateOffer();
+      if (state === "missing" || state === "reopened") {
+        expect(f.fm.updateOfferView()).toMatchObject({ state: "offered", version: next });
+        expect(words).toContain(next);
+      } else {
+        expect(f.fm.updateOfferView().state).toBe("updating");
+        if (state === "live") expect(words).toBe("AgEnD is updating to v2.3.5-beta.2.");
+        else expect(words).toContain("couldn't confirm");
+      }
+      expect(f.fm.launchInstalledUpdate).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); await f.stop(); }
   });
 });
