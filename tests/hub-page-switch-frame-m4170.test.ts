@@ -8,7 +8,7 @@
  * - D: the composer's Attach, held or off, is dimmed like the other off controls.
  * - E: a held box whose read is slow (not failed) says "Loading…" after a second; a failed read says so when it fails, while
  *   the history may still be out.
- * - G: the members panel offers no second "Add a purpose" beside the purpose card; a set purpose still shows there.
+ * - G: only the members panel offers the purpose and its actions.
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -202,19 +202,21 @@ describe("Hub page switches draw the page's final frame (M-4170)", () => {
     expect(placeholder(pg, "room-rd"), "a failed read is not loading").toBe("");
   });
 
-  it("G: a manager's members panel has no second Add a purpose beside the card; a set purpose still shows there", async () => {
+  it("G: a manager can add and edit the purpose in Members without a strip above the thread", async () => {
     let purpose = "";
     const { pg } = await desk({ url: "/ui/hub?room=room-weekly", patch: (path, body) => { if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = purpose; } });
     await until(() => members(pg, "room-weekly"));
-    const card = $(pg, '.hub-room-page[data-room="room-weekly"] .hub-room-card .hub-room-card-add');
-    expect(String(card?.textContent), "the card offers it").toContain("Add a purpose");
-    expect(String(members(pg, "room-weekly").textContent), "the panel does not offer it again").not.toContain("Add a purpose");
+    expect($(pg, ".hub-room-card")).toBeNull();
+    expect(String(members(pg, "room-weekly").textContent)).toContain("Add a purpose");
     purpose = "Plan the week";
     await go("/ui/hub?room=room-rd");
     await until(() => members(pg, "room-rd"));
     await go("/ui/hub?room=room-weekly");
     await until(() => $(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .hub-room-purpose-panel'));
-    expect(String($(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .hub-room-purpose-panel').textContent)).toContain("Plan the week");
+    const panel = $(pg, '.hub-room-page[data-room="room-weekly"] > .u-rail .hub-room-purpose-panel');
+    expect(panel.textContent).toContain("Plan the week");
+    expect(panel.textContent).toContain("Edit");
+    expect($(pg, ".hub-room-card")).toBeNull();
   });
 
   it("D: the composer's Attach, held or off, is dimmed as the shared off button is, and takes no hover", () => {
