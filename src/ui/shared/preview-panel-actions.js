@@ -151,7 +151,10 @@ export function shareBlock(open, deps = chat) {
 const narrow = () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches;
 
 /** The bar's actions for the open page. Only the options dialog supplies dismiss. */
-export function PanelActions({ open, run, picking, dismiss }) {
+export function PanelActions({ open, run, picking: toolbarPick, dismiss }) {
+  // An older preview panel still expects the actions to own the listener.
+  const localPick = usePanelPick(toolbarPick === undefined ? open : null);
+  const picking = toolbarPick ?? localPick;
   const log = useErrors(open);
   if (!open || !chat) return null;
   // On a phone the panel is a sheet over the composer: it closes, so the composer is there to type in.

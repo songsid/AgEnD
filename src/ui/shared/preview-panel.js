@@ -19,7 +19,7 @@ import "/assets/chat-render.js";
 import "/assets/preview.js";
 import { loadHtmlAttachment } from "/assets/html-attachment.js";
 import { chatTime, onDayChange } from "/assets/chat-time.js";
-import { PanelActions, usePanelPick } from "./preview-panel-actions.js";
+import * as feedback from "./preview-panel-actions.js";
 import { htmlTitle, versionsOf, lineDiff, diffHunks, DIFF_LIMITS } from "./preview-versions.js";
 import { pagesOf, pageIdOf } from "./preview-pages.js";
 import { drawMarkdown, TEXT_CARD_MAX } from "/assets/chat-thread.js";
@@ -31,7 +31,8 @@ function PreviewToolbar({ panel, open, runState, versions, views, width, reload,
   const [narrow, setNarrow] = useState(() => !!globalThis.matchMedia?.(query).matches);
   const [more, setMore] = useState(false);
   // Pointing needs the frame to receive input after the options dialog unmounts.
-  const picking = usePanelPick(open);
+  // An older cached actions module owns its own pick listener. Keep those buttons mounted inline.
+  const picking = feedback.usePanelPick?.(open);
   useEffect(() => {
     const media = globalThis.matchMedia?.(query);
     const el = panel.current;
@@ -46,9 +47,9 @@ function PreviewToolbar({ panel, open, runState, versions, views, width, reload,
     return () => { observer?.disconnect(); media?.removeEventListener?.("change", changed); };
   }, [panel]);
   useEffect(() => { setMore(false); }, [open.key, narrow]);
-  const actions = html`<${PanelActions} open=${open} run=${runState} picking=${picking} dismiss=${more ? () => setMore(false) : null} />${download}`;
+  const actions = html`<${feedback.PanelActions} open=${open} run=${runState} picking=${picking} dismiss=${more ? () => setMore(false) : null} />${download}`;
   return html`<div class="pv-panel-bar">
-    ${narrow ? html`${views}${reload}${run}${fullscreen}
+    ${narrow && picking !== undefined ? html`${views}${reload}${run}${fullscreen}
       <button type="button" class="icon-btn pv-toolbar-more" title=${t("chat.pvMenu")} aria-label=${t("chat.pvMenu")}
         aria-haspopup="dialog" aria-expanded=${more ? "true" : "false"} onClick=${() => setMore(true)}><${Icon} name="more" size=${18} /></button>
       ${more ? html`<div class="pv-toolbar-dialog" onKeyDown=${e => e.stopPropagation()}>
