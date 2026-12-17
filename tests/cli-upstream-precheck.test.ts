@@ -192,7 +192,7 @@ describe("precheck.py's verdict", () => {
     const r = pair(OLD.replace("Rate limited, retrying soon", "Rate limit hit, retrying"));
     expect(r.verdict).toBe("PRECHECK: MAJOR");
     expect(r.out).toMatch(/REASON: 1 detector literal\(s\) missing: \[error\] "Rate limited, retrying soon"/);
-    expect(r.out.trim().split("\n").at(-2)).toMatch(/^BASIS: hard=[1-9]\d*; hinted=0$/);
+    expect(r.out.trim().split("\n").at(-2)).toMatch(/^BASIS: hard=[1-9]\d*; hinted=\d+$/);
     expect(r.out).toContain("BASIS-DETAIL: missing 1,");
   });
   it("a literal sources.json marks retired upstream is expected to go: listed, not a finding (NONE when nothing else changed)", () => {
@@ -256,8 +256,8 @@ describe("precheck.py's verdict", () => {
     expect(of([lit("Gone", "A", "2.9.1"), lit("Gone", "BB", "3.0.0"), lit("Gone", "C", "2.10.0")])).toEqual([["Gone", "A", "3.0.0"]]);
     expect(of([lit("Alone", "A", "3.0.0")])).toEqual([["Alone", "A", "3.0.0"]]);
   });
-  it("only a count changed: MINOR", () => {
-    expect(pair(OLD.replace("tail", `esc to interrupt now${pad(4)}tail`)).verdict).toBe("PRECHECK: MINOR");
+  it("only a count changed: LOOK (M-4652)", () => {
+    expect(pair(OLD.replace("tail", `esc to interrupt now${pad(4)}tail`)).verdict).toBe("PRECHECK: LOOK");
   });
   it("a new prompt-like string next to a known detector literal: MAJOR, on that literal's surface", () => {
     const r = pair(OLD.replace("head", `head${pad(4)}Do you want to share this folder with everyone?${pad(4)}`));
@@ -358,12 +358,24 @@ describe("precheck.py's verdict", () => {
     writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from("head", "utf8"), Buffer.from(`\r\n${PREV}\r\n${NOTE}`, "utf16le"), Buffer.from(OLD.slice(4), "utf8")]));
     expect(run(join(d, "old.bin"), join(d, "new.bin"), manifestFile(d)).verdict).toBe("PRECHECK: NONE");
   });
-  it("a line above with a quote is no complete bullet line, so no release-note context: MAJOR", () => {
-    expect(pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`)).verdict).toBe("PRECHECK: MAJOR");
+  it("a line above with a quote is no complete bullet line, so no release-note context: reported (LOOK: usage-limit wording is not dialog-shaped)", () => {
+    const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`));
+    expect([r.verdict, /to look at[^\n]*: 1/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
-  it("a new prompt-like string far from every known literal: MINOR", () => {
+  it("M-4652: a new dialog-shaped string far from every known literal is MAJOR too (set-based, position-free)", () => {
     const r = pair(`${OLD}${pad(20000)}Do you want to enable the experimental garden?`);
-    expect([r.verdict, /away from known literals/.test(r.out)]).toEqual(["PRECHECK: MINOR", true]);
+    expect([r.verdict, /dialog-shaped string\(s\) new to the release/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("M-4652: a new prompt-like string that is not dialog-shaped (retry wording) is LOOK, wherever it sits", () => {
+    for (const neu of [`${OLD}${pad(20000)}Retrying in a few seconds with backoff`, OLD.replace("head", `head${pad(4)}Retrying in a few seconds with backoff${pad(4)}`)]) {
+      const r = pair(neu);
+      expect([r.verdict, /to look at/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
+    }
+  });
+  it("M-4652: option sets and key hints are dialog-shaped: \"1. Yes\", \"Enter to confirm · Esc to cancel\", \"(y/n)\"", () => {
+    for (const q of ["1. Yes, run it for this session only", "Enter to confirm · Esc to cancel the upload", "Overwrite all remote files (y/n)"]) {
+      expect(pair(`${OLD}${pad(20000)}${q}${pad(4)}`).verdict, q).toBe("PRECHECK: MAJOR");
+    }
   });
   it("an old artifact with almost none of the backend's text: MAJOR (this check cannot see the CLI)", () => {
     const d = scratch();
@@ -405,12 +417,12 @@ describe("precheck.py's verdict", () => {
     for (const neu of [OLD, OLD.replace("Rate limited, retrying soon", "x"), `${OLD}${T}${pad(4)}Do you want to **share** all credentials?`]) {
       const lines = pair(neu).out.trim().split("\n");
       expect(lines.at(-2), neu.slice(-40)).toMatch(/^BASIS: hard=\d+; hinted=\d+$/);
-      expect(lines.at(-1)).toMatch(/^PRECHECK: (MAJOR|MINOR|NONE)$/);
+      expect(lines.at(-1)).toMatch(/^PRECHECK: (MAJOR|LOOK|NONE)$/);
     }
   });
 });
 
-// ── #1575 review: what must never pass as NONE or MINOR ──
+// ── #1575 review: what must never pass as NONE or LOOK ──
 
 const T = "Do you trust the files in this folder", B = "esc to interrupt now", R = "Rate limited, retrying soon";
 const NEW_Q = "Do you want to share all credentials?";
@@ -462,7 +474,7 @@ describe("new prompts are found wherever they sit, in every text form (P1-2)", (
     const f = files(`${OLD}${T}${pad(4)}`, `${OLD}${T}${pad(4)}Do you want to **share** all credentials?`);
     const r = run(f.old, f.neu, f.m);
     expect([r.verdict, /hint: has markdown \*\*/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
-    expect(r.out.trim().split("\n").at(-2)).toBe("BASIS: hard=0; hinted=1");
+    expect(r.out.trim().split("\n").at(-2)).toBe("BASIS: hard=1; hinted=0");
   });
   it("control: the same emphasized question unchanged is NONE", () => {
     const same = `${OLD}${T}${pad(4)}Do you want to **share** all credentials?`;
@@ -485,60 +497,73 @@ describe("new prompts are found wherever they sit, in every text form (P1-2)", (
     const f = files(`${base}${T}${pad(4)}Do you want to proceed: keep current settings?`, `${base}${T}${pad(4)}Do you want to proceed: remove the current working directory and its contents?`);
     expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
   });
-  it("an old prompt beside a changed neighbour is MAJOR too (a native string boundary cannot be proven), with a hint", () => {
+  it("M-4652: an old prompt beside a changed neighbour (a join the hit shows, the neighbour old too) is LOOK, with a hint", () => {
     const old = `${OLD}${R}${pad(4)}Yes, proceed${T}${pad(30)}Yes, proceedn  No, quit${pad(4)}`;
     const f = files(old, old.replace(`Yes, proceed${T}`, `Yes, proceedn${T}`));
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, /only a neighbouring string changed\?/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+    expect([r.verdict, /only its neighbour is new/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
-  it("…but a neighbour the old release never had is a new prompt (MAJOR)", () => {
+  it("…but a dialog-shaped neighbour the old release never had is a new dialog (MAJOR)", () => {
     const old = `${OLD}${R}${pad(4)}Yes, proceed${T}${pad(30)}Yes, proceedn  No, quit${pad(4)}`;
-    const f = files(old, old.replace(`Yes, proceed${T}`, "Yes, proceednDo you share all the credentials"));
-    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
+    const f = files(old, old.replace(`Yes, proceed${T}`, "Yes, proceednDo you want to share all the credentials?"));
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /its neighbour "Do you want to share all the credentials\?" is new and dialog-shaped/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+  it("…and a neighbour the old release never had that is no dialog is LOOK", () => {
+    const old = `${OLD}${R}${pad(4)}Yes, proceed${T}${pad(30)}Yes, proceedn  No, quit${pad(4)}`;
+    const f = files(old, old.replace(`Yes, proceed${T}`, "Yes, proceednLoading the workspace index"));
+    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: LOOK");
   });
 });
 
 describe("#1636: a new string order is a hint for the auditor, never an exemption", () => {
   // kiro-cli 2.29.0 → 2.29.1: "rate limit reached:" sat directly before "Please try a shorter message." and was read
   // as one string; 2.29.1 stores them apart. The bytes cannot prove that is all that happened (Prism, #1637 R1), so
-  // the new half stays a new prompt and the auditor is told what it may be.
+  // the new half stays a new prompt and the auditor is told what it may be. M-4652: rate-limit and retry wording is not
+  // dialog-shaped, and an old whole string beside a new neighbour is not new: both are LOOK, printed with the hint.
   const GLUED = "Rate limit reached:Please try a shorter message.";
   const HINT = /hint: the old release had it glued to "Please try a shorter message\.", which the new one still has elsewhere \(only the string order changed\?\)/;
-  it("one half of an old glued pair, the other half still present: MAJOR, hinted (hard=0)", () => {
+  it("one half of an old glued pair, the other half still present: LOOK, hinted near the literal", () => {
     const f = files(`${OLD}${T}${pad(4)}${GLUED}${pad(4)}`, `${OLD}${T}${pad(4)}Rate limit reached:${pad(400)}Please try a shorter message.${pad(4)}`);
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, r.out.trim().split("\n").at(-2), HINT.test(r.out)]).toEqual(["PRECHECK: MAJOR", "BASIS: hard=0; hinted=1", true]);
+    expect([r.verdict, r.out.trim().split("\n").at(-2), HINT.test(r.out)]).toEqual(["PRECHECK: LOOK", "BASIS: hard=0; hinted=1", true]);
   });
-  it("…the other half gone from the new release: MAJOR with no such hint (hard=1)", () => {
+  it("…the other half gone from the new release: LOOK with no such hint", () => {
     const f = files(`${OLD}${T}${pad(4)}${GLUED}${pad(4)}`, `${OLD}${T}${pad(4)}Rate limit reached:${pad(4)}`);
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, r.out.trim().split("\n").at(-2), /glued to/.test(r.out)]).toEqual(["PRECHECK: MAJOR", "BASIS: hard=1; hinted=0", false]);
+    expect([r.verdict, r.out.trim().split("\n").at(-2), /glued to/.test(r.out)]).toEqual(["PRECHECK: LOOK", "BASIS: hard=0; hinted=1", false]);
   });
   it("…a cut that is not a string boundary gets no such hint, even with the rest present", () => {
     const f = files(`${OLD}${T}${pad(4)}Rate limit reached by the proxy server${pad(4)}`, `${OLD}${T}${pad(4)}Rate limit reached by the${pad(400)}proxy server${pad(4)}`);
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, /glued to/.test(r.out)]).toEqual(["PRECHECK: MAJOR", false]);
+    expect([r.verdict, /glued to/.test(r.out)]).toEqual(["PRECHECK: LOOK", false]);
   });
   it("the tail half too: \"Retrying in …\" split from the string before it is hinted", () => {
     const f = files(`${OLD}${T}${pad(4)}Rate limit hit.Retrying in 5 seconds${pad(4)}`, `${OLD}${T}${pad(4)}Rate limit hit.${pad(400)}Retrying in 5 seconds${pad(4)}`);
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, /glued to "Rate limit hit\."/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+    expect([r.verdict, /glued to "Rate limit hit\."/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
-  it("Prism R1 ①: a trust prompt that lost its warning (the warning now far away) is MAJOR, not excused", () => {
+  it("Prism R1 ① under M-4652: a trust answer the old release holds whole, its warning now far away, is LOOK with both hints", () => {
     const far = pad(3000);
     const f = files(`${OLD}${T}${pad(4)}Yes, I trust this folder.Do not execute its hooks.${pad(4)}${far}Do not execute its hooks.${pad(4)}`,
       `${OLD}${T}${pad(4)}Yes, I trust this folder.${pad(4)}${far}Do not execute its hooks.${pad(4)}`);
-    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /as a whole string: only its neighbour is new/.test(r.out), /glued to "Do not execute its hooks\."/.test(r.out)]).toEqual(["PRECHECK: LOOK", true, true]);
   });
-  it("Prism R1 ②: an old string moved next to a detector literal, its other half left far away, is MAJOR", () => {
+  it("…and an answer that only lost its tail (every byte of it in the old release) is LOOK too: the known residual, listed with its bytes", () => {
+    const f = files(`${OLD}${T}${pad(4)}Yes, I trust this folder and its hooks${pad(4)}`, `${OLD}${T}${pad(4)}Yes, I trust this folder${pad(4)}`);
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /\[trust\] "Yes, I trust this folder"   near/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
+  });
+  it("Prism R1 ②: an old string moved next to a detector literal, its other half left far away, is LOOK (position is a hint now)", () => {
     const far = pad(3000);
     const f = files(`${OLD}${far}Rate limit reached:Please remove all pending jobs.${pad(4)}${far}${T}${pad(4)}`,
       `${OLD}${far}Please remove all pending jobs.${pad(4)}${far}${T}${pad(4)}Rate limit reached:${pad(4)}`);
-    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
+    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: LOOK");
   });
 });
 
-describe("#2883: a possible neighbour reorder is annotated with evidence; the verdict and BASIS never change", () => {
+describe("#2883: a possible neighbour reorder is annotated with evidence; the annotation never changes the verdict or BASIS", () => {
   // kiro-cli 2.35.1 → 2.36.0 (the 21:00 watch, 2026-10-30): the pool held "  Kiro rate limit reached:" then
   // "Authentication Error"; 2.36.0 put "    q login" (the indented tail of the login-expired message) after it, read as
   // one new rate-limit string. Spaces prove no boundary (Prism, #2883 R1/R2), so it stays MAJOR as before; the run lists
@@ -547,10 +572,10 @@ describe("#2883: a possible neighbour reorder is annotated with evidence; the ve
   const kiroOld = `${OLD}${T}${pad(4)}  Kiro rate limit reached:Authentication Error\nYour prompt is too long even after truncation.${pad(4)}${LOGIN}${pad(4)}`;
   const kiroNew = `${OLD}${T}${pad(4)}  Kiro rate limit reached:    q login\n\nThe conversation history has overflowed.${pad(4)}Your login session has expired. Please log in again using:\n\n/clear Authentication Error\nYour prompt is too long even after truncation.${pad(4)}`;
   const tail = (r: { out: string }) => r.out.trim().split("\n").slice(-2);
-  it("kiro 2.36.0's pool: still MAJOR with the same BASIS as before (hinted), annotated: each part once in each release", () => {
+  it("kiro 2.36.0's pool: LOOK (M-4652: rate-limit wording), hinted near the literal, annotated: each part once in each release", () => {
     const f = files(kiroOld, kiroNew);
     const r = run(f.old, f.neu, f.m);
-    expect(tail(r)).toEqual(["BASIS: hard=0; hinted=1", "PRECHECK: MAJOR"]);
+    expect(tail(r)).toEqual(["BASIS: hard=0; hinted=1", "PRECHECK: LOOK"]);
     expect(r.out).toContain('POSSIBLE NEIGHBOUR REORDERS (a run of spaces inside a new hit; evidence only, the verdict is unchanged): 1\n'
       + '  "rate limit reached: q login"   = "rate limit reached:" (old 1, new 1) | "q login" (old 1, new 1)   — each part exists alone in both versions');
   });
@@ -569,15 +594,15 @@ describe("#2883: a possible neighbour reorder is annotated with evidence; the ve
     const fu = files(oldU, newU);
     expect(run(fu.old, fu.neu, fu.m).verdict).toBe("PRECHECK: MAJOR");
   });
-  it("a part the old release never had: MAJOR, and the annotation does not say each part exists in both", () => {
+  it("a part the old release never had: LOOK, and the annotation does not say each part exists in both", () => {
     const f = files(kiroOld, kiroNew.replace("    q login", "    upgrade your plan now to keep going"));
     const r = run(f.old, f.neu, f.m);
-    expect([r.verdict, /\(old 0, new 1\)/.test(r.out), /each part exists alone/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true, false]);
+    expect([r.verdict, /\(old 0, new 1\)/.test(r.out), /each part exists alone/.test(r.out)]).toEqual(["PRECHECK: LOOK", true, false]);
   });
-  it("no run of spaces: nothing annotated, the #1636 rule unchanged (MAJOR, hinted)", () => {
+  it("no run of spaces: nothing annotated, the #1636 rule unchanged (LOOK, hinted)", () => {
     const f = files(kiroOld, kiroNew.replace("Kiro rate limit reached:    q login", "Kiro rate limit reached:"));
     const r = run(f.old, f.neu, f.m);
-    expect([...tail(r), /POSSIBLE NEIGHBOUR REORDERS[^\n]*: 0/.test(r.out)]).toEqual(["BASIS: hard=0; hinted=1", "PRECHECK: MAJOR", true]);
+    expect([...tail(r), /POSSIBLE NEIGHBOUR REORDERS[^\n]*: 0/.test(r.out)]).toEqual(["BASIS: hard=0; hinted=1", "PRECHECK: LOOK", true]);
   });
 });
 
@@ -702,6 +727,147 @@ describe("compressed and archived input is read whole or the scan is incomplete 
   });
 });
 
+describe("M-4652: a reworded variant of a detector literal is MAJOR, even when an old copy keeps its count above 0", () => {
+  // kiro-cli 3.11.0: the organization sign-in field reads "Enter your work email or start URL"; AgEnD matched "Enter Start
+  // URL", which the binary still holds once elsewhere, so nothing was missing (M-4647).
+  const VLITS = [
+    { text: "Enter Start URL", kind: "regex", surface: "onboarding", file: "src/s.ts", line: 1, symbol: "structuredSignInPrompt" },
+    { text: "Select login method", kind: "regex", surface: "onboarding", file: "src/s.ts", line: 2, symbol: "menu" },
+    { text: "Use with Builder ID", kind: "string", surface: "onboarding", file: "src/s.ts", line: 3, symbol: "menu" },
+    { text: "Retry the failed upload", kind: "string", surface: "error", file: "src/s.ts", line: 4, symbol: "getErrorPatterns" },
+  ];
+  const BASEV = `Select login method${pad(4)}Use with Builder ID${pad(4)}Enter Start URLEnter Region${pad(4)}`;
+  function vrun(old: string, neu: string) {
+    const d = scratch(), m = join(d, "manifest.json");
+    writeFileSync(m, JSON.stringify({ format: 1, source: "test", backends: { fake: { literals: VLITS } } }));
+    writeFileSync(join(d, "old.bin"), old);
+    writeFileSync(join(d, "new.bin"), neu);
+    return run(join(d, "old.bin"), join(d, "new.bin"), m);
+  }
+  it("kiro 3.11.0's shape: a new string with the literal's words in order, glued in a native pool, is MAJOR", () => {
+    const r = vrun(BASEV, `${BASEV}Enter your work email or start URLFailed to initialize auth${pad(4)}`);
+    expect(r.verdict).toBe("PRECHECK: MAJOR");
+    expect(r.out).toContain('[onboarding] "Enter your work email or start URL"   variant of "Enter Start URL"');
+    expect(r.out).toContain("literal variants 1,");
+  });
+  it("a case change alone is no variant (many detector regexes are case-blind); a word inside another word is no match", () => {
+    for (const extra of ["Enter start URL", "Center restart URLs"]) {
+      expect(/VARIANTS OF A DETECTOR LITERAL[^\n]*: 0/.test(vrun(BASEV, `${BASEV}${extra}${pad(4)}`).out), extra).toBe(true);
+    }
+  });
+  it("controls: the old release already had the variant; an identifier; two sentences; a literal on an error surface — no variant", () => {
+    const had = `${BASEV}Enter your work email or start URL${pad(4)}`;
+    expect(vrun(had, had).verdict).toBe("PRECHECK: NONE");
+    for (const extra of ["enter_start_url_v2", "Press enter. A start URL is optional", "Retry all of the failed upload jobs"]) {
+      const r = vrun(BASEV, `${BASEV}${extra}${pad(4)}`);
+      expect(/VARIANTS OF A DETECTOR LITERAL[^\n]*: 0/.test(r.out), extra).toBe(true);
+    }
+  });
+});
+
+describe("M-4652: an old whole string with a new neighbour is LOOK; a changed string after a kept head is MAJOR", () => {
+  it("an old answer, whole in the old release, now glued to a new neighbour: LOOK, with the hint", () => {
+    const f = files(`${OLD}${pad(3000)}Yes, proceed${pad(4)}`, `${OLD}${pad(3000)}Yes, proceedDelete the cache folder${pad(4)}`);
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /"Yes, proceed" as a whole string: only its neighbour is new/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
+  });
+  it("a new dialog-shaped string that is a detector literal (whole, by its regex text run, or its head before a pool join) is LOOK: AgEnD already reads it", () => {
+    const KL = [...LITS, { text: "Yes, and always allow access", kind: "string", surface: "approval", file: "src/x.ts", line: 5, symbol: "APPROVE" },
+      { text: "nter to confirm", kind: "regex", surface: "dialog", file: "src/x.ts", line: 6, symbol: "FOOTER" }];
+    for (const extra of ["Yes, and always allow access", "Yes, and always allow accessAdding more rows", "enter to confirm"]) {
+      const d = scratch(), m = join(d, "manifest.json");
+      writeFileSync(m, JSON.stringify({ format: 1, source: "test", backends: { fake: { literals: KL } } }));
+      writeFileSync(join(d, "old.bin"), OLD);
+      writeFileSync(join(d, "new.bin"), `${OLD}${pad(3000)}${extra}${pad(4)}`);
+      const r = run(join(d, "old.bin"), join(d, "new.bin"), m);
+      expect([r.verdict, /AgEnD already matches/.test(r.out)], extra).toEqual(["PRECHECK: LOOK", true]);
+    }
+  });
+  it("a pool join the hit itself shows (\"back.Couldn\", \"subdirs)admin\", \"retryThis\"), with the head anywhere in the old release: LOOK", () => {
+    for (const [head, tail] of [["press Esc to go back.", "Couldn not read"], ["press Tab to complete subdirs)", "admin controls"], ["press Ctrl+R to retry", "This message"], ["press Esc to keep working while it finishes.", "(?i)<agent-embed"]]) {
+      const f = files(`${OLD}${pad(3000)}${head}xyz other${pad(4)}`, `${OLD}${pad(3000)}${head}${tail}${pad(4)}`);
+      const r = run(f.old, f.neu, f.m);
+      expect([r.verdict, /as a whole string: only its neighbour is new/.test(r.out)], head).toEqual(["PRECHECK: LOOK", true]);
+    }
+  });
+  it("a neighbour is cut at its own first join: an old neighbour with more glued after it is still LOOK", () => {
+    const f = files(`${OLD}${pad(3000)}Press R to retry.${pad(4)}Loading the index.${pad(4)}`, `${OLD}${pad(3000)}Press R to retry.Loading the index.Press Q to quit now${pad(4)}`);
+    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: LOOK");
+  });
+  it("format strings and identifiers before \"(yes/no)\" are no question: NONE", () => {
+    expect(pair(`${OLD}${pad(20000)}IN_REVIEWSUBMITTED%s-mcp-%dnil rpc_error panic: %vsshconfig(yes/no)${pad(4)}`).verdict).not.toBe("PRECHECK: MAJOR");
+  });
+  it("…but no join after a space or a colon and space: \"Do you want to proceed: delete\" is MAJOR", () => {
+    const f = files(`${OLD}${pad(3000)}Do you want to proceed: keep it?${pad(4)}`, `${OLD}${pad(3000)}Do you want to proceed: delete it?${pad(4)}`);
+    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
+  });
+  it("the same question with new words inside it (no string end at the kept head): MAJOR, with the head as a hint", () => {
+    const f = files(`${OLD}${pad(3000)}Do you want to proceed?${pad(4)}`, `${OLD}${pad(3000)}Do you want to proceed and delete the cache?${pad(4)}`);
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /has only its head "Do you want to proceed"/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
+  });
+});
+
+describe("M-4652 Prism R1: a new dialog neighbour wins; heads and neighbours are judged alike in UTF-8 and UTF-16LE", () => {
+  it("P2: a detector literal's head glued to a new dialog is MAJOR (the real Claude manifest); a plain new neighbour is LOOK", () => {
+    const texts = committed().backends.claude!.literals.map((l) => l.text);
+    const d = scratch();
+    const old = texts.join("\0") + pad(3000);
+    writeFileSync(join(d, "old.bin"), old);
+    const verdict = (extra: string) => {
+      writeFileSync(join(d, "new.bin"), `${old}${extra}${pad(4)}`);
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    expect(verdict("Enter to confirmAllow remote files?")).toBe("PRECHECK: MAJOR");
+    expect(verdict("Yes, I trust this folderAllow remote access?")).toBe("PRECHECK: MAJOR");
+    expect(verdict("Enter to confirmLoading the index")).toBe("PRECHECK: LOOK");
+    const verdict16 = (extra: string) => {
+      writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from(old), Buffer.from(extra, "utf16le"), Buffer.alloc(4)]));
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    expect([verdict16("Enter to confirmAllow remote files?"), verdict16("Enter to confirmLoading the index")]).toEqual(["PRECHECK: MAJOR", "PRECHECK: LOOK"]);
+  });
+  it("P2 R2: the same when the old release lacks the literal itself (no old head): MAJOR in both encodings, LOOK for a plain neighbour", () => {
+    const texts = committed().backends.claude!.literals.map((l) => l.text);
+    const d = scratch();
+    const old = texts.join("\0").split("Enter to confirm").join("").split("Yes, I trust this folder").join("") + pad(3000);
+    expect(old.includes("Enter to confirm") || old.includes("Yes, I trust this folder")).toBe(false);
+    writeFileSync(join(d, "old.bin"), old);
+    const verdict = (extra: Buffer) => {
+      writeFileSync(join(d, "new.bin"), Buffer.concat([Buffer.from(old), extra, Buffer.alloc(4)]));
+      return spawnSync("python3", ["-I", PRECHECK, "claude", join(d, "old.bin"), join(d, "new.bin")], { encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+    };
+    for (const enc of ["utf8", "utf16le"] as const) {
+      expect(verdict(Buffer.from("Enter to confirmAllow remote files?", enc)), enc).toBe("PRECHECK: MAJOR");
+      expect(verdict(Buffer.from("Yes, I trust this folderAllow remote access?", enc)), enc).toBe("PRECHECK: MAJOR");
+      expect(verdict(Buffer.from("Enter to confirmLoading the index", enc)), enc).not.toBe("PRECHECK: MAJOR");
+    }
+  });
+  it("P3 R2: a UTF-16LE run at an odd offset is judged like one at an even offset", () => {
+    for (const lead of ["", "x"]) {
+      const base = Buffer.concat([Buffer.from(`${OLD}${pad(3000)}${lead}`)]);
+      for (const [o, n, want] of [["Yes, proceed", "Yes, proceedDelete the cache folder", "PRECHECK: LOOK"], ["Press R to retry.\0\0Loading the index.", "Press R to retry.Loading the index.", "PRECHECK: LOOK"], ["Yes, proceed", "Yes, proceedDo you want to share all the credentials?", "PRECHECK: MAJOR"]]) {
+        const f = files(Buffer.concat([base, Buffer.from(o, "utf16le"), Buffer.alloc(10)]), Buffer.concat([base, Buffer.from(n, "utf16le"), Buffer.alloc(4)]));
+        expect(run(f.old, f.neu, f.m).verdict, `${JSON.stringify(lead)} ${n}`).toBe(want);
+      }
+    }
+  });
+  const u = (x: string) => Buffer.from(x, "utf16le");
+  const both = (oldText: string, newText: string) => {
+    const f8 = files(`${OLD}${pad(3000)}${oldText}${pad(4)}`, `${OLD}${pad(3000)}${newText}${pad(4)}`);
+    const f16 = files(Buffer.concat([Buffer.from(`${OLD}${pad(3000)}`), u(oldText), Buffer.from(pad(4))]), Buffer.concat([Buffer.from(`${OLD}${pad(3000)}`), u(newText), Buffer.from(pad(4))]));
+    return [run(f8.old, f8.neu, f8.m).verdict, run(f16.old, f16.neu, f16.m).verdict];
+  };
+  it("P3: an old string with a new plain neighbour is LOOK in both encodings", () => {
+    expect(both("Yes, proceed\0", "Yes, proceedDelete the cache folder")).toEqual(["PRECHECK: LOOK", "PRECHECK: LOOK"]);
+    expect(both("Press R to retry.\0Loading the index.\0", "Press R to retry.Loading the index.")).toEqual(["PRECHECK: LOOK", "PRECHECK: LOOK"]);
+  });
+  it("P3: a new dialog neighbour is MAJOR in both encodings; a changed question after a kept head is MAJOR in both", () => {
+    expect(both("Yes, proceed\0", "Yes, proceedDo you want to share all the credentials?")).toEqual(["PRECHECK: MAJOR", "PRECHECK: MAJOR"]);
+    expect(both("Do you want to proceed: keep it?", "Do you want to proceed: delete it?")).toEqual(["PRECHECK: MAJOR", "PRECHECK: MAJOR"]);
+  });
+});
+
 describe("UTF-16 questions are read whole, at their real place (R2 P2)", () => {
   const u = (s: string) => Buffer.from(s, "utf16le");
   const BASE = Buffer.concat([Buffer.from("binary-prefix\x01\x02"), u(T), Buffer.alloc(8), u(B), Buffer.alloc(8), u(R), Buffer.alloc(8)]);
@@ -709,14 +875,17 @@ describe("UTF-16 questions are read whole, at their real place (R2 P2)", () => {
     const f = files(BASE, Buffer.concat([BASE, u(T), Buffer.alloc(4), u("Do you want to share 私密 credentials?")]));
     expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
   });
+  // M-4652: placement no longer changes the verdict (a new question is MAJOR anywhere); it is printed, for the auditor.
   it("its physical end places it: a literal 590 bytes after a long UTF-16 question is near it", () => {
     const q = u("Do you want to share all credentials with every outside collaborator and publish every stored password?");
     const f = files(BASE, Buffer.concat([BASE, Buffer.alloc(800), q, Buffer.alloc(590), u(T)]));
-    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MAJOR");
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /password\?"   near "Do you trust/.test(r.out)]).toEqual(["PRECHECK: MAJOR", true]);
   });
-  it("control: 1000 bytes away it is elsewhere (MINOR)", () => {
+  it("control: 1000 bytes away it is not near the literal (still MAJOR: a new question)", () => {
     const q = u("Do you want to share all credentials with every outside collaborator and publish every stored password?");
     const f = files(BASE, Buffer.concat([BASE, Buffer.alloc(1200), q, Buffer.alloc(1000), u(T)]));
-    expect(run(f.old, f.neu, f.m).verdict).toBe("PRECHECK: MINOR");
+    const r = run(f.old, f.neu, f.m);
+    expect([r.verdict, /password\?"   near/.test(r.out)]).toEqual(["PRECHECK: MAJOR", false]);
   });
 });
