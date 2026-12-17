@@ -463,7 +463,7 @@ describe("explicit deliveries to the assistant daemon (#5422)", () => {
     const { FleetManager } = await import("../src/fleet-manager.js");
     const f = await fixture(undefined, true);
     const origin = "https://" + f.host;
-    const directory = join(f.home, "daemon");
+    const directory = mkdtempSync(join(f.home, "daemon-"));
     const abort = new AbortController();
     cleanups.push(() => abort.abort());
     const signals: Record<string, unknown>[] = [];
@@ -531,7 +531,7 @@ describe("explicit deliveries to the assistant daemon (#5422)", () => {
     const f = await fixture(undefined, true, (...args) => deliverAssistantRequest(host as never, ...args));
     host.dataDir = f.home;
     const origin = "https://" + f.host;
-    const directory = join(f.home, "daemon");
+    const directory = mkdtempSync(join(f.home, "daemon-"));
     const abort = new AbortController();
     cleanups.push(() => abort.abort());
     const signals: Record<string, unknown>[] = [];
