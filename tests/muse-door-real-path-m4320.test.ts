@@ -180,7 +180,7 @@ it("one personal assistant token lists and calls all five tools and retains oper
   } finally { await f.close(); }
 }, 15000);
 
-it("revoking during a socket read cancels the wait and withholds the result", async () => {
+it.each(["revoke", "peer close"])("%s during a socket read cancels the wait and withholds the result", async reason => {
   const f = await shared();
   try {
     let signal: AbortSignal | undefined;
@@ -191,8 +191,11 @@ it("revoking during a socket read cancels the wait and withholds the result", as
     const reply = expect(f.rpc("tools/call", { name: "read_answer", arguments: {
       agent: "general", wait_ms: 10000 } })).rejects.toThrow("uncertain");
     await vi.waitFor(() => expect(signal).toBeDefined());
-    f.revoke();
+    expect(signal?.aborted).toBe(false);
+    if (reason === "peer close") f.abort.abort(); // Close only the client, leaving the grant live.
+    else f.revoke();
     await reply;
-    expect(signal?.aborted).toBe(true);
+    // The client may observe its own close before the server sees EOF.
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
   } finally { await f.close(); }
 }, 15000);

@@ -408,6 +408,21 @@ describe("two-way assistant transport (#5422)", () => {
     expect(frames.map(frame => frame.type)).toEqual(["ready"]);
   });
 
+  it.each(["tool", "binary post"])("rejects a tool frame during a pending %s as a protocol error", async first => {
+    const m = mailboxFixture(), tools = toolHost();
+    m.receive.mockImplementation(() => new Promise(() => {}));
+    tools.museDoorService.mockImplementation(() => new Promise(() => {}));
+    const f = await fixture(m.mailbox, false, undefined, tools);
+    const { ws, frames } = await f.connect();
+    ws.send(first === "tool" ? JSON.stringify(listTools()) : packet);
+    await vi.waitFor(() => expect(first === "tool" ? tools.museDoorService : m.receive).toHaveBeenCalledOnce());
+    ws.send(JSON.stringify(listTools()));
+    await closed(ws);
+    await vi.waitFor(() => expect(f.events()).toContainEqual(expect.objectContaining({ event: "disconnect", reason: "protocol" })));
+    expect(tools.museDoorService).toHaveBeenCalledTimes(first === "tool" ? 1 : 0);
+    expect(frames).toHaveLength(1);
+  });
+
   it("refuses a second request until the first outcome is known", async () => {
     const m = mailboxFixture();
     m.receive.mockImplementation(() => new Promise(() => {}));
