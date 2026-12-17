@@ -104,7 +104,7 @@ export function sendPick(open, result, deps = chat) {
 }
 
 /** Whether the open page's frame is in pick mode, and its answer handed to sendPick. */
-function usePick(open) {
+export function usePanelPick(open) {
   const key = open ? frameKey(open.key) : null;
   const [on, setOn] = useState(() => !!(key && P() && P().picking && P().picking(key)));
   useEffect(() => {
@@ -150,18 +150,27 @@ export function shareBlock(open, deps = chat) {
 
 const narrow = () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches;
 
-/** The bar's actions for the open page. props: open, name, run, view (as the panel has them). */
-export function PanelActions({ open, run }) {
+/** The bar's actions for the open page. Only the options dialog supplies dismiss. */
+export function PanelActions({ open, run, picking: toolbarPick, dismiss }) {
+  // An older preview panel still expects the actions to own the listener.
+  const localPick = usePanelPick(toolbarPick === undefined ? open : null);
+  const picking = toolbarPick ?? localPick;
   const log = useErrors(open);
-  const picking = usePick(open);
   if (!open || !chat) return null;
   // On a phone the panel is a sheet over the composer: it closes, so the composer is there to type in.
-  const reply = () => { if (narrow()) closePanel(); replyAboutPage(open); };
-  const send = () => { const now = P().errors(frameKey(open.key)); if (narrow()) closePanel(); sendErrors(open, now); };
+  const compose = action => {
+    if (narrow()) closePanel();
+    if (!dismiss) return action();
+    dismiss();
+    // Let the dialog restore its opener before focusing the composer.
+    queueMicrotask(action);
+  };
+  const reply = () => compose(() => replyAboutPage(open));
+  const send = () => { const now = P().errors(frameKey(open.key)); compose(() => sendErrors(open, now)); };
   const n = log ? log.count : 0;
   const key = open && frameKey(open.key);
   const canPick = run && run.state === "running" && typeof P().pick === "function";
-  const point = () => { P().pick(key, !picking); };
+  const point = () => { P().pick(key, !picking); dismiss?.(); };
   return html`${ShareButton ? html`<${ShareButton} block=${shareBlock(open)} preview=${chat.sharePage?.(open, chat.findMsg(open.instance, open.msgKey))} Icon=${Icon} />` : null}${canPick ? html`<button type="button" class=${`btn btn-sm pv-fb-pick${picking ? " on" : ""}`} aria-pressed=${picking ? "true" : "false"}
       title=${t(picking ? "chat.pvFbPickCancelTitle" : "chat.pvFbPickTitle")} onClick=${point}><${Icon} name="edit" size=${14} /><span class="lbl">${t(picking ? "chat.pvFbPickCancel" : "chat.pvFbPick")}</span></button>` : null}${n ? html`<button type="button" class="btn btn-sm pv-fb-errors" title=${t("chat.pvFbErrTitle")} onClick=${send}><${Icon} name="alert" size=${14} /><span class="pv-fb-n">${n >= P().ERRORS.maxCount ? `${n}+` : String(n)}</span><span class="lbl">${t(n === 1 ? "chat.pvFbErrOne" : "chat.pvFbErrMany")}</span></button>` : null}<button type="button" class="btn btn-sm pv-fb-reply" title=${t("chat.pvFbReplyTitle")} onClick=${reply}><${Icon} name="chat" size=${14} /><span class="lbl">${t("chat.pvFbReply")}</span></button>`;
 }
