@@ -53,7 +53,8 @@ CHUNK = 1 << 20
 TEXT = rb"[^\x00-\x1f\"'`\\]"        # a character inside a string: no control character, quote or backslash
 # A short action question can follow an explanation in the same string. Stop at sentence boundaries
 # so advice ("Sign in now. Need help?") cannot borrow the next sentence's question mark.
-ACTION_QUESTION = r"(?:Sign in [A-Za-z0-9][A-Za-z0-9 _-]{0,60}|[A-Z][a-z-]{1,20}(?: [A-Za-z-]{1,20}){0,5} now)\?"
+ACTION_QUESTION = (r"(?:Sign in [A-Za-z0-9][A-Za-z0-9 _-]{0,60}|[A-Z][a-z-]{1,20}(?: [A-Za-z-]{1,20}){0,5} now)\?"
+                   r"(?: *\((?:y/n|Y/n|y/N|yes/no)\))?")
 ACTION_RE = re.compile(ACTION_QUESTION)
 PROMPTS = [
     ACTION_QUESTION.encode("ascii"),
@@ -510,6 +511,10 @@ def old_string_heads(path, cands, limit):
     tails = {}
     min_chars = {}
     for c in cands:
+        # The question mark and any immediate choices belong to the dialog, not a pool neighbour.
+        if ACTION_RE.fullmatch(c):
+            min_chars[c] = len(c)
+            continue
         k = 0
         while k < len(c) and len(c[:k].encode("utf-8")) < MIN_HEAD:
             k += 1

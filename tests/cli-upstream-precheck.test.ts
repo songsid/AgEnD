@@ -362,6 +362,26 @@ describe("precheck.py's verdict", () => {
     const r = pair(OLD.replace("head", `head\\n- [VSCode] Fixed the user's trust folder notice\\n${NOTE}${pad(4)}`));
     expect([r.verdict, /to look at[^\n]*: 1/.test(r.out)]).toEqual(["PRECHECK: LOOK", true]);
   });
+  for (const encoding of ["utf8", "utf16le"] as const) {
+    it(`M-4721: adding a question mark or answer choices changes the dialog (${encoding})`, () => {
+      const prefix = Buffer.from(committed().backends.claude!.literals.map(l => l.text).join("\0") + pad(3000));
+      const d = scratch(), old = join(d, "old.bin"), next = join(d, "new.bin");
+      const compare = (before: string, after: string) => {
+        writeFileSync(old, Buffer.concat([prefix, Buffer.from(before, encoding), Buffer.alloc(4)]));
+        writeFileSync(next, Buffer.concat([prefix, Buffer.from(after, encoding), Buffer.alloc(4)]));
+        return spawnSync("python3", ["-I", PRECHECK, "claude", old, next], { encoding: "utf8" }).stdout.trim();
+      };
+      for (const [action, choices] of [["Sign in now", "(y/n)"], ["Install now", "(y/n)"], ["Retry now", "(Y/n)"]] as const) {
+        const question = action + "?", full = question + " " + choices;
+        expect.soft(compare(action, question), action).toMatch(/PRECHECK: MAJOR$/);
+        const added = compare(question, full);
+        expect.soft(added, full).toMatch(/PRECHECK: MAJOR$/);
+        expect.soft(added).toContain(JSON.stringify(full));
+        expect.soft(compare(question, pad(150) + question)).toMatch(/PRECHECK: NONE$/);
+      }
+      expect(compare("Sign in now.", "Sign in now. Need help?")).toMatch(/PRECHECK: NONE$/);
+    });
+  }
   it("M-4721: the MCP sign-in question is MAJOR only when new, even far from a literal", () => {
     const prompt = '"X" needs you to sign in to use this tool. Sign in now?';
     const d = scratch(), before = join(d, "before"), after = join(d, "after"), manifest = manifestFile(d);
