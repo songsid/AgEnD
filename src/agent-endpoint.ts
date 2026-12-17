@@ -78,6 +78,7 @@ const OP_MAP: Record<string, string> = {
   "hub-room-history":"hub_room_history",
   "hub-room-members": "hub_room_members",
   "hub-people-search": "hub_people_search",
+  "send-to-assistant": "send_to_assistant",
   send: "send_to_instance",
   delegate: "delegate_task",
   "hub-owner-note": "hub_owner_note",
@@ -150,7 +151,7 @@ export interface AgentEndpointContext extends OutboundContext {
 const DURABLE_HTTP_TOOLS = new Set([
   "hub_room_post",
   "hub_set_intro",
-  "send_to_instance",
+  "send_to_assistant", "send_to_instance",
   "broadcast",
   "report_result",
   "delegate_task",

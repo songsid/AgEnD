@@ -164,7 +164,7 @@ export interface ContactAuthEvent { instance: string; ticketId?: string; revisio
 
 /** AgEnD tool ceiling, separate from room-configured public-read and MCP tools. */
 export const CLASSIC_RESTRICTED_TOOLS: readonly string[] = Object.freeze([
-  "reply", "react", "edit_message", "download_attachment", "close_poll",
+  "reply", "send_to_assistant", "react", "edit_message", "download_attachment", "close_poll",
   "list_instances", "describe_instance", "list_teams", "delivery_status",
   "send_to_instance", "delegate_task", "request_information", "broadcast", "report_result",
 ]);

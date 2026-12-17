@@ -1,4 +1,6 @@
 /** #5369. Named-link transport for personal assistant reply notices and opt-in #5422 message transport. */
+import { attachments, FleetMailbox, Occupied, type Send } from "./connect/assistant-mailbox.js";
+import { occupiedMessage } from "./connect/assistant-occupied.js";
 import { decodeMessage, encodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL, type AssistantMailbox } from "./connect/assistant-messages.js";
 import { assistantLog, type AssistantLog, type AssistantReason } from "./connect/diagnostics.js";
 import { randomBytes } from "node:crypto";
@@ -33,6 +35,8 @@ interface Session {
   lastPing: number; awaitingPong: boolean;
 }
 interface Host {
+  enableMailbox?: boolean;
+  uploadLimits?: () => import("./web-upload.js").UploadLimits;
   mailbox?: AssistantMailbox;
   assistantLogger?: AssistantLog;
   home: string;
@@ -61,8 +65,25 @@ export class MuseDoorStream {
   private closed = false;
   private nextConnection = 0;
 
+  private readonly fleetMailbox?: FleetMailbox;
+  private get mailbox() { return this.fleetMailbox ?? this.host.mailbox; }
+  enqueue(message: Omit<Send, "files">, root: string | null, paths: string[], restricted: boolean) {
+    if (!this.fleetMailbox || this.closed || (paths.length && !root)) return { status: "unavailable" };
+    const files = paths.length ? attachments(root!, paths, restricted, this.host.uploadLimits?.()) : [];
+    const receipt = this.fleetMailbox.enqueue({ ...message, files });
+    if (!receipt.duplicate) {
+      assistantLog(this.host.assistantLogger, "queued", { agent: message.sender, seq: receipt.seq,
+        bytes: files.reduce((n, f) => n + f.data.length, 0) });
+      this.messagesChanged();
+    }
+    return { status: "queued", ...receipt };
+  }
+
   constructor(private readonly host: Host) {
     this.tokens = new MuseDoorTokens(host.home);
+    if (host.enableMailbox) this.fleetMailbox = new FleetMailbox(host.home,
+      id => !!museDoorAuthority(this.tokens, id, host.bindingOk), Date.now,
+      id => !this.tokens.list().some(record => record.id === id && !record.revokedAt));
   }
 
   private prune() {
@@ -88,7 +109,7 @@ export class MuseDoorStream {
       const checked = current();
       if (!checked || checked.id !== owner.id) return refuse(401, "changed");
       const owned = this.host.owned();
-      const mailbox = "mode" in input ? this.host.mailbox : undefined;
+      const mailbox = "mode" in input ? this.mailbox : undefined;
       if ("mode" in input && !mailbox) return refuse(400, "unavailable");
       const agents = "agents" in input ? input.agents : [];
       if (new Set(agents).size !== agents.length || agents.some(a => !owned.has(a))) return refuse(400, "selection");
@@ -104,12 +125,18 @@ export class MuseDoorStream {
       this.arm();
       assistantLog(this.host.assistantLogger, "ticket", { outcome: "granted", reason: "authorized", epoch });
       respond(res, 200, { ticket, epoch, after, expires_in: 60 });
-    } catch { refuse(503, "unavailable"); }
+    } catch (err) {
+      if (err instanceof Occupied) {
+        assistantLog(this.host.assistantLogger, "ticket", { outcome: "refused", reason: "limit" });
+        return respond(res, 409, { error: "occupied", message: occupiedMessage() });
+      }
+      refuse(503, "unavailable");
+    }
   }
 
   private valid(g: Grant) {
     if (this.closed || !g.link.isCurrent() || !museDoorAuthority(this.tokens, g.token, this.host.bindingOk)) return false;
-    if (g.mailbox) return this.host.mailbox === g.mailbox;
+    if (g.mailbox) return this.mailbox === g.mailbox;
     const owned = this.host.owned();
     return g.agents.every(a => owned.has(a));
   }
@@ -198,7 +225,7 @@ export class MuseDoorStream {
     const { mailbox, token } = s.grant;
     if (mailbox && s.pending.size) return;
     const cursor = { epoch, after: s.sent };
-    const page = mailbox ? mailbox.next(token, cursor) : this.inbox.replay(token, cursor, this.host.owned());
+    const page = mailbox ? mailbox.next(token, cursor, s.grant.epoch) : this.inbox.replay(token, cursor, this.host.owned());
     if (page.type === "gap" || page.epoch !== epoch) {
       s.reason = "gap";
       assistantLog(this.host.assistantLogger, "gap", { connection: s.connection, epoch: page.epoch,
@@ -298,6 +325,7 @@ export class MuseDoorStream {
 
   revoke(token: string) {
     this.drop(g => g.token === token, "revoked");
+    this.fleetMailbox?.forget(token);
     this.inbox.forget(token);
   }
 
@@ -314,6 +342,7 @@ export class MuseDoorStream {
     clearInterval(this.timer);
     this.server.close();
     this.messages.close();
+    this.fleetMailbox?.close();
     this.journal?.close();
   }
 }

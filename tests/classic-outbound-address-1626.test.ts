@@ -71,6 +71,7 @@ const samples: Record<string, Record<string, unknown>> = {
   validate_config: {}, create_schedule: { cron: "0 7 * * *", message: "hello" }, list_schedules: {},
   update_schedule: { id: "schedule" }, delete_schedule: { id: "schedule" }, task: { action: "list" },
   post_decision: { title: "decision", content: "content" }, list_decisions: {}, update_decision: { id: "decision" },
+  send_to_assistant: { text: "hello" },
   broadcast: { message: "hello" }, send_to_instance: { instance_name: "peer", message: "hello" },
   request_information: { target_instance: "peer", question: "question" },
   delegate_task: { target_instance: "peer", task: "task" }, report_result: { target_instance: "peer", summary: "done" },

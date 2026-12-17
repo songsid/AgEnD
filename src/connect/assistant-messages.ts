@@ -64,7 +64,7 @@ export function decodeMessage(frame: Buffer, direction: "request" | "delivery") 
  * retries by owner and request id. This interface never receives the bearer. */
 export interface AssistantMailbox {
   position(tokenId: string): InboxPosition;
-  next(tokenId: string, cursor: InboxPosition): {
+  next(tokenId: string, cursor: InboxPosition, ticketEpoch: string): {
     epoch: string; oldest: number; high: number;
     type: "gap" | "page"; delivery?: AssistantDelivery;
   };
