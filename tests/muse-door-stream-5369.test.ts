@@ -21,10 +21,13 @@ async function fixture() {
   const { secret, record } = tokens.create("fixture", "person:test:1", "Fixture");
   const owned = new Set(["A", "B"]);
   const state = { current: true, open: true, bound: true };
-  const stream = new MuseDoorStream({ home, owned: () => owned, bindingOk: () => state.bound });
+  const lines: string[] = [];
+  const assistantLogger = { info: (line: string) => { lines.push(line); } };
+  const events = () => lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
+  const stream = new MuseDoorStream({ assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
   cleanups.push(() => stream.close());
   async function link(host: string, id: string, named = true) {
-    const gateway = createPublicWebGateway({ hostname: named ? host : undefined, exposureId: id,
+    const gateway = createPublicWebGateway({ assistantLogger, hostname: named ? host : undefined, exposureId: id,
       isCurrent: () => state.current, isOpen: () => state.open,
       assistant: () => stream, dispatch: (_req, res) => { res.writeHead(418); res.end(); } });
     cleanups.push(() => gateway.close());
@@ -67,7 +70,7 @@ async function fixture() {
   const fixed = await link("assistant.example.org", "one");
   const notify = (id: number, instance = "A") => stream.record({ instance, id, role: "agent", text: "private reply",
     boot: "123456789abc", sender: "private sender", ts: "now" });
-  return { ...fixed, link, notify, state, tokens, record, secret, stream, owned };
+  return { ...fixed, lines, events, link, notify, state, tokens, record, secret, stream, owned };
 }
 
 async function refused(ws: WebSocket) {
@@ -78,6 +81,46 @@ async function closed(ws: WebSocket) {
 }
 
 describe("fixed-link assistant inbox", () => {
+  it("logs committed, delivered and cumulatively acknowledged notices without private input", async () => {
+    const f = await fixture();
+    await f.post(["A"], "e".repeat(64));
+    await f.post([f.secret]);
+    const t = await f.ticket(["A", "B"]);
+    f.notify(1);
+    f.notify(1);
+    f.notify(2, "B");
+    const { ws, frames } = await f.open(t);
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    for (let i = 0; i < 2; i++) ws.send(JSON.stringify({ type: "ack", epoch: t.epoch, through: 2 }));
+    await vi.waitFor(() => expect(f.events().filter(e => e.event === "acked")).toHaveLength(2));
+    f.tokens.revoke(f.record.id);
+    f.stream.revoke(f.record.id);
+    await closed(ws);
+    await vi.waitFor(() => expect(f.events()).toContainEqual(expect.objectContaining({ event: "disconnect", reason: "revoked" })));
+    const events = f.events();
+    expect(events).toContainEqual({ event: "ticket", outcome: "refused", reason: "auth" });
+    expect(events).toContainEqual({ event: "ticket", outcome: "refused", reason: "selection" });
+    expect(events).toContainEqual(expect.objectContaining({ event: "ticket", outcome: "granted" }));
+    expect(events).toContainEqual(expect.objectContaining({ event: "connect", reason: "authorized" }));
+    expect(events).toContainEqual(expect.objectContaining({ event: "replay", after: 0 }));
+    const notices = (kind: string) => events.filter(e => e.event === kind)
+      .map(({ agent, epoch, seq }) => ({ agent, epoch, seq }));
+    const queued = notices("queued");
+    expect(queued.map(e => e.seq)).toEqual([1, 2]);
+    expect(queued[0].agent).not.toBe(queued[1].agent);
+    for (const e of queued) {
+      expect(e.agent).toMatch(/^[0-9a-f]{12}$/);
+      expect(e.epoch).toMatch(/^[0-9a-f]{12}$/);
+    }
+    expect(notices("sent")).toEqual(queued);
+    expect(notices("acked")).toEqual(queued);
+    for (const line of f.lines) {
+      expect(line).toMatch(/^assistant-inbox [^\r\n]+$/);
+      for (const value of [f.secret, "e".repeat(64), t.ticket, t.epoch, f.record.id, "person:test:1", "private reply", "private sender"])
+        expect(line).not.toContain(value);
+    }
+  });
+
   it.each([
     ["Cookie", "test=1"],
     ["Origin", "https://assistant.example.org"],
@@ -86,6 +129,7 @@ describe("fixed-link assistant inbox", () => {
     const issue = vi.spyOn(f.stream, "ticket");
     const denied = await f.post(["A"], f.secret, path + "/ticket", { [header]: value });
     expect(denied.status).toBe(403);
+    expect(f.events()).toContainEqual({ event: "ticket", outcome: "refused", reason: "headers" });
     expect(issue).not.toHaveBeenCalled();
     // The identical request without the browser header reaches the issuer.
     await f.ticket(["A"], f.secret);
@@ -138,6 +182,7 @@ describe("fixed-link assistant inbox", () => {
     const gap = await f.open(changed, t);
     expect(gap.frames).toEqual([{ type: "gap", epoch: changed.epoch, oldest: 1, high: 0 }]);
     await closed(gap.ws);
+    expect(f.events()).toContainEqual(expect.objectContaining({ event: "gap", oldest: 1, high: 0 }));
   });
 
   it.each(["revoke", "binding", "agent", "link"])("drops live and pending access on loss of %s", async mode => {

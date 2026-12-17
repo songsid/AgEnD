@@ -496,22 +496,24 @@ export class WebChatHistory {
   private readonly answerWaiters = new Set<(entry: WebChatMessage) => void>();
 
   /** One-shot notification only. Never retain a request past its deadline or pass reply data to a waiter. */
-  waitForAnswer(instance: string, after: { boot: string; id: number } | undefined, ms: number, signal?: AbortSignal): Promise<void> {
+  waitForAnswer(instance: string, after: { boot: string; id: number } | undefined, ms: number, signal?: AbortSignal): Promise<"reply" | "timeout" | "busy" | "aborted"> {
     // Under pressure degrade to the ordinary non-blocking read.
-    if (signal?.aborted || this.answerWaiters.size >= 32) return Promise.resolve();
+    if (signal?.aborted) return Promise.resolve("aborted");
+    if (this.answerWaiters.size >= 32) return Promise.resolve("busy");
     return new Promise(resolve => {
-      const finish = () => {
+      const abort = () => finish("aborted");
+      const finish = (outcome: "reply" | "timeout" | "aborted") => {
         clearTimeout(timer);
         this.answerWaiters.delete(wake);
-        signal?.removeEventListener("abort", finish);
-        resolve();
+        signal?.removeEventListener("abort", abort);
+        resolve(outcome);
       };
       const wake = (entry: WebChatMessage) => {
-        if (entry.instance === instance && (after?.boot !== entry.boot || this.at(entry) > after.id)) finish();
+        if (entry.instance === instance && (after?.boot !== entry.boot || this.at(entry) > after.id)) finish("reply");
       };
-      const timer = setTimeout(finish, ms);
+      const timer = setTimeout(() => finish("timeout"), ms);
       this.answerWaiters.add(wake);
-      signal?.addEventListener("abort", finish, { once: true });
+      signal?.addEventListener("abort", abort, { once: true });
     });
   }
 

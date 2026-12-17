@@ -1,4 +1,5 @@
 /** #5369. Named-link transport for personal assistant reply notices only. */
+import { assistantLog, type AssistantLog, type AssistantReason } from "./connect/diagnostics.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -18,12 +19,16 @@ const ack = z.strictObject({ type: z.literal("ack"), epoch: z.uuid(), through: z
 interface Link { exposureId: string; isCurrent(): boolean }
 interface Grant extends InboxPosition { token: string; agents: string[]; expires: number; link: Link }
 interface Session {
+  connection: number; reason?: AssistantReason;
+  // At most INBOX_PAGE entries. A cumulative ack can cover several agents.
+  pending: Map<number, string>;
   ws: WebSocket; grant: Grant; started: number; resumed: boolean;
   sent: number; acknowledged: number; dirty: boolean;
   window: number; received: number; emitted: number;
   lastPing: number; awaitingPong: boolean;
 }
 interface Host {
+  assistantLogger?: AssistantLog;
   home: string;
   owned(): ReadonlySet<string>;
   bindingOk(record: MuseDoorTokenRecord): boolean;
@@ -46,6 +51,7 @@ export class MuseDoorStream {
   private readonly server = new WebSocketServer({ noServer: true, maxPayload: maxFrame, perMessageDeflate: false });
   private timer?: NodeJS.Timeout;
   private closed = false;
+  private nextConnection = 0;
 
   constructor(private readonly host: Host) {
     this.tokens = new MuseDoorTokens(host.home);
@@ -57,32 +63,37 @@ export class MuseDoorStream {
   }
 
   async ticket(req: IncomingMessage, res: ServerResponse, link: Link) {
+    const refuse = (status: number, reason: AssistantReason) => {
+      assistantLog(this.host.assistantLogger, "ticket", { outcome: "refused", reason });
+      respond(res, status);
+    };
     try {
       const bearer = museDoorBearer(req.headers.authorization);
       const current = () => !this.closed && link.isCurrent() &&
         checkMuseDoorCall(this.tokens, bearer, null, this.host.bindingOk);
       const owner = current();
-      if (!owner) return respond(res, 401);
+      if (!owner) return refuse(401, "auth");
       let input;
       try { input = selection.parse(JSON.parse((await readBoundedWebBody(req, maxFrame)).toString("utf8"))); }
-      catch { return respond(res, 400); }
-      if (res.destroyed) return;
+      catch { return refuse(400, "body"); }
+      if (res.destroyed) return refuse(400, "closed");
       const checked = current();
-      if (!checked || checked.id !== owner.id) return respond(res, 401);
+      if (!checked || checked.id !== owner.id) return refuse(401, "changed");
       const owned = this.host.owned();
-      if (new Set(input.agents).size !== input.agents.length || input.agents.some(a => !owned.has(a))) return respond(res, 400);
+      if (new Set(input.agents).size !== input.agents.length || input.agents.some(a => !owned.has(a))) return refuse(400, "selection");
       this.expireTickets();
       if (this.tickets.size >= 64 || [...this.tickets.values()].filter(t => t.token === owner.id).length >= 4)
-        return respond(res, 429);
+        return refuse(429, "limit");
       this.prune();
       const position = this.inbox.select(owner.id, input.agents, owned);
-      this.drop(g => g.token === owner.id && g.epoch !== position.epoch);
+      this.drop(g => g.token === owner.id && g.epoch !== position.epoch, "subscription");
       const ticket = randomBytes(32).toString("hex");
       this.tokens.markUsed(owner.id);
       this.tickets.set(ticket, { ...position, token: owner.id, agents: input.agents, link, expires: Date.now() + 60_000 });
       this.arm();
+      assistantLog(this.host.assistantLogger, "ticket", { outcome: "granted", reason: "authorized", epoch: position.epoch });
       respond(res, 200, { ticket, ...position, expires_in: 60 });
-    } catch { respond(res, 503); }
+    } catch { refuse(503, "unavailable"); }
   }
 
   private valid(g: Grant) {
@@ -92,59 +103,89 @@ export class MuseDoorStream {
   }
 
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, exposureId: string) {
+    const refuse = (reason: AssistantReason) => {
+      assistantLog(this.host.assistantLogger, "connect", { outcome: "refused", reason });
+      return socket.destroy();
+    };
     const key = museDoorBearer(req.headers.authorization);
     const grant = key && this.tickets.get(key);
-    if (!grant || !key) return socket.destroy();
+    if (!grant || !key) return refuse("ticket");
     this.tickets.delete(key);
-    if (grant.link.exposureId !== exposureId || grant.expires <= Date.now() || !this.valid(grant)
-      || req.headers["sec-websocket-protocol"] !== ASSISTANT_PROTOCOL || this.sessions.size >= 8
-      || [...this.sessions].filter(s => s.grant.token === grant.token).length >= 2) return socket.destroy();
+    if (grant.link.exposureId !== exposureId) return refuse("gateway");
+    if (grant.expires <= Date.now()) return refuse("expired");
+    if (!this.valid(grant)) return refuse("invalidated");
+    if (req.headers["sec-websocket-protocol"] !== ASSISTANT_PROTOCOL) return refuse("protocol");
+    if (this.sessions.size >= 8
+      || [...this.sessions].filter(s => s.grant.token === grant.token).length >= 2) return refuse("limit");
     this.server.handleUpgrade(req, socket, head, ws => {
       const now = Date.now();
-      const s: Session = { ws, grant, started: now, resumed: false, sent: 0, acknowledged: 0, dirty: true,
+      const s: Session = { ws, grant, connection: ++this.nextConnection, pending: new Map(), started: now, resumed: false, sent: 0, acknowledged: 0, dirty: true,
         window: now, received: 0, emitted: 0, lastPing: now, awaitingPong: false };
       this.sessions.add(s);
-      ws.on("close", () => this.sessions.delete(s));
-      ws.on("error", () => ws.terminate());
+      const { connection } = s;
+      assistantLog(this.host.assistantLogger, "connect", { connection, epoch: grant.epoch, outcome: "granted", reason: "authorized" });
+      ws.on("close", () => {
+        this.sessions.delete(s);
+        assistantLog(this.host.assistantLogger, "disconnect", { connection, epoch: grant.epoch, reason: s.reason ?? "peer" });
+      });
+      ws.on("error", () => this.stop(s, "socket"));
       ws.on("pong", data => { if (data.toString() === String(s.lastPing)) s.awaitingPong = false; });
       ws.on("message", (data, binary) => {
         try {
-          if (binary || ++s.received > 32 || !this.valid(grant)) return ws.terminate();
+          if (binary) return this.stop(s, "protocol");
+          if (++s.received > 32) return this.stop(s, "limit");
+          if (!this.valid(grant)) return this.stop(s, "invalidated");
           const frame = JSON.parse(data.toString());
           if (!s.resumed) {
             const cursor = resume.parse(frame);
+            assistantLog(this.host.assistantLogger, "replay", { connection, epoch: cursor.epoch, after: cursor.after });
             s.sent = s.acknowledged = cursor.after;
             this.drain(s, cursor.epoch);
           } else {
             const receipt = ack.parse(frame);
             if (receipt.epoch !== grant.epoch || receipt.through < s.acknowledged || receipt.through > s.sent)
-              return ws.terminate();
+              return this.stop(s, "invalid_ack");
+            for (const [seq, agent] of s.pending) {
+              if (seq > receipt.through) break;
+              s.pending.delete(seq);
+              assistantLog(this.host.assistantLogger, "acked", { connection, epoch: grant.epoch, agent, seq });
+            }
             s.acknowledged = receipt.through;
             this.drain(s);
           }
-        } catch { ws.terminate(); }
+        } catch { this.stop(s, "protocol"); }
       });
       this.arm();
     });
+  }
+
+  private stop(s: Session, reason: AssistantReason) {
+    s.reason ??= reason;
+    s.ws.terminate();
   }
 
   private drain(s: Session, epoch = s.grant.epoch) {
     if (s.ws.readyState !== WebSocket.OPEN || !s.dirty || s.sent - s.acknowledged >= INBOX_PAGE || s.emitted >= 10) return;
     const page = this.inbox.replay(s.grant.token, { epoch, after: s.sent }, this.host.owned());
     if (page.type === "gap") {
+      s.reason = "gap";
+      assistantLog(this.host.assistantLogger, "gap", { connection: s.connection, epoch: page.epoch,
+        after: s.sent, oldest: page.oldest, high: page.high });
       s.ws.send(JSON.stringify(page));
       s.ws.close(1000);
       return;
     }
-    if (page.epoch !== s.grant.epoch) return s.ws.terminate();
+    if (page.epoch !== s.grant.epoch) return this.stop(s, "subscription");
     if (!s.resumed) {
       s.resumed = true;
       s.ws.send(JSON.stringify({ type: "ready", epoch, oldest: page.oldest, high: page.high }));
     }
     for (const event of page.events) {
       if (s.emitted >= 10 || s.sent - s.acknowledged >= INBOX_PAGE) break;
-      if (s.ws.bufferedAmount > 256 * 1024) return s.ws.terminate();
+      if (s.ws.bufferedAmount > 256 * 1024) return this.stop(s, "backpressure");
       s.ws.send(JSON.stringify({ type: "event", epoch, ...event }));
+      s.pending.set(event.seq, event.agent);
+      assistantLog(this.host.assistantLogger, "sent", { connection: s.connection, epoch, agent: event.agent, seq: event.seq });
       s.sent = event.seq;
       s.emitted++;
     }
@@ -153,7 +194,8 @@ export class MuseDoorStream {
 
   record(row: WebChatMessage) {
     if (!this.journal) this.prune();
-    const changed = this.inbox.record("fleet", row, this.host.owned());
+    const changed = this.inbox.record("fleet", row, this.host.owned(), (epoch, seq) =>
+      assistantLog(this.host.assistantLogger, "queued", { epoch, seq, agent: row.instance }));
     for (const s of this.sessions) {
       if (!changed.includes(s.grant.token)) continue;
       s.dirty = true;
@@ -163,9 +205,9 @@ export class MuseDoorStream {
 
   private flush(s: Session) {
     try {
-      if (!this.valid(s.grant)) return s.ws.terminate();
+      if (!this.valid(s.grant)) return this.stop(s, "invalidated");
       if (s.resumed) this.drain(s);
-    } catch { s.ws.terminate(); }
+    } catch { this.stop(s, "unavailable"); }
   }
 
   private expireTickets() {
@@ -178,8 +220,9 @@ export class MuseDoorStream {
       this.expireTickets();
       const now = Date.now();
       for (const s of this.sessions) {
-        if (s.ws.readyState !== WebSocket.OPEN || (!s.resumed && now - s.started >= 5000)
-          || (s.awaitingPong && now - s.lastPing >= 10_000)) { s.ws.terminate(); continue; }
+        if (s.ws.readyState !== WebSocket.OPEN) { this.stop(s, "peer"); continue; }
+        if (!s.resumed && now - s.started >= 5000) { this.stop(s, "resume_timeout"); continue; }
+        if (s.awaitingPong && now - s.lastPing >= 10_000) { this.stop(s, "pong_timeout"); continue; }
         if (now - s.lastPing >= 20_000) {
           s.lastPing = now;
           s.awaitingPong = true;
@@ -193,18 +236,18 @@ export class MuseDoorStream {
     this.timer.unref();
   }
 
-  private drop(match: (g: Grant) => boolean) {
+  private drop(match: (g: Grant) => boolean, reason: AssistantReason) {
     for (const [key, grant] of this.tickets) if (match(grant)) this.tickets.delete(key);
-    for (const s of this.sessions) if (match(s.grant)) s.ws.terminate();
+    for (const s of this.sessions) if (match(s.grant)) this.stop(s, reason);
   }
 
   revoke(token: string) {
-    this.drop(g => g.token === token);
+    this.drop(g => g.token === token, "revoked");
     this.inbox.forget(token);
   }
 
   removed(agent: string) {
-    this.drop(g => g.agents.includes(agent));
+    this.drop(g => g.agents.includes(agent), "removed");
     const owned = new Set(this.host.owned());
     owned.delete(agent);
     this.inbox.prune(new Set(this.tokens.list().filter(t => !t.revokedAt).map(t => t.id)), owned);
@@ -212,7 +255,7 @@ export class MuseDoorStream {
 
   close() {
     this.closed = true;
-    this.drop(() => true);
+    this.drop(() => true, "shutdown");
     clearInterval(this.timer);
     this.server.close();
     this.journal?.close();

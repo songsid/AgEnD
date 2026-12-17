@@ -31,7 +31,15 @@ describe.skipIf(process.platform === "win32")("owner connector Fleet boundary", 
     });
     const card = db.board.createCards({ kind: "person", name: "Local owner" }, { cards: [{ title: "Read this task", assignee: "helper" }] }).cards[0]!;
     const revision = db.board.revision();
+    const info = vi.spyOn(s.logger, "info");
     await fm.startOwnerAppControl();
+    await requestOwnerApp(dir, "read_answer", { agent: "helper", wait_ms: 5 });
+    const waits = info.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith("assistant-inbox "))
+      .map(line => JSON.parse(line.slice("assistant-inbox ".length)));
+    expect(waits).toEqual([
+      expect.objectContaining({ event: "wait_start", waitMs: 5, wait: expect.any(Number) }),
+      expect.objectContaining({ event: "wait_end", outcome: "timeout", wait: waits[0]?.wait }),
+    ]);
     expect(await requestOwnerApp(dir, "list_agents", {})).toMatchObject({ agents: [{ name: "helper", backend: "codex" }] });
     await expect(requestOwnerApp(dir, "send_message", { agent: "outside", text: "No" })).rejects.toThrow("refused");
     expect(deliver).not.toHaveBeenCalled();

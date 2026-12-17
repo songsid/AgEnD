@@ -131,14 +131,15 @@ export class MuseDoorInbox {
   }
 
   /** Call only for local Fleet history. Publish wake hints only after this transaction returns. */
-  record(sourceKind: "fleet" | "hub" | "test-room" | "cross-instance", row: WebChatMessage, owned: ReadonlySet<string>): string[] {
+  record(sourceKind: "fleet" | "hub" | "test-room" | "cross-instance", row: WebChatMessage, owned: ReadonlySet<string>,
+    queued?: (epoch: string, seq: number) => void): string[] {
     if (sourceKind !== "fleet" || row.role !== "agent" || !owned.has(row.instance) || row.crossInstance || row.from || row.character
       || row.contactTicket || row.requestProvenance || row.subTopic || row.secretRequest || row.compaction) return [];
     if (!/^[a-f0-9]{12}$/.test(row.boot) || !Number.isSafeInteger(row.id) || row.id < 1) throw invalid();
     const source = row.boot + "-" + row.id;
-    return this.transaction(() => {
-      const changed: string[] = [];
-      for (const feed of this.db.prepare("SELECT token,agents,high FROM feed").all()) {
+    const added = this.transaction(() => {
+      const changed: { token: string; epoch: string; seq: number }[] = [];
+      for (const feed of this.db.prepare("SELECT token,epoch,agents,high FROM feed").all()) {
         const token = String(feed.token);
         const names = this.names(String(feed.agents));
         if (!names.includes(row.instance) || !names.every(a => owned.has(a))) continue;
@@ -148,10 +149,12 @@ export class MuseDoorInbox {
         if (!written.changes) continue;
         this.db.prepare("UPDATE feed SET high=high+1 WHERE token=?").run(token);
         this.trim(token);
-        changed.push(token);
+        changed.push({ token, epoch: String(feed.epoch), seq: Number(feed.high) + 1 });
       }
       return changed;
     });
+    for (const item of added) queued?.(item.epoch, item.seq);
+    return added.map(item => item.token);
   }
 
   /** No server-side read advances a cursor. Consumers resume from their own durable checkpoint. */
