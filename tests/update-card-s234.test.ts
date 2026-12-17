@@ -565,6 +565,22 @@ describe("failed update notices (M-4703)", () => {
     h.card.settleRunning({ state: "failed" });
   }
 
+  it.each([
+    ["2.5.0-alpha.3", target, "2.5.0-alpha.3"],
+    ["2.5.0-alpha.3", "2.5.0-alpha.3", null],
+    [undefined, target, null],
+    [undefined, "2.5.0-alpha.3", target],
+  ] as const)("settles a failed marker targeting %s across restart on %s", (version, running, expected) => {
+    let current = "2.5.0-alpha.1";
+    const h = harness({ currentVersion: () => current });
+    h.card.beginRun(target);
+    h.card.noteMarker({ startedAt: h.now(), stage: "failed", version });
+    current = running;
+    const card = h.reopen().view();
+    if (expected) expect(card).toMatchObject({ state: "failed", version: expected });
+    else expect(card).toBeNull();
+  });
+
   it("clears the persisted failure at boot before the first view, and on a later read", () => {
     let current: string | null = "2.5.0-alpha.1";
     const h = harness({ currentVersion: () => current });

@@ -476,6 +476,33 @@ describe("M-3770 1.4: the words", () => {
     i18n.setLang("en", { store: false });
     void all;
   });
+  it.each(["poll", "check", "dismiss", "newer poll"])("keeps the right failed notice and count when %s finishes last", async last => {
+    const app = await import("/assets/app-store.js");
+    app.appStore.set({ chatOwner: null, ready: true, needsLoaded: true, needs: [], instances: [], proposals: [], connections: 0 });
+    const newer = last === "dismiss" || last === "newer poll";
+    const failed = (failureId: string) => ADMIN({ card: CARD({ state: "failed", failureId }) });
+    upd.updateStore.set({ info: failed("A") });
+    const count = () => shell.needsCount(app.appStore.get());
+    expect(count()).toBe(1);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const original = globalThis.fetch;
+    globalThis.fetch = async url => {
+      const dismiss = url === "/ui/update/answer";
+      if (dismiss === (last === "dismiss")) await wait;
+      return Response.json(dismiss ? { card: null } : failed(newer ? "B" : "A"));
+    };
+    try {
+      const read = last === "check" ? upd.checkUpdateNow() : upd.refreshUpdate();
+      const dismiss = uc.answerCard({ action: "dismiss", failureId: "A" }, upd.cardDeps);
+      await (last === "dismiss" ? read : dismiss);
+      release();
+      await Promise.all([read, dismiss]);
+      expect(upd.updateStore.get().info.card).toEqual(newer ? failed("B").card : null);
+      expect(count()).toBe(newer ? 1 : 0);
+    } finally { release(); globalThis.fetch = original; }
+  });
+
   it("Needs you counts the update item like any other: no empty state above it, in the page's count and the badge; gone when resolved (#4487 review P2)", async () => {
     const app = await import("/assets/app-store.js");
     const panel = await import("/ui/js/panel-needs.js");

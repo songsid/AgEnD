@@ -346,7 +346,7 @@ export function dayTimes(step = 15) { const out = []; for (let m = 0; m < 24 * 6
  * POST /ui/update/answer. The answer's card replaces the store's; 412 carries a fresh pre-flight; 409 card_changed reads
  * again. `refresh` is app-update.js's, `setInfo` writes the store (passed in: this module never imports app-update.js).
  */
-export async function answerCard(body, { refresh, setInfo, getInfo }) {
+export async function answerCard(body, { refresh, setInfo, getInfo, dismissed }) {
   const key = `answer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let res = null, out = null;
   try {
@@ -354,7 +354,15 @@ export async function answerCard(body, { refresh, setInfo, getInfo }) {
     try { out = await res.json(); } catch { out = null; }
   } catch { res = null; }
   const info = getInfo();
-  if (res && res.ok && out && "card" in out) { if (info) setInfo({ ...info, card: out.card }); return { ok: true, card: out.card }; }
+  if (res && res.ok && out && "card" in out) {
+    // A poll may already have shown a different attempt while the POST was in flight.
+    if (body.action === "dismiss") {
+      dismissed?.(body.failureId);
+      if (info?.card?.failureId !== body.failureId) return { ok: true, card: info?.card };
+    }
+    if (info) setInfo({ ...info, card: out.card });
+    return { ok: true, card: out.card };
+  }
   if (res && res.status === 412 && out && out.preflight) {
     if (info) setInfo({ ...info, preflight: out.preflight });
     const first = failedChecks(out.preflight)[0];

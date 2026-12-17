@@ -312,16 +312,19 @@ export class UpdateOfferCard {
     if (card?.state !== "updating") return;
     if (card.runAt !== undefined && marker.startedAt + 2_000 < card.runAt) return;
     if (card.runAt === undefined && marker.version && card.version && marker.version !== card.version) return;
-    this.settleRunning(marker.stage === "complete"
-      ? { state: "done", ...(marker.version ? { version: marker.version } : {}) }
-      : { state: "failed", cause: marker.cause ?? "other", rolledBack: false });
+    this.settleRunning({
+      state: marker.stage === "complete" ? "done" : "failed",
+      version: marker.version,
+      cause: marker.cause,
+    });
   }
 
   settleRunning(outcome: { state: "done" | "failed"; cause?: UpdateFailCause; rolledBack?: boolean; version?: string }): void {
     if (this.stored?.state !== "updating") return;
+    const version = outcome.version || this.stored.version;
     this.stored = outcome.state === "done"
-      ? { ...this.stored, state: "done", owner: "local", ...(outcome.version ? { version: outcome.version } : {}) }
-      : { ...this.stored, state: "failed", owner: "local", failed: { cause: outcome.cause ?? "other", rolledBack: outcome.rolledBack === true } };
+      ? { ...this.stored, version, state: "done", owner: "local" }
+      : { ...this.stored, version, state: "failed", owner: "local", failed: { cause: outcome.cause ?? "other", rolledBack: outcome.rolledBack === true } };
     delete this.stored.queueId;
     delete this.stored.waitingSince;
     this.save();
