@@ -38,7 +38,7 @@ function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: stri
   });
 }
 
-it.each(["command", "stdin-bypass"] as const)("checks both TLS legs and credential redaction (%s)", async mode => {
+it.each(["command", "stdin-bypass", "invalid-helper-output"] as const)("checks both TLS legs and credential redaction (%s)", async mode => {
   const root = mkdtempSync(join(tmpdir(), "assistant-5435-"));
   const key = join(root, "key"), cert = join(root, "cert");
   const token = randomBytes(32).toString("hex"), ticket = randomBytes(32).toString("hex"), epoch = randomUUID();
@@ -84,6 +84,17 @@ it.each(["command", "stdin-bypass"] as const)("checks both TLS legs and credenti
     await once(proxy, "listening");
     const address = "https://127.0.0.1:" + port;
     const helper = join(root, "get token");
+    if (mode === "invalid-helper-output") {
+      // Exit zero with a header-safe diagnostic. Only token validation stops
+      // this value from being sent as a bearer to the trusted TLS fixture.
+      const diagnostic = "vault-error-" + token;
+      writeFileSync(helper, "#!/bin/sh\necho " + diagnostic + "\n", { mode: 0o700 });
+      const output = await run(root, address, { NODE_EXTRA_CA_CERTS: cert });
+      expect(legs).toEqual([]);
+      expect(output).not.toContain(token);
+      expect(output).toContain('"error":"credential"');
+      return;
+    }
     writeFileSync(helper, '#!/bin/sh\necho called >> "$HOME/calls"\necho ' + token + ' >&2\necho ' + token + '\n', { mode: 0o700 });
     const url = "http://127.0.0.1:" + (proxy.address() as AddressInfo).port;
     const output = await run(root, address, { NODE_EXTRA_CA_CERTS: cert, HTTPS_PROXY: url,
