@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, readdirSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, afterEach, expect, it } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { attachments, FleetMailbox, Occupied } from "../src/connect/assistant-mailbox.js";
 import { AssistantQueue, listen } from "../src/connect/assistant-daemon.js";
 import { encodeMessage, MESSAGE_BYTES } from "../src/connect/assistant-messages.js";
@@ -14,6 +14,49 @@ let home: string;
 beforeEach(() => { home = scratch(); });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 const send = () => ({ id: randomUUID(), text: "test", source: "agent" as const, sender: "A", files: [] });
+
+it.each([
+  { machine_id: "remote" },
+  { runtime: "windows" },
+])("refuses attachments for %o before resolving local paths or queuing", async config => {
+  const { FleetManager } = await import("../src/fleet-manager.js");
+  const enqueue = vi.fn(() => ({ status: "queued" }));
+  const manager = {
+    fleetConfig: { instances: { agent: config } },
+    classicRoomFor: () => null,
+    decisionProjectRootFor: vi.fn(() => home),
+    classicContactRestricted: () => false,
+    getAssistantStream: () => ({ enqueue }),
+    sendToAssistant: FleetManager.prototype.sendToAssistant,
+  };
+  writeFileSync(join(home, "note.txt"), "local file");
+  expect(manager.sendToAssistant("agent", randomUUID(), "test", ["note.txt"])).toEqual({ status: "refused" });
+  expect(manager.decisionProjectRootFor).not.toHaveBeenCalled();
+  expect(enqueue).not.toHaveBeenCalled();
+}, 30000);
+
+it("refuses an existing 0755 assistant inbox before creating the database", () => {
+  const dir = join(home, "assistant-inbox");
+  mkdirSync(dir);
+  chmodSync(dir, 0o755);
+  const mailbox = new FleetMailbox(home, () => true);
+  try {
+    expect(() => mailbox.position("a")).toThrow("unsafe-directory");
+    expect(readdirSync(dir)).toEqual([]);
+  } finally { mailbox.close(); }
+});
+
+it("refuses a private assistant inbox owned by another uid", () => {
+  const dir = join(home, "assistant-inbox");
+  mkdirSync(dir, { mode: 0o700 });
+  const mailbox = new FleetMailbox(home, () => true);
+  const uid = process.getuid!();
+  const spy = vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+  try {
+    expect(() => mailbox.position("a")).toThrow("unsafe-directory");
+    expect(readdirSync(dir)).toEqual([]);
+  } finally { spy.mockRestore(); mailbox.close(); }
+});
 
 it("enrolls at resume, keeps the recipient until revoke, and reports retention gaps across restart", () => {
   let now = 0, valid = true;
