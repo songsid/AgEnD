@@ -176,7 +176,7 @@ describe("stopped Fleet private restore", () => {
     expect(readFileSync(file, "utf8")).toBe("keep");
     rmSync(dirname(file), { recursive: true });
     symlinkSync(root, dirname(file));
-    await expect(importRestore(data, archive, home)).rejects.toThrow();
+    await expect(importRestore(data, archive, home)).rejects.toThrow("Restore refuses a folder reached through a link. Use the folder's real path.");
     expect(existsSync(join(root, "auth.json"))).toBe(false);
     expect(existsSync(join(data, "fleet.yaml"))).toBe(false);
   });

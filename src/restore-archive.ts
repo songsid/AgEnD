@@ -179,13 +179,13 @@ export async function exportRestore(data: string, output: string, home = homedir
 
 // Create each parent separately. Never follow a link or publish over an existing name.
 function parents(root: string, path: string, created: string[]) {
-  if (realpathSync(root) !== root) throw new Error("Unsafe restore directory");
+  if (realpathSync(root) !== root) throw new Error("Restore refuses a folder reached through a link. Use the folder's real path.");
   let dir = root;
   for (const segment of dirname(path).slice(root.length).split(sep).filter(Boolean)) {
     dir = join(dir, segment);
     try { mkdirSync(dir, { mode: 0o700 }); created.push(dir); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-    if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== dir) throw new Error("Unsafe restore directory");
+    if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== dir) throw new Error("Restore refuses a folder reached through a link. Use the folder's real path.");
   }
 }
 
@@ -200,7 +200,7 @@ export async function importRestore(data: string, archive: string, home = homedi
     if (readdirSync(data).some(x => x !== STATE_LEASE_FILE && x !== STATE_LEASE_FILE + "-journal")) {
       throw new Error("Restore requires a clean AgEnD home.");
     }
-    if (realpathSync(data) !== data || realpathSync(home) !== home) throw new Error("Unsafe restore directory");
+    if (realpathSync(data) !== data || realpathSync(home) !== home) throw new Error("Restore refuses a folder reached through a link. Use the folder's real path.");
     const scratch = mkdtempSync(join(data, ".restore-"));
     const paths: string[] = [], installed: string[] = [], created: string[] = [];
     let fd: number | undefined;

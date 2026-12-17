@@ -96,7 +96,8 @@ export function planRestore(data: string, home: string) {
   }
   function tree(key: string, path: string, depth = 0) {
     if (!existsSync(path)) return;
-    if (depth > 32 || realpathSync(path) !== path) throw new Error("Unsafe restore directory");
+    if (depth > 32) throw new Error("Restore manifest exceeds limit");
+    if (realpathSync(path) !== path) throw new Error("Restore refuses a folder reached through a link. Use the folder's real path.");
     for (const f of readdirSync(path, { withFileTypes: true })) {
       if (!safe(f.name) || /^(node_modules|logs?|cache|\.git|\.worktrees)$|\.(sock|pid|log)$|-(wal|shm|journal)$/.test(f.name)) continue;
       const child = key + "/" + f.name;
