@@ -340,6 +340,13 @@ export function fleetApiTokenHeaders(dataDir: string): Record<string, string> {
   } catch { return {}; }
 }
 
+/** M-4728 review: the fleet port comes from raw YAML — accept only a decimal port, so a malformed value never reaches fetch. */
+export function validLsFleetPort(port: unknown): number | null {
+  const n = typeof port === "string" && /^\d+$/.test(port) ? parseInt(port, 10)
+    : typeof port === "number" && Number.isInteger(port) ? port : NaN;
+  return n >= 1 && n <= 65535 ? n : null;
+}
+
 /**
  * M-4728: enrich collected rows with idle/state from /api/fleet (mutates rows,
  * may append classic rows). A refused or unreachable API leaves rows untouched.
@@ -347,18 +354,24 @@ export function fleetApiTokenHeaders(dataDir: string): Record<string, string> {
 export async function enrichLsRowsFromFleetApi(
   rows: LsRow[],
   opts: {
-    port: number;
+    port: unknown;
     dataDir: string;
     classicNames: Set<string>;
     fetchImpl?: typeof fetch;
   },
 ): Promise<void> {
   try {
+    const validated = validLsFleetPort(opts.port);
+    if (validated === null) return;
     const fetchFn = opts.fetchImpl ?? fetch;
-    const resp = await fetchFn(`http://127.0.0.1:${opts.port}/api/fleet`, {
+    // M-4728 review: never follow redirects — the header token stays on the exact loopback URL.
+    const resp = await fetchFn(`http://127.0.0.1:${validated}/api/fleet`, {
       signal: AbortSignal.timeout(2000),
       headers: fleetApiTokenHeaders(opts.dataDir),
+      redirect: "error",
     });
+    // M-4728 review: a non-2xx body (even one shaped like instances) must not move rows.
+    if (!resp.ok) return;
     const apiData = await resp.json() as { instances?: LsFleetApiInstance[] };
     for (const inst of apiData.instances ?? []) {
       let row = rows.find(r => r.name === inst.name);
