@@ -34,6 +34,7 @@ function fleet(opts: { execution?: string; senderLive?: boolean; requestContextO
   const scheduler = { setQuiescence: vi.fn(), scheduleInRun: () => false, db: { board: { setQuiescence: vi.fn() } } };
   Object.assign(fm, {
     dataDir: home, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, shuttingDown: false, startupComplete: true,
+    lifecycle: { wakeInFlight: () => false },
     fleetConfig: { instances: { worker: {} } }, queueWorkers: new Map(), restartsInFlight: new Set(), stopsInFlight: new Set(),
     handOffsInFlight: new Set(), ipcConnectInFlight: new Set(), ipcReconnectInFlight: new Set(), webChannelEchoTails: new Map(),
     activeDurableTargets: new Set(), deliveryPumpRunning: false, reconcileInFlight: null, topicCleanupInFlight: false,

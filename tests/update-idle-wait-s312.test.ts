@@ -123,6 +123,49 @@ describe("S-312: the updater's wait", () => {
     expect(f.logs).toEqual(["  … The fleet is busy. Waiting up to 1 hour for it to be idle."]);
   });
 
+  it("waits through a topic sweep that would refuse the arm, then arms once idle", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-update-sweep-"));
+    const fm: any = new FleetManager(dir);
+    fm.startupComplete = true;
+    fm.deliveryPumpRunning = true;
+    const attempt = { id: "20261217T061553Z-82418caf", stage: "opened" };
+    let finishSweep!: () => void;
+    const sweep = new Promise<void>(resolve => { finishSweep = resolve; });
+    fm.runTopicCleanup = () => sweep;
+    let now = 0;
+    try {
+      const result = await waitForIdleFleet({
+        ask: async () => fm.updateIdleAnswer(), now: () => now, maxMs: 5000, log: () => {},
+        sleep: async ms => {
+          now += ms;
+          if (now === 1000) {
+            fm.deliveryPumpRunning = false;
+            void fm.scheduleTopicCleanup();
+            expect(fm.updateIdleAnswer()).toEqual({ idle: "refused", why: "reconcile" });
+            expect(fm.armUpdateBarrier(attempt)).toEqual({ status: "ok", value: "refused" });
+            expect(fm.updateBarrier).toBeNull();
+          } else {
+            finishSweep();
+            await fm.topicCleanupInFlight;
+          }
+        },
+      });
+      expect(result).toBe("idle");
+      expect(now).toBe(3000);
+      expect(fm.armUpdateBarrier(attempt)).toEqual({ status: "ok", value: "held" });
+    } finally {
+      finishSweep();
+      fm.setUpdateBarrier(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts reconciliation against the original wait deadline", async () => {
+    const f = fleet([{ idle: "refused", why: "reconcile" }], { maxMs: 1500 });
+    expect(await f.run).toBe("timeout");
+    expect(f.sleeps).toEqual([1000, 500]);
+  });
+
   it("localizes the wait and both outcomes without changing timeout or supersession", async () => {
     const before = getLocale();
     try {

@@ -100,3 +100,44 @@ it("exposes the lifecycle's wake flight", async () => {
   expect(fm.lifecycle.wakeInFlight("sleeper")).toBe(true);
   fm.lifecycle.wakeFlights.delete("sleeper");
 });
+
+const attempt = { id: "20261217T061553Z-82418caf", stage: "opened" };
+
+it("allows both the transaction wait and arm for a persisted pause without a daemon", async () => {
+  const fm = await startedFleet();
+  expect(fm.daemons.has("sleeper")).toBe(false);
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "idle" });
+  try {
+    expect(fm.armUpdateBarrier(attempt)).toEqual({ status: "ok", value: "held" });
+  } finally {
+    fm.setUpdateBarrier(null);
+  }
+});
+
+it("holds the transaction for a wake before and after the marker clears", async () => {
+  const fm = await startedFleet();
+  fm.wakeCoordinator = { isWaking: (name: string) => name === "sleeper" };
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "busy" });
+  clearPausedMarker(fm.getInstanceDir("sleeper"));
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "busy" });
+  fm.wakeCoordinator = null;
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "idle" });
+});
+
+it.each(["running", undefined])("keeps a paused daemon with process status %s busy for a transaction", async status => {
+  const fm = await startedFleet();
+  fm.daemons.set("sleeper", { isPaused: true, getProcessStatus: () => status });
+  cleanup.push(() => fm.daemons.delete("sleeper"));
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "busy" });
+});
+
+it("rechecks lifecycle admission and outstanding work at arm even after an idle poll", async () => {
+  const fm = await startedFleet();
+  expect(fm.updateIdleAnswer()).toEqual({ idle: "idle" });
+  fm.lifecycle.wakeFlights.set("sleeper", Promise.resolve());
+  expect(fm.armUpdateBarrier(attempt).value).toBe("busy");
+  fm.lifecycle.wakeFlights.delete("sleeper");
+  fm.restartsInFlight.set("sleeper", Promise.resolve());
+  expect(fm.armUpdateBarrier(attempt).value).toBe("busy");
+  expect(fm.updateBarrier).toBeNull();
+});

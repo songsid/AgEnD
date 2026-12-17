@@ -2497,6 +2497,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return {
         process: this.getInstanceStatus(name),
         daemonProcess: this.daemons.get(name)?.getProcessStatus?.(),
+        daemonAbsent: !this.daemons.has(name),
+        wakeInFlight: this.wakeOnItsWay(name),
         execution: this.getInstanceExecutionState(name) ?? "unknown",
         phase: this.getInstanceInteraction(name)?.phase,
         workerBusy: worker?.busy === true, workerInFlight: !!worker?.inFlight,

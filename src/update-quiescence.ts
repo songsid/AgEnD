@@ -92,6 +92,9 @@ export interface BarrierAgent {
   process: string;
   /** The daemon's own process status, for the paused-and-stopped skip `hubUpdateIdle` already uses. */
   daemonProcess?: string;
+  /** A missing daemon is distinct from a live daemon whose status is unknown. */
+  daemonAbsent?: boolean;
+  wakeInFlight?: boolean;
   execution: string;
   phase?: string;
   workerBusy?: boolean;
@@ -146,6 +149,8 @@ export function barrierIdle(snap: BarrierSnapshot): boolean {
   if (barrierRefusal(snap)) return false;
   if (snap.outboxInFlight) return false;
   for (const agent of snap.agents) {
+    // A cold wake can clear the pause marker before it creates a daemon.
+    if (agent.wakeInFlight) return false;
     if (agent.process === "stopped" || agent.process === "crashed") continue;
     if (agent.process === "paused" && (agent.daemonProcess === "stopped" || agent.daemonProcess === "crashed")) continue;
     if (agent.workerBusy || agent.workerInFlight) return false;
@@ -153,6 +158,7 @@ export function barrierIdle(snap: BarrierSnapshot): boolean {
     if (agent.pendingIdleGated || agent.webEchoTail) return false;
     if (agent.workLease) return false;
     if (agent.pasteQueued) return false;
+    if (agent.process === "paused" && agent.daemonAbsent) continue;
     if (agent.process !== "running") return false;
     if (agent.phase === "waiting") continue;
     if (agent.execution !== "idle") return false;
