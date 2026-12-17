@@ -470,6 +470,7 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
     const { pg, fx, restore } = await roomPage("room-report");
     try {
       const room = fx.rooms.find((r: any) => r.id === "room-report")!, q = room.messages.find((m: any) => m.author.kind === "person")!;
+      expect(pg.root.querySelector(".hub-room-page")!.getAttribute("data-room-kind")).toBe("direct");
       const name = pg.root.querySelector(".hub-room-page .hub-chat-head strong")!.textContent;
       const bar = () => pg.root.querySelector(".hub-room-page .work-bar") as any;
       const row = { id: `${q.id}:answer`, roomId: "room-report", at: q.at + 1, author: { kind: "agent", id: "exp-x", name }, text: "", mentions: [], answerTo: q.id };
@@ -538,6 +539,7 @@ describe("a room on the page", () => {
     const W = await import("/ui/js/hub-room-working.js");
     const { pg, fx, restore } = await roomPage("room-weekly");
     try {
+      expect(pg.root.querySelector(".hub-room-page")!.getAttribute("data-room-kind")).toBe("group");
       expect(pg.root.querySelector(".hub-room-page .hub-chat-head strong")!.textContent).toBe("每週主管會議");
       // Another person's @ of an agent is accented once the room's members are known (the labels are read live).
       const chen = msgs(pg).find((m) => (m.textContent || "").includes("剛剛那一點再說清楚")) as any;

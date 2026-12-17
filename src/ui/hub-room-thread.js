@@ -1652,7 +1652,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
-  return html`<div class=${`hub-chat hub-room-page${showRail ? " with-rail" : ""}`} data-room=${roomId} data-width=${fullWidth ? "full" : undefined} ref=${split}>
+  return html`<div class=${`hub-chat hub-room-page${showRail ? " with-rail" : ""}`} data-room=${roomId} data-room-kind=${room.kind} data-width=${fullWidth ? "full" : undefined} ref=${split}>
     <${LightboxHost} owner=${split} />
     ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} nameOf=${(a) => (isMine(a, detail?.me?.id || meId) ? String(a?.name || "") : authorLine(a, false, !group))} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
     <section class="hub-chat-main" ref=${mainRef}>

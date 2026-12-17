@@ -165,6 +165,19 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; position: relative; }
 /* M-3117: the thread is the Fleet chat's (.thread in app.css: its column, padding and a phone's tighter one) — no Hub copy. */
 .hub-room-empty { padding: var(--s-6) var(--s-4); }
+/* Reserve the secondary label before shrinking the title. Only names may
+   ellipsize. Long room counts wrap, and an empty label takes no gap. */
+.hub-room-page .hub-chat-title.one-line .s { flex: none; max-inline-size: 55%; }
+.hub-room-page .hub-chat-title.one-line .s:empty { display: none; }
+.hub-room-page[data-room-kind="group"] .hub-chat-title.one-line .s { white-space: normal; overflow-wrap: anywhere; }
+.hub-room-page .hub-chat-head > :is(.hub-room-menu, .hub-room-rail-toggle, .hub-room-tabs) { flex-shrink: 0; }
+
+.hub-banner, .hub-dock .work-bar .lbl { line-break: strict; word-break: normal; overflow-wrap: anywhere; }
+/* Emergency wrapping can strand a closing mark after a long Latin name.
+   In CJK text allow breaks within the name under strict punctuation rules. */
+.hub-banner:is(:lang(zh), :lang(ja), :lang(ko)), .hub-dock .work-bar .lbl:is(:lang(zh), :lang(ja), :lang(ko)) {
+  word-break: break-all; overflow-wrap: normal;
+}
 .hub-banner { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--surface); color: var(--text-2); }
 .hub-banner.danger { background: var(--danger-bg, var(--surface)); color: var(--danger); }
 .hub-banner.warn { background: var(--warn-bg, var(--surface)); color: var(--warn); }
@@ -277,6 +290,14 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-chat-pair.right .hub-chat-head { padding-inline: var(--s-2); gap: var(--s-1); }
 .hub-split-choice { width: 100%; margin-top: var(--s-2); justify-content: flex-start; }
 .hub-split-choice small { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Keep the active line tall enough for Withdraw. Long agent names may take another
+   line, even if a Fleet chat loaded its fixed-height work bar in the same tab. */
+.hub-dock .work-bar { min-block-size: 30px; block-size: auto; max-block-size: none; }
+.hub-dock .work-bar .lbl { white-space: normal; }
+.hub-dock .work-bar .elapsed { flex: none; }
+@media (max-width: 899px), (pointer: coarse) {
+  .hub-dock .work-bar { min-block-size: var(--tap, 44px); }
+}
 /* M-4522 (Lumen #4): the waiting line's 「撤回」 is a word at every width — a text link at the end of the line (the Fleet's
    Stop folds to an icon on a phone; a Hub question's Withdraw says what it does). Still a full tap target on touch. */
 .hub-dock .work-bar .btn-stop { flex: none; margin-left: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--accent); font-weight: var(--fw-semibold); }
