@@ -82,6 +82,7 @@ describe("stopped Fleet private restore", () => {
     const files = [
       ".kiro/sessions/cli/" + id + ".json", ".kiro/sessions/cli/" + id + ".jsonl", ".local/share/muse/sessions/2026/12/01/" + id + "/session.jsonl",
       ".grok/sessions/" + encodeURIComponent(cwd) + "/" + id + "/events.jsonl",
+      ".agend/credential-profiles/claude-code-usage/sample/.credentials.json",
       profile + "/.credentials.json", ".codex/auth.json", ".agend/agent-secrets/a", ".agend/secret-keys/key",
       ".agend/connectors/a/config.json", ".agend/hub-member/member.json", ".agend/web-sessions.json", ".agend/credential-vault/vault.json",
     ];

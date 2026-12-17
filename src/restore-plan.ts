@@ -6,6 +6,7 @@ import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { claudeProjectKey, newestClaudeSession } from "./backend/claude-code.js";
 import { checkResumeId, findExactCwdCodexSession, newestResumableRollout } from "./backend/codex-session-lookup.js";
 import { CREDENTIAL_HOMES, instanceCredentialProfile, isCredentialProfileName } from "./backend/credential-profile.js";
+import { CLAUDE_USAGE_PROFILE_FOLDER } from "./usage/claude-usage-signin.js";
 import { kasBucket } from "./backend/kiro-kas-store.js";
 import { readKiroLedger, kiroLedgerPath } from "./backend/kiro-engine-ledger.js";
 import { kiroOwnedConversation } from "./backend/kiro-identity.js";
@@ -36,7 +37,7 @@ function allowedStore(path: string): boolean {
 }
 
 function loginFiles(cli: string): readonly string[] {
-  if (cli === "claude-code-usage") return [".credentials.json", ".claude.json"];
+  if (cli === CLAUDE_USAGE_PROFILE_FOLDER) return [".credentials.json", ".claude.json"];
   if (!Object.hasOwn(CREDENTIAL_HOMES, cli)) return [];
   const spec = CREDENTIAL_HOMES[cli];
   if (spec.env === "CLAUDE_CONFIG_DIR") return [".credentials.json", ".claude.json"];
@@ -112,7 +113,7 @@ export function planRestore(data: string, home: string) {
   for (const key of stores) tree("fleet/" + key, join(data, key));
   for (const key of logins) add("user/" + key);
   const profiles = join(data, "credential-profiles");
-  for (const cli of [...Object.keys(CREDENTIAL_HOMES), "claude-code-usage"]) {
+  for (const cli of [...Object.keys(CREDENTIAL_HOMES), CLAUDE_USAGE_PROFILE_FOLDER]) {
     const paths = loginFiles(cli);
     const base = join(profiles, cli);
     if (!existsSync(base)) continue;
