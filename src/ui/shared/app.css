@@ -1293,6 +1293,15 @@ img.amb-p { object-fit: contain; }
 .pv-source:focus-visible { outline: 2px solid var(--accent); border-radius: var(--r-sm); }
 .pv-panel-bar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); flex-wrap: wrap; }
 .pv-panel-bar .grow { flex: 1; }
+/* The HTML panel alone shares the title row. Keep the frame outside this reflow. */
+.pv-html-head > .pv-panel-title { min-width: 10rem; }
+.pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; }
+@container (max-width: 759px) {
+  .pv-html-head { flex-wrap: wrap; }
+  .pv-html-head > .pv-panel-title { min-width: 0; }
+  .pv-html-head > .pv-panel-bar { order: 1; flex: 1 0 100%; gap: var(--s-1); flex-wrap: wrap; }
+  .pv-html-head > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
+}
 .pv-toolbar-dialog .dlg-body { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 .pv-toolbar-dialog .field { flex-basis: 100%; }
 .pv-panel-fs[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }

@@ -120,6 +120,8 @@ describe("full screen", () => {
     const doc = await opened({}, true);
     const more = doc.querySelector(".pv-toolbar-more");
     expect(more).not.toBeNull();
+    expect(doc.querySelector(".pv-panel-reload")).toBeTruthy();
+    expect(doc.querySelector(".pv-panel-stop")).toBeTruthy();
     expect(doc.querySelector(".pv-width")).toBeNull();
     expect(doc.querySelector(".pv-panel-fs").classList.contains("icon-btn")).toBe(true);
     more.focus(); await click(more);
