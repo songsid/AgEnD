@@ -2,6 +2,11 @@ import { occupiedMessage } from "./assistant-occupied.js";
 /** Muse-side receiver. JSON lines are wake signals only. The consumer calls
  * read() locally and removes a row only after handing it to its session. */
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { Agent } from "node:https";
+import { parseArgs } from "node:util";
+import { HttpsProxyAgent } from "https-proxy-agent";
+import { ProxyAgent, Agent as DirectAgent } from "undici";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
@@ -69,10 +74,47 @@ type Options = {
   notify: (event: Record<string, unknown>) => void;
   signal?: AbortSignal;
 };
-export async function listen(address: string, dir: string, token: string, options: Options) {
+// Decide once for HTTPS and WSS. Never retry a failed proxy directly.
+export function assistantProxy(url: URL, env: NodeJS.ProcessEnv): URL | undefined {
+  const proxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
+  if (!proxy) return;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  for (const item of (env.NO_PROXY ?? env.no_proxy ?? "").toLowerCase().split(/[,\s]+/)) {
+    if (item === "*") return;
+    const entry = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(item);
+    if (!entry || (entry[2] && entry[2] !== (url.port || "443"))) continue;
+    const suffix = entry[1].replace(/^\*?\./, "").replace(/\.$/, "");
+    if (suffix && (host === suffix || host.endsWith("." + suffix))) return;
+  }
+  try {
+    const parsed = new URL(proxy);
+    if (["http:", "https:"].includes(parsed.protocol)) return parsed;
+  } catch { /* Never echo a proxy URL containing credentials. */ }
+  throw new Stop("proxy");
+}
+
+// Only the local operator selects an executable. No shell, inherited stdin,
+// or child diagnostics in the daemon's output.
+function fromHelper(command: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    try {
+      const child = execFile(command, [], { timeout: 10000, killSignal: "SIGKILL", maxBuffer: 4096, encoding: "utf8" },
+        (error, stdout) => {
+          if (error || !/^[a-f0-9]{64}(?:\r?\n)?$/.test(stdout)) reject(new Stop("credential"));
+          else resolve(stdout.trim());
+        });
+      child.stdin?.end();
+    } catch { reject(new Stop("credential")); }
+  });
+}
+
+export async function listen(address: string, dir: string, token: string | (() => Promise<string>), options: Options) {
   const url = new URL(address);
   if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-      url.hostname.replace(/\.$/, "").endsWith(".trycloudflare.com") || !/^[a-f0-9]{64}$/.test(token)) throw new Stop("arguments");
+      url.hostname.replace(/\.$/, "").endsWith(".trycloudflare.com") || (typeof token === "string" && !/^[a-f0-9]{64}$/.test(token))) throw new Stop("arguments");
+  const proxy = assistantProxy(url, process.env);
+  const agent = proxy ? new HttpsProxyAgent(proxy) : new Agent();
+  const dispatcher = proxy ? new ProxyAgent(proxy.href) : new DirectAgent();
   const queue = new AssistantQueue(dir, url.origin);
   const { notify, signal } = options;
   try {
@@ -80,11 +122,15 @@ export async function listen(address: string, dir: string, token: string, option
     let delay = 1000;
     while (!signal?.aborted) {
       try {
+        const secret = typeof token === "string" ? token : await token().catch(() => { throw new Stop("credential"); });
+        if (!/^[a-f0-9]{64}$/.test(secret)) throw new Stop("credential");
+        if (signal?.aborted) return;
         const response = await (options.request ?? fetch)(url.origin + "/mcp/fleet/events/ticket", {
+          dispatcher,
           method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
-          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
           body: JSON.stringify({ mode: "messages" }),
-        });
+        } as RequestInit);
         if (!response.ok) {
           await response.body?.cancel();
           if (response.status === 409) throw new Stop("occupied");
@@ -98,7 +144,7 @@ export async function listen(address: string, dir: string, token: string, option
         const socketUrl = "wss://" + url.host + "/mcp/fleet/events";
         const config = { headers: { authorization: "Bearer " + t.data.ticket }, followRedirects: false,
           handshakeTimeout: 10000, maxPayload: MAX_MESSAGE_FRAME, perMessageDeflate: false };
-        const ws = options.dial?.(socketUrl, config) ?? new WebSocket(socketUrl, MESSAGE_PROTOCOL, config);
+        const ws = options.dial?.(socketUrl, config) ?? new WebSocket(socketUrl, MESSAGE_PROTOCOL, { ...config, agent });
         await new Promise<void>((resolve, reject) => {
           let ready = false;
           let pending: { kind: "send" | "tools"; id: string; finish(reply?: Outcome | z.infer<typeof toolReply>): void } | undefined;
@@ -186,14 +232,23 @@ export async function listen(address: string, dir: string, token: string, option
       await wait(delay, undefined, { signal }).catch(() => {});
       delay = Math.min(30000, delay * 2);
     }
-  } finally { queue.close(); }
+  } finally { queue.close(); agent.destroy(); await dispatcher.destroy(); }
+}
+
+async function main() {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true, options: { "token-command": { type: "string" } },
+  });
+  const command = values["token-command"];
+  if (positionals.length !== 2 || command === "") throw new Stop("arguments");
+  const [address, directory] = positionals;
+  await listen(address, directory, command ? () => fromHelper(command) : readFileSync(0, "utf8").trim(), {
+    notify: event => process.stdout.write(JSON.stringify(event) + "\n"),
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , address, directory] = process.argv;
-  void listen(address, directory, readFileSync(0, "utf8").trim(), {
-    notify: event => process.stdout.write(JSON.stringify(event) + "\n"),
-  }).catch(e => {
+  void main().catch(e => {
     process.stderr.write(JSON.stringify({ error: e instanceof Stop ? e.message === "occupied" ? occupiedMessage() : e.message : "unavailable" }) + "\n");
     process.exitCode = 1;
   });
