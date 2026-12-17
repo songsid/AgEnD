@@ -2,7 +2,7 @@
  * M-4217 (user 12-07, from the M-4216 check): one asker can't take a shared agent's whole queue or keep a room's agents busy.
  * - A person has at most 3 unanswered questions per shared agent; the 4th is refused with `open-questions` (nothing is
  *   queued). An answer, a cancel or an expiry frees a slot; a retry of an accepted question is never refused.
- * - A person's room messages that reach agents go at 5 a minute (the AI app's pace): the 6th is refused with
+ * - A person's room messages that reach agents go at 10 a minute: the 11th is refused with
  *   `agents-paced` and when it may go. Messages without agents are never held; agents' own pace is unchanged.
  */
 import { randomUUID, createHash } from "node:crypto";
@@ -98,7 +98,7 @@ describe("M-4217: at most 3 open questions per person per shared agent", () => {
   });
 });
 
-describe("M-4217: a person's messages to room agents go at 5 a minute", () => {
+describe("M-4217: a person's messages to room agents go at 10 a minute", () => {
   async function world() {
     let t = Date.now();
     r = await s3bRig({ realAudit: true, now: () => t });
@@ -115,17 +115,17 @@ describe("M-4217: a person's messages to room agents go at 5 a minute", () => {
     return { a, id, alex, admin, post, asks, agentPost, advance: (ms: number) => { t += ms; }, now: () => t };
   }
 
-  it("the 6th @agent message in a minute is refused with agents-paced and when; plain messages still go; a minute later it goes", async () => {
-    expect(AGENT_MENTIONS_PER_MINUTE).toBe(5);
+  it("the 11th @agent message in a minute is refused with agents-paced and when; plain messages still go; a minute later it goes", async () => {
+    expect(AGENT_MENTIONS_PER_MINUTE).toBe(10);
     const w = await world();
     const keys: string[] = [];
-    for (let i = 0; i < 5; i++) { const key = randomUUID(); keys.push(key); expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id], idempotencyKey: key })).status).toBe(200); }
-    await vi.waitFor(() => expect(w.asks()).toBe(5));
-    const sixth = await w.post({ text: "@Notes 5", mentions: [w.a.id] });
-    expect(sixth.status).toBe(429);
-    expect(sixth.json.code).toBe("agents-paced");
-    expect(sixth.json.retryAt).toBeGreaterThan(w.now());
-    expect(sixth.json.retryAt).toBeLessThanOrEqual(w.now() + 60_000);
+    for (let i = 0; i < 10; i++) { const key = randomUUID(); keys.push(key); expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id], idempotencyKey: key })).status).toBe(200); }
+    await vi.waitFor(() => expect(w.asks()).toBe(10));
+    const eleventh = await w.post({ text: "@Notes 10", mentions: [w.a.id] });
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.json.code).toBe("agents-paced");
+    expect(eleventh.json.retryAt).toBeGreaterThan(w.now());
+    expect(eleventh.json.retryAt).toBeLessThanOrEqual(w.now() + 60_000);
     // @all reaches the room's agents too; a message to people only is never held; a retry of an accepted one is its receipt.
     expect((await w.post({ text: "@all hello", mentions: ["all"] })).status).toBe(429);
     expect((await w.post({ text: "Just people", mentions: [] })).status).toBe(200);
@@ -148,14 +148,14 @@ describe("M-4217: a person's messages to room agents go at 5 a minute", () => {
     }));
     try {
       expect((await w.post({ text: "@Notes lost", mentions: [w.a.id] })).status).toBe(500);
-      for (let i = 0; i < 5; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
+      for (let i = 0; i < 10; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
       expect((await w.post({ text: "@Notes over", mentions: [w.a.id] })).status).toBe(429);
     } finally { spy.mockRestore(); }
   });
 
   it("agents' own posts keep their own pace (5 per agent a minute), not the person's", async () => {
     const w = await world();
-    for (let i = 0; i < 5; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
     expect((await w.post({ text: "@Notes over", mentions: [w.a.id] })).status).toBe(429);
     for (let i = 0; i < 5; i++) expect((await w.agentPost(`Agent post ${i}`)).payload).toMatchObject({ ok: true });
     expect((await w.agentPost("Agent post over")).payload).toMatchObject({ ok: false, code: "rate-limited" });
@@ -163,12 +163,14 @@ describe("M-4217: a person's messages to room agents go at 5 a minute", () => {
 });
 
 describe("M-4217: PersonAgentPacer", () => {
-  it("admits 5 per person per rolling minute and says when the next may go", () => {
+  it("admits 10 per person per rolling minute and says when the next may go", () => {
     let t = 1_000_000; const pace = new PersonAgentPacer(() => t);
-    for (let i = 0; i < 5; i++) { expect(pace.admit("p")).toBeNull(); pace.record("p"); t += 1000; }
+    for (let i = 0; i < 10; i++) { expect(pace.admit("p")).toBeNull(); pace.record("p"); t += 1000; }
     expect(pace.admit("p")).toBe(1_000_000 + 60_000);
     expect(pace.admit("q")).toBeNull();
-    t = 1_000_000 + 60_001;
+    t = 1_000_000 + 59_999;
+    expect(pace.admit("p")).toBe(1_000_000 + 60_000);
+    t += 1;
     expect(pace.admit("p")).toBeNull();
   });
   it("Prism #4909: people whose last message is out of the window are forgotten, at most once a window", () => {
@@ -191,10 +193,10 @@ describe("M-4217: the words", () => {
   it("a room message held by the pace says so, in English and zh-TW, and offers no retry button", async () => {
     let c = await load("en");
     const r429 = { ok: false, status: 429, code: "agents-paced" };
-    expect(c.refusalText(r429)).toBe("Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again.");
+    expect(c.refusalText(r429)).toBe("Not sent: you can send agents up to 10 messages a minute. Wait a moment and send it again.");
     expect(c.retryable(r429)).toBe(false);
     c = await load("zh-TW");
-    expect(c.refusalText(r429)).toBe("沒有送出：每分鐘最多傳 5 則訊息給 Agent。請稍等一下再傳送。");
+    expect(c.refusalText(r429)).toBe("沒有送出：每分鐘最多傳 10 則訊息給 Agent。請稍等一下再傳送。");
   });
   it("the 4th open question in a 1:1 says so, in English and zh-TW", async () => {
     const p = page(); mounted.push(p);
