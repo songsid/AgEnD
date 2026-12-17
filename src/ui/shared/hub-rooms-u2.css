@@ -83,7 +83,9 @@
 .toasts .toast.toast-detail { white-space: normal; overflow: visible; text-overflow: clip; border-radius: var(--r-md); }
 @media (max-width: 899px), (pointer: coarse) {
   .hub-source-trigger { min-height: var(--tap); min-width: var(--tap); }
-  .hub-room-page .msg .meta { align-items: center; }
+  /* Center the label in its touch target without losing its baseline to the icon. */
+  .hub-room-page .hub-source-trigger { padding-block: max(0px, (var(--tap) - 1lh) / 2); }
+  .hub-room-page .msg .meta:not(:has(.hub-source-trigger)) { align-items: center; }
 }
 
 /* Purpose stays one line in the header; tapping reads the complete room content. */
