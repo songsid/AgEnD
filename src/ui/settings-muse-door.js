@@ -39,6 +39,7 @@ register("musedoor", {
     revokeTitle: "Revoke {0}?",
     revokeLead: "Revoking stops it at once. Removing the connector in Muse leaves the token valid, so revoke it here too.",
     revoked: "Token revoked.",
+    localOnly: "Tokens can only be managed on this computer's local dashboard.",
     failed: "Couldn't save. Try again.",
     done: "Done",
   },
@@ -70,6 +71,7 @@ register("musedoor", {
     revokeTitle: "撤銷 {0}？",
     revokeLead: "撤銷後立即失效。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。",
     revoked: "已撤銷權杖。",
+    localOnly: "只能在這台電腦的本機儀表板管理權杖。",
     failed: "沒能儲存，請再試一次。",
     done: "完成",
   },
@@ -114,7 +116,8 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
     let next;
     try {
       const r = await api("/api/settings/muse-door");
-      next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
+      if (r.status === 403 && r.body?.error === "muse_door_local_only") next = "localOnly";
+      else next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
     } catch { next = false; }
     if (mine === reads.current) setRows(next);
   };
@@ -164,6 +167,7 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
     <p class="note mono" id="museLocalAddress">${doorUrl()}</p>` : html`<p class="note mono" id="museLocalAddress">${doorUrl()}</p>
     <p class="note" id="museNeedsFixed">${to("needsFixed")}</p>`}
     <h4>${to("tokens")}</h4>
+    ${rows === "localOnly" ? html`<p class="note" role="status">${to("localOnly")}</p>` : html`
     ${rows === null ? html`<p class="note">${to("empty")}</p>` : rows === false ? html`<p class="note">${to("failed")}</p>` : rows.length === 0 ? html`<p class="note">${to("empty")}</p>` : html`<ul class="s-muse-tokens">${rows.map((row) => html`<li>
       <span><strong>${row.label}</strong><small>${to("bound", row.person)} · ${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
       ${!row.revoked_at ? html`<button type="button" class="btn btn-danger" onClick=${() => revoke(row)}>${to("revoke")}</button>` : null}
@@ -181,5 +185,6 @@ export function MuseDoorCard({ hostname = "", active = true } = {}) {
       <p class="note">${to("once")}</p>
       <p class="note mono" id="museFreshSecret">${fresh.secret}</p>
     </${Dialog}>` : null}
+    `}
   </section>`;
 }
