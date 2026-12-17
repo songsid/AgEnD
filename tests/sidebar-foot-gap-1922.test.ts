@@ -23,8 +23,14 @@ describe("the sidebar's filter block and footer (#1922)", () => {
   });
 });
 
-it("leaves one gap above the Fleet agent list and centres its label with Sort and Edit", () => {
-  expect(rule(".side-nav")).toContain("padding: var(--s-1) var(--s-2);");
-  expect(rule(".fleet-side > .side-nav + .inst-nav > .side-section")).toContain("padding-top: 0;");
-  expect(rule(".fleet-side .inst-nav .inst-head > .side-label")).toContain("padding-block: var(--s-1);");
+it("keeps the desktop gap inside the scroller for focus rings and leaves both phone drawers alone", () => {
+  const desk = "@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px)";
+  const blocks = CSS.split(desk + " {\n").slice(1).map(part => part.split("\n}")[0]!);
+  const list = ".fleet-side > .side-nav + .inst-nav > .side-section";
+  const desktop = blocks.find(block => block.includes(list));
+  expect(desktop).toContain(".fleet-side > .side-nav:has(+ .inst-nav) { padding-bottom: 0; }");
+  expect(desktop).toContain(list + " { padding-top: var(--s-1); }");
+  expect(desktop).toContain(".fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }");
+  expect(rule(".side-section")).toContain("padding: var(--s-2) var(--s-2);");
+  expect(CSS.split(list)).toHaveLength(2);
 });

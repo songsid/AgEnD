@@ -1841,9 +1841,6 @@ img.amb-p { object-fit: contain; }
 .v-inst { align-items: center; }
 /* #1664: favorites — the star after a row (on hover or focus on a desktop, always when starred; on a phone in Edit) */
 .inst-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
-/* The Fleet nav already leaves a gap. Keep the heading centred beside Sort and Edit. */
-.fleet-side > .side-nav + .inst-nav > .side-section { padding-top: 0; }
-.fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
 .inst-head .side-label { flex: 1; min-width: max-content; }
 .fav-edit { margin-right: var(--s-2); display: inline-flex; align-items: center; gap: var(--s-1); }
 .v-li { display: flex; align-items: center; gap: 2px; }
@@ -1878,6 +1875,10 @@ img.amb-p { object-fit: contain; }
   mask-image: linear-gradient(currentColor calc(100% - var(--s-5)), transparent);
 }
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
+  /* Keep the gap inside the scroller so Sort and Edit have room for their focus outlines. */
+  .fleet-side > .side-nav:has(+ .inst-nav) { padding-bottom: 0; }
+  .fleet-side > .side-nav + .inst-nav > .side-section { padding-top: var(--s-1); }
+  .fleet-side .inst-nav .inst-head > .side-label { padding-block: var(--s-1); }
   .inst-nav:not(.compact) .v-li { gap: var(--s-2); }
 }
 .inst-nav.compact .inst-name:has(.inst-id-start) { display: flex; min-width: 0; }
