@@ -1,0 +1,143 @@
+import { occupiedMessage } from "./assistant-occupied.js";
+/** Muse-side receiver. JSON lines are wake signals only. The consumer calls
+ * read() locally and removes a row only after handing it to its session. */
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { setTimeout as wait } from "node:timers/promises";
+import WebSocket from "ws";
+import { z } from "zod";
+import { decodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL } from "./assistant-messages.js";
+import { openStore, STORE_BYTES, transaction } from "./assistant-mailbox.js";
+
+class Stop extends Error {}
+const counter = z.number().int().nonnegative();
+const ticket = z.object({ ticket: z.string().regex(/^[a-f0-9]{64}$/), epoch: z.uuid(), after: counter });
+const control = z.object({ type: z.enum(["ready", "gap"]), epoch: z.uuid(), oldest: counter, high: counter });
+
+export class AssistantQueue {
+  private readonly db;
+  constructor(dir: string, origin: string) {
+    this.db = openStore(dir, "received.sqlite");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS cursor(origin TEXT PRIMARY KEY, epoch TEXT, n INTEGER);
+      CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, frame BLOB);
+    `);
+    const old = this.db.prepare("SELECT origin FROM cursor").get();
+    if (old && old.origin !== origin) { this.close(); throw new Stop("origin"); }
+    this.db.prepare("INSERT OR IGNORE INTO cursor VALUES(?,NULL,0)").run(origin);
+  }
+  close() { this.db.close(); }
+  position() {
+    const row = this.db.prepare("SELECT epoch,n FROM cursor").get()!;
+    return row.epoch ? { epoch: String(row.epoch), after: Number(row.n) } : undefined;
+  }
+  pending() { return this.db.prepare("SELECT id FROM pending ORDER BY rowid").all().map(r => String(r.id)); }
+  read(id: string) {
+    const row = this.db.prepare("SELECT frame FROM pending WHERE id=?").get(id);
+    return row && decodeMessage(Buffer.from(row.frame as Uint8Array), "delivery");
+  }
+  remove(id: string) { this.db.prepare("DELETE FROM pending WHERE id=?").run(id); }
+  commit(frame: Buffer, epoch: string, after: number) {
+    const item = decodeMessage(frame, "delivery");
+    transaction(this.db, () => {
+      const old = this.position();
+      if ((old && (old.epoch !== epoch || old.after !== after)) ||
+          item.epoch !== epoch || item.seq !== after + 1) throw new Stop("sequence");
+      const used = this.db.prepare("SELECT sum(length(frame)) AS bytes,count(*) AS n FROM pending").get()!;
+      if (Number(used.bytes) + frame.length > STORE_BYTES || Number(used.n) >= 1000) throw new Stop("full");
+      this.db.prepare("INSERT INTO pending VALUES(?,?)").run(item.id, frame);
+      this.db.prepare("UPDATE cursor SET epoch=?, n=?").run(epoch, item.seq);
+    });
+    return item.id;
+  }
+}
+
+type Options = {
+  request?: typeof fetch;
+  dial?: (url: string, options: WebSocket.ClientOptions) => WebSocket;
+  notify: (event: Record<string, unknown>) => void;
+  signal?: AbortSignal;
+};
+export async function listen(address: string, dir: string, token: string, options: Options) {
+  const url = new URL(address);
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+      url.hostname.replace(/\.$/, "").endsWith(".trycloudflare.com") || !/^[a-f0-9]{64}$/.test(token)) throw new Stop("arguments");
+  const queue = new AssistantQueue(dir, url.origin);
+  const { notify, signal } = options;
+  try {
+    for (const id of queue.pending()) notify({ type: "pending", id });
+    let delay = 1000;
+    while (!signal?.aborted) {
+      try {
+        const response = await (options.request ?? fetch)(url.origin + "/mcp/fleet/events/ticket", {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ mode: "messages" }),
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 409) throw new Stop("occupied");
+          if (response.status < 500 && response.status !== 429) throw new Stop("refused");
+          throw Error();
+        }
+        const t = ticket.safeParse(await response.json());
+        if (!t.success) throw new Stop("ticket");
+        if (signal?.aborted) return;
+        const cursor = queue.position() ?? { epoch: t.data.epoch, after: t.data.after };
+        const socketUrl = "wss://" + url.host + "/mcp/fleet/events";
+        const config = { headers: { authorization: "Bearer " + t.data.ticket }, followRedirects: false,
+          handshakeTimeout: 10000, maxPayload: MAX_MESSAGE_FRAME, perMessageDeflate: false };
+        const ws = options.dial?.(socketUrl, config) ?? new WebSocket(socketUrl, MESSAGE_PROTOCOL, config);
+        await new Promise<void>((resolve, reject) => {
+          let ready = false;
+          let timer: NodeJS.Timeout;
+          const abort = () => ws.terminate();
+          const refresh = () => { clearTimeout(timer); timer = setTimeout(abort, 45000); };
+          signal?.addEventListener("abort", abort);
+          ws.on("open", () => { refresh(); ws.send(JSON.stringify({ type: "resume", ...cursor })); });
+          ws.on("ping", refresh);
+          ws.on("error", abort);
+          ws.on("close", () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(); });
+          ws.on("message", (raw, binary) => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            try {
+              if (!Buffer.isBuffer(raw)) throw new Stop("frame");
+              if (!binary) {
+                if (raw.length > 8192) throw new Stop("control");
+                const state = control.parse(JSON.parse(raw.toString()));
+                if (state.type === "gap") { notify(state); throw new Stop("gap"); }
+                if (ready || state.epoch !== cursor.epoch || state.high < cursor.after) throw new Stop("cursor");
+                ready = true;
+                delay = 1000;
+                notify(state);
+                return;
+              }
+              if (!ready) throw new Stop("early");
+              const id = queue.commit(raw, cursor.epoch, cursor.after);
+              cursor.after++;
+              notify({ type: "pending", id });
+              if (ws.readyState === WebSocket.OPEN)
+                ws.send(JSON.stringify({ type: "ack", epoch: cursor.epoch, through: cursor.after }));
+            } catch (e) {
+              reject(e instanceof Stop ? e : new Stop("store"));
+              abort();
+            }
+          });
+        });
+      } catch (e) { if (e instanceof Stop) throw e; }
+      if (signal?.aborted) break;
+      await wait(delay, undefined, { signal }).catch(() => {});
+      delay = Math.min(30000, delay * 2);
+    }
+  } finally { queue.close(); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , address, directory] = process.argv;
+  void listen(address, directory, readFileSync(0, "utf8").trim(), {
+    notify: event => process.stdout.write(JSON.stringify(event) + "\n"),
+  }).catch(e => {
+    process.stderr.write(JSON.stringify({ error: e instanceof Stop ? e.message === "occupied" ? occupiedMessage() : e.message : "unavailable" }) + "\n");
+    process.exitCode = 1;
+  });
+}

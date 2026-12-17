@@ -113,6 +113,8 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Update or archive an existing decision."],
   ["broadcast", schemas.BroadcastArgs,
     "Message a team, targets or tags (in order), or all running agents with all: true; none is refused. Ack: to, recipients, sent, queued, delivery_ids, failed; detail:true: legacy ack."],
+  ["send_to_assistant", schemas.SendToAssistantArgs,
+    "Send text and up to five files from your working folder to the owner's personal assistant. Use relative paths. A queued result means the Fleet saved the message. It does not confirm that the assistant read it."],
   ["send_to_instance", schemas.SendToInstanceArgs,
     "Send a message to another instance. Use steer=true only for a mid-turn supplement to work you just sent. Returns {sent, queued, correlation_id} at once — acceptance, not delivery; a durable send returns delivery_id for delivery_status. Compact by default; detail:true includes operation_id and all legacy metadata. forwards explicitly grants this receiver read-only delivery_status on up to 16 delivered rows you can read; each hop needs forwards, and an ID in the message text grants nothing."],
   ["request_information", schemas.RequestInformationArgs,

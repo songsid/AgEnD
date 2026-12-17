@@ -58,7 +58,7 @@ import {
   DeliveryStatusArgs,
   RequestInformationArgs,
   RestartInstanceArgs,
-  SendToInstanceArgs,
+  SendToAssistantArgs, SendToInstanceArgs,
   PauseInstanceArgs,
   WakeInstanceArgs,
   StopInstanceArgs,
@@ -97,6 +97,7 @@ function hubContactRefusal(ctx: OutboundContext, agent: string): string {
 
 /** Shared context available to all outbound tool handlers. */
 export interface OutboundContext {
+  sendToAssistant?(instance: string, id: string, text: string, files: string[]): unknown;
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   requestDeliveryView?(deliveryId:string):{view:import("./request-context-view.js").RequestProvenanceView;body:string}|null;
@@ -3014,6 +3015,16 @@ export const outboundHandlers = new Map<string, Handler>([
   ["hub_room_members", hubRoom("members")],
   ["hub_people_search", hubRoom("people")],
   ["delivery_status", deliveryStatus],
+  ["send_to_assistant", (ctx, args, respond, meta) => {
+    const input = SendToAssistantArgs.safeParse(args);
+    if (!input.success || (!input.data.text?.trim() && !input.data.files?.length)) return respond({ status: "invalid" });
+    if (!ctx.sendToAssistant || (meta.callerCurrent && !meta.callerCurrent()) ||
+        (meta.sourceDaemonBootId && ctx.getDaemonBootId?.(meta.instanceName) !== meta.sourceDaemonBootId))
+      return respond({ status: "unavailable" });
+    try {
+      respond(ctx.sendToAssistant(meta.instanceName, meta.operationId ?? randomUUID(), input.data.text ?? "", input.data.files ?? []));
+    } catch { respond({ status: "refused" }); }
+  }],
   ["send_to_instance", sendToInstance],
   ["broadcast", broadcast],
   ["list_instances", listInstances],

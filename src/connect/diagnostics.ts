@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 export interface AssistantLog { info(line: string): void }
 type Event = "ticket" | "connect" | "disconnect" | "queued" | "sent" | "acked" | "replay" | "gap" | "wait_start" | "wait_end";
 interface Fields {
-  agent?: string; epoch?: string; seq?: number; connection?: number;
+  bytes?: number; agent?: string; epoch?: string; seq?: number; connection?: number;
   after?: number; high?: number; oldest?: number; waitMs?: number; wait?: number;
   outcome?: "granted" | "refused" | "reply" | "timeout" | "empty" | "busy" | "aborted" | "error";
   reason?: "gateway" | "headers" | "auth" | "body" | "closed" | "changed" | "selection" | "limit" | "unavailable"
@@ -20,8 +20,8 @@ function short(value?: string) {
 export function assistantLog(log: AssistantLog | undefined, event: Event, f: Fields) {
   if (!log) return;
   try {
-    const { outcome, reason, connection, seq, after, high, oldest, wait, waitMs } = f;
-    log.info("assistant-inbox " + JSON.stringify({ event, outcome, reason, connection,
+    const { bytes, outcome, reason, connection, seq, after, high, oldest, wait, waitMs } = f;
+    log.info("assistant-inbox " + JSON.stringify({ event, bytes, outcome, reason, connection,
       agent: short(f.agent), epoch: short(f.epoch), seq, after, high, oldest, wait, waitMs }));
   } catch { /* Diagnostics must not interrupt delivery. */ }
 }

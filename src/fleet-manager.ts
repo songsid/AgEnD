@@ -16016,10 +16016,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private tunnelPurposeLane: TunnelPurposeLane | null = null;
   private previewTunnel: ManagedTunnel | null = null;
   private publicWebLink: PublicWebLink | null = null;
+  sendToAssistant(instance: string, id: string, text: string, files: string[]) {
+    const room = this.classicRoomFor(instance);
+    const config = this.fleetConfig?.instances[instance];
+    if (!room && !config) return { status: "unavailable" };
+    // Never resolve a remote computer's paths on this host.
+    if (files.length && (config?.machine_id || config?.runtime === "windows")) return { status: "refused" };
+    return this.getAssistantStream().enqueue({ source: room ? "room" : "agent", sender: instance, id, text },
+      this.decisionProjectRootFor(instance), files, this.classicContactRestricted(instance));
+  }
+
   private assistantStream?: MuseDoorStream;
   private getAssistantStream(): MuseDoorStream {
     if (this.shuttingDown) throw new Error("inbox-unavailable");
     return this.assistantStream ??= new MuseDoorStream({
+      enableMailbox: true,
+      uploadLimits: () => uploadLimits(this.fleetConfig?.web, { publicLink: true }),
       assistantLogger: this.logger,
       home: this.dataDir,
       owned: () => new Set(Object.keys(this.fleetConfig?.instances ?? {})),
@@ -16035,7 +16047,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { use(this.getAssistantStream()); }
     catch { this.logger.warn("Personal assistant inbox unavailable"); }
   }
-  assistantTokenRevoked(id: string) { this.withAssistantStream(stream => stream.revoke(id)); }
+  assistantTokenRevoked(id: string) {
+    if (!this.shuttingDown && (this.assistantStream || existsSync(join(this.dataDir, "assistant-inbox"))))
+      this.getAssistantStream().revoke(id);
+  }
 
   /** #1723: the public link's preview tunnel — a manager and lease of its own, never the fleet's one tunnel lane. */
   private getPreviewTunnel(): ManagedTunnel {

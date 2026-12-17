@@ -1,8 +1,9 @@
 /** Real HTTP and WebSocket over loopback behind a stubbed fixed-link provider. */
+import * as codec from "../src/connect/assistant-messages.js";
 import { randomUUID } from "node:crypto";
 import { decodeMessage, encodeMessage, MESSAGE_PROTOCOL, type AssistantMailbox, type AssistantDelivery } from "../src/connect/assistant-messages.js";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0).reverse()) close(); vi.useRealTimers(); });
 const path = "/mcp/fleet/events";
 interface Ticket { ticket: string; epoch: string; after: number }
-async function fixture(mailbox?: AssistantMailbox) {
+async function fixture(mailbox?: AssistantMailbox, enableMailbox = false) {
   const home = mkdtempSync(join(tmpdir(), "assistant-ws-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const tokens = new MuseDoorTokens(home);
@@ -26,7 +27,7 @@ async function fixture(mailbox?: AssistantMailbox) {
   const lines: string[] = [];
   const assistantLogger = { info: (line: string) => { lines.push(line); } };
   const events = () => lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
-  const stream = new MuseDoorStream({ mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
+  const stream = new MuseDoorStream({ enableMailbox, mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
   cleanups.push(() => stream.close());
   async function link(host: string, id: string, named = true) {
     const gateway = createPublicWebGateway({ assistantLogger, hostname: named ? host : undefined, exposureId: id,
@@ -80,12 +81,12 @@ async function fixture(mailbox?: AssistantMailbox) {
       await vi.waitFor(() => expect(frames.length).toBeGreaterThan(0));
       return { ws, frames };
     }
-    return { dial, post, ticket, open, messages, duplex, connect };
+    return { dial, post, ticket, open, messages, duplex, connect, url, host };
   }
   const fixed = await link("assistant.example.org", "one");
   const notify = (id: number, instance = "A") => stream.record({ instance, id, role: "agent", text: "private reply",
     boot: "123456789abc", sender: "private sender", ts: "now" });
-  return { ...fixed, lines, events, link, notify, state, tokens, record, secret, stream, owned };
+  return { ...fixed, home, lines, events, link, notify, state, tokens, record, secret, stream, owned };
 }
 
 async function refused(ws: WebSocket) {
@@ -381,6 +382,31 @@ describe("two-way assistant transport (#5422)", () => {
     await refused(f.duplex(t.ticket));
   });
 
+  it("refuses a small binary request on a resumed notice socket before decoding", async () => {
+    const f = await fixture(mailboxFixture().mailbox);
+    const { ws } = await f.open(await f.ticket());
+    const decode = vi.spyOn(codec, "decodeMessage");
+    try {
+      ws.send(encodeMessage({ ...input, files: [] }));
+      await closed(ws);
+      expect(decode).not.toHaveBeenCalled();
+    } finally { decode.mockRestore(); }
+  });
+
+  it("rechecks authority before returning a result without an explicit revoke callback", async () => {
+    const m = mailboxFixture();
+    const f = await fixture(m.mailbox);
+    m.receive.mockImplementation(async () => {
+      f.state.bound = false;
+      return "accepted";
+    });
+    const { ws, frames } = await f.connect();
+    ws.send(packet);
+    await closed(ws);
+    expect(m.receive).toHaveBeenCalledOnce();
+    expect(frames.map(frame => frame.type)).toEqual(["ready"]);
+  });
+
   it("refuses a second request until the first outcome is known", async () => {
     const m = mailboxFixture();
     m.receive.mockImplementation(() => new Promise(() => {}));
@@ -411,5 +437,95 @@ describe("two-way assistant transport (#5422)", () => {
     legacy.ws.send(packet);
     await closed(legacy.ws);
     expect(m.receive).not.toHaveBeenCalled();
+  });
+});
+
+describe("explicit deliveries to the assistant daemon (#5422)", () => {
+  it("runs both tool sources through a real gateway, commits before ACK and reopens the private queue", async () => {
+    const { AssistantQueue, listen } = await import("../src/connect/assistant-daemon.js");
+    const { outboundHandlers } = await import("../src/outbound-handlers.js");
+    const { FleetManager } = await import("../src/fleet-manager.js");
+    const f = await fixture(undefined, true);
+    const origin = "https://" + f.host;
+    const directory = join(f.home, "daemon");
+    const abort = new AbortController();
+    cleanups.push(() => abort.abort());
+    const signals: Record<string, unknown>[] = [];
+    const run = listen(origin, directory, f.secret, {
+      signal: abort.signal, notify: event => signals.push(event),
+      request: async (url, opts) => {
+        expect(url).toBe(origin + path + "/ticket");
+        expect(opts?.headers).toMatchObject({ authorization: "Bearer " + f.secret });
+        const result = await f.post([], f.secret, undefined, {}, JSON.parse(String(opts?.body)));
+        return Response.json(result.data, { status: result.status });
+      },
+      dial: (url, opts) => {
+        expect(url).toBe("wss://" + f.host + path);
+        const key = String(opts.headers?.authorization).slice(7);
+        return f.duplex(key);
+      },
+    });
+    await vi.waitFor(() => expect(signals[0]?.type).toBe("ready"));
+    const ctx = {
+      fleetConfig: { instances: { A: {} } },
+      classicRoomFor: (name: string) => name === "room" ? { name } : null,
+      classicContactRestricted: () => false,
+      decisionProjectRootFor: () => f.home,
+      getAssistantStream: () => f.stream,
+      sendToAssistant: FleetManager.prototype.sendToAssistant,
+    };
+    const invoke = async (instanceName: string, operationId: string, args: Record<string, unknown>) => {
+      const result = vi.fn();
+      await outboundHandlers.get("send_to_assistant")!(ctx as never, args, result,
+        { instanceName, operationId, requestId: 1, fleetRequestId: undefined, senderSessionName: undefined });
+      return result.mock.calls[0][0];
+    };
+    const a = randomUUID(), b = randomUUID();
+    writeFileSync(join(f.home, "note.txt"), "private file");
+    const input = { text: "private message", files: ["note.txt"] };
+    expect(await invoke("A", a, { ...input, sender: "room" })).toEqual({ status: "invalid" });
+    expect(await invoke("A", a, input)).toMatchObject({ status: "queued", seq: 1 });
+    expect(await invoke("A", a, input)).toMatchObject({ duplicate: true, seq: 1 });
+    expect(await invoke("A", a, { text: "changed" })).toEqual({ status: "refused" });
+    expect(await invoke("room", b, { text: "private room" })).toMatchObject({ status: "queued", seq: 2 });
+    await vi.waitFor(() => expect(f.events().filter(e => e.event === "acked")).toHaveLength(2));
+    expect(signals.slice(1)).toEqual([{ type: "pending", id: a }, { type: "pending", id: b }]);
+    expect(JSON.stringify([signals, f.lines])).not.toMatch(/private message|private file|note\.txt|private room/);
+    abort.abort();
+    await run;
+    const q = new AssistantQueue(directory, origin);
+    try {
+      expect(q.position()?.after).toBe(2);
+      expect(q.pending()).toEqual([a,b]);
+      expect(q.read(a)).toMatchObject({ sender: "A", source: "agent", text: input.text });
+      expect(q.read(a)?.files[0].data.toString()).toBe("private file");
+      expect(q.read(b)).toMatchObject({ sender: "room", source: "room", seq: 2 });
+      q.remove(a);
+      expect(q.pending()).toEqual([b]);
+    } finally { q.close(); }
+    expect((await f.messages()).data.after).toBe(2);
+  }, 30000);
+
+  it("replays on disconnect before ACK and switches recipient only on revoke without carrying data across", async () => {
+    const f = await fixture(undefined, true);
+    const a = await f.connect();
+    const other = f.tokens.create("second", "person:test:1", "Fixture");
+    const next = () => f.post([], other.secret, undefined, {}, { mode: "messages" });
+    expect((await next()).status).toBe(409);
+    expect((await f.post(["A"], other.secret)).status).toBe(200);
+    f.stream.enqueue({ source: "agent", sender: "A", id: randomUUID(), text: "only A" }, null, [], false);
+    await vi.waitFor(() => expect(a.frames[1]?.type).toBe("delivery"));
+    a.ws.terminate();
+    await closed(a.ws);
+    expect((await next()).status).toBe(409);
+    const b = await f.connect();
+    await vi.waitFor(() => expect(b.frames[1]).toEqual(a.frames[1]));
+    f.tokens.revoke(f.record.id);
+    f.stream.revoke(f.record.id);
+    await closed(b.ws);
+    const replacement = await next();
+    expect(replacement.status).toBe(200);
+    expect(replacement.data.epoch).not.toEqual(a.frames[0].epoch);
+    expect(replacement.data.after).toBe(0);
   });
 });

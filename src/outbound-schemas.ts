@@ -666,6 +666,11 @@ const ForwardMessageIds = z.array(z.string().min(1).max(256).regex(/^[^\s\u0000-
   .max(16).refine(ids => new Set(ids).size === ids.length, "Each forwarded message ID must appear only once")
   .optional().describe("Grant read access to delivered receipts you can read. Forward IDs at every hop; quoting grants no access.");
 
+export const SendToAssistantArgs = z.strictObject({
+  text: z.string().max(16_384).optional(),
+  files: z.array(z.string().min(1).max(1024)).max(5).optional(),
+});
+
 export const SendToInstanceArgs = z.object({
   detail: z.boolean().optional().describe("Full legacy acknowledgement. Default: IDs and warnings."),
   instance_name: NonEmptyString.describe(

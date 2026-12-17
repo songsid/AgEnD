@@ -246,6 +246,9 @@ async function main(): Promise<void> {
 
   switch (op) {
     // Channel
+    case "send-to-assistant":
+      args = { text: rest[0] ?? "", files: rest.slice(1) };
+      break;
     case "hub-owner-note":
       if (rest.length !== 1) die('agend-agent hub-owner-note "<text>"');
       args = { text: rest[0] };

@@ -58,7 +58,7 @@ export function nativeAgentAdmissionContext(ctx: AgentEndpointContext, input: {
       if(ctx.requestContextPolicy&&key==="handleWebThemeHttp"&&typeof value==="function")return (...args:unknown[])=>{assert();policy(String(args[1]),object(args[2])?args[2]:{});return Reflect.apply(value,target,[...args,admission]);};
       if(ctx.requestContextPolicy&&key==="saveFleetConfig"&&typeof value==="function")return (...args:unknown[])=>{assert();policy(operation?.tool??"update_instance_config",operation?.args??{});return Reflect.apply(value,target,[args[0]??[],admission]);};
       // These owned mutators can be reached after an awaited preparation. Keep this call's lease, not a later turn.
-      if(ctx.requestContextPolicy&&typeof value==="function"&&new Set(["startInstance","stopInstance","restartSingleInstance","explicitWake","requestWindowsCreate","requestWindowsConfig","switchClassicRoomProfile","setInstanceDescription","setPersonaEmoji","createTeam","deleteTeam","updateTeam"]).has(String(key)))return (...args:unknown[])=>{assert();policy(operation?.tool??String(key),operation?.args??{});return Reflect.apply(value,target,args);};
+      if(ctx.requestContextPolicy&&typeof value==="function"&&new Set(["sendToAssistant","startInstance","stopInstance","restartSingleInstance","explicitWake","requestWindowsCreate","requestWindowsConfig","switchClassicRoomProfile","setInstanceDescription","setPersonaEmoji","createTeam","deleteTeam","updateTeam"]).has(String(key)))return (...args:unknown[])=>{assert();policy(operation?.tool??String(key),operation?.args??{});return Reflect.apply(value,target,args);};
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
