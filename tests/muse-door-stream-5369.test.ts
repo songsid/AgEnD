@@ -1,4 +1,6 @@
 /** Real HTTP and WebSocket over loopback behind a stubbed fixed-link provider. */
+import { randomUUID } from "node:crypto";
+import { decodeMessage, encodeMessage, MESSAGE_PROTOCOL, type AssistantMailbox, type AssistantDelivery } from "../src/connect/assistant-messages.js";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
@@ -14,7 +16,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0).reverse()) close(); vi.useRealTimers(); });
 const path = "/mcp/fleet/events";
 interface Ticket { ticket: string; epoch: string; after: number }
-async function fixture() {
+async function fixture(mailbox?: AssistantMailbox) {
   const home = mkdtempSync(join(tmpdir(), "assistant-ws-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const tokens = new MuseDoorTokens(home);
@@ -24,7 +26,7 @@ async function fixture() {
   const lines: string[] = [];
   const assistantLogger = { info: (line: string) => { lines.push(line); } };
   const events = () => lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
-  const stream = new MuseDoorStream({ assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
+  const stream = new MuseDoorStream({ mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
   cleanups.push(() => stream.close());
   async function link(host: string, id: string, named = true) {
     const gateway = createPublicWebGateway({ assistantLogger, hostname: named ? host : undefined, exposureId: id,
@@ -33,7 +35,7 @@ async function fixture() {
     cleanups.push(() => gateway.close());
     gateway.setHost(host);
     const url = await gateway.listen();
-    function post(agents = ["A"], bearer = secret, route = path + "/ticket", headers: Record<string, string> = {}) {
+    function post(agents = ["A"], bearer = secret, route = path + "/ticket", headers: Record<string, string> = {}, payload: unknown = { agents }) {
       return new Promise<{ status: number; data: Ticket; cache?: string }>((resolve, reject) => {
         const req = request(new URL(route, url), { method: "POST", headers: { host, authorization: "Bearer " + bearer, ...headers } }, res => {
           let raw = "";
@@ -41,7 +43,7 @@ async function fixture() {
           res.on("end", () => resolve({ status: res.statusCode!, data: res.statusCode === 200 ? JSON.parse(raw) : {}, cache: res.headers["cache-control"] }));
         });
         req.on("error", reject);
-        req.end(JSON.stringify({ agents }));
+        req.end(JSON.stringify(payload));
       });
     }
     async function ticket(agents = ["A"], bearer = secret) {
@@ -49,8 +51,8 @@ async function fixture() {
       expect(result).toMatchObject({ status: 200, cache: "no-store" });
       return result.data;
     }
-    function dial(key: string, route = path, headers: Record<string, string> = {}, autoPong = true) {
-      const socket = new WebSocket("ws://" + url.host + route, ASSISTANT_PROTOCOL,
+    function dial(key: string, route = path, headers: Record<string, string> = {}, autoPong = true, protocol: string = ASSISTANT_PROTOCOL) {
+      const socket = new WebSocket("ws://" + url.host + route, protocol,
         { headers: { host, authorization: "Bearer " + key, ...headers }, autoPong, handshakeTimeout: 1500 });
       socket.on("error", () => {});
       cleanups.push(() => socket.terminate());
@@ -65,7 +67,20 @@ async function fixture() {
       await vi.waitFor(() => expect(frames.length).toBeGreaterThan(0));
       return { ws, frames };
     }
-    return { dial, post, ticket, open };
+    const messages = () => post(undefined, undefined, undefined, {}, { mode: "messages" });
+    const duplex = (key: string) => dial(key, path, {}, true, MESSAGE_PROTOCOL);
+    async function connect(after?: number, epoch?: string) {
+      const { data, status } = await messages();
+      expect(status).toBe(200);
+      const ws = duplex(data.ticket);
+      const frames: Record<string, unknown>[] = [];
+      ws.on("message", (raw, binary) => frames.push(binary ? decodeMessage(raw as Buffer, "delivery") : JSON.parse(raw.toString())));
+      await once(ws, "open");
+      ws.send(JSON.stringify({ type: "resume", epoch: epoch ?? data.epoch, after: after ?? data.after }));
+      await vi.waitFor(() => expect(frames.length).toBeGreaterThan(0));
+      return { ws, frames };
+    }
+    return { dial, post, ticket, open, messages, duplex, connect };
   }
   const fixed = await link("assistant.example.org", "one");
   const notify = (id: number, instance = "A") => stream.record({ instance, id, role: "agent", text: "private reply",
@@ -274,5 +289,127 @@ describe("fixed-link assistant inbox", () => {
     ws.send(JSON.stringify({ type: "ack", epoch: t.epoch, through: 3 }));
     await fence();
     expect(frames.slice(1).map(e => e.seq)).toEqual(Array.from({ length: 35 }, (_, i) => i + 1));
+  });
+});
+
+function mailboxFixture() {
+  const epoch = randomUUID();
+  const items: AssistantDelivery[] = [];
+  const enqueue = () => items.push({ type: "delivery", epoch, seq: items.length + 1, source: "room",
+    sender: "Example", id: randomUUID(), text: "private delivery", files: [{ name: "a.bin", data: Buffer.from([0, 255]) }] });
+  const receive = vi.fn<AssistantMailbox["receive"]>(async () => "accepted" as const);
+  const acknowledge = vi.fn<AssistantMailbox["acknowledge"]>();
+  const mailbox: AssistantMailbox = {
+    position: () => ({ epoch, after: 0 }),
+    next: (_, cursor) => ({ epoch, high: items.length, oldest: 1, type:
+      cursor.epoch !== epoch || cursor.after > items.length ? "gap" : "page", delivery: items[cursor.after] }),
+    receive, acknowledge,
+  };
+  return { mailbox, epoch, items, enqueue, receive, acknowledge };
+}
+
+describe("two-way assistant transport (#5422)", () => {
+  const input = { type: "post", target: "room", id: randomUUID(), text: "private request",
+    files: [{ name: "test.bin", data: Buffer.alloc(9000, 42) }] } as const;
+  const packet = encodeMessage({ ...input, files: [...input.files] });
+
+  it("requires a configured mailbox and consumes tickets even on a protocol mismatch", async () => {
+    expect((await (await fixture()).messages()).status).toBe(400);
+    const f = await fixture(mailboxFixture().mailbox);
+    expect((await f.post([], f.secret, undefined, {}, { mode: "messages", agents: ["A"] })).status).toBe(400);
+    const t = (await f.messages()).data;
+    await refused(f.dial(t.ticket));
+    await refused(f.duplex(t.ticket));
+    await refused(f.duplex((await f.ticket()).ticket));
+  });
+
+  it("multiplexes sends and one outstanding delivery, alongside unmodified notices", async () => {
+    const m = mailboxFixture();
+    const f = await fixture(m.mailbox);
+    const notices = await f.open(await f.ticket());
+    const { ws, frames } = await f.connect();
+    expect(frames[0]).toMatchObject({ type: "ready", high: 0 });
+    f.notify(1);
+    m.enqueue();
+    m.enqueue();
+    f.stream.messagesChanged();
+    ws.send(packet);
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    expect(frames[1]).toEqual(m.items[0]);
+    expect(frames[2]).toEqual({ type: "result", id: input.id, outcome: "accepted" });
+    expect(m.receive).toHaveBeenCalledExactlyOnceWith(f.record.id, input, expect.any(Function));
+    await vi.waitFor(() => expect(notices.frames).toHaveLength(2));
+    ws.send(JSON.stringify({ type: "ack", epoch: m.epoch, through: 1 }));
+    await vi.waitFor(() => expect(frames[3]).toEqual(m.items[1]));
+    expect(m.acknowledge).toHaveBeenCalledExactlyOnceWith(f.record.id, { epoch: m.epoch, after: 1 });
+    expect(f.lines.join(" ")).not.toMatch(/private delivery|private request|test\.bin/);
+    ws.close();
+    await closed(ws);
+    const replay = await f.connect(1);
+    await vi.waitFor(() => expect(replay.frames[1]).toEqual(m.items[1]));
+    replay.ws.send(JSON.stringify({ type: "ack", epoch: m.epoch, through: 3 }));
+    await closed(replay.ws);
+    expect(m.acknowledge).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a gap, never leaking a delivery for an old epoch", async () => {
+    const m = mailboxFixture();
+    m.enqueue();
+    const f = await fixture(m.mailbox);
+    const { frames, ws } = await f.connect(0, randomUUID());
+    await closed(ws);
+    expect(frames).toEqual([{ type: "gap", epoch: m.epoch, oldest: 1, high: 1 }]);
+  });
+
+  it("invalidates an in-flight request and unused ticket immediately on revocation", async () => {
+    const m = mailboxFixture();
+    const f = await fixture(m.mailbox);
+    let finish!: () => void;
+    m.receive.mockImplementation(() => new Promise(resolve => { finish = () => resolve("accepted"); }));
+    const { ws, frames } = await f.connect();
+    const t = (await f.messages()).data;
+    ws.send(packet);
+    await vi.waitFor(() => expect(m.receive).toHaveBeenCalledOnce());
+    const current = m.receive.mock.calls[0][2];
+    expect(current()).toBe(true);
+    f.tokens.revoke(f.record.id);
+    f.stream.revoke(f.record.id);
+    expect(current()).toBe(false);
+    finish();
+    await closed(ws);
+    expect(frames).toHaveLength(1);
+    await refused(f.duplex(t.ticket));
+  });
+
+  it("refuses a second request until the first outcome is known", async () => {
+    const m = mailboxFixture();
+    m.receive.mockImplementation(() => new Promise(() => {}));
+    const f = await fixture(m.mailbox);
+    const { ws } = await f.connect();
+    ws.send(packet);
+    ws.send(packet);
+    await closed(ws);
+    expect(m.receive).toHaveBeenCalledOnce();
+    expect(m.receive.mock.calls[0][2]()).toBe(false);
+  });
+
+  it("rejects binary before resume, oversized controls, reversed deliveries and binary notices", async () => {
+    const m = mailboxFixture();
+    const f = await fixture(m.mailbox);
+    const early = f.duplex((await f.messages()).data.ticket);
+    await once(early, "open");
+    early.send(packet);
+    await closed(early);
+    const a = await f.connect();
+    a.ws.send(JSON.stringify({ type: "ack", epoch: m.epoch, through: 0 }).padEnd(8193));
+    await closed(a.ws);
+    const b = await f.connect();
+    m.enqueue();
+    b.ws.send(encodeMessage(m.items[0]));
+    await closed(b.ws);
+    const legacy = await f.open(await f.ticket());
+    legacy.ws.send(packet);
+    await closed(legacy.ws);
+    expect(m.receive).not.toHaveBeenCalled();
   });
 });

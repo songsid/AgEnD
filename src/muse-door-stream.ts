@@ -1,4 +1,5 @@
-/** #5369. Named-link transport for personal assistant reply notices only. */
+/** #5369. Named-link transport for personal assistant reply notices and opt-in #5422 message transport. */
+import { decodeMessage, encodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL, type AssistantMailbox } from "./connect/assistant-messages.js";
 import { assistantLog, type AssistantLog, type AssistantReason } from "./connect/diagnostics.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -13,12 +14,16 @@ import type { WebChatMessage } from "./web-chat-history.js";
 
 export const ASSISTANT_PROTOCOL = "agend.events.v1";
 const maxFrame = 8192;
-const selection = z.strictObject({ agents: z.array(z.string().min(1).max(128)).min(1).max(64) });
+const selection = z.union([
+  z.strictObject({ mode: z.literal("messages") }),
+  z.strictObject({ agents: z.array(z.string().min(1).max(128)).min(1).max(64) }),
+]);
 const resume = z.strictObject({ type: z.literal("resume"), epoch: z.uuid(), after: z.number().int().nonnegative() });
 const ack = z.strictObject({ type: z.literal("ack"), epoch: z.uuid(), through: z.number().int().nonnegative() });
 interface Link { exposureId: string; isCurrent(): boolean }
-interface Grant extends InboxPosition { token: string; agents: string[]; expires: number; link: Link }
+interface Grant extends InboxPosition { mailbox?: AssistantMailbox; token: string; agents: string[]; expires: number; link: Link }
 interface Session {
+  receiving?: boolean;
   connection: number; reason?: AssistantReason;
   // At most INBOX_PAGE entries. A cumulative ack can cover several agents.
   pending: Map<number, string>;
@@ -28,6 +33,7 @@ interface Session {
   lastPing: number; awaitingPong: boolean;
 }
 interface Host {
+  mailbox?: AssistantMailbox;
   assistantLogger?: AssistantLog;
   home: string;
   owned(): ReadonlySet<string>;
@@ -49,6 +55,8 @@ export class MuseDoorStream {
   private readonly tickets = new Map<string, Grant>();
   private readonly sessions = new Set<Session>();
   private readonly server = new WebSocketServer({ noServer: true, maxPayload: maxFrame, perMessageDeflate: false });
+  // Keep the original 8 KiB wire limit even for fragmented legacy frames.
+  private readonly messages = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_FRAME, perMessageDeflate: false });
   private timer?: NodeJS.Timeout;
   private closed = false;
   private nextConnection = 0;
@@ -80,24 +88,28 @@ export class MuseDoorStream {
       const checked = current();
       if (!checked || checked.id !== owner.id) return refuse(401, "changed");
       const owned = this.host.owned();
-      if (new Set(input.agents).size !== input.agents.length || input.agents.some(a => !owned.has(a))) return refuse(400, "selection");
+      const mailbox = "mode" in input ? this.host.mailbox : undefined;
+      if ("mode" in input && !mailbox) return refuse(400, "unavailable");
+      const agents = "agents" in input ? input.agents : [];
+      if (new Set(agents).size !== agents.length || agents.some(a => !owned.has(a))) return refuse(400, "selection");
       this.expireTickets();
       if (this.tickets.size >= 64 || [...this.tickets.values()].filter(t => t.token === owner.id).length >= 4)
         return refuse(429, "limit");
-      this.prune();
-      const position = this.inbox.select(owner.id, input.agents, owned);
-      this.drop(g => g.token === owner.id && g.epoch !== position.epoch, "subscription");
+      if (!mailbox) this.prune();
+      const { epoch, after } = mailbox ? mailbox.position(owner.id) : this.inbox.select(owner.id, agents, owned);
+      this.drop(g => !!g.mailbox === !!mailbox && g.token === owner.id && g.epoch !== epoch, "subscription");
       const ticket = randomBytes(32).toString("hex");
       this.tokens.markUsed(owner.id);
-      this.tickets.set(ticket, { ...position, token: owner.id, agents: input.agents, link, expires: Date.now() + 60_000 });
+      this.tickets.set(ticket, { epoch, after, token: owner.id, agents, mailbox, link, expires: Date.now() + 60_000 });
       this.arm();
-      assistantLog(this.host.assistantLogger, "ticket", { outcome: "granted", reason: "authorized", epoch: position.epoch });
-      respond(res, 200, { ticket, ...position, expires_in: 60 });
+      assistantLog(this.host.assistantLogger, "ticket", { outcome: "granted", reason: "authorized", epoch });
+      respond(res, 200, { ticket, epoch, after, expires_in: 60 });
     } catch { refuse(503, "unavailable"); }
   }
 
   private valid(g: Grant) {
     if (this.closed || !g.link.isCurrent() || !museDoorAuthority(this.tokens, g.token, this.host.bindingOk)) return false;
+    if (g.mailbox) return this.host.mailbox === g.mailbox;
     const owned = this.host.owned();
     return g.agents.every(a => owned.has(a));
   }
@@ -114,10 +126,11 @@ export class MuseDoorStream {
     if (grant.link.exposureId !== exposureId) return refuse("gateway");
     if (grant.expires <= Date.now()) return refuse("expired");
     if (!this.valid(grant)) return refuse("invalidated");
-    if (req.headers["sec-websocket-protocol"] !== ASSISTANT_PROTOCOL) return refuse("protocol");
+    if (req.headers["sec-websocket-protocol"] !== (grant.mailbox ? MESSAGE_PROTOCOL : ASSISTANT_PROTOCOL)) return refuse("protocol");
     if (this.sessions.size >= 8
       || [...this.sessions].filter(s => s.grant.token === grant.token).length >= 2) return refuse("limit");
-    this.server.handleUpgrade(req, socket, head, ws => {
+    const server = grant.mailbox ? this.messages : this.server;
+    server.handleUpgrade(req, socket, head, ws => {
       const now = Date.now();
       const s: Session = { ws, grant, connection: ++this.nextConnection, pending: new Map(), started: now, resumed: false, sent: 0, acknowledged: 0, dirty: true,
         window: now, received: 0, emitted: 0, lastPing: now, awaitingPong: false };
@@ -132,9 +145,23 @@ export class MuseDoorStream {
       ws.on("pong", data => { if (data.toString() === String(s.lastPing)) s.awaitingPong = false; });
       ws.on("message", (data, binary) => {
         try {
-          if (binary) return this.stop(s, "protocol");
+          if (s.reason || ws.readyState !== WebSocket.OPEN) return;
           if (++s.received > 32) return this.stop(s, "limit");
           if (!this.valid(grant)) return this.stop(s, "invalidated");
+          if (!Buffer.isBuffer(data)) return this.stop(s, "protocol");
+          if (binary) {
+            if (!grant.mailbox || !s.resumed || s.receiving) return this.stop(s, "protocol");
+            const request = decodeMessage(data, "request");
+            s.receiving = true;
+            const current = () => !s.reason && ws.readyState === WebSocket.OPEN && this.valid(grant);
+            void grant.mailbox.receive(grant.token, request, current).then(outcome => {
+              s.receiving = false;
+              if (!current()) return this.stop(s, "invalidated");
+              ws.send(JSON.stringify({ type: "result", id: request.id, outcome }));
+            }).catch(() => this.stop(s, "unavailable"));
+            return;
+          }
+          if (data.length > maxFrame) return this.stop(s, "limit");
           const frame = JSON.parse(data.toString());
           if (!s.resumed) {
             const cursor = resume.parse(frame);
@@ -145,6 +172,8 @@ export class MuseDoorStream {
             const receipt = ack.parse(frame);
             if (receipt.epoch !== grant.epoch || receipt.through < s.acknowledged || receipt.through > s.sent)
               return this.stop(s, "invalid_ack");
+            if (grant.mailbox && receipt.through > s.acknowledged)
+              grant.mailbox.acknowledge(grant.token, { epoch: receipt.epoch, after: receipt.through });
             for (const [seq, agent] of s.pending) {
               if (seq > receipt.through) break;
               s.pending.delete(seq);
@@ -166,12 +195,15 @@ export class MuseDoorStream {
 
   private drain(s: Session, epoch = s.grant.epoch) {
     if (s.ws.readyState !== WebSocket.OPEN || !s.dirty || s.sent - s.acknowledged >= INBOX_PAGE || s.emitted >= 10) return;
-    const page = this.inbox.replay(s.grant.token, { epoch, after: s.sent }, this.host.owned());
-    if (page.type === "gap") {
+    const { mailbox, token } = s.grant;
+    if (mailbox && s.pending.size) return;
+    const cursor = { epoch, after: s.sent };
+    const page = mailbox ? mailbox.next(token, cursor) : this.inbox.replay(token, cursor, this.host.owned());
+    if (page.type === "gap" || page.epoch !== epoch) {
       s.reason = "gap";
       assistantLog(this.host.assistantLogger, "gap", { connection: s.connection, epoch: page.epoch,
         after: s.sent, oldest: page.oldest, high: page.high });
-      s.ws.send(JSON.stringify(page));
+      s.ws.send(JSON.stringify({ type: "gap", epoch: page.epoch, oldest: page.oldest, high: page.high }));
       s.ws.close(1000);
       return;
     }
@@ -179,6 +211,20 @@ export class MuseDoorStream {
     if (!s.resumed) {
       s.resumed = true;
       s.ws.send(JSON.stringify({ type: "ready", epoch, oldest: page.oldest, high: page.high }));
+    }
+    if (!("events" in page)) {
+      const item = page.delivery;
+      if (item) {
+        if (item.epoch !== epoch || item.seq !== s.sent + 1 || item.seq > page.high) return this.stop(s, "protocol");
+        if (s.ws.bufferedAmount > 256 * 1024) return this.stop(s, "backpressure");
+        s.ws.send(encodeMessage(item));
+        s.pending.set(item.seq, item.sender);
+        s.sent = item.seq;
+        s.emitted++;
+        assistantLog(this.host.assistantLogger, "sent", { connection: s.connection, epoch, agent: item.sender, seq: item.seq });
+      }
+      s.dirty = s.sent < page.high;
+      return;
     }
     for (const event of page.events) {
       if (s.emitted >= 10 || s.sent - s.acknowledged >= INBOX_PAGE) break;
@@ -192,12 +238,21 @@ export class MuseDoorStream {
     s.dirty = s.sent < page.high;
   }
 
+  /** Called after committing an explicitly addressed message, never for a chat reply. */
+  messagesChanged() {
+    for (const s of this.sessions) {
+      if (!s.grant.mailbox) continue;
+      s.dirty = true;
+      if (s.resumed) this.flush(s);
+    }
+  }
+
   record(row: WebChatMessage) {
     if (!this.journal) this.prune();
     const changed = this.inbox.record("fleet", row, this.host.owned(), (epoch, seq) =>
       assistantLog(this.host.assistantLogger, "queued", { epoch, seq, agent: row.instance }));
     for (const s of this.sessions) {
-      if (!changed.includes(s.grant.token)) continue;
+      if (s.grant.mailbox || !changed.includes(s.grant.token)) continue;
       s.dirty = true;
       if (s.resumed) this.flush(s);
     }
@@ -258,6 +313,7 @@ export class MuseDoorStream {
     this.drop(() => true, "shutdown");
     clearInterval(this.timer);
     this.server.close();
+    this.messages.close();
     this.journal?.close();
   }
 }
