@@ -8057,6 +8057,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const [{ OwnerAppControl }, { createOwnerAppService }] = await Promise.all([import("./connect/control.js"), import("./connect/service.js")]);
     if (this.shuttingDown || this.ownerAppControl) return;
     const host: import("./connect/service.js").OwnerAppHost = {
+      assistantLogger: this.logger,
       current: () => !this.shuttingDown && !!this.fleetConfig,
       agents: () => Object.entries(this.fleetConfig?.instances ?? {}).map(([name, config]) => ({ name,
         display_name: config.display_name, backend: config.backend ?? "claude-code", status: this.getInstanceStatus(name) })),
@@ -16019,6 +16020,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private getAssistantStream(): MuseDoorStream {
     if (this.shuttingDown) throw new Error("inbox-unavailable");
     return this.assistantStream ??= new MuseDoorStream({
+      assistantLogger: this.logger,
       home: this.dataDir,
       owned: () => new Set(Object.keys(this.fleetConfig?.instances ?? {})),
       bindingOk: record => !this.shuttingDown && checkMuseDoorBinding(record, {
@@ -16185,7 +16187,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       permitted: owner => this.publicOwnerCurrent(owner),
       reserve: id => this.getTunnelLane().reserve("dashboard", id),
       createGateway: (exposureId, current, open, failed, named) => createPublicWebGateway({ ...named, exposureId, isCurrent: current, isOpen: open, onError: failed,
-        assistant: named ? () => this.getAssistantStream() : undefined,
+        assistantLogger: this.logger, assistant: named ? () => this.getAssistantStream() : undefined,
         dispatch: (req, res) => this.dispatchWebHttp(req, res, this.fleetConfig?.health_port ?? 19280) }),
       revoke: (id, keep) => {
         this.webLoginCodes?.revokeAudience(id);
