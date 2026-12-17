@@ -546,11 +546,7 @@ questions and your questions to other agents are counted separately. In a room, 
 minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
 have no limit.
 
-The chat list (the sidebar; on a phone, the Chats page) looks like AgEnD's own chat list. Each chat is a row with the
-agent's avatar, its name and its owner below it; a question still waiting shows the working dot and **Waiting for an
-answer**, and a closed chat says **Closed**. Ctrl K (⌘K on a Mac) filters it by an agent's name or its owner. On a Hub
-that has rooms, the list has two groups: **Rooms** (房間: a square avatar, "3 people · 12 agents", unread count, an @
-mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's status dot, **Hub assistant** last).
+The sidebar (Chats on a phone) lists each conversation on one line. Rooms show a group icon. Agents show a status dot when their status is known. Unread counts and @ mentions sit beside the name. Ctrl K (⌘K on a Mac) filters by agent name or owner.
 Select **Rooms** or **Agents** in the sidebar to collapse or expand that section. A collapsed section still shows unread counts and mentions.
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count

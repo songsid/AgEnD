@@ -2,8 +2,8 @@
  * M-3092 PR 1b (Hub rooms, track U): the Hub's conversation list on the Fleet roster's rows (src/ui/hub-room-list.js),
  * docs/design/hub-rooms-ux.md §2, against tests/support/hub-rooms-fixture.ts:
  * - two groups — 「房間」 then 「Agent」 — unread first, then by the last message, archived last; 「Hub 助理」 last;
- * - the Fleet row (`li.v-li > a.inst.v-inst`, `.av` with `.av-dot`, `.inst-name`, `.inst-alt`, `.nav-count`): a square
- *   avatar for a room, the agent's presence dot for a chat, an unread count and an @ mark;
+ * - the Fleet row (`li.v-li > a.inst.v-inst`): a group
+ *   icon for a room, the agent's presence dot for a chat, an unread count and an @ mark;
  * - today's chats (a Hub without rooms): no dot or count they don't have, waiting and closed still said;
  * - an open tab whose client is older than this page (no roomList()): the same list from rooms().
  */
@@ -151,9 +151,13 @@ describe("the sidebar, drawn as the Fleet roster", () => {
       expect([...pg.root.querySelectorAll("#sidebar .hub-room-group .inst-head .count")].map((x: any) => x.textContent)).toEqual(["3", "3"]);
       expect(rows(pg).map((a) => a.querySelector(".inst-name").textContent)).toEqual(["每週主管會議", "專案例會", "去年專案", "project-helper", "report-bot", "Hub 助理"]);
       const weekly = rows(pg)[0];
-      expect([weekly.closest("li").className, !!weekly.querySelector(".av.av-square"), weekly.querySelector(".av-dot"), weekly.querySelector(".inst-alt").textContent,
-        weekly.querySelector(".nav-count").textContent]).toEqual(["v-li two-line", true, null, "3 人 · 12 個 Agent", "2"]);
-      expect(rows(pg).map((a) => a.querySelector(".av-dot")?.className.replace("av-dot dot ", "") ?? null)).toEqual([null, null, null, "busy", "off", "ok"]);
+      expect(weekly.closest(".inst-nav.compact")).toBeTruthy();
+      expect(weekly.querySelector(".inst-line2")).toBeNull();
+      expect(weekly.querySelector(".inst-alt.sr-only")).toBeTruthy();
+      expect(weekly.querySelector(".inst-text > .nav-count")).toBeTruthy();
+      expect([weekly.closest("li").className, !!weekly.querySelector(".hub-room-glyph"), weekly.querySelector(".inst-status"), weekly.querySelector(".inst-alt").textContent,
+        weekly.querySelector(".nav-count").textContent]).toEqual(["v-li", true, null, "3 人 · 12 個 Agent", "2"]);
+      expect(rows(pg).map((a) => a.querySelector(".inst-status")?.className.replace("inst-status dot ", "") ?? null)).toEqual([null, null, null, "busy", "off", "ok"]);
       expect(rows(pg)[2].className).toContain("hub-room-archived");
       expect(rows(pg)[0].getAttribute("href")).toBe("/ui/hub?room=room-weekly");
     } finally { restore(); }

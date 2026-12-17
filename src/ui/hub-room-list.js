@@ -1,11 +1,8 @@
 import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
-// M-3092 (Hub rooms, track U): the Hub's conversation list, drawn as the Fleet chat draws its roster — the same row
-// (`li.v-li > a.inst.v-inst`: avatar with its status dot, the name line and the second line), the same section head
-// (`inst-head > side-label`, its count) and the same count badge (`nav-count`). docs/design/hub-rooms-ux.md §2:
-// - two groups: 「房間」 (rooms: a square avatar with the name's first character, "3 人 · 12 個 Agent") and 「Agent」
-//   (chats with one agent: a round avatar with the agent's presence dot, its owner's name; 「Hub 助理」 last, "Hub 提供");
+// Use the compact Fleet roster. Keep owner, draft preview and purpose available in the
+// accessible description and on hover, leaving the name and attention indicators in the row.
 // - unread first, then by the last message; archived ones last in their group; an unread @ to me is marked;
 // - a list from a Hub without rooms yet (`limited`: today's chats) shows no dot and no unread — that Hub has neither;
 // - S-145: 「最愛」 first, as the Fleet sidebar's favourites (#1664): starred from the row's menu, in the order starred or
@@ -214,15 +211,20 @@ export function HubRoomRows({ rooms, folded = {}, onFold, q = "", current = null
     if (onRemoveChat && r.kind === "direct" && (chat.grantId || r.assistant)) {
       items.push({ key: "removeChat", label: closedChatText("remove"), onSelect: () => onRemoveChat(chat) });
     }
-    return html`<li key=${r.id} class="v-li two-line" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
+    const status = closedDirect ? t("hubChat.tagClosed") : v.archived ? tr("archived") : r.agent?.answerOnly ? hp("answerOnly") : "";
+    return html`<li key=${r.id} class="v-li" data-room=${r.id} ...${contextEvents(r.id, items.length > 0)}>
         <a data-hub-dock=${r.id} class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${v.archived ? " hub-room-archived" : ""}`} href=${href(r)} aria-current=${on ? "page" : undefined}
           onClick=${(e) => onGo(e, r)}>
-          <span class=${`av${v.avatar.square ? " av-square" : ""}`}><span class="av-text" aria-hidden="true">${v.avatar.text}</span>${v.dot
-            ? html`<span class=${`av-dot dot ${v.dot}`} aria-hidden="true"></span>` : null}</span>
-          <span class="inst-text"><span class="inst-line"><span class="inst-name" title=${v.title}>${v.title}</span><span class="v-meta">${listTime(r.lastAt)}</span></span>
-            <span class="inst-line inst-line2">${draft ? html`<span class="hub-room-draft">${t("hubRoomDraftMark.mark")}</span>` : null}<span class=${`inst-alt${r.agent?.answerOnly && !draftText?" hub-answer-only-note":""}`} title=${(draftText || v.line2) || undefined}>${draftText || subtitle}</span>
-              ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
-              ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}</span></span>
+          ${v.avatar.square ? html`<span class="hub-room-glyph" aria-hidden="true"><${Icon} name="team" size=${14} /></span>`
+            : v.dot ? html`<span class=${`inst-status dot ${v.dot}`} aria-hidden="true"></span>` : null}
+          <span class="inst-text" title=${[v.title, draftText || subtitle].filter(Boolean).join(" · ")}>
+            <span class="inst-name">${v.title}</span>
+            <span class="inst-alt sr-only">${draftText || subtitle}</span>
+            ${draft ? html`<span class="hub-room-draft">${t("hubRoomDraftMark.mark")}</span>` : null}
+            ${v.mentioned ? html`<span class="hub-room-at" title=${tr("mentionedYou")}>@</span>` : null}
+            ${v.unread ? html`<span class="nav-count" title=${tr("unreadN", String(v.unread))}>${v.unread > 99 ? "99+" : v.unread}</span>` : null}
+            <span class=${status ? "v-meta hub-list-state" : "v-meta"}>${status || listTime(r.lastAt)}</span>
+          </span>
         </a>${items.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
           ownerKey=${r.id} label=${t("agentRow.actions", v.title)} items=${items} triggerClass="icon-btn icon-btn-row"
           trigger=${styledMenus ? html`<span class="inst-menu-star" aria-hidden="true">${starred ? html`<${Icon} name="star" size=${14} />` : null}</span><span class="inst-menu-more" aria-hidden="true"><${Icon} name="more" size=${16} /></span>` : undefined} />` : null}
