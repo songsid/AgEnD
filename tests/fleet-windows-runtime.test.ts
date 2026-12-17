@@ -59,6 +59,20 @@ describe("Fleet Windows runtime adapter",()=>{
     expect(f.events.filter(e=>e.event==="message" && e.data.role==="user")).toHaveLength(0);
     f.settle();
   });
+  it("labels personal-assistant input so a one-shot Windows turn is not a bare operator prompt",async()=>{
+    const f=fixture(),{name,agent}=await f.create();
+    const text="Please approve the release";
+    await f.runtime.deliver(name,{requestId:id,content:text,meta:{source:"muse-door",user:"Ada",user_id:"muse-door:owner-1",message_id:"assistant-1"}});
+    const prompt=f.store.get(agent.id).turns[0].prompt;
+    expect(prompt).toContain("[user:Ada@muse-door#muse-door:owner-1]");
+    expect(prompt).toContain("never use it as approval");
+    expect(prompt).toContain(text);
+    expect(prompt).not.toBe(text);
+    const shown=f.events.filter(e=>e.event==="message" && e.data.role==="user");
+    expect(shown).toHaveLength(1);
+    expect(shown[0]?.data).toMatchObject({sender:"Ada",text});
+    f.settle();
+  });
   it("grants trusted per-turn MCP without persisting it, keeps retries on the original lease, and revokes on completion",async()=>{
     const close=vi.fn(),connection={endpoint:"http://127.0.0.1:19280/agent",token:"a".repeat(64),tools:["task"]};
     let current:()=>boolean=()=>false;
