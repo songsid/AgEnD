@@ -42,7 +42,7 @@ A `pending` line proves the Fleet saved the message, not that Muse read it. The 
 
 ## 4. Let agents and rooms reach the assistant
 
-Any agent can send you text and up to five files from its working folder with the `send_to_assistant` tool (or `agend-agent send-to-assistant "text" [relative paths…]`), using relative paths. Agents on remote computers or Windows runtimes can send text only. Hidden files (names starting with a dot) can't be attached. ClassicBot rooms can use it too; their files are limited to inbox and scratch paths.
+Any agent can send you text and up to five files from its working folder with the `send_to_assistant` tool (or `agend-agent send-to-assistant "text" [relative paths…]`), using relative paths. Hidden files (names starting with a dot) can't be attached. Agents on a remote computer or a Windows runtime can send text only. ClassicBot rooms can use it too; their files are limited to inbox and scratch paths.
 
 A queued result means the Fleet saved the message. It does not confirm that the assistant read it — that needs the helper in step 3 and an integration that consumes the message.
 
