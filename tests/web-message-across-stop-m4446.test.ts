@@ -319,7 +319,7 @@ describe("the fleet's update snapshot", () => {
     let queued = true;
     const fm: any = Object.assign(Object.create(FleetManager.prototype), {
       fleetConfig: { instances: { w: {} } }, queueWorkers: new Map(),
-      lifecycle: { daemons: new Map([["w", { hasQueuedPaste: () => queued, getProcessStatus: () => "running" }]]) },
+      lifecycle: { wakeInFlight: () => false, daemons: new Map([["w", { hasQueuedPaste: () => queued, getProcessStatus: () => "running" }]]) },
       restartsInFlight: new Set(), stopsInFlight: new Set(), handOffsInFlight: new Set(), ipcConnectInFlight: new Set(), ipcReconnectInFlight: new Set(),
       webChannelEchoTails: new Map(), startupComplete: true, shuttingDown: false, deliveryPumpRunning: false, activeDurableTargets: new Set(),
       deliveryOutbox: null, scheduler: null, reconcileInFlight: null, topicCleanupInFlight: null,
