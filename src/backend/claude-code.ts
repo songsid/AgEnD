@@ -1869,7 +1869,7 @@ export function claudeMcpSigninSkipCard(pane: string): RemoteQuestionCard | null
   if (/[\x00-\x08\x0b-\x1f\x7f\x1b]/.test(question)) return null;
   return {
     kind: "question", identity: `claude-mcp-signin\n${question}`, title: "Claude Code", question, page: "options",
-    options: [{ n: 1, title: "Skip (the tool call fails)", recommended: false, description: null, submitKey: "Escape" }],
+    options: [{ n: 1, title: t("claude.mcp_signin.skip"), recommended: false, description: null, submitKey: "Escape" }],
     freeText: false, cursor: null, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
   };
 }

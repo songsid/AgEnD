@@ -1176,14 +1176,6 @@
      "symbol": "MCP_SIGNIN_OPTION"
     },
     {
-     "text": "Skip (the tool call fails)",
-     "kind": "string",
-     "surface": "other",
-     "file": "src/backend/claude-code.ts",
-     "line": 1872,
-     "symbol": "claudeMcpSigninSkipCard.options.title"
-    },
-    {
      "text": "Tool use",
      "kind": "regex",
      "surface": "dialog",

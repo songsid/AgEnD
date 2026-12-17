@@ -64,6 +64,9 @@ describe("M-4720: the MCP sign-in modal (SYNTHETIC fixtures from the 2.1.351 bin
       expect([card.humanOnly, card.noSkip]).toEqual([true, true]);
       expect(card.question).toMatch(/^"authsrv" needs (you to sign in to use this tool\. Sign in now|additional permissions for this tool .*Re-authenticate now)\?$/);
     }
+    setLocale("zh-TW");
+    expect(claudeMcpSigninSkipCard(pane("mcp-signin-modal.SYNTHETIC"))!.options.map(o => [o.title, o.submitKey])).toEqual([["略過（這次工具呼叫會失敗）", "Escape"]]);
+    setLocale("en");
     expect(claudeMcpSigninSkipCard(pane("mcp-signin-modal-narrow.SYNTHETIC"))!.question).toBe("\"authsrv\" needs you to sign in to use this tool. Sign in now?");
   });
   it("the question quoted in the chat (no option row under it, a ready prompt after) is not the modal", () => {
