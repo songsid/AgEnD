@@ -174,10 +174,13 @@ export function museDoorVia(
   bearer: string,
   bindingOk: (record: MuseDoorTokenRecord) => boolean,
 ): DeliverVia {
-  return {
-    user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door",
-    authorityCurrent: () => tokens.verify(bearer) !== null && bindingOk(record),
-  };
+  return museDoorOrigin(record, () => tokens.verify(bearer) !== null && bindingOk(record));
+}
+
+/** A cached service can outlive either transport. Bind its attribution to the
+ * token, never to a single request, ticket or socket. */
+export function museDoorOrigin(record: MuseDoorTokenRecord, authorityCurrent: () => boolean): DeliverVia {
+  return { user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door", authorityCurrent };
 }
 
 /**

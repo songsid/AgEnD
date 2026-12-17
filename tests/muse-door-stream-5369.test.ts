@@ -17,7 +17,8 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0).reverse()) close(); vi.useRealTimers(); });
 const path = "/mcp/fleet/events";
 interface Ticket { ticket: string; epoch: string; after: number }
-async function fixture(mailbox?: AssistantMailbox, enableMailbox = false, dispatch?: ConstructorParameters<typeof MuseDoorStream>[0]["dispatch"]) {
+type StreamHost = ConstructorParameters<typeof MuseDoorStream>[0];
+async function fixture(mailbox?: AssistantMailbox, enableMailbox = false, dispatch?: StreamHost["dispatch"], tools?: StreamHost["tools"]) {
   const home = mkdtempSync(join(tmpdir(), "assistant-ws-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const tokens = new MuseDoorTokens(home);
@@ -27,7 +28,7 @@ async function fixture(mailbox?: AssistantMailbox, enableMailbox = false, dispat
   const lines: string[] = [];
   const assistantLogger = { info: (line: string) => { lines.push(line); } };
   const events = () => lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
-  const stream = new MuseDoorStream({ dispatch, enableMailbox, mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
+  const stream = new MuseDoorStream({ tools, dispatch, enableMailbox, mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
   cleanups.push(() => stream.close());
   async function link(host: string, id: string, named = true) {
     const gateway = createPublicWebGateway({ assistantLogger, hostname: named ? host : undefined, exposureId: id,
@@ -573,4 +574,59 @@ describe("explicit deliveries to the assistant daemon (#5422)", () => {
     expect(replacement.data.epoch).not.toEqual(a.frames[0].epoch);
     expect(replacement.data.after).toBe(0);
   });
+});
+
+function toolHost() {
+  return { museDoorDefaultAgent: () => "A", museDoorStartAgent: vi.fn(), museDoorService: vi.fn().mockResolvedValue(null) };
+}
+const listTools = () => ({ jsonrpc: "2.0", method: "tools/list", id: randomUUID() });
+
+it("never dispatches a tool from a resumed notice connection", async () => {
+  const tools = toolHost();
+  const f = await fixture(undefined, true, undefined, tools);
+  const link = await f.open(await f.ticket());
+  link.ws.send(JSON.stringify(listTools()));
+  await closed(link.ws);
+  expect(link.frames).toHaveLength(1);
+  expect(tools.museDoorService).not.toHaveBeenCalled();
+});
+
+it("never dispatches a tool before resume or beyond the MCP input limit", async () => {
+  const tools = toolHost();
+  const f = await fixture(undefined, true, undefined, tools);
+  const early = f.duplex((await f.messages()).data.ticket);
+  await once(early, "open");
+  early.send(JSON.stringify(listTools()));
+  await closed(early);
+  const link = await f.connect();
+  link.ws.send(JSON.stringify({ ...listTools(), params: "x".repeat(128 * 1024) }));
+  await closed(link.ws);
+  expect(tools.museDoorService).not.toHaveBeenCalled();
+});
+
+it("rechecks a changed binding after the service opens, before starting an agent", async () => {
+  const tools = toolHost();
+  const f = await fixture(undefined, true, undefined, tools);
+  tools.museDoorService.mockImplementation(async () => { f.state.bound = false; return {}; });
+  const link = await f.connect();
+  link.ws.send(JSON.stringify({ ...listTools(), method: "tools/call", params: { name: "start_agent" } }));
+  await closed(link.ws);
+  expect(tools.museDoorService).toHaveBeenCalledOnce();
+  expect(tools.museDoorStartAgent).not.toHaveBeenCalled();
+  expect(link.frames).toHaveLength(1);
+});
+
+it("does not send a completed start result after the binding is lost", async () => {
+  const tools = toolHost();
+  const f = await fixture(undefined, true, undefined, tools);
+  tools.museDoorService.mockResolvedValue({});
+  tools.museDoorStartAgent.mockImplementation(async () => {
+    f.state.bound = false;
+    return { name: "private" };
+  });
+  const link = await f.connect();
+  link.ws.send(JSON.stringify({ ...listTools(), method: "tools/call", params: { name: "start_agent" } }));
+  await closed(link.ws);
+  expect(tools.museDoorStartAgent).toHaveBeenCalledOnce();
+  expect(link.frames).toHaveLength(1);
 });

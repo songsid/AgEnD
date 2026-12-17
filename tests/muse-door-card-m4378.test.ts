@@ -72,6 +72,9 @@ describe("M-4378: the Personal assistant card's address", () => {
     const w = await openMuse(undefined, lang);
     expect(w.$("museDoor").querySelector("h3").textContent).toBe(label);
     expect(w.text()).toContain(lead);
+    expect(w.text()).toContain(lang === "en" ? "Use one token for both connections." : "兩種連線方式共用同一個權杖。");
+    expect(w.text()).toContain("MCP");
+    expect(w.text()).toContain("WSS");
   });
   it("with a fixed hostname: https://<hostname>/mcp/fleet first, with Copy, and the cloud note; localhost after it", async () => {
     const w = await openMuse("https://Agend.Example.net/");
