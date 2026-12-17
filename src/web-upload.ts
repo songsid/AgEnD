@@ -438,6 +438,16 @@ export class WebFileLedger {
     return out;
   }
 
+  /** An assistant request has no upload handles to retry. Drop only its own untouched files. */
+  discardUnsent(entries: readonly UploadEntry[]): void {
+    for (const e of entries) {
+      if (this.uploads.get(e.id) !== e || e.state === "sent") continue;
+      if (this.isWritten(e, e.path)) removeQuietly(e.path);
+      this.uploads.delete(e.id);
+      this.served.delete(e.id);
+    }
+  }
+
   /** The reserved uploads were delivered: they are the agent's now. */
   commit(entries: readonly UploadEntry[]): void {
     for (const e of entries) if (this.uploads.get(e.id) === e && e.state === "reserved") e.state = "sent";

@@ -17,7 +17,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const close of cleanups.splice(0).reverse()) close(); vi.useRealTimers(); });
 const path = "/mcp/fleet/events";
 interface Ticket { ticket: string; epoch: string; after: number }
-async function fixture(mailbox?: AssistantMailbox, enableMailbox = false) {
+async function fixture(mailbox?: AssistantMailbox, enableMailbox = false, dispatch?: ConstructorParameters<typeof MuseDoorStream>[0]["dispatch"]) {
   const home = mkdtempSync(join(tmpdir(), "assistant-ws-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const tokens = new MuseDoorTokens(home);
@@ -27,7 +27,7 @@ async function fixture(mailbox?: AssistantMailbox, enableMailbox = false) {
   const lines: string[] = [];
   const assistantLogger = { info: (line: string) => { lines.push(line); } };
   const events = () => lines.map(line => JSON.parse(line.slice("assistant-inbox ".length)));
-  const stream = new MuseDoorStream({ enableMailbox, mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
+  const stream = new MuseDoorStream({ dispatch, enableMailbox, mailbox, assistantLogger, home, owned: () => owned, bindingOk: () => state.bound });
   cleanups.push(() => stream.close());
   async function link(host: string, id: string, named = true) {
     const gateway = createPublicWebGateway({ assistantLogger, hostname: named ? host : undefined, exposureId: id,
@@ -504,6 +504,51 @@ describe("explicit deliveries to the assistant daemon (#5422)", () => {
       expect(q.pending()).toEqual([b]);
     } finally { q.close(); }
     expect((await f.messages()).data.after).toBe(2);
+  }, 30000);
+
+  it("sends through the same daemon socket, records outcomes and deduplicates without exposing bytes", async () => {
+    const { listen } = await import("../src/connect/assistant-daemon.js");
+    const { deliverAssistantRequest } = await import("../src/connect/assistant-post.js");
+    const { WebFileLedger } = await import("../src/web-upload.js");
+    const emitSseEvent = vi.fn();
+    const host = { dataDir: "", fleetConfig: { instances: { A: {} } }, webFiles: new WebFileLedger(), emitSseEvent };
+    const f = await fixture(undefined, true, (...args) => deliverAssistantRequest(host as never, ...args));
+    host.dataDir = f.home;
+    const origin = "https://" + f.host;
+    const directory = join(f.home, "daemon");
+    const abort = new AbortController();
+    cleanups.push(() => abort.abort());
+    const signals: Record<string, unknown>[] = [];
+    let send!: import("../src/connect/assistant-daemon.js").SendRequest;
+    const run = listen(origin, directory, f.secret, {
+      signal: abort.signal, onReady: fn => { send = fn; }, notify: event => signals.push(event),
+      request: async (url, opts) => {
+        expect(url).toBe(origin + path + "/ticket");
+        expect(opts?.headers).toMatchObject({ authorization: "Bearer " + f.secret });
+        const result = await f.post([], f.secret, undefined, {}, JSON.parse(String(opts?.body)));
+        return Response.json(result.data, { status: result.status });
+      },
+      dial: (url, opts) => {
+        expect(url).toBe("wss://" + f.host + path);
+        const key = String(opts.headers?.authorization).slice(7);
+        return f.duplex(key);
+      },
+    });
+    await vi.waitFor(() => expect(signals[0]?.type).toBe("ready"));
+    const input = { type: "post" as const, target: "web:A", id: randomUUID(), text: "private text",
+      files: [{ name: "private.txt", data: Buffer.from("private bytes") }] };
+    expect(await send(input)).toBe("accepted");
+    expect(await send(input)).toBe("accepted");
+    expect(await send({ ...input, text: "changed" })).toBe("refused");
+    expect(await send({ ...input, id: randomUUID(), target: "web:unknown" })).toBe("refused");
+    expect(emitSseEvent).toHaveBeenCalledExactlyOnceWith("message", expect.objectContaining({
+      instance: "A", text: input.text, attachments: [expect.objectContaining({ name: "private.txt", size: 13 })],
+    }));
+    expect(f.events()).toContainEqual(expect.objectContaining({ event: "request", bytes: 13, outcome: "accepted" }));
+    expect(JSON.stringify(f.lines)).not.toContain("private");
+    abort.abort();
+    await run;
+    expect(await send(input)).toBe("refused");
   }, 30000);
 
   it("replays on disconnect before ACK and switches recipient only on revoke without carrying data across", async () => {

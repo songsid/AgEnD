@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import WebSocket from "ws";
 import { z } from "zod";
-import { decodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL } from "./assistant-messages.js";
+import { encodeMessage, type AssistantRequest, decodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL } from "./assistant-messages.js";
 import { openStore, STORE_BYTES, transaction } from "./assistant-mailbox.js";
 
 class Stop extends Error {}
@@ -52,7 +52,12 @@ export class AssistantQueue {
   }
 }
 
+const result = z.strictObject({ type: z.literal("result"), id: z.uuid(), outcome: z.enum(["accepted", "refused", "uncertain"]) });
+type Outcome = z.infer<typeof result>["outcome"];
+export type SendRequest = (request: AssistantRequest) => Promise<Outcome>;
 type Options = {
+  /** Only valid on this connection. Never queue a send for automatic replay. */
+  onReady?: (send: SendRequest) => void;
   request?: typeof fetch;
   dial?: (url: string, options: WebSocket.ClientOptions) => WebSocket;
   notify: (event: Record<string, unknown>) => void;
@@ -90,6 +95,20 @@ export async function listen(address: string, dir: string, token: string, option
         const ws = options.dial?.(socketUrl, config) ?? new WebSocket(socketUrl, MESSAGE_PROTOCOL, config);
         await new Promise<void>((resolve, reject) => {
           let ready = false;
+          let pending: { id: string; finish(outcome: Outcome): void } | undefined;
+          const send: SendRequest = async request => {
+            if (pending || signal?.aborted || ws.readyState !== WebSocket.OPEN) return "refused";
+            let frame: Buffer;
+            try { frame = encodeMessage(request); } catch { return "refused"; }
+            return new Promise<Outcome>(finish => {
+              // Heartbeats can continue while an adapter stalls. End this session
+              // on timeout so a late result cannot settle a newer request.
+              const deadline = setTimeout(() => ws.terminate(), 60_000);
+              pending = { id: request.id, finish: outcome => { clearTimeout(deadline); finish(outcome); } };
+              try { ws.send(frame, err => { if (err) ws.terminate(); }); }
+              catch { ws.terminate(); }
+            });
+          };
           let timer: NodeJS.Timeout;
           const abort = () => ws.terminate();
           const refresh = () => { clearTimeout(timer); timer = setTimeout(abort, 45000); };
@@ -97,19 +116,28 @@ export async function listen(address: string, dir: string, token: string, option
           ws.on("open", () => { refresh(); ws.send(JSON.stringify({ type: "resume", ...cursor })); });
           ws.on("ping", refresh);
           ws.on("error", abort);
-          ws.on("close", () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(); });
+          ws.on("close", () => { pending?.finish("uncertain"); clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(); });
           ws.on("message", (raw, binary) => {
             if (ws.readyState !== WebSocket.OPEN) return;
             try {
               if (!Buffer.isBuffer(raw)) throw new Stop("frame");
               if (!binary) {
                 if (raw.length > 8192) throw new Stop("control");
-                const state = control.parse(JSON.parse(raw.toString()));
+                const data = JSON.parse(raw.toString());
+                if (data?.type === "result") {
+                  const reply = result.parse(data);
+                  if (!pending || pending.id !== reply.id) throw new Stop("result");
+                  pending.finish(reply.outcome);
+                  pending = undefined;
+                  return;
+                }
+                const state = control.parse(data);
                 if (state.type === "gap") { notify(state); throw new Stop("gap"); }
                 if (ready || state.epoch !== cursor.epoch || state.high < cursor.after) throw new Stop("cursor");
                 ready = true;
                 delay = 1000;
                 notify(state);
+                options.onReady?.(send);
                 return;
               }
               if (!ready) throw new Stop("early");

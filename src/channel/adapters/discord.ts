@@ -1802,6 +1802,12 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     await msg.edit({ components: discordPollRows(poll), ...(content !== msg.content ? { content } : {}) });
   }
 
+  async sendAssistantFile(chatId: string, threadId: string | undefined, caption: string, data: Buffer, name: string): Promise<SentMessage> {
+    const channel = await this._fetchTextChannel(threadId ?? chatId);
+    const msg = await channel.send({ content: caption, allowedMentions: { parse: [] }, files: [{ attachment: data, name }] });
+    return { messageId: msg.id, chatId, threadId };
+  }
+
   async sendFile(chatId: string, filePath: string, opts?: SendOpts): Promise<SentMessage> {
     const channelId = opts?.threadId ?? chatId;
     const channel = await this._fetchTextChannel(channelId);
