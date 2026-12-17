@@ -2,7 +2,7 @@ import { occupiedMessage } from "./assistant-occupied.js";
 /** Muse-side receiver. JSON lines are wake signals only. The consumer calls
  * read() locally and removes a row only after handing it to its session. */
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile } from "../child-process.js";
 import { Agent } from "node:https";
 import { parseArgs } from "node:util";
 import { HttpsProxyAgent } from "https-proxy-agent";
