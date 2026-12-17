@@ -852,6 +852,7 @@ it; guests and agents can't update.
   **Update now** (「立即更新」), **Pick a time** and **Cancel** (「取消」). Update now asks once, naming how many agents
   are working; they stop for a few minutes and pick up where they were. A wait longer than `updates.maxIdleWait`
   (24 h by default) gives up and the card asks again.
+  With trial updates enabled, AgEnD also waits for background topic checks to finish while waiting for agents to become idle.
 - **Pick a time** (「選個時間」): tonight (22:00), tomorrow morning (08:00), or another day and time within 7 days
   (24-hour). At that time it still waits for idle. While scheduled: **Update now**, **Cancel**. Only a machine where
   AgEnD can update itself takes a schedule (below); elsewhere the button isn't offered.
