@@ -205,9 +205,11 @@ export function createThread(list, scroller, opts) {
   // Where the view was (and how tall it was) at the last scroll the page saw or made: a move up from there unpins.
   let lastTop = 0, lastView = 0;
   const mark = () => { lastTop = scroller.scrollTop; lastView = scroller.clientHeight; };
-  // The oldest message drawn (by key): everything after it is drawn, so new messages never push the window. Null: none
+  // Start of the contiguous drawn range (by key). New messages never push the window. Null: none
   // drawn yet — the next render draws the newest THREAD_TAIL and the rest follows (grow).
   let firstKey = null;
+  // During pinned Show all, replies kept by Focus can precede the contiguous tail being filled in.
+  let fillingGaps = false;
   let growTimer = null, growFrame = null, disposed = false, parked = false;
   const cardRefresh = new WeakMap(); // card node → re-read availability (weak: a card that left takes its source with it)
   const cardDrop = new WeakMap();    // card node → drop the HTML read it is waiting on (the chat left: park)
@@ -990,6 +992,7 @@ export function createThread(list, scroller, opts) {
   /** Where drawing starts in `msgs`: at the oldest drawn message, or (none yet) the newest THREAD_TAIL. */
   function startIndex() {
     const i = firstKey === null ? -1 : msgs.findIndex((x) => msgKey(x) === firstKey);
+    if (fillingGaps && i >= 0) return i;
     // Whatever is drawn stays drawn: the list may have reordered (merged across fleet restarts) or lost its oldest to
     // the cap — so the window starts at the earlier of the oldest drawn key and the first message still drawn.
     const still = nodes.size ? msgs.findIndex((x) => nodes.has(msgKey(x))) : -1;
@@ -1003,9 +1006,11 @@ export function createThread(list, scroller, opts) {
     const at = startIndex();
     if (at <= 0) return;
     firstKey = msgKey(msgs[Math.max(0, at - THREAD_CHUNK)]);
+    const anchor = fillingGaps && !pinned ? screenAnchor() : null;
     const fromBottom = scroller.scrollHeight - scroller.scrollTop;
     draw({ older: true });                // drawn above the reader: never "new below" (render alone counts those)
     if (pinned) toBottom();
+    else if (anchor) { scroller.scrollTop += anchor.node.getBoundingClientRect().top - anchor.at; mark(); }
     else { scroller.scrollTop = scroller.scrollHeight - fromBottom; mark(); }
     scheduleGrow();
     askOlder();                           // M-4432: drawn down to the oldest held, still nothing to scroll (focus on)
@@ -1049,7 +1054,7 @@ export function createThread(list, scroller, opts) {
       for (const v of nodes.values()) { stopIn(v.node); v.handle?.unmount(); }
       nodes.clear();
       drawnRows = []; wouldHide = 0;      // M-4432: nothing drawn, nothing hidden — said to the page below (reportJump)
-      firstKey = null;
+      firstKey = null; fillingGaps = false;
       armDay();
       list.textContent = "";
       opts.onEmpty(true);
@@ -1057,6 +1062,13 @@ export function createThread(list, scroller, opts) {
       return;
     }
     opts.onEmpty(false);
+    // M-4708: Show all can restore hundreds of folded messages. Paint the tail first, as on a cold
+    // open, but keep the mounted replies. A reader above the bottom needs the full range for anchoring.
+    if (focusOn()) fillingGaps = false;
+    else if (renderOpts.refilter && stick && wouldHide > THREAD_CHUNK) {
+      firstKey = msgKey(msgs[Math.max(0, msgs.length - THREAD_TAIL)]);
+      fillingGaps = true;
+    }
     // A position to return to that is not the bottom needs the messages above it: all of them, at once (as before).
     if ("restore" in renderOpts && renderOpts.restore != null) firstKey = msgKey(msgs[0]);
     const added = draw({ liveSteps: renderOpts.liveSteps });
@@ -1096,8 +1108,27 @@ export function createThread(list, scroller, opts) {
     // once per pass, so the kept nodes (and their html) are reused as they are and a hidden row costs nothing to bring
     // back. How many it would hide is counted here too, for the page (never on a scroll).
     const focusOn = !!opts.focus?.on?.(), forPerson = opts.focus?.rule;
-    if (forPerson) { let n = 0; for (const x of msgs) if ((x.role !== "activity" || opts.activity) && !forPerson(x)) n++; wouldHide = n; }
-    const shown = msgs.slice(startIndex()).filter((x) => (x.role !== "activity" || opts.activity) && (!focusOn || forPerson(x)));
+    const start = startIndex();
+    if (!start) fillingGaps = false;
+    let hidden = 0, earlier = 0;
+    let shown = [];
+    for (let i = forPerson ? 0 : start; i < msgs.length; i++) {
+      const x = msgs[i];
+      if (x.role === "activity" && !opts.activity) continue;
+      if (forPerson && !forPerson(x)) { hidden++; if (focusOn) continue; }
+      if (i < start) {
+        if (focusOn) earlier++;
+        else if (!fillingGaps || !nodes.has(msgKey(x))) continue;
+      }
+      shown.push(x);
+    }
+    wouldHide = hidden;
+    // An older page used to spend one frame per chunk even when Focus hid the entire page.
+    // Consume a sparse prefix now, leaving dense histories on the normal bounded draw path.
+    if (focusOn && start) {
+      if (hidden && earlier <= THREAD_CHUNK) firstKey = msgKey(msgs[0]);
+      else shown = shown.slice(earlier);
+    }
     const keep = new Set(shown.map(msgKey));
     drawnRows = shown;
     for (const [k, v] of nodes) if (!keep.has(k)) { stopIn(v.node); v.handle?.unmount(); v.node.remove(); nodes.delete(k); }
@@ -1187,7 +1218,7 @@ export function createThread(list, scroller, opts) {
   function jumpLatest() { toBottom(); unseen = 0; reportJump(); }
   /** Show one message (the panel's "from …" link, #1481): scrolled into view and briefly marked. */
   function reveal(key) {
-    if (!nodes.has(key) && msgs.some((x) => msgKey(x) === key)) growAll();     // an older message not drawn yet
+    if ((fillingGaps || !nodes.has(key)) && msgs.some((x) => msgKey(x) === key)) growAll();     // an older message not drawn yet
     const have = nodes.get(key); if (!have) return false;
     if (typeof have.node.scrollIntoView === "function") have.node.scrollIntoView({ block: "center" });
     have.node.classList.add("flash");
