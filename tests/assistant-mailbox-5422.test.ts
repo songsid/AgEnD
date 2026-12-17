@@ -122,3 +122,20 @@ it("rejects traversal, links, hidden paths, non-files, restricted paths and lowe
   truncateSync(join(home, "inbox/a"), MESSAGE_BYTES + 1);
   expect(() => attachments(home, ["inbox/a"], false)).toThrow();
 });
+
+it("requires exact receiver modes and never recommends chmod through a link", () => {
+  const dir = join(home, "queue"), db = join(dir, "received.sqlite");
+  const open = () => new AssistantQueue(dir, "https://example.org");
+  mkdirSync(dir, { mode: 0o700 });
+  chmodSync(dir, 0o500);
+  try { expect(open).toThrow("chmod 700"); } finally { chmodSync(dir, 0o700); }
+  writeFileSync(db, "");
+  chmodSync(db, 0o400);
+  expect(open).toThrow("chmod 700");
+  chmodSync(db, 0o600);
+  linkSync(db, join(home, "alias"));
+  expect(open).toThrow("unsafe-store");
+  const link = join(home, "queue-link");
+  symlinkSync(dir, link);
+  expect(() => new AssistantQueue(link, "https://example.org")).toThrow("unsafe-directory");
+});

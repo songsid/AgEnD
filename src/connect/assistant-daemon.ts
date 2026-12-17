@@ -1,3 +1,4 @@
+import { getLocale } from "../locale.js";
 import { occupiedMessage } from "./assistant-occupied.js";
 /** Muse-side receiver. JSON lines are wake signals only. The consumer calls
  * read() locally and removes a row only after handing it to its session. */
@@ -8,12 +9,13 @@ import { parseArgs } from "node:util";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { ProxyAgent, Agent as DirectAgent } from "undici";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import WebSocket from "ws";
 import { z } from "zod";
 import { encodeMessage, type AssistantRequest, decodeMessage, MAX_MESSAGE_FRAME, MESSAGE_PROTOCOL } from "./assistant-messages.js";
-import { openStore, STORE_BYTES, transaction } from "./assistant-mailbox.js";
+import { openStore, QueuePermissionsError, STORE_BYTES, transaction } from "./assistant-mailbox.js";
 
 class Stop extends Error {}
 const counter = z.number().int().nonnegative();
@@ -23,7 +25,17 @@ const control = z.object({ type: z.enum(["ready", "gap"]), epoch: z.uuid(), olde
 export class AssistantQueue {
   private readonly db;
   constructor(dir: string, origin: string) {
-    this.db = openStore(dir, "received.sqlite");
+    try {
+      this.db = openStore(dir, "received.sqlite", true);
+    } catch (err) {
+      if (err instanceof QueuePermissionsError) {
+        const folder = "'" + resolve(dir).replaceAll("'", "'\\''") + "'";
+        throw new Stop(getLocale() === "zh-TW"
+          ? `請建立私有的佇列資料夾，執行 chmod 700 ${folder}，並將 received.sqlite 的權限維持在 600。`
+          : `Create a private queue folder and run chmod 700 ${folder}. Keep received.sqlite at 600.`);
+      }
+      throw err;
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS cursor(origin TEXT PRIMARY KEY, epoch TEXT, n INTEGER);
       CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, frame BLOB);
@@ -95,12 +107,12 @@ export function assistantProxy(url: URL, env: NodeJS.ProcessEnv): URL | undefine
 
 // Only the local operator selects an executable. No shell, inherited stdin,
 // or child diagnostics in the daemon's output.
-function fromHelper(command: string): Promise<string> {
+function fromHelper(command: string, kind: "token" | "ticket"): Promise<string> {
   return new Promise((resolve, reject) => {
     try {
       const child = execFile(command, [], { timeout: 10000, killSignal: "SIGKILL", maxBuffer: 4096, encoding: "utf8" },
         (error, stdout) => {
-          if (error || !/^[a-f0-9]{64}(?:\r?\n)?$/.test(stdout)) reject(new Stop("credential"));
+          if (error || (kind === "token" && !/^[a-f0-9]{64}(?:\r?\n)?$/.test(stdout))) reject(new Stop("credential"));
           else resolve(stdout.trim());
         });
       child.stdin?.end();
@@ -108,7 +120,9 @@ function fromHelper(command: string): Promise<string> {
   });
 }
 
-export async function listen(address: string, dir: string, token: string | (() => Promise<string>), options: Options) {
+type Credential = string | (() => Promise<string>) | { ticketBody: () => Promise<string> };
+
+export async function listen(address: string, dir: string, token: Credential, options: Options) {
   const url = new URL(address);
   if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
       url.hostname.replace(/\.$/, "").endsWith(".trycloudflare.com") || (typeof token === "string" && !/^[a-f0-9]{64}$/.test(token))) throw new Stop("arguments");
@@ -122,22 +136,30 @@ export async function listen(address: string, dir: string, token: string | (() =
     let delay = 1000;
     while (!signal?.aborted) {
       try {
-        const secret = typeof token === "string" ? token : await token().catch(() => { throw new Stop("credential"); });
-        if (!/^[a-f0-9]{64}$/.test(secret)) throw new Stop("credential");
-        if (signal?.aborted) return;
-        const response = await (options.request ?? fetch)(url.origin + "/mcp/fleet/events/ticket", {
-          dispatcher,
-          method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
-          headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
-          body: JSON.stringify({ mode: "messages" }),
-        } as RequestInit);
-        if (!response.ok) {
-          await response.body?.cancel();
-          if (response.status === 409) throw new Stop("occupied");
-          if (response.status < 500 && response.status !== 429) throw new Stop("refused");
-          throw Error();
+        let body: unknown;
+        if (typeof token === "object") {
+          // The helper owns the POST. Never fall back to sending its output as a token.
+          const raw = await token.ticketBody();
+          try { body = JSON.parse(raw); } catch { throw new Stop("ticket"); }
+        } else {
+          const secret = typeof token === "string" ? token : await token().catch(() => { throw new Stop("credential"); });
+          if (!/^[a-f0-9]{64}$/.test(secret)) throw new Stop("credential");
+          if (signal?.aborted) return;
+          const response = await (options.request ?? fetch)(url.origin + "/mcp/fleet/events/ticket", {
+            dispatcher,
+            method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+            headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
+            body: JSON.stringify({ mode: "messages" }),
+          } as RequestInit);
+          if (!response.ok) {
+            await response.body?.cancel();
+            if (response.status === 409) throw new Stop("occupied");
+            if (response.status < 500 && response.status !== 429) throw new Stop("refused");
+            throw Error();
+          }
+          body = await response.json();
         }
-        const t = ticket.safeParse(await response.json());
+        const t = ticket.safeParse(body);
         if (!t.success) throw new Stop("ticket");
         if (signal?.aborted) return;
         const cursor = queue.position() ?? { epoch: t.data.epoch, after: t.data.after };
@@ -237,12 +259,29 @@ export async function listen(address: string, dir: string, token: string | (() =
 
 async function main() {
   const { positionals, values } = parseArgs({
-    allowPositionals: true, options: { "token-command": { type: "string" } },
+    allowPositionals: true, options: {
+      "token-command": { type: "string", multiple: true },
+      "ticket-command": { type: "string", multiple: true },
+    },
   });
-  const command = values["token-command"];
-  if (positionals.length !== 2 || command === "") throw new Stop("arguments");
+  const tokens = values["token-command"] ?? [], tickets = values["ticket-command"] ?? [];
+  const commands = [...tokens, ...tickets];
+  if (positionals.length !== 2 || commands.length > 1 || commands[0] === "") throw new Stop("arguments");
   const [address, directory] = positionals;
-  await listen(address, directory, command ? () => fromHelper(command) : readFileSync(0, "utf8").trim(), {
+  // An interactive terminal isn't a supplied token. For a pipe or file, reject
+  // any data alongside a helper before starting a subprocess or opening the queue.
+  let credential: Credential;
+  if (!commands.length) {
+    credential = readFileSync(0, "utf8").trim();
+  } else {
+    if (!process.stdin.isTTY) {
+      for await (const chunk of process.stdin) if (chunk.length) throw new Stop("arguments");
+    }
+    credential = tickets.length
+      ? { ticketBody: () => fromHelper(tickets[0], "ticket") }
+      : () => fromHelper(tokens[0], "token");
+  }
+  await listen(address, directory, credential, {
     notify: event => process.stdout.write(JSON.stringify(event) + "\n"),
   });
 }

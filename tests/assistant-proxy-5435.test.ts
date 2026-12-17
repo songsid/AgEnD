@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as http } from "node:http";
 import { createServer as https } from "node:https";
 import { connect, type AddressInfo } from "node:net";
@@ -24,8 +25,8 @@ it("uses proxy priority, suffix boundaries and port-aware bypasses", () => {
 // CI exercises the source. The release check uses the same cases with the compiled entry.
 const entry = process.env.AGEND_CHECK_BUILT_ASSISTANT === "1"
   ? ["dist/connect/assistant-daemon.js"] : ["--import", "tsx", "src/connect/assistant-daemon.ts"];
-function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: string) {
-  const args = stdin ? [] : ["--token-command", join(home, "get token")];
+function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: string,
+  args = stdin ? [] : ["--token-command", join(home, "get token")]) {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(process.execPath, [...entry, address, join(home, "queue"), ...args], {
       env: { HOME: home, AGEND_HOME: home, PATH: process.env.PATH, ...env },
@@ -38,8 +39,9 @@ function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: stri
   });
 }
 
-it.each(["command", "stdin-bypass", "invalid-helper-output"] as const)("checks both TLS legs and credential redaction (%s)", async mode => {
+it.each(["command", "stdin-bypass", "invalid-helper-output", "ticket-command"] as const)("checks both TLS legs and credential redaction (%s)", async mode => {
   const root = mkdtempSync(join(tmpdir(), "assistant-5435-"));
+  mkdirSync(join(root, "queue"), { mode: 0o700 });
   const key = join(root, "key"), cert = join(root, "cert");
   const token = randomBytes(32).toString("hex"), ticket = randomBytes(32).toString("hex"), epoch = randomUUID();
   const bypass = mode === "stdin-bypass";
@@ -84,6 +86,33 @@ it.each(["command", "stdin-bypass", "invalid-helper-output"] as const)("checks b
     await once(proxy, "listening");
     const address = "https://127.0.0.1:" + port;
     const helper = join(root, "get token");
+    if (mode === "ticket-command") {
+      // Only this local executable has the synthetic bearer. It injects it
+      // into its own HTTPS POST and returns just the body on success.
+      const proxyModule = createRequire(import.meta.url).resolve("https-proxy-agent");
+      writeFileSync(helper, `#!/usr/bin/env node
+const { HttpsProxyAgent } = require(${JSON.stringify(proxyModule)});
+if (process.argv.length !== 2) process.exit(2);
+console.error("private-helper-diagnostic");
+const req = require("node:https").request("${address}/mcp/fleet/events/ticket", {
+  method: "POST", agent: new HttpsProxyAgent(process.env.HTTPS_PROXY),
+  headers: { authorization: "Bearer ${token}", "content-type": "application/json" }
+}, res => {
+  if (res.statusCode !== 200) process.exit(1);
+  res.pipe(process.stdout);
+});
+req.end(JSON.stringify({ mode: "messages" }));
+`, { mode: 0o700 });
+      const output = await run(root, address, { NODE_EXTRA_CA_CERTS: cert,
+        HTTPS_PROXY: "http://127.0.0.1:" + (proxy.address() as AddressInfo).port }, undefined, ["--ticket-command", helper]);
+      expect(output).not.toContain(token);
+      expect(output).not.toContain(ticket);
+      expect(output).not.toContain("private-helper-diagnostic");
+      expect(output).toContain('"type":"ready"');
+      expect(output).toContain('"error":"credential"');
+      expect(legs).toEqual(["ticket:true", "ws:true", "ticket:true"]);
+      return;
+    }
     if (mode === "invalid-helper-output") {
       // Exit zero with a header-safe diagnostic. Only token validation stops
       // this value from being sent as a bearer to the trusted TLS fixture.
@@ -119,4 +148,62 @@ it.each(["command", "stdin-bypass", "invalid-helper-output"] as const)("checks b
     proxy.close();
     rmSync(root, { recursive: true, force: true });
   }
+}, 30000);
+
+it("rejects mixed or missing credential sources before invoking a helper", async () => {
+  const home = mkdtempSync(join(tmpdir(), "assistant-methods-"));
+  try {
+    mkdirSync(join(home, "queue"), { mode: 0o700 });
+    const helper = join(home, "helper");
+    writeFileSync(helper, '#!/bin/sh\necho called > "$HOME/called"\n', { mode: 0o700 });
+    const token = randomBytes(32).toString("hex");
+    const a = ["--token-command", helper], b = ["--ticket-command", helper];
+    for (const args of [[], [...a, ...b], [...b, ...b], [...a, ...a], a, b]) {
+      const output = await run(home, origin.origin, {}, args.length === 2 ? token : "", args);
+      expect(output).toContain('"error":"arguments"');
+      expect(output).not.toContain(token);
+    }
+    expect(existsSync(join(home, "called"))).toBe(false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30000);
+
+it("rejects malformed, invalid or failed ticket output without logging it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "assistant-body-"));
+  try {
+    mkdirSync(join(home, "queue"), { mode: 0o700 });
+    const helper = join(home, "helper");
+    const secret = randomBytes(32).toString("hex");
+    const valid = { ticket: secret, epoch: randomUUID(), after: 0 };
+    for (const [body, status] of [[secret, 0], [JSON.stringify({ ...valid, after: -1 }), 0],
+      [JSON.stringify({ ...valid, epoch: secret }), 0], [JSON.stringify({ ...valid, ticket: "bad-" + secret }), 0],
+      [JSON.stringify(valid), 1]] as const) {
+      writeFileSync(helper, "#!/bin/sh\necho '" + body + "'\necho " + secret + " >&2\nexit " + status + "\n", { mode: 0o700 });
+      const output = await run(home, "https://127.0.0.1:1", {}, undefined, ["--ticket-command", helper]);
+      expect(output).not.toContain(secret);
+      expect(output).toContain(status ? '"error":"credential"' : '"error":"ticket"');
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30000);
+
+it("names the private queue fix before helper execution and never edits permissions", async () => {
+  const home = mkdtempSync(join(tmpdir(), "assistant with spaces-"));
+  try {
+    const queue = join(home, "queue"), db = join(queue, "received.sqlite");
+    const check = async () => {
+      const output = await run(home, origin.origin, {}, undefined, ["--ticket-command", join(home, "absent")]);
+      expect(output).toContain("chmod 700 '" + queue + "'");
+      expect(output).toContain("600");
+    };
+    await check();
+    expect(existsSync(queue)).toBe(false);
+    mkdirSync(queue, { mode: 0o700 });
+    chmodSync(queue, 0o750);
+    await check();
+    expect(existsSync(db)).toBe(false);
+    chmodSync(queue, 0o700);
+    writeFileSync(db, "", { mode: 0o600 });
+    chmodSync(db, 0o604);
+    await check();
+    expect(readFileSync(db).length).toBe(0);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30000);

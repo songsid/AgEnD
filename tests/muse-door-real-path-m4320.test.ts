@@ -122,7 +122,7 @@ async function shared() {
   }
   const abort = new AbortController();
   let rpc: RequestTools | undefined;
-  const run = listen("https://" + hostname, join(dir, "daemon"), secret, {
+  const run = listen("https://" + hostname, mkdtempSync(join(dir, "daemon-")), secret, {
     signal: abort.signal, notify: () => {}, onReady: (_, tools) => { rpc = tools; },
     request: async (address, options) => {
       const response = await http(new URL(String(address)).pathname, JSON.parse(String(options?.body)));

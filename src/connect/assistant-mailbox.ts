@@ -9,15 +9,24 @@ import { sniffUpload, type UploadLimits } from "../web-upload.js";
 import { decodeMessage, encodeMessage, type AssistantRequest, MESSAGE_BYTES, type AssistantDelivery, type AssistantMailbox } from "./assistant-messages.js";
 
 export const STORE_BYTES = 100 * 1024 * 1024;
-export function openStore(dir: string, name: string) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const parent = lstatSync(dir);
-  if (!parent.isDirectory() || parent.uid !== process.getuid?.() || parent.mode & 0o077) throw Error("unsafe-directory");
+export class QueuePermissionsError extends Error {}
+
+// The receiver requires an operator-provisioned directory. Fleet creates its own.
+export function openStore(dir: string, name: string, requirePrivateQueue = false) {
+  if (!requirePrivateQueue) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const parent = lstatSync(dir, { throwIfNoEntry: false });
+  if (!parent && requirePrivateQueue) throw new QueuePermissionsError();
+  // Never suggest chmod for a link or another user's files.
+  if (!parent?.isDirectory() || parent.uid !== process.getuid?.()) throw Error("unsafe-directory");
+  if (requirePrivateQueue && (parent.mode & 0o777) !== 0o700) throw new QueuePermissionsError();
+  if (parent.mode & 0o077) throw Error("unsafe-directory");
   const path = join(dir, name);
   try { closeSync(openSync(path, "wx", 0o600)); }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
   const st = lstatSync(path);
-  if (!st.isFile() || st.nlink !== 1 || st.uid !== parent.uid || st.mode & 0o077) throw Error("unsafe-store");
+  if (!st.isFile() || st.nlink !== 1 || st.uid !== parent.uid) throw Error("unsafe-store");
+  if (requirePrivateQueue && (st.mode & 0o777) !== 0o600) throw new QueuePermissionsError();
+  if (st.mode & 0o077) throw Error("unsafe-store");
   const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const db = new sqlite.DatabaseSync(path);
   db.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON");
