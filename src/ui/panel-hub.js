@@ -247,6 +247,23 @@ export const POLL_MS = 10_000;
 
 /** #3226 B: the person's open rooms, as the conversation list shows them: { loaded, rooms, error }. */
 const roomsStore = createStore({ loaded: false, rooms: [], error: null });
+// The drawer, sidebar and phone home share these flags. Only booleans go into storage.
+const roomSections = createStore({ rooms: false, agents: false });
+const sectionKey = login => "agend_hub_collapsed." + login;
+function loadRoomSections(login) {
+  let saved;
+  try { if (login) saved = JSON.parse(localStorage.getItem(sectionKey(login))); } catch { /* unavailable or corrupt */ }
+  roomSections.set({ rooms: saved?.rooms === true, agents: saved?.agents === true });
+}
+function foldSection(key, folded) {
+  if (!session?.login || roomSections.get()[key] === folded) return;
+  roomSections.set({ [key]: folded });
+  try { localStorage.setItem(sectionKey(session.login), JSON.stringify(roomSections.get())); } catch { /* this page only */ }
+}
+function revealRoom(room) {
+  if (!room || room.hiddenFromList || roomFavorites.favoritesStore?.get().ids.includes(room.id)) return;
+  foldSection(room.kind === "group" ? "rooms" : "agents", false);
+}
 let roomsReading = null;
 // #4924 review: one sign-in's list read never writes the next one's list. A sign-in change bumps the scope, drops the read in
 // flight and resets the whole list (the store merges each set, so every field is named).
@@ -274,6 +291,7 @@ function setSession(next) {
     hubRoomThread.forgetHubOutbox?.();
   } else if (!was && next && typeof hubComposer.hubDraftsSessionChanged === "function") hubComposer.hubDraftsSessionChanged(null, `${next.login}\n${next.csrf || ""}`);
   session = next;
+  if (!was || was.login !== next?.login) loadRoomSections(next?.login);
   hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
@@ -366,7 +384,7 @@ export function HubPanel({ route }) {
       },
       roomName: (id) => { const r = (roomsStore.get().rooms || []).find((x) => x.id === id); return (r && r.name) || ""; },
       roomKind: (id) => { const r = (roomsStore.get().rooms || []).find((x) => x.id === id); return (r && r.kind) || ""; },
-      open: (rid) => navigate(roomPath(rid)),
+      open: (rid) => { revealRoom(roomsStore.get().rooms.find(r => r.id === rid)); navigate(roomPath(rid)); },
     });
     return stop;
   }, [s && s.login]);
@@ -919,6 +937,8 @@ function useRooms() {
 // and encoded into each call, never trusted as anything else.
 const roomParam = () => { try { const v = new URLSearchParams(location.search).get("room"); return v && /^[A-Za-z0-9-]{1,64}$/.test(v) ? v : null; } catch { return null; } };
 const roomPath = (id) => `/ui/hub?room=${encodeURIComponent(id)}`;
+// Preserve manual folds on reload and automatic selection. Only a new destination reveals a section.
+let keepFoldedFor = globalThis.performance?.getEntriesByType?.("navigation")?.[0]?.type === "reload" ? roomParam() : null;
 /** M-3533 R1: a group room's Chat or Office tab (design §2.1). */
 const roomViewPath = (id, view) => (view === "office" ? `${roomPath(id)}&view=office` : roomPath(id));
 const viewParam = () => { try { return new URLSearchParams(location.search).get("view"); } catch { return null; } };
@@ -940,6 +960,7 @@ export function HubNav({ onPick } = {}) {
   const s = useSession();
   const rs = useRooms();
   const [q, setQ] = useState("");
+  const folded = useStore(roomSections);
   const star = useRoomStar(rs.rooms, s?.login);
   useEffect(() => { linkHubChatCss(); }, []);
   if (!s) return null;
@@ -957,7 +978,7 @@ export function HubNav({ onPick } = {}) {
     ${rs.paused ? html`<p class="note hub-list-empty" role="status">${t("hubRoomsPaused.line")}</p>` : null}
     ${rs.loaded && !rs.error && !rs.denied && !rs.paused && !listedRooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
     ${listedRooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
-    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
+    <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} folded=${folded} onFold=${foldSection} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
 }
 
@@ -1028,6 +1049,7 @@ export function HubSide({ onPick } = {}) {
  */
 function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, quietEmpty = false, onNew = null, onNewRoom = null, foot = false, home = false }) {
   const current = roomParam();
+  const folded = useStore(roomSections);
   const star = useRoomStar(rs.rooms, useSession()?.login);   // S-145: favourites, as the Fleet sidebar's
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const listedRooms = rs.rooms.filter(r => !r.hiddenFromList);
@@ -1046,7 +1068,7 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
       ${rs.paused && !quietEmpty ? html`<p class="side-empty muted" role="status">${t("hubRoomsPaused.line")}</p>` : null}
       ${rs.loaded && !rs.error && !rs.denied && !rs.paused && !listedRooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
       ${listedRooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
-      <${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
+      <${HubRoomRows} folded=${folded} onFold=${foldSection} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
     ${/* The Fleet sidebar's filter box (instance-nav.js .v-filter): a name or an owner; Esc or ✕ clears it. Ctrl K is the search. */ ""}
     ${foot && listedRooms.length ? html`<div class="v-filter hub-side-foot-filter">
@@ -1128,6 +1150,12 @@ function HubChats() {
   const s = useSession();
   useEffect(() => { linkHubChatCss(); }, []);
   const id = roomParam(), launch = viewParam() === "new";
+  const target = id && rs.rooms.find(r => r.id === id);
+  useLayoutEffect(() => {
+    if (id && !target) return;
+    if (id && id !== keepFoldedFor) revealRoom(target);
+    keepFoldedFor = null;
+  }, [id, !!target, s?.login]);
   const opening = !id && !launch && !autoOpened();
   // M-4398: a room's own window (hub-popout.js) — that conversation alone (the shell drops the rooms list), and the draft
   // its opener offers, taken once this page knows who is signed in.
@@ -1147,7 +1175,7 @@ function HubChats() {
     if (!rs.loaded || autoOpened()) return;
     openedIn.add(thisWindow());
     const recent = !id && !launch ? recentRoom(rs.rooms) : null;
-    if (recent) navigate(roomPath(recent.id), { replace: true });
+    if (recent) { keepFoldedFor = recent.id; navigate(roomPath(recent.id), { replace: true }); }
   }, [rs.loaded, id, launch]);
   // Today's chats (the list's `legacy` item) open the room view they always had; a room of a Hub with rooms opens the
   // shared thread (M-3092 PR 2).

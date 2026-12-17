@@ -275,3 +275,16 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 @media (max-width: 899px), (pointer: coarse) { .hub-dock .work-bar .btn-stop { min-height: var(--tap, 44px); min-width: var(--tap, 44px); } }
 .hub-dock .work-bar .btn-stop .icon { display: none; }
 .hub-dock .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }
+
+/* #5405: one tab stop across the heading, with space for both badges and the section count. */
+.hub-side-rooms .hub-section-heading { margin: 0; }
+.hub-section-toggle {
+  display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 44px;
+  padding: 0 var(--s-3); color: var(--text-3); background: transparent; border: 0;
+  font: inherit; font-size: var(--fs-xs); text-align: start; cursor: pointer; border-radius: var(--r-sm);
+}
+.hub-section-toggle .side-label { padding: 0; color: inherit; }
+.hub-section-toggle .count { font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.hub-section-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.hub-section-toggle:hover, .hub-section-toggle:focus-visible { background: var(--surface-2); color: var(--text); }
+.hub-section-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

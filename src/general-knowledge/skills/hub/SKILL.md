@@ -551,6 +551,7 @@ agent's avatar, its name and its owner below it; a question still waiting shows 
 answer**, and a closed chat says **Closed**. Ctrl K (⌘K on a Mac) filters it by an agent's name or its owner. On a Hub
 that has rooms, the list has two groups: **Rooms** (房間: a square avatar, "3 people · 12 agents", unread count, an @
 mark when someone mentioned you) and **Agents** (one-to-one chats, the agent's status dot, **Hub assistant** last).
+Select **Rooms** or **Agents** in the sidebar to collapse or expand that section. A collapsed section still shows unread counts and mentions.
 In a one-to-one chat, the bar above the box says what your own question is doing (M-3596): "Notes is working on it" with
 the elapsed time, or "Waiting: …" and why (another question first, busy, paused, offline, or just sent). The waiting count
 never says whose questions they are, and the answer replaces the bar. Your message shows at once with the Fleet chat's
