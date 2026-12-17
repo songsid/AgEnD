@@ -815,6 +815,13 @@ async function markRoomsRead(rooms) {
   }
   if (failed && signedInAs() === who) toast(ids.length === 1 ? hroom("markReadFailed") : hroom("markAllReadFailed", String(failed)), false);
 }
+// An open room can gain and clear unread within one read round trip. Keep the
+// action beside an existing control so its appearance never pushes the rows down.
+function markAllButton(listed) {
+  const unread = listed.filter(unreadRow); // Includes rooms outside the search results.
+  return unread.length ? html`<button type="button" class="chip-btn icon-only hub-read-all-btn" onClick=${() => markRoomsRead(unread)}>
+    <${Icon} name="check" size=${12} />${hroom("markAllRead")}</button>` : null;
+}
 /** One room's unread from the stream: the Hub's count when it was sent, newer than any list read already in flight. */
 function noteLiveUnread(d) {
   const n = Number(d?.unread);
@@ -903,7 +910,7 @@ export function HubNav({ onPick } = {}) {
     <button type="button" class="btn hub-new" onClick=${() => { if (onPick) onPick(); navigate(NEW_CHAT_PATH); }}><${Icon} name="plus" size=${16} />${hc("newChat")}</button>
     <label class="hub-search"><${Icon} name="search" size=${14} /><input type="search" placeholder=${hc("search")} aria-label=${hc("search")} value=${q}
       onInput=${(e) => setQ(e.target.value)} /></label>
-    <div class="hub-sec">${hc("chats")}</div>
+    <div class="hub-sec hub-list-actions">${hc("chats")}${markAllButton(listedRooms)}</div>
     ${rs.error ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : null}
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
     ${rs.paused ? html`<p class="note hub-list-empty" role="status">${t("hubRoomsPaused.line")}</p>` : null}
@@ -986,7 +993,10 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
   const shown = listedRooms.filter((r) => !q.trim() || [r.name, r.agent?.owner?.name, r.lastText].some((v) => String(v || "").toLowerCase().includes(q.trim().toLowerCase())));
   const always = home;                                // the phone's home list: its filter is always there (when there's a list to filter)
   return html`<div class="view-roster inst-nav hub-side-rooms"><div data-trust="navigation" class="side-section">
-      ${onNew ? html`<button type="button" class="side-row side-new" onClick=${onNew}><${Icon} name="plus" /><span class="grow">${hc("newChat")}</span></button>` : null}
+      <div class="hub-list-actions">
+        ${onNew ? html`<button type="button" class="side-row side-new" onClick=${onNew}><${Icon} name="plus" /><span class="grow">${hc("newChat")}</span></button>` : null}
+        ${markAllButton(listedRooms)}
+      </div>
       ${/* Lumen (spec §2): on the phone's list too, beside New chat — not only in the drawer. */ ""}
       ${onNewRoom ? html`<button type="button" class="side-row side-new hub-new-room" onClick=${onNewRoom}><${Icon} name="room" /><span class="grow">${hroom("newRoomTitle")}</span></button>` : null}
       ${!listedRooms.length ? html`<div class="inst-head"><h2 class="side-label">${hc("chats")}</h2></div>` : null}
