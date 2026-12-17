@@ -86,7 +86,7 @@ const box = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"
 const held = (el: any) => el?.getAttribute?.("aria-disabled") === "true";
 const off = (el: any) => !!el && (el.disabled === true || el.hasAttribute("disabled"));
 const menuButton = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-menu > button`);
-const card = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-card`);
+const card = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-purpose-panel`);
 const banner = (pg: AppPage, id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-dock .hub-banner`);
 /** The room's frame while its read is out: every place kept, nothing of the room's own but what the list's row says. */
 function expectHeldFrame(pg: AppPage, id: string) {
@@ -134,7 +134,7 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
   });
 
-  it("the purpose card is in the first frame from the list's row as it is now (its purpose, my own role); Edit held until the read", async () => {
+  it("only the current members panel shows purpose and manager actions after the read", async () => {
     const rows = (path: string, body: any) => {
       if (path !== "/hub/v1/rooms") return;
       for (const r of body.rooms || []) {
@@ -142,21 +142,22 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
         if (r.id === "room-weekly") Object.assign(r, { purpose: "", role: "manager" });
       }
     };
-    const { pg, hold, release } = await desk({ patch: (path, body) => { rows(path, body); if (path === "/hub/v1/rooms/room-rd" && body?.room) body.room.purpose = "Ship the release"; } });
-    const edit = (id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-card-edit`);
+    const { pg, hold, release } = await desk({ patch: (path, body) => { rows(path, body); if (path === "/hub/v1/rooms/room-weekly" && body?.room) body.room.purpose = ""; if (path === "/hub/v1/rooms/room-rd" && body?.room) body.room.purpose = "Ship the release"; } });
+    const edit = (id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-purpose-edit`);
     await until(() => members(pg, "room-weekly"));
     hold("room-rd");
     await go("/ui/hub?room=room-rd"); await until(() => roomPage(pg, "room-rd"));
-    expect(String(card(pg, "room-rd")?.textContent), "a member: the purpose, no Edit").toContain("Ship the release");
+    expect(card(pg, "room-rd")).toBeNull();
+    expect($(pg, ".hub-room-card")).toBeNull();
     expect(edit("room-rd")).toBeNull();
     release("room-rd"); await until(() => members(pg, "room-rd"));
     expect(String(card(pg, "room-rd")?.textContent)).toContain("Ship the release");
-    // A manager's room with no purpose: the card with Add a purpose, held until the read.
+    expect(edit("room-rd")).toBeNull();
     hold("room-weekly");
     await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly"));
-    expect(card(pg, "room-weekly"), "a manager's card, from the row").toBeTruthy();
-    expect(off(edit("room-weekly")), "Add a purpose, held").toBe(true);
+    expect(edit("room-weekly")).toBeNull();
     release("room-weekly"); await until(() => members(pg, "room-weekly"));
+    expect(edit("room-weekly")?.textContent).toContain("Add a purpose");
     expect(off(edit("room-weekly"))).toBe(false);
   });
 

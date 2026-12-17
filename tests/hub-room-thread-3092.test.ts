@@ -134,16 +134,33 @@ describe("the thread's mapping (pure)", () => {
     expect(hubPanel.reasonText("direct-reopened")).toBe(reopened);
   });
 
+  it("uses You only for the known viewer, including in direct quotes", () => {
+    i18n.setLang("en", { store: false });
+    const messages = [
+      { id: "1", at: 1, text: "First", author: { kind: "person", id: "p", name: "Alex" } },
+      { id: "2", at: 2, text: "Second", author: { kind: "person", id: "q", name: "Alex" }, replyTo: "1" },
+      { id: "3", at: 3, text: "Third", author: { kind: "person", id: "p", name: "Alex", via: { name: "Bot" } } },
+      { id: "4", at: 4, text: "Fourth", author: { kind: "agent", id: "p", name: "Bot" }, replyTo: "3" },
+    ];
+    const rows = thread.toThreadMessages(messages, { meId: "p", ids: new Map(), direct: true });
+    expect(rows[0]).toMatchObject({ mine: true, sender: "You" });
+    expect(rows[1]).toMatchObject({ mine: false, person: true, sender: "Alex", replyTo: { sender: "You" } });
+    expect(rows[2].sender).toContain("Bot");
+    expect(rows[3]).toMatchObject({ mine: false, sender: "Bot", replyTo: { sender: rows[2].sender } });
+    const [unknown] = thread.toThreadMessages([{ ...messages[0], author: { kind: "person" } }], { ids: new Map() });
+    expect(unknown.mine).toBe(false);
+  });
+
   it("authors, mine, quotes, progress lines; an answer still to come is not a row; a soft warning drawn", async () => {
     const fx = createHubRoomsFixture();
     const page1 = await (await fx.fetch("/hub/v1/rooms/room-weekly/messages?limit=100")).json();
     i18n.setLang("zh-TW", { store: false });
     const out = thread.toThreadMessages(page1.messages, { meId: FIXTURE_ME.id, ids: new Map() });
     const all = out.find((x: any) => x.text.startsWith("@所有 Agent"));
-    expect(all).toMatchObject({ role: "user", mine: true, sender: "" });
+    expect(all).toMatchObject({ role: "user", mine: true, sender: "你" });
     expect(out[out.indexOf(all) + 1]).toMatchObject({ role: "status", text: "已回答 6 · 處理中 1 · 稍後回覆 5" });
     const answer = out.find((x: any) => x.sender.startsWith("spec-writer"));
-    expect(answer).toMatchObject({ role: "agent", sender: "spec-writer · 陳主任的 Agent", replyTo: { boot: "room", id: all.id, text: all.text.slice(0, 120) } });
+    expect(answer).toMatchObject({ role: "agent", sender: "spec-writer · 陳主任的 Agent", replyTo: { boot: "room", id: all.id, sender: "你", text: all.text.slice(0, 120) } });
     expect(out.filter((x: any) => x.role === "agent" && !x.text)).toEqual([]);                           // queued/working answers: no empty bubble
     // Past three answers, one 「展開其餘 N 則」 line (an action the page answers); progress lines carry no time of their own.
     const more = out.filter((x: any) => x.action);
@@ -527,7 +544,7 @@ describe("a room on the page", () => {
       expect(chen.querySelector(".mention")?.textContent).toBe("@project-helper");
       // A room's own line (created …): no message tools, Copy included (Lumen).
       expect([...pg.root.querySelectorAll(".hub-room-page .thread .status-line")].every((el: any) => !el.querySelector(".msg-tools"))).toBe(true);
-      expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "")).not.toHaveLength(0);
+      expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "You")).not.toHaveLength(0);
       expect(pg.root.querySelector(".hub-room-page .hub-room-hint")!.textContent).toContain("seen only by people in the room");
       // The working bar: who is on an answer now (project-helper's answer row arrives, still being worked on), worded by
       // workingLine() (S-148); none before it.

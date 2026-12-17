@@ -1,6 +1,5 @@
 import { regrantText } from "./hub-direct-regrant-strings.js";
 import { hs as roomSettingsText } from "./hub-room-settings-strings.js";
-import {RoomPurposeCard} from "./hub-room-purpose.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
 // M-3092 PR 2 (Hub rooms, track U): one room of a Hub with rooms, on the Fleet chat's own thread (/assets/chat-thread.js
@@ -24,7 +23,6 @@ import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
 import { register, t } from "/assets/app-i18n.js";
 import "./hub-strings.js";
-import { firstCharacter } from "/assets/instance-nav.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
@@ -98,7 +96,7 @@ const freshPostKey = () => {
 };
 /** A row of mine carrying this post key (the Hub scopes a key to the room and its author); never my own local stand-in. */
 const mineWithKey = (m, key, me) => !!m && !!key && m.idempotencyKey === key && !!me && m.author?.id === me && !String(m.id).startsWith("local:");
-const isMine = (author, meId) => author?.kind === "person" && !author.via && author.id === meId;
+const isMine = (author, meId) => author?.kind === "person" && !author.via && !!meId && author.id === meId;
 const hasContent = (m) => !m.removed && !m.acknowledgedByReaction && !!(m.text || m.files?.length || m.buttons);
 // A waiting row, a no-answer marker and a reaction acknowledgement can all precede the first real answer.
 const fillsAnswer = (prev, m) => prev?.answerTo && !prev.removed && !hasContent(prev) && hasContent(m);
@@ -131,14 +129,14 @@ const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() 
 const BOOT = "room";
 
 /**
- * One room message's author line (spec §3). `mine`: no name (the thread puts it on the right). The assistant is named by
+ * One room message's author line (spec §3). `mine`: the viewer’s own label, including in quotes. The assistant is named by
  * its flag, never by its stored name (Ridge: that is an older renderer's fallback): 「房間助理 · Hub 提供」 in a room,
  * 「Hub 助理」 in its own one-to-one (`direct`).
  */
 export function authorLine(author, mine = false, direct = false) {
   if (!author) return "";
   if (author.via?.name) return hra("via", String(author.name || ""), String(author.via.name));
-  if (mine) return "";
+  if (mine) return hc("you");
   if (author.kind === "assistant") return direct ? hroom("hubAssistant") : hroom("authorAssistant");
   if (author.kind === "agent") {
     if (!author.owner?.name) return String(author.name || "");
@@ -351,7 +349,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     const busyNote = direct && mine && agentBusy && !deliveredLine && !state?.line && directDelivery(m, messages) === "queued" && nextAfterMine(m, messages, meId) ? hroom("directBusyNext") : null;
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
-      ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
+      ...(kind === "person" && !mine && !author.via ? { person: true } : {}),
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
@@ -368,7 +366,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
-      ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, quoted.author?.id === meId, direct) : "", ...quoteWords(quoted) } } : {}),
+      ...(quotedId ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),
       ...(!uncertain && m.stage === "not-answered" && !(kind === "person" && ["access-ended","share-needs-reshare","sharing-policy-expired","asker-withdrawn"].includes(m.reasonCode)) ? { text: m.reasonCode === "asker-withdrawn" ? t(byId.get(m.answerTo)?.author?.id === meId ? "hubWithdraw.lineMine" : "hubWithdraw.line") : m.reasonCode === "owner-declined" ? hroom("noAnswerDeclined") : m.reasonCode === "share-needs-reshare" ? hroom("noAnswerReshare") : m.reasonCode === "owner-stopped-sharing" ? hroom("noAnswerStopped", author.owner?.name || "") : m.reasonCode==="finished-without-answer"?hroom("noAnswerUnanswered",author.name||""):hroom("noAnswer") } : {}) });
     if (uncertain)
       out.push({ boot: BOOT, id: num(`uncertain:${m.id}`), role: "status", sender: "", text: hc("uncertain"), bare: true, wrap: true });
@@ -646,11 +644,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false, out
     // Use the event before folding: a sixth answer can disappear behind "show more" as it arrives.
     const fresh = m?.roomId === roomId && typeof m.id === "string" && m.author?.kind !== "system"
       && (prev ? fillsAnswer(prev, m) : added && hasContent(m));
-    const sender = fresh && authorLine(m.author, isMine(m.author, st.detail?.me?.id || meId), st.detail?.room?.kind === "direct");
+    const incoming = fresh && !isMine(m.author, st.detail?.me?.id || meId);
+    const sender = incoming && authorLine(m.author, false, st.detail?.room?.kind === "direct");
     live(m);
     if (!added && d.parent) liveParent(d.parent);
     // Only a live first delivery starts motion. Own sends enter through the outbox.
-    const arriving = fresh && st.loaded && !isMine(m.author, st.detail?.me?.id || meId) && !entered.has(m.id);
+    const arriving = incoming && st.loaded && !entered.has(m.id);
     if (arriving) entered.add(m.id);
     changed(sender ? { sender, reply: agentDirect() } : undefined, arriving ? m.id : undefined);
   };
@@ -910,8 +909,7 @@ function useMembersPanel() {
  * opens: the members rail's place (shown or hidden as this device last chose — the one-to-one chat's context rail's
  * choice: one right-hand panel), the header's members button and ⋯, and the box in its full shape are there from the
  * first render, held until this visit's read answers. Nothing of an earlier visit is shown: the members, the box's words
- * and files come from this visit's read; the purpose card from the list's row as it is now (its purpose, my own role in
- * the room) until that read answers.
+ * and files come from this visit's read, as do the room purpose and its editing controls.
  */
 const RAIL_KEY = "agend_hub_context";
 const roomRailOpen = () => { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } };
@@ -1271,8 +1269,6 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   // Carbon on #5287: a room closed to me (archived, removed) can't send its files, and its box hides their chips: they go.
   useEffect(() => { if (closed && filesRef.current.length) setFiles([]); }, [closed]);
   const room = detail?.room || listed || {}, group = room.kind === "group";
-  // The purpose card: this visit's read; while it is out, the list's row as it is now (its purpose and my own role there).
-  const card = detail ? { purpose: detail.room?.purpose, role: detail.me?.role } : waiting && listed?.kind === "group" ? { purpose: listed.purpose, role: listed.role } : null;
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
   // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
   const sharePaused = !closed && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
@@ -1410,7 +1406,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     // candidate until deliverOut binds the post (its files may have changed since that key was used).
     const clientId = freshPostKey(), key = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : clientId;
     const r0 = opts.reply || null;
-    const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key, bound: false,
+    const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: hc("you"), text, clientId, key, bound: false,
       ...(typeof opts.retryFiles === "string" && key === opts.idempotencyKey ? { keyFiles: opts.retryFiles } : {}),
       ts: new Date().toISOString(), ...(r0 ? { replyTo: { boot: r0.boot, id: r0.id, sender: r0.sender, text: r0.text } } : {}),
       files: chips.map(outFile), outgoing: { state: "sending" },
@@ -1572,6 +1568,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ...(installOffered(install.state) ? [{ key: "install", label: installLabel(), icon: "install", onSelect: () => runInstall(install.state) }] : []),
     ] : []),
   ].filter(Boolean);
+  // Keep policies and introductions readable. On phones the room counts are available in Members.
+  const singleLine = !room.agent?.answerOnly && !room.agent?.intro && !room.assistant;
   const line2 = narrow && inOffice ? hroom("tabOffice") : group ? `${countsLine(room.people, room.agents)}${hasAssistant ? ` · ${hroom("roomAssistant")}` : ""}`
     : room.assistant ? hroom("providedByHub") : room.agent?.answerOnly ? hp("answerOnlyAsker") : String(room.agent?.owner?.name || "");
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
@@ -1606,8 +1604,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     const direct = rooms.find((r) => r.kind === "direct" && r.agent?.exposureId === m.id);
     if (direct) openRoom(direct.id);
   };
-  // M-4170: the purpose card above the thread offers "Add a purpose" itself; the members panel beside it does not again.
-  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail} purposeCard=${!inOffice && group && typeof card?.purpose === "string"}
+  const panel = Panel && detail ? html`<${Panel} client=${client} roomId=${roomId} detail=${detail}
         onMention=${(m) => { setSheet(false); insertMention(m); }}
         onOpenChat=${chatWith} focus=${focus}
         onSettings=${() => { setSheet(false); openSettings(); }} onAddAgents=${() => { setSheet(false); openOwnAgents(); }} />` : null;
@@ -1620,10 +1617,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${/* Lumen (spec §2): on a phone the header starts with the Fleet chat's back to the list. */ ""}
         <a class="icon-btn hub-back only-narrow" href=${inOffice ? officeHref("chat") : "/ui/hub"} aria-label=${t("hub.back")} title=${t("hub.back")}
           onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); if (inOffice) onView("chat"); else goList(); }}><${Icon} name="back" /></a>
-        ${/* M-3533 H1 (r3): a room's header is one line — its name, its counts beside it — and its picture is in the purpose card
-           under the header. A one-to-one chat keeps its picture here. */ ""}
-        ${group ? null : html`<span class="av" aria-hidden="true"><span class="av-text">${firstCharacter(title || "?") || "?"}</span></span>`}
-        <span class=${`hub-chat-title${group ? " one-line" : ""}`}><strong>${title}</strong><span class=${`s${room.agent?.answerOnly?" hub-answer-only-note":""}`}>${line2}</span>${room.assistant||room.agent?.intro?html`<span class="s hub-agent-intro-line">${room.assistant?hi("assistant"):room.agent.intro}</span>`:null}</span>
+        <span class=${`hub-chat-title${singleLine ? " one-line" : ""}`}><strong>${title}</strong><span class=${`s${room.agent?.answerOnly?" hub-answer-only-note":""}`}>${group && narrow && !inOffice ? "" : line2}</span>${room.assistant||room.agent?.intro?html`<span class="s hub-agent-intro-line">${room.assistant?hi("assistant"):room.agent.intro}</span>`:null}</span>
         ${officeOn && !narrow ? html`<nav class="inst-switch seg hub-room-tabs" aria-label=${hroom("roomViews", title)}>${["chat", "office"].map((v) => {
           const label = hroom(v === "chat" ? "tabChat" : "tabOffice"), on = (v === "office") === inOffice;
           return html`<a key=${v} class=${`seg-item${on ? " active" : ""}`} href=${officeHref(v)} aria-current=${on ? "page" : undefined} data-label=${label}
@@ -1635,8 +1629,6 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       </header>
       ${inOffice ? html`<${RoomOffice} key=${roomId} client=${client} roomId=${roomId} members=${detail?.members || []}
         onMention=${(m) => { mentionNext.current = m; onView("chat"); }} onOpenChat=${chatWith} more=${officeMore} onMore=${setOfficeMore} />` : null}
-      ${!inOffice && group && typeof card?.purpose === "string" ? html`<${RoomPurposeCard} initial=${firstCharacter(title || "?") || "?"} purpose=${card.purpose}
-        held=${!detail} onEdit=${card.role === "manager" && client.roomPurposeV1 === true ? (detail ? openSettings : () => {}) : undefined} />` : null}
       ${leaveError ? html`<p class="err hub-room-leave-err" role="alert">${leaveError}</p>` : null}
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}

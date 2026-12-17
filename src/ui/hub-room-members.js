@@ -204,8 +204,11 @@ export function RoomMembersPanel({ client = hubClient(), roomId, detail, onMenti
       ${groups.map((g) => html`<details class="hub-member-group hub-members-owner" key=${g.key} open=${filtering || (!!focus && g.agents.some((a) => a.id === focus.id))}><summary>${hm("ownerGroup", g.owner || hm("noOwner"), filtering ? g.shown.length : g.agents.length)}</summary><ul>${g.shown.map(agentItem)}</ul></details>`)}
     </section>` : null}`;
   };
+  const purposeAction = manager && !purposeCard && client.roomPurposeV1 === true && typeof detail.room?.purpose === "string"
+    ? html`<button type="button" class="btn btn-link hub-room-purpose-edit" onClick=${() => onSettings?.()}>${rp(detail.room.purpose ? "edit" : "add")}</button>`
+    : null;
   return html`<aside class=${`hub-room-members${compact ? " compact" : ""}`}>
-    ${detail.room?.purpose?html`<section class="hub-room-purpose-panel"><h4>${rp("title")}</h4><p>${detail.room.purpose}</p></section>`:manager&&!purposeCard&&client.roomPurposeV1===true&&typeof detail.room?.purpose==="string"?html`<button type="button" class="btn btn-link" onClick=${()=>onSettings?.()}>${rp("add")}</button>`:null}
+    ${detail.room?.purpose ? html`<section class="hub-room-purpose-panel"><h4>${rp("title")}</h4><p>${detail.room.purpose}</p>${purposeAction}</section>` : purposeAction}
     ${compact ? compactList() : html`<section><h4>${heads.member}</h4>
       <ul>${people.map(person)}</ul>
     </section>
