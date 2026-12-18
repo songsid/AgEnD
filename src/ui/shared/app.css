@@ -1471,11 +1471,6 @@ img.amb-p { object-fit: contain; }
    leaves max-height at none, so a plain fallback line before it would never apply. */
 @supports (height: 100dvh) { .prompts { max-height: calc(var(--view-h, 100dvh) * 0.45); } }
 .prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
-/* #5476 review (Prism P2): with the keyboard up a prompt and a long draft share the view. On their own the prompts may
-   take 45% and the box view − 300px (180 px of a 480 px view), which together left the thread nothing. With a prompt
-   there: the prompts at most 30% of the view, the box at most 20% (never under one line), the thread the rest. */
-.shell.kb-open .prompts { max-height: calc(var(--view-h, 100vh) * 0.3); }
-.shell.kb-open .dock-col:has(> .prompts) .composer textarea { max-height: max(48px, calc(var(--view-h, 100vh) * 0.2)); }
 .prompt { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--warn-bg); border: 1px solid var(--warn-line); }
 .prompt.done { background: transparent; border-style: dashed; color: var(--text-2); }
 .prompt .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1537,6 +1532,11 @@ img.amb-p { object-fit: contain; }
    two lines and 240px — a portrait view (~480px) gets ~180px and keeps its header in view (240px pushed the page up by
    ~60px to show the caret); a landscape one (~150px) gets two lines that fit above the keyboard. The draft scrolls inside. */
 .shell.kb-open .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 300px))); }
+/* #5476 review (Prism P2; after the box's own rules, which tests read first): with the keyboard up a prompt and a long draft share the view. On their own the prompts may
+   take 45% and the box view − 300px (180 px of a 480 px view), which together left the thread nothing. With a prompt
+   there: the prompts at most 30% of the view, the box at most 20% (never under one line), the thread the rest. */
+.shell.kb-open .prompts { max-height: calc(var(--view-h, 100vh) * 0.3); }
+.shell.kb-open .dock-col:has(> .prompts) .composer textarea { max-height: max(48px, calc(var(--view-h, 100vh) * 0.2)); }
 .composer textarea::placeholder { color: var(--text-3); }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
