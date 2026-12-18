@@ -1,8 +1,9 @@
+import { personKeyString } from "../src/hub/identity.js";
 import { it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { hubPreviewRig } from "./helpers/hub-preview-rig.js";
 import { afterEach, vi } from "vitest";
-import { DAY, world, rigs } from "./helpers/hub-owner-manage-world.js";
+import { DAY, world, rigs, groupRoom } from "./helpers/hub-owner-manage-world.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
@@ -92,4 +93,64 @@ it("enforces group permission, a five-request cap, expiry, and a full day after 
   expect(answer.status).toBe(200);
   w.advance(DAY-1); expect((await send()).status).toBe(409);
   w.advance(1); expect((await send()).status).toBe(200);
+});
+
+it("checks the requester and target before writing, including after the directory read", async () => {
+  const w = await world(), r = w.r, reader = await r.signIn("reader");
+  const send = (owner = w.owner, days = 7) => r.call(reader, "POST", path, { owner, need: "Review", days });
+  expect((await send(w.owner, 2)).status).toBe(400);
+  expect((await send(r.people.get("reader")!.key)).status).toBe(400);
+  r.setEligible("owner", false);
+  expect((await send()).status).toBe(404);
+  r.setEligible("owner", true);
+  const context = HubCore.prototype.groupContext;
+  vi.spyOn(HubCore.prototype, "groupContext").mockImplementationOnce(function (this: HubCore, ctx) {
+    const scope = context.call(this, ctx);
+    // End this request after the directory read has acquired its own fence.
+    ctx.isCurrent = () => false;
+    return scope;
+  });
+  expect((await send()).status).not.toBe(200);
+  expect(r.db.prepare("SELECT * FROM hub_access_requests").all()).toEqual([]);
+});
+
+it("restricts both decisions to the owner and checks current recipients and exposures before granting", async () => {
+  const w = await world(), r = w.r;
+  const reader = await r.signIn("reader"), owner = await r.signIn("owner"), third = await r.signIn("second");
+  const asked = await r.call(reader, "POST", path, { owner: w.owner, need: "Check", days: 7 });
+  const route = path + "/" + asked.json.id;
+  for (const actor of [reader, third]) {
+    expect((await r.call(actor, "POST", route, { action: "decline" })).status).toBe(404);
+  }
+  const allow = (days = 7) => r.call(owner, "POST", route, { action: "allow", agents: [{ id: w.e1, revision: 1 }], days });
+  expect((await allow(2)).status).toBe(400);
+  vi.spyOn(HubCore.prototype, "lookupGrantRecipient").mockResolvedValueOnce(r.people.get("second")!.key);
+  expect((await allow()).status).toBe(409);
+  vi.spyOn(HubCore.prototype, "groupExposure").mockRejectedValueOnce(new HubProtocolError("denied"));
+  expect((await allow()).status).toBe(403);
+  const update = r.db.prepare("UPDATE hub_exposures SET state=?,owner=? WHERE id=?");
+  update.run("withdrawn", personKeyString(w.owner), w.e1);
+  expect((await allow()).status).toBe(409);
+  update.run("published", personKeyString(r.people.get("second")!.key), w.e1);
+  expect((await allow()).status).toBe(404);
+  expect(r.db.prepare("SELECT * FROM hub_grants").all()).toEqual([]);
+  expect(r.db.prepare("SELECT state FROM hub_access_requests").get()).toEqual({ state: "pending" });
+});
+
+it("re-resolves the owner when room membership changes during directory lookup", async () => {
+  const w = await world(), r = w.r;
+  const room = groupRoom(w, "Review"), member = randomUUID();
+  const reader = await r.signIn("reader");
+  r.db.prepare("INSERT INTO hub_room_members(id,room_id,kind,subject,role,joined_sequence) VALUES(?,?,'person',?,'member',0)")
+    .run(member, room, personKeyString(w.owner));
+  const lookup = r.directory.checkEligibility.bind(r.directory);
+  vi.spyOn(r.directory, "checkEligibility").mockImplementation(async key => {
+    const result = await lookup(key);
+    if (personKeyString(key) === personKeyString(w.owner))
+      r.db.prepare("DELETE FROM hub_room_members WHERE id=?").run(member);
+    return result;
+  });
+  const result = await r.call(reader, "POST", path, { room, member, need: "Review", days: 7 });
+  expect(result.status).toBe(404);
+  expect(r.db.prepare("SELECT * FROM hub_access_requests").all()).toEqual([]);
 });

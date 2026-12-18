@@ -733,10 +733,26 @@ it("names only grants still open at mail delivery and at notice read", async () 
   expect(ask.status).toBe(200);
   const agents = exposures.map(({ id, revision }) => ({ id, revision }));
   expect((await f.r.call(f.rose, "POST", path + "/" + ask.json.id, { action: "allow", days: 1, agents })).status).toBe(200);
-  f.r.db.prepare("UPDATE hub_grants SET expires_at=1 WHERE exposure_id=?").run(exposures[1]!.id);
+  f.r.db.prepare("UPDATE hub_grants SET state='revoked' WHERE exposure_id=?").run(exposures[1]!.id);
   await f.tick();
   expect(f.mail.received).toHaveLength(1);
   expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>", text: expect.stringContaining("Visible") });
   expect(f.mail.received[0]!.text).not.toContain("Withdrawn");
   expect((await f.r.call(f.aster, "GET", path)).json.requests).toMatchObject([{ state: "allowed", agents: ["Visible"] }]);
+});
+
+it("keeps note URLs inert and strips controls and bidi overrides from the sender and note", async () => {
+  const f = await fixture();
+  await f.configure();
+  const need = "Draft\u202e\nhttps://example.test/path www.sample.test mailto:a@example.test";
+  const ask = await f.r.call(f.aster, "POST", "/hub/v1/access-requests", { owner: f.roseKey, days: 7, need });
+  expect(ask.status).toBe(200);
+  f.r.db.prepare("UPDATE hub_people SET display_name=? WHERE person=?").run("A\u2067ster\rName", personKeyString(f.asterKey));
+  await f.tick();
+  const msg = f.mail.received[0]!;
+  expect(msg.text).toContain("A ster Name");
+  expect(msg.text).toContain("Draft  https[:]//example[.]test/path");
+  expect(msg.text).not.toMatch(/sample\.test|example\.test\/path|mailto:|\u2067|\u202e/);
+  expect(msg.text).toContain("https://hub.example.test/ui/hub?view=notices&request=" + ask.json.id);
+  expect(msg.html || "").not.toContain("example.test/path");
 });

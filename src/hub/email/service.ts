@@ -7,7 +7,7 @@ import { accessNote, accessPerson, expireAccess, type AccessRow } from "../acces
 import { grantApplies, exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
 import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
-import { defaultSenderName, renderNotice } from "./notice.js";
+import { defaultSenderName, line, renderNotice } from "./notice.js";
 import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
 
 type Kind = typeof kinds[number];
@@ -52,6 +52,13 @@ function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "fol
 function sameSettings(a: SettingsRow, b: SettingsRow) {
   return a.enabled === b.enabled && a.config === b.config && a.credential === b.credential;
 }
+// Some text-only mail clients make links automatically. Break schemes, host labels
+// and address separators in user text, leaving the Hub's own request URL intact.
+function mailText(value: string) {
+  return line(value, value.length).replace(/([a-z][a-z0-9+.-]*):(?=\S)/gi, "$1[:]")
+    .replace(/[.．｡](?=[\p{L}\p{N}-])/gu, "[.]").replaceAll("@", "[@]");
+}
+
 export class HubEmail {
   private readonly passwordKey: Buffer;
   private readonly unsubscribeKey: Buffer;
@@ -362,11 +369,11 @@ export class HubEmail {
           permit.assertCurrent();
           const g = readDirectAccess(db,id), e = g && readExposure(db,g.exposure_id);
           if (g && e && e.owner === peer && exposureOf(e).state === "published" &&
-              grantApplies(grantOf(g),exposureOf(e),asker,this.core.now())) names.push(e.display_name);
+              grantApplies(grantOf(g),exposureOf(e),asker,this.core.now())) names.push(line(e.display_name));
         }
         const profile = accessPerson(db,peer);
         if (!profile || (event.state === "allowed" && !names.length)) return;
-        const who = profile.name || profile.login;
+        const who = line(profile.name || profile.login);
         const zh = (cfg.language === "follow" ? p.lang : cfg.language) === "zh-TW";
         const subject = zh ? "開通申請" : "Access requests";
         const summary = incoming
@@ -375,7 +382,7 @@ export class HubEmail {
             ? zh ? `${who} 拒絕了你的申請。` : `${who} declined your request.`
             : zh ? `${who} 已開通 ${names.join("、")} 的提問權限。` : `${who} allowed access to ${names.join(", ")}.`;
         const link = new URL("/ui/hub?view=notices&request=" + event.id,this.core.deps.config.webOrigin);
-        const text = [summary, ...(incoming ? [accessNote(this.core,event)] : []), link.href].join("\n\n");
+        const text = [summary, ...(incoming ? [mailText(accessNote(this.core,event))] : []), link.href].join("\n\n");
         return { to, subject, text };
       });
       if (message) await this.send(row,cfg,message);
