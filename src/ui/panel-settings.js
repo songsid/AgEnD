@@ -98,6 +98,10 @@ register("settingsYamlEditor", {
   en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
   "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
 });
+register("accountSave", {
+  en: { suffix: " · Account: {0}" },
+  "zh-TW": { suffix: " · 帳號：{0}" },
+});
 const tn = (k, ...v) => k === "sec_notifications" ? quotaNoticeText().title : t(`settings.${k}`, ...v);
 /**
  * M-2733: tool_progress in the words its segment says (settings.seg_*; the value saved is the word). Local, not
@@ -584,7 +588,7 @@ export function SettingsPanel({ route, navKey }) {
       ${ctx && (section === "agents" || section === "chat") ? html`<${FirstRunCard} onConnect=${openWizard} />` : null}
       <div class="s-section-layout" data-section=${section}>${sectionBody}</div>
     </div></div>
-    ${staged.size ? html`<${PendingBar} staged=${staged} busy=${opBusy(op)} onApply=${apply} onDiscard=${discard} section=${section} />` : null}
+    ${staged.size ? html`<${PendingBar} staged=${staged} defaults=${data?.fleet?.defaults} busy=${opBusy(op)} onApply=${apply} onDiscard=${discard} section=${section} />` : null}
     ${open && ctx ? renderDialog(open, ctx, close) : null}
     ${open && open.kind === "help" ? html`<${HelpDialog} onClose=${close} />` : null}
   </div>`;
@@ -1757,13 +1761,23 @@ function Developer({ ctx }) {
  * #2347: the section's Save. Shown while anything is unsaved: how many changes, what they will cost, Discard and Save —
  * Save waits while a field is invalid ("Fix 1 field to save").
  */
-export function PendingBar({ staged, busy, onApply, onDiscard, section }) {
+export function PendingBar({ staged, busy, onApply, onDiscard, section, defaults }) {
+  // Resolve inheritance against the same defaults that this Save will write.
+  const options = staged.get("defaults:account")?.request?.body?.backend_options ?? defaults?.backend_options;
   const changes = [...staged.values()];
   // What Save will cost, one line each: a change that knows its own words (the shared agent settings: how many agents
   // restart) says them; any other says its impact label.
   const costs = [];
   for (const c of changes) {
     if (c.invalid) continue;
+    if (c.request?.method === "PATCH" && /^(agent|classic):/.test(c.stageKey)) {
+      for (const [backend, edit] of Object.entries(c.request.body?.backend_options ?? {})) {
+        if (!edit || !Object.hasOwn(edit, "credential_profile")) continue;
+        const target = edit.credential_profile ?? options?.[backend]?.credential_profile;
+        const account = typeof target !== "string" || !target.trim() || target.trim().toLowerCase() === "default" ? t("accounts.def") : target;
+        costs.push(c.label + t("accountSave.suffix", account));
+      }
+    }
     for (const line of Array.isArray(c.notes) && c.notes.length ? c.notes : [impactText(c.impact)]) if (!costs.includes(line)) costs.push(line);
   }
   const invalid = changes.filter((c) => c.invalid).length;

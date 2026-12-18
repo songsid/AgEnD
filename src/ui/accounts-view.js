@@ -204,11 +204,12 @@ export function defaultsBackendOptions(saved, staged, backend, profile) {
   return same(out, copy(saved)) ? null : out;
 }
 
-/** The choices for an agent's Account field: its CLI's named, host profiles (signed-out ones listed, not choosable). */
+/** The choices for an agent's Account field: its CLI's shared and named host profiles (signed-out ones listed, not choosable). */
 export function accountChoices(view, backend) {
   const cli = view && Array.isArray(view.clis) ? view.clis.find((c) => c.backend === backend) : null;
   if (!cli || !cli.profiles) return null;
-  return { fleetDefault: cli.fleetDefault, rows: cli.rows.filter((r) => r.scope && r.scope.kind === "host" && r.profile) };
+  const host = cli.rows.filter((r) => r.scope?.kind === "host");
+  return { fleetDefault: cli.fleetDefault, shared: host.find(r => r.profile === null), rows: host.filter(r => r.profile) };
 }
 
 /**
@@ -490,13 +491,13 @@ function MoveDialog({ cli, row, instances, stageAgent, rooms, stageClassic, onCl
     for (const name of chosen) {
       const inst = instances[name];
       const opts = { ...(inst.backend_options || {}) };
-      opts[cli.backend] = { ...(opts[cli.backend] || {}), credential_profile: row.profile };
+      opts[cli.backend] = { ...(opts[cli.backend] || {}), credential_profile: row.profile ?? "default" };
       stageAgent(name, inst, { backend_options: opts });
     }
     for (const key of chosenRooms) {
       const room = rooms[key];
       const own = room.backend_options && typeof room.backend_options === "object" && !Array.isArray(room.backend_options) ? room.backend_options : {};
-      stageClassic({ key, ...room }, { backend_options: { ...own, [cli.backend]: { ...(own[cli.backend] || {}), credential_profile: row.profile } } });
+      stageClassic({ key, ...room }, { backend_options: { ...own, [cli.backend]: { ...(own[cli.backend] || {}), credential_profile: row.profile ?? "default" } } });
     }
     onClose();
   };
@@ -528,6 +529,7 @@ export function AccountSelect({ id, backend, value, onChange, creating = false, 
   return html`<div class="field s-account-select"><label for=${id}>${tx("acctLabel")}</label>
     <select id=${id} value=${value || ""} disabled=${disabled} onChange=${(e) => onChange(e.target.value)}>
       <option value="">${inherit}</option>
+      ${choices.shared ? html`<option value="default" disabled=${choices.shared.state === "not_signed_in" && value !== "default"}>${tx("def")}</option>` : null}
       ${choices.rows.map((r) => html`<option value=${r.profile} disabled=${r.state === "not_signed_in" && r.profile !== value}>${r.state === "not_signed_in" ? tx("acctNotSignedIn", r.profile) : r.profile}</option>`)}
     </select>
     <p class="note">${tx(creating ? "acctHintCreate" : "acctHint")}${choices.fleetDefault ? ` ${tx("acctDefaultBlocked", cliLabel(backend), choices.fleetDefault)}` : ""}</p></div>`;
