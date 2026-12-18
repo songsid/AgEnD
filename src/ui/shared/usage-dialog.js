@@ -94,7 +94,6 @@ function readingKey(row) {
 
 // A rejected request has no new provider data. Explain only what the displayed row proves.
 function refreshFailure(row) {
-  if (row.needsUsageSignin) return { failed: true, message: "usagePanel.usageAddSignin" };
   if (row.metrics?.length && row.hintI18n?.key?.startsWith("usage.hint.statusline_token_")) {
     return { failed: true, message: "usagePanel.statuslineRefreshFailed" };
   }
@@ -132,7 +131,7 @@ function keepWait(previous, next) {
 // Keep this outside the clickable compact row. Details must work without hover.
 function ReadDetails({ row, wait, reveal, notice }) {
   const r = row.read;
-  if (!r) return null;
+  if (!r || (renewable(row) && r.result === "empty" && !row.metrics?.length && !wait)) return null;
   // A passive read never opens a healthy row. Manual results share the
   // account notice's six-second lifetime, including a refresh of all rows.
   const problem = row.status !== "ok" || row.stale || row.transient || row.usageSigninMismatch ||
@@ -159,6 +158,7 @@ function ReadDetails({ row, wait, reveal, notice }) {
 }
 
 const recordOnly = row => row.recordOnly || row.id === "muse";
+const renewable = row => row.canRenewUsageSignin === true && !row.usageSigninMismatch && !recordOnly(row);
 
 // Observation clocks and reset countdowns change independently of the numbers.
 function numbers(row) {
@@ -189,7 +189,7 @@ function readNotice(answer, row, previous) {
   if (answer.updated) return { message: "usagePanel.updated", reading: readingKey(row) };
   const value = readingTime(row.read?.recordedAt ?? row.observedAt ?? row.cachedAt);
   if (value && row.metrics?.length) return { message: "usagePanel.reading", value, reading: readingKey(row) };
-  return answer.result ? { message: "usagePanel.noReading" } : refreshFailure(row);
+  return answer.result || row.needsUsageSignin ? { message: "usagePanel.noReading" } : refreshFailure(row);
 }
 
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -665,25 +665,17 @@ export function UsageBody({ owner }) {
   };
   const refresh = p => {
     if (!showReports || !p.id) return null;
-    const label = recordOnly(p) ? t("usagePanel.checkRecord").replace("{account}", () => p.name)
+    const renew = renewable(p) && t("usagePanel.cost") !== "usagePanel.cost" && t("usagePanel.renew") !== "usagePanel.renew";
+    const refreshLabel = recordOnly(p) ? t("usagePanel.checkRecord").replace("{account}", () => p.name)
       : tn("usageRefreshAccount", { account: p.name });
-    return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label} title=${label}
-      aria-busy=${busy.has(p.id)} disabled=${busy.has(p.id) || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p); }}>
+    const label = renew ? [refreshLabel, t("usagePanel.renew"), t("usagePanel.cost")].join(" · ") : refreshLabel;
+    return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label}
+      title=${renew ? label + " " + t("usagePanel.renewHint") : label}
+      aria-busy=${busy.has(p.id)} disabled=${busy.has(p.id) || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p, renew); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
-  const result = p => {
-    const renewal = showReports && p.id && p.canRenewUsageSignin === true && !p.usageSigninMismatch;
-    const cost = t("usagePanel.cost");
-    const label = t("usagePanel.renew");
-    const wait = remaining(p, now);
-    return html`<${ReadDetails} row=${p} wait=${wait} reveal=${feedback.has(p.id)} notice=${feedback.get(p.id)?.message} />
-      ${renewal && cost !== "usagePanel.cost" && label !== "usagePanel.renew" && html`
-      <div class="u-account-renew note">
-        <button type="button" class="btn btn-sm" disabled=${busy.has(p.id) || wait > 0}
-          title=${t("usagePanel.renewHint")} aria-label=${[p.name, label, cost].join(" ")} onClick=${() => request(p, true)}>${label}</button>
-        <span>${cost}</span>
-      </div>`}${outcome(p)}`;
-  };
+  const result = p => html`<${ReadDetails} row=${p} wait=${remaining(p, now)} reveal=${feedback.has(p.id)} notice=${feedback.get(p.id)?.message} />
+    ${outcome(p)}`;
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     if (p.usageSigninMismatch) {
@@ -695,7 +687,7 @@ export function UsageBody({ owner }) {
         ${time ? t("usagePanel.agentReading", time) : ""}
       </div>`;
     }
-    if (!status) return p.needsUsageSignin ? html`<div class="u-account-result note">${t("usagePanel.usageAddSignin")}</div>` : null;
+    if (!status) return null;
     if (!status.message && !status.renewal) return null;
     return html`<div class="u-account-result note" role="status">
       ${status.renewal ? t(status.renewal) + " " : ""}${status.message && t(status.message, status.value)}

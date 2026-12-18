@@ -462,6 +462,12 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
       hint: `cached ${ageMin()}m ago — ${why}`,
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
+    // An access token can lapse while its usage sign-in is still renewable.
+    // Without an agent reading the provider returns an empty success. Require
+    // the same in-memory grant and seat checks as a failed usage-sign-in GET.
+    if (p.hintI18n?.key === "usage.hint.claude_token_waiting" && p.profile && !p.recordOnly) {
+      return lastKnown({ ...p, via: "usage-signin" }, now, "transient", {}) ?? p;
+    }
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"));

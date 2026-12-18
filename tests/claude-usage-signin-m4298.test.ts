@@ -14,9 +14,9 @@ import { getUsageSnapshot, handleUsageRequest, onUsageSnapshot, refreshUsageAcco
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import {
   USAGE_SIGNIN_ARGS, claudeUsageSigninDir, claudeUsageSigninRoot, disconnectUsageSignin, ensureClaudeUsageSigninDir, judgeSeat, lastSeat, keepUsageSigninsAlive,
-  readUsageSigninLogin, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
+  readUsageSigninLogin, usagePanelAction, refreshUsageSignin, rememberSeat, setUsageSigninKeepAlive, usageSigninKeepAlive, usageSigninView,
 } from "../src/usage/claude-usage-signin.js";
-import { fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
+import { fetchAllUsage, fetchClaudeUsage, redactManagedClaudeUsage, setUsageSigninStatusRunnerForTests, type ProviderUsage } from "../src/usage/providers.js";
 
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
 afterEach(() => {
@@ -318,6 +318,41 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
+  });
+
+  it.skipIf(process.platform === "darwin")("keeps a host-only account's last service reading while renewal is pending, only for the same grant", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const r = rig();
+    rmSync(join(r.home, "instances"), { recursive: true });
+    login(r.usageDir, { expiresAt: NOW + H });
+    const service = stubApi(api(100));
+    setUsageSigninStatusRunnerForTests(async () => ({ code: 1 }));
+    mkdirSync(join(r.home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    const id = "claude:work";
+    setUsageFetcherForTests(() => fetchAllUsage(undefined, id));
+    const first = (await getUsageSnapshot(true)).providers[0]!;
+    expect(first.via).toBe("usage-signin");
+    vi.setSystemTime(NOW + H);
+    expect(usagePanelAction(r.home, "work", r.record)).toBe("renew");
+    const press = await refreshUsageAccount(id, () => [], () => true, async () => "skip-status", true);
+    expect(press?.row).toMatchObject({ stale: true, read: { source: "signin", result: "saved", serviceAt: first.read!.serviceAt } });
+    expect(meters(press!.row)).toEqual(meters(first));
+    for (const force of [true, false]) {
+      const row = (await getUsageSnapshot(force)).providers[0]!;
+      expect(row).toMatchObject({ noAgents: true, stale: true, via: "usage-signin", plan: first.plan,
+        cachedAt: new Date(NOW).toISOString() });
+      expect(meters(row)).toEqual(meters(first));
+      expect(row.hintI18n?.key).not.toBe("usage.hint.claude_token_waiting");
+    }
+    expect(service).toHaveBeenCalledOnce();
+    rememberSeat("work", "different");
+    expect((await getUsageSnapshot()).providers[0]!.metrics).toEqual([]);
+    rememberSeat("work", "unknown");
+    login(r.usageDir, { access: "replacement", expiresAt: NOW });
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
+    rmSync(join(r.usageDir, ".credentials.json"));
+    expect(usagePanelAction(r.home, "work", r.record)).toBe("missing");
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
   });
 
   it("an expired usage sign-in stays eligible for an explicit renewal even with local meters", async () => {

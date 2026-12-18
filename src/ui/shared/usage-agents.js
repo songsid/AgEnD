@@ -149,9 +149,10 @@ export function AgentsTip({ p, name, reportFor }) {
   const isDefault = !(typeof p.profile === "string" && p.profile);
   // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
   const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
+  const advice = p.needsUsageSignin ? html`<span class="u-signin-advice">${t("usagePanel.usageAddSignin")}</span>` : null;
   if (!agents) {
     // As before (M-3248): the server's own mark, when this page cannot list the agents.
-    return p.noAgents ? html`<${InfoTip} text=${word("none")} label=${word("none")} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
+    return p.noAgents || advice ? html`<${InfoTip} text=${html`${p.noAgents ? word("none") : null}${advice}`} label=${p.noAgents ? word("none") : word("label", { name })} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
   }
   const label = word("label", { name });
   const shown = agents.slice(0, AGENTS_SHOWN), rest = agents.length - shown.length;
@@ -161,7 +162,7 @@ export function AgentsTip({ p, name, reportFor }) {
     ${shown.map((a) => html`<span class="u-agents-row" key=${a.name} data-agent=${a.name}><span class="u-agents-name">${a.label}</span>${STATES.has(a.status)
       ? html`<span class=${`u-agents-state is-${a.status}`}>${word(a.status)}</span>` : null}</span>`)}
     ${rest > 0 ? html`<span class="u-agents-more">${word("more", { n: rest })}</span>` : null}`;
-  const details = reportFor ? () => html`<${UsageTipTabs} body=${body} p=${p} reportFor=${reportFor} name=${name} />` : undefined;
-  return html`<${InfoTip} text=${details ? undefined : body} label=${agents.length ? label : `${label}: ${none}`}
+  const details = reportFor ? () => html`<${UsageTipTabs} body=${body} p=${p} reportFor=${reportFor} name=${name} />${advice}` : undefined;
+  return html`<${InfoTip} text=${details ? undefined : advice ? html`${body}${advice}` : body} label=${agents.length ? label : `${label}: ${none}`}
     details=${details} cls=${agents.length ? "u-agents-tip" : "u-na-tip u-agents-tip is-empty"} below=".u-crow" />`;
 }
