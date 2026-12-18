@@ -20,7 +20,7 @@ export function escapeInboundBody(value: string): string {
   }).join("\n");
 }
 export type HumanWireDialect = "legacy" | "compact";
-export interface HumanPresentation { dialect?: HumanWireDialect; replyHint?: boolean; quickReplyHint?: boolean; compatibilityNotice?: string; escape?: boolean }
+export interface HumanPresentation { dialect?: HumanWireDialect; replyHint?: boolean; quickReplyHint?: boolean; quickReplyTool?: boolean; compatibilityNotice?: string; escape?: boolean }
 export function humanReceiptMarker(id: string, dialect: HumanWireDialect): string {
   return `[${dialect === "compact" ? "hid" : "agend-human-id"}:${id}]`;
 }

@@ -51,7 +51,7 @@ describe("the store: one bubble at once, then the server's copy — never both",
     s.setDraft("w", "draft");
     s.state.pendingFiles.w = [{ name: "draft.png" }];
     s.state.replies.w = { boot: "x", id: 1 };
-    await s.send("w", "status?");
+    await s.sendQuickReply("w", "status?");
     expect(calls).toEqual([{ method: "POST", path: "/ui/send", body: { instance: "w", message: "status?", clientId: expect.any(String) } }]);
     expect([s.state.drafts.w, s.state.pendingFiles.w[0].name, s.state.replies.w.id]).toEqual(["draft", "draft.png", 1]);
   });

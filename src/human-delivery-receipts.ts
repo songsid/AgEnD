@@ -381,7 +381,9 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
     ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
     : "\n(Answer with the reply tool; terminal text does not reach them.)";
   if (presentation.quickReplyHint && web && meta.web_guest !== "1") {
-    body += "\n(This web chat has no quick replies. You can offer to set them up with quick_replies. Show the list and wait for agreement before saving.)";
+    body += presentation.quickReplyTool
+      ? "\n(This web chat has no quick replies. You can offer to set them up with quick_replies. Show the list and wait for agreement before saving.)"
+      : "\n(This web chat has no quick replies. You can tell the person they can save some with + above the message box, or in the agent's or team's settings.)";
   }
   if (meta.reply_to_text) body += '\n(reply_to: "' + (safe ? escapeInboundField(meta.reply_to_text) : meta.reply_to_text) + '")';
   // M-4350 PR 2 (§9): the sub-topic notes held for this agent, after the message in its own block. The Fleet builds the

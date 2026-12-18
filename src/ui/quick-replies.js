@@ -46,7 +46,7 @@ export function QuickSettings({ scope }) {
 }
 
 const empty = [];
-export function QuickReplies({ scope, lists, addRef, settings = false, draft = "", send, insert, blocked }) {
+export function QuickReplies({ scope, lists, addRef, settings = false, draft = "", store, target, insert, blocked }) {
   const source = prefs.quickReplies;
   const items = lists?.[scope] ?? empty;
   const [collapsed, fold] = useState(false);
@@ -94,8 +94,10 @@ export function QuickReplies({ scope, lists, addRef, settings = false, draft = "
     ${writable ? html`<button type="button" disabled=${saving} onClick=${() => start(i, items[i])}>${word("edit")}</button>` : null}
     ${settings ? null : html`<button type="button" onClick=${() => { insert(items[i]); close(); }}>${word("insert")}</button>`}
     ${writable ? html`<button type="button" disabled=${saving} onClick=${() => save(items.filter((_, j) => i !== j))}>${word("remove")}</button>` : null}`;
+  // A long hold moves the row. Suppress the synthetic click at the old location, now over a menu action.
+  const endTouch = e => { if (held.current) { e.preventDefault(); held.current = false; } };
   const chip = (text, i) => html`
-    <button type="button" class="qr-chip" key=${i} title=${text} aria-label=${text} disabled=${saving}
+    <button type="button" class="qr-chip" key=${i} title=${text} aria-label=${text} disabled=${saving || typeof store?.sendQuickReply !== "function"}
       draggable=${writable} onDragStart=${e => { cancelPress(); dragged.current = i; e.dataTransfer.effectAllowed = "move"; }}
       onDragEnd=${() => { dragged.current = null; }}
       onDragOver=${e => { if (dragged.current != null) e.preventDefault(); }}
@@ -105,9 +107,9 @@ export function QuickReplies({ scope, lists, addRef, settings = false, draft = "
         held.current = false;
         if (e.pointerType === "touch") timer.current = setTimeout(() => { held.current = true; open(i); }, 500);
       }}
-      onPointerCancel=${cancelPress} onPointerUp=${cancelPress} onPointerLeave=${cancelPress}
-      onContextMenu=${e => { e.preventDefault(); cancelPress(); open(i); }}
-      onClick=${() => { if (held.current) { held.current = false; return; } if (menu !== null) open(null); else if (!blocked) send(text); }}>
+      onTouchEnd=${endTouch} onPointerCancel=${cancelPress} onPointerUp=${cancelPress} onPointerLeave=${cancelPress}
+      onContextMenu=${e => { e.preventDefault(); cancelPress(); if (e.pointerType === "touch") held.current = true; open(i); }}
+      onClick=${() => { if (held.current) { held.current = false; return; } if (menu !== null) open(null); else if (!blocked) store?.sendQuickReply?.(target, text); }}>
       ${[...text].slice(0, 40).join("")}
     </button>`;
   return html`<section ref=${root} class=${settings ? "qr qr-settings card s-device" : "qr"} aria-label=${word("title")}

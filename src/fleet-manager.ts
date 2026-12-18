@@ -13804,7 +13804,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const token = daemon.registerHumanReceiptPreparation(meta.human_receipt_id, presentation => {
         if (!daemonOwner || this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
         const dialectMeta = { ...originalMeta, human_wire_dialect: presentation.dialect ?? "legacy" };
-        const wire = daemon.humanReceiptWire(content, dialectMeta, kind, presentation);
+        const quickReplyTool = presentation.quickReplyHint
+          && mayUseTool(resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName), "quick_replies")
+          && !dashboardRefusalIn(this.fleetConfig, instanceName, "quick_replies");
+        const wire = daemon.humanReceiptWire(content, dialectMeta, kind, { ...presentation, quickReplyTool });
         const row = bind(wire);
         if (this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
         return { wire, meta: { human_owner_key: owner, human_daemon_owner: daemonOwner,
@@ -23616,6 +23619,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.assertInstanceRemovable(name);
     // The lifecycle owns the worktree's reversible preparation. Its commit callback keeps cleanup after that check
     // and preserves the existing grant fence for creator deletes.
+    const removedTeams: string[] = [];
     const cleanUp = (): void => {
       // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
       this.forgetHubAgentIncarnation(name, true);
@@ -23639,6 +23643,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.logger.info({ team: teamName, instance: name }, "Removed deleted instance from team");
           if (team.members.length === 0) {
             delete this.fleetConfig.teams[teamName];
+            removedTeams.push(teamName);
             this.logger.info({ team: teamName }, "Deleted empty team");
           }
         }
@@ -23691,6 +23696,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.searchIndex?.removeInstance(name);
     this.webFiles.forget(name);
     this.compactWatchService?.forget(name);
+    for (const team of removedTeams) {
+      if (Object.hasOwn(this.fleetConfig?.teams ?? {}, team)) continue;
+      try { this.webPrefs.forgetReplies("team:" + team); }
+      catch (err) { this.logger.warn({ err, team }, "Dropping a deleted team's quick replies failed"); }
+    }
     // #1664: and it is nobody's favorite any more (every device sees that at its next status frame).
     try { this.webPrefs.forgetInstance(name); } catch (err) { this.logger.warn({ err: (err as Error).message, name }, "Dropping a removed instance from web favorites failed"); }
     // M-3271: and its pinned messages (a later instance of the same name starts with none).

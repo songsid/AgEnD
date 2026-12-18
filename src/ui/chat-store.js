@@ -508,8 +508,9 @@ export function createChatStore(deps) {
     } }));
   }
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
+  function send(target) { return enqueue(target, null); }
   // A quick reply is an ordinary send with its own text. Leave the draft, quote and files together.
-  function send(target, quickReply) { return enqueue(target, null, quickReply); }
+  function sendQuickReply(target, text) { if (typeof text === "string") return enqueue(target, null, text); }
   function enqueue(target, review, quickReply) {
     const separate = review || quickReply !== undefined;
     const txt = review ? review.text : (quickReply ?? s.drafts[target] ?? "").trim();
@@ -1098,7 +1099,7 @@ export function createChatStore(deps) {
     attach, applyStatus, applyActivity, ingest, ingestMany, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
     applyReplyButtons, clickReplyButton, applySecretRequest,
-    uploadFile, send, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
+    uploadFile, send, sendQuickReply, sendReview, forgetReview, retryOutgoing, resendMessage, canResend, deleteOutgoing, cancelOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,
     allHidden: (name) => s.allHidden.has(name),

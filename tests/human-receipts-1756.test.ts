@@ -107,10 +107,10 @@ async function deliver(h: ReturnType<typeof harness>, origin: HumanOrigin | null
 }
 
 describe("owned human receipt production (#1756)", () => {
-  it("#5444 the setup offer is wire-only and follows live team settings", async () => {
+  it.each(["worker", "standard", "general", "disabled"])("#5444 the %s setup hint follows live permissions and team settings", async tool_set => {
     const h = harness();
     h.fm.dataDir = h.root;
-    h.fm.fleetConfig = { instances: { leader: {} }, teams: { Ops: { members: ["leader"] } } };
+    h.fm.fleetConfig = { instances: { leader: tool_set === "disabled" ? { tool_set: "general", dashboard: { web_settings: false } } : { tool_set } }, teams: { Ops: { members: ["leader"] } } };
     const send = async () => {
       const payload = { type: "fleet_inbound", content: "hello", meta: { source: "web", user: "person", user_id: "42" } };
       await h.fm.deliverHumanToInstance("leader", payload, webHumanOrigin(), "hello");
@@ -120,6 +120,8 @@ describe("owned human receipt production (#1756)", () => {
     };
     const first = await send();
     expect(first.wire_body).toContain("no quick replies");
+    expect(first.wire_body).toContain(tool_set === "general" ? "quick_replies" : "settings");
+    if (tool_set !== "general") expect(first.wire_body).not.toContain("quick_replies");
     expect(first.original_body).toBe("hello");
     expect(h.fm.webPrefs.updateReplies("team:Ops", ["status?"]).ok).toBe(true);
     h.daemon.resetInboundPresentation();
