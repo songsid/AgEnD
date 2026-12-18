@@ -2275,6 +2275,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   .u-account-refresh[aria-busy="true"] svg { animation: usage-spin 1s linear infinite; }
 }
 .u-signin-advice { display: block; margin-top: var(--s-2); }
+.u-agents-none { display: block; }
+.u-manage-account { display: block; flex-shrink: 0; }   /* M-4801: its own line at the bubble's foot (a flex column with tabs too) */
+.info-tip-body > * + .u-manage-account, .u-signin-advice + .u-manage-account { margin-top: var(--s-2); }
 .u-read-details { overflow-wrap: anywhere; }
 .u-read-details > summary { cursor: pointer; }
 .u-read-details, .u-account-result { padding: var(--s-2) var(--s-3); }

@@ -323,6 +323,8 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   const [usageFor, setUsageFor] = useState(null);    // M-4801: View usage — { anchor, Dialog }: the usage dialog at that account
   const [gone, setGone] = useState(false);           // M-4801: the panel linked to an account that is not here any more
   const target = useRef("");
+  // M-4801 (agy): a revisit draws the cached list first; the target is settled only against this mount's own read.
+  const [fresh, setFresh] = useState(false);
   // Loaded when asked (never a static import: see accountAnchor). A tab's older usage-dialog.js opens without the focus.
   const viewUsage = async (anchor) => {
     let mod = null;
@@ -337,7 +339,7 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   const interaction = useRef(0);
   const begin = (fn) => (...a) => { interaction.current++; fn(...a); };
   // The sign-in controllers' state too (a sign-in already running disables Sign in, as the old list did).
-  useEffect(() => { linkAccountsCss(); listenAccountsEvent(); void refreshAccounts(); void refreshSignIn(); void refreshHostInstall(); }, []);
+  useEffect(() => { linkAccountsCss(); listenAccountsEvent(); void refreshAccounts().finally(() => { if (mounted.current) setFresh(true); }); void refreshSignIn(); void refreshHostInstall(); }, []);
   // A sign-in that ends may be another account now: read again.
   const install = useStore(hostInstallStore);
   const phase = `${(login && login.phase) || ""}:${(structured && structured.login && structured.login.phase) || ""}:${machineLogin.phase || ""}:${(install.run && install.run.phase) || ""}`;
@@ -360,7 +362,7 @@ export function AccountsView({ instances, stageAgent, stageDefault, openAgent, r
   // focused once the accounts are read; when it is gone, this list with a note — never another account. Every render: a
   // later link to another account (same page) is read too.
   useEffect(() => {
-    if (!loaded || !view || typeof location === "undefined" || typeof document === "undefined") return;
+    if (!fresh || !loaded || !view || typeof location === "undefined" || typeof document === "undefined") return;
     let id = "";
     try { id = decodeURIComponent(location.hash.slice(1)); } catch { id = ""; }
     if (!id.startsWith("account:")) { target.current = ""; if (gone) setGone(false); return; }

@@ -160,7 +160,10 @@ export function AgentsTip({ p, name, reportFor, manage = null }) {
   const advice = p.needsUsageSignin || link ? html`${p.needsUsageSignin ? html`<span class="u-signin-advice">${t("usagePanel.usageAddSignin")}</span>` : null}${link}` : null;
   if (!agents) {
     // As before (M-3248): the server's own mark, when this page cannot list the agents.
-    return p.noAgents || advice ? html`<${InfoTip} text=${html`${p.noAgents ? word("none") : null}${advice}`} label=${p.noAgents ? word("none") : word("label", { name })} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
+    // M-4801 (agy): with the link the bubble is a region (focus can move into it), not a tooltip that hides on blur.
+    const content = html`${p.noAgents ? html`<span class="u-agents-none">${word("none")}</span>` : null}${advice}`;
+    return p.noAgents || advice ? html`<${InfoTip} text=${link ? undefined : content} details=${link ? () => content : undefined}
+      label=${p.noAgents ? word("none") : word("label", { name })} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
   }
   const label = word("label", { name });
   const shown = agents.slice(0, AGENTS_SHOWN), rest = agents.length - shown.length;
@@ -170,7 +173,8 @@ export function AgentsTip({ p, name, reportFor, manage = null }) {
     ${shown.map((a) => html`<span class="u-agents-row" key=${a.name} data-agent=${a.name}><span class="u-agents-name">${a.label}</span>${STATES.has(a.status)
       ? html`<span class=${`u-agents-state is-${a.status}`}>${word(a.status)}</span>` : null}</span>`)}
     ${rest > 0 ? html`<span class="u-agents-more">${word("more", { n: rest })}</span>` : null}`;
-  const details = reportFor ? () => html`<${UsageTipTabs} body=${body} p=${p} reportFor=${reportFor} name=${name} />${advice}` : undefined;
+  const details = reportFor ? () => html`<${UsageTipTabs} body=${body} p=${p} reportFor=${reportFor} name=${name} />${advice}`
+    : link ? () => html`${body}${advice}` : undefined;   // M-4801: a link needs the focusable region (see above)
   return html`<${InfoTip} text=${details ? undefined : advice ? html`${body}${advice}` : body} label=${agents.length ? label : `${label}: ${none}`}
     details=${details} cls=${agents.length ? "u-agents-tip" : "u-na-tip u-agents-tip is-empty"} below=".u-crow" />`;
 }

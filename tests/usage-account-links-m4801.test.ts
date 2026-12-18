@@ -28,9 +28,10 @@ const VIEW = () => ({ clis: [
   ] },
 ] });
 
+let accountsView: any = null;   // what /ui/accounts answers (null: VIEW())
 let usage: any, agents: any, i18n: any, htm: any, A: any, S: any, shell: any, pg: AppPage | null = null;
 const fake = async (url: string) => ({ ok: true, status: 200, headers: { get: () => null },
-  json: async () => String(url).startsWith("/ui/accounts") ? VIEW()
+  json: async () => String(url).startsWith("/ui/accounts") ? (accountsView ?? VIEW())
     : String(url).startsWith("/api/ai-usage") ? { fetchedAt: new Date().toISOString(), providers: PROVIDERS } : { login: null, targets: [] } });
 beforeAll(async () => {
   const p0 = page({ url: "http://127.0.0.1:19280/ui", storage: { agend_tour_done: "1" } });
@@ -42,6 +43,7 @@ beforeAll(async () => {
   p0.restore();
 });
 afterEach(async () => {
+  accountsView = null;
   if (pg) { await pg.unmount(); pg.restore(); pg = null; }
   usage?.usageViewStore.set({ compact: false }); i18n?.setLang("en", { store: false });
 });
@@ -83,6 +85,22 @@ describe("the panel → Settings", () => {
     const p = await panel({ lang: "zh-TW", compact: true });
     const row = [...p.root.querySelectorAll(".u-crow")].find((r: any) => text(r.querySelector(".u-crow-name")) === "work") as any;
     expect(text((await openTip(row)).querySelector(".u-manage-account"))).toBe("管理這個帳號");
+  });
+  it("the bubble with the link is a region: moving focus onto the link keeps it open (agy on #5511)", async () => {
+    const p = await panel();
+    for (const name of ["wii", "work"]) {   // a no-agents mark, and a row whose agents the page can't list
+      const c = cardOf(p, name), tip = c.querySelector(".u-agents-tip"), btn = tip.querySelector(".info-tip-btn");
+      fire(btn, "focus"); await settle();
+      const body = tip.querySelector(".info-tip-body"), link = body.querySelector(".u-manage-account");
+      expect(body.getAttribute("role")).toBe("region");
+      expect(btn.getAttribute("aria-describedby")).toBeNull();
+      fire(btn, "blur"); fire(btn, "focusout", { bubbles: true, relatedTarget: link }); await settle();
+      expect(body.hasAttribute("hidden")).toBe(false);
+      fire(link, "focus"); await settle();
+      expect(body.hasAttribute("hidden")).toBe(false);
+      fire(link, "focusout", { bubbles: true, relatedTarget: p.document.body }); await settle();
+      expect(body.hasAttribute("hidden")).toBe(true);   // leaving the tip still closes it
+    }
   });
   it("a guest's page, or the panel outside the dashboard, has no link to Settings", async () => {
     for (const o of [{ guest: true }, { url: "http://127.0.0.1:19280/view/x" }]) {
@@ -140,6 +158,31 @@ describe("Settings → the panel", () => {
     const p = await settings("#" + encodeURIComponent("account:claude-code:removed"), "zh-TW");
     expect(text(p.root.querySelector(".s-account-gone"))).toBe("這台電腦上已經沒有那個帳號。以下是目前的帳號。");
     expect(p.document.activeElement).toBe(p.document.body);
+  });
+  async function revisit(hash: string, cached: any, fresh: any) {
+    pg = page({ url: "http://127.0.0.1:19283/settings/accounts" + hash, storage: { agend_tour_done: "1" } });
+    (globalThis as any).fetch = fake;
+    i18n.setLang("en", { store: false });
+    A.accountsStore.set({ loaded: true, failed: false, view: cached });   // what an earlier visit left
+    accountsView = fresh;
+    S.signInStore.set({ loaded: false, login: null, targets: [], structured: null }); shell.shellStore.set({ dialog: null });
+    await pg.mount(h(A.AccountsView, { instances: {}, stageAgent: () => {}, stageDefault: () => {}, openAgent: () => {} }));
+    await settle(10);
+    return pg;
+  }
+  it("a revisit drawn from the cached list settles on this visit's read: a new account is found and focused (agy on #5511)", async () => {
+    const before = VIEW(), after = VIEW();
+    after.clis[1]!.rows.push({ scope: { kind: "host" }, backend: "codex", profile: "new", state: "usable", signIn: true, usedBy: none } as any);
+    const p = await revisit("#" + encodeURIComponent("account:codex:new"), before, after);
+    expect(p.root.querySelector(".s-account-gone")).toBeNull();
+    expect(p.document.activeElement).toBe(rowOf(p, "codex", "new"));
+  });
+  it("…and an account removed since the cached list says it's gone", async () => {
+    const before = VIEW(), after = VIEW();
+    after.clis[1]!.rows = [];
+    const p = await revisit("#" + encodeURIComponent("account:codex:wii"), before, after);
+    expect(rowOf(p, "codex", "wii")).toBeUndefined();
+    expect(text(p.root.querySelector(".s-account-gone"))).toBe("That account isn't on this computer any more. These are the accounts it has now.");
   });
   it("no account hash: no note", async () => {
     const p = await settings("#classicbot");
