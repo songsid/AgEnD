@@ -1820,7 +1820,7 @@ export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderU
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 
-type UsageProvider = { id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: ClaudeUsageScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
+type UsageProvider = { showWhileWaiting?: boolean; id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: ClaudeUsageScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
 
 type UsageFleetConfig = Parameters<typeof listConfiguredProfiles>[0];
 
@@ -1980,6 +1980,8 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
       id: `${provider.id}:${profile}`,
       name: `${provider.name} (${profile})`,
       profile,
+      // Bound Claude profiles have a row even before sign-in. A directory alone does not.
+      showWhileWaiting: inUse.includes(profile),
       ...profileActivity(config, backendName, profile),
       fetch: (_home?: string, scope?: ClaudeUsageScope) => provider.fetch(homes[i], {
         profile, hasChat, ...(!inUse.includes(profile) ? { hostOnly: true } : {}),
@@ -2231,7 +2233,7 @@ export async function fetchAllUsage(
   config?: Parameters<typeof listConfiguredProfiles>[0],
   accountId?: string,
   statusChecked = false,
-  admit?: (id: string) => boolean,
+  admit?: (id: string, tags: ReturnType<typeof rowTags> & { name: string }, showWhileWaiting: boolean) => boolean,
   inventory: { includeIdleDefaults?: boolean } = {},
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
@@ -2239,7 +2241,7 @@ export async function fetchAllUsage(
   // the config pass it; the rest get it read here, behind the same five-minute
   // cache as the snapshot itself.
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS, inventory)
-    .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id)));
+    .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id, { name: p.name, ...rowTags(p) }, p.showWhileWaiting === true)));
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
     try {
       const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
