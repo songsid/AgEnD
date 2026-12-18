@@ -489,7 +489,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .act-sum { display: flex; align-items: center; gap: var(--s-2); min-height: var(--s-7); cursor: pointer; list-style: none; color: var(--text-2); }
 @media (pointer: coarse) { .act-block .act-sum { min-height: var(--tap); } }
 .act-block .act-sum::-webkit-details-marker { display: none; }
-.act-block .act-chev { flex: none; display: inline-flex; transition: transform .15s ease; transform: rotate(-90deg); }
+.act-block .act-chev { flex: none; display: inline-flex; transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); transform: rotate(-90deg); }
 .act-block[open] .act-chev { transform: none; }
 .act-block .act-ic { flex: none; display: inline-flex; color: var(--text-3); }
 .act-block .act-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
@@ -522,7 +522,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .act-block .log-subject { font-size: var(--fs-xs); }
 .act-block .log-head .grow { flex: 1 1 0; min-width: 0; }
 .act-block .log-head .log-cat { flex: none; font-weight: var(--fw-regular); color: var(--text-3); }
-.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s ease; }
+.act-block .log-chev { flex: none; width: 12px; display: inline-flex; align-self: center; color: var(--text-3); transform: rotate(-90deg); transition: transform var(--t-fast, 120ms) var(--ease, cubic-bezier(0.2, 0, 0, 1)); }
 .act-block .log-chev.none { visibility: hidden; }
 .act-block [aria-expanded="true"] > .log-chev { transform: none; }
 .act-block .log-item.latest .log-subject { font-weight: var(--fw-semibold); color: var(--text); }
