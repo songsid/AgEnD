@@ -1,3 +1,4 @@
+import {AgentGateway} from "../gateway/server.js";
 import { candidateReply } from "../people-resolve.js";
 import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
@@ -149,6 +150,8 @@ const API_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" } as const;
 
 export interface HubHttp {
+  upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
+  fenceAgents?():void;
   handle(req: IncomingMessage, res: ServerResponse): boolean;
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, link: HubLinkContext): Promise<HubServerFrame | void>;
   close(): Promise<void>;
@@ -303,6 +306,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, proof, db) })));
   });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
+  const gateway=new AgentGateway(core,mcp.auth,groupRooms);
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
   const access = new AccessRequests(core, catalog);
   // One Needs you item opens the whole owner inbox. No request text or URL crosses the member link.
@@ -1977,6 +1981,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
+    upgradeAgents:gateway.upgrade.bind(gateway),fenceAgents:()=>gateway.close(),
     retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
     refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
@@ -1994,6 +1999,6 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
     ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; gateway.close(); clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

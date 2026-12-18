@@ -1,0 +1,32 @@
+{
+  "id": "00000000-0000-4000-8000-000000000000",
+  "ok": true,
+  "result": {
+    "agents": [
+      {
+        "orcaSessionId": "00000000-0000-4000-8000-000000000000",
+        "kind": "terminal",
+        "agent": "claude",
+        "state": "done",
+        "worktreeId": "00000000-0000-4000-8000-000000000000::/work/repo",
+        "workspace": "master",
+        "repo": "repo",
+        "hostId": "local",
+        "paneKey": "00000000-0000-4000-8000-000000000000:00000000-0000-4000-8000-000000000000",
+        "title": null,
+        "lastAssistantMessage": null,
+        "updatedAt": 0
+      }
+    ],
+    "truncated": false,
+    "hostScope": {
+      "hostIds": [
+        "local"
+      ],
+      "omittedHostIds": []
+    }
+  },
+  "_meta": {
+    "runtimeId": "00000000-0000-4000-8000-000000000000"
+  }
+}

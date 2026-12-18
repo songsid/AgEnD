@@ -215,3 +215,50 @@ it("rolls back the entire policy sweep if its second audit append fails",async()
   expect((await w.auth.authenticate(a.access_token)).name).toBe("Example AI");
   expect((await w.auth.authenticate(b.access_token)).name).toBe("Example AI");
 });
+
+it("isolates Gateway consent, code, access and refresh from MCP and ends the family on replay",async()=>{
+  const w=await world(), ctx=await w.browser(), gateway=w.auth.gatewayResource;
+  const scopes=["agents:answer","agents:state"];
+  const args={resource:gateway,scope:scopes.join(" "),agents:JSON.stringify(["one","two"].map(ref=>({ref,name:ref,tool:"Orca"})))};
+  expect(()=>w.begin(args)).toThrow();
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=1"));
+  expect(()=>w.begin({...args,scope:undefined})).toThrow();
+  expect(()=>w.begin({...args,scope:"agents:answer rooms:read"})).toThrow();
+  const {request}=w.begin(args);
+  expect((await w.auth.preview(ctx,request)).agents).toHaveLength(2);
+  await expect(w.auth.approve(ctx,request,scopes,["other"])).rejects.toThrow();
+  const code=new URL(await w.auth.approve(ctx,request,scopes,["one"])).searchParams.get("code")!;
+  await expect(w.exchange(code)).rejects.toThrow();
+  const tokens=await w.exchange(code,{resource:gateway});
+  expect(tokens.agents).toEqual([{ref:"one",id:expect.any(String)}]);
+  await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();
+  const link=await w.auth.authenticateGateway(tokens.access_token);
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=0"));
+  expect(link.current()).toBe(false);
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=1"));
+  expect(link.current()).toBe(true);
+  await expect(w.auth.linkPrincipal(link.appId)).rejects.toThrow();
+  await expect(w.auth.authenticateGateway((await w.connected()).access_token)).rejects.toThrow();
+  const refresh={client_id:w.client.client_id,resource:gateway,refresh_token:tokens.refresh_token};
+  await expect(w.auth.refresh({...refresh,resource})).rejects.toThrow();
+  const next=await w.auth.refresh(refresh);
+  expect(link.current()).toBe(true);
+  await expect(w.auth.refresh(refresh)).rejects.toThrow();
+  expect(link.current()).toBe(false);
+  await expect(w.auth.authenticateGateway(next.access_token)).rejects.toThrow();
+});
+
+it("fences the winner too if two clients race the same Gateway refresh token",async()=>{
+  const w=await world(),ctx=await w.browser(),resource=w.auth.gatewayResource;
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=1"));
+  const scopes=["agents:answer","agents:state"];
+  const {request}=w.begin({resource,scope:scopes.join(" "),agents:JSON.stringify([{ref:"a",name:"Example",tool:"Orca"}])});
+  const code=new URL(await w.auth.approve(ctx,request,scopes,["a"])).searchParams.get("code")!;
+  const original=await w.exchange(code,{resource});
+  const rotate=()=>w.auth.refresh({client_id:w.client.client_id,resource,refresh_token:original.refresh_token});
+  const results=await Promise.allSettled([rotate(),rotate()]);
+  expect(results.filter(r=>r.status==="rejected")).toHaveLength(1);
+  const winner=results.find(r=>r.status==="fulfilled");
+  if(!winner)throw Error("no successful rotation");
+  await expect(w.auth.authenticateGateway(winner.value.access_token)).rejects.toThrow();
+});

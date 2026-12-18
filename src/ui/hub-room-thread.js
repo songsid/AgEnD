@@ -404,7 +404,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
-      roomMessage: m.id, ...(continues ? { hubContinuation: true } : {}),
+      roomMessage: m.id, ...(author.agentKind==="external"?{externalAnswer:true}:{}), ...(continues ? { hubContinuation: true } : {}),
       shareablePreview: kind === "agent" && !m.removed && (direct ? m.id.endsWith(":answer")
         : !!m.answerTo && byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
       canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),

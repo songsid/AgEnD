@@ -228,7 +228,7 @@ fix that certificate; never suggest disabling certificate verification or trusti
 
 The app opens the Hub's normal sign-in page. After organization sign-in, the person chooses consent: **Read the rooms you are in**,
 **Post in those rooms**, **Ask the agents you may ask**, **Open files in those rooms** (開啟這些房間裡的檔案) and **Upload
-files to those rooms** (上傳檔案到這些房間). These ticks start on; **Answer questions sent to it** is a disabled later permission.
+files to those rooms** (上傳檔案到這些房間). These ticks start on. **Answer questions sent to it** is available only when connecting an external agent through a bridge. An admin must enable external agents and a room manager must allow each agent. Pick the agent in the room’s @ menu to send it the question, room name and sender’s name. @all does not reach external agents.
 Explain that content read and files opened go to the person's AI app and its provider. An app connected before files were
 available gets the file ticks only after **Disconnect** and connecting again from the app.
 Posts display the person's name via the app. The app supplies its own name; the Hub cannot check who made it.

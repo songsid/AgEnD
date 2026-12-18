@@ -1,5 +1,6 @@
 /** Hub-owned OAuth grants for a company person. No caller-selected identity or administrative context. */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { gatewayEnabled } from "../gateway/schema.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "../http/core.js";
@@ -25,11 +26,23 @@ function redirect(value: string): boolean {
 const registration = z.object({ client_name: label.default("AI app"), redirect_uris: z.array(plain(2048).refine(redirect)).min(1).max(5),
   grant_types: z.array(z.enum(["authorization_code", "refresh_token"])).min(1).max(2).default(["authorization_code", "refresh_token"]),
   response_types: z.tuple([z.literal("code")]).default(["code"]), token_endpoint_auth_method: z.literal("none").default("none") });
+export const GATEWAY_PATH = "/hub/v1/agents/connect";
+export const GATEWAY_SCOPES = ["agents:answer","agents:state"] as const;
+type AppScope = HubMcpScope | typeof GATEWAY_SCOPES[number];
+const gatewayScopes = z.array(z.enum(GATEWAY_SCOPES)).length(2).refine(items=>new Set(items).size===2);
+const ref = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const unique = (items: string[]) => new Set(items).size === items.length;
+const manifestSchema = z.array(z.strictObject({ref,name:label,tool:label,intro:plain(512).optional()}))
+  .min(1).max(16).refine(items=>unique(items.map(item=>item.ref)));
+function manifest(value?:string|null) {
+  try { return parse(manifestSchema,JSON.parse(value ?? "")); }
+  catch { throw new HubMcpOAuthError("invalid_request"); }
+}
 const authorization = z.strictObject({ client_id: opaque, redirect_uri: plain(2048), response_type: z.literal("code"),
   code_challenge: opaque, code_challenge_method: z.literal("S256"), resource: plain(2048),
-  scope: plain(128).optional(), state: plain(512).optional() });
+  agents: plain(8192).optional(), scope: plain(128).optional(), state: plain(512).optional() });
 interface ClientRow { id: string; name: string; redirect_uris: string; created_at: number }
-interface RequestRow { id_hash: string; client_id: string; redirect_uri: string; challenge: string; scopes: string; state: string | null; created_at: number; expires_at: number }
+interface RequestRow { resource:string|null; manifest:string|null; id_hash: string; client_id: string; redirect_uri: string; challenge: string; scopes: string; state: string | null; created_at: number; expires_at: number }
 interface AppRow { id: string; client_id: string; person: string; scopes: string; resource: string; directory_epoch: number; created_at: number; seen_at: number; state: "active" | "ended" }
 interface CodeRow { code_hash: string; app_id: string; redirect_uri: string; challenge: string; expires_at: number }
 interface TokenRow { token_hash: string; app_id: string; kind: "access" | "refresh"; expires_at: number }
@@ -60,7 +73,10 @@ export interface HubMcpAppPolicy {
   authorize(person: PersonKey, current: () => boolean): Promise<HubOperationPermit>;
 }
 export class HubMcpAuth {
+  gatewayRevoked?: (appId:string)=>void;
   readonly resource: string;
+  get gatewayResource() { return this.core.deps.config.webOrigin + GATEWAY_PATH; }
+  private gatewayOn() { return this.core.atomic(db=>gatewayEnabled(db)); }
   constructor(private readonly core: HubCore, private readonly policy?: HubMcpAppPolicy) {
     const origin = new URL(core.deps.config.webOrigin);
     if (origin.protocol !== "https:" || origin.origin !== core.deps.config.webOrigin) throw new HubMcpOAuthError("invalid_request");
@@ -71,7 +87,7 @@ export class HubMcpAuth {
   }
   private app(id: string): AppRow | undefined { return this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_apps WHERE id=?").get(id) as AppRow | undefined); }
   private valid(row: AppRow | undefined): boolean {
-    const now = this.now(); return !!row && row.state === "active" && row.resource === this.resource
+    const now = this.now(); return !!row && row.state === "active" && (row.resource === this.resource || (row.resource === this.gatewayResource && this.gatewayOn()))
       && row.directory_epoch === this.core.directoryEpoch && row.created_at <= now && row.seen_at <= now && now - row.seen_at < HUB_MCP_APP_IDLE;
   }
   private client(id: string): ClientRow {
@@ -88,21 +104,25 @@ export class HubMcpAuth {
     return { ...value, client_id: id, client_id_issued_at: Math.floor(now / 1000) };
   }
   begin(input: unknown): { request: string } {
-    const value = parse(authorization, input), client = this.client(value.client_id), allowed = scopes(value.scope), now = this.now();
-    if (value.resource !== this.resource || !(JSON.parse(client.redirect_uris) as string[]).some(uri => sameRedirect(uri, value.redirect_uri))) throw new HubMcpOAuthError("invalid_request");
+    const value = parse(authorization, input), client = this.client(value.client_id), now = this.now();
+    const gateway = value.resource === this.gatewayResource;
+    const allowed = gateway ? parse(gatewayScopes,value.scope?.split(" "),"invalid_scope") : scopes(value.scope);
+    const agents = gateway ? JSON.stringify(manifest(value.agents)) : null;
+    if (gateway ? !this.gatewayOn() : value.agents !== undefined) throw new HubMcpOAuthError("access_denied");
+    if ((!gateway && value.resource !== this.resource) || !(JSON.parse(client.redirect_uris) as string[]).some(uri => sameRedirect(uri, value.redirect_uri))) throw new HubMcpOAuthError("invalid_request");
     const request = secret();
     this.core.atomic(db => {
       db.prepare("DELETE FROM hub_mcp_authorizations WHERE expires_at<=?").run(now);
       if ((db.prepare("SELECT count(*) AS n FROM hub_mcp_authorizations").get() as {n:number}).n >= 1024
         || (db.prepare("SELECT count(*) AS n FROM hub_mcp_authorizations WHERE client_id=?").get(client.id) as {n:number}).n >= 32) throw new HubMcpOAuthError("temporarily_unavailable");
-      db.prepare("INSERT INTO hub_mcp_authorizations VALUES(?,?,?,?,?,?,?,?)")
-        .run(digest(request), client.id, value.redirect_uri, value.code_challenge, JSON.stringify(allowed), value.state ?? null, now, now + REQUEST_TTL);
+      db.prepare("INSERT INTO hub_mcp_authorizations(id_hash,client_id,redirect_uri,challenge,scopes,state,created_at,expires_at,resource,manifest) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        .run(digest(request), client.id, value.redirect_uri, value.code_challenge, JSON.stringify(allowed), value.state ?? null, now, now + REQUEST_TTL,value.resource,agents);
     });
     return { request };
   }
   private request(id: string): RequestRow {
     parse(opaque, id); const row = this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_authorizations WHERE id_hash=?").get(digest(id)) as RequestRow | undefined);
-    if (!row || this.now() >= row.expires_at || this.now() < row.created_at) throw new HubMcpOAuthError("invalid_request"); return row;
+    if (!row || (row.resource !== null && row.resource !== this.resource && !(row.resource===this.gatewayResource && this.gatewayOn())) || this.now() >= row.expires_at || this.now() < row.created_at) throw new HubMcpOAuthError("invalid_request"); return row;
   }
   private async browser(ctx: HubRequestContext) {
     const person = await ctx.requirePerson(), actor = await ctx.current();
@@ -125,17 +145,29 @@ export class HubMcpAuth {
   async preview(ctx: HubRequestContext, id: string) {
     const row = this.request(id), actor = await this.browser(ctx), permit = await this.permit(actor.person, actor.current);
     this.request(id); permit.assertCurrent();
-    return { name: this.client(row.client_id).name, scopes: JSON.parse(row.scopes) as HubMcpScope[], redirectOrigin:new URL(row.redirect_uri).origin };
+    return { ...(row.resource===this.gatewayResource ? {agents:manifest(row.manifest)} : {}), name: this.client(row.client_id).name, scopes: JSON.parse(row.scopes) as AppScope[], redirectOrigin:new URL(row.redirect_uri).origin };
   }
-  async approve(ctx: HubRequestContext, id: string, input: unknown): Promise<string> {
-    const selected = parse(scopesSchema, input, "invalid_scope"), row = this.request(id), actor = await this.browser(ctx);
+  async approve(ctx: HubRequestContext, id: string, input: unknown, agentRefs?:unknown): Promise<string> {
+    const row = this.request(id), gateway = row.resource===this.gatewayResource;
+    const selected = gateway ? parse(gatewayScopes,input,"invalid_scope") : parse(scopesSchema,input,"invalid_scope");
+    const refs = gateway ? parse(z.array(ref).min(1).max(16).refine(unique),agentRefs) : [];
+    const approved = gateway ? manifest(row.manifest).filter(a=>refs.includes(a.ref)) : [];
+    if(approved.length!==refs.length || (!gateway && agentRefs!==undefined)) throw new HubMcpOAuthError("invalid_request");
+    const actor = await this.browser(ctx);
     if (selected.some(scope => !(JSON.parse(row.scopes) as string[]).includes(scope))) throw new HubMcpOAuthError("invalid_scope");
     const permit = await this.permit(actor.person, actor.current), now = this.now(), app = randomUUID(), code = secret();
     this.core.atomic((db,tx) => {
       if (!actor.current() || JSON.stringify(this.request(id)) !== JSON.stringify(row)) throw new HubMcpOAuthError("access_denied");
       if ((db.prepare("SELECT count(*) AS n FROM hub_mcp_apps WHERE person=? AND state='active'").get(personKeyString(actor.person)) as {n:number}).n >= 64) throw new HubMcpOAuthError("access_denied");
       db.prepare("DELETE FROM hub_mcp_authorizations WHERE id_hash=?").run(row.id_hash);
-      db.prepare("INSERT INTO hub_mcp_apps VALUES(?,?,?,?,?,?,?,?,?)").run(app,row.client_id,personKeyString(actor.person),JSON.stringify(selected),this.resource,this.core.directoryEpoch,now,now,"active");
+      db.prepare("INSERT INTO hub_mcp_apps VALUES(?,?,?,?,?,?,?,?,?)").run(app,row.client_id,personKeyString(actor.person),JSON.stringify(selected),row.resource ?? this.resource,this.core.directoryEpoch,now,now,"active");
+      if(gateway) {
+        const owner=personKeyString(actor.person);
+        const count=db.prepare("SELECT count(*) n FROM hub_external_agents WHERE owner=? AND enabled=1").get(owner) as {n:number};
+        if(count.n+approved.length>16) throw new HubMcpOAuthError("access_denied");
+        const insert=db.prepare("INSERT INTO hub_external_agents(id,app_id,owner,local_ref,name,tool,intro) VALUES(?,?,?,?,?,?,?)");
+        for(const a of approved) insert.run(randomUUID(),app,owner,a.ref,a.name,a.tool,a.intro??"");
+      }
       db.prepare("INSERT INTO hub_mcp_codes VALUES(?,?,?,?,?)").run(digest(code),app,row.redirect_uri,row.challenge,now + CODE_TTL);
       for (const action of ["mcp.connected","mcp.consented"]) this.core.audit(tx,{requestId:ctx.requestId,actor:{kind:"person",person:actor.person},action,result:"completed",codeId:app,reasonCode:selected.join(" ")});
     },permit);
@@ -146,9 +178,10 @@ export class HubMcpAuth {
     this.core.atomic(db => db.prepare("DELETE FROM hub_mcp_authorizations WHERE id_hash=?").run(row.id_hash));
     const target = new URL(row.redirect_uri); target.searchParams.set("error","access_denied"); if(row.state !== null) target.searchParams.set("state",row.state); return target.href;
   }
-  private async liveApp(id: string, externalCurrent: () => boolean = () => true) {
+  private async liveApp(id: string, externalCurrent: () => boolean = () => true, resource=this.resource) {
     if(!externalCurrent()) throw new HubMcpOAuthError("invalid_grant");
     const row = this.app(id);
+    if (row?.resource!==resource) throw new HubMcpOAuthError("invalid_grant");
     if (!row || !this.valid(row)) { if (row?.state === "active") this.end(row,"expired"); throw new HubMcpOAuthError("invalid_grant"); }
     const person = personFromString(row.person), image = authorityImage(row);
     const current = () => { const latest = this.app(id); return !!latest && externalCurrent() && this.core.live() && this.valid(latest) && authorityImage(latest) === image; };
@@ -190,7 +223,7 @@ export class HubMcpAuth {
       this.core.audit(tx,{requestId:randomUUID(),actor:{kind:"person",person:personFromString(row.person)},action:"mcp.ended",result:"completed",codeId:row.id,reasonCode:reason});
     });
   }
-  private issue(db: import("better-sqlite3").Database, app: AppRow, allowed: HubMcpScope[]) {
+  private issue(db: import("better-sqlite3").Database, app: AppRow, allowed: AppScope[]) {
     const now = this.now(), access = secret(), refresh = secret();
     db.prepare("DELETE FROM hub_mcp_tokens WHERE expires_at<=? OR (app_id=? AND kind='refresh')").run(now,app.id);
     if((db.prepare("SELECT count(*) AS n FROM hub_mcp_tokens WHERE app_id=?").get(app.id) as {n:number}).n >= 32) throw new HubMcpOAuthError("temporarily_unavailable");
@@ -198,15 +231,16 @@ export class HubMcpAuth {
     db.prepare("UPDATE hub_mcp_apps SET scopes=?,seen_at=? WHERE id=?").run(JSON.stringify(allowed),now,app.id);
     const insert = db.prepare("INSERT INTO hub_mcp_tokens VALUES(?,?,?,?)");
     insert.run(digest(access),app.id,"access",now + HUB_MCP_ACCESS_TTL); insert.run(digest(refresh),app.id,"refresh",now + HUB_MCP_APP_IDLE);
-    return {access_token:access,refresh_token:refresh,token_type:"Bearer" as const,expires_in:HUB_MCP_ACCESS_TTL / 1000,scope:allowed.join(" ")};
+    const agents = app.resource===this.gatewayResource ? db.prepare("SELECT id,local_ref AS ref FROM hub_external_agents WHERE app_id=? AND enabled=1").all(app.id) : undefined;
+    return {...(agents ? {agents} : {}),access_token:access,refresh_token:refresh,token_type:"Bearer" as const,expires_in:HUB_MCP_ACCESS_TTL / 1000,scope:allowed.join(" ")};
   }
   async exchangeCode(input: unknown) {
     const v = parse(z.strictObject({client_id:opaque,code:opaque,code_verifier:z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),redirect_uri:plain(2048),resource:plain(2048)}),input,"invalid_grant");
     const row = this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_codes WHERE code_hash=?").get(digest(v.code)) as CodeRow|undefined);
-    if(!row || row.expires_at <= this.now() || row.redirect_uri !== v.redirect_uri || v.resource !== this.resource) throw new HubMcpOAuthError("invalid_grant");
+    if(!row || row.expires_at <= this.now() || row.redirect_uri !== v.redirect_uri || (v.resource !== this.resource && v.resource !== this.gatewayResource)) throw new HubMcpOAuthError("invalid_grant");
     const challenge = createHash("sha256").update(v.code_verifier).digest("base64url");
     if(!timingSafeEqual(Buffer.from(row.challenge),Buffer.from(challenge))) throw new HubMcpOAuthError("invalid_grant");
-    const checked = await this.liveApp(row.app_id);
+    const checked = await this.liveApp(row.app_id,undefined,v.resource);
     if(checked.row.client_id !== v.client_id) throw new HubMcpOAuthError("invalid_grant");
     return this.core.atomic(db => {
       if(!checked.current() || row.expires_at <= this.now() || db.prepare("DELETE FROM hub_mcp_codes WHERE code_hash=?").run(row.code_hash).changes !== 1) throw new HubMcpOAuthError("invalid_grant");
@@ -215,14 +249,49 @@ export class HubMcpAuth {
   }
   async refresh(input: unknown) {
     const v = parse(z.strictObject({client_id:opaque,refresh_token:opaque,resource:plain(2048),scope:plain(128).optional()}),input,"invalid_grant");
-    const token = this.token(v.refresh_token,"refresh"), checked = await this.liveApp(token.app_id);
-    if(checked.row.client_id !== v.client_id || v.resource !== this.resource) throw new HubMcpOAuthError("invalid_grant");
-    const selected = v.scope === undefined ? JSON.parse(checked.row.scopes) as HubMcpScope[] : scopes(v.scope);
+    const gateway = v.resource===this.gatewayResource;
+    if(!gateway && v.resource!==this.resource) throw new HubMcpOAuthError("invalid_grant");
+    const hash=digest(v.refresh_token);
+    const rejectReplay=()=>{
+      if(!gateway) return;
+      const spent=this.core.atomic(db=>db.prepare("SELECT app_id FROM hub_gateway_rotations WHERE token_hash=?").get(hash) as {app_id:string}|undefined);
+      if(!spent) return;
+      const family=this.app(spent.app_id);
+      if(family) {
+        this.end(family,"refresh-reuse");
+        this.gatewayRevoked?.(family.id);
+      }
+      throw new HubMcpOAuthError("invalid_grant");
+    };
+    rejectReplay();
+    const token=this.token(v.refresh_token,"refresh");
+    const checked=await this.liveApp(token.app_id,undefined,v.resource);
+    // A concurrent redemption may have committed during the directory check.
+    // Commit family revocation outside the transaction that rejects replay.
+    rejectReplay();
+    if(checked.row.client_id !== v.client_id) throw new HubMcpOAuthError("invalid_grant");
+    const selected = v.scope === undefined ? JSON.parse(checked.row.scopes) as AppScope[] :
+      gateway ? parse(gatewayScopes,v.scope.split(" "),"invalid_scope") : scopes(v.scope);
     if(selected.some(s => !(JSON.parse(checked.row.scopes) as string[]).includes(s))) throw new HubMcpOAuthError("invalid_scope");
     return this.core.atomic(db => {
       if(!checked.current() || this.token(v.refresh_token,"refresh").token_hash !== token.token_hash) throw new HubMcpOAuthError("invalid_grant");
+      if(gateway) db.prepare("INSERT INTO hub_gateway_rotations VALUES(?,?)").run(hash,token.app_id);
       return this.issue(db,checked.row,selected);
     },checked.permit);
+  }
+  async authenticateGateway(value:string) {
+    const token=this.token(value,"access"), hash=token.token_hash;
+    const checked=await this.liveApp(token.app_id,undefined,this.gatewayResource);
+    parse(gatewayScopes,JSON.parse(checked.row.scopes),"invalid_scope");
+    const current=()=>{
+      try {
+        checked.permit.assertCurrent();
+        return checked.current() && token.expires_at>this.now() && this.core.atomic(db=>
+          !!db.prepare("SELECT 1 FROM hub_mcp_tokens WHERE token_hash=? AND kind='access' AND app_id=?").get(hash,token.app_id));
+      } catch { return false; }
+    };
+    if(!current()) throw new HubMcpOAuthError("invalid_grant");
+    return {current,appId:token.app_id,owner:checked.row.person,expiresAt:token.expires_at};
   }
   private token(value: string, kind: TokenRow["kind"]): TokenRow {
     parse(opaque,value,"invalid_grant"); const token = this.core.atomic(db => db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(digest(value)) as TokenRow|undefined);
@@ -293,12 +362,16 @@ export class HubMcpAuth {
         this.core.audit(tx,{requestId:ctx.requestId,actor:{kind:"person",person:actor.person},action:"mcp.disconnected",result:"completed",codeId:id});
       }
     });
+    if(row.resource===this.gatewayResource)this.gatewayRevoked?.(row.id);
   }
   /** RFC 7009: possession of the token and its bound public-client id ends that app, never a web session. */
   revoke(input:unknown):void {
     const value=parse(z.strictObject({client_id:opaque,token:plain(512),token_type_hint:z.enum(["access_token","refresh_token"]).optional()}),input);
     const token=this.core.atomic(db=>db.prepare("SELECT app_id FROM hub_mcp_tokens WHERE token_hash=?").get(digest(value.token)) as {app_id:string}|undefined);
     if(!token)return;const row=this.app(token.app_id);
-    if(row?.client_id===value.client_id)this.end(row,"client-disconnected");
+    if(row?.client_id===value.client_id){
+      this.end(row,"client-disconnected");
+      if(row.resource===this.gatewayResource)this.gatewayRevoked?.(row.id);
+    }
   }
 }

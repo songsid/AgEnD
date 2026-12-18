@@ -16,6 +16,16 @@ import { hubClient } from "./hub-client.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
 import { register, t } from "/assets/app-i18n.js";
+register("hubExternalSettings",{
+  "en": {
+    "title": "External agents",
+    "hint": "When someone mentions an agent you allow, its owner's app receives the question, room name and sender's name. The Hub can't control what the app does."
+  },
+  "zh-TW": {
+    "title": "外部 Agent",
+    "hint": "有人提及你允許的 Agent 時，擁有者的 App 會收到問題、房間名稱和傳送者姓名。Hub 無法控制該 App 的行為。"
+  }
+});
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
 import { roomPeopleKinds, roomPeopleText } from "./hub-people-choices.js";   // M-4147: a module of its own (a retained hub-room-new.js lacks these)
@@ -202,6 +212,10 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
         onChange=${(e) => { const v = e.target.checked; setAllMention(v); void setRoom({ allMention: v }, () => setAllMention(!v)); }} /><span>${hroom("membersCanAll")}</span></label>
       ${typeof settings.membersCanAddOwnAgents === "boolean" ? html`<div class="field"><label class="check"><input id="hubRoomMemberAgents" class="s-ui-toggle" type="checkbox" role="switch" checked=${memberAgents} disabled=${busy}
         onChange=${e => { const v = e.target.checked; setMemberAgents(v); void setRoom({ membersCanAddOwnAgents: v }, () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
+      ${settings.external?.length?html`<fieldset><legend>${t("hubExternalSettings.title")}</legend><p class="note">${t("hubExternalSettings.hint")}</p>
+        ${settings.external.map(a=>html`<label class="check" key=${a.id}><input type="checkbox" checked=${a.approved} disabled=${busy}
+          onChange=${e=>setRoom({external:{id:a.id,allow:e.target.checked}})}/><span>${a.name} · ${a.owner} · ${a.tool}</span></label>`)}
+      </fieldset>`:null}
       ${typeof settings.aiApps==="boolean"&&typeof client.setRoomAiApps==="function"?html`<label class="check"><input id="hubRoomAiApps" class="s-ui-toggle" type="checkbox" role="switch" checked=${aiApps} disabled=${busy}
         onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label><p class="note">${t("hubRoomAiApps.hint")}</p>`:null}
       <fieldset class="field"><legend>${hroom("newMembersSee")}</legend>
