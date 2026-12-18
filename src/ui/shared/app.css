@@ -1466,8 +1466,16 @@ img.amb-p { object-fit: contain; }
    example and what it holds back) sits in the dock, outside the thread's scroller, so it can take most of the screen —
    and a swipe on it moved nothing (the dock does not scroll), most of all with the keyboard up. The prompts take at
    most 45% of the view and scroll on their own (never the page behind them); the thread keeps the rest. */
-.prompts { max-height: 45vh; max-height: calc(var(--view-h, 100dvh) * 0.45); overflow-y: auto; overscroll-behavior: contain; }
+.prompts { max-height: calc(var(--view-h, 100vh) * 0.45); overflow-y: auto; overscroll-behavior: contain; }
+/* #5476 review (Prism P3): the dvh version only where dvh exists — a var() line wins the cascade and an unknown unit then
+   leaves max-height at none, so a plain fallback line before it would never apply. */
+@supports (height: 100dvh) { .prompts { max-height: calc(var(--view-h, 100dvh) * 0.45); } }
 .prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
+/* #5476 review (Prism P2): with the keyboard up a prompt and a long draft share the view. On their own the prompts may
+   take 45% and the box view − 300px (180 px of a 480 px view), which together left the thread nothing. With a prompt
+   there: the prompts at most 30% of the view, the box at most 20% (never under one line), the thread the rest. */
+.shell.kb-open .prompts { max-height: calc(var(--view-h, 100vh) * 0.3); }
+.shell.kb-open .dock-col:has(> .prompts) .composer textarea { max-height: max(48px, calc(var(--view-h, 100vh) * 0.2)); }
 .prompt { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--warn-bg); border: 1px solid var(--warn-line); }
 .prompt.done { background: transparent; border-style: dashed; color: var(--text-2); }
 .prompt .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
