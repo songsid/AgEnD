@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
-import { fire } from "./helpers/mini-dom.js";
+import { fire, type MiniElement } from "./helpers/mini-dom.js";
 
 let p: AppPage, C: any, i18n: any;
 beforeAll(async () => {
@@ -13,7 +13,7 @@ afterAll(() => { p.restore(); vi.unstubAllGlobals(); });
 
 const row = { scope: { kind: "host" }, profile: null, state: "usable", identity: { maskedEmail: "t***@example.test", plan: "pro" } };
 const accounts = { clis: [{ backend: "claude-code", rows: [row] }] };
-const get = () => p.root.querySelector('[aria-describedby="claudeTokenFetchHint"]') as HTMLButtonElement;
+const get = () => p.root.querySelector('[aria-describedby="claudeTokenFetchHint"]') as MiniElement;
 const hint = () => p.root.querySelector("#claudeTokenFetchHint")?.textContent;
 
 async function switchMethod(pending = "", access = "local") {
