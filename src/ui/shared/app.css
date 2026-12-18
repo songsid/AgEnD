@@ -6163,6 +6163,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .notice-trigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .notice-small { display: none; }
 .notice-detail { flex: 1 0 100%; min-width: 0; max-height: 38vh; overflow: auto; text-align: center; padding: var(--s-2) 0; }
+.restart-line .notice-detail > span, .op-line .notice-detail > span { display: block; }
 .top-notice .update-bar { flex-basis: 100%; min-width: 0; margin: 0; }
 .top-notice .update-actions { flex-wrap: wrap; justify-content: center; margin: 0; max-width: 100%; }
 .top-notice .update-text { display: block; }
