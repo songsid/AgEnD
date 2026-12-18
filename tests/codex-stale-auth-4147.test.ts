@@ -13,7 +13,7 @@ const pane = readFileSync(new URL("./fixtures/codex-stale-auth-4147.pane.txt", i
 const dirs: string[] = [];
 afterEach(() => { setAuthCheckRunnerForTests(null); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 function backend() { return Object.assign(Object.create(CodexBackend.prototype), { binaryName: "codex", configuredStatusLineItems: ["context-remaining"], configuredStatusLinePattern: undefined }) as CodexBackend; }
-function harness() {
+function harness(initial = "› Ask Codex to do anything\n  Context 80% left\n") {
   const dir = mkdtempSync(join(tmpdir(), "stale-auth-4147-")); dirs.push(dir);
   const b = backend(), logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const d = new Daemon("worker", { working_directory: dir, backend: "codex", restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, log_level: "silent" } as any,
@@ -27,7 +27,7 @@ function harness() {
   lc.daemons.set("worker", d); lc.attachIncidentHandlers("worker", d);
   const pause = vi.spyOn(lc, "pause").mockRejectedValue(new Error("busy"));
   vi.spyOn(d, "requestPauseWhenIdle").mockImplementation(() => {});
-  d.takeNudgeBaselines("› Ask Codex to do anything\n  Context 80% left\n", b.getErrorPatterns());
+  d.takeNudgeBaselines(initial, b.getErrorPatterns());
   const scan = (screen = pane, time = Date.now()) => d.evaluateErrorPatterns(screen, b.getErrorPatterns(), b.getReadyPattern(), time, b.getBusyPattern());
   return { b, d, lc, scan, notify, login, restart, pause, ctx };
 }
@@ -41,6 +41,44 @@ describe("#4147 running Codex sign-in cannot be refreshed", () => {
     expect(ep!.pattern.test(pane.replace("■ ", "> ■ "))).toBe(false);
     expect(ep!.pattern.test(pane.replace("\n\n› [Pasted", "\n```\n\n› [Pasted"))).toBe(false);
     expect(ep!.pattern.test(pane + "\n› New question\n• This is a quotation.\n› Ask Codex to do anything\n  Context 77% left\n")).toBe(false);
+  });
+  it.each([
+    "Your access token could not be refreshed because your refresh\n token was already used. Please log out and sign in again.",
+    'unexpected status 401 Unauthorized: {"error":{"code":"refresh_token_reused"}}',
+    "refresh_token_reused",
+  ])("reports one restart for a live reuse error, never a login or automatic restart (%s)", async message => {
+    const runner = vi.fn(async () => ({ code: 0, output: "Logged in" }));
+    setAuthCheckRunnerForTests(runner);
+    const h = harness();
+    const screen = pane.replace(/■[^›]+/, "■ " + message + "\n\n");
+    expect(h.b.getErrorPatterns().find(e => e.type === "stale_auth")!.pattern.test(screen)).toBe(true);
+    h.scan(screen);
+    await vi.waitFor(() => expect(h.notify).toHaveBeenCalledOnce());
+    h.scan(screen, Date.now() + 600_000);
+    expect(runner).not.toHaveBeenCalled();
+    expect(h.pause).toHaveBeenCalledExactlyOnceWith("worker", "stale_auth");
+    expect(h.notify).toHaveBeenCalledOnce();
+    expect(h.login).not.toHaveBeenCalled();
+    expect(h.restart).not.toHaveBeenCalled();
+  });
+  it("does not act on quoted text, prose, history or a predecessor's late event", async () => {
+    const ep = backend().getErrorPatterns().find(e => e.type === "stale_auth")!;
+    const screen = pane.replace(/■[^›]+/, "■ refresh_token_reused\n\n");
+    for (const text of ["> ■ refresh_token_reused", "■ File already used.", "■ See refresh_token_reused for details."]) {
+      expect(ep.pattern.test(screen.replace("■ refresh_token_reused", text))).toBe(false);
+    }
+    const generic = backend().getErrorPatterns().find(e => e.type === "auth_error")!;
+    expect(generic.pattern.test('■ unexpected status 401 Unauthorized: {"code":"refresh_token_reused"}')).toBe(false);
+    expect(generic.pattern.test('■ unexpected status 401 Unauthorized: {"code":"invalid_api_key"}')).toBe(true);
+    const h = harness(screen);
+    h.scan(screen);
+    expect(h.d.staleAuthIssue()).toBeNull();
+    const old = harness();
+    old.lc.daemons.set("worker", h.d);
+    old.scan(screen);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(old.pause).not.toHaveBeenCalled();
+    expect(old.notify).not.toHaveBeenCalled();
   });
   it("holds and notifies once even when the login-file probe would say valid, without offering Login", async () => {
     const runner = vi.fn(async () => ({ code: 0, output: "Logged in using ChatGPT" })); setAuthCheckRunnerForTests(runner);
