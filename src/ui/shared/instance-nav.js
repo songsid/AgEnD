@@ -34,8 +34,8 @@ register("reporting", {
 
 // M-4350 PR 2: a sub-topic's row, nested under its parent with a branch mark — its words for a screen reader (D8).
 register("subTopicNav", {
-  en: { of: "Sub-topic of {0}" },
-  "zh-TW": { of: "{0} 的子主題" },
+  en: { of: "Sub-topic of {0}", count: "Sub-topics · {0}", unread: "Unread" },
+  "zh-TW": { of: "{0} 的子主題", count: "子主題 · {0}", unread: "未讀" },
 });
 /** M-4350 PR 2: a status row that is a sub-topic (it names its parent and carries its record). */
 const subTopicParent = (it) => (it && typeof it.parent === "string" && it.parent && it.sub_topic && typeof it.sub_topic === "object" ? it.parent : null);
@@ -313,11 +313,12 @@ export function toggleFavorite(name, known) {
   return true;
 }
 /** Move a favorite one place up (-1) or down (+1). */
-export function moveFavorite(name, delta, known) {
+export function moveFavorite(name, delta, known, visible) {
   const cur = liveFavorites(known);
-  const from = cur.indexOf(name), to = from + delta;
+  // A starred topic stays nested. Skip its saved slot when swapping visible parents.
+  const from = cur.indexOf(name), to = visible ? cur.indexOf(visible[visible.indexOf(name) + delta]) : from + delta;
   if (from < 0 || to < 0 || to >= cur.length) return;
-  cur.splice(to, 0, cur.splice(from, 1)[0]);
+  [cur[from], cur[to]] = [cur[to], cur[from]];
   setFavorites(cur);
 }
 /** The Favorites group's key among the tag groups: no tag can be it (a group name is never a control character). */
@@ -725,6 +726,52 @@ function SortMenu({ sort, phone = false }) {
 /** M-4428 (Prism on #5167): an id part with no separator inside it — the text's UTF-8 bytes in hex (never "-"). */
 const idHex = (v) => [...new TextEncoder().encode(String(v ?? ""))].map((b) => b.toString(16).padStart(2, "0")).join("");
 let navListSeq = 0;
+// #5495: only roots participate in sorting and dragging. A partial roster may
+// omit a parent. Keep that accessible row reachable.
+function topicFamilies(items, byName) {
+  const children = new Map(), parentOf = new Map();
+  const roots = items.filter(it => {
+    const parent = subTopicParent(it);
+    if (!parent) return true;
+    if (it.sub_topic.state === "archived") return false;
+    if (!byName.has(parent) || subTopicParent(byName.get(parent))) return true;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(nameOf(it));
+    parentOf.set(nameOf(it), parent);
+    return false;
+  });
+  return { roots, children, parentOf };
+}
+
+// Browser-local only. A forced expansion never overwrites the person's choice.
+function useTopicState(open) {
+  const key = "agend_closed_topics";
+  const [closed, setClosed] = useState(() => {
+    try { return new Set(strings(JSON.parse(stored(key) || "[]"))); } catch { return new Set(); }
+  });
+  const seen = useRef(new Map());
+  const name = open && nameOf(open), reply = open?.last_reply;
+  useLayoutEffect(() => {
+    if (!name || !reply) return;
+    seen.current.set(name, reply);
+    try { localStorage.setItem("agend_topic_seen:" + name, reply); } catch { /* private browser */ }
+  }, [name, reply]);
+  return {
+    closed,
+    toggle(n) {
+      const next = new Set(closed);
+      if (!next.delete(n)) next.add(n);
+      setClosed(next);
+      try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* private browser */ }
+    },
+    unread(it) {
+      const n = nameOf(it);
+      const last = stored("agend_topic_seen:" + n) || seen.current.get(n);
+      return Date.parse(it.last_reply) > (Date.parse(last) || 0);
+    },
+  };
+}
+
 export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting = {}, viewOnly = false, onPick, onNew = null }) {
   // This list's own prefix for its rows' description ids (two lists on one page never share one).
   const listId = useRef(0);
@@ -803,17 +850,18 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const own = (map, name) => Object.prototype.hasOwnProperty.call(map, name);
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
-  // M-4350 PR 2: an archived sub-topic leaves the list (its parent's chat lists it), unless it is the one open now.
-  const { groupNames, instByGroup } = computeOrder(items.filter((it) => !(subTopicParent(it) && it.sub_topic.state === "archived" && nameOf(it) !== active)), nav.order);
+  const { roots, children, parentOf } = topicFamilies(items, byName);
+  const { groupNames, instByGroup } = computeOrder(roots, nav.order);
+  const topics = useTopicState(route?.panel === "chat" && parentOf.has(active) ? byName.get(active) : null);
   // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
   // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
   // reader — they still see the list).
   const known = new Set(byName.keys());
   // #3008 G2: the General, when the server marks one (a web-only fleet), comes first — out of every other group.
-  const general = items.find((it) => it && it.general === true);
+  const general = roots.find((it) => it && it.general === true);
   const generalName = general ? nameOf(general) : null;
-  const favs = nav.favorites.filter((n) => known.has(n) && n !== generalName);
-  const favSet = new Set(favs);
+  const favSet = new Set(nav.favorites.filter((n) => known.has(n) && n !== generalName));
+  const favs = [...favSet].filter(n => !parentOf.has(n) && byName.get(n).sub_topic?.state !== "archived");
   const canStar = !viewOnly && prefsWritable("nav.favorites");
   const canConfigure = !viewOnly && !guestPage();      // Details needs a session: not the anonymous reader, not a guest
   // #1920: a guest's list is not reordered (the order is the host's). #2855: it stars, sorts and filters as its own
@@ -841,12 +889,17 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   }
   if (generalName) { shownGroups = [GENERAL_GROUP, ...shownGroups]; shownInsts.set(GENERAL_GROUP, [generalName]); }
   const f = nav.filter;
-  const shown = filterSidebar(shownGroups, shownInsts, byName, f.q, backendLabel, { status: f.status, cli: f.cli, statusOf: facetOf });
-  // #1936: while a filter is on, the instance you have open stays on top, pinned and marked "Current", whether or not
-  // it matches; a match is not repeated below. "N / M" still counts the filter's matches (the pinned row counts only
-  // when it is one). Clearing the filter puts it back in its place, and the list scrolls to it again.
-  const pinned = shown.active && active && byName.has(active) ? active : null;
-  const listed = pinned ? shown.groups.map((x) => ({ ...x, names: x.names.filter((n) => n !== pinned) })).filter((x) => x.names.length) : shown.groups;
+  // Filter individual rows for accurate counts, then restore the parents of matches.
+  // Pin the current family once, even if the selected child didn't match.
+  const families = new Map([...shownInsts].map(([g, names]) => [g, names.flatMap(n => [n, ...(children.get(n) || [])])]));
+  const shown = filterSidebar(shownGroups, families, byName, f.q, backendLabel, { status: f.status, cli: f.cli, statusOf: facetOf });
+  const matches = new Set(shown.groups.flatMap(x => x.names));
+  const selectedParent = parentOf.get(active);
+  const pinned = shown.active && active && byName.has(active) && byName.get(active).sub_topic?.state !== "archived"
+    ? selectedParent || active : null;
+  const listed = shown.groups.map(({ group, names }) => ({
+    group, names: [...new Set(names.map(n => parentOf.get(n) || n))].filter(n => n !== pinned),
+  })).filter(x => x.names.length);
   useLayoutEffect(() => { keepActiveInView(list.current); }, [active, items.length, loaded, shown.active]);
   // M-4452: the time + % column fits the rows drawn — after every draw (a time ticks, a row comes or goes) and when the
   // list's width changes (a narrow row shows the short time).
@@ -907,7 +960,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   };
   const chips = (key, values, label, text) => html`<${FilterFacet} key=${key} id=${key} values=${values}
     label=${label} text=${text} selected=${f[key]} flip=${flip} />`;
-  const row = (name, g, i, count, depth = 0) => {
+  const row = (name, g, i, count, depth, toggleTopics = null) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
     const subOf = subTopicParent(it);
@@ -922,10 +975,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const facet = facetOf(name);
     const waiting = own(awaiting, name) ? awaiting[name] : null;
     const on = name === active;
-    const fav = g === FAV_GROUP, starred = favSet.has(name);
+    const fav = g === FAV_GROUP && !subOf, starred = favSet.has(name);
     // #1958: its identity colour — the ring, a left bar and/or the name, as resolved; painted through the CSSOM.
     const id = identityOf(it, { sidebar: true });
-    const full = !starred && favs.length >= MAX_FAVORITES;
+    const full = !starred && favSet.size >= MAX_FAVORITES;
     // #2179 (B5, the user's pick): the % (and the ★ beside the row) on the name's line; the time of the last reply at the
     // end of the second line, highlighted for REPLY_FRESH_MIN minutes, fading by itself (a reply under a minute pulses once).
     const mins = ageOf(name), fade = replyFade(mins);
@@ -954,19 +1007,19 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ...(fav && editing && canStar ? [
         { key: "up", label: tn("favUp", { name: label }), icon: "up", disabled: shown.active || favsSorted || i === 0,
           title: shown.active ? tn("favFiltered") : favsSorted ? tn("favSorted") : tn("favUp", { name: label }),
-          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, -1, known); } } },
+          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, -1, known, favs); } } },
         { key: "down", label: tn("favDown", { name: label }), icon: "down", disabled: shown.active || favsSorted || i === count - 1,
           title: shown.active ? tn("favFiltered") : favsSorted ? tn("favSorted") : tn("favDown", { name: label }),
-          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, 1, known); } } },
+          onSelect: () => { if (!shown.active && !favsSorted) { focusRow.current = name; moveFavorite(name, 1, known, favs); } } },
       ] : []),
     ].filter(Boolean);
     const favorite = menuItems.find(item => item.key === "favorite");
     const contextFavorite = favorite ? { ...favorite, label: t(`agentRow.${starred ? "contextRemove" : "contextAdd"}`),
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
-    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
+    return html`<li key=${name} data-agent-row=${name} data-topic-child=${parentOf.has(name) ? "" : undefined} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}>${toggleTopics}<a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
         ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
         aria-label=${compact ? [...new Set([label, subOf ? "" : name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined} aria-describedby=${descId}
-        aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
+        aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav && !subOf)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
       <span class="inst-text"><span class="inst-line">${subOf ? html`<span class="inst-branch" aria-hidden="true">↳</span>` : null}<span class="inst-name" title=${label}>${splitId ? html`<span class="inst-id-start">${name.slice(0, -4)}</span><span class="inst-id-end">${name.slice(-4)}</span>` : label}</span>
@@ -989,6 +1042,29 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
       ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} onClose=${() => setContext(null)} />` : null}</li>`;
   };
+  const needsTopics = new Set(viewOnly ? [] : app.needs.map(item => item.instance));
+  const activityAge = n => Math.min(ageOf(n) ?? Infinity, agentTurnAge(byName.get(n), now) ?? Infinity);
+  const family = (name, g, i, count, depth = 0) => {
+    const all = children.get(name);
+    if (!all) return row(name, g, i, count, depth);
+    const visible = all.filter(n => matches.has(n) || n === active);
+    const forced = shown.active || selectedParent === name;
+    const folded = !forced && topics.closed.has(name);
+    const marks = [];
+    if (folded) {
+      if (!viewOnly && all.some(n => topics.unread(byName.get(n)))) marks.push("unread");
+      if (all.some(n => own(exec, n) && ["working", "stuck"].includes(exec[n]))) marks.push("working");
+      if (all.some(n => needsTopics.has(n) || facetOf(n) === "needs")) marks.push("needs");
+    }
+    const title = [t("subTopicNav.count", visible.length), ...marks.map(k => k === "unread" ? t("subTopicNav.unread") : statusText(k))].join(" · ");
+    const toggleTopics = visible.length ? html`<button type="button" class="topic-toggle" aria-expanded=${folded ? "false" : "true"}
+      aria-label=${title} title=${title} disabled=${forced} onClick=${() => topics.toggle(name)}>
+      <span aria-hidden="true">${folded ? "▸" : "▾"}${folded ? visible.length : ""}</span>
+      ${marks.length ? html`<span class="topic-marks" aria-hidden="true">${marks.map(k => html`<span key=${k} class=${k}></span>`)}</span>` : null}
+    </button>` : null;
+    return [row(name, g, i, count, depth, toggleTopics), ...(folded ? [] :
+      visible.sort(byRecentReply(activityAge)).map(n => row(n, g, i, count, depth + 1)))];
+  };
   const facetSet = f.status.length > 0 || f.cli.length > 0;
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
@@ -1001,28 +1077,29 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     ${!loaded ? html`<${Skeleton} lines=${4} />` : !items.length ? html`<p class="side-empty">${t("app.noInstances")}</p>` : null}
     ${pinned ? html`<div key=${PINNED_GROUP} class="v-group v-pinned" role="group" aria-label=${tn("pinnedLabel")}>
       <div class="v-group-head pinned-head"><span class="grow">${tn("pinnedCurrent")}</span></div>
-      <ul class="inst-list">${row(pinned, PINNED_GROUP, 0, 1)}</ul></div>` : null}
+      <ul class="inst-list">${family(pinned, PINNED_GROUP, 0, 1)}</ul></div>` : null}
     ${listed.map(({ group: g, names }) => {
       // #2179: in "recent" mode every other row is one list — open, not dragged, not saved as a group.
       if (g === RECENT_GROUP) return html`<div key=${g} class="v-group v-recent" role="group" aria-label=${tn("recentOthers")}>
         <div class="v-group-head recent-head"><${Icon} name="clock" size=${14} /><span class="grow">${tn("recentOthers")}</span><span class="count">${names.length}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
       // #3008 G2: the General — always open, first, not dragged or starred into another place.
       if (g === GENERAL_GROUP) return html`<div key=${g} class="v-group v-general" role="group" aria-label=${tn("generalGroup")}>
         <div class="v-group-head general-head"><span class="grow">${tn("generalGroup")}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
       // #1664: Favorites — always open, not dragged (↑ ↓ in Edit), named in the page's language.
       if (g === FAV_GROUP) return html`<div key=${g} class="v-group v-fav" role="group" aria-label=${tn("favorites")}>
         <div class="v-group-head fav-head"><${Icon} name="star" size=${14} cls="fav-mark" /><span class="grow">${tn("favorites")}</span><span class="count">${names.length}</span></div>
-        <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
-      const folded = nav.collapsed.has(g);
+        <ul class="inst-list">${names.map((name, i) => family(name, g, i, names.length))}</ul></div>`;
+      const forceGroup = names.some(n => children.has(n) && (shown.active || selectedParent === n));
+      const folded = nav.collapsed.has(g) && !forceGroup;
       const tree = folded ? [] : reportingTree(names, (name) => name,
         (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
       return html`<div key=${g} class="v-group">
-        <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} onClick=${() => toggle(g)}
+        <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>
           <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>
-        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => row(item, g, i, tree.length, depth))}</ul>`}
+        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => family(item, g, i, tree.length, depth))}</ul>`}
       </div>`;
     })}
     ${loaded && shown.active && !shown.groups.length ? html`<p class="side-empty">${tn("filterNone")}</p>` : null}

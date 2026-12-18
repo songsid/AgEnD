@@ -87,6 +87,65 @@ describe("the sidebar", () => {
   const rowOf = (pg: AppPage, name: string) => ([...pg.root.querySelectorAll("#instanceList a.inst")] as any[]).find((a) => a.querySelector(".inst-name").textContent === name);
   const groups = (pg: AppPage) => [...pg.root.querySelectorAll("#instanceList .v-group")].map((g: any) =>
     [g.querySelector(".v-group-head .grow").textContent, [...g.querySelectorAll(".inst-name")].map((n: any) => n.textContent)]);
+  describe("#5495 sub-topic families", () => {
+    const topic = (name: string, mins: number | null, extra = {}) => I(name, mins, {
+      parent: "atlas", sub_topic: { title: name + " project", state: "open" }, ...extra,
+    });
+    const rows = (pg: AppPage) => [...pg.root.querySelectorAll("[data-agent-row]")].map((el: any) => el.getAttribute("data-agent-row"));
+    const toggle = (pg: AppPage) => pg.root.querySelector(".topic-toggle") as any;
+    it("sorts parents independently and keeps a starred child under its parent, excluding archived stars", async () => {
+      const { pg } = await sidebar([topic("old", 9), I("atlas", 30), topic("fresh", 1), I("other", 5),
+        topic("busy", null, { last_agent_turn: ago(0) }), topic("gone", 0, { sub_topic: { state: "archived" } })],
+        { favorites: ["old", "gone"], sort: { mode: "recent", favs: "recent" } });
+      expect(rows(pg)).toEqual(["other", "atlas", "busy", "fresh", "old"]);
+      expect(pg.root.querySelector('[data-agent-row="old"] .inst-favorite')).toBeTruthy();
+      expect(pg.root.querySelector('[data-agent-row="old"]')?.getAttribute("data-reporting-depth")).toBe("1");
+    });
+    it.each([false, true])("remembers collapse, rolls up all states and opens matching children (phone=%s)", async narrow => {
+      const { pg, nav } = await sidebar([I("atlas", 30), topic("first", 1, { state: "working" }),
+        topic("second", 4, { state: "awaiting_input" })], { narrow });
+      fire(toggle(pg), "click"); await settle();
+      expect(rows(pg)).toEqual(["atlas"]);
+      expect(toggle(pg).getAttribute("aria-label")).toContain("Sub-topics · 2");
+      expect(JSON.parse(localStorage.getItem("agend_closed_topics")!)).toEqual(["atlas"]);
+      for (const mark of ["needs", "unread", "working"]) expect(toggle(pg).querySelector("." + mark)).toBeTruthy();
+      nav.setNavFilter({ q: "second project" }); await settle();
+      expect(rows(pg)).toEqual(["atlas", "second"]);
+      nav.setNavFilter({ q: "", status: ["working"] }); await settle();
+      expect(rows(pg)).toEqual(["atlas", "first"]);
+      nav.setNavFilter({ status: [] }); await settle();
+      expect(rows(pg)).toEqual(["atlas"]);
+    });
+    it("keeps a non-prompt Needs you item visible and skips child slots when moving starred parents", async () => {
+      const { pg, nav } = await sidebar([I("atlas", 30), topic("one", null), I("other", 4)], { favorites: ["atlas", "one", "other"] });
+      const { appStore } = await import("/assets/app-store.js");
+      fire(toggle(pg), "click"); await settle();
+      expect(toggle(pg).querySelector(".needs")).toBeFalsy();
+      appStore.set({ needs: [{ type: "config", instance: "one" }] }); await settle();
+      expect(toggle(pg).querySelector(".needs")).toBeTruthy();
+      nav.moveFavorite("atlas", 1, new Set(["atlas", "one", "other"]), ["atlas", "other"]); await settle();
+      expect(rows(pg)).toEqual(["other", "atlas"]);
+      expect(nav.navStore.get().favorites).toEqual(["other", "one", "atlas"]);
+      appStore.set({ needs: [] });
+    });
+    it("opens the selected child, pins its family only once and clears unread until the next reply", async () => {
+      const { pg, nav, applyStatus } = await sidebar([I("atlas", 30), topic("one", 1), topic("two", null)], { favorites: ["atlas"] });
+      const { navigate } = await import("/assets/app-nav.js");
+      const { chatPath } = await import("/assets/app-route.js");
+      fire(toggle(pg), "click"); await settle();
+      navigate(chatPath("one")); await settle();
+      expect(rows(pg)).toEqual(["atlas", "one", "two"]);
+      expect(pg.root.querySelector('[data-agent-row="one"] a.active')).toBeTruthy();
+      nav.setNavFilter({ q: "two" }); await settle();
+      expect(rows(pg)).toEqual(["atlas", "one", "two"]);
+      nav.setNavFilter({ q: "" }); navigate(chatPath("atlas")); await settle();
+      expect(rows(pg)).toEqual(["atlas"]);
+      expect(toggle(pg).querySelector(".unread")).toBeFalsy();
+      applyStatus({ instances: [I("atlas", 30), topic("one", 0)] }); await settle();
+      expect(toggle(pg).querySelector(".unread")).toBeTruthy();
+    });
+  });
+
   const sortBtn = (pg: AppPage) => pg.root.querySelector("#instanceList .nav-sort-btn") as any;
 
   it("M-4428: a compact row shows its context share after the time, in one left-aligned column; a share alone when there is no reply yet; none for a Windows agent", async () => {
