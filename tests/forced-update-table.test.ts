@@ -33,3 +33,11 @@ it("keeps version-only replies inert and refuses invalid tag targets", () => {
   for (const v of ["--force", "2.x", "2.0.0;echo", "latest"]) expect(() => read(table, v)).toThrow();
   expect(read(table, "2.5.0-beta.1")).not.toHaveProperty("rules");
 });
+
+it("accepts a stable release selected by a preview tag, never another preview line", () => {
+  for (const tag of ["alpha", "beta"] as const) {
+    const response = (version: string) => channelMetadata(JSON.stringify({ version, agend: { forcedUpdates: table } }), tag);
+    expect(response("2.5.0").rules?.version).toBe("2.5.0");
+    expect(response(tag === "alpha" ? "2.5.0-beta.3" : "2.5.0-alpha.2").rules).toBeUndefined();
+  }
+});

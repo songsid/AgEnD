@@ -45,7 +45,7 @@ export function channelMetadata(stdout: string, channel: UpdateChannel): { versi
   try { body = JSON.parse(stdout); } catch { body = stdout.trim(); }
   const value = object(body) ? body.version : body;
   if (!version(value)) throw Error("Invalid npm version response");
-  const table = object(body) && object(body.agend) && installedChannel(value) === channel
+  const table = object(body) && object(body.agend) && (installedChannel(value) === channel || installedChannel(value) === "latest")
     ? forcedUpdateTable(body.agend.forcedUpdates) : undefined;
   return table ? { version: value, rules: { version: value, table } } : { version: value };
 }
