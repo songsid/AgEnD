@@ -512,8 +512,53 @@ describe("review P2-5: the daemon says when the paste was written", () => {
       sendKeys: async () => true, pasteText: async () => true,
       pasteBuffer: async () => { atPaste.push(statSync(transcript).size); hooks.paste?.(); return true; },
     };
-    return { d, transcript, broadcast, atPaste };
+    return { d, transcript, broadcast, atPaste, dir };
   }
+
+  it.each(["current", "stale"] as const)("ClassicBot room after a profile switch: %s launch at the paste", async (launch) => {
+    const r = realDaemon();
+    const inst = join(r.dir, "inst");
+    const old = join(r.dir, "previous", "session.jsonl");
+    mkdirSync(join(r.dir, "previous"));
+    writeFileSync(old, CLAUDE_TURN + "\n");
+    const status = (path: string, id: string) => writeFileSync(join(inst, "statusline.json"),
+      JSON.stringify({ session_id: "session", transcript_path: path, _agendLaunchId: id }));
+    status(old, "old");
+    r.d.config.lightweight = true;
+    r.d.config.backend = "claude-code";
+    r.d.backend.modelObservationLaunch = () => ({ id: "new" });
+    delete r.d.logTranscriptPath; // Classic Claude has no TranscriptMonitor.
+    const fleet: any = Object.assign(Object.create(FleetManager.prototype), {
+      fleetConfig: { instances: {} }, classicRoomFor: () => ({ backend: "claude-code" }),
+      pendingRuntimeIdentity: () => null, getInstanceDir: () => inst, markStatusDirty: vi.fn(),
+      lifecycle: { daemons: new Map([["w3", r.d]]) },
+    });
+    const watch: InstanceType<typeof CompactWatch> = fleet.compactWatch;
+    try {
+      expect(r.d.logTranscriptPath()).toBeNull();
+      const id = watch.begin("w3")!;
+      expect(id).toBeTruthy();
+      // The carried transcript has an old boundary. Only the live CLI's next one counts.
+      appendFileSync(r.transcript, CLAUDE_BOUNDARY + "\n");
+      if (launch === "current") status(r.transcript, "new");
+      r.d.handleRawPasteIpcMessage({ type: "raw_paste", content: "/compact", context_reset: "compact", notify_written: id });
+      await r.d.pasteLock;
+      const report = r.broadcast.find(m => m.type === "raw_paste_written");
+      expect(report.outcome).toBe("written");
+      watch.pasted("w3", id, true, report);
+      if (launch === "stale") {
+        expect(watch.view("w3")?.state).toBe("lost");
+        return;
+      }
+      expect(watch.view("w3")?.state).toBe("running");
+      appendFileSync(old, CLAUDE_BOUNDARY + "\n");
+      await watch.poll("w3", id);
+      expect(watch.view("w3")?.state).toBe("running");
+      appendFileSync(r.transcript, CLAUDE_BOUNDARY + "\n");
+      await watch.poll("w3", id);
+      expect(watch.view("w3")?.state).toBe("done");
+    } finally { watch.stopAll(); r.d.freezeRuntimeMonitors(); }
+  }, 20_000);
 
   it("round-3 P2-1: the checkpoint is the transcript at the paste itself — after the last capture and fence before it", async () => {
     let pasted = false;

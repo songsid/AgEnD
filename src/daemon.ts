@@ -61,7 +61,7 @@ import { isOpenCodeLimit, readPauseReason, clearPausedMarker, writePausedMarker,
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
 import type { ClaudePromptObservation } from "./transcript-records.js";
-import { TranscriptMonitor } from "./transcript-monitor.js";
+import { claudeStatuslineBinding, TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
 import { TranscriptTurnLedger, type TranscriptTurnEvent } from "./transcript-turns.js";
@@ -6459,7 +6459,13 @@ export class Daemon extends EventEmitter {
     };
     const takeCheckpoint = () => {
       owner = launchIdentity(this.interactionOwner());
-      const path = this.logTranscriptPath();
+      let path = this.logTranscriptPath();
+      // ClassicBot rooms skip the Claude transcript monitor. Read the live status hook at the
+      // paste, never a cached path from before a profile switch. Fleet still checks this path.
+      if (!path && this.config.lightweight && (this.config.backend ?? "claude-code") === "claude-code") {
+        const launch = this.backend?.modelObservationLaunch?.();
+        if (launch) path = claudeStatuslineBinding(this.instanceDir, launch)?.transcriptPath ?? null;
+      }
       checkpoint = null;
       if (!path) return;
       try { const st = statSync(path); checkpoint = { path, ino: st.ino, size: st.size }; } catch { checkpoint = null; }
