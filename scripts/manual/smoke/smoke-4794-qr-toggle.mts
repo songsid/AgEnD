@@ -19,20 +19,21 @@ fm.getInstanceStatus = () => "running";
 const REPLIES = ["Looks good, ship it", "Please add a test", "Run the full suite"];
 
 const r: any = { cases: {} };
-const measure = (page: any) => page.evaluate(() => {
-  const box = (sel: string) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top * 10) / 10, height: Math.round(b.height * 10) / 10 }; };
-  // The fix draws an SVG; the base draws a text character ("›" / "⌄"): measure its own glyph box through a Range.
-  const fold = document.querySelector(".qr-fold"), icon = fold?.querySelector("svg");
-  let i: DOMRect | undefined = icon?.getBoundingClientRect();
+// In-page code as a string (see README): tsx would wrap named functions in a helper (__name) the page does not have.
+const MEASURE = `(() => {
+  const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top * 10) / 10, height: Math.round(b.height * 10) / 10 }; };
+  const fold = document.querySelector(".qr-fold"), icon = fold ? fold.querySelector("svg") : null;
+  let i = icon ? icon.getBoundingClientRect() : undefined;
   if (fold && !icon) { const range = document.createRange(); range.selectNodeContents(fold); i = range.getBoundingClientRect(); }
-  const f = fold?.getBoundingClientRect(), cs = fold ? getComputedStyle(icon ?? fold) : null;
+  const f = fold ? fold.getBoundingClientRect() : undefined, cs = fold ? getComputedStyle(icon || fold) : null;
   return {
-    expanded: fold?.getAttribute("aria-expanded"),
+    expanded: fold ? fold.getAttribute("aria-expanded") : null,
     line: box(".qr-line"), shortcuts: box(".composer-shortcuts"), composerBox: box(".composer-box"), dock: box(".dock"),
     chevron: f && i ? { dx: Math.round(((i.left + i.width / 2) - (f.left + f.width / 2)) * 10) / 10, dy: Math.round(((i.top + i.height / 2) - (f.top + f.height / 2)) * 10) / 10,
-      size: [Math.round(i.width), Math.round(i.height)], button: [Math.round(f.width), Math.round(f.height)], color: cs!.color, transform: cs!.transform } : null,
+      size: [Math.round(i.width), Math.round(i.height)], button: [Math.round(f.width), Math.round(f.height)], color: cs.color, transform: cs.transform } : null,
   };
-});
+})()`;
+const measure = (page: any) => page.evaluate(MEASURE);
 
 for (const device of ["desk", "phone"] as const) for (const theme of ["light", "dark"] as const) {
   const c = { device, theme, lang: "en" } as const;
