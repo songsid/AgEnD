@@ -1908,6 +1908,22 @@ img.amb-p { object-fit: contain; }
 .v-li[data-reporting-depth="4"] { margin-inline-start: var(--s-5); }
 .inst-manager { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-2xs); }
 /* M-4350 PR 2: a sub-topic's row, nested under its parent: the branch mark before its name. */
+/* #5495: put the disclosure beside the row menu. Children use the existing depth and branch mark. */
+.topic-toggle {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  flex: none; min-width: 28px; min-height: 28px; padding: 0; gap: 2px;
+  border: 0; background: transparent; cursor: pointer; line-height: 1;
+  border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm);
+}
+.topic-toggle:disabled { cursor: default; }
+.topic-toggle:enabled:hover { background: var(--surface-2); color: var(--text); }
+.topic-marks { display: flex; gap: 2px; }
+.topic-marks > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.topic-marks > .working { background: var(--ok); }
+.topic-marks > .needs { background: var(--warn); }
+@media (pointer: coarse) {
+  .topic-toggle { min-width: var(--tap); min-height: var(--tap); }
+}
 .inst-branch { flex: none; margin-right: 4px; color: var(--text-3); }
 /* M-4350 PR 2: the header's sub-topic chip — the .hd-chip look, its own class (.hd-chip is the model and effort chips). */
 .sub-topic-hd { margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--text-2);
