@@ -31,3 +31,17 @@ test('pretty Orca runtime and terminal results survive compact heartbeat prefixe
     await assert.rejects(read(beat+out+out),/json/);
   }
 });
+
+// Sanitized Linux CLI captures. Preserve Orca's whitespace and nesting.
+for(const name of ['status','agent-list','terminal-list']){
+  test('Orca 1.4.313 pretty JSON fixture: '+name,async()=>{
+    const {readFileSync}=await import('node:fs');
+    const {fileURLToPath}=await import('node:url');
+    const path=fileURLToPath(new URL('./fixtures/orca-1.4.313-'+name+'.json',import.meta.url));
+    const out=await invoke(process.execPath,['-e','process.stdout.write(require("node:fs").readFileSync(process.argv[1]))',path]);
+    assert.deepEqual(out,JSON.parse(readFileSync(path,'utf8')));
+    assert.equal(out.ok,true);
+    if(name==='status')assert.equal(out.result.runtime.state,'ready');
+    else assert.ok(out.result[name==='agent-list'?'agents':'terminals'].length);
+  });
+}
