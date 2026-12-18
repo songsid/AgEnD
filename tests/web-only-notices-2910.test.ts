@@ -24,7 +24,7 @@ vi.mock("node:child_process", async importOriginal => {
   const real = await importOriginal<typeof import("node:child_process")>();
   return { ...real,
     execFile: ((cmd: string, args: string[], _opts: unknown, cb: (err: Error | null, out?: { stdout: string; stderr: string }) => void) => {
-      const version = cmd === "npm" && args[0] === "view" ? registry.tags[args[1]!] : undefined;
+      const version = cmd === "npm" && args[0] === "view" ? registry.tags[args[1]!.replace(/@latest$/, "")] : undefined;
       if (version === undefined) cb(new Error("no such tag")); else cb(null, { stdout: `${version}\n`, stderr: "" });
     }) as never };
 });

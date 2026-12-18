@@ -116,3 +116,26 @@ npx tsx scripts/manual/cli-upstream-precheck/build-manifest.ts --check   # exit 
 ```
 
 `tests/cli-upstream-precheck.test.ts` fails when `manifest.json` no longer matches the source, so a detector literal cannot be added or changed without the manifest. A new detector file or declaration has to be added to `sources.json`; the test fails when a declaration `sources.json` names does not exist. It also removes one real detector literal from a real backend's text and expects MAJOR, with the committed manifest. Line numbers are not compared; they move with any edit above them.
+
+### Maintaining compatibility rules (#5461)
+
+A MAJOR result starts an investigation. Only add a Claude Code rule after
+confirming serious impact and verifying the fix. Review the change alongside
+`src/cli-audited.ts` and name the affected range and fix in the release notes.
+
+Edit `agend.forcedUpdates` in the root package.json of the fixing release.
+Schema 1 uses two arrays, empty when there are no rules.
+
+* `claudeSerious` rows contain `from` and `until` for Claude Code and `minAgend` for the fix.
+* `codexMinimum` rows contain `from` and `until` for AgEnD and `minCodex` for the oldest supported Codex. The audited Codex must meet that floor.
+
+Use exact SemVer strings without a v prefix or build suffix (80 characters
+maximum). Include the lower bound and exclude the upper one. Keep each array
+sorted, with no overlaps and at most 256 rows. Missing or invalid metadata
+disables both rules for that check.
+
+Each tag publishes its own policy in the registry version document selected by
+`dist-tags[tag]`. The fleet reads both fields together with
+`npm view @songsid/agend@<tag> version agend --json`. Check that output for
+each channel after publishing. A stable notice on an alpha install cannot
+supply its rules.
