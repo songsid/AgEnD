@@ -83,13 +83,13 @@ export const INSTALLABLE_CLIS = Object.freeze({
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
   codex: {
-    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.178.0",
-    // M-4657: 0.178.0, the registry's dist.integrity of @openai/codex@0.178.0 and of its win32-x64 build
-    // (npm:@openai/codex@0.178.0-win32-x64), read 2026-12-16; each equals its downloaded tarball's sha512 (and Sentinel's values), and the package still holds
-    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.4 was M-4551.)
+    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.179.0",
+    // M-4783: 0.179.0, the registry's dist.integrity of @openai/codex@0.179.0 and of its win32-x64 build
+    // (npm:@openai/codex@0.179.0-win32-x64), read 2026-12-18; each equals its downloaded tarball's sha512, the package still holds
+    // vendor/x86_64-pc-windows-msvc/bin/codex.exe, and its signature block names OpenAI OpCo, LLC. (0.178.0 was M-4657.)
     integrity: {
-      "node_modules/@openai/codex": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
-      "node_modules/@openai/codex-win32-x64": "sha512-/U9I4O4fMDw6NHxvFhgtWnE0LVnQHIOz/dE8ktVFCH/K6dE/3AeDTa2/02KJ9/Itle7zxIyTjYepypJJmLnzAg==",
+      "node_modules/@openai/codex": "sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA==",
+      "node_modules/@openai/codex-win32-x64": "sha512-+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3InEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg==",
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
