@@ -7,9 +7,11 @@ roles: [general, worker]
 # Sub-topics
 
 A sub-topic is a child chat of one agent's conversation: a cloned instance that
-starts from the parent's recent messages plus a brief, works in its own folder,
-and writes a conclusion when it is archived. Depth is 1 — a sub-topic cannot
-have sub-topics of its own.
+works in its own folder and usually writes a conclusion when archived by hand
+(the 24-hour idle path archives without one). A person-started sub-topic
+carries the parent's recent messages up to that point plus a brief; an
+agent-proposed one starts from the agent's summary. Depth is 1 — a sub-topic
+cannot have sub-topics of its own.
 
 ## When to open one
 
@@ -21,38 +23,46 @@ have sub-topics of its own.
   two conclusions, then keep one and archive the other. Propose one branch at
   a time. If both sides need a branch, say so in the proposal.
 
-When not to: a quick question the parent can answer in one turn; a
-conversation on Telegram (sub-topics exist only in the web chat and Discord);
-anything needing a third level (refused: a sub-topic cannot start one).
+When not to: a quick question the parent can answer in one turn; anything
+that must live on Telegram or Discord (sub-topics are created and held in the
+web chat only); anything needing a third level (refused: a sub-topic cannot
+start one).
 
 ## How one starts
 
-- The person starts one: the web chat's "New sub-topic" form
-  （新增子主題）, or `/subtopic` in Discord (a thread under the parent's
-  channel; a hand-made thread is not a sub-topic).
-- The agent proposes one with `propose_sub_topic` (`title`, `brief`,
-  `summary`). The person sees a card — "{agent} proposes a sub-topic: {title}"
+- The person starts one in the web chat's "New sub-topic" form
+  （新增子主題）. Neither Telegram nor Discord starts one.
+- The agent proposes one with `propose_sub_topic`: `title` and `summary`
+  required, `brief` optional. The summary is what the child starts from —
+  include the needed context in it, or the child misses it.
+  The person sees a card — "{agent} proposes a sub-topic: {title}"
   （{agent} 提議開一個子主題：{title}) — with Start （開始） and Not now
   （先不要）. An agent never starts one alone; the person's click is the
   go-ahead.
 - Limits: at most 3 open sub-topics per agent and 10 per Fleet; a sub-topic
-  idle 24 hours is archived automatically. A refused start names the sub-topic
-  idle longest, with an Open link.
+  idle 24 hours is archived automatically, without a conclusion. A cap refusal
+  in the web form names the sub-topic idle longest, with an Open link.
 
 ## The branch: folder, brief, compare, close
 
 - Folder: its own worktree on a new branch `sub/<parent>/<slug-of-title>`
-  from the parent's current commit — or, if the parent's folder is not a git
+  (falling back to the child id when the title has no ASCII slug, with the
+  child id appended on collision) from the parent's current commit — or, if
+  the parent's folder is not a git
   repo, its own empty folder (discussion only; it can still read the parent's
   files).
 - Brief: say what to decide and what to leave alone. Example titles:
   "Compare the two log formats" （例如：比較兩種記錄格式）.
-- Compare: read the child's conclusion against the parent's approach and tell
-  the person the difference in one or two sentences before acting on either.
+- Compare: compare the child's work with the parent's approach before
+  archiving, and tell the person the difference in one or two sentences before
+  acting on either. After a manual archive, read the conclusion if there is
+  one — an archive can finish without it.
 - Close: archiving asks first — "Archive this sub-topic? {child} first writes
   a conclusion for {parent}" （要封存這個子主題嗎？{child}
-  會先為 {parent} 寫一份結論） — then Archive （封存）. The folder and branch
-  stay, and it can be reopened （重新開啟）. Folding back means applying the
+  會先為 {parent} 寫一份結論） — then Archive （封存）. The conclusion turn
+  can fail or time out, so don't promise one on every archive. The folder and
+  branch stay, and it can be reopened （重新開啟）, subject to caps and
+  retention. Folding back means applying the
   conclusion's result in the parent, not moving the branch.
 - A sub-topic takes its settings from its parent, and a guest page shows none
   of this. A Windows-runtime agent cannot have sub-topics.
