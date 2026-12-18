@@ -20,6 +20,10 @@ import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
 import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { subTopicOf } from "./sub-topic.js";
+
+/** M-4759: a sub-topic's tool_set is its parent's as the start read it; anything else (a named one, a parent changed since)
+ *  creates nothing. */
+export const SUB_TOPIC_TOOL_SET_REFUSAL = "The sub-topic takes its parent's tool_set, and the parent's changed since it was started.";
 import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync, lstatSync, renameSync, mkdtempSync } from "node:fs";
 import { ensureInstanceDir } from "./private-dir.js";
 import { assertNoSessionOomStop } from "./session-oom-stop.js";
@@ -3193,7 +3197,14 @@ export class InstanceLifecycle {
     // credited at the commit only while it is still the same agent: one replaced or re-created meanwhile gets nothing.
     const creatorPin = deploymentCreator !== undefined ? deploymentCreator
       : originCaller ? pinCreator(this.ctx.fleetConfig?.instances, originCaller) : null;
-    if (grantCaller && this.ctx.fleetConfig) {
+    // M-4759 (the leader's ruling, 12-18): a sub-topic is started only by a person (Start, or accepting a proposal: the
+    // web's admin routes), and it is its parent's copy — the parent's own tool_set, never above it. So the agent grant
+    // cap (#804/#814, for an agent's own create_instance) doesn't apply to it; nothing else may name its tool_set.
+    if (subTopic) {
+      const parentNow = this.ctx.fleetConfig?.instances && Object.hasOwn(this.ctx.fleetConfig.instances, subTopic.parent) ? this.ctx.fleetConfig.instances[subTopic.parent] : undefined;
+      if (args.tool_set !== undefined || !parentNow || parentNow.tool_set !== subTopic.inherited.tool_set) { respond(null, SUB_TOPIC_TOOL_SET_REFUSAL); return; }
+    }
+    if (grantCaller && this.ctx.fleetConfig && !subTopic) {
       const instances = this.ctx.fleetConfig.instances;
       const creatorConfig = instances && Object.hasOwn(instances, grantCaller) ? instances[grantCaller] : undefined;
       const grantError = toolSetGrantRefusal({

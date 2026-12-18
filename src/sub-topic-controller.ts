@@ -228,7 +228,19 @@ export class SubTopicController {
   }
 
   // ── start (§4) ──────────────────────────────────────────────────────────────
+  /**
+   * M-4759: every refusal reaches the page with a code. Those it words by their own (a cap, a missing title, a message
+   * gone) keep theirs; any other (a create refused, a folder, the parent changed) is "sub_topic_not_created", worded
+   * without an id or an internal rule, and its text is logged.
+   */
   async start(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
+    const r = await this.startOnce(input);
+    if (!("error" in r) || r.code) return r;
+    this.host.logger.warn({ parent: input.parent, err: r.error }, "A sub-topic could not be started");
+    return { error: r.error, code: "sub_topic_not_created" };
+  }
+
+  private async startOnce(input: SubTopicStart): Promise<{ child: string } | SubTopicRefusal> {
     const parentConfig = this.config(input.parent);
     if (!parentConfig) return { error: `unknown agent: ${input.parent}` };
     if (subTopicOf(parentConfig) || parentConfig.parent) return { error: SUB_TOPIC_DEPTH_REFUSAL };
@@ -253,6 +265,9 @@ export class SubTopicController {
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
+      // M-4759 (Fable on #5472): the parent's tool_set as the start copied it, still, at the commit (one lowered meanwhile
+      // creates nothing: the child is never above its parent).
+      if (this.config(input.parent)?.tool_set !== inherited.tool_set) return `${input.parent}'s tool_set changed while the sub-topic was starting.`;
       admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
       return admitCap?.error ?? null;
     };
