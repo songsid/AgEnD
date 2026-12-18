@@ -166,6 +166,18 @@ describe("New agent → WSL / Linux: the Account field", () => {
     expect(f.querySelector("option").textContent).toBe("Fleet default (default connection)");
     expect(p.root.textContent).toContain("The new agent connects with this account from its first start.");
   });
+  it("disables a signed-out default connection without disabling Fleet inheritance", async () => {
+    const shared = VIEW.clis[0].rows.find(r => r.profile === null)!;
+    const saved = shared.state;
+    try {
+      shared.state = "not_signed_in";
+      await open();
+      const options = [...field().querySelectorAll("option")];
+      expect(options.map(o => [o.value, o.disabled])).toEqual([
+        ["", false], ["default", true], ["work", false], ["off", true],
+      ]);
+    } finally { shared.state = saved; }
+  });
   it("is in the same step as the CLI, under it, and sends the chosen account on Create", async () => {
     await open();
     const cli = p.root.querySelector(".agent-create-cli"); expect(cli.contains(field())).toBe(true);
