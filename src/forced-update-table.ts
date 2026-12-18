@@ -54,3 +54,27 @@ export function matchingRange<T extends Range>(rows: T[], installed: string | nu
   if (!version(installed)) return;
   return rows.find(r => compareSemver(installed, r.from) !== -1 && compareSemver(installed, r.until) === -1);
 }
+
+// Pure eligibility only. Both the daemon and the local preview use the same
+// range, floor and no-downgrade checks. Scheduling belongs to the daemon.
+export function agendDecision(rules: ChannelRules, current: string, claude: string | null) {
+  if (!claude) return { kind: "unknown" } as const;
+  const match = matchingRange(rules.table.claudeSerious, claude);
+  if (!match) return { kind: "outside" } as const;
+  const minimum = match.minAgend;
+  if (compareSemver(current, minimum) !== -1) return { kind: "met", minimum } as const;
+  if ((compareSemver(rules.version, minimum) ?? -1) < 0) return { kind: "short", target: rules.version } as const;
+  return { kind: "update", target: rules.version, minimum } as const;
+}
+
+export function codexFloor(rules: ChannelRules | undefined, current: string) {
+  return rules && matchingRange(rules.table.codexMinimum, current)?.minCodex;
+}
+
+export function codexDecision(minimum: string | undefined, installed: string | null, audited: string | null, follow: boolean) {
+  if (!follow && !minimum) return { kind: "outside" } as const;
+  if (!installed || !audited) return { kind: "unknown" } as const;
+  if (!follow && minimum && compareSemver(installed, minimum) !== -1) return { kind: "met", minimum } as const;
+  if (compareSemver(installed, audited) !== -1) return { kind: "audited", target: audited } as const;
+  return { kind: "update", target: audited, minimum: follow ? audited : minimum! } as const;
+}
