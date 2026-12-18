@@ -202,3 +202,58 @@ it("#5444 synchronizes each topic on the first eligible send after restart, incl
   list = [];
   expect(await send("11")).toEqual({ remove_keyboard: true });
 });
+
+it.each(["late removal", "lost install response", "in-flight install"])(
+  "#5444 does not reuse an unproven keyboard removal after %s", async scenario => {
+    const r = await rig(), a = r.make();
+    let list: string[] = [];
+    a.topicReplies = () => list;
+    const send = () => a.sendText(String(GROUP), "message", { threadId: "11" });
+    const api = a.getBot().api;
+    const real = api.sendMessage.bind(api);
+    const transport = vi.spyOn(api, "sendMessage");
+    let release!: () => void, received!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const accepted = new Promise<void>(resolve => { received = resolve; });
+    const delayResponse = () => transport.mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      received();
+      await hold;
+      return result;
+    });
+    if (scenario === "late removal") {
+      delayResponse();
+      const removing = send();
+      await accepted;
+      list = ["B"];
+      await send();
+      release();
+      await removing;
+    } else {
+      await send();
+      list = ["B"];
+      if (scenario === "lost install response") {
+        transport.mockImplementationOnce(async (...args) => {
+          await real(...args);
+          throw new Error("lost response");
+        });
+        await expect(send()).rejects.toThrow("lost response");
+        expect(transport).toHaveBeenCalledTimes(2);
+      } else {
+        delayResponse();
+        const installing = send();
+        await accepted;
+        list = [];
+        await send();
+        expect(r.calls.at(-1)!.body.reply_markup).toEqual({ remove_keyboard: true });
+        release();
+        await installing;
+      }
+    }
+    expect(r.calls[1].body.reply_markup.keyboard).toEqual([[{ text: "B" }]]);
+    list = [];
+    await send();
+    expect(r.calls.at(-1)!.body.reply_markup).toEqual({ remove_keyboard: true });
+    await send();
+    expect(r.calls.at(-1)!.body).not.toHaveProperty("reply_markup");
+  });

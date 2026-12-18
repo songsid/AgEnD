@@ -1132,7 +1132,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   topicReplies?: ChannelAdapter["topicReplies"];
   // A client may still show a keyboard from before restart. Only skip removal
   // after Telegram has accepted one for this topic since the last keyboard.
-  private readonly clearedKeyboardTopics = new Set<string>();
+  private readonly keyboardTopics = new Map<string, { generation: number; installing: number; cleared: boolean }>();
 
   /** Only ordinary Fleet topic messages may carry a reply keyboard. A Telegram
    * text button sends its caption verbatim. Never translate a typed label. */
@@ -1140,19 +1140,35 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     send: (extra: { reply_markup?: { keyboard: { text: string }[][]; resize_keyboard: true } | { remove_keyboard: true } }) => Promise<T>): Promise<T> {
     if (!threadId || !this.topicReplies) return send({});
     const list = this.topicReplies(chatId, threadId);
+    if (!list) return send({});
     const key = chatId + ":" + threadId;
-    if (!list || (!list.length && this.clearedKeyboardTopics.has(key))) return send({});
+    let state = this.keyboardTopics.get(key);
+    if (!state) {
+      state = { generation: 0, installing: 0, cleared: false };
+      this.keyboardTopics.set(key, state);
+    }
+    const install = list.length > 0;
+    if (!install && state.cleared) return send({});
+    // Invalidate before sending: the client may receive the keyboard even if
+    // the transport loses the response. An overlapping removal proves nothing.
+    if (install) {
+      state.cleared = false;
+      state.generation++;
+      state.installing++;
+    }
+    const removalGeneration = state.installing === 0 ? state.generation : undefined;
     try {
-      const result = await send({ reply_markup: list.length
+      const result = await send({ reply_markup: install
         ? { keyboard: list.map(text => [{ text }]), resize_keyboard: true }
         : { remove_keyboard: true } });
-      if (list.length) this.clearedKeyboardTopics.delete(key);
-      else this.clearedKeyboardTopics.add(key);
+      if (removalGeneration === state.generation) state.cleared = true;
       return result;
     } catch (error) {
       // A rejected button must not lose the reply. Never retry uncertain delivery.
       if (!(error instanceof GrammyError && error.error_code === 400 && /keyboard|button|reply markup/i.test(error.description))) throw error;
       return send({});
+    } finally {
+      if (install) state.installing--;
     }
   }
 
