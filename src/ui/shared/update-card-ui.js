@@ -527,7 +527,7 @@ export function cardActions(info, deps) {
   if (c.state === "scheduled") return [press && now, cancel].filter(Boolean);
   return [];
 }
-export function cardLine(info, { Line, busy, deps, full = false }) {
+export function cardLine(info, { Line, busy, deps, full = false, brief, phone }) {
   const c = info && info.card;
   if (!c || !info.admin) return null;
   const press = pressHere(info), fails = failedChecks(info.preflight);
@@ -537,18 +537,20 @@ export function cardLine(info, { Line, busy, deps, full = false }) {
   const how = fails.length ? html`<details class="uc-how"><summary>${tc("howTo")}</summary>${fails.map((f) => html`<p>${checkRich(f, c.version)}</p>`)}</details>` : null;
   if (c.state === "offered") {
     const sub = press ? [backSentence(info)] : [tc("pressOnlyLine"), how];
-    return html`<${Line} title=${tc("ready", c.version)} sub=${sub}>${buttons}</${Line}>`;
+    const manualRestart = info.preflight?.checks?.some(check => check?.id === "P3" && !check.ok);
+    const summary = brief?.(!press ? "manual" : manualRestart ? "restart" : "available", c.version);
+    return html`<${Line} summary=${summary} narrow=${press && !manualRestart && brief?.("short")} title=${tc("ready", c.version)} sub=${sub}>${buttons}</${Line}>`;
   }
   if (c.state === "waiting-idle") {
     const names = Array.isArray(c.waitingFor) && c.waitingFor.length ? tc("waitingFor", namesShown(c.waitingFor)) : null;
     // M-3967: `full` (the card in /update's dialog) is never folded to the phone's one line.
     if (full) return html`<${Line} key="waiting-idle" spinner title=${tc("waiting", c.version)} sub=${[names]}>${buttons}</${Line}>`;
-    return html`<${AnsweredLine} key="waiting-idle" Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
+    return html`<${AnsweredLine} key="waiting-idle" summary=${!phone && brief?.("waiting")} Line=${Line} spinner title=${tc("waiting", c.version)} short=${tc("waitingShort")} sub=${[names]} buttons=${buttons} />`;
   }
   if (c.state === "scheduled" && full) return html`<${Line} key="scheduled" icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}>${buttons}</${Line}>`;
-  if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
+  if (c.state === "scheduled") return html`<${AnsweredLine} key="scheduled" summary=${!phone && brief?.("scheduled", fmtShort(c.scheduledAt))} Line=${Line} icon="clock" title=${tc("scheduled", c.version, fmtTime(c.scheduledAt))}
     short=${tc("scheduledShort", fmtShort(c.scheduledAt))} buttons=${buttons} />`;
-  if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner title=${tc("starting", c.version)} />`;
+  if (c.state === "updating" && !(info.progress && info.progress.stage)) return html`<${Line} spinner summary=${brief?.("preparing")} title=${tc("starting", c.version)} />`;
   return null;
 }
 
@@ -559,12 +561,12 @@ export function cardLine(info, { Line, busy, deps, full = false }) {
  * narrow() asks it, which includes a landscape touch screen). A new state starts closed.
  * The wrapper is `display: contents`, so the line lays out exactly as before.
  */
-function AnsweredLine({ Line, spinner, icon, title, short, sub = [], buttons }) {
+function AnsweredLine({ Line, summary, spinner, icon, title, short, sub = [], buttons }) {
   const [open, setOpen] = useState(false);
   const words = html`<span class="uc-long">${title}</span><span class="uc-short">${short}</span>`;
   const fold = html`<button type="button" key="fold" class="btn btn-sm uc-fold" aria-expanded=${open ? "true" : "false"}
     onClick=${() => setOpen(!open)}>${tc(open ? "foldClose" : "foldOpen")}<${Icon} name="chevron" size=${14} /></button>`;
-  return html`<div class=${`uc-answered${open ? " open" : ""}`}><${Line} spinner=${spinner} icon=${icon} title=${words} sub=${sub}>${buttons}${fold}</${Line}></div>`;
+  return html`<div class=${`uc-answered${open ? " open" : ""}`}><${Line} summary=${summary} spinner=${spinner} icon=${icon} title=${words} sub=${sub}>${buttons}${fold}</${Line}></div>`;
 }
 
 /** Settings → Version and update: the card's state, the pre-flight result, and the controls (two + Advanced). */

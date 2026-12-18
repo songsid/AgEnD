@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { loginCurrent } from "../src/usage/codex-generation.js";
 import { EventEmitter } from "node:events";
 import {
   InstanceLifecycle,
@@ -58,6 +59,14 @@ const quotaError = (name: string) => ({
 });
 
 describe("Codex quota second opinion", () => {
+  it("discards a quota verdict if the login changed after the read", () => {
+    let current = true;
+    const reading = { ...usage(100), [loginCurrent]: () => current };
+    expect(codexQuotaVerdictFromUsage(reading)).toBe("exhausted");
+    current = false;
+    expect(codexQuotaVerdictFromUsage(reading)).toBe("unknown");
+  });
+
   it("classifies live usage windows without duplicating provider logic", () => {
     expect(codexQuotaVerdictFromUsage(usage(42))).toBe("available");
     expect(codexQuotaVerdictFromUsage(usage(100))).toBe("exhausted");

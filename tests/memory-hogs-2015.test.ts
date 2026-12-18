@@ -246,13 +246,13 @@ describe("the Fleet page's chip, rendered", () => {
       store.applyStatus({ instances: [], uptime: 1, host_memory: "elevated", host_memory_top: [...TOP_WIRE, { name: "<b>x</b>", pid: 9, rssBytes: 1, owner: "other" }] });
       await pg.mount(h(fleetPanel.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
       await settle(4);
-      const chip = pg.root.querySelector(".panel-head .host-mem");
+      const chip = pg.root.querySelector(".p-fleet .host-mem");
       expect(chip.querySelector(".host-mem-top").textContent).toBe("Largest: python3 18.1 GB (dev-a) · node 176 MB (the fleet) · tmux: server 9 MB (tmux)");
-      expect(chip.querySelector(".host-mem-top").getAttribute("title")).toBe(chip.querySelector(".host-mem-top").textContent);
-      expect(chip.textContent.startsWith("Host memory pressure: elevated — new agents start one at a time, at least 5 s apart")).toBe(true);
+      expect(chip.querySelector(".notice-wide").textContent).toBe("High memory use (largest: python3 18.1 GB · dev-a). Agents start one at a time.");
+      expect(chip.querySelector(".notice-detail").textContent.startsWith("Host memory pressure: elevated — new agents start one at a time, at least 5 s apart")).toBe(true);
       store.applyStatus({ instances: [], uptime: 1, host_memory: null, host_memory_top: TOP_WIRE });
       await settle(4);
-      expect(pg.root.querySelector(".panel-head .host-mem")).toBeNull();
+      expect(pg.root.querySelector(".p-fleet .host-mem")).toBeNull();
     } finally { await pg.unmount(); pg.restore(); }
   });
 });

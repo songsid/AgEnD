@@ -53,6 +53,7 @@ import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
 import { BACKEND_AUTH_CHECKS, checkAuthStatus, LOGIN_FLOWS } from "./login-flows.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, credentialHomeSpec, credentialProfileStoreHome, credentialProfileLaunch, credentialProfileLoginCommand, instanceCredentialProfile } from "./backend/credential-profile.js";
 import { managedClaudeAuthVerdict, claudeSubscriptionSuppressed } from "./claude-credential-launch.js";
+import { currentReading } from "./usage/codex-generation.js";
 import { fetchClaudeUsage, fetchCodexUsage, type ProviderUsage } from "./usage/providers.js";
 import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
@@ -543,7 +544,7 @@ type ClaudeUsageResult = Omit<ProviderUsage, "id" | "name">;
  * window prove nothing.
  */
 export function codexQuotaVerdictFromUsage(usage: CodexUsageResult): CodexQuotaVerdict {
-  if (usage.status !== "ok") return "unknown";
+  if (!currentReading(usage) || usage.status !== "ok") return "unknown";
   const windows = usage.metrics.filter(metric =>
     metric.type === "percent"
     && typeof metric.used === "number"
