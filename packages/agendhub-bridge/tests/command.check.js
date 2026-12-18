@@ -18,3 +18,16 @@ test('only Orca keepalive lines may precede the JSON result',async()=>{
   await assert.rejects(read([beat]),/json/);
   await assert.rejects(read([result,result]),/json/);
 });
+
+test('pretty Orca runtime and terminal results survive compact heartbeat prefixes',async()=>{
+  const read=out=>invoke(process.execPath,['-e','process.stdout.write('+JSON.stringify(out)+')']);
+  const status={id:'local-status',ok:true,result:{runtime:{state:'ready',reachable:true}}};
+  const list={ok:true,result:{terminals:[{handle:'term_agent',verdict:'live'}]}};
+  const beat='{"_keepalive":true,"_heartbeat":true}\r\n';
+  for(const data of [status,list]){
+    const out=JSON.stringify(data,null,2)+'\n';
+    assert.deepEqual(await read(out),data);
+    assert.deepEqual(await read(beat+beat+out),data);
+    await assert.rejects(read(beat+out+out),/json/);
+  }
+});
