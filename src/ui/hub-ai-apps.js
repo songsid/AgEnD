@@ -23,7 +23,6 @@ register("hubAnswerRules",{
   "en": {
     "label": "Answer rules for {0}",
     "help": "Your agent reads these before each question from a Hub room. They are instructions to the agent, not enforcement: the Hub only sees the question and the answer, and who may ask and your approval still apply. People who ask can't see them. Up to 2,000 characters.",
-    "clear": "Clear",
     "saved": "Saved. They apply from the next question.",
     "cleared": "Cleared. Questions now go without rules.",
     "stale": "These rules were changed somewhere else. Reload the page and try again."
@@ -31,7 +30,6 @@ register("hubAnswerRules",{
   "zh-TW": {
     "label": "{0} 的回答規則",
     "help": "你的 Agent 每次收到 Hub 房間的問題前，會先讀這些規則。這是給 Agent 的指示，不是強制限制。Hub 只看得到問題和回答，誰可以提問和你的核准設定照常有效。提問的人看不到這些規則。最多 2,000 個字元。",
-    "clear": "清除",
     "saved": "已儲存，從下一個問題開始套用。",
     "cleared": "已清除，之後的問題不附規則。",
     "stale": "這些規則已在其他地方變更。請重新載入頁面後再試一次。"
@@ -113,19 +111,21 @@ export function appConnectionDates(connected,lastUsed,now=Date.now()){
  const relative=!Number.isFinite(last)?ha("unknown"):seconds<60?ha("justNow"):seconds<3600?rtf.format(-Math.floor(seconds/60),"minute"):seconds<86400?rtf.format(-Math.floor(seconds/3600),"hour"):rtf.format(-Math.floor(seconds/86400),"day");
  return ha("dates",date,relative);
 }
-/** M-4795: one external agent's answer rules. `version` is the one this editor read; a save from a stale page gets 409. */
+/** M-4795: one external agent's answer rules. `version` is the one this editor read; a save from a stale page gets 409.
+ *  No separate Clear (Lumen): emptying the box and saving clears, so a misclick can't wipe stored rules. */
 function AnswerRules({client,scope,agent}){
  const saved=agent.answerRules||{text:"",version:0},[text,setText]=useState(saved.text),[version,setVersion]=useState(saved.version),[stored,setStored]=useState(saved.text),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client,agent.id);
  useEffect(()=>{setText(saved.text);setStored(saved.text);setVersion(saved.version);setNote("");},[agent.id,saved.version]);
- const save=async value=>{if(busy)return;const mine=life.current;setBusy(true);setNote("");let out;try{out=await client.saveAnswerRules(scope,agent.id,{text:value,version});}catch{out={ok:false};}
+ const save=async()=>{if(busy||text===stored)return;const mine=life.current;setBusy(true);setNote("");let out;try{out=await client.saveAnswerRules(scope,agent.id,{text,version});}catch{out={ok:false};}
   if(mine!==life.current)return;setBusy(false);
   if(out.ok&&out.answerRules){setText(out.answerRules.text);setStored(out.answerRules.text);setVersion(out.answerRules.version);setNote(t(out.answerRules.text?"hubAnswerRules.saved":"hubAnswerRules.cleared"));}
   else setNote(out?.status===409?t("hubAnswerRules.stale"):errorText(out));};
- const id="hub-answer-rules-"+agent.id;
+ const id="hub-answer-rules-"+agent.id,locale=lang()==="zh-TW"?"zh-TW":"en-GB";
  return html`<div class="hub-answer-rules"><label for=${id}><strong>${t("hubAnswerRules.label",agent.name)}</strong></label>
-  <p class="note" id=${id+"-help"}>${t("hubAnswerRules.help")}</p>
-  <textarea id=${id} rows="4" maxlength="2000" value=${text} disabled=${busy} aria-describedby=${id+"-help"} onInput=${e=>setText(e.target.value)}></textarea>
-  <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||text===stored} onClick=${()=>save(text)}>${ha("save")}</button><button type="button" class="btn hub-app-button" disabled=${busy||!stored} onClick=${()=>save("")}>${t("hubAnswerRules.clear")}</button></div>
+  <p class="note hub-answer-rules-help" id=${id+"-help"}>${t("hubAnswerRules.help")}</p>
+  <textarea id=${id} rows="4" maxlength="2000" value=${text} disabled=${busy} aria-describedby=${id+"-help "+id+"-count"} onInput=${e=>setText(e.target.value)}></textarea>
+  <small class="note hub-answer-rules-count" id=${id+"-count"}>${text.length.toLocaleString(locale)} / ${(2000).toLocaleString(locale)}</small>
+  <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||text===stored} onClick=${save}>${ha("save")}</button></div>
   <p class="note" role="status">${note}</p></div>`;
 }
 export function MyAiAppsPage({client}){
