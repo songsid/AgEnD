@@ -231,6 +231,39 @@ describe("Codex runs", () => {
     expect(existsSync(join(f.data, "signin-keepalive", "codex-home", "auth.json"))).toBe(false);
     expect(recordOf(f)).toMatchObject({ outcome: "refreshed", lastRefresh: NOW, planType: "free" });
   });
+  it.each([false, true])("does not repeat an exchange without a saved renewal (answered=%s)", async answered => {
+    const f = fixture("codex");
+    codexAuth(f.home, { lastRefresh: NOW - 7 * DAY });
+    f.runners.codexRefresh.mockImplementation(async (_dir: string, _signal: AbortSignal, sent: () => void) => {
+      sent();
+      return { answered, accountNull: false };
+    });
+    await f.ka.tick({ force: true });
+    expect(recordOf(f)?.outcome).toBe("transient");
+    await f.ka.tick({ force: true });
+    expect(f.runners.codexRefresh).toHaveBeenCalledOnce();
+    const pending = readFileSync(join(f.data, "signin-keepalive", "codex-home", "pending.json"), "utf8");
+    expect(pending).not.toContain(SECRET_RT);
+    expect(pending).not.toContain(SECRET_AT);
+    codexAuth(f.home, { lastRefresh: NOW - 8 * DAY });
+    await f.ka.tick({ force: true });
+    expect(f.runners.codexRefresh).toHaveBeenCalledTimes(2);
+  });
+  it("does not send if another writer updates the login during initialization", async () => {
+    const f = fixture("codex");
+    codexAuth(f.home, { lastRefresh: NOW - 7 * DAY });
+    const exchange = vi.fn();
+    f.runners.codexRefresh.mockImplementation(async (_dir: string, _signal: AbortSignal, send: () => void) => {
+      codexAuth(f.home, { lastRefresh: NOW });
+      try { send(); exchange(); } catch { /* a withdrawn request stops the fake child */ }
+      return { answered: false, accountNull: false };
+    });
+    await f.ka.tick({ force: true });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(recordOf(f)?.outcome).toBe("refreshed");
+    await f.ka.tick({ force: true });
+    expect(f.runners.codexRefresh).toHaveBeenCalledOnce();
+  });
   it("account null with last_refresh unchanged → needs_sign_in; neither → transient; not due → nothing runs", async () => {
     const f = fixture("codex");
     codexAuth(f.home, { lastRefresh: NOW - 7 * DAY });
@@ -393,6 +426,30 @@ describe("#3313 review P2: the real runners resolve only once their CLI has exit
     writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 });
     return path;
   }
+  it("a helper killed after exchange cannot spend the same ticket on the next Fleet start", async () => {
+    const f = fixture("codex");
+    codexAuth(f.home, { lastRefresh: NOW - CODEX_REFRESH_AFTER_MS });
+    const calls = join(f.data, "requests");
+    const bin = fakeBin(`
+const fs = require("fs");
+require("readline").createInterface({ input: process.stdin }).on("line", line => {
+  const m = JSON.parse(line);
+  if (m.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
+  if (m.id === 2) {
+    fs.appendFileSync(${JSON.stringify(calls)}, "exchange\\n");
+    process.kill(process.pid, "SIGKILL");
+  }
+});`);
+    const { makeRunners } = await import("../src/signin-keepalive.js");
+    const run = () => new SignInKeepAlive({
+      dataDir: f.data, now: () => NOW, log() {}, homeOf: () => f.home,
+      acquire: () => ({ release() {} }), changed() {}, runners: makeRunners({ claude: bin, codex: bin }),
+    }).tick({ force: true });
+    await run();
+    await run();
+    expect(readFileSync(calls, "utf8")).toBe("exchange\n");
+  });
+
   it("codex app-server: the answer comes first, the run resolves only after the process exits", async () => {
     const out = scratch(), marker = join(out, "exited");
     const bin = fakeBin(`
@@ -444,7 +501,7 @@ setInterval(() => {}, 1000);`);
     const bin = fakeBin(`
 const fs = require("fs"); let buf = "";
 process.stdin.on("data", d => { buf += d; let i; while ((i = buf.indexOf("\\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); fs.appendFileSync(${JSON.stringify(got)}, line + "\\n"); const m = JSON.parse(line);
-  if (m.id === 1) process.stdout.write(JSON.stringify({ id: 1, result: {} }) + "\\n");
+  if (m.id === 1) process.stdout.write((JSON.stringify({ id: 1, result: {} }) + "\\n").repeat(2));
   if (m.id === 2) process.stdout.write(JSON.stringify({ id: 2, result: { account: { type: "chatgpt" } } }) + "\\n"); } });
 process.stdin.on("end", () => process.exit(0));`);
     const { makeRunners } = await import("../src/signin-keepalive.js");

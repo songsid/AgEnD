@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
 import { currentReading, loginCurrent } from "./codex-generation.js";
-import { codexUsage401, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
 import { readFileSync, statSync } from "node:fs";
@@ -294,19 +294,8 @@ export function usageRefreshContext(id: string) {
 }
 
 /**
- * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
- * rejected or expired.
- */
-export function usageReadsRejected(providerId: string, now: number = Date.now()): boolean {
-  if (!cache || now - cache.at > STALE_MAX_MS) return false;
-  const p = cache.payload.providers.find(x => x.id === providerId);
-  return !!p && readsRejected(p);
-}
-const readsRejected = (p: ProviderUsage): boolean =>
-  currentReading(p) && (p[codexUsage401] === true || (p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired"));
-/**
  * M-4296: a Claude usage read the server refused (401/403) with an access token that had not expired — its error row,
- * or the last known numbers kept with that error. Unlike `readsRejected`, an access token that only lapsed (normal for
+ * or the last known numbers kept with that error. An access token that only lapsed (normal for
  * a login whose agents sit idle) does not count: only a refusal says the login itself is gone.
  */
 const readsTokenRefused = (p: ProviderUsage): boolean =>
@@ -319,11 +308,6 @@ export function usageReadsTokenRefused(providerId: string, now: number = Date.no
 /** M-4296: the providers a snapshot reads as refused (the rule of usageReadsTokenRefused). */
 export function tokenRefusedUsageProviderIds(payload: UsagePayload): string[] {
   return payload.providers.filter(readsTokenRefused).map(p => p.id);
-}
-
-/** M-4240 S2: the providers a snapshot reads as rejected or expired (the same rule as usageReadsRejected). */
-export function rejectedUsageProviderIds(payload: UsagePayload): string[] {
-  return payload.providers.filter(readsRejected).map(p => p.id);
 }
 
 /**
@@ -360,7 +344,6 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
     // The row as it is now (its name, a profile, the default login), with the numbers as they were.
     id: p.id, name: p.name, ...(p.noAgents ? { noAgents: true as const } : {}), ...(p.profile ? { profile: p.profile } : {}), ...(p.defaultLogin ? { defaultLogin: true as const } : {}),
     ...(p.backend ? { backend: p.backend } : {}),
-    ...(p[codexUsage401] ? { [codexUsage401]: true as const } : {}),
     ...(p[loginCurrent] ? { [loginCurrent]: p[loginCurrent] } : {}),
     stale: true, cachedAt: new Date(good.at).toISOString(), staleCause: cause,
     ...(hint.hint !== undefined ? { hint: hint.hint } : {}), ...(hint.hintI18n ? { hintI18n: hint.hintI18n } : {}),

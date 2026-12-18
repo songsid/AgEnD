@@ -212,7 +212,13 @@ export function getUnsafeInstanceDaemonPidReason(pid: number, dataDir: string): 
  * before the Daemon clones the config). `unknownEnd(ended)`: the start failed and its CLI was not proven gone — the
  * sign-in stays held until `ended()` says so.
  */
-export interface CredentialHold { published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void }
+export interface CredentialHold {
+  reserveProcess?: () => { started(pid: number | null | undefined): void };
+  published(): void;
+  release(): void;
+  current(config: InstanceConfig): boolean;
+  unknownEnd(ended: () => Promise<boolean>): void;
+}
 
 export interface LifecycleContext {
   assertGeneralBindingStart?(name: string, config: InstanceConfig): void;
@@ -2180,6 +2186,7 @@ export class InstanceLifecycle {
       this.ctx.backendOutage,
     );
     launched = daemon;
+    if (credentialHold?.reserveProcess) daemon.reserveCodexProcess = credentialHold.reserveProcess;
     if (this.ctx.configureRequestContextBeforeStart) {
       this.ctx.configureRequestContextBeforeStart(name, daemon, config, requestContextStart);
       check();

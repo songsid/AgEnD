@@ -17,10 +17,7 @@
  *   refreshed), the answer's account is null (the server refused the refresh token: sign in again), else a transient
  *   failure. It runs in a scratch CODEX_HOME whose `auth.json` is a link to the sign-in's own file (the same layout an
  *   agent's home uses), so the refresh lands in that file and nothing else is written beside it. Codex refresh tokens
- *   are single-use: a sign-in a running agent or room uses is not refreshed here (its use keeps it alive anyway) — except
- *   (M-4240 S2, decided in fleet-manager.ts keepAliveRefreshInUse) when its usage row reads the login rejected or expired,
- *   every user is a running agent that is idle, and codex is ≥ 0.169.0: measured to reload a login refreshed on disk at
- *   its next 401 and never spend the refresh token used here (scripts/manual/signin-keepalive/codex-reload.mjs).
+ *   are single-use: a sign-in a running agent or room uses is not refreshed here (its use keeps it alive anyway).
  *
  * - Antigravity (AGEND-119): `agy models` renews the access token (an hour) by itself when it is within about five minutes of expiry or past it (measured with a planted copy of a token file: 8 minutes left
  *   → untouched, 3 minutes left → renewed to 60, expired → renewed to 60), and prints "Please sign in" with exit 1 when the login can no longer be used. Whether it renewed is read back from the token
@@ -36,6 +33,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, unlinkSync
 import { join } from "node:path";
 import { spawn } from "./child-process.js";
 import { parseClaudeAuthStatus } from "./claude-auth-status.js";
+import { bindLogin } from "./usage/codex-generation.js";
+import { codexLocation, reserveCodexProcess } from "./codex-holders.js";
 import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
 import { isCredentialProfileName } from "./backend/credential-profile.js";
 import { hostIds, type HostCliWith } from "./cli-registry.js";
@@ -289,7 +288,7 @@ export interface KeepAliveRunners {
   /** M-4298: `claude auth logout` in a usage-only sign-in's own dir (its Disconnect). Absent from a test's fake runners. */
   claudeLogout?(configDir: string, cwd: string, signal: AbortSignal): Promise<{ code: number | null }>;
   /** `codex app-server` → initialize → `account/read {refreshToken:true}`, CODEX_HOME = `runHome`. */
-  codexRefresh(runHome: string, signal: AbortSignal): Promise<CodexRefreshRun>;
+  codexRefresh(runHome: string, signal: AbortSignal, beforeExchange?: () => void, onSpawn?: (pid: number | undefined) => void): Promise<CodexRefreshRun>;
   /** `agy [--app_data_dir <folder>] models` (a named account's launch: its arguments and the variables that keep its sign-in in its own file; none for the default sign-in). Lists models; no prompt, no model call. */
   antigravityModels(launch: { args: readonly string[]; env: Record<string, string> } | null, cwd: string, signal: AbortSignal): Promise<AntigravityModelsRun>;
 }
@@ -363,11 +362,12 @@ export function makeRunners(bin: { claude: string; codex: string; agy?: string }
     { env: runEnv(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}), cwd, timeoutMs: FALLBACK_TIMEOUT_MS, signal });
     return { code: r.code };
   },
-  async codexRefresh(runHome, signal) {
+  async codexRefresh(runHome, signal, beforeExchange, onSpawn) {
     if (signal.aborted) return { answered: false, accountNull: false };
     let child: Child;
     try { child = spawn(bin.codex, ["app-server"], { env: runEnv({ CODEX_HOME: runHome }), cwd: runHome, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }); } catch { return { answered: false, accountNull: false }; }
     const w = watchChild(child);
+    let sent = false;
     let buf = "", answered = false, accountNull = false, grace: NodeJS.Timeout | null = null, ended = false;
     // #3313 review r2: once stopped (withdrawn, stopped, or past its deadline) nothing more is sent — a late answer to
     // `initialize` never starts the refresh — and the process is still owned until it exits.
@@ -383,12 +383,18 @@ export function makeRunners(bin: { claude: string; codex: string; agy?: string }
       while ((i = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
         let m: any; try { m = JSON.parse(line); } catch { continue; }
-        if (m?.id === 1) { send({ method: "initialized" }); send({ id: 2, method: "account/read", params: { refreshToken: true } }); }
-        else if (m?.id === 2 && !ended) { answered = !m.error; accountNull = !m.error && m.result?.account === null; finish(); }
+        if (m?.id === 1 && !sent && !ended && !signal.aborted) {
+          if (m.error) { end(); return; }
+          sent = true;
+          try { beforeExchange?.(); } catch { end(); return; }
+          send({ method: "initialized" });
+          send({ id: 2, method: "account/read", params: { refreshToken: true } });
+        } else if (m?.id === 2 && sent && !ended) { answered = !m.error; accountNull = !m.error && m.result?.account === null; finish(); }
       }
     });
     const timer = setTimeout(end, CODEX_TIMEOUT_MS); timer.unref?.();
     signal.addEventListener("abort", end, { once: true });
+    try { onSpawn?.(child.pid); } catch { end(); }
     send({ id: 1, method: "initialize", params: { clientInfo: { name: "agend-signin-keepalive", version: "1" } } });
     try { await w.exited; } finally { clearTimeout(timer); if (grace) clearTimeout(grace); signal.removeEventListener("abort", end); }
     return { answered, accountNull };
@@ -398,11 +404,7 @@ export const realRunners: KeepAliveRunners = makeRunners({ claude: "claude", cod
 
 // ── The service ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * A run's hold. `rejected` (M-4240 S2): admitted because the sign-in's usage reads its login rejected or expired — a
- * Codex run then refreshes even when the file's dates say it is not due (a token the server revoked is still unexpired).
- */
-export interface KeepAliveHold { release(): void; rejected?: true }
+export interface KeepAliveHold { release(): void }
 
 export interface KeepAliveDeps {
   dataDir: string;
@@ -637,7 +639,7 @@ export class SignInKeepAlive {
         };
         this.inFlight = { key, controller };
         try {
-          record = await this.runOne(e, home, now, wanted, controller.signal, opts.force === true, hold.rejected === true);
+          record = await this.runOne(e, home, now, wanted, controller.signal, opts.force === true);
           wanted();
         } catch (err) {
           if (err instanceof Withdrawn) continue;                // withdrawn: nothing more, nothing recorded
@@ -670,11 +672,11 @@ export class SignInKeepAlive {
   }
 
   /** One sign-in's run, by its CLI (behaviour keyed by the registry's `host.keepAlive` ids: the compiler stops here when a CLI gains the capability). */
-  private runOne(e: KeepAliveEntry, home: string, now: number, wanted: (fallback?: boolean) => void, signal: AbortSignal, force: boolean, rejected = false): Promise<KeepAliveRecord> {
+  private runOne(e: KeepAliveEntry, home: string, now: number, wanted: (fallback?: boolean) => void, signal: AbortSignal, force: boolean): Promise<KeepAliveRecord> {
     switch (e.backend) {
       case "claude-code": return this.runClaude(e, home, now, wanted, signal);
       case "antigravity": return this.runAntigravity(e, home, now, wanted, signal, force);
-      case "codex": return this.runCodex(e, home, now, wanted, signal, rejected);
+      case "codex": return this.runCodex(e, home, now, wanted, signal);
     }
   }
 
@@ -728,7 +730,7 @@ export class SignInKeepAlive {
     return nextRecord(e.record, f.code === null ? "transient" : "not_renewed", now, dates(last));
   }
 
-  private async runCodex(e: KeepAliveEntry, home: string, now: number, wanted: () => void, signal: AbortSignal, rejected = false): Promise<KeepAliveRecord> {
+  private async runCodex(e: KeepAliveEntry, home: string, now: number, wanted: () => void, signal: AbortSignal): Promise<KeepAliveRecord> {
     const authJson = join(home, "auth.json");
     const before = readCodexMeta(authJson);
     const facts = (m: CodexMeta): Partial<KeepAliveRecord> => m.state === "ok" ? { ...(m.lastRefresh ? { lastRefresh: m.lastRefresh } : {}), ...(m.accessExp ? { expiresAt: m.accessExp } : {}), ...(m.planType ? { planType: m.planType } : {}) } : {};
@@ -739,19 +741,50 @@ export class SignInKeepAlive {
     // Only a real file is refreshed through the link (a link would be replaced by a copy elsewhere, or point anywhere).
     let st; try { st = lstatSync(authJson); } catch { return nextRecord(e.record, "transient", now); }
     if (!st.isFile()) return nextRecord(e.record, "unsupported", now, facts(before));
-    if (!rejected && !codexDue(before, now)) return nextRecord(e.record, "not_needed", now, facts(before));   // #4965 review: a rejected login is due whatever its dates
+    if (!codexDue(before, now)) return nextRecord(e.record, "not_needed", now, facts(before));
     wanted();
     const runHome = this.workDir("codex-home"), link = join(runHome, "auth.json");
-    // The scratch home: this sign-in's auth.json linked in, codex told to keep it in that file (never a keyring).
-    writeFileSync(join(runHome, "config.toml"), 'cli_auth_credentials_store = "file"\n', { mode: 0o600 });
-    try { unlinkSync(link); } catch { /* none */ }
-    symlinkSync(authJson, link);
+    const location = codexLocation(home);
+    // Keep only login location and renewal date. If an exchange was sent but
+    // the file never advanced, even a nonempty response is unsafe to retry.
+    const pending = join(runHome, "pending.json");
+    const attempts: Record<string, number | null> = existsSync(pending)
+      ? JSON.parse(readFileSync(pending, "utf8")) : {};
+    if (attempts[location] === (before.lastRefresh ?? null)) {
+      return nextRecord(e.record, e.record?.outcome === "needs_sign_in" ? "needs_sign_in" : "transient", now, facts(before));
+    }
+    const current = bindLogin(authJson, readFileSync(authJson));
+    const checked = readCodexMeta(authJson);
+    if (checked.state !== "ok" || !checked.hasRefresh || checked.lastRefresh !== before.lastRefresh || !codexDue(checked, now))
+      return nextRecord(e.record, "transient", now);
+    const receipt = reserveCodexProcess(this.deps.dataDir, location, true);
     let r: CodexRefreshRun;
-    // The link goes only once the app-server has exited (the runner resolves no sooner).
-    try { r = await this.runners.codexRefresh(runHome, signal); }
-    finally { try { unlinkSync(link); } catch { /* gone */ } }
+    let after: CodexMeta;
+    let running = false;
+    try {
+      writeFileSync(join(runHome, "config.toml"), 'cli_auth_credentials_store = "file"\n', { mode: 0o600 });
+      try { unlinkSync(link); } catch { /* none */ }
+      symlinkSync(authJson, link);
+      running = true;
+      r = await this.runners.codexRefresh(runHome, signal, () => {
+        wanted();
+        if (!current() || codexLocation(home) !== location) throw new Withdrawn();
+        attempts[location] = before.lastRefresh ?? null;
+        writeFileAtomic(pending, JSON.stringify(attempts));
+      }, receipt.started);
+      running = false; // the runner only resolves on confirmed exit
+      after = readCodexMeta(authJson);
+      if (after.state === "ok" && after.lastRefresh !== before.lastRefresh) {
+        delete attempts[location];
+        writeFileAtomic(pending, JSON.stringify(attempts));
+      }
+    } finally {
+      if (!running) {
+        try { unlinkSync(link); } catch { /* gone */ }
+        receipt.exited();
+      }
+    }
     wanted();
-    const after = readCodexMeta(authJson);
     if (after.state === "ok" && after.lastRefresh !== undefined && (before.lastRefresh === undefined || after.lastRefresh > before.lastRefresh)) return nextRecord(e.record, "refreshed", now, facts(after));
     if (after.state === "missing") return nextRecord(e.record, "needs_sign_in", now);
     if (r.answered && r.accountNull) return nextRecord(e.record, "needs_sign_in", now, facts(after));

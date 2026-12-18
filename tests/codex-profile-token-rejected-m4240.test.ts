@@ -1,6 +1,6 @@
 // M-4240 / #5381: only local token expiry warrants login instructions. A refusal to read usage
 // does not establish that the login stopped working for model requests.
-import { setUsageLastGoodFileForTests, onUsageSnapshot, getUsageSnapshot, rejectedUsageProviderIds, usagePayloadForKeys, setUsageFetcherForTests, usageReadsRejected } from "../src/usage/usage-api.js";
+import { setUsageLastGoodFileForTests, onUsageSnapshot, getUsageSnapshot, usagePayloadForKeys, setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import type { ProviderUsage } from "../src/usage/providers.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { utimesSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("Codex usage failures and login expiry", () => {
-  it.each([401, 403])("HTTP %i gives recovery advice without expiry, only 401 requests guarded refresh", async status => {
+  it.each([401, 403])("HTTP %i gives recovery advice without declaring expiry", async status => {
     vi.useFakeTimers();
     const request = vi.fn().mockResolvedValue({ ok: false, status });
     vi.stubGlobal("fetch", request);
@@ -50,7 +50,6 @@ describe("Codex usage failures and login expiry", () => {
       expect(failure.error).toContain(profile ? "send it a message" : "Run `codex`");
       expect(failure.error?.includes("Reconnect")).toBe(!!profile);
       expect(failure.error).not.toMatch(/expired|rejected/i);
-      const due = status === 401;
       expect(readFileSync(path)).toEqual(before);
       let next = failure;
       setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [next] }));
@@ -58,8 +57,6 @@ describe("Codex usage failures and login expiry", () => {
       expect(cold.providers[0]).toMatchObject(failure);
       expect(usagePayloadForKeys(cold, 3).providers[0]?.errorI18n).toBeUndefined();
       expect(usagePayloadForKeys(cold, 4).providers[0]?.errorI18n?.key).toBe(key);
-      expect(rejectedUsageProviderIds(cold)).toEqual(due ? [id] : []);
-      expect(usageReadsRejected(id)).toBe(due);
       vi.advanceTimersByTime(600_000);
       next = { id, name: "Codex", status: "ok", metrics: [{ type: "percent", label: "Session", used: 32 }] };
       await getUsageSnapshot();
@@ -71,12 +68,9 @@ describe("Codex usage failures and login expiry", () => {
       expect(usagePayloadForKeys(cached, 3).providers[0]?.hintI18n).toBeUndefined();
       expect(usagePayloadForKeys(cached, 3).providers[0]?.hint).toBe(failure.error);
       expect(usagePayloadForKeys(cached, 4).providers[0]?.hintI18n?.key).toBe(key);
-      expect(rejectedUsageProviderIds(cached)).toEqual(due ? [id] : []);
-      expect(usageReadsRejected(id)).toBe(due);
       vi.advanceTimersByTime(600_000);
       next = { id, name: "Codex", status: "ok", metrics: [{ type: "percent", label: "Session", used: 33 }] };
-      expect(rejectedUsageProviderIds(await getUsageSnapshot())).toEqual([]);
-      expect(usageReadsRejected(id)).toBe(false);
+      expect((await getUsageSnapshot()).providers[0]?.stale).toBeUndefined();
     }
     expect(request).toHaveBeenCalledTimes(2);
   });
@@ -86,9 +80,13 @@ describe("Codex usage failures and login expiry", () => {
       id: "claude", name: "Claude", status: "error", metrics: [],
       error: "Usage request failed (HTTP 401).", errorI18n: { key: "usage.error.http", args: [401] },
     };
-    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
-    expect(rejectedUsageProviderIds(await getUsageSnapshot())).toEqual([row.id]);
-    expect(usageReadsRejected(row.id)).toBe(true);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let next: ProviderUsage = { ...row, status: "ok", metrics: [{ type: "percent", label: "Session", used: 10 }] };
+    setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [next] }));
+    await getUsageSnapshot();
+    next = row;
+    vi.setSystemTime(Date.now() + 600_000);
+    expect((await getUsageSnapshot()).providers[0]?.staleCause).toBe("expired");
   });
 
   it("a profile's expired access token: the same fix, and the request isn't made", async () => {
@@ -97,8 +95,6 @@ describe("Codex usage failures and login expiry", () => {
     const r = await fetchCodexUsage(login(past()));
     expect(r).toMatchObject({ status: "error", errorI18n: { key: "usage.error.codex_profile_token_expired" } });
     expect(r.error).not.toContain("`codex`");
-    expect(rejectedUsageProviderIds({ fetchedAt: new Date().toISOString(),
-      providers: [{ id: "codex:work", name: "Codex", ...r }] })).toEqual(["codex:work"]);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -106,8 +102,6 @@ describe("Codex usage failures and login expiry", () => {
     process.env.CODEX_HOME = login(past());
     const row = await fetchCodexUsage();
     expect(row).toMatchObject({ errorI18n: { key: "usage.error.codex_token_expired" } });
-    expect(rejectedUsageProviderIds({ fetchedAt: new Date().toISOString(),
-      providers: [{ id: "codex", name: "Codex", ...row }] })).toEqual(["codex"]);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -144,7 +138,6 @@ it.each([401, 403, 200])("discards a late HTTP %i even at identical file time", 
     setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
     expect((await getUsageSnapshot(true)).providers).toEqual([]);
     expect(observer.mock.calls.flatMap(([p]) => p.providers)).toEqual([]);
-    expect(usageReadsRejected("codex")).toBe(false);
   } finally { stop(); }
 });
 
@@ -153,28 +146,25 @@ it("rechecks cached expiry before a decision, without exposing a generation", as
   const row = { id: "codex", name: "Codex", ...await fetchCodexUsage(home) };
   setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
   const snapshot = await getUsageSnapshot();
-  expect(usageReadsRejected("codex")).toBe(true);
+  expect(snapshot.providers[0]?.errorI18n?.key).toBe("usage.error.codex_profile_token_expired");
   expect(JSON.stringify(snapshot)).not.toMatch(/loginCurrent|acct|access_token|[a-f0-9]{64}/);
   writeFileSync(join(home, "auth.json"), "{}");
-  expect(usageReadsRejected("codex")).toBe(false);
-  expect(rejectedUsageProviderIds(snapshot)).toEqual([]);
   expect((await getUsageSnapshot()).providers).toEqual([]);
 });
 
-it("checks the generation again between observers and before using an accepted 401", async () => {
+it("checks the generation again between observers of a 401", async () => {
   const home = login(future());
   const row = { id: "codex", name: "Codex", ...await fetchCodexUsage(home) };
   setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(), providers: [row] }));
   const seen: string[][] = [];
   const first = onUsageSnapshot(p => {
-    seen.push(rejectedUsageProviderIds(p));
+    seen.push(p.providers.map(row => row.id));
     writeFileSync(join(home, "auth.json"), "{}");
   });
-  const second = onUsageSnapshot(p => seen.push(rejectedUsageProviderIds(p)));
+  const second = onUsageSnapshot(p => seen.push(p.providers.map(row => row.id)));
   try {
     expect((await getUsageSnapshot()).providers).toEqual([]);
     expect(seen).toEqual([["codex"], []]);
-    expect(usageReadsRejected("codex")).toBe(false);
   } finally { first(); second(); }
 });
 
@@ -192,7 +182,6 @@ it("does not merge a previous login's successful plan or numbers into the next r
   const [row] = (await getUsageSnapshot()).providers;
   expect(row).toMatchObject({ status: "error", metrics: [] });
   expect(row?.plan).toBeUndefined();
-  expect(usageReadsRejected("codex")).toBe(true);
 });
 
 it("keeps only other providers' last readings across restart, even with a legacy Codex file", async () => {

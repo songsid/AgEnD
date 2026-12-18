@@ -110,11 +110,8 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
-// A 401 remains a signal only for the login that made the request.
-export const codexUsage401 = Symbol("codexUsage401");
 
 export interface ProviderUsage {
-  [codexUsage401]?: true;
   [loginCurrent]?: () => boolean;
   [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
@@ -1436,7 +1433,6 @@ async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: num
       status: "error", metrics: [],
       error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
       errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
-      ...(res.status === 401 ? { [codexUsage401]: true as const } : {}),
     };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };

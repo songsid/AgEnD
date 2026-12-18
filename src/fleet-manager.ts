@@ -129,7 +129,8 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { usageRefreshContext, onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
+import { codexLocation, codexProcessHeld, reserveCodexProcess } from "./codex-holders.js";
+import { usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -269,7 +270,7 @@ import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, load
 import { EventLog } from "./event-log.js";
 import { binaryProbe, PROBE_DEADLINE_MS } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
-import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
+import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
 import { OutboxOpenError } from "./outbox-open-error.js";
 import { AdapterWorld } from "./adapter-world.js";
@@ -1406,10 +1407,6 @@ interface RequestContextModes {
  publish(ready:()=>boolean):import("./request-context-installation.js").RequestContextInstallationState;
 }
 
-/** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
-const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
-/** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
-const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
@@ -12740,14 +12737,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return true;
   }
 
-  /** #4965 review F1: a keep-alive run refreshing this agent's in-use sign-in: its deliveries wait until the run ends. */
-  private async holdDeliveryForKeepAlive(instanceName: string): Promise<void> {
-    const run = this.keepAliveHeldAgents?.get(instanceName);
-    if (!run) return;
-    this.logger.info({ instanceName }, "Delivery held while Keep connection alive refreshes this agent's sign-in");
-    await run;
-  }
-
   private async holdDeliveryForStorm(instanceName: string, deliveryEpoch: number): Promise<void> {
     if (!this.stormWindow.isDeliveryHeld(instanceName)) return;
     this.logger.warn({ instanceName, deliveryEpoch }, "Delivery held during tmux server recovery");
@@ -12796,9 +12785,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     beforeInput?: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent),requestPayloadContinuations.get(payload))) return false;
-    // #4965 review F1: both delivery paths (idle-gated and direct) end here. A synchronous check first: no extra await on
-    // the ordinary path (and a fleet object built without this field, as some tests do, holds nothing).
-    if (this.keepAliveHeldAgents?.has(instanceName)) await this.holdDeliveryForKeepAlive(instanceName);
     if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
     const queued = this.ipcWaitTails.get(instanceName);
     if (!queued) {
@@ -28930,11 +28916,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private startSignInKeepAlive(): void {
     this.keepAliveService().start();
     this.startUsageSigninKeeper();
-    // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
-    // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
-    // "in_use", so a row that stays rejected does not start it again until its daily look.
-    // M-4295: a look that keepAliveRefreshInUse refuses leaves the outcome "in_use", and snapshots come about once a
-    // minute: one look per sign-in per KEEPALIVE_REJECTED_LOOK_MS while its row stays rejected, not one per snapshot.
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
@@ -28948,37 +28929,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a refused usage read failed"));
           }
         }
-        const pid = usageProviderIdForBackend("codex"); if (!pid) return;
-        const rejected = new Set(rejectedUsageProviderIds(payload));
-        const now = performance.now();
-        for (const e of ka.list()) {
-          if (e.backend !== "codex") continue;
-          const key = this.credentialKey(e.backend, e.profile);
-          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) { this.keepAliveRejectedLooks.delete(key); continue; }
-          if (!e.enabled || e.record?.outcome !== "in_use") continue;
-          const last = this.keepAliveRejectedLooks.get(key);
-          if (last !== undefined && now - last < KEEPALIVE_REJECTED_LOOK_MS) continue;
-          this.keepAliveRejectedLooks.set(key, now);
-          ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
-        }
       } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
     });
   }
   private stopKeepAliveUsageObserver: (() => void) | null = null;
-  /** M-4295: when (performance.now()) the observer last looked at a rejected in-use sign-in, by credentialKey. */
-  private readonly keepAliveRejectedLooks = new Map<string, number>();
-
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
    * admitCredentialUse) from the configuration it launched with — never re-resolved against today's defaults. An entry
    * whose start ended without a daemon, or whose daemon is gone, is dropped when next read.
    */
   // M-2825 review: with the sign-in as launched (backend, profile as written) — what is in use until the agent restarts.
-  private readonly credentialLeases = new Map<string, { key: string; starting: boolean; backend?: string; profile?: string | null }>();
+  private readonly credentialLeases = new Map<string, { key: string; location?: string; starting: boolean; backend?: string; profile?: string | null }>();
   /** #3292 review: Keep sign-in alive runs in flight, by sign-in: a start on that sign-in waits for its end. */
   private readonly keepAliveRenewing = new Map<string, Promise<void>>();
-  /** #4965 review F1: agents whose deliveries wait for a keep-alive run admitted on their in-use sign-in (name → the run's life). */
-  private readonly keepAliveHeldAgents = new Map<string, Promise<void>>();
+  // A second admission with the same name cannot retire an earlier start.
+  private readonly codexStarts = new Set<{ location: string }>();
+  private renewalKey(backend: string, profile: string | null): string {
+    if (backend !== "codex") return this.credentialKey(backend, profile);
+    const home = profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)!.sharedRoot();
+    return codexLocation(home);
+  }
   private credentialKey(backend: string, profile: string | null): string { return `${backend}\0${(profile ?? "").toLowerCase()}`; }
 
   /**
@@ -28996,7 +28966,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #3313 review r2: failed starts whose CLI was not proven gone keep holding their sign-in (across a retry of the same
    * agent too) until a check finds it ended.
    */
-  private readonly credentialOrphans = new Map<symbol, { key: string; ended: () => Promise<boolean>; backend?: string; profile?: string | null }>();
+  private readonly credentialOrphans = new Map<symbol, { key: string; location?: string; ended: () => Promise<boolean>; backend?: string; profile?: string | null }>();
   private orphanCheck: Promise<void> | null = null;
   private recheckCredentialOrphans(): void {
     if (this.orphanCheck || !this.credentialOrphans.size) return;
@@ -29014,23 +28984,35 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * read again after every wait; `current(config)` lets the start check, with no await before it builds its Daemon,
    * that the config still names that sign-in (a save may have changed it meanwhile: then it asks again).
    */
-  async admitCredentialUse(name: string, config: InstanceConfig, backend: string, assertCurrent: () => void): Promise<{ published(): void; release(): void; current(config: InstanceConfig): boolean; unknownEnd(ended: () => Promise<boolean>): void } | null> {
+  async admitCredentialUse(name: string, config: InstanceConfig, backend: string, assertCurrent: () => void): Promise<import("./instance-lifecycle.js").CredentialHold | null> {
     if (!isKeepAliveBackend(backend) || isWindowsInstance(config)) return null;
     let key = this.launchCredentialKey(config, backend);
+    let location: string;
     for(;;){
-      const waiting=this.claudeCredentialChanges?.get(key)??this.keepAliveRenewing.get(key);
+      location = this.renewalKey(backend, this.launchCredentialProfile(config, backend));
+      const waiting=this.claudeCredentialChanges?.get(key)??this.keepAliveRenewing.get(location);
       if(!waiting)break;
       await waiting;assertCurrent();key=this.launchCredentialKey(config,backend);
     }
-    const lease = { key, starting: true, backend, profile: this.launchCredentialProfile(config, backend) };
+    const guard = () => {
+      if (this.keepAliveRenewing.has(location) || codexProcessHeld(this.dataDir, location, true))
+        throw Error("Codex sign-in renewal has not exited");
+    };
+    if (backend === "codex") guard();
+    const lease = { key, location, starting: true, backend, profile: this.launchCredentialProfile(config, backend) };
+    if (backend === "codex") this.codexStarts.add(lease);
     this.credentialLeases.set(name, lease);
-    const drop = () => { if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
+    const drop = () => { this.codexStarts.delete(lease); if (this.credentialLeases.get(name) === lease) this.credentialLeases.delete(name); };
     return {
-      published: () => { lease.starting = false; },
+      reserveProcess: backend === "codex" ? () => {
+        guard();
+        return reserveCodexProcess(this.dataDir, location);
+      } : undefined,
+      published: () => { lease.starting = false; this.codexStarts.delete(lease); },
       release: drop,
       current: c => this.launchCredentialKey(c, backend) === key,
       // A failed start whose CLI may still run: the sign-in stays held (by itself, not by the agent's name) until it is seen gone.
-      unknownEnd: ended => { drop(); this.credentialOrphans.set(Symbol(name), { key, ended, backend, profile: lease.profile }); this.recheckCredentialOrphans(); },
+      unknownEnd: ended => { drop(); this.credentialOrphans.set(Symbol(name), { key, location, ended, backend, profile: lease.profile }); this.recheckCredentialOrphans(); },
     };
   }
 
@@ -29048,13 +29030,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private keepAliveUsers(backend: string, profile: string | null): string[] | "other" | null {
     const key = this.credentialKey(backend, profile);
-    for (const o of this.credentialOrphans.values()) if (o.key === key) { this.recheckCredentialOrphans(); return "other"; }
+    const location = this.renewalKey(backend, profile);
+    if (backend === "codex" && ([...this.codexStarts].some(s => s.location === location) || codexProcessHeld(this.dataDir, location))) return "other";
+    for (const o of this.credentialOrphans.values()) if (o.key === key || o.location === location) { this.recheckCredentialOrphans(); return "other"; }
     const agents: string[] = [];
     for (const [name, lease] of [...this.credentialLeases]) {
       if (!lease.starting && !this.daemons?.has(name)) { this.credentialLeases.delete(name); continue; }
-      if (lease.key === key) { if (lease.starting) return "other"; agents.push(name); }
+      if (lease.key === key || lease.location === location) { if (lease.starting) return "other"; agents.push(name); }
     }
-    const same = (p: string | null | undefined) => profile === null ? !p : !!p && p.toLowerCase() === profile.toLowerCase();
+    const same = (p: string | null | undefined) => (profile === null ? !p : !!p && p.toLowerCase() === profile.toLowerCase())
+      || (backend === "codex" && this.renewalKey(backend, p ?? null) === location);
     const defaults = this.fleetConfig?.defaults, defaultBackend = defaults?.backend ?? "claude-code";
     // A running agent with no record (started some other way): only its own setting is trusted; none names an account, so it may be on any.
     for (const [name, daemon] of this.daemons ?? []) {
@@ -29077,21 +29062,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if ((this.loginController?.signingIn(backend, profile) ?? false) || (profile !== null && (this.profileSignInsInstance?.signingIn(backend, profile) ?? false))) return "other";   // #3212: the dashboard's structured sign-in of a named account counts too
     return agents.length ? agents : null;
-  }
-
-  /**
-   * M-4240 S2: a Codex sign-in in use may still be refreshed by keep-alive when its usage row reads the login rejected or
-   * expired, every user is a running agent that is idle, and the installed codex picks a refreshed login up from disk:
-   * measured on codex 0.169.0 (scripts/manual/signin-keepalive/codex-reload.mjs) — a running agent reloads auth.json on its
-   * next 401 and never spends the refresh token keep-alive used. Never Claude Code or Antigravity, never a row that reads OK.
-   */
-  private keepAliveRefreshInUse(backend: string, profile: string | null): boolean {
-    if (backend !== "codex") return false;
-    if (!versionAtLeast(this.backendAvailabilityRows().find(row => row.backend === "codex")?.version, CODEX_RELOADS_LOGIN_ON_401)) return false;
-    const pid = usageProviderIdForBackend(backend);
-    if (!pid || !usageReadsRejected(profile ? `${pid}:${profile}` : pid)) return false;
-    const users = this.keepAliveUsers(backend, profile);
-    return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
   }
 
   /**
@@ -29143,33 +29113,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private acquireKeepAliveRun(backend: string, profile: string | null): import("./signin-keepalive.js").KeepAliveHold | "in_use" | "busy" {
     if (backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,profile))return "in_use";
-    // M-4240 S2: in use, admitted only by keepAliveRefreshInUse — its idle agents, judged once here, are held below.
-    let heldAgents: string[] = [];
-    if (this.keepAliveInUse(backend, profile)) {
-      if (!this.keepAliveRefreshInUse(backend, profile)) return "in_use";
-      const users = this.keepAliveUsers(backend, profile);
-      if (!Array.isArray(users)) return "in_use";
-      heldAgents = users;
-    }
+    if (this.keepAliveInUse(backend, profile)) return "in_use";
     const claim = this.loginWindow.tryClaim("keepalive", backend);
     if (!claim) return "busy";
-    const key = this.credentialKey(backend, profile);
+    const key = this.renewalKey(backend, profile);
     let finished!: () => void;
     const life = new Promise<void>(r => { finished = r; });
     this.keepAliveRenewing.set(key, life);
     this.accountWriters.add(life);
-    // #4965 review F1: a turn on one of them during the run could refresh with the token this run spends. Deliveries to
-    // them wait for the run (sendWhenConnected → holdDeliveryForKeepAlive), which its own timeout bounds.
-    for (const name of heldAgents) this.keepAliveHeldAgents.set(name, life);
     let released = false;
     return {
-      ...(heldAgents.length ? { rejected: true as const } : {}),   // admitted by keepAliveRefreshInUse: refresh whatever the file's dates say
       release: () => {
         if (released) return;
         released = true;
         this.loginWindow.release(claim);
         if (this.keepAliveRenewing.get(key) === life) this.keepAliveRenewing.delete(key);
-        for (const name of heldAgents) if (this.keepAliveHeldAgents.get(name) === life) this.keepAliveHeldAgents.delete(name);
         this.accountWriters.delete(life);
         finished();
       },
