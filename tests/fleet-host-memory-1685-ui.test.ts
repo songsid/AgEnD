@@ -12,7 +12,7 @@ beforeAll(async () => {
   const base = installDom({ storage: { agend_tour_done: "1" } });
   (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => [], text: async () => "[]" });
   // @ts-expect-error — a JS module of the app, with no types
-  fleet = await import("../src/ui/panel-fleet.js");
+  fleet = await import("../src/ui/shared/app-shell.js");
   store = await import("/assets/app-store.js");
   base.restore();
 });
@@ -24,17 +24,17 @@ async function fleetPage(hostMemory: unknown, lang = "en") {
   (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => [], text: async () => "[]" });
   (await import("/assets/app-i18n.js")).setLang(lang);
   store.applyStatus({ instances: [], uptime: 1, ...(hostMemory === undefined ? {} : { host_memory: hostMemory }) });
-  await pg.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
+  await pg.mount(h(fleet.NoticeStack, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
   await settle(4);
   return pg;
 }
-const indicator = (pg: AppPage) => pg.root.querySelector(".p-fleet .host-mem");
+const indicator = (pg: AppPage) => pg.root.querySelector(".notice-stack .host-mem");
 
 describe("#1685: the Fleet page shows host memory pressure", () => {
   it.each([
     ["elevated", "warn", "Host memory pressure: elevated — new agents start one at a time, at least 5 s apart"],
     ["critical", "bad", "Host memory pressure: critical — new agents wait for memory to recover"],
-  ])("%s: a status line in the header", async (level, dot, text) => {
+  ])("%s: a status line above the header", async (level, dot, text) => {
     const pg = await fleetPage(level);
     expect(indicator(pg)?.querySelector(".notice-detail")?.textContent).toBe(text);
     expect(indicator(pg)?.querySelector(".dot")?.classList.contains(dot)).toBe(true);

@@ -54,6 +54,25 @@ const press = async (label: string, yes?: boolean) => {
 };
 
 describe("M-2738: the update line", () => {
+  it("groups update, Fleet memory and connection above the page in that order", async () => {
+    answer = r => r.url === "/ui/update" ? { body: ADMIN() } : undefined;
+    const { appStore } = await import("/assets/app-store.js");
+    const old = appStore.get();
+    await mountShell();
+    try {
+      appStore.set({ hostMemory: "critical", hydration: "failed" });
+      await settle(4);
+      const stack = p.root.querySelector(".main .notice-stack");
+      expect([...stack.children].slice(0, 3).map(el => el.className)).toEqual([
+        expect.stringContaining("update-line"), expect.stringContaining("host-mem"), expect.stringContaining("conn"),
+      ]);
+      expect(p.root.querySelectorAll(".host-mem")).toHaveLength(1);
+      expect(p.root.querySelector(".panel .top-notice")).toBeNull();
+    } finally {
+      appStore.set({ hostMemory: old.hostMemory, hydration: old.hydration });
+    }
+  });
+
   it("an admin sees the new version; Update now asks once (Cancel starts nothing), then starts with a key and the literal", async () => {
     answer = r => (r.url === "/ui/update" ? { body: ADMIN() } : r.url === "/ui/update/start" ? { status: 202, body: { started: true } } : undefined);
     await mountShell();

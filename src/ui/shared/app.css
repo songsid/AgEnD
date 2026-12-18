@@ -1702,7 +1702,7 @@ img.amb-p { object-fit: contain; }
 .s-css-list code { overflow-wrap: anywhere; }
 .s-owner-css h4 { margin: var(--s-2) 0 0; font-size: var(--fs-sm); }
 /* #1629 r4 §3: keep-or-revert after saving custom CSS — on every page, above everything but dialogs' scrim. */
-.oc-keep { position: fixed; top: var(--s-3); left: 50%; transform: translateX(-50%); z-index: 120; display: flex; align-items: center; gap: var(--s-2);
+.oc-keep { position: fixed; top: max(var(--s-3), env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 120; display: flex; align-items: center; gap: var(--s-2);
   flex-wrap: wrap; max-width: calc(100vw - 32px); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface);
   color: var(--text-1); border: 1px solid var(--border); box-shadow: var(--shadow-2); font-size: var(--fs-sm); }
 .oc-keep-text { display: inline-flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
@@ -1710,7 +1710,7 @@ img.amb-p { object-fit: contain; }
 .oc-keep-left { color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* A phone: one row across the top — the question over the seconds left, then Keep and Revert. */
 @media (max-width: 479px) {
-  .oc-keep { left: var(--s-2); right: var(--s-2); transform: none; max-width: none; flex-wrap: nowrap; }
+  .oc-keep { left: max(var(--s-2), env(safe-area-inset-left)); right: max(var(--s-2), env(safe-area-inset-right)); transform: none; max-width: none; flex-wrap: nowrap; }
   .oc-keep-text { flex: 1; flex-direction: column; align-items: flex-start; gap: 0; }
 }
 /* #2299: the toasts are a manual popover (ui-toast.js), so they stand in the top layer above an open dialog's backdrop;
@@ -6144,10 +6144,15 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   justify-content: center; gap: 0 var(--s-2); padding: var(--s-1) var(--s-3);
   line-height: 1.4; font-size: var(--fs-sm); text-align: start; overflow-wrap: anywhere;
 }
-.top-notice.update-line {
-  padding: max(var(--s-1), env(safe-area-inset-top)) max(var(--s-3), env(safe-area-inset-right))
-    var(--s-1) max(var(--s-3), env(safe-area-inset-left));
+/* Apply the top inset once, regardless of which notice appears first. */
+.notice-stack { flex: none; min-width: 0; max-height: 60dvh; overflow: auto; }
+.notice-stack:empty { display: none; }
+.notice-stack > :first-child { padding-top: max(var(--s-1), env(safe-area-inset-top)); }
+.notice-stack > * {
+  padding-left: max(var(--s-3), env(safe-area-inset-left));
+  padding-right: max(var(--s-3), env(safe-area-inset-right));
 }
+.notice-stack:not(:empty) + .panel > .panel-head { padding-top: var(--s-1); }
 .notice-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   max-width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit;
@@ -6166,8 +6171,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .top-notice .update-sub { font-size: inherit; }
 .top-notice .update-words :is(.update-title, .update-sub) { word-break: normal; line-break: strict; }
 .top-notice.bad .notice-trigger { color: var(--danger); }
-.p-fleet .top-notice.host-mem { --fleet-memory-header: 2; display: flex; background: var(--surface); color: var(--text); }
-.p-fleet .top-notice .host-mem-top { white-space: normal; overflow: visible; }
+.notice-stack .host-mem { background: var(--surface); color: var(--text); }
+.notice-stack .host-mem-top { white-space: normal; overflow: visible; }
 @container (max-width: 52rem) {
   .notice-wide { display: none; }
   .notice-small { display: inline; }
@@ -6186,6 +6191,9 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 /* The CSS trial floats above the app. Give its inline container a definite
    width and leave both countdown actions available without expanding. */
+@media (min-width: 480px) {
+  .oc-keep { max-width: calc(100vw - 2 * max(var(--s-4), env(safe-area-inset-left), env(safe-area-inset-right))); }
+}
 .oc-keep .oc-keep-notice { width: min(30rem, 100%); container-type: normal; padding: 0; flex: 1 1 auto; }
 .oc-keep-notice .notice-trigger { flex: 1 1 auto; }
 .oc-keep-notice .notice-detail { display: flex; gap: var(--s-2); justify-content: center; }

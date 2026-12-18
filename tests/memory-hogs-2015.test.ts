@@ -196,7 +196,7 @@ describe("the dashboard: the Fleet header's pressure chip names the largest proc
     const dom = installDom({});
     try {
       // @ts-expect-error — a JS module of the app, with no types
-      const { memoryHogText } = await import("../src/ui/panel-fleet.js");
+      const { memoryHogText } = await import("../src/ui/shared/app-shell.js");
       (await import("/assets/app-i18n.js" as string)).setLang("en");
       expect(TOP_WIRE.map(memoryHogText)).toEqual(["python3 18.1 GB (dev-a)", "node 176 MB (the fleet)", "tmux: server 9 MB (tmux)"]);
     } finally { dom.restore(); }
@@ -236,7 +236,7 @@ describe("the Fleet page's chip, rendered", () => {
     const base = installDom({ storage: { agend_tour_done: "1" } });
     (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => [], text: async () => "[]" });
     // @ts-expect-error — a JS module of the app, with no types
-    const fleetPanel = await import("../src/ui/panel-fleet.js");
+    const fleetPanel = await import("../src/ui/shared/app-shell.js");
     const store: any = await import("/assets/app-store.js" as string);
     base.restore();
     const pg = page({ url: "http://127.0.0.1:19280/ui/fleet/tasks", storage: { agend_tour_done: "1", agend_lang: "en" } });
@@ -244,15 +244,15 @@ describe("the Fleet page's chip, rendered", () => {
       (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => [], text: async () => "[]" });
       (await import("/assets/app-i18n.js" as string)).setLang("en");
       store.applyStatus({ instances: [], uptime: 1, host_memory: "elevated", host_memory_top: [...TOP_WIRE, { name: "<b>x</b>", pid: 9, rssBytes: 1, owner: "other" }] });
-      await pg.mount(h(fleetPanel.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
+      await pg.mount(h(fleetPanel.NoticeStack, { route: { panel: "fleet", tab: "tasks" }, navKey: "fleet:tasks|1|en" }));
       await settle(4);
-      const chip = pg.root.querySelector(".p-fleet .host-mem");
+      const chip = pg.root.querySelector(".notice-stack .host-mem");
       expect(chip.querySelector(".host-mem-top").textContent).toBe("Largest: python3 18.1 GB (dev-a) · node 176 MB (the fleet) · tmux: server 9 MB (tmux)");
       expect(chip.querySelector(".notice-wide").textContent).toBe("High memory use (largest: python3 18.1 GB · dev-a). Agents start one at a time.");
       expect(chip.querySelector(".notice-detail").textContent.startsWith("Host memory pressure: elevated — new agents start one at a time, at least 5 s apart")).toBe(true);
       store.applyStatus({ instances: [], uptime: 1, host_memory: null, host_memory_top: TOP_WIRE });
       await settle(4);
-      expect(pg.root.querySelector(".p-fleet .host-mem")).toBeNull();
+      expect(pg.root.querySelector(".notice-stack .host-mem")).toBeNull();
     } finally { await pg.unmount(); pg.restore(); }
   });
 });
