@@ -1,5 +1,3 @@
-import { personLink } from "./hub-person.js";
-import { subjectText } from "./hub-subject-picker.js";
 import {RoomPurposeField,purposeCount} from "./hub-room-purpose.js";
 // Hub rooms, the New room dialog (docs/design/hub-rooms-ux.md section 6), opened from the list's 「＋ 新房間」 row (shown
 // only to people who may start rooms). Name (required, at most 60 characters), members (people, teams, AD groups; I am
@@ -18,7 +16,6 @@ import { choiceText, roomPeopleKinds, roomPeopleText } from "./hub-people-choice
 
 linkRoomsU2Css();
 
-const personLabel = c => html`<span class="hub-room-person-label"><span class="hub-room-person-name" title=${c.name}>${personLink(c.id, c.name)}</span>${c.fromDirectory ? html`<small class="note">${pasteText("directory")}</small>` : null}${c.detail ? html`<small class="note hub-room-person-detail" title=${c.detail}>${c.detail}</small>` : null}</span>`;
 const NAME_MAX = 60;
 const SEARCH_DELAY_MS = 200;
 
@@ -88,11 +85,7 @@ export function RoomPicker({ client, kinds, picked, onChange, placeholder, label
     ${groupNote || note ? html`<p class="note hub-room-picker-note" role="alert">${groupNote || note}</p>` : null}
     ${results && unavailable ? html`<p class="note" role="status">${pasteText("unavailable")}</p>` : null}
     ${results && !failed ? offer.length ? html`<ul class="hub-room-results" role="listbox" aria-label=${label}>${offer.map(c => html`<li key=${keyOf(c)}>
-        ${c.kind === "person" && c.id.includes("/") ? html`
-          <div class="hub-room-person-choice">
-            ${personLabel(c)}
-            <button type="button" role="option" class="btn btn-sm hub-person-choose" aria-label=${subjectText("pick", [c.name, c.detail].filter(Boolean).join(", "))} onClick=${() => pick(c)}>${subjectText("choose")}</button>
-          </div>` : html`<button type="button" role="option" class=${`hub-room-result${c.kind === "agent" ? " hub-room-result-agent" : ""}`} aria-label=${c.kind === "person" ? `${c.name}${c.detail ? `, ${c.detail}` : ""}` : c.kind === "agent" && !c.mine ? hrq("askOwnerLabel", c.owner?.name || "", c.name) : undefined} onClick=${() => { void pick(c); }}>${c.kind === "person" ? html`${personLabel(c)}` : c.kind === "agent" ? html`<span class="hub-room-agent-label"><span class="hub-room-agent-title">${c.name}${c.owner?.name ? html` <small class="note">${c.owner.name}</small>` : null}</span>${c.intro ? html`<small class="note hub-room-agent-intro" title=${c.intro}>${c.intro}</small>` : null}</span> ${!c.mine ? html`<span class="btn btn-sm hub-room-agent-action">${hrq("askOwner", c.owner?.name || "")}</span>` : null}` : c.kind === "group" ? html`<span class="hub-room-group-label" title=${c.name}>${pickLabel(c)} <small class="note hub-kind-tag"><strong>${choiceText("adGroupTag")}</strong></small></span>` : pickLabel(c)}${c.kind !== "agent" && c.intro ? html` <small class="note">${c.intro}</small>` : null}</button>`}</li>`)}</ul>`
+        <button type="button" role="option" class=${`hub-room-result${c.kind === "agent" ? " hub-room-result-agent" : ""}`} aria-label=${c.kind === "person" ? `${c.name}${c.detail ? `, ${c.detail}` : ""}` : c.kind === "agent" && !c.mine ? hrq("askOwnerLabel", c.owner?.name || "", c.name) : undefined} onClick=${() => { void pick(c); }}>${c.kind === "person" ? html`<span class="hub-room-person-label"><span class="hub-room-person-name" title=${c.name}>${c.name}</span>${c.fromDirectory ? html`<small class="note">${pasteText("directory")}</small>` : null}${c.detail ? html`<small class="note hub-room-person-detail" title=${c.detail}>${c.detail}</small>` : null}</span>` : c.kind === "agent" ? html`<span class="hub-room-agent-label"><span class="hub-room-agent-title">${c.name}${c.owner?.name ? html` <small class="note">${c.owner.name}</small>` : null}</span>${c.intro ? html`<small class="note hub-room-agent-intro" title=${c.intro}>${c.intro}</small>` : null}</span> ${!c.mine ? html`<span class="btn btn-sm hub-room-agent-action">${hrq("askOwner", c.owner?.name || "")}</span>` : null}` : c.kind === "group" ? html`<span class="hub-room-group-label" title=${c.name}>${pickLabel(c)} <small class="note hub-kind-tag"><strong>${choiceText("adGroupTag")}</strong></small></span>` : pickLabel(c)}${c.kind !== "agent" && c.intro ? html` <small class="note">${c.intro}</small>` : null}</button></li>`)}</ul>`
       : unavailable ? null : html`<p class="note">${hn("noMatch")}</p>` : null}
     ${q.trim() ? searchHelp : null}
     ${/* M-3975: a pasted list of people, resolved by POST /hub/v1/rooms/candidates; the picked people join the tags like a search pick. */ ""}

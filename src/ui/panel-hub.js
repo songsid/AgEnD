@@ -641,16 +641,16 @@ function directChatChoices(catalog) {
  * M-3565: a room's 「和它一對一對話」 — the viewer's own chat with that agent: the one they have, else one started as 新聊天
  * starts it (their grant for that agent, from the catalog). Resolves to whether it opened; says why not when it did not.
  */
-export async function openDirectChat(member, rooms = [], pathFor = roomPath) {
+export async function openDirectChat(member, rooms = [], pathFor = roomPath, failed = text => toast(text, false)) {
   const id = member && member.id;
   if (!id) return false;
   const have = rooms.find((r) => r && r.kind === "direct" && !r.archived && (r.agent || r.legacy || {}).exposureId === id);
   if (have) { navigate(pathFor(have.id)); return true; }
   const cat = await hubClient().catalog().catch(() => null);
   const it = directChatChoices(cat).find(x => x.exposure.id === id);
-  if (!it) { toast(hw("errNotFound"), false); return false; }
+  if (!it) { failed(hw("errNotFound")); return false; }
   const r = await hubClient().openRoom(it.exposure.id, it.grant?.id);
-  if (!r.ok) { toast(errText(r), false); return false; }
+  if (!r.ok) { failed(errText(r)); return false; }
   await refreshRoomsAfterWrite(); navigate(pathFor(r.room.id));
   return true;
 }
@@ -2018,12 +2018,13 @@ function PersonPage({ params }) {
   const target = params.get("self") === "1" ? { self: true } : personTarget(params.get("person") || params.get("member"), params.get("group"));
   const [data, retry] = useRead(() => target ? hubClient().personPage(target) : Promise.resolve({ ok: false, code: "not-found" }));
   const [opening, setOpening] = useState(false);
+  const [startError, setStartError] = useState("");
   const start = async agent => {
-    setOpening(true);
-    try { if (!await openDirectChat(agent)) await retry(); }
+    setStartError(""); setOpening(true);
+    try { if (!await openDirectChat(agent, [], roomPath, setStartError)) await retry(); }
     finally { setOpening(false); }
   };
-  const chip = (key, yes) => html`<span class=${yes ? "tag ok" : "tag"}>${personText(key)} · ${personText(yes ? "yes" : "no")}</span>`;
+  const chip = (key, yes) => html`<span class=${yes ? "tag ok" : "tag"}>${personText(yes ? key : key + "Off")}</span>`;
   return html`<div class="panel p-hub" data-effect-panel="hub">
     <${PanelHeader} title=${personText("title")} />
     <div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner hub-person-page">
@@ -2038,6 +2039,7 @@ function PersonPage({ params }) {
         </section>
         <section class="card"><div class="hub-card-head"><h3>${personText("ask")}</h3>
           ${data.self ? html`<a class="btn btn-sm" href=${MY_AGENTS_PATH}>${personText("mine")}</a>` : null}</div>
+          ${startError ? html`<p class="err" role="alert">${startError}</p>` : null}
           ${data.agents.length ? html`<div class="hub-rows">${data.agents.map(agent => html`
             <div key=${agent.id} class="hub-row s-row"><${Avatar} name=${agent.name} size="sm" />
               <strong class="hub-row-text">${agent.name}</strong>
