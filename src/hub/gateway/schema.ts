@@ -53,6 +53,17 @@ export const GATEWAY_MIGRATION = Object.freeze({
   }
 });
 
+// M-4795: an owner's answer rules for an external agent (#5496). Owner-only plain text; the version counts every save
+// and clear (0 = never set). Only the owner's settings read and the Gateway's room.ask carry them.
+export const GATEWAY_RULES_MIGRATION = Object.freeze({
+  component: "external-agent-rules", version: 1,
+  up(db: Database.Database) {
+    db.exec(`ALTER TABLE hub_external_agents ADD COLUMN answer_rules TEXT;
+      ALTER TABLE hub_external_agents ADD COLUMN answer_rules_version INTEGER NOT NULL DEFAULT 0;`);
+  }
+});
+export const ANSWER_RULES_LIMIT = 2000;
+
 export function gatewayEnabled(db: Database.Database): boolean {
   return !!db.prepare("SELECT 1 FROM hub_gateway_settings WHERE singleton=1 AND enabled=1").get();
 }

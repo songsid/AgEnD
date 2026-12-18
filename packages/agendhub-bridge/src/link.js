@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import WebSocket from 'ws';
 import {origin,path,refresh} from './oauth.js';
 import {digest} from './journal.js';
+import {validRules} from './drivers/mail.js';
 
 /**
  * @typedef {object} AgentDriver
@@ -137,10 +138,13 @@ export class Link {
   }
   async ask(id,q){
     if(!Number.isSafeInteger(q.expiresAt)||Date.now()>=q.expiresAt||!q.text||typeof q.messageId!=='string')return;
+    // A malformed answerRules is refused before admission rather than delivered without the owner's rules.
+    if(q.answerRules!==undefined&&!validRules(q.answerRules))return;
     const {messageId}=q;
     const {payload}=await this.rpc('authorize.request',{phase:'admit',messageId},id,'authorize.result');
     if(this.closed.signal.aborted||!Number.isSafeInteger(payload.until)||!payload.lease||!payload.ok||payload.messageId!==messageId||payload.until<=Date.now()||!this.agents.has(id))return;
-    if(!this.journal.reserve(id,messageId,q.expiresAt))return;
+    // Record the rules version this delivery carries (never the rules text), apart from the subject.
+    if(!this.journal.reserve(id,messageId,q.expiresAt,q.answerRules?.version??null))return;
     let result;
     try{
       result=await this.driver.deliver(this.agents.get(id).address,q,this.closed.signal);

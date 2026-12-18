@@ -17,6 +17,24 @@ register("hubGateway",{
     "bridgePrivacy": "有人提及 Agent 時，它的 App 會收到問題、房間名稱和傳送者姓名。Hub 無法控制 Agent 在你電腦上做什麼。"
   }
 });
+// M-4795 (#5496): the owner's answer rules for an external agent. Instructions the bridge puts before each question;
+// the Hub can't enforce them, and askers never see them.
+register("hubAnswerRules",{
+  "en": {
+    "label": "Answer rules for {0}",
+    "help": "Your agent reads these before each question from a Hub room. They are instructions to the agent, not enforcement: the Hub only sees the question and the answer, and who may ask and your approval still apply. People who ask can't see them. Up to 2,000 characters.",
+    "saved": "Saved. They apply from the next question.",
+    "cleared": "Cleared. Questions now go without rules.",
+    "stale": "These rules were changed somewhere else. Reload the page and try again."
+  },
+  "zh-TW": {
+    "label": "{0} 的回答規則",
+    "help": "你的 Agent 每次收到 Hub 房間的問題前，會先讀這些規則。這是給 Agent 的指示，不是強制限制。Hub 只看得到問題和回答，誰可以提問和你的核准設定照常有效。提問的人看不到這些規則。最多 2,000 個字元。",
+    "saved": "已儲存，從下一個問題開始套用。",
+    "cleared": "已清除，之後的問題不附規則。",
+    "stale": "這些規則已在其他地方變更。請重新載入頁面後再試一次。"
+  }
+});
 import {hubConnectorPrompt} from "/assets/connector-prompt.js";
 import {SubjectPicker,subjectText} from "./hub-subject-picker.js";
 import {ha} from "./hub-ai-apps-strings.js";
@@ -93,6 +111,23 @@ export function appConnectionDates(connected,lastUsed,now=Date.now()){
  const relative=!Number.isFinite(last)?ha("unknown"):seconds<60?ha("justNow"):seconds<3600?rtf.format(-Math.floor(seconds/60),"minute"):seconds<86400?rtf.format(-Math.floor(seconds/3600),"hour"):rtf.format(-Math.floor(seconds/86400),"day");
  return ha("dates",date,relative);
 }
+/** M-4795: one external agent's answer rules. `version` is the one this editor read; a save from a stale page gets 409.
+ *  No separate Clear (Lumen): emptying the box and saving clears, so a misclick can't wipe stored rules. */
+function AnswerRules({client,scope,agent}){
+ const saved=agent.answerRules||{text:"",version:0},[text,setText]=useState(saved.text),[version,setVersion]=useState(saved.version),[stored,setStored]=useState(saved.text),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client,agent.id);
+ useEffect(()=>{setText(saved.text);setStored(saved.text);setVersion(saved.version);setNote("");},[agent.id,saved.version]);
+ const save=async()=>{if(busy||text===stored)return;const mine=life.current;setBusy(true);setNote("");let out;try{out=await client.saveAnswerRules(scope,agent.id,{text,version});}catch{out={ok:false};}
+  if(mine!==life.current)return;setBusy(false);
+  if(out.ok&&out.answerRules){setText(out.answerRules.text);setStored(out.answerRules.text);setVersion(out.answerRules.version);setNote(t(out.answerRules.text?"hubAnswerRules.saved":"hubAnswerRules.cleared"));}
+  else setNote(out?.status===409?t("hubAnswerRules.stale"):errorText(out));};
+ const id="hub-answer-rules-"+agent.id,locale=lang()==="zh-TW"?"zh-TW":"en-GB";
+ return html`<div class="hub-answer-rules"><label for=${id}><strong>${t("hubAnswerRules.label",agent.name)}</strong></label>
+  <p class="note hub-answer-rules-help" id=${id+"-help"}>${t("hubAnswerRules.help")}</p>
+  <textarea id=${id} rows="4" maxlength="2000" value=${text} disabled=${busy} aria-describedby=${id+"-help "+id+"-count"} onInput=${e=>setText(e.target.value)}></textarea>
+  <small class="note hub-answer-rules-count" id=${id+"-count"}>${text.length.toLocaleString(locale)} / ${(2000).toLocaleString(locale)}</small>
+  <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||text===stored} onClick=${save}>${ha("save")}</button></div>
+  <p class="note" role="status">${note}</p></div>`;
+}
 export function MyAiAppsPage({client}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiApps",undefined,scope),[busy,setBusy]=useState(null),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
  const disconnect=async id=>{if(busy)return;const mine=life.current;setBusy(id);let out;try{out=await client.disconnectAiApp(scope,id);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(null);setNote(out.ok?ha("disconnected"):errorText(out));if(out.ok)reload();};
@@ -100,7 +135,7 @@ export function MyAiAppsPage({client}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
-  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
+  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button>${(app.agents||[]).map(agent=>html`<${AnswerRules} key=${agent.id} client=${client} scope=${scope} agent=${agent}/>`)}</li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){
  return html`<${AudienceAdminCard} client=${client}/>`;

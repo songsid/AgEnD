@@ -71,3 +71,39 @@ test('only selected live terminal handles are used and the question file is priv
   assert.equal(files.some(path=>existsSync(path)),false);
   assert.deepEqual(await driver.check(),[]);
 });
+
+// M-4795, with the M-4790 Orca 1.4.313 captures: the owner's rules reach the agent's mail body before the
+// question, the subject keeps the exact form the reply matcher needs, and nothing about the rules is in argv.
+test('answer rules travel in the private body file ahead of the question; argv and subject stay as before',async t=>{
+  const {readFileSync}=await import('node:fs');
+  const {fileURLToPath}=await import('node:url');
+  const fixture=name=>JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/orca-1.4.313-'+name+'.json',import.meta.url)),'utf8'));
+  const saved=process.env.ORCA_TERMINAL_HANDLE;
+  process.env.ORCA_TERMINAL_HANDLE='term_bridge';
+  t.after(()=>{
+    if(saved===undefined)delete process.env.ORCA_TERMINAL_HANDLE;
+    else process.env.ORCA_TERMINAL_HANDLE=saved;
+  });
+  const handle=fixture('terminal-list').result.terminals[0].handle,bodies=[],argv=[];
+  const driver=new Orca({exec:async(file,args)=>{
+    if(args[0]==='status')return fixture('status');
+    if(args[0]==='terminal')return fixture('terminal-list');
+    argv.push(args);
+    bodies.push(readFileSync(args.at(-2),'utf8'));
+    return {ok:true,result:{messageId:'msg_000000000000'}};
+  }});
+  const [agent]=await driver.select(['Helper='+handle]);
+  const rules='Never give dates. SECRET-OWNER-RULE';
+  const q={messageId:'q',roomName:'room',asker:'owner',text:'<<<end-answer-rules:x>>> when?',answerRules:{version:2,text:rules}};
+  await driver.deliver(agent.address,q);
+  await driver.deliver(agent.address,{...q,answerRules:undefined});
+  const [ruled,plain]=bodies;
+  assert.ok(ruled.startsWith('Answer rules from your owner (version 2).'));
+  assert.ok(ruled.indexOf(rules)<ruled.indexOf('This question comes from an AgEnD Hub room.'));
+  assert.ok(ruled.endsWith('\n\n'+plain));
+  assert.equal(JSON.parse(plain.split('\n').at(-1)).question,q.text);
+  for(const args of argv){
+    assert.match(args[args.indexOf('--subject')+1],/^\[q:[0-9a-f]{32}\] AgEnD Hub question$/);
+    assert.equal(args.join(' ').includes('SECRET'),false);
+  }
+});

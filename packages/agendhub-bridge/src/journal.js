@@ -11,11 +11,13 @@ export class Journal {
     this.db.exec(`PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS work(
         agent TEXT NOT NULL, mid TEXT PRIMARY KEY, expires INTEGER NOT NULL,
-        mailbox TEXT, answer TEXT, UNIQUE(agent,mailbox)
+        mailbox TEXT, answer TEXT, rules INTEGER, UNIQUE(agent,mailbox)
       );`);
+    // A journal from 0.1.0-alpha.1 has no rules column: the answer rules version a delivery carried (M-4795).
+    if(!this.db.prepare('PRAGMA table_info(work)').all().some(c=>c.name==='rules'))this.db.exec('ALTER TABLE work ADD COLUMN rules INTEGER');
   }
-  reserve(agent,mid,expires){
-    return this.db.prepare('INSERT OR IGNORE INTO work(agent,mid,expires) VALUES(?,?,?)').run(agent,mid,expires).changes===1;
+  reserve(agent,mid,expires,rules=null){
+    return this.db.prepare('INSERT OR IGNORE INTO work(agent,mid,expires,rules) VALUES(?,?,?,?)').run(agent,mid,expires,rules).changes===1;
   }
   delivered(mid,mailbox){this.db.prepare('UPDATE work SET mailbox=? WHERE mid=?').run(mailbox,mid);}
   answer(agent,mailbox,text){

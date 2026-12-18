@@ -430,6 +430,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     ownerAgentRequests(scope, after) { return ownerRequestCall(scope, "GET", "/hub/v1/agent-requests" + (after ? "?after=" + id(after) : "")); },
     agentRequestSettings(scope, input) { return ownerRequestCall(scope, input === undefined ? "GET" : "PUT", "/hub/v1/me/agent-request-settings", input); },
     aiApps(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/ai-apps") : Promise.resolve(retired()); },
+    /** M-4795: the owner sets ({text, version}) or clears (blank text) one external agent's answer rules. */
+    saveAnswerRules(scope, agentId, input) { return scope && scope === csrf ? call("PUT", `/hub/v1/me/external-agents/${id(agentId)}/answer-rules`, input) : Promise.resolve(retired()); },
     disconnectAiApp(scope, appId) { return scope && scope === csrf ? call("DELETE", `/hub/v1/me/ai-apps/${id(appId)}`) : Promise.resolve(retired()); },
     appConsent(scope, request) { return scope && scope === csrf ? call("GET", `/hub/v1/mcp/consent?${new URLSearchParams({request})}`) : Promise.resolve(retired()); },
     saveAppConsent(scope, request, value) { return scope && scope === csrf ? call("POST", "/hub/v1/mcp/consent", {request,...value}) : Promise.resolve(retired()); },
