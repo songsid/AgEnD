@@ -320,16 +320,6 @@ export function moveFavorite(name, delta, known) {
   cur.splice(to, 0, cur.splice(from, 1)[0]);
   setFavorites(cur);
 }
-// ── #1700: the filter's facet groups, open or folded — per device (localStorage; blocked or full storage: this page only) ──
-const FACETS_KEY = "agend_nav_facets";
-function readFacetsOpen() {
-  try {
-    const v = JSON.parse(stored(FACETS_KEY) || "{}");
-    return { status: !!(v && v.status === true), cli: !!(v && v.cli === true) };
-  } catch { return { status: false, cli: false }; }
-}
-function writeFacetsOpen(open) { try { localStorage.setItem(FACETS_KEY, JSON.stringify({ status: !!open.status, cli: !!open.cli })); } catch { /* this page only */ } }
-
 /** The Favorites group's key among the tag groups: no tag can be it (a group name is never a control character). */
 const FAV_GROUP = "\u0000favorites";
 /** #3008 G2: a web-only fleet's General (its status row says `general: true`), pinned first under its own head. */
@@ -602,6 +592,62 @@ function byRecentReply(age) {
 /** The group that holds every non-favorite row in "recent" mode: no tag or team can be it, and it is never saved. */
 const RECENT_GROUP = "\u0000recent";
 
+// A disclosure with native checkboxes: Tab moves between filters, Space toggles without closing.
+// Only the filter values persist. A restored sidebar must never open a popup or steal focus.
+function FilterFacet({ id, values, label, text, selected, flip, open, setOpen }) {
+  const box = useRef(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = box.current, doc = root.ownerDocument;
+    const button = root.querySelector("button"), panel = root.querySelector(".nav-facet-list");
+    const fit = () => {
+      const rect = root.closest(".nav-facets").getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      panel.classList.toggle("below", below > rect.top);
+      panel.style.maxHeight = `${Math.max(0, Math.max(rect.top, below) - 12)}px`;
+    };
+    const close = () => {
+      setOpen(null);
+      button.focus({ preventScroll: true });
+    };
+    const outside = e => { if (!root.contains(e.target)) close(); };
+    const leave = e => { if (!root.contains(e.target)) setOpen(null); };
+    const escape = e => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation(); // Keep the phone drawer open.
+      close();
+    };
+    fit();
+    panel.querySelector("input")?.focus({ preventScroll: true });
+    doc.addEventListener("click", outside, true);
+    doc.addEventListener("focusin", leave, true);
+    doc.addEventListener("keydown", escape, true);
+    window.addEventListener("resize", fit);
+    window.addEventListener("scroll", fit, true);
+    return () => {
+      doc.removeEventListener("click", outside, true);
+      doc.removeEventListener("focusin", leave, true);
+      doc.removeEventListener("keydown", escape, true);
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("scroll", fit, true);
+    };
+  }, [open]);
+  const hint = tn(open ? "facetHide" : "facetShow", { group: label });
+  const count = selected.length;
+  return html`<div class="nav-facet" ref=${box}>
+    <button type="button" class="nav-facet-head" aria-expanded=${open ? "true" : "false"} aria-controls=${open ? `nav-facet-${id}` : undefined}
+      aria-label=${count ? `${label} · ${tn("facetSelected", { n: count })}` : label}
+      title=${count ? `${hint} (${selected.map(text).join(", ")})` : hint}
+      onClick=${() => setOpen(current => current === id ? null : id)}>
+      <${Icon} name="chevron" size=${12} cls=${open ? "caret" : "caret folded"} /><span class="nav-facet-label">${label}</span>
+      ${count ? html`<span class="nav-facet-n">${count}</span>` : null}
+    </button>
+    ${open ? html`<div id=${`nav-facet-${id}`} class="nav-facet-list" role="group" aria-label=${label}>${values.map(value => html`<label key=${value} class="nav-chip">
+      <input type="checkbox" checked=${selected.includes(value)} onChange=${() => flip(id, value)} /><span>${text(value)}</span></label>`)}</div>` : null}
+  </div>`;
+}
+
 /** #2179: the sort button and its menu — how the list sorts, said on the button. */
 function SortMenu({ sort, phone = false }) {
   const [open, setOpen] = useState(false);
@@ -741,9 +787,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   // #2179: the reply times and their highlight move on by themselves — the list is drawn again every 30 s.
   const [, setTick] = useState(0);
   useLayoutEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(id); }, []);
-  // #1700: which facet groups are open — this device's (screen layout, not a synced preference), read when the list mounts.
-  const [facetOpen, setFacetOpen] = useState(readFacetsOpen);
-  const toggleFacet = (key) => setFacetOpen((cur) => { const next = { ...cur, [key]: !cur[key] }; writeFacetsOpen(next); return next; });
+  const [facetOpen, setFacetOpen] = useState(null);
   // #1664: "☆ Edit" — the stars on every row (on a phone the only way to them) and ↑ ↓ on the favorites — only on the
   // full list, as drag: in a filtered one the row above may not be the one above in the list (#1677 review).
   const [editing, setEditing] = useState(false);
@@ -861,23 +905,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     },
     };
   };
-  // #1700: a facet group (Status, CLI) folds under a real header button. Folded with a filter set, the header says so:
-  // one or two choices by name, more as "N selected" — a filter is never out of sight.
-  const chips = (key, values, label, text) => {
-    const open = !!facetOpen[key];
-    const sel = f[key];
-    const summary = !open && sel.length ? (sel.length <= 2 ? sel.map(text).join(", ") : tn("facetSelected", { n: sel.length })) : "";
-    const hint = tn(open ? "facetHide" : "facetShow", { group: label });
-    return html`<div class=${`nav-facet${open ? " open" : ""}${summary ? " has-sum" : ""}`}>
-      <button type="button" class="nav-facet-head" aria-expanded=${open ? "true" : "false"} aria-controls=${`nav-facet-${key}`}
-        title=${summary ? `${hint} (${label} · ${summary})` : hint} onClick=${() => toggleFacet(key)}>
-        <${Icon} name="chevron" size=${12} cls=${open ? "caret" : "caret folded"} /><span class="nav-facet-label">${label}</span>
-        ${summary ? html`<span class="nav-facet-sum">· ${summary}</span>` : sel.length ? html`<span class="nav-facet-n">${sel.length}</span>` : null}
-      </button>
-      ${open ? html`<div id=${`nav-facet-${key}`} class="nav-facet-list" role="group" aria-label=${label}>${values.map((value) => html`<label key=${value} class="nav-chip">
-        <input type="checkbox" checked=${sel.includes(value)} onChange=${() => flip(key, value)} /><span>${text(value)}</span></label>`)}</div>` : null}
-    </div>`;
-  };
+  const chips = (key, values, label, text) => html`<${FilterFacet} key=${key} id=${key} values=${values}
+    label=${label} text=${text} selected=${f[key]} flip=${flip} open=${facetOpen === key} setOpen=${setFacetOpen} />`;
   const row = (name, g, i, count, depth = 0) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
@@ -960,9 +989,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       : starred ? html`<span class="inst-favorite-mark" aria-hidden="true"><${Icon} name="star" size=${14} /></span>` : null}
       ${contextAllowed() && context?.name === name ? html`<${app.sidebarChatMenu} key=${context.id} inst=${it} context=${context} favorite=${contextFavorite} onClose=${() => setContext(null)} />` : null}</li>`;
   };
-  // #2401: an open list of two or more lines leaves room under the count for "shown" and Clear (stacked); otherwise compact.
   const facetSet = f.status.length > 0 || f.cli.length > 0;
-  const stacked = (!viewOnly && facetOpen.status) || (facetOpen.cli && backends.length > 1);
   // The list scrolls; the filter under it stays in view (#999), so it sits outside the scrolling section.
   return html`<div class=${`view-roster inst-nav${compact ? " compact" : ""}${editing && canStar ? " fav-editing" : ""}`}>
     <div data-trust="navigation" class="side-section" id="instanceList" ref=${list} onScroll=${e => updateEdge(e.currentTarget)}>
@@ -1012,18 +1039,12 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       ${/* M-3217 (the user, beta.6, a Fleet in a Hub): + on a phone is in the filter's own row (app.css shows it in the phone
           drawer only). It was placed at a fixed height under the brand, so the Hub switch's row put it on top of the switch. */
         onNew ? html`<button type="button" class="icon-btn v-filter-new" aria-label=${t("app.newAgent")} title=${t("app.newAgent")} onClick=${onNew}><${Icon} name="plus" /></button>` : null}
-      <div class=${`nav-facets${stacked ? "" : " compact"}`}>
+      <div class="nav-facets compact">
         <div class="nav-facet-groups">
           ${viewOnly ? null : chips("status", STATUS_FACETS, tn("filterStatus"), statusText)}
           ${backends.length > 1 || f.cli.length ? chips("cli", backends, tn("filterCli"), backendLabel) : null}
         </div>
-        ${/* #2401: the count, its "shown" and Clear stack at the row's right end — beside an open list there is room under
-            the count, so setting a facet adds no row (a word beside the count, or Clear beside it, wrapped CLI under the
-            list). With no such list (.compact) they share one cell of one line: a facet set, Clear takes the count's place
-            (the count kept for a screen reader and in Clear's title). Either way the column keeps Clear's width (idle, there
-            unseen at no height: .is-idle, a class — never a style attribute, #1300), and stacked the word's too
-            (data-reserve, drawn unseen at no height), so the headers' box beside it never narrows. */ ""}
-        <div class="nav-facet-end" data-reserve=${tn("filterShown")}>
+        <div class="nav-facet-end">
           <p class=${`note nav-shown${facetSet ? " is-set" : ""}`} aria-live="polite">${shown.shown} / ${shown.total}${shown.active ? html`<span class="nav-shown-word"> ${tn("filterShown")}</span>` : ""}</p>
           <button type="button" class=${`chip-btn nav-facet-reset${facetSet ? "" : " is-idle"}`} title=${facetSet ? `${shown.shown} / ${shown.total} ${tn("filterShown")}` : undefined}
             onClick=${() => setNavFilter({ status: [], cli: [] })}>${tn("filterFacetsReset")}</button>
