@@ -500,7 +500,7 @@ describe("the chat's commands (the real page modules)", () => {
     const c = await chatPage({ context_pct: 69.4, model: "claude-opus-5-5", effort: "high" });
     expect(!!c.p.root.querySelector(".quick-actions"), "69% is under the line").toBe(false);
     const chips = c.p.root.querySelectorAll(".hd-chip");
-    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "high"]);
+    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "high ▾"]);
     fire(chips[0], "click"); await settle();
     fire(chips[1], "click"); await settle();
     fire(chips[2], "click"); await settle();
@@ -510,7 +510,7 @@ describe("the chat's commands (the real page modules)", () => {
   it("the effort chip is always there for a backend that takes an effort, 'auto' while none is set (AGEND-176)", async () => {
     const c = await chatPage({ model: "claude-opus-5-5", effort: null, effort_supported: true });
     const chips = c.p.root.querySelectorAll(".hd-chip");
-    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "auto"]);
+    expect(chips.map((b: any) => b.textContent)).toEqual(["Claude Code ▾", "claude-opus-5-5 ▾", "auto ▾"]);   // M-4756: the caret, as its neighbours
     expect(chips[2].getAttribute("aria-label")).toContain("auto");
     fire(chips[2], "click"); await settle();
     expect(c.commands().map((x) => x.body)).toEqual([{ instance: "w", command: "effort" }]);
@@ -519,10 +519,10 @@ describe("the chat's commands (the real page modules)", () => {
   for (const [why, over, expected] of [
     ["the backend has no effort setting", { effort: null, effort_supported: false }, []],
     ["an older daemon does not say", { effort: null }, []],
-    ["an older daemon, an effort set: as before", { effort: "high" }, ["high"]],
-    ["a set effort beyond the old three", { effort: "xhigh", effort_supported: true }, ["xhigh"]],
-    ["M-4466: none set, the CLI reports its level", { effort: null, effort_supported: true, effort_observed: "high" }, ["high (default)"]],
-    ["M-4466: a set effort wins over the CLI's report", { effort: "low", effort_supported: true, effort_observed: "high" }, ["low"]],
+    ["an older daemon, an effort set: as before", { effort: "high" }, ["high ▾"]],
+    ["a set effort beyond the old three", { effort: "xhigh", effort_supported: true }, ["xhigh ▾"]],
+    ["M-4466: none set, the CLI reports its level", { effort: null, effort_supported: true, effort_observed: "high" }, ["high (default) ▾"]],
+    ["M-4466: a set effort wins over the CLI's report", { effort: "low", effort_supported: true, effort_observed: "high" }, ["low ▾"]],
   ] as Array<[string, Record<string, unknown>, string[]]>) {
     it(`effort chip: ${why}`, async () => {
       const c = await chatPage({ model: "m", ...over });
