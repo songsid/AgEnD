@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CliId } from "./cli-registry.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { compareSemver } from "./update-check.js";
 import { matchingRange, type ChannelRules } from "./forced-update-table.js";
@@ -21,7 +22,7 @@ export interface ForcedDeps {
   current(): string;
   idle(): boolean;
   paused(): boolean;
-  version(cli: "claude-code" | "codex"): Promise<string | null>;
+  version(cli: CliId): Promise<string | null>;
   audited(): string | null;
   update(version: string, at: number, allowed: () => boolean): Promise<Failure | null>;
   outcome(version: string, at: number): "pending" | "done" | "failed";
