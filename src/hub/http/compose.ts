@@ -79,7 +79,8 @@ import { DIRECT_PIN_ID } from "../direct-pins.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
 import { HubOwnerManage } from "../owner-manage.js";
-import { HubCore, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
+import { projectGrantList } from "../grant-access.js";
+import { HubCore, withHubOperation, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
 import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
 import { HubOpenQuestionsLimit } from "../fairness.js";
@@ -249,6 +250,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   // Keep the caller's other dependency reads live, without installing Team state on its shared object.
   const mountedDeps: HubHttpDeps = teamFactory ? Object.create(deps) : deps;
   const core = new HubCore(mountedDeps, sql, () => !closed);
+  // An optional query accelerator only. Build once at mount, including on
+  // existing Hubs, without raising the schema floor for older readers.
+  core.atomic(db => db.exec(`CREATE INDEX IF NOT EXISTS hub_direct_pending ON hub_messages(exposure_id,created_at)
+    WHERE answer_id IS NULL AND stage IN ('queued','delivered','consumed')`));
   const eligibilityRefresh = createHubEligibilityRefresh(core, deps.log);
   const teams = teamFactory?.(core);
   if (teams) Object.defineProperties(mountedDeps, {
@@ -294,8 +299,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   // S-346 F5: every direct row of a rooms list in one transaction (presence, intro, quota) with the unread counts batched.
   const directRows = (view: Awaited<ReturnType<typeof rooms.listAuthorized>>) => view.rooms.length === 0 ? [] : core.atomic(db => {
     const unread = directUnreadIn(db, view.rooms.filter(room => room.state === "active").map(room => room.id));
-    return view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId, db), room.state === "active" ? unread.get(room.id) ?? 0 : 0,
-      intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof, db) }));
+    return projectGrantList(view.grantProof, proof => view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId, db), room.state === "active" ? unread.get(room.id) ?? 0 : 0,
+      intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, proof, db) })));
   });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
@@ -1331,9 +1336,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (path === "/hub/v1/rooms") {
       if (method === "GET") { signedIn();
         const v2 = query.get("v") === "2";
-        const view = await guard(() => rooms.listAuthorized(ctx, v2 ? true : undefined));
+        const view = await guard(() => rooms.listAuthorized(ctx, true));
         // Cached clients draw every row as a direct agent conversation. New roomList() opts into group rows.
-        if (!v2) return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, view.grantProof) })) });
+        if (!v2) return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), rooms: projectGrantList(view.grantProof, proof => view.rooms.map(room => ({ ...room, ...intros.projection(room.exposureId), ...quota.roomProjection(room, proof) }))) });
         const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
@@ -1497,7 +1502,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         // #3226 B + G: the room comes with its entries, fresh each poll — its view (state, grant's end, what its link
         // negotiated) and its quota projection (G; absent when hidden or not shared).
         const { entries, room: view, grantProof, more } = await guard(() => rooms.readPage(ctx, roomId, int(query.get("after") ?? "0"), s.sessionId,
-          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }));
+          query.has("after") ? undefined : { before: query.get("before"), limit: int(query.get("limit") ?? "50") }, true));
         let messages = directMessages(view, entries, s.displayName);
         const cursor = query.get("before"), index = cursor ? messages.findIndex(m => m.id === cursor) : -1;
         if (index >= 0) messages = messages.slice(0, index);
@@ -1769,7 +1774,14 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if(mcp.handle(req,res,url))return true;
     if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log)) return true;
     if (path.startsWith("/hub/v1/")) {
-      void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path, req));
+      // Fixed labels only. Raw paths can contain names, ids or arbitrary input.
+      const caller = /^\/hub\/v1\/rooms\/[^/]+\/messages(?:\/[^/]+)?$/.test(path)
+        ? method === "GET" ? "hub.http.messages.read" : "hub.http.messages.write"
+        : path === "/hub/v1/exposures" ? "hub.http.exposures"
+        : path === "/hub/v1/rooms" ? "hub.http.rooms"
+        : path.startsWith("/hub/v1/rooms/") ? "hub.http.room"
+        : path.startsWith("/hub/v1/admin/") ? "hub.http.admin" : "hub.http.other";
+      void withHubOperation(caller, () => api(req, res, path, url.searchParams)).catch((e) => fail(res, e, method, path, req));
       return true;
     }
     if (email && path === "/hub/email/unsubscribe" && method === "POST") {
@@ -1977,7 +1989,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       completeDirectoryRotation: (rotation, operationId) => sessions.completeDirectoryRotation(rotation, operationId),
     } satisfies HubDirectoryBrowserSessions),
     owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : ownerManage.receive(request, link), ownerManageV1: true as const,
-    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
+    handle,
+    // S1 has validated the frame discriminator against the closed member protocol.
+    receive: (frame, link) => withHubOperation("hub.member." + frame.type, () => receive(frame, link)),
+    ...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
     async close() { closed = true; clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };

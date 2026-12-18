@@ -14,7 +14,13 @@ export interface HubGrantSubjectProof extends HubOperationPermit {
   /** Data-only selection fence; does NOT authorize an action or extend this proof deadline. */
   assertSelectionCurrent(): void;
   allows(grant: HubGrant, asker: PersonKey): boolean;
+  projectList?<T>(work: (subject: HubGrantSubjectProof) => T): T;
 }
+/** Only for synchronous, read-only list projection. No disclosure or write inside work. */
+export function projectGrantList<T>(proof: HubGrantSubjectProof, work: (subject: HubGrantSubjectProof) => T): T {
+  return proof.projectList ? proof.projectList(work) : work(proof);
+}
+
 const same = (a: PersonKey, b: PersonKey) => personKeyString(a) === personKeyString(b);
 const bytes = (g: HubGrant) => JSON.stringify(g);
 /** One bounded directory observation can prove several grant subjects for the SAME asker in one catalog operation. */
@@ -98,8 +104,7 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     assertSelectionCurrent();
     if (proofTime() >= deadline) { actionRetired = true; throw new HubProtocolError("unavailable"); }
   };
-  const proof: HubGrantSubjectProof = { expiresAt: deadline, assertCurrent, assertSelectionCurrent, allows(g, who) {
-    assertCurrent();
+  const matches = (g: HubGrant, who: PersonKey) => {
     const captured = grants.get(g.id), now = proofTime();
     if (!same(who, asker) || !captured || bytes(captured) !== bytes(g) || g.state !== "active" || now < g.startsAt || now >= g.expiresAt) return false;
     const match = subjectMatches(g);
@@ -107,6 +112,28 @@ export async function prepareGrantAccess(core: HubCore, ids: readonly string[], 
     const fresh = core.atomic(db => readDirectAccess(db, g.id));
     if (!fresh || bytes(grantOf(fresh)) !== bytes(g)) return false;
     used.set(g.id, g); return true;
-  } };
+  };
+  const proof: HubGrantSubjectProof = {
+    expiresAt: deadline, assertCurrent, assertSelectionCurrent,
+    allows(g, who) { assertCurrent(); return matches(g, who); },
+    projectList(work) {
+      // Rechecking every previous grant before each row made lists quadratic.
+      // Still read each exact grant, and fence the full set on BOTH sides.
+      assertCurrent();
+      let open = true;
+      try {
+        const result = work({ expiresAt: deadline, assertCurrent, assertSelectionCurrent, allows(g, who) {
+          if (!open) throw new HubProtocolError("unavailable");
+          return matches(g, who);
+        } });
+        if (typeof (result as { then?: unknown } | null)?.then === "function") {
+          void Promise.resolve(result).catch(() => {});
+          throw new HubProtocolError("invalid");
+        }
+        assertCurrent();
+        return result;
+      } finally { open = false; }
+    },
+  };
   assertCurrent(); return Object.freeze(proof);
 }
