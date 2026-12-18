@@ -1325,7 +1325,6 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     ${metaLine ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
       : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} />`}
     <${CommandCard} name=${name} lease=${lease} />
-    <${QuickActions} name=${name} inst=${inst} lease=${lease} />
     ${s.waking[name] ? html`<p class="send-waking" role="status">${t("chat.waking", name)}</p>` : null}
     <${Composer} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus><${FocusSwitch} name=${name} />${guestPage() ? html`<span class="guest-note" data-composer-focus title=${t("chat.guestNote")}>${t("chat.guestNote")}</span>` : html`<${ComposerAuth} />`}<span
@@ -1903,8 +1902,11 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     });
   };
   return html`<${Fragment}>
-    <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
-      store=${store} target=${name} />
+    <div class="composer-shortcuts" data-composer-focus>
+      <${QuickActions} name=${name} inst=${inst} lease=${lease} />
+      <${QuickReplies} key=${name + ":" + scope} scope=${scope} lists=${lists} addRef=${addRef} draft=${value} insert=${insertReply} blocked=${sendingBlocked}
+        store=${store} target=${name} />
+    </div>
     <div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}
     ${inst?.native_busy && !busy && !inst?.native_blocked ? html`<p class="note" role="status">${t("chat.nativeBusy")}</p>` : null}
