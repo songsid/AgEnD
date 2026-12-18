@@ -233,6 +233,10 @@ it("isolates Gateway consent, code, access and refresh from MCP and ends the fam
   expect(tokens.agents).toEqual([{ref:"one",id:expect.any(String)}]);
   await expect(w.auth.authenticate(tokens.access_token)).rejects.toThrow();
   const link=await w.auth.authenticateGateway(tokens.access_token);
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=0"));
+  expect(link.current()).toBe(false);
+  w.core.atomic(db=>db.exec("UPDATE hub_gateway_settings SET enabled=1"));
+  expect(link.current()).toBe(true);
   await expect(w.auth.linkPrincipal(link.appId)).rejects.toThrow();
   await expect(w.auth.authenticateGateway((await w.connected()).access_token)).rejects.toThrow();
   const refresh={client_id:w.client.client_id,resource:gateway,refresh_token:tokens.refresh_token};
