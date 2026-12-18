@@ -48,6 +48,21 @@ it("lets only the owner set, version and clear answer rules, and sends them with
   expect((await r.call(browser,"GET",rulesPath)).status).toBe(400);
   expect(await mine()).toEqual([expect.objectContaining({answerRules:{text:"",version:0}})]);
 
+  // An AI app acting for the owner may not set them: neither its app context nor its bearer token over HTTP (Fable).
+  const mcp=auth.register({client_name:"Some AI",redirect_uris:[redirect_uri]});
+  const app=auth.begin({client_id:mcp.client_id,redirect_uri,resource:auth.resource,code_challenge_method:"S256",response_type:"code",
+    code_challenge:createHash("sha256").update(code_verifier).digest("base64url"),scope:"rooms:read"});
+  const appCode=new URL(await auth.approve(ctx,app.request,["rooms:read"])).searchParams.get("code");
+  const appToken=await auth.exchangeCode({client_id:mcp.client_id,redirect_uri,resource:auth.resource,code:appCode,code_verifier});
+  const identity=await auth.authenticate(appToken.access_token);
+  expect(await identity.context.requirePerson()).toEqual(owner);   // the app really does act for the owner
+  await expect(auth.setAnswerRules(identity.context,agentId,{text:SECRET,version:0})).rejects.toThrow();
+  const bearer=await fetch(r.base+rulesPath,{method:"PUT",headers:{Host:"hub.example.test",Authorization:"Bearer "+appToken.access_token,
+    "Content-Type":"application/json",Origin:"http://hub.example.test"},body:JSON.stringify({text:SECRET,version:0})});
+  expect(bearer.status).not.toBe(200);
+  expect(r.db.prepare("SELECT answer_rules,answer_rules_version FROM hub_external_agents WHERE id=?").get(agentId)).toEqual({answer_rules:null,answer_rules_version:0});
+  expect(r.audits.some(a=>a.action.startsWith("external-agent.rules-"))).toBe(false);
+
   // Save (CRLF kept as LF), clear, save again: every change bumps the version.
   const saved=await r.call(browser,"PUT",rulesPath,{text:SECRET+"\r\nSecond line.",version:0});
   expect(saved.status).toBe(200);expect(saved.json).toMatchObject({ok:true,answerRules:{text:SECRET+"\nSecond line.",version:1}});
