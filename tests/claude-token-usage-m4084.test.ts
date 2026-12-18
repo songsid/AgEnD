@@ -27,7 +27,8 @@ import { fetchClaudeUsage, redactManagedClaudeUsage, type ProviderUsage } from "
 const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); for (const v of vaults.splice(0)) v.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
-const NOW = Date.now(), H = 3_600_000;
+// A whole second: a file time set from it has no fraction for utimes to round (M-4801, agy on #5513).
+const NOW = Math.floor(Date.now() / 1000) * 1000, H = 3_600_000;
 
 function rig(kind: "setup-token" | "api-key" = "setup-token", profile: string | null = "work", customDir = true) {
   const home = mkdtempSync(join(tmpdir(), "claude-token-meter-")); dirs.push(home);
@@ -121,10 +122,9 @@ it("hours old: still shown up to 24 h with the age in hours; a window that reset
 });
 
 it("M-4801 (usage spec §8): a bound reading exactly 24 h old is still shown; 1 ms older is not", () => {
-  const edge = rig(); edge.agent("agent1", { ageMs: 24 * H });
+  rig().agent("agent1", { ageMs: 24 * H });   // the file's time is exactly NOW - 24 h, on a whole second
   expect(redactManagedClaudeUsage(row, NOW).hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["agent1", 24] });
-  const past = rig(); past.agent("agent1", { ageMs: 24 * H + 1 });
-  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_token_waiting");
+  expect(redactManagedClaudeUsage(row, NOW + 1).hintI18n?.key).toBe("usage.hint.claude_token_waiting");   // the same file, 1 ms later
 });
 
 it("the freshest bound reading wins across the profile's agents", () => {
