@@ -7,7 +7,7 @@ it("person pages project only actionable agents and resolve room IDs for current
   try {
     const owner = rig.people.get("owner")!;
     Object.assign(owner.person, { displayName: "Example", department: "Design", email: "owner@example.test" });
-    const { owner: own, asker, other, exposureId, revokeGrant } = await rig.htmlWorld("<p>demo</p>");
+    const { owner: own, asker, other, exposureId, grant } = await rig.htmlWorld("<p>demo</p>");
     const path = "/hub/v1/person", target = { person: owner.person.key };
     const view = (browser: typeof own) => rig.call(browser, "POST", path, target);
     expect((await rig.call(null, "POST", path, target)).status).toBe(401);
@@ -26,7 +26,9 @@ it("person pages project only actionable agents and resolve room IDs for current
     expect((await view(asker)).json.agents).toEqual([]);
     expect((await share(false, 1)).status).toBe(200);
     expect((await view(asker)).json.agents).toHaveLength(1);
-    await revokeGrant();
+    const mine = (await rig.call(own, "GET", "/hub/v1/exposures")).json.mine;
+    const current = mine.find((e: { id: string }) => e.id === exposureId).grants.find((g: { id: string }) => g.id === grant.id);
+    expect((await rig.call(own, "DELETE", `/hub/v1/grants/${grant.id}?revision=${current.revision}`)).status).toBe(200);
     expect((await view(asker)).json.agents).toEqual([]);
     owner.eligible = false;
     expect((await view(asker)).status).not.toBe(200);
