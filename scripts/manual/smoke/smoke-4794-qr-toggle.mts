@@ -15,13 +15,17 @@ fm.fleetConfig.instances[name] = { ...fm.fleetConfig.instances[template], displa
 delete fm.fleetConfig.instances[template];
 fm.instanceIpcClients.set(name, { connected: true, send() { return true; } });
 fm.getInstanceStatus = () => "running";
-fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good, ship it", "Please add a test", "Run the full suite"]);
+// Seeded after each case's freshPage (which refuses a store that is not at its defaults), forgotten after the case.
+const REPLIES = ["Looks good, ship it", "Please add a test", "Run the full suite"];
 
 const r: any = { cases: {} };
 const measure = (page: any) => page.evaluate(() => {
   const box = (sel: string) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top * 10) / 10, height: Math.round(b.height * 10) / 10 }; };
+  // The fix draws an SVG; the base draws a text character ("›" / "⌄"): measure its own glyph box through a Range.
   const fold = document.querySelector(".qr-fold"), icon = fold?.querySelector("svg");
-  const f = fold?.getBoundingClientRect(), i = icon?.getBoundingClientRect(), cs = icon ? getComputedStyle(icon) : null;
+  let i: DOMRect | undefined = icon?.getBoundingClientRect();
+  if (fold && !icon) { const range = document.createRange(); range.selectNodeContents(fold); i = range.getBoundingClientRect(); }
+  const f = fold?.getBoundingClientRect(), cs = fold ? getComputedStyle(icon ?? fold) : null;
   return {
     expanded: fold?.getAttribute("aria-expanded"),
     line: box(".qr-line"), shortcuts: box(".composer-shortcuts"), composerBox: box(".composer-box"), dock: box(".dock"),
@@ -36,6 +40,8 @@ for (const device of ["desk", "phone"] as const) for (const theme of ["light", "
   const p = await freshPage(fx, c);
   const page = p.page;
   try {
+    fm.webPrefs.updateReplies(`agent:${name}`, REPLIES);
+    await page.reload();
     res.mounted = await mounted(page);
     if (device === "phone") await page.locator("#main button.only-narrow").click();
     await page.locator(`a[href="/ui/chat/${encodeURIComponent(name)}"]`).first().click();
@@ -56,11 +62,16 @@ for (const device of ["desk", "phone"] as const) for (const theme of ["light", "
     const same = (k: string) => res.open[k]?.height === res.closed[k]?.height;
     res.heightsEqual = { line: same("line"), shortcuts: same("shortcuts"), composerBox: same("composerBox"), dock: same("dock"),
       composerTop: res.open.composerBox?.top === res.closed.composerBox?.top };
-    res.chevronCentred = [res.open, res.closed].every((s: any) => Math.abs(s.chevron.dx) <= 0.6 && Math.abs(s.chevron.dy) <= 0.6);
-    res.sameIcon = res.open.chevron.color === res.closed.chevron.color && String(res.open.chevron.size) === String(res.closed.chevron.size);
+    res.chevronCentred = [res.open, res.closed].every((s: any) => s.chevron && Math.abs(s.chevron.dx) <= 0.6 && Math.abs(s.chevron.dy) <= 0.6);
+    res.sameIcon = !!res.open.chevron && !!res.closed.chevron && res.open.chevron.color === res.closed.chevron.color && String(res.open.chevron.size) === String(res.closed.chevron.size);
     res.errors = p.errors;
   } catch (e: any) { res.error = String(e?.stack ?? e); }
-  finally { await p.ctx.close(); }
+  finally {
+    await p.ctx.close();
+    // Back to defaults for the next case's freshPage: a null value resets the key (an empty map would still be "set").
+    fm.webPrefs.writeForViewer("operator", new Map([["chat.quickReplies", null]]));
+    res.prefsResetAfter = Object.keys(fm.webPrefs.readForViewer(null)?.values ?? {});
+  }
 }
 writeFileSync(shotPath("4794", "all", "result").replace(/\.png$/, ".json"), JSON.stringify(r, null, 1));
 console.log(JSON.stringify(r, null, 1));
