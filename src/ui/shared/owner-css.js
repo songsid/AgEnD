@@ -1,5 +1,5 @@
-import { TopNotice } from "/assets/top-notice.js";
-import { stripText } from "/assets/strip-text.js";
+import { TopNotice } from "./top-notice.js";
+import { stripText } from "./strip-text.js";
 // #1629 r4 §3: owner CSS on this page — the signed-in person's own stylesheet, linked last in <head> so it wins over
 // app.css. It is a same-origin <link> (style-src 'self' admits it): no inline CSS, no nonce, no style attribute and no
 // constructed stylesheet. Never linked:

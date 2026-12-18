@@ -1,5 +1,5 @@
-import { TopNotice } from "/assets/top-notice.js";
-import { stripText } from "/assets/strip-text.js";
+import { TopNotice } from "./top-notice.js";
+import { stripText } from "./strip-text.js";
 // #1408 §2/§7: the app's frame — the sidebar (a drawer on a phone), the main area with its panel, the bottom tabs on a
 // phone, the connection line, toasts. Panels render their own header through <PanelHeader>, so every panel's title,
 // status and ⋯ actions sit in the same place.
