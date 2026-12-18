@@ -265,6 +265,9 @@ export class SubTopicController {
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
       if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
+      // M-4759 (Fable on #5472): the parent's tool_set as the start copied it, still, at the commit (one lowered meanwhile
+      // creates nothing: the child is never above its parent).
+      if (this.config(input.parent)?.tool_set !== inherited.tool_set) return `${input.parent}'s tool_set changed while the sub-topic was starting.`;
       admitCap = capRefusalOf(this.host.instances(), input.parent, this.active);
       return admitCap?.error ?? null;
     };

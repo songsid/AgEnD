@@ -1021,3 +1021,18 @@ describe("M-4558 (Fable on #5311): the Commit path keeps its card when the remov
     expect(h.ctl.pendingDeletions().map(p => p.id)).toEqual([card.id]);
   });
 });
+
+describe("M-4759 (Fable on #5472): the parent's tool_set is asked again at the commit", () => {
+  it("lowered while the create waits: nothing is created, the refusal coded", async () => {
+    const h = harness({ instances: { dev: { working_directory: "/w", tool_set: "full" } as InstanceConfig } });
+    let open!: () => void; h.state.createGate = new Promise<void>(res => { open = res; });
+    const started = h.ctl.start({ parent: "dev", title: "T", startedBy: "Ann" });
+    await vi.waitFor(() => expect(h.state.createGate).not.toBeNull());
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    h.instances.dev!.tool_set = "worker";                                          // the same parent, its tool_set lowered
+    open();
+    expect(await started).toEqual({ error: "dev's tool_set changed while the sub-topic was starting.", code: "sub_topic_not_created" });
+    expect(h.calls.created).toEqual([]);
+  });
+});
+
