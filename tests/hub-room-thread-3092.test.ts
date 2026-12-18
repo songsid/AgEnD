@@ -289,6 +289,60 @@ describe("a send answered with the bare message, before any stream (Ridge's serv
   });
 });
 
+describe("M-4735 consecutive Hub posts", () => {
+  const person = (id: string) => ({ kind: "person", id, name: "Alex" });
+  const start = Date.parse("2026-12-17T09:13:00Z");
+  const post = (id: string, author = person("a"), minutes = 0) =>
+    ({ id, author, at: start + minutes * 60000, text: id, mentions: [] });
+  const rows = (...messages: unknown[]) => thread.toThreadMessages(messages, { meId: "me", ids: new Map() });
+
+  it("groups by identity across minutes, preserving each message, time and copy action", async () => {
+    const pg = page(); mounted.push(pg);
+    await import("/assets/chat-render.js");
+    const { createThread } = await import("/assets/chat-thread.js");
+    const scroller = pg.document.createElement("div"), list = pg.document.createElement("div");
+    scroller.append(list); pg.document.body.append(scroller);
+    const view = createThread(list, scroller, { t: (k: string) => k, tf: (k: string) => k,
+      isUser: (x: any) => x.mine, onJump() {}, onEmpty() {}, toggleWrap() {}, setPreviewOptIn() {} });
+    const a = post("first"), b = post("second", person("a"), 3), c = post("third", person("b"), 4);
+    view.render(rows(a, b, c, post("mine", person("me")), post("also mine", person("me"))));
+    const messages = [...list.querySelectorAll(".msg")];
+    expect(messages.map(m => m.classList.contains("hub-continuation"))).toEqual([false, true, false, false, true]);
+    expect(messages[1].querySelector(".sender")?.textContent).toBe("Alex");
+    expect(messages[1].querySelector(".time")?.getAttribute("data-ts")).toBe(new Date(b.at).toISOString());
+    expect(messages[1].querySelector('[data-act="copyMsg"]')).toBeTruthy();
+    // Only the preceding author changes. The next post loses grouping without remounting.
+    view.render(rows(post("first", person("b")), b));
+    expect(list.querySelectorAll(".msg")[1]).toBe(messages[1]);
+    expect(list.querySelector(".hub-continuation")).toBeNull();
+    view.render(rows(a, { ...b, removed: "author" }, post("third")));
+    expect(list.querySelector(".hub-continuation")).toBeNull();
+    view.dispose();
+  });
+
+  it("breaks at events, day changes, unknown IDs and agent or app provenance", () => {
+    const a = post("a"), b = post("b");
+    for (const middle of [{ ...post("m"), author: { kind: "system" }, system: { kind: "direct-reopened" } },
+      { ...post("m"), author: { ...person("a"), via: { kind: "app", name: "App" } } },
+      post("m", { ...person("a"), kind: "agent" })]) {
+      expect(rows(a, middle, b).some((m: any) => m.hubContinuation)).toBe(false);
+    }
+    for (const author of [person(""), { ...person("a"), kind: "agent" }])
+      expect(rows(post("a", author), post("b", author))[1].hubContinuation).toBeUndefined();
+    expect(rows(a, post("b", person("a"), 1440))[1].hubContinuation).toBeUndefined();
+  });
+
+  it("keeps the first visible sender, compacts only continuations, and scopes list padding to list items", () => {
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-rooms-u2.css"), "utf8");
+    expect(css).toContain(".hub-room-page .msg + .hub-continuation > .meta > .sender");
+    expect(css).toMatch(/\.msg \+ \.hub-continuation\s*\{[^}]*margin-block-start: calc\(-1 \* var\(--s-4\)\)/);
+    expect(css).toMatch(/\.msg-person:has\(\+ \.hub-continuation\)\s*\{[^}]*display: grid/);
+    expect(css).toContain("grid-template-columns: minmax(0, max-content) auto; justify-content: start;");
+    expect(css).toContain("li.hub-settings-row, .hub-agent-rooms li");
+    expect(css).not.toMatch(/(^|[},])\s*\.hub-settings-row\s*[,\{]/m);
+  });
+});
+
 describe("older pages and a quote jump (M-3126)", () => {
   const room = { id: "g1", kind: "group", name: "Long", people: 2, agents: 0 };
   const history = Array.from({ length: 80 }, (_, i) => ({

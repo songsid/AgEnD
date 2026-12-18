@@ -4020,7 +4020,7 @@ async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?:
 
     // Row collection runs concurrently (see ls-rows.ts): the per-instance
     // tmux captures overlap instead of stacking their 2s bounds serially.
-    const { collectLsRows, capturePaneAsync, formatTimeSince, lsStatusIcon, lsStatusLabel, displayWidth, computeLsNameWidth, padToDisplayWidth } =
+    const { collectLsRows, capturePaneAsync, enrichLsRowsFromFleetApi, formatTimeSince, lsStatusIcon, lsStatusLabel, displayWidth, computeLsNameWidth, padToDisplayWidth } =
       await import("./ls-rows.js");
     const { tmuxSocket } = await import("./tmux-binary.js");
     const socketName = tmuxSocket();
@@ -4046,53 +4046,14 @@ async function lsAction(opts: { json?: boolean; namesOnly?: boolean; resources?:
       },
     );
 
-    // Enrich with idle state from fleet API (if fleet is running)
-    try {
-      const port = (config as any).health_port ?? 19280;
-      const resp = await fetch(`http://127.0.0.1:${port}/api/fleet`, { signal: AbortSignal.timeout(2000) });
-      const apiData = await resp.json() as { instances?: Array<{
-        name: string;
-        backend?: string;
-        status?: "running" | "paused" | "stopped" | "crashed";
-        idle?: boolean;
-        state?: "idle" | "working" | "stuck" | "paused" | null;
-        classic?: boolean;
-        channelId?: string;
-        adapterId?: string | null;
-        lastActivity?: number | null;
-        lastAgentTurn?: string | null;
-      }> };
-      for (const inst of apiData.instances ?? []) {
-        let row = rows.find(r => r.name === inst.name);
-        if (!row && inst.classic) {
-          classicNames.add(inst.name);
-          const channelId = inst.channelId ?? "";
-          row = {
-            name: inst.name,
-            backend: inst.backend ?? "claude-code",
-            status: inst.status ?? "stopped",
-            teams: ["(classic)"],
-            source: inst.adapterId?.toLowerCase().includes("telegram") || channelId.startsWith("-") || (channelId.length > 0 && channelId.length < 17) ? "TG" : "DC",
-            context: null,
-            memMb: null,
-            lastActivity: inst.lastActivity ? formatTimeSince(new Date(inst.lastActivity).toISOString()) : null,
-            classic: true,
-            idle: inst.idle,
-            state: inst.state,
-          };
-          rows.push(row);
-        }
-        if (row) {
-          row.idle = inst.idle;
-          if (inst.status) row.status = inst.status;
-          if (inst.backend) row.backend = inst.backend;
-          if (inst.classic) row.classic = true;
-          if (inst.state) row.state = inst.state;
-          if (inst.lastActivity) row.lastActivity = formatTimeSince(new Date(inst.lastActivity).toISOString());
-          if (typeof inst.lastAgentTurn === "string") row.lastAgentTurn = formatTimeSince(inst.lastAgentTurn);
-        }
-      }
-    } catch { /* fleet not running or API unreachable */ }
+    // Enrich with idle state from fleet API (if fleet is running; M-4728: the
+    // request carries the CLI header token, or the gate answers 401 and every
+    // running row falls through to Idle).
+    await enrichLsRowsFromFleetApi(rows, {
+      port: (config as any).health_port ?? 19280,
+      dataDir: DATA_DIR,
+      classicNames,
+    });
 
     // Assign stable global indices BEFORE any filtering (#P2-1 — filters must not
     // renumber rows, so `agend attach N` always resolves the same instance).
