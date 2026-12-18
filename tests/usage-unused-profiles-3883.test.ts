@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialProfileStoreHome } from "../src/backend/credential-profile.js";
 import { fetchAllUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
-import { filterUsageProviders, formatUsageSummary, getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { filterUsageProviders, formatUsageSummary, getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests, setUsageLastGoodFileForTests } from "../src/usage/usage-api.js";
 import { agentUsage } from "../src/usage/agent-output.js";
 
 let root: string;
@@ -181,6 +181,52 @@ it.each(["usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_sign
         });
       }
     } finally {
+      setUsageFetcherForTests(null);
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_signed_out_chat"] as const)(
+  "never revives pre-sign-out meters after %s, a Muse-only batch and rebind", async key => {
+    setUsageFetcherForTests(null);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const file = join(root, "usage-last-good.json");
+      await setUsageLastGoodFileForTests(file);
+      const bind = (active: boolean) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+        instances: active ? { worker: { working_directory: root, backend: "claude-code",
+          backend_options: { "claude-code": { credential_profile: "work" } } } } : {},
+      }));
+      bind(true);
+      mkdirSync(credentialProfileStoreHome(root, "claude-code", "work"), { recursive: true });
+      let reads = 0;
+      setUsageProvidersForTests([
+        { id: "claude", name: "Claude", fetch: async (_, scope) => {
+          if (!scope?.profile || scope.hostOnly) return { status: "no-credentials", metrics: [] };
+          if (++reads === 1) return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: 42 }] };
+          return { status: "ok", hintI18n: { key }, metrics: [] };
+        } },
+        { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+      ]);
+      const work = async () => (await getUsageSnapshot()).providers.find(p => p.profile === "work");
+      expect((await work())?.metrics[0]).toMatchObject({ used: 42 });
+      vi.advanceTimersByTime(600_000);
+      expect((await getUsageSnapshot(true)).providers.find(p => p.profile === "work")).toMatchObject({ hintI18n: { key }, metrics: [] });
+      await setUsageLastGoodFileForTests(null);
+      expect(JSON.parse(readFileSync(file, "utf8")).rows["claude:work"]).toBeUndefined();
+      bind(false);
+      vi.advanceTimersByTime(6_000);
+      expect((await getUsageSnapshot()).providers.map(p => p.id)).toEqual(["muse"]);
+      bind(true);
+      vi.advanceTimersByTime(6_000);
+      for (const row of [await work(), await work()]) {
+        expect(row).toMatchObject({ metrics: [], read: { result: "waiting" } });
+        expect(row?.cachedAt).toBeUndefined();
+      }
+      expect(reads).toBe(2);
+    } finally {
+      await setUsageLastGoodFileForTests(null);
       setUsageFetcherForTests(null);
       vi.useRealTimers();
     }

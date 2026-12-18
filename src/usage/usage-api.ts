@@ -382,6 +382,11 @@ function lastKnownRow(p: ProviderUsage, good: LastGood, now: number, cause: Usag
   };
 }
 
+function signedOutClaudeProfile(row: ProviderUsage): boolean {
+  const key = row.hintI18n?.key;
+  return key === "usage.hint.claude_profile_signed_out" || key === "usage.hint.claude_profile_signed_out_chat";
+}
+
 /**
  * A row whose live read failed keeps its last known numbers, marked (#2236 follow-up, the user's request): a token
  * that expired, a rate limit, a network blip or any other failure shows the numbers from the last good read, with when
@@ -394,6 +399,12 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
   let changed = false;
   const providers = payload.providers.map(({ retryAfterSec, ...p }) => {
     if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
+    // An explicit sign-out supersedes any earlier reading, even if the
+    // binding disappears from the next batch and is later restored.
+    if (signedOutClaudeProfile(p)) {
+      if (lastGood.delete(p.id)) changed = true;
+      return p;
+    }
     if (p.status === "ok" && p.metrics.length > 0) {
       lastGood.set(p.id, { at: now, provider: p });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
@@ -561,9 +572,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
       let prior = saved.get(id);
       // The sign-in prompt belongs to the binding. A host-only directory
       // without a login would have returned no-credentials on a live read.
-      const hint = prior?.hintI18n?.key;
-      if (!showWhileWaiting && (hint === "usage.hint.claude_profile_signed_out" ||
-        hint === "usage.hint.claude_profile_signed_out_chat")) return false;
+      if (!showWhileWaiting && prior && signedOutClaudeProfile(prior)) return false;
       if (!prior && owner.configKey !== null && tags.profile) {
         loadLastGood(now);
         const good = lastGood.get(id);
