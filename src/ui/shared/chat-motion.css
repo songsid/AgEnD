@@ -19,3 +19,63 @@
 @media (prefers-reduced-motion: reduce) {
   .jump-latest, .jump-latest.is-hidden { transition: none; translate: none; }
 }
+
+/* ── #5501 (web chat motion B) ── Every loop below is frame-limited with steps() and pauses while the tab is hidden
+   (panel-chat.js puts `motion-paused` on the root then). Reduced motion: no loop. */
+
+/* The work bar: the status dot pulses in steps, and "working" has a shimmer that sweeps across the text (a translucent
+   band of the surface colour, moved by transform; the text itself never moves). The bar keeps its one height. */
+@keyframes wb-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes wb-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.work-bar .pulse, .chat-meta .chat-meta-dot { animation: wb-pulse 1.2s steps(6) infinite; }
+.work-bar.working .lbl { position: relative; }
+.work-bar.working .lbl::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface, #fff) 60%, transparent), transparent);
+  transform: translateX(-100%); animation: wb-shimmer 2.4s steps(24) infinite;
+}
+:root.motion-paused .work-bar .pulse, :root.motion-paused .chat-meta .chat-meta-dot, :root.motion-paused .work-bar.working .lbl::after { animation-play-state: paused; }
+
+/* Permission cards: a live arrival rises 4px and fades in (panel-chat.js, Web Animations). One that goes fades (--t-exit), then its height collapses
+   (--t-leave, interpolate-size); panel-chat.js removes it after both. Without interpolate-size (Safari, Firefox) the height
+   goes at once after the fade (allow-discrete). */
+.prompts > .prompt.prompt-leave {
+  interpolate-size: allow-keywords; overflow: clip; pointer-events: none;
+  opacity: 0; block-size: 0; min-block-size: 0; padding-block: 0; border-block-width: 0; margin-block-end: calc(-1 * var(--s-2));
+  transition: opacity var(--t-exit, 160ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)),
+    block-size var(--t-leave, 560ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)) var(--t-exit, 160ms),
+    padding-block var(--t-leave, 560ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)) var(--t-exit, 160ms),
+    border-block-width var(--t-leave, 560ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)) var(--t-exit, 160ms),
+    margin-block-end var(--t-leave, 560ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)) var(--t-exit, 160ms);
+  transition-behavior: allow-discrete;
+}
+
+/* <details> height: the activity card and the subagent row open and close over --t-reveal (interpolate-size on the
+   details' content box; never measured in JS). Where interpolate-size or ::details-content is missing (Safari, Firefox)
+   they open and close at once, as before. The activity card keeps its body mounted while it closes (chat-activity.js). */
+.act-block, .subagent-progress { interpolate-size: allow-keywords; }
+.act-block::details-content, .subagent-progress::details-content {
+  block-size: 0; overflow: clip;
+  transition: block-size var(--t-reveal, 350ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    content-visibility var(--t-reveal, 350ms) allow-discrete;
+}
+.act-block[open]::details-content, .subagent-progress[open]::details-content { block-size: auto; }
+
+/* The activity card's live step: its dot pulses in steps and its line has the work bar's shimmer; both pause while the
+   tab is hidden or the block is off screen (`act-off`, chat-activity.js). */
+.act-block.live .act-spin { animation: wb-pulse 1.2s steps(6) infinite; }
+.act-block.live .act-title.act-now { position: relative; overflow: hidden; }
+.act-block.live .act-title.act-now::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface, #fff) 60%, transparent), transparent);
+  transform: translateX(-100%); animation: wb-shimmer 2.4s steps(24) infinite;
+}
+:root.motion-paused .act-block.live .act-spin, :root.motion-paused .act-block.live .act-title.act-now::after,
+.act-off .act-block.live .act-spin, .act-off .act-block.live .act-title.act-now::after { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .work-bar .pulse, .chat-meta .chat-meta-dot { animation: none; }
+  .work-bar.working .lbl::after { content: none; animation: none; }
+  .act-block.live .act-spin { animation: none; }
+  .act-block.live .act-title.act-now::after { content: none; animation: none; }
+}
