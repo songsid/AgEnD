@@ -1,0 +1,4 @@
+# agy 1.6.0 string table (sha256 46f8a7a8…), three adjacent literals; %q is Go's quoted string.
+Failed to resolve model selection %q.
+Current override: %s (not in catalog)
+Press Enter to retry or Esc to close.
