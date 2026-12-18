@@ -511,6 +511,7 @@ import { createRequire as createRequireForUpdate } from "node:module";
 import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
+import { ForcedUpdates } from "./forced-updates.js";
 import { channelMetadata, type UpdateLookup } from "./forced-update-table.js";
 import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
@@ -18280,7 +18281,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.updateCheckTimer = setInterval(() => this.checkForUpdates(), 24 * 60 * 60 * 1000);
     }, 60 * 60 * 1000);
     // M-3770 1.5: General's update card follows the fleet's card (a Not now that ran out, a wait that started or ended).
-    this.updateChatCardTimer = setInterval(() => { void this.syncUpdateChatCard(); }, 60_000);
+    this.updateChatCardTimer = setInterval(() => { void this.syncUpdateChatCard(); this.runCompatibilityCheck(); }, 60_000);
     this.updateChatCardTimer.unref?.();
 
     const onRestart = () => this.onGracefulRestartSignal(() => process.once("SIGUSR2", onRestart));
@@ -18300,6 +18301,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     (this.requestContextControl as RequestContextController|undefined)?.changed();
     this.finishStartup(bootUpdateMarker);
+    this.runCompatibilityCheck(undefined, true);
+    // Resume a pending idle deadline with a fresh tag lookup after restart.
+    if (this.compatibility?.needsMetadata) void this.checkUpdateNow().catch(() => undefined);
     this.startupDashboard = null;
     this.publishStartupStatus();
 
@@ -25940,6 +25944,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     this.needsYou = new NeedsYouHub({
       hostAlerts:()=>this.hostNeedsYouItems(),
+      compatibilityUpdates: () => (this.compatibility?.notices ?? []).map(n => ({
+        id: `compatibility:${n.product}:${n.at}`, type: "config", reason: "compatibility",
+        instance: "", since: n.at, detail: n.text, owner: this.worlds.keys().next().value,
+      })),
       contactSuggestions: () => this.contactSuggestions(),
       dataDir: this.dataDir,
       now: () => Date.now(),
@@ -31440,6 +31448,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           mode === "install" ? "Dashboard install ended" : mode === "update" ? "Dashboard update ended" : mode === "native" ? "Dashboard switch to Claude's native install ended" : "Dashboard removal of the npm Claude Code ended");
         // Fable note 2 on #4163: what the page is told names no user — paths are shown `~`-abbreviated (the log above keeps them whole, on this computer).
         const shown = claude ? { ...claude, path: displayHostPath(claude.path, homedir()), npmLeftover: displayHostPath(claude.npmLeftover, homedir()) } : undefined;
+        if (backend === "codex" && mode === "update" && ok && verified) {
+          try { this.compatibility?.verifiedInstall("Codex", versionOf(version)); }
+          catch (err) { this.logger.warn({ err }, "Could not clear Codex compatibility failure"); }
+        }
         try { reporter.done({ ok, detail, cleanupFailed, verified, version, signIn: mode === "install" && !!LOGIN_FLOWS[backend] && dashboardSignInSupported(backend), ...(shown ? { claude: shown } : {}) }); } catch { /* a view never stops the install */ }
       },
     }, execution);
@@ -38265,7 +38277,84 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
-  private recordUpdateCheck(currentVersion: string, found: { target: string; fromChannel: boolean } | null): void {
+  private compatibility?: ForcedUpdates;
+
+  compatibilityReenabled(): void {
+    this.compatibilityUpdates().clearFailure();
+  }
+
+  private compatibilityUpdates(): ForcedUpdates {
+    return this.compatibility ??= new ForcedUpdates(this.dataDir, {
+      now: Date.now,
+      current: () => this.runningAgendVersion(),
+      enabled: () => {
+        const settings = resolveUpdates(this.fleetConfig?.updates);
+        return !this.shuttingDown && !this.updateTrial && !this.updateTrialLeaving && settings.compatibility && !settings.pin;
+      },
+      idle: () => this.hubUpdateIdle(null),
+      paused: () => inUpdatePause(resolveUpdates(this.fleetConfig?.updates).pause, new Date()),
+      version: async id => versionOf((await this.backendAvailability.freshVersion(id).catch(() => null))?.version),
+      audited: () => auditedVersion("codex"),
+      update: async (version, startedAt, allowed) => {
+        if (this.activeInstall || this.updateCard?.blocksAdmission()) return "busy";
+        const answer = await this.startWebUpdate("compatibility", allowed, undefined, undefined, { version, startedAt });
+        return answer.ok ? null : answer.error === "update_running" ? "busy" : "install";
+      },
+      outcome: (version, at) => {
+        const marker = [readUpdateProgress(this.dataDir), this.localIdleBootProgress]
+          .find(m => m?.startedAt === at && m.progress.version === version);
+        if (!marker || marker.progress.stage === "failed") return "failed";
+        if (this.webUpdateOwned?.startedAt === at || isUpdateInProgress(this.dataDir)) return "pending";
+        return ["starting", "installed", "stopping", "complete"].includes(marker.progress.stage)
+          && this.runningAgendVersion() === version ? "done" : "failed";
+      },
+      codex: async allowed => {
+        if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return "busy";
+        const execution = new SettingsExecution({
+          current: () => allowed() && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir),
+          snapshot: () => this.fleetConfig?.updates,
+        });
+        try {
+          const target = auditedVersion("codex");
+          if (!target || hostUpdatePlan("codex")?.target !== target) return "verify";
+          return await new Promise<"busy" | "install" | "verify" | null>((resolve, reject) => {
+            void this.startWebInstall("codex", {
+              progress: () => {},
+              done: result => resolve(!result.ok ? "install"
+                : !result.verified || versionOf(result.version) !== target ? "verify" : null),
+            }, execution, "update").then(start => {
+              if ("refused" in start) resolve(start.refused === "busy" ? "busy"
+                : start.refused === "version_unreadable" ? "verify" : "install");
+            }, reject);
+          });
+        } finally { execution.close(); }
+      },
+      changed: () => this.needsYou?.poke(),
+      notify: text => {
+        this.needsYou?.poke();
+        const general = this.webOnlyPromptPlace() ? null : this.findGeneralInstance();
+        if (!general || !this.notifyInstanceTopic(general, text, undefined, delivered => {
+          if (!delivered) this.recordWebNotice("update", text);
+        })) this.recordWebNotice("update", text);
+      },
+    });
+  }
+
+  private runCompatibilityCheck(found?: UpdateLookup | null, boot = false) {
+    if (!this.startupComplete || this.shuttingDown || this.updateTrial || this.updateTrialLeaving) return;
+    try {
+      const controller = this.compatibilityUpdates();
+      if (boot) controller.verifiedInstall("AgEnD", this.runningAgendVersion());
+      if (found === undefined && !controller.pending) return;
+      const run = found === undefined ? controller.tick() : controller.check(found?.rules);
+      void run.catch(err => this.logger.error({ err }, "Compatibility update stopped"));
+    } catch (err) { this.logger.error({ err }, "Cannot read compatibility update state"); }
+  }
+
+  private recordUpdateCheck(currentVersion: string, found: UpdateLookup | null): void {
+    // A manual install refreshes its own label before claiming the updater.
+    // Do not race that claim with a second, automatic launch.
+    if (!(performance.now() < this.updateCardHoldUntil)) this.runCompatibilityCheck(found);
     const offer = found ? updateOffer(currentVersion, found.target, found.fromChannel, !!found.target && this.semverGt(found.target, currentVersion)) : null;
     this.updateCheckState = { offer, checkedAt: Date.now(), failed: found === null };
     try {
@@ -38280,8 +38369,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     let currentVersion: string;
     try { currentVersion = this.runningAgendVersion(); } catch { return; }
     try {
-      const { target, fromChannel } = await this.lookUpUpdateTarget(currentVersion);
-      this.recordUpdateCheck(currentVersion, { target, fromChannel });
+      const found = await this.lookUpUpdateTarget(currentVersion);
+      const { target, fromChannel } = found;
+      this.recordUpdateCheck(currentVersion, found);
       void this.refreshUpdatePreflight();                       // M-3770: the page's "Updates on this machine" line
       // Only notify when target is genuinely newer (semver), so a beta user on
       // 2.0.8-beta.16 is never told that stable 2.0.7 is "available".
@@ -38505,16 +38595,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * last check offers as installable; the update itself is chat `/update`'s (launchInstalledUpdate). Its progress marker
    * targets no chat message (WEB_UPDATE_ADAPTER); the page reads the stages the updater writes into it.
    */
-  private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  private async startWebUpdate(person: string, stillAllowed: () => boolean, pin?: WebUpdatePin, hubRequestId?: string, compatibility?: { version: string; startedAt: number }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     // M-3964: an unpinned run installs the newest on the line; look again first so the card names that version.
-    if (!pin && !hubRequestId) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
+    if (!pin && !hubRequestId && !compatibility) await this.refreshUpdateOffer({ forRun: true });   // M-4041: no card under the run
     if (resolveUpdates(this.fleetConfig?.updates).pin) return { ok: false, status: 409, error: "pinned" };
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
     if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return { ok: false, status: 409, error: "update_running" };
     // M-3140: Update pinned to the Hub's recommendation. The page only names which advice it was shown; the version is
     // this Fleet's own verified view, re-read now (and again at the launch) — a page's word never chooses what installs.
-    let pinned: string | undefined;
+    let pinned = compatibility?.version;
     const requestOwner = this.hubUpdates;
     if (hubRequestId) {
       const version = requestOwner?.manualCandidate(hubRequestId);
@@ -38529,7 +38619,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const offer = pinned ? { version: pinned } : this.updateCheckState?.offer;
     if (!pinned && !this.updateCheckState?.offer?.installable) return { ok: false, status: 409, error: "nothing_to_install" };
     if (!offer || !this.newerUpdateTarget(offer.version)) return { ok: false, status: 409, error: "nothing_to_install" };
-    const startedAt = Date.now();
+    const startedAt = compatibility?.startedAt ?? Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
     const release = () => { if (this.webUpdateOwned === claim) this.webUpdateOwned = null; };
@@ -38544,7 +38634,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const origin = `web update by ${person}`;
     // Prism #3505 P2-3: the asking session must still be current and an admin's when the updater is launched.
     void this.launchInstalledUpdate(origin, claim, () => !this.shuttingDown && stillAllowed() && (!pin || this.hubRecommendationFor(pin) !== null)
-      && (!hubRequestId || this.hubUpdates === requestOwner && requestOwner?.manualCandidate(hubRequestId) === pinned), pinned).then(child => {
+      && (!hubRequestId || this.hubUpdates === requestOwner && requestOwner?.manualCandidate(hubRequestId) === pinned), pinned, compatibility ? "unattended" : "press").then(child => {
       if (!child) { release(); return; }
       child.once("exit", release);
       child.once("error", release);
