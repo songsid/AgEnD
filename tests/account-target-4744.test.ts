@@ -51,9 +51,11 @@ for (const backend of ["antigravity", "codex", "claude-code"]) {
 const percent = (used: number) => ({ status: "ok" as const,
   metrics: [{ type: "percent" as const, label: "Weekly", used, windowMs: 604800000 }] });
 
-function incident(backend: string) {
+function incident(backend: string, windowsVerifier?: () => Promise<"available">) {
   const ctx = {
-    fleetConfig: { instances: {}, defaults: {} }, logger: { info() {}, warn() {}, debug() {}, error() {} },
+    fleetConfig: { instances: windowsVerifier ? { remote: { backend, runtime: "windows" } } : {}, defaults: {} },
+    verifyClaudeQuota: windowsVerifier, verifyCodexQuota: windowsVerifier,
+    logger: { info() {}, warn() {}, debug() {}, error() {} },
     isPlannedRestart: () => false, notifyInstanceTopic: vi.fn(), webhookEmit: vi.fn(),
     clearCancelButton: vi.fn(), checkModelFailover() {}, getInstanceDir: (n: string) => join(root, n),
     credentialProfileOf: () => "edited-after-launch",
@@ -68,6 +70,13 @@ function incident(backend: string) {
 }
 
 for (const backend of ["codex", "claude-code"]) {
+  it(backend + " keeps a Windows quota pause without consulting the host login", async () => {
+    const verifyHost = vi.fn(async () => "available" as const);
+    // A Windows runner without the native pane adapter reaches the ordinary quota gate.
+    const pause = incident(backend, verifyHost)("remote", null);
+    await vi.waitFor(() => expect(pause).toHaveBeenCalledWith({ reason: "quota" }));
+    expect(verifyHost).not.toHaveBeenCalled();
+  });
   it(backend + " shares probes only within a launch account and preserves named alerts", async () => {
     const provider = vi.spyOn(usage, backend === "codex" ? "fetchCodexUsage" : "fetchClaudeUsage")
       .mockImplementation(async (home?: string) => home ? percent(100) : percent(10));
