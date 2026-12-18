@@ -470,14 +470,15 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       setUsageProvidersForTests(providers);
       setUsageFetcherForTests(null);
       h.fm.getActiveUsageProviderIds = () => new Set(["grok"]);
-      const view = async (who: "admin" | "read" | "guest" | "public") => {
-        const remote = who === "public", exposureId = "e".repeat(32);
-        const session = h.fm.webSessions.create({ tier: who === "read" ? "read" : "admin",
+      const view = async (who: "admin" | "read" | "guest" | "public" | "fixed" | "fixed-read") => {
+        const remote = who === "public" || who.startsWith("fixed"), exposureId = "e".repeat(32);
+        const session = h.fm.webSessions.create({ tier: who === "read" || who === "fixed-read" ? "read" : "admin",
           surface: remote ? "gateway" : "local", ...(remote ? { exposureId } : {}), label: "test", tokenEpoch: tokenEpoch("scratch-token") });
         const req = { method: "GET", headers: { cookie: (remote ? "__Host-" : "") + "agend_session=" + session.sessionId } };
         if (remote) {
           const { bindGatewayRequest } = await import("../src/web-request-context.js");
-          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true });
+          bindGatewayRequest(req as never, { surface: "gateway", exposureId, expectedOrigin: "https://test.example", isCurrent: () => true,
+            ...(who.startsWith("fixed") ? { named: true } : {}) });
         }
         if (who === "guest") bindGuestRequest(req, { owner: { adapterId: "test", userId: "guest" }, scope: () => new Set<string>(), current: () => true });
         return new Promise<string[]>(resolve => {
@@ -491,7 +492,9 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       expect(await h.fm.refreshAccountUsage("codex", 1, () => true, false, true)).toMatchObject({ providers: [{ id: "codex" }] });
       expect(await h.fm.refreshAccountUsage("other", 1, () => true, false, true)).toBeNull();
       expect(await h.fm.refreshAccountUsage("kiro", 1, () => false, false, true)).toBeNull();
-      for (const who of ["guest", "read", "public"] as const) expect(await view(who)).toEqual(["grok"]);
+      for (const who of ["guest", "read", "public", "fixed-read"] as const) expect(await view(who)).toEqual(["grok"]);
+      // M-4753: the admin's fixed (named) link sees what the local dashboard does; the temporary link ("public") does not.
+      expect(await view("fixed")).toEqual(["codex", "grok", "kiro", "antigravity"]);
       expect((await getUsageSnapshot(false, h.fm.getActiveUsageProviderIds())).providers.map(p => p.id)).toEqual(["grok"]);
       expect(providers.map(p => p.fetch.mock.calls.length)).toEqual([2, 1, 1, 1, 1, 1]);
     });

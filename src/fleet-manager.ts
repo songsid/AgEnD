@@ -29965,7 +29965,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     adminRows: () => typeof rows = () => rows) {
     const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return rows;
-    const visible = auth.session.surface === "local" ? adminRows() : rows;
+    // M-4753: the local dashboard and the admin's fixed link; a temporary link keeps the ordinary selection.
+    const link = gatewayRequestContext(req), wide = link ? link.named === true && auth.session.surface === "gateway" : auth.session.surface === "local";
+    const visible = wide ? adminRows() : rows;
     return this.withOpenCodeAllowance(visible.map(row => this.usagePanelRow(row)));
   }
 

@@ -14,7 +14,7 @@ import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 describe("POST /ui/accounts/claude-usage", () => {
   const servers: Server[] = [];
   afterEach(async () => { for (const s of servers.splice(0)) await new Promise<void>(r => s.close(() => r())); });
-  async function fixture(gateway = false) {
+  async function fixture(gateway = false, named = false) {
     const exposureId = "e".repeat(32);
     const token = "usage-signin-scratch-token";
     const sessions = new WebSessionStore({});
@@ -30,7 +30,7 @@ describe("POST /ui/accounts/claude-usage", () => {
       ? { profile: "work", source: "statusline" } : null, refreshAccountUsage: refresh, webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect, renewUsageSignin: renew,
       webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
     const server = createServer((req, res) => {
-      if (gateway) bindGatewayRequest(req, { surface: "gateway", exposureId, expectedOrigin: origin, isCurrent: () => true });
+      if (gateway) bindGatewayRequest(req, { surface: "gateway", exposureId, expectedOrigin: origin, isCurrent: () => true, ...(named ? { named: true } : {}) });
       if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
     servers.push(server);
     await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
@@ -81,11 +81,17 @@ describe("POST /ui/accounts/claude-usage", () => {
     expect(f.refresh).toHaveBeenLastCalledWith(body.id, 1, expect.any(Function), true, true);
     expect(f.renew).not.toHaveBeenCalled();
   });
-  it("keeps the existing scope for a public-link admin pressing refresh", async () => {
+  it("keeps the existing scope for a temporary-link admin pressing refresh", async () => {
     const f = await fixture(true);
     const result = await f.call("POST", f.session(), { id: "codex" }, "/ui/accounts/usage-refresh?keys=1");
     expect(result.status).toBe(200);
     expect(f.refresh).toHaveBeenCalledWith("codex", 1, expect.any(Function), false, false);
+  });
+  it("lets a fixed-link admin refresh an account without agents, as locally (M-4753)", async () => {
+    const f = await fixture(true, true);
+    const result = await f.call("POST", f.session(), { id: "codex" }, "/ui/accounts/usage-refresh?keys=1");
+    expect(result.status).toBe(200);
+    expect(f.refresh).toHaveBeenCalledWith("codex", 1, expect.any(Function), false, true);
   });
   it("logs the failed press with only the known profile, reading source and HTTP status", async () => {
     const f = await fixture(), headers = f.session(), path = "/ui/accounts/usage-refresh";
