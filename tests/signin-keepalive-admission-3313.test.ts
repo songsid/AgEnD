@@ -194,7 +194,7 @@ describe("the real InstanceLifecycle start waits for the hold before its CLI sta
     await started;
     expect(order).toEqual(["daemon.start"]);
     expect(calls).toEqual(["published:true"]);
-    expect(lc.daemons.get("worker")?.reserveCodexProcess).toBe(hold.reserveProcess);
+    expect(lc.daemons.get("worker")).toHaveProperty("reserveCodexProcess", hold.reserveProcess);
   });
   let recheck: (() => Promise<boolean>) | null = null;
   const failing = async (ended: boolean | "throws") => {
