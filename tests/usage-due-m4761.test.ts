@@ -163,3 +163,88 @@ it("logs a configuration change before the skipped batch once per service and re
   await getUsageSnapshot();
   expect(fetch).toHaveBeenCalledTimes(4);
 });
+
+async function delayedBatch(answer: () => ReturnType<typeof ok> | { status: "error"; error: string; metrics: []; retryAfterSec: number }) {
+  const calls: string[] = [];
+  const ids = ["claude:a", "claude:b", "codex", "muse"];
+  let start!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let delay = false;
+  setUsageProvidersForTests(ids.map(id => ({ id, name: id, fetch: async () => {
+    calls.push(id);
+    if (id === "claude:a" && delay) {
+      delay = false;
+      start();
+      await held;
+      return answer();
+    }
+    return ok(1);
+  } })));
+  await getUsageSnapshot();
+  await refreshUsageAccount("claude:a", () => ids, () => true);
+  writeFileSync(join(home, "fleet.yaml"), "instances: {}\n");
+  vi.advanceTimersByTime(10_000);
+  const batch = await getUsageSnapshot();
+  expect(batch.providers[0]?.read?.result).toBe("waiting");
+  calls.length = 0;
+  delay = true;
+  return { calls, started, release, batch, ids };
+}
+
+it.each(["error", "statusline", "capped"] as const)("keeps only the service wait from a discarded %s response", async mode => {
+  const retryAfterSec = mode === "capped" ? 86_400 : 60;
+  const { calls, started, release } = await delayedBatch(() => mode === "error"
+    ? { status: "error", error: "rate limited", metrics: [], retryAfterSec }
+    : { ...ok(99), observedAt: new Date().toISOString(), retryAfterSec });
+  const log: unknown[] = [];
+  setUsageWaitLogger(event => log.push(event));
+  const seen: string[][] = [];
+  const stop = onUsageSnapshot(p => seen.push(p.providers.map(row => row.id)));
+  try {
+    vi.advanceTimersByTime(20_000);
+    const request = getUsageSnapshot();
+    await started;
+    writeFileSync(join(home, "fleet.yaml"), "instances: {}\n# changed during the read\n");
+    const wait = Math.min(retryAfterSec, 900) * 1000;
+    release();
+    const result = await request;
+    expect(calls).toEqual(["claude:a", "codex", "muse"]);
+    expect(seen).toEqual([["codex", "muse"]]);
+    expect(result.providers[0]).toMatchObject({ stale: true, metrics: [{ used: 1 }] });
+    expect(log.filter(event => (event as { service: string }).service === "claude")).toEqual([
+      { service: "claude", reason: "source-invalidated" },
+      { service: "claude", reason: "429", until: Date.now() + wait },
+      { service: "claude", reason: "backoff", until: Date.now() + wait },
+    ]);
+    vi.advanceTimersByTime(wait - 1);
+    await getUsageSnapshot();
+    expect(calls).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    await getUsageSnapshot();
+    expect(calls.filter(id => id.startsWith("claude:"))).toEqual(["claude:a", "claude:a", "claude:b"]);
+  } finally { stop(); }
+});
+
+it("shares one due read across TTL expiry and leaves the next ordinary request to renew the batch", async () => {
+  const { calls, started, release, batch, ids } = await delayedBatch(() => ok(9));
+  const seen: string[][] = [];
+  const stop = onUsageSnapshot(p => seen.push(p.providers.map(row => row.id)));
+  try {
+    vi.advanceTimersByTime(299_999);
+    const first = getUsageSnapshot();
+    await started;
+    const concurrent = getUsageSnapshot(false, undefined, { allowStale: true });
+    vi.advanceTimersByTime(1000);
+    release();
+    for (const result of await Promise.all([first, concurrent])) {
+      expect(result.fetchedAt).toBe(batch.fetchedAt);
+      expect(result.providers[0]?.metrics[0]).toMatchObject({ used: 9 });
+    }
+    expect(calls).toEqual(["claude:a"]);
+    expect(seen).toEqual([["claude:a"]]);
+    expect((await getUsageSnapshot()).fetchedAt).not.toBe(batch.fetchedAt);
+    expect(calls).toEqual(["claude:a", ...ids]);
+    expect(seen).toEqual([["claude:a"], ids]);
+  } finally { stop(); }
+});

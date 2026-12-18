@@ -177,7 +177,7 @@ let inflight: { promise: Promise<UsagePayload>; owner: UsageOwner } | null = nul
 const accountForcedAt = new Map<string, number>();
 const batchForcedAt = new Map<string, number>();
 const preparingAccounts = new Set<string>();
-let accountRead: Promise<void> | null = null;
+let accountRead: Promise<UsageCache | void> | null = null;
 let lastForcedFetchStartedAt: number | null = null;
 /**
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
@@ -409,6 +409,30 @@ function signedOutClaudeProfile(row: ProviderUsage): boolean {
   return key === "usage.hint.claude_profile_signed_out" || key === "usage.hint.claude_profile_signed_out_chat";
 }
 
+/** Service backoff is independent of whether the caller can use the readings. */
+function recordServiceWaits(payload: UsagePayload, now: number, opts: { waits?: Map<string, number>; discarded?: boolean } = {}): void {
+  const limited = new Set<string>();
+  for (const row of payload.providers) {
+    const legacy = row.status === "error" && row.errorI18n?.key !== "usage.error.agy_access_denied" &&
+      /rate.?limit/i.test(row.error ?? "") ? row.hint?.match(/^retry-after:(\d+)$/)?.[1] : undefined;
+    const seconds = Math.max(row.retryAfterSec ?? 0, Number(legacy ?? 0));
+    if (seconds > 0 || row.errorI18n?.key === "usage.error.rate_limited" ||
+      (row.errorI18n?.key === "usage.error.http" && row.errorI18n.args?.[0] === 429)) limited.add(row.id.split(":")[0]!);
+    if (seconds > 0) {
+      const end = now + Math.min(seconds * 1000, RETRY_AFTER_MAX_MS);
+      retryAfterUntil.set(row.id, Math.max(end, retryAfterUntil.get(row.id) ?? 0));
+    }
+  }
+  if (waitLogger) {
+    const skipped = new Set(Array.from(opts.waits?.keys() ?? [], id => id.split(":")[0]!));
+    for (const p of payload.providers) {
+      const service = p.id.split(":")[0]!;
+      if (limited.has(service)) usageWait(p.id, "429", serviceRetryEnd(p.id));
+      else if (!opts.discarded && !skipped.has(service)) usageWait(p.id);
+    }
+  }
+}
+
 /**
  * A row whose live read failed keeps its last known numbers, marked (#2236 follow-up, the user's request): a token
  * that expired, a rate limit, a network blip or any other failure shows the numbers from the last good read, with when
@@ -417,10 +441,10 @@ function signedOutClaudeProfile(row: ProviderUsage): boolean {
  */
 function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): UsagePayload {
   const now = Date.now();
+  recordServiceWaits(payload, now, { waits });
   loadLastGood(now);
   let changed = false;
   const providers = payload.providers.map(({ retryAfterSec, ...p }) => {
-    if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
     // An explicit sign-out supersedes any earlier reading, even if the
     // binding disappears from the next batch and is later restored.
     if (signedOutClaudeProfile(p)) {
@@ -440,18 +464,6 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
     });
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
-      // Parse Retry-After from the hint field (set by providers.ts on 429)
-      const retryAfterMatch = p.hint?.match(/^retry-after:(\d+)$/);
-      if (retryAfterMatch) {
-        const seconds = parseInt(retryAfterMatch[1], 10);
-        // Cap the backoff so a large Retry-After (e.g. 86400) cannot lock /usage
-        // for all providers for an excessive time. Note: parseInt of an HTTP-date
-        // Retry-After format returns NaN, which falls back to 60 s — acceptable.
-        const cappedMs = Math.min(seconds * 1000, RETRY_AFTER_MAX_MS);
-        retryAfterUntil.set(p.id, now + cappedMs);
-        // Prune any expired entries from previous fetches.
-        for (const [id, until] of retryAfterUntil) { if (until <= now) retryAfterUntil.delete(id); }
-      }
       const known = lastKnown(p, now, "transient", transientHint("live query is rate limited"));
       if (known) return known;
       // No stale data: use a gentler message and mark as transient so format-rich
@@ -473,16 +485,6 @@ function withStaleFallback(payload: UsagePayload, waits?: Map<string, number>): 
     return p;
   });
   if (changed) saveLastGood();
-  if (waitLogger) {
-    const skipped = new Set(Array.from(waits?.keys() ?? [], id => id.split(":")[0]));
-    const limited = new Set(payload.providers.filter(p => p.retryAfterSec || p.errorI18n?.key === "usage.error.rate_limited" ||
-      (p.errorI18n?.key === "usage.error.http" && p.errorI18n.args?.[0] === 429)).map(p => p.id.split(":")[0]));
-    for (const p of payload.providers) {
-      const service = p.id.split(":")[0];
-      if (limited.has(service)) usageWait(p.id, "429", serviceRetryEnd(p.id));
-      else if (!skipped.has(service)) usageWait(p.id);
-    }
-  }
   return { ...payload, providers: providers.map(row => {
     const until = retryAfterUntil.get(row.id);
     if (!row.read) return row;
@@ -511,7 +513,10 @@ function json(res: ServerResponse, code: number, body: unknown): void {
 }
 
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
-  while (accountRead) await accountRead;
+  while (accountRead) {
+    const completed = await accountRead;
+    if (!force && completed && currentSnapshot(completed)) return completed.payload;
+  }
   // A user's first force refresh must work even immediately after an automatic
   // fetch (notably when Kiro refreshed its token just after that fetch). Only
   // repeated force requests are floored to protect vendor endpoints.
@@ -543,7 +548,10 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
       }
       const work = Promise.resolve().then(() => refreshDue(ownCache, due));
       accountRead = work.catch(() => {}).finally(() => { accountRead = null; });
-      await work;
+      // Honour the hit made at admission, even if the batch expired while
+      // this read was running. A later request still sees the original TTL.
+      const completed = await work;
+      if (completed && currentSnapshot(completed)) return completed.payload;
       return usage(false, allowStale);
     }
     const retry = Math.max(...retryAfterUntil.values());
@@ -600,13 +608,21 @@ function observeRows(payload: UsagePayload) {
   for (const observer of usageObservers) { try { observer(ordinary); } catch { /* usage reads must survive observer failure */ } }
 }
 
+function currentSnapshot(snapshot: UsageCache): boolean {
+  return cache === snapshot && sameOwner(snapshot.owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+}
+
 /** A passive cache hit can finish a previously skipped row. Leave the batch
  * clock, expiry, other receipts and manual budgets alone. */
-async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<void> {
+async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<UsageCache | void> {
   const fresh = await fetchAllUsage(undefined, undefined, false, id => due.has(id), { includeIdleDefaults: true });
   configKeyMemo = null;
-  if (cache !== snapshot || !sameOwner(snapshot.owner, { configKey: usageConfigKey(), museRevision: museUsageRevision() })) {
-    for (const id of due) usageWait(id, "source-invalidated");
+  if (!currentSnapshot(snapshot)) {
+    snapshot.invalidationLogged = true;
+    for (const row of snapshot.payload.providers) usageWait(row.id, "source-invalidated");
+    // Retry-After still applies to this service after an inventory change.
+    // No data from the discarded source enters last-good, history or observers.
+    recordServiceWaits(fresh, Date.now(), { discarded: true });
     return;
   }
   const observed = withStaleFallback(fresh);
@@ -615,6 +631,7 @@ async function refreshDue(snapshot: UsageCache, due: Set<string>): Promise<void>
   snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(row =>
     due.has(row.id) ? updated.get(row.id) ?? [] : row) };
   if (observed.providers.length) observeRows(observed);
+  return snapshot;
 }
 
 /** Select before starting any reads. Blocked rows never enter last-good storage or quota history as a fresh sample. */
