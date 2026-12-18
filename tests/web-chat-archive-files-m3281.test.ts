@@ -19,7 +19,13 @@ import { installDom, type MiniPage } from "./helpers/mini-dom.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "chat-archive-files-3281-")); dirs.push(d); return d; };
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); vi.unstubAllEnvs(); });
+const archives: WebChatArchive[] = [];
+afterEach(async () => {
+  // Live messages can evict more history after the fixture's initial flush.
+  await Promise.all(archives.splice(0).map(archive => archive.flush()));
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+});
 const NOV = Date.UTC(2026, 10, 17, 9, 0, 0), OCT = Date.UTC(2026, 9, 10, 9, 0, 0);
 const KIB = 1024, GIB = 1024 ** 3;
 
@@ -37,6 +43,7 @@ function world(o: { gb?: number; days?: number; per?: number } = {}) {
     keep: (id, dest) => ledger.keepCopy(id, dest),
     restoreKept: (entry, instance, keptDir) => ledger.restoreKept(entry, instance, keptDir),
   });
+  archives.push(archive);
   h.setArchive(archive);
   const ws = (inst: string, sub: string) => { const d = join(home, "workspaces", inst, sub); mkdirSync(d, { recursive: true }); return d; };
   /** A file the chat shows: an inbox file (an upload), or (snapshot) a reply file's copy the ledger deletes with its message. */
