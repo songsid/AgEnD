@@ -17,3 +17,9 @@ it("reclaims only idle status space with replies and reserves the phone actionsâ
   expect(css).toContain(".composer-hit:has(.composer-shortcuts > .qr) > .work-bar.idle { display: none; }");
   expect(css).toContain(".composer-shortcuts:has(> .qr) > .quick-actions.qa-line { min-height: var(--tap); }");
 });
+
+it("wraps whole chips inside a narrow desktop pane instead of scrolling the row", () => {
+  expect(css).toContain(".composer-shortcuts .qr-list { flex-wrap: wrap; overflow: visible; }");
+  expect(css).toContain(".composer-shortcuts .qr-chip, .composer-shortcuts .qr-team { max-width: 100%; overflow: hidden; text-overflow: ellipsis;");
+  expect(css).toContain(".composer-shortcuts .qr-line { align-items: flex-start;");
+});

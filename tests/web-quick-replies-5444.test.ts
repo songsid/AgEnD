@@ -49,6 +49,7 @@ it("a previous store cannot send the private composer on a chip click", async ()
 it("sends full text, inserts without sending and adds to the inherited list", async () => {
   const { q, click, send, insert, writes } = await mount();
   expect(q(".qr-chip").textContent.trim()).toBe("👋".repeat(40));
+  expect(q(".qr-chip").getAttribute("title")).toBe("👋".repeat(45));
   await click(".qr-chip");
   expect(send).toHaveBeenCalledWith("a", "👋".repeat(45));
   fire(q(".qr-chip"), "contextmenu");
