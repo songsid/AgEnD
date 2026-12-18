@@ -160,7 +160,7 @@ describe("the usage row under an active cap", () => {
 
     expect(agy.status).toBe("error");            // statusDot renders error as 🔴
     expect(agy.error).toContain("Individual cap reached");
-    expect(agy.error).toMatch(/resets in ~(5d|6d)/);
+    expect(agy.error).toMatch(/Resets in about (5d|6d)/);
     // The buckets read 0% used while the CLI is blocked — showing them is the
     // exact misleading 🟢 this overlay corrects, so they are withheld.
     expect(agy.metrics).toEqual([]);

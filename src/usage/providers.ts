@@ -23,7 +23,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
 import { bindLogin, loginCurrent } from "./codex-generation.js";
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
 import { getAgendHome } from "../paths.js";
@@ -113,6 +113,7 @@ function grantVersion(dir: string): string | undefined {
 
 export interface ProviderUsage {
   [loginCurrent]?: () => boolean;
+  [agyStoreStamp]?: string;
   [usageGrant]?: string;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
   observedAt?: string;
@@ -1062,10 +1063,36 @@ function agyExpiryMs(t: AgyStoredToken): number {
   return t.expiry ? new Date(t.expiry).getTime() : 0;
 }
 
+export const agyStoreStamp = Symbol("agyStoreStamp");
+
+function agyTokenFile(storeHome?: string): string {
+  const home = process.env.GEMINI_HOME || join(homedir(), ".gemini");
+  return storeHome ? join(storeHome, AGY_TOKEN_FILE[1]) : join(home, ...AGY_TOKEN_FILE);
+}
+
+// Bind the read before I/O. Only a regular file with unchanged identity can
+// vouch for a saved reading after restart. Never persist its path or contents.
+function agyFileStamp(file: string): string | undefined {
+  try {
+    // Follow links just like readFile so a retargeted login changes the stamp.
+    const st = statSync(file, { bigint: true });
+    if (st.isFile()) return [st.dev, st.ino, st.size, st.ctimeNs, st.mtimeNs].join(":");
+  } catch { /* no reuse without a verifiable login */ }
+}
+
+export function agyReadingBinding(id: string) {
+  const profile = id === "antigravity" ? null : id.slice("antigravity:".length);
+  if (profile !== null && !isCredentialProfileName(profile)) return {};
+  const file = agyTokenFile(profile ? credentialProfileStoreHome(getAgendHome(), "antigravity", profile) : undefined);
+  const stamp = agyFileStamp(file);
+  const current = bindAntigravityLogin(id);
+  return { [agyStoreStamp]: stamp, [loginCurrent]: () => current() && stamp === agyFileStamp(file) };
+}
+
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
 async function agyAccessToken(storeHome: string | undefined, current: () => boolean): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
-  const home = process.env.GEMINI_HOME || join(homedir(), ".gemini");
-  const file = storeHome ? join(storeHome, AGY_TOKEN_FILE[1]) : join(home, ...AGY_TOKEN_FILE);
+  const file = agyTokenFile(storeHome);
+  const stamp = agyFileStamp(file);
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(file, "utf8"));
@@ -1076,7 +1103,7 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
   const expiryMs = agyExpiryMs(t);
   if (t.access_token && expiryMs > Date.now() + 60_000) return { token: t.access_token };
   const cached = agyTokenCache.get(file);
-  if (cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
+  if (stamp && cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
 
   const client = agyOAuthClient();
   if (!t.refresh_token || !client) {
@@ -1105,7 +1132,11 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
     if (!res.ok) return { error: "Google sign-in expired. Run `agy` once to log in again.", errorI18n: i18n("usage.error.agy_login_expired") };
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) return { error: "Google token refresh returned no token.", errorI18n: i18n("usage.error.agy_refresh_empty") };
-    if (current()) agyTokenCache.set(file, { current, token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
+    if (stamp && current()) agyTokenCache.set(file, {
+      current: () => current() && stamp === agyFileStamp(file),
+      token: body.access_token,
+      until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000,
+    });
     return { token: body.access_token };
   } catch {
     return { error: "Could not reach oauth2.googleapis.com.", errorI18n: i18n("usage.error.unreachable", "oauth2.googleapis.com") };
@@ -1206,8 +1237,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
     const resetText = hoursLeft >= 48 ? `${Math.round(hoursLeft / 24)}d` : `${hoursLeft}h`;
     return {
       status: "error",
-      error: `Individual cap reached — CLI is rate limited (resets in ~${resetText}). `
-        + "The per-model pool quotas are a separate counter and may still read 0% used.",
+      error: `Individual cap reached. Resets in about ${resetText}.`,
       errorI18n: i18n("usage.error.agy_cap", resetText),
       metrics: [],
     };
@@ -2237,7 +2267,7 @@ export async function fetchAllUsage(
     // The deadline can win before the provider returns. Keep the guard from
     // the actual request so a timeout cannot be attributed to a later login.
     const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
-    if (p.id.split(":")[0] === "antigravity") binding[loginCurrent] = bindAntigravityLogin(p.id);
+    if (p.id.split(":")[0] === "antigravity") Object.assign(binding, agyReadingBinding(p.id));
     const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
     if (p.id.split(":")[0] === "codex") {
       scope.onLoginBound = current => { binding[loginCurrent] = current; };
