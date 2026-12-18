@@ -325,3 +325,30 @@ describe("Discord slash and component placement", () => {
       }
     });
 });
+
+it("#5444 /q autocomplete filters this speaker's suggestions without sending a message", async () => {
+  const { adapter, commands } = setup();
+  const respond = vi.fn(async () => {});
+  adapter.suggestReplies = vi.fn(() => [{ name: "One", value: "a" }, { name: "Two", value: "b" }]);
+  const { interaction } = slash("q", { isAutocomplete: () => true, options: { getFocused: () => "TW" }, respond });
+  emit(adapter, interaction);
+  expect(adapter.suggestReplies).toHaveBeenCalledWith(GUILD, "ops-channel", "u-1");
+  expect(respond).toHaveBeenCalledWith([{ name: "Two", value: "b" }]);
+  emit(adapter, { ...interaction, guildId: null });
+  expect(respond).toHaveBeenLastCalledWith([]);
+  expect(adapter.suggestReplies).toHaveBeenCalledTimes(1);
+  expect(commands).toHaveLength(0);
+});
+
+it("#5444 /q carries the selected value and original Discord actor through slash ingress", async () => {
+  const { adapter, commands } = setup();
+  const { interaction, deferReply } = slash("q", {
+    id: "event", user: { id: "human", username: "Pat", bot: false },
+    options: { data: [{ name: "message", value: "selected" }] },
+  });
+  emit(adapter, interaction);
+  await vi.waitFor(() => expect(commands).toHaveLength(1));
+  expect(deferReply).toHaveBeenCalledWith({});
+  expect(commands[0]).toMatchObject({ command: "q", channelId: "ops-channel", guildId: GUILD, userId: "human",
+    options: { message: "selected" }, humanOrigin: { user_id: "human", ingress: "action", event_id: "event" } });
+});

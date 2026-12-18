@@ -80,6 +80,9 @@ export type TopicPresence =
 export interface ChannelAdapter extends EventEmitter {
   readonly type: string;
   readonly id: string;
+  /** Fleet-owned lookups, scoped to this adapter. Undefined means this is not a Fleet topic. */
+  topicReplies?: (chatId: string, threadId: string) => string[] | undefined;
+  suggestReplies?: (guildId: string, channelId: string, userId: string) => { name: string; value: string }[];
   /** Authenticated platform identity, cache-only; absent until login/init. */
   getBotUserId?(): string | undefined;
   /** #1682: names for Discord mention ids from this adapter's own caches (never a request). */
