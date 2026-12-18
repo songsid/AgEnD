@@ -110,9 +110,9 @@ export class HubMcpDoor {
     if(path==="/hub/v1/mcp/consent") {
       if(method==="GET"){if(url.searchParams.size!==1||!url.searchParams.has("request"))throw new HubProtocolError("invalid");return json(res,200,await this.auth.preview(ctx,url.searchParams.get("request")!));}
       if(method!=="POST"||url.searchParams.size)throw new HubProtocolError("invalid");
-      const value=await body(req) as {request?:unknown;scopes?:unknown;cancel?:unknown};
-      if(!value||typeof value.request!=="string"||Object.keys(value).some(k=>!["request","scopes","cancel"].includes(k)))throw new HubProtocolError("invalid");
-      const location=value.cancel===true?this.auth.cancel(value.request):await this.auth.approve(ctx,value.request,value.scopes);return json(res,200,{location});
+      const value=await body(req) as {request?:unknown;scopes?:unknown;agents?:unknown;cancel?:unknown};
+      if(!value||typeof value.request!=="string"||Object.keys(value).some(k=>!["request","scopes","agents","cancel"].includes(k)))throw new HubProtocolError("invalid");
+      const location=value.cancel===true?this.auth.cancel(value.request):await this.auth.approve(ctx,value.request,value.scopes,value.agents);return json(res,200,{location});
     }
     if(path==="/hub/v1/me/ai-apps"){
       if(method!=="GET"||url.searchParams.size)throw new HubProtocolError("invalid");const apps=await this.auth.list(ctx),who=await ctx.requirePerson();let available=true;

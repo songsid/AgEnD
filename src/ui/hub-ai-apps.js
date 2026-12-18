@@ -16,7 +16,8 @@ register("hubAppFiles",{en:{read:"Open files in those rooms",write:"Upload files
  "zh-TW":{read:"開啟這些房間裡的檔案",write:"上傳檔案到這些房間",egress:"它開啟的檔案也會交給你的 AI App 與它的服務商。"}});
 
 export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask","files:read","files:write"]);
-const keys={"rooms:read":"read","rooms:post":"post","agents:ask":"ask"};
+const gatewayScopes=["agents:answer","agents:state"];
+const keys={"agents:answer":"inbox","agents:state":"reportState","rooms:read":"read","rooms:post":"post","agents:ask":"ask"};
 const scopeLabel=scope=>scope==="files:read"?t("hubAppFiles.read"):scope==="files:write"?t("hubAppFiles.write"):ha(keys[scope]);
 const styles=new WeakMap();
 export function linkHubAppsCss(doc=typeof document==="undefined"?null:document){
@@ -40,19 +41,21 @@ export function appReturnUrl(value){try{const u=new URL(value);return !u.usernam
 export function appDestination(origin){try{const u=new URL(origin);if(u.origin!==origin||!appReturnUrl(origin))return null;return u.origin;}catch{return null;}}
 export function AppConsentPage({client,request,person,returnTo=url=>location.assign(url)}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"appConsent",request,scope),[scopes,setScopes]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),life=useLife(client,request),[ready,retry]=useStyle();
+ const [agents,setAgents]=useState([]),gateway=Array.isArray(view?.agents);
  const destination=appDestination(view?.redirectOrigin);
- const offered=JSON.stringify(view?.scopes||[]);useEffect(()=>{setScopes(APP_SCOPES.filter(scope=>view?.scopes?.includes(scope)));setError("");},[request,offered]);
+ const offered=JSON.stringify(view?.scopes||[]);useEffect(()=>{setAgents([]);setScopes(gateway?gatewayScopes:APP_SCOPES.filter(scope=>view?.scopes?.includes(scope)));setError("");},[request,offered]);
  useEffect(()=>{setBusy(false);setError("");},[request]);
- const finish=async cancel=>{if(busy||!cancel&&(!scopes.length||!destination))return;const mine=life.current;setBusy(true);setError("");let out;try{out=await client.saveAppConsent(scope,request,cancel?{cancel:true}:{scopes});}catch{out={ok:false};}
+ const finish=async cancel=>{if(busy||!cancel&&(!scopes.length||!destination||gateway&&!agents.length))return;const mine=life.current;setBusy(true);setError("");let out;try{out=await client.saveAppConsent(scope,request,cancel?{cancel:true}:gateway?{scopes,agents}:{scopes});}catch{out={ok:false};}
   if(mine!==life.current)return;setBusy(false);const target=out.ok&&appReturnUrl(out.location);if(target)returnTo(target);else setError(out.ok?ha("invalidReturn"):errorText(out));};
- return html`<div class="s-section-layout hub-ai-apps"><section class="card"><h2>${view?.ok?ha("consentTitle",view.name):ha("consentHeading")}</h2>
+ return html`<div class="s-section-layout hub-ai-apps"><section class="card"><h2>${view?.ok?ha(gateway?"bridge":"consentTitle",view.name):ha("consentHeading")}</h2>
   ${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:html`
-   <p>${ha("consentLead",view.name,person||"")}</p><p class="note">${ha("unverified")}</p>
+   ${gateway?html`<p>${ha("bridgePrivacy")}</p>
+   <fieldset><legend>${ha("chooseAgents")}</legend>${view.agents.map(a=>html`<label class="check" key=${a.ref}><input type="checkbox" checked=${agents.includes(a.ref)} disabled=${busy} onChange=${e=>setAgents(e.target.checked?[...agents,a.ref]:agents.filter(r=>r!==a.ref))}/><span>${a.name} · ${a.tool} · ${a.intro}</span></label>`)}</fieldset>`:html`<p>${ha("consentLead",view.name,person||"")}</p>`}<p class="note">${ha("unverified")}</p>
    <div class="hub-app-destination"><strong>${ha(destination?.startsWith("http:")?"localReturn":"returnLabel")}</strong><p>${destination||ha("invalidReturn")}</p><p class="note">${ha("returnWarning")}</p></div>
    ${APP_SCOPES.filter(scope=>view.scopes.includes(scope)).map(scope=>html`<label class="check" key=${scope}><input type="checkbox" data-app-scope=${scope} checked=${scopes.includes(scope)} disabled=${busy} onChange=${e=>setScopes(old=>e.target.checked?[...old,scope]:old.filter(x=>x!==scope))}/><span>${scopeLabel(scope)}</span></label>`)}
-   <label class="check"><input type="checkbox" disabled=${true} checked=${false}/><span>${ha("inbox")} · ${ha("later")}</span></label>
+   ${gateway?gatewayScopes.map(key=>html`<label class="check"><input type="checkbox" disabled checked/><span>${scopeLabel(key)}</span></label>`):html`<label class="check"><input type="checkbox" disabled=${true} checked=${false}/><span>${ha("inbox")} · ${ha("later")}</span></label>`}
    <p class="note">${ha("noAdmin")}</p><p class="note">${ha("privacy")}</p>${view.scopes.includes("files:read")?html`<p class="note">${t("hubAppFiles.egress")}</p>`:null}${!scopes.length?html`<p class="note">${ha("chooseScope")}</p>`:null}
-   <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
+   <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination||gateway&&!agents.length} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
    ${error?html`<p class="err" role="alert">${error}</p>`:null}</section></div>`;
 }
 /** M-4181: the manual text shows whole — its config block's last line too (7 rows cut Claude Code's JSON after `"agend_hub": {`); two rows spare for the prompt's wrapping. */
@@ -81,7 +84,7 @@ export function MyAiAppsPage({client}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
-  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",APP_SCOPES.filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
+  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",[...APP_SCOPES,...gatewayScopes].filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){
  return html`<${AudienceAdminCard} client=${client}/>`;
@@ -92,13 +95,14 @@ export function AudienceAdminCard({client, policy = null, words = ha}){
  const methods = policy || { scope: "aiAppsScope", settings: "aiAppsSettings", save: "saveAiAppsSettings",
   search: "searchAiAppSubjects", resolve: "resolveAiAppPeople" };
  const scope=useMemo(()=>client[methods.scope]?.(),[client]),[view,reload]=useRead(client,methods.settings,undefined,scope),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
- useEffect(()=>{if(view?.ok)setDraft({revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[]});},[view]);
+ useEffect(()=>{if(view?.ok)setDraft({...(view.gateway?{gateway:true}:{}),revision:view.revision,enabled:view.enabled,everyone:view.everyone,subjects:view.subjects||[]});},[view]);
  const search=useMemo(()=>(kind,q)=>client[methods.search](scope,kind,q),[client,scope,methods.search]);
  const pick=(kind,row)=>{const id=kind==="person"?`${row.person?.realm}/${row.person?.objectId}`:kind==="team"?row.id:row.objectId,name=row.name||row.displayName||row.cn||row.login;
   setDraft(old=>old.subjects.some(s=>s.kind===kind&&s.id===id)?old:{...old,subjects:[...old.subjects,{kind,id,name}]});};
  const save=async()=>{if(busy||!draft)return;const mine=life.current;setBusy(true);let out;try{out=await client[methods.save](scope,draft);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(false);setNote(out.ok?ha("saved"):errorText(out));if(out.ok)reload();};
  return html`<section class="card hub-ai-apps"><h3>${words("adminTitle")}</h3>${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:draft?html`
   <label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${draft.enabled} disabled=${busy} onChange=${e=>{const value=e.target.checked;setDraft(old=>({...old,enabled:value}));}}/><span>${words("adminSwitch")}</span></label>
+  ${!policy&&draft.enabled?html`<label class="check"><input type="checkbox" checked=${!!draft.gateway} disabled=${busy} onChange=${e=>setDraft({...draft,gateway:e.target.checked})}/><span>${ha("gateway")}</span></label>`:null}
   ${[true,false].map(everyone=>html`<label class="check"><input type="radio" name=${name} checked=${draft.everyone===everyone} disabled=${busy||!draft.enabled} onChange=${()=>setDraft(old=>({...old,everyone}))}/><span>${ha(everyone?"everyone":"selected")}</span></label>`)}
   ${!draft.everyone?html`<ul class="hub-app-list">${draft.subjects.map(row=>html`<li class="s-row" key=${`${row.kind}:${row.id}`}><span class="grow">${row.name} · ${subjectText(row.kind)}</span><button type="button" class="btn hub-app-button" disabled=${busy||!draft.enabled} aria-label=${ha("removeLabel",row.name)} onClick=${()=>setDraft({...draft,subjects:draft.subjects.filter(x=>x!==row)})}>${ha("remove")}</button></li>`)}</ul><${SubjectPicker} client=${client} search=${search} disabled=${busy||!draft.enabled} onPick=${pick} resolve=${entries=>client[methods.resolve](scope,entries)} afterAdd=${pasteText("saveToFinish")} already=${row=>draft.subjects.some(s=>s.kind==="person"&&s.id===`${row.person?.realm}/${row.person?.objectId}`)}/><${AdGroupsNote}/>`:null}
   <p class="note">${words("narrowWarning")}</p><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy} onClick=${save}>${ha("save")}</button></div><p class="note" role="status">${note}</p>`:null}</section>`;

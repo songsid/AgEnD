@@ -202,6 +202,10 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
         onChange=${(e) => { const v = e.target.checked; setAllMention(v); void setRoom({ allMention: v }, () => setAllMention(!v)); }} /><span>${hroom("membersCanAll")}</span></label>
       ${typeof settings.membersCanAddOwnAgents === "boolean" ? html`<div class="field"><label class="check"><input id="hubRoomMemberAgents" class="s-ui-toggle" type="checkbox" role="switch" checked=${memberAgents} disabled=${busy}
         onChange=${e => { const v = e.target.checked; setMemberAgents(v); void setRoom({ membersCanAddOwnAgents: v }, () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
+      ${settings.external?.length?html`<fieldset><legend>${ha("externalRoom")}</legend>
+        ${settings.external.map(a=>html`<label class="check" key=${a.id}><input type="checkbox" checked=${a.approved} disabled=${busy}
+          onChange=${e=>setRoom({external:{id:a.id,allow:e.target.checked}})}/><span>${a.name} · ${a.owner} · ${a.tool}</span></label>`)}
+      </fieldset>`:null}
       ${typeof settings.aiApps==="boolean"&&typeof client.setRoomAiApps==="function"?html`<label class="check"><input id="hubRoomAiApps" class="s-ui-toggle" type="checkbox" role="switch" checked=${aiApps} disabled=${busy}
         onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label><p class="note">${t("hubRoomAiApps.hint")}</p>`:null}
       <fieldset class="field"><legend>${hroom("newMembersSee")}</legend>

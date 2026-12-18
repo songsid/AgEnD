@@ -1,3 +1,4 @@
+import {ha} from "./hub-ai-apps-strings.js";
 import { closedChatText } from "./hub-closed-chat-strings.js";
 import { hi } from "./hub-agent-intro.js";
 import {hp} from "./hub-personal-agent-strings.js";
@@ -46,6 +47,8 @@ export function mentionOptions(detail, query = "") {
   if ((detail?.members || []).some((m) => m.kind === "assistant") && hit(hroom("mentionAssistant")))
     out.push({ kind: "assistant", key: "assistant", label: hroom("mentionAssistant"), hint: hi("assistant") });
   for (const a of agents) if (hit(a.name, a.owner?.name)) out.push({ kind: "agent", key: a.id, label: `@${a.name}`, ...(a.answerOnly?{answerOnly:true}:{}), hint: [a.intro,a.answerOnly?hp("answerOnlyAsker"):a.owner?.name].filter(Boolean).join(" · "), dot: presenceDot(a.presence, a.presenceReason) });
+  for(const a of (detail?.members||[]).filter(m=>m.kind==="external")) if(hit(a.name,a.owner?.name))
+    out.push({kind:"external",key:a.id,label:`@${a.name}`,hint:[ha("external"),a.owner?.name].join(" · ")});
   for (const p of (detail?.members || []).filter((m) => m.kind === "person" && m.id !== detail?.me?.id)) if (hit(p.name)) out.push({ kind: "person", key: p.id, label: `@${p.name}`, hint: "" });
   return out;
 }
@@ -523,6 +526,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   const complete = (o) => {
     const next = `${value.slice(0, at.start)}${o.label} ${value.slice(caret)}`;
     bindings.current = shiftBindings(value, next, bindings.current, { a: at.start, b: caret, c: at.start + o.label.length + 1 });
+    if(o.kind==="external")bindings.current.push({id:o.key,name:o.label.slice(1),start:at.start});
     setValue(next); setPick(0);
     setTimeout(() => { const el = input.current; if (el) { const n = at.start + o.label.length + 1; el.focus(); try { el.setSelectionRange(n, n); } catch { /* not a text field */ } setCaret(n); } }, 0);
   };
