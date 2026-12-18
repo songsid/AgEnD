@@ -193,6 +193,7 @@ const NO_START_BANNER = new Set(["fleet", "completion", "web-token", "health"]);
 program.hook("preAction", async (_hooked, action) => {
   let top = action;
   while (top.parent && top.parent !== program) top = top.parent;
+  if (top.name() === "update" && top.opts().forcedCheck !== undefined) return;
   if (NO_START_BANNER.has(top.name()) || (action.opts() as { json?: unknown }).json) return;
   try {
     const { checkStartFailure } = await import("./start-failure.js");
@@ -1744,6 +1745,7 @@ access
 program
   .command("update")
   .description("Update AgEnD to the selected release and restart the fleet service")
+  .option("--forced-check <table.json>", t("compat.preview.help"))
   .option("--version <ver>", "Specific version to install")
   .option("--alpha", "Install from the alpha channel (the default when an alpha is installed)")
   .option("--beta", "Install from the beta channel (the default when a beta is installed)")
@@ -1755,7 +1757,13 @@ program
   .addOption(new Option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right").hideHelp())
   .option("--recover", "Recover an interrupted update whose updater is gone")
   .addOption(new Option("--go-back <attempt>", "Go back to the version before a committed update (Settings → Version offers it)").hideHelp())
-  .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
+  .action(async (opts: { forcedCheck?: string; version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
+    if (opts.forcedCheck !== undefined) {
+      const { forcedCheck } = await import("./forced-check.js");
+      try { console.log((await forcedCheck(opts.forcedCheck, pkgVersion)).join("\n")); }
+      catch (error) { console.error((error as Error).message); process.exitCode = 1; }
+      return;
+    }
     // S-327: Go back acts on a committed attempt's retained artifacts only (no npm); it stops and restarts the fleet.
     if (opts.goBack !== undefined) {
       if (opts.version || opts.alpha || opts.beta || opts.stable || opts.force || opts.resolve || opts.recover || opts.clear !== undefined) {

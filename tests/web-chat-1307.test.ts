@@ -163,10 +163,16 @@ describe("phones and assistive tech (segment 3)", () => {
   // #1317 review: the cascade, not the presence of env(): every padding rule the panel's header ends up with keeps the
   // notch insets — no later shorthand resets them to plain pixels. The header is .panel-head (app.css) now.
   it("at phone width the panel header's padding still honours the top and side insets (the last rule that sets it wins)", () => {
-    const rules = [...APP_CSS.matchAll(/\.panel-head \{([^}]*)\}/g)].map(m => m[1]!);
+    // A populated stack takes the top inset once. Its adjacent header only resets
+    // the top padding, so the same left/right insets must survive in both layouts.
+    expect(APP_CSS).toContain(".notice-stack > :first-child { padding-top: max(var(--s-1), env(safe-area-inset-top)); }");
+    const stacked = ".notice-stack:not(:empty) + .panel > .panel-head { padding-top: var(--s-1); }";
+    expect(APP_CSS).toContain(stacked);
+    const rules = [...APP_CSS.replace(stacked, "").matchAll(/\.panel-head \{([^}]*)\}/g)].map(m => m[1]!);
     expect(rules.length).toBeGreaterThan(0);
     const last = rules.filter(r => /padding/.test(r)).at(-1)!;
     // Split the shorthand on spaces outside parentheses: max(6px, env(…)) is one value.
+    expect(last).toMatch(/padding:\s*[^;]+;/);
     const value = /padding:\s*([^;]+);/.exec(last)![1]!;
     const shorthand: string[] = [];
     let depth = 0, part = "";

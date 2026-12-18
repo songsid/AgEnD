@@ -1,3 +1,4 @@
+import { currentReading } from "./codex-generation.js";
 import { readFile, open, rename, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
@@ -92,7 +93,7 @@ export class QuotaNotices {
       if (!this.current(signature)) return;
       const changes: Array<{ key: string; entry: Entry; line: string; observed: number }> = [];
       const row = payload.providers.find(p => p.id === subscriptions[0]!.providerId);
-      if (!row || row.status !== "ok" || row.stale || row.unlimited) continue;
+      if (!row || !currentReading(row) || row.status !== "ok" || row.stale || row.unlimited) continue;
       const observed = row.observedAt === undefined ? fetched : Date.parse(row.observedAt);
       if (!Number.isFinite(observed) || observed > now + 60_000 || now - observed > 10 * 60_000) continue;
       for (const m of row.metrics) {
@@ -121,6 +122,7 @@ export class QuotaNotices {
       if (Object.keys(next.entries).length > MAX_ENTRIES) throw new Error("Quota notice state full");
       await this.save(next);
       this.state = next;
+      if (!currentReading(row)) continue;
       const dispatchAt = this.opts.now?.() ?? Date.now();
       if (!this.current(signature) || dispatchAt - fetched > 10 * 60_000 || dispatchAt - observed > 10 * 60_000
         || changes.some(c => c.entry.reset <= dispatchAt || dispatchAt - c.observed > 10 * 60_000)) return;

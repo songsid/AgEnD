@@ -270,6 +270,11 @@ export class HubMcpAuth {
       requireAdmin:async () => { throw new HubProtocolError("denied"); }};
     return {appId:id,name:this.client(checked.row.client_id).name,scopes:JSON.parse(checked.row.scopes) as HubMcpScope[],context};
   }
+  /** A person page reveals only whether a current authorization exists. */
+  hasConnectedApp(person: string, db: import("better-sqlite3").Database): boolean {
+    const rows = db.prepare("SELECT * FROM hub_mcp_apps WHERE person=? AND state='active'").all(person) as AppRow[];
+    return rows.some(row => this.valid(row));
+  }
   async list(ctx: HubRequestContext) {
     const actor = await this.browser(ctx);
     return this.core.atomic(db => { if(!actor.current()) throw new HubMcpOAuthError("access_denied");

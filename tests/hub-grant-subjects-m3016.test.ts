@@ -7,6 +7,7 @@ import { HUB_ELIGIBILITY_STALE_MS } from "../src/hub/kept-age.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import type { PersonKey } from "../src/hub/types.js";
 import { createHubDirectoryAdmission } from "../src/hub/directory/admission.js";
+import { projectGrantList, type HubGrantSubjectProof } from "../src/hub/grant-access.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubPolicyService, messageFacts, readMessage } from "../src/hub/policy.js";
 import { buildHubGroupImpact } from "../src/hub/group-policy/admin-impact.js";
@@ -332,6 +333,21 @@ describe("M-3016 owner person/group grants", () => {
       const out = await Promise.race([fifth,new Promise<null>(r=>setTimeout(()=>r(null),100))]);
       expect(out?.status).toBe(429); expect(entered).toBe(4);
     } finally { gate.resolve(); await Promise.all([...running,...(fifth?[fifth]:[])]); }
+  });
+
+  it("fences the whole list before returning and never lends a projection to a later turn", async () => {
+    const w = await world(), out = await w.grant();
+    const core = new HubCore(w.r.httpDeps, w.r.sql);
+    const grant = grantOf(w.r.db.prepare("SELECT * FROM hub_grants WHERE id=?").get(out.json.grant.id) as never);
+    const proof = await core.grantAccess([grant.id], w.recipient, { requestId: randomUUID(), current: () => true });
+    let leaked!: HubGrantSubjectProof;
+    expect(projectGrantList(proof, p => { leaked = p; return p.allows(grant, w.recipient); })).toBe(true);
+    expect(() => leaked.allows(grant, w.recipient)).toThrow();
+    expect(() => projectGrantList(proof, async () => true)).toThrow();
+    expect(() => projectGrantList(proof, p => {
+      expect(p.allows(grant, w.recipient)).toBe(true);
+      w.r.db.prepare("UPDATE hub_grants SET revision=revision+1 WHERE id=?").run(grant.id);
+    })).toThrow();
   });
 
   it("group identity alone is no permit, and an operation proof binds rows, time, caller and message", async () => {

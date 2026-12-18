@@ -27,7 +27,7 @@ import { canCreateRoom, everyoneRoomCreation, prepareRoomCreation } from "./admi
 import { HubRoomAgents, type RoomPostRow } from "./agents.js";
 import { personKeyString } from "../identity.js";
 import { teamInScope, teamVisibility } from "../teams/store.js";
-import { HubCore, personFromString, type HubOperationPermit } from "../http/core.js";
+import { HubCore, listCheckpoint, personFromString, type HubOperationPermit } from "../http/core.js";
 import { uuid, plain, validated, HubProtocolError } from "../validation.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
@@ -986,7 +986,9 @@ export class HubGroupRooms {
     const candidates = this.core.atomic(db => db.prepare(`SELECT g.id,g.exposure_id FROM hub_grants g JOIN hub_room_members m ON m.subject=g.exposure_id
       WHERE m.room_id=? AND m.kind='agent' AND g.state='active' AND g.starts_at<=? AND g.expires_at>? AND (g.subject_kind IN ('group','team') OR g.subject=?)`)
       .all(id, this.core.now(), this.core.now(), me) as { id: string; exposure_id: string }[]);
+    const checkpoint = listCheckpoint();
     for (const g of candidates) {
+      await checkpoint();
       try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), this.core.groupContext(ctx)); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }

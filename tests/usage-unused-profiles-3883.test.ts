@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialProfileStoreHome } from "../src/backend/credential-profile.js";
 import { fetchAllUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
-import { filterUsageProviders, formatUsageSummary, getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { filterUsageProviders, formatUsageSummary, getUsageSnapshot, onUsageSnapshot, refreshUsageAccount, setUsageFetcherForTests, setUsageLastGoodFileForTests } from "../src/usage/usage-api.js";
 import { agentUsage } from "../src/usage/agent-output.js";
 
 let root: string;
@@ -92,3 +92,143 @@ it("omits missing credentials and a signed-out Kiro store from idle admin accoun
   ] };
   expect(filterUsageProviders(snapshot, [], { hostLogins: true, adminPanel: true }).providers).toEqual([]);
 });
+
+it.each(["ordinary", "service wait", "account wait"])("rebuilds Claude inventory during an in-flight profile switch (%s)", async mode => {
+  setUsageFetcherForTests(null);
+  vi.useFakeTimers({ now: new Date("2026-12-18T06:35:22Z"), toFake: ["Date"] });
+  try {
+    const old = ["first", "second", "third"];
+    for (const name of old) login("claude-code", name);
+    if (mode === "account wait") mkdirSync(credentialProfileStoreHome(root, "claude-code", "new"), { recursive: true });
+    const bind = (profile: string) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+      instances: { worker: { working_directory: root, backend: "claude-code", backend_options: { "claude-code": { credential_profile: profile } } } },
+    }));
+    bind("first");
+    let switched = false;
+    const calls: string[] = [];
+    setUsageProvidersForTests([
+      { id: "claude", name: "Claude", fetch: async (_, scope) => {
+        if (!scope?.profile || (scope.profile === "new" && scope.hostOnly)) return { status: "no-credentials", metrics: [] };
+        calls.push(scope.profile);
+        if (!switched) {
+          switched = true;
+          login("claude-code", "new");
+          bind("new");
+        }
+        return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: scope.profile === "new" ? 7 : 42 }],
+          ...(mode === "service wait" && scope.profile === "first" ? { retryAfterSec: 60 } : {}) };
+      } },
+      { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+    ]);
+    await getUsageSnapshot(mode === "account wait");
+    vi.advanceTimersByTime(10_000);
+    const rows = (await getUsageSnapshot()).providers.filter(p => p.profile);
+    expect(rows.map(p => p.profile)).toEqual(["first", "new", "second", "third"]);
+    for (const row of rows.filter(p => p.profile !== "new")) {
+      expect(row.metrics[0]).toMatchObject({ used: 42 });
+      expect(row.noAgents).toBe(true);
+      if (mode !== "ordinary") expect(row.stale).toBe(true);
+    }
+    const added = rows.find(p => p.profile === "new")!;
+    expect(added.noAgents).toBeUndefined();
+    if (mode === "ordinary") expect(added.metrics[0]).toMatchObject({ used: 7 });
+    else {
+      expect(added).toMatchObject({ metrics: [], read: { result: "waiting" } });
+      expect(added.cachedAt).toBeUndefined();
+      expect(calls).toEqual(old);
+      bind("first");
+      vi.advanceTimersByTime(6_000);
+      expect((await getUsageSnapshot()).providers.some(p => p.profile === "new")).toBe(false);
+      bind("new");
+      vi.advanceTimersByTime(45_000);
+      expect((await getUsageSnapshot(true)).providers.find(p => p.profile === "new")?.metrics[0]).toMatchObject({ used: 7 });
+    }
+  } finally {
+    setUsageFetcherForTests(null);
+    vi.useRealTimers();
+  }
+});
+
+it.each(["usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_signed_out_chat"] as const)(
+  "drops binding-only %s after the last agent moves, including on the next cache hit", async key => {
+    setUsageFetcherForTests(null);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      mkdirSync(credentialProfileStoreHome(root, "claude-code", "empty"), { recursive: true });
+      login("claude-code", "connected");
+      const configure = (profiles: string[]) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+        instances: Object.fromEntries(profiles.map(profile => [profile, {
+          working_directory: root, backend: "claude-code", backend_options: { "claude-code": { credential_profile: profile } },
+        }])),
+      }));
+      configure(["empty", "connected"]);
+      setUsageProvidersForTests([
+        { id: "claude", name: "Claude", fetch: async (_, scope) => {
+          if (!scope?.profile || (scope.hostOnly && scope.profile === "empty")) return { status: "no-credentials", metrics: [] };
+          if (scope.profile === "empty") return { status: "ok", hintI18n: { key }, metrics: [] };
+          return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: 42 }] };
+        } },
+        { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+      ]);
+      const first = await getUsageSnapshot(true);
+      expect(first.providers.find(p => p.profile === "empty")?.hintI18n?.key).toBe(key);
+      configure(["another"]);
+      vi.advanceTimersByTime(10_000);
+      for (const result of [await getUsageSnapshot(), await getUsageSnapshot()]) {
+        expect(result.providers.some(p => p.profile === "empty")).toBe(false);
+        expect(result.providers.find(p => p.profile === "connected")).toMatchObject({
+          noAgents: true, stale: true, cachedAt: first.fetchedAt, metrics: [{ used: 42 }],
+        });
+      }
+    } finally {
+      setUsageFetcherForTests(null);
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["usage.hint.claude_profile_signed_out", "usage.hint.claude_profile_signed_out_chat"] as const)(
+  "never revives pre-sign-out meters after %s, a Muse-only batch and rebind", async key => {
+    setUsageFetcherForTests(null);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const file = join(root, "usage-last-good.json");
+      await setUsageLastGoodFileForTests(file);
+      const bind = (active: boolean) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+        instances: active ? { worker: { working_directory: root, backend: "claude-code",
+          backend_options: { "claude-code": { credential_profile: "work" } } } } : {},
+      }));
+      bind(true);
+      mkdirSync(credentialProfileStoreHome(root, "claude-code", "work"), { recursive: true });
+      let reads = 0;
+      setUsageProvidersForTests([
+        { id: "claude", name: "Claude", fetch: async (_, scope) => {
+          if (!scope?.profile || scope.hostOnly) return { status: "no-credentials", metrics: [] };
+          if (++reads === 1) return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: 42 }] };
+          return { status: "ok", hintI18n: { key }, metrics: [] };
+        } },
+        { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+      ]);
+      const work = async () => (await getUsageSnapshot()).providers.find(p => p.profile === "work");
+      expect((await work())?.metrics[0]).toMatchObject({ used: 42 });
+      vi.advanceTimersByTime(600_000);
+      expect((await getUsageSnapshot(true)).providers.find(p => p.profile === "work")).toMatchObject({ hintI18n: { key }, metrics: [] });
+      await setUsageLastGoodFileForTests(null);
+      expect(JSON.parse(readFileSync(file, "utf8")).rows["claude:work"]).toBeUndefined();
+      bind(false);
+      vi.advanceTimersByTime(6_000);
+      expect((await getUsageSnapshot()).providers.map(p => p.id)).toEqual(["muse"]);
+      bind(true);
+      vi.advanceTimersByTime(6_000);
+      for (const row of [await work(), await work()]) {
+        expect(row).toMatchObject({ metrics: [], read: { result: "waiting" } });
+        expect(row?.cachedAt).toBeUndefined();
+      }
+      expect(reads).toBe(2);
+    } finally {
+      await setUsageLastGoodFileForTests(null);
+      setUsageFetcherForTests(null);
+      vi.useRealTimers();
+    }
+  },
+);

@@ -1,3 +1,5 @@
+import { TopNotice } from "/assets/top-notice.js";
+import { stripText } from "/assets/strip-text.js";
 import { hj } from "./hub-company-join-strings.js";
 import { he } from "./hub-enrolment-code-strings.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
@@ -236,12 +238,15 @@ export function PairingNotices({ admin = false, memberNotices = null, memberOrig
   if (pendingOnly && !target && !noticeError) return empty;
   const historyLabel = hq("noticeHistory");
   const status = noticeError ? html`<p class="note" role="status" data-notices="retrying">${hr(noticeError)}</p>` : null;
-  return html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}
+  const card = html`<aside class="card hub-security-notices" aria-label=${hq("notices")}><h3>${hq("notices")}</h3>${status}
     ${target ? html`<${Notice} key=${target.id} notice=${target} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />` : null}
     ${older.length ? html`<details open=${historyOpen} onToggle=${e => setHistoryOpen(e.currentTarget.open)}><summary>${historyLabel === "hubQuick.noticeHistory" ? hq("previous") : historyLabel} (${older.length})</summary>
       ${older.slice(0, historyCount).map(n => html`<${Notice} key=${n.id} notice=${isReviewed(n) ? { ...n, reviewed: true } : n} admin=${admin} memberOrigin=${memberOrigin} after=${load} onReview=${onReview} />`)}
       ${historyCount < older.length ? html`<button type="button" class="btn btn-sm" onClick=${() => setHistoryCount(n => n + 100)}>${hq("more")}</button>` : null}</details>` : null}
   </aside>`;
+  if (!pendingOnly || !target || noticeError) return card;
+  const source = target.source === "manual" ? "manual-pair" : target.source === "code" ? "code" : "quick";
+  return html`<${TopNotice} key=${target.id} cls="conn hub-pairing-line" summary=${stripText(source)}>${card}</${TopNotice}>`;
 }
 
 /** Same private, visible-only member poll as the switcher; no notice payload enters the fleet-wide SSE/guest stream. */

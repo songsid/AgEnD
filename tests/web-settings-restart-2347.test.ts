@@ -61,6 +61,7 @@ describe("#2347: saved changes waiting for an AgEnD restart", () => {
     routes.push(r => (r.url === "/api/settings/apply/job9" ? { body: JOB(restarted ? "done" : "restart-required") } : undefined));
     routes.push(r => (r.method === "POST" && r.url === "/api/settings/restart-fleet" ? (restarted = true, { status: 202, body: { job_id: "job9", restarting: true } }) : undefined));
     await mountShell();
+    expect(line()?.querySelector(".notice-trigger")?.textContent).toContain("1 change needs a restart");
     expect(line()?.textContent).toContain("1 saved change(s) take effect after AgEnD restarts");
     expect(line()?.textContent).toContain("defaults.locale");
     expect(line()?.className).toContain("lbar");                          // the shared straight bar, nothing rounded

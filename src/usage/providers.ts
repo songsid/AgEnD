@@ -24,6 +24,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
  */
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
+import { bindLogin, loginCurrent } from "./codex-generation.js";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
@@ -44,7 +45,7 @@ import {
 import { claudeConfigDirFor, claudeKeychainService } from "../backend/claude-code.js";
 import { kiroStoreHasLogin, readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
 import { homedir, userInfo } from "node:os";
-import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit } from "./provider-alerts.js";
 import { MUSE_USAGE_STALE_MS, readMuseUsageSnapshot } from "../muse-usage-relay.js";
 import {
   readStatuslineRateLimits,
@@ -111,13 +112,11 @@ function grantVersion(dir: string): string | undefined {
   return undefined;
 }
 
-// #5381: in-memory signal for guarded keep-alive, independent of the displayed error and never persisted.
-export const codexUsage401 = Symbol("codexUsage401");
 
 export interface ProviderUsage {
   /** Only a local agent observation can supply this row. */
   recordOnly?: true;
-  [codexUsage401]?: true;
+  [loginCurrent]?: () => boolean;
   [usageGrant]?: string;
   read?: UsageRead;
   /** Real observation time for local CLI/relay readings (not the time the API served them). */
@@ -504,9 +503,13 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
  // M-4298: read through the profile's usage sign-in, while that sign-in is still in place and not another account's.
- if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile, provider))return provider;
+ const readable = provider.via === "usage-signin" && profile && usageSigninReadable(profile, provider, now);
+ if (readable && !provider.stale) return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
+ // A bound agent can reply during the cache lifetime. Prefer that reading
+ // over saved service meters, without carrying over the service plan.
+ if (readable && !token?.reading) return provider;
  const dir = token && profile ? claudeUsageSigninDir(getAgendHome(), profile) : null;
  const local = token && (!dir || readUsageSigninLogin(dir).state === "missing");
  const account = { ...(local ? { recordOnly: true as const } : {}), id: provider.id, name: provider.name, ...(provider.profile ? { profile: provider.profile } : {}),
@@ -548,9 +551,11 @@ export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner 
  usageSigninStatus = run ?? readUsageSigninStatus;
 }
 /** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
-function usageSigninReadable(profile: string, provider: ProviderUsage): boolean {
+function usageSigninReadable(profile: string, provider: ProviderUsage, now: number): boolean {
   const dir = claudeUsageSigninDir(getAgendHome(), profile);
-  if (!dir || readUsageSigninLogin(dir).state !== "ok" || lastSeat(profile) === "different") return false;
+  if (!dir || lastSeat(profile) === "different") return false;
+  const login = readUsageSigninLogin(dir);
+  if (login.state !== "ok" || (login.endsAt !== undefined && login.endsAt <= now)) return false;
   return !provider.stale || (!!provider[usageGrant] && provider[usageGrant] === grantVersion(dir));
 }
 /**
@@ -843,7 +848,7 @@ function agyOAuthClient(env: NodeJS.ProcessEnv = process.env): { id: string; sec
 
 /** Refreshed bearer, cached until shortly before expiry. The CLI's token file is
  * never written back — it belongs to agy; refresh tokens are reusable. */
-const agyTokenCache = new Map<string, { token: string; until: number }>();
+const agyTokenCache = new Map<string, { token: string; until: number; current: () => boolean }>();
 
 /**
  * One quota bucket of `retrieveUserQuotaSummary` (agy's proto: QuotaSummaryBucket). `group` is not on the wire: it is
@@ -1063,7 +1068,7 @@ function agyExpiryMs(t: AgyStoredToken): number {
 }
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
-async function agyAccessToken(storeHome?: string): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
+async function agyAccessToken(storeHome: string | undefined, current: () => boolean): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
   const file = join(storeHome ?? credentialHomeSpec("antigravity")!.sharedRoot(), AGY_TOKEN_FILE);
   let raw: unknown;
   try {
@@ -1075,7 +1080,7 @@ async function agyAccessToken(storeHome?: string): Promise<{ token: string } | {
   const expiryMs = agyExpiryMs(t);
   if (t.access_token && expiryMs > Date.now() + 60_000) return { token: t.access_token };
   const cached = agyTokenCache.get(file);
-  if (cached && cached.until > Date.now()) return { token: cached.token };
+  if (cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
 
   const client = agyOAuthClient();
   if (!t.refresh_token || !client) {
@@ -1104,7 +1109,7 @@ async function agyAccessToken(storeHome?: string): Promise<{ token: string } | {
     if (!res.ok) return { error: "Google sign-in expired. Run `agy` once to log in again.", errorI18n: i18n("usage.error.agy_login_expired") };
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) return { error: "Google token refresh returned no token.", errorI18n: i18n("usage.error.agy_refresh_empty") };
-    agyTokenCache.set(file, { token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
+    if (current()) agyTokenCache.set(file, { current, token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
     return { token: body.access_token };
   } catch {
     return { error: "Could not reach oauth2.googleapis.com.", errorI18n: i18n("usage.error.unreachable", "oauth2.googleapis.com") };
@@ -1212,7 +1217,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
     };
   }
 
-  const auth = await agyAccessToken(storeHome);
+  const auth = await agyAccessToken(storeHome, bindAntigravityLogin(antigravityCapKey(scope.profile)));
   if (auth === null) {
     return { status: "no-credentials", hint: "Log in with the Antigravity CLI (`agy`).", hintI18n: i18n("usage.hint.login_agy"), metrics: [] };
   }
@@ -1375,18 +1380,30 @@ async function codexNearestTicketExpiry(headers: Record<string, string>, nowMs: 
   }
 }
 
-export async function fetchCodexUsage(storeHome?: string): Promise<Omit<ProviderUsage, "id" | "name">> {
+export async function fetchCodexUsage(storeHome?: string, scope?: UsageFetchScope): Promise<Omit<ProviderUsage, "id" | "name">> {
   // Monotonic: the deadline this budget is measured against is a timer, which a wall-clock change does not move.
   const startedAt = performance.now();
   // A credential profile owns its own auth.json; without one this is the shared
   // login, exactly as before.
   const home = storeHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
-  let auth: { tokens?: { access_token?: string; account_id?: string } };
+  const file = join(home, "auth.json");
+  let auth: CodexAuth;
+  let current: () => boolean;
   try {
-    auth = JSON.parse(await readFile(join(home, "auth.json"), "utf8"));
+    const bytes = await readFile(file);
+    current = bindLogin(file, bytes);
+    scope?.onLoginBound?.(current);
+    auth = JSON.parse(bytes.toString("utf8"));
   } catch {
     return { status: "no-credentials", hint: "Log in with the Codex CLI (`codex`).", hintI18n: i18n("usage.hint.login_codex"), metrics: [] };
   }
+  if (!current()) return { status: "error", metrics: [], [loginCurrent]: current };
+  const row = await readCodexMeters(auth, storeHome !== undefined, startedAt);
+  return { ...row, [loginCurrent]: current };
+}
+
+type CodexAuth = { tokens?: { access_token?: string; account_id?: string } };
+async function readCodexMeters(auth: CodexAuth, profile: boolean, startedAt: number): Promise<Omit<ProviderUsage, "id" | "name">> {
   const accessToken = auth?.tokens?.access_token;
   if (!accessToken) {
     return { status: "no-credentials", hint: "auth.json has no OAuth login (API-key-only auth cannot read usage).", hintI18n: i18n("usage.hint.codex_no_oauth"), metrics: [] };
@@ -1394,7 +1411,6 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
 
   // M-4240: a named account's login lives in its own folder, which a bare `codex` (the default ~/.codex) never touches.
   // Its fix is an agent on it (its next request refreshes the login, through the link into that folder), or Reconnect.
-  const profile = storeHome !== undefined;
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
     return profile
@@ -1421,7 +1437,6 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
       status: "error", metrics: [],
       error: profile ? "Couldn’t read Codex usage. If an agent uses this account, send it a message to refresh the login. If that doesn’t help, or no agent uses it, press Reconnect in Settings → Accounts." : "Couldn't read Codex usage. Run `codex` once to refresh the login.",
       errorI18n: i18n(profile ? "usage.error.codex_profile_usage_refused" : "usage.error.codex_usage_refused"),
-      ...(res.status === 401 ? { [codexUsage401]: true as const } : {}),
     };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
@@ -1820,7 +1835,8 @@ export async function fetchKiroUsage(storeHome?: string): Promise<Omit<ProviderU
 
 // ── Registry ─────────────────────────────────────────────────────────────────
 
-type UsageProvider = { id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: ClaudeUsageScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
+type UsageFetchScope = ClaudeUsageScope & { onLoginBound?: (current: () => boolean) => void };
+type UsageProvider = { showWhileWaiting?: boolean; id: string; name: string; profile?: string; noAgents?: true; defaultLogin?: true; fetch: (storeHome?: string, scope?: UsageFetchScope) => Promise<Omit<ProviderUsage, "id" | "name">> };
 
 type UsageFleetConfig = Parameters<typeof listConfiguredProfiles>[0];
 
@@ -1942,7 +1958,7 @@ export function providersForConfig(
         name: provider.id === "codex" || idleKiro ? `${provider.name} (default)` : provider.name,
         ...(provider.id === "codex" || idleKiro ? { defaultLogin: true as const } : {}),
         // Claude's shared row keeps its statusline fallback to the shared instances (#1699); others ignore the scope.
-        fetch: () => provider.fetch(undefined, { besideProfiles: true }),
+        fetch: (_home, scope) => provider.fetch(undefined, { ...scope, besideProfiles: true }),
       });
     }
     rows.push(...profiles.map(profile => ({
@@ -1950,7 +1966,7 @@ export function providersForConfig(
       name: `${provider.name} (${profile})`,
       profile,
       ...profileActivity(config, backendName, profile),
-      fetch: () => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { profile }),
+      fetch: (_home?: string, scope?: UsageFetchScope) => provider.fetch(credentialProfileStoreHome(getAgendHome(), backendName, profile), { ...scope, profile }),
     })));
     return rows;
   });
@@ -1980,6 +1996,8 @@ function claudeHostRows(config: UsageFleetConfig, provider: UsageProvider, backe
       id: `${provider.id}:${profile}`,
       name: `${provider.name} (${profile})`,
       profile,
+      // Bound Claude profiles have a row even before sign-in. A directory alone does not.
+      showWhileWaiting: inUse.includes(profile),
       ...profileActivity(config, backendName, profile),
       fetch: (_home?: string, scope?: ClaudeUsageScope) => provider.fetch(homes[i], {
         profile, hasChat, ...(!inUse.includes(profile) ? { hostOnly: true } : {}),
@@ -2231,7 +2249,7 @@ export async function fetchAllUsage(
   config?: Parameters<typeof listConfiguredProfiles>[0],
   accountId?: string,
   statusChecked = false,
-  admit?: (id: string) => boolean,
+  admit?: (id: string, tags: ReturnType<typeof rowTags> & { name: string }, showWhileWaiting: boolean) => boolean,
   inventory: { includeIdleDefaults?: boolean } = {},
 ): Promise<{ fetchedAt: string; providers: ProviderUsage[] }> {
   // Expanded per call: a profile added through Settings or General should show
@@ -2239,23 +2257,31 @@ export async function fetchAllUsage(
   // the config pass it; the rest get it read here, behind the same five-minute
   // cache as the snapshot itself.
   const providers = providersForConfig(config === undefined ? readFleetConfigForUsage() : config, PROVIDERS, inventory)
-    .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id)));
+    .filter(p => (accountId === undefined || p.id === accountId) && (!admit || admit(p.id, { name: p.name, ...rowTags(p) }, p.showWhileWaiting === true)));
   const readOne = async (p: UsageProvider): Promise<ProviderUsage> => {
+    // The deadline can win before the provider returns. Keep the guard from
+    // the actual request so a timeout cannot be attributed to a later login.
+    const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
+    if (p.id.split(":")[0] === "antigravity") binding[loginCurrent] = bindAntigravityLogin(p.id);
+    const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
+    if (p.id.split(":")[0] === "codex") {
+      scope.onLoginBound = current => { binding[loginCurrent] = current; };
+    }
     try {
-      const outcome = await withDeadline(statusChecked ? p.fetch(undefined, { statusChecked: true }) : p.fetch(), providerDeadlineMs);
+      const outcome = await withDeadline(scope.onLoginBound || statusChecked ? p.fetch(undefined, scope) : p.fetch(), providerDeadlineMs);
       if (outcome === DEADLINE_EXCEEDED) {
         // Fail soft: this row says it could not be read, the rest still answer,
         // and the snapshot returns in bounded time.
         return {
-          id: p.id, name: p.name, ...rowTags(p), status: "error",
+          id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error",
           error: `Could not reach ${p.name}.`,
           errorI18n: i18n("usage.error.unreachable", p.name),
           metrics: [],
         };
       }
-      return { id: p.id, name: p.name, ...rowTags(p), ...outcome };
+      return { id: p.id, name: p.name, ...rowTags(p), ...binding, ...outcome };
     } catch (err) {
-      return { id: p.id, name: p.name, ...rowTags(p), status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
+      return { id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }
   };
   const results = await Promise.all(providers.map(async p => {

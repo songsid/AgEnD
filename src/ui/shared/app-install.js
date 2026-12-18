@@ -45,6 +45,26 @@ const started = new WeakSet();
 const standalone = (env) => {
   try { return env.matchMedia?.("(display-mode: standalone)")?.matches === true || env.navigator?.standalone === true; } catch { return false; }
 };
+// An installed window owns its icon even when minimized. Ordinary tabs (possibly signed
+// in as another person) must not overwrite it. A missing count means still loading.
+export function watchAppBadge(store, count, env = globalThis) {
+  const nav = env.navigator;
+  if (!standalone(env) || typeof nav?.setAppBadge !== "function" || typeof nav.clearAppBadge !== "function") return;
+  let last;
+  function show(n) {
+    if (!Number.isSafeInteger(n) || n < 0 || n === last) return;
+    last = n;
+    try {
+      const result = n === 0 ? nav.clearAppBadge() : nav.setAppBadge(n);
+      Promise.resolve(result).catch(() => { if (last === n) last = undefined; });
+    } catch { last = undefined; } // Browser policy may disallow badges.
+  }
+  const update = state => show(count(state));
+  const off = store.subscribe(update);
+  update(store.get());
+  return () => { off(); show(0); };
+}
+
 /** Safari on iPhone/iPad (other iOS browsers can't add to the home screen in a way we can describe). */
 const iosSafari = (env) => {
   const ua = env.navigator?.userAgent || "";

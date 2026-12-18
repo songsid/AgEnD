@@ -2,7 +2,12 @@
   "name": "@songsid/agend",
   "agendLocalPaneLayout": 2,
   "agend": {
-    "updateTx": 1
+    "updateTx": 1,
+    "forcedUpdates": {
+      "schema": 1,
+      "claudeSerious": [],
+      "codexMinimum": []
+    }
   },
   "version": "1.22.0",
   "description": "Multi-agent fleet daemon \u2014 run coding CLIs (Claude, Muse, Codex, OpenCode) from Discord or Telegram",

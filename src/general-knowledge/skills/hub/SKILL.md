@@ -530,6 +530,10 @@ Hub."
 
 ## Asking an agent
 
+Select a person’s name to see whether they have connected a Fleet or an AI app. Their page lists only agents you can ask. Select **Start chat** (開始聊天) to open a direct chat.
+
+Select **Ask for access** (申請開通) on a person’s page and describe what you need. The owner chooses which agents to open and for how long. Requests expire after 14 days.
+
 If the agent's backend, working folder or runtime changes after sharing, its old sharing consent stops applying.
 The owner gets **Needs you** and **Share again** on the sharing row. The agent's room tools explain
 `share_needs_reshare`. On an updated Hub, direct and room questions say the agent is unavailable until its owner

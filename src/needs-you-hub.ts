@@ -52,6 +52,7 @@ export interface NeedsYouWorld {
 
 export interface NeedsYouHubContext {
   contactSuggestions?(): NeedsYouItem[];
+  compatibilityUpdates?(): NeedsYouItem[];
   hostAlerts?(): NeedsYouItem[];
   dataDir: string;
   /** Wall clock, for item ages and the outbox window. */
@@ -99,6 +100,7 @@ export interface NeedsYouHubContext {
   /** M-3543: shared agents whose Hub share lapsed (their backend or folder changed since they were shared). */
   hubShareLapses?(): import("./needs-you.js").HubShareLapseInput[];
   /** M-4097 P3: open first-policy holds (SharingPolicyAttention.items()). */
+  hubAccess?(): { id: string; since: number; url: string } | undefined;
   hubPolicyHolds?(): import("./needs-you.js").HubPolicyHoldInput[];
   hubHolds?(): import("./needs-you.js").HubHoldInput[];
   runtimeUpdates?(): import("./needs-you.js").RuntimeUpdateAttentionInput[];
@@ -286,10 +288,11 @@ export class NeedsYouHub {
     }
     let hubHolds: import("./needs-you.js").HubHoldInput[] = [];
     try { hubHolds = this.ctx.hubHolds?.() ?? []; } catch { /* the holds are also in the fleet log */ }
-    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
+    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubAccess: this.ctx.hubAccess?.(), hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
     try { this.items.push(...(this.ctx.contactSuggestions?.() ?? [])); }
     catch (error) { this.ctx.log("warn", "Could not read Classic contact suggestions", { reason: error instanceof Error ? error.message : "unavailable" }); }
 
+    this.items.push(...(this.ctx.compatibilityUpdates?.() ?? []));
     this.items.push(...(this.ctx.hostAlerts?.() ?? []));
     const webSig = renderSignature(this.items, now);
     if (webSig !== this.webSignature) {

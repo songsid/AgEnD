@@ -70,7 +70,7 @@ describe("the View while the fleet is unreachable", () => {
 
 describe("the connection line", () => {
   it("reconnecting: it says the fleet may be restarting, and when the next try is", async () => {
-    const line = () => p.root.querySelector(".conn")?.textContent?.trim() ?? null;
+    const line = () => p.root.querySelector(".conn .notice-detail")?.textContent?.trim() ?? null;
     appStore.set({ connection: "reconnecting", retryAt: performance.now() + 12_000, ready: true, instances: [] });
     await drain(p.mount(h(shell.Shell, { panels: new Map(), onNewInstance() {} })));
     await flush();

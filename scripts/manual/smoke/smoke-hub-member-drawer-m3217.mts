@@ -40,6 +40,7 @@ try {
     const errs: string[] = []; page.on("pageerror", (e: any) => { const m = String(e); if (!(webkit && /ResizeObserver loop/.test(m))) errs.push(m.slice(0, 200)); });
     try {
       need(await mounted(page, 30000), "the app mounted");
+      await page.locator(".hub-pairing-line .notice-trigger").click({ timeout: 15000 });
       await page.waitForSelector("[data-pairing-notice]", { timeout: 15000 });
       await page.waitForTimeout(600);
       // The notice: its action a primary button in its own row, on the text's left edge, under the text with room.
@@ -77,6 +78,7 @@ try {
       await page.route("**/api/hub/member/pairing**", (r: any) => r.fulfill({ status: 200, contentType: "application/json",
         body: JSON.stringify({ ...PAIRING, notices: PAIRING.notices.map((x) => ({ ...x, revoked: true })) }) }));
       await page.reload(); await mounted(page, 30000);
+      await page.locator(".hub-pairing-line .notice-trigger").click({ timeout: 15000 });
       await page.waitForSelector("[data-pairing-notice] .tag", { timeout: 15000 }); await page.waitForTimeout(300);
       const tag = await page.evaluate(() => { const box = document.querySelector("[data-pairing-notice]") as HTMLElement, t = box.querySelector(":scope > .tag") as HTMLElement;
         return { tag: Math.round(t.getBoundingClientRect().width), box: Math.round(box.getBoundingClientRect().width) }; });

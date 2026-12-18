@@ -452,6 +452,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     agentIntroDefaultsV1: true,
     introNotice: () => call("GET", "/hub/v1/me/intro-notice"),
     acknowledgeIntroNotice: () => call("DELETE", "/hub/v1/me/intro-notice"),
+    accessRequests() { return call("GET", "/hub/v1/access-requests"); },
+    askAccess(input) { return call("POST", "/hub/v1/access-requests", input); },
+    decideAccess(id, input) { return call("POST", "/hub/v1/access-requests/" + encodeURIComponent(id), input); },
+    personPage(target) { return call("POST", "/hub/v1/person", target); },
     catalog() { return call("GET", "/hub/v1/exposures"); },
     /**
      * M-4225: who may ask an agent the signed-in owner already shared (f2d263d6 amended 12-07): allow, extend, revoke,
