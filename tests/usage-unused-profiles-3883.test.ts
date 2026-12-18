@@ -92,3 +92,59 @@ it("omits missing credentials and a signed-out Kiro store from idle admin accoun
   ] };
   expect(filterUsageProviders(snapshot, [], { hostLogins: true, adminPanel: true }).providers).toEqual([]);
 });
+
+it.each(["ordinary", "service wait", "account wait"])("rebuilds Claude inventory during an in-flight profile switch (%s)", async mode => {
+  setUsageFetcherForTests(null);
+  vi.useFakeTimers({ now: new Date("2026-12-18T06:35:22Z"), toFake: ["Date"] });
+  try {
+    const old = ["first", "second", "third"];
+    for (const name of old) login("claude-code", name);
+    if (mode === "account wait") mkdirSync(credentialProfileStoreHome(root, "claude-code", "new"), { recursive: true });
+    const bind = (profile: string) => writeFileSync(join(root, "fleet.yaml"), JSON.stringify({
+      instances: { worker: { working_directory: root, backend: "claude-code", backend_options: { "claude-code": { credential_profile: profile } } } },
+    }));
+    bind("first");
+    let switched = false;
+    const calls: string[] = [];
+    setUsageProvidersForTests([
+      { id: "claude", name: "Claude", fetch: async (_, scope) => {
+        if (!scope?.profile || (scope.profile === "new" && scope.hostOnly)) return { status: "no-credentials", metrics: [] };
+        calls.push(scope.profile);
+        if (!switched) {
+          switched = true;
+          login("claude-code", "new");
+          bind("new");
+        }
+        return { status: "ok", metrics: [{ type: "percent", label: "Weekly", used: scope.profile === "new" ? 7 : 42 }],
+          ...(mode === "service wait" && scope.profile === "first" ? { retryAfterSec: 60 } : {}) };
+      } },
+      { id: "muse", name: "Muse", fetch: async () => ({ status: "ok", metrics: [] }) },
+    ]);
+    await getUsageSnapshot(mode === "account wait");
+    vi.advanceTimersByTime(10_000);
+    const rows = (await getUsageSnapshot()).providers.filter(p => p.profile);
+    expect(rows.map(p => p.profile)).toEqual(["first", "new", "second", "third"]);
+    for (const row of rows.filter(p => p.profile !== "new")) {
+      expect(row.metrics[0]).toMatchObject({ used: 42 });
+      expect(row.noAgents).toBe(true);
+      if (mode !== "ordinary") expect(row.stale).toBe(true);
+    }
+    const added = rows.find(p => p.profile === "new")!;
+    expect(added.noAgents).toBeUndefined();
+    if (mode === "ordinary") expect(added.metrics[0]).toMatchObject({ used: 7 });
+    else {
+      expect(added).toMatchObject({ metrics: [], read: { result: "waiting" } });
+      expect(added.cachedAt).toBeUndefined();
+      expect(calls).toEqual(old);
+      bind("first");
+      vi.advanceTimersByTime(6_000);
+      expect((await getUsageSnapshot()).providers.some(p => p.profile === "new")).toBe(false);
+      bind("new");
+      vi.advanceTimersByTime(45_000);
+      expect((await getUsageSnapshot(true)).providers.find(p => p.profile === "new")?.metrics[0]).toMatchObject({ used: 7 });
+    }
+  } finally {
+    setUsageFetcherForTests(null);
+    vi.useRealTimers();
+  }
+});

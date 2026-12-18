@@ -546,7 +546,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
   const waits = new Map<string, number>();
   // Only this internal snapshot serves both panel scopes. Ordinary reads and
   // observers must never receive the extra shared store beside named profiles.
-  const fresh = await fetchAllUsage(undefined, undefined, false, (id, tags) => {
+  const fresh = await fetchAllUsage(undefined, undefined, false, (id, tags, showWhileWaiting) => {
     order.push(id);
     if (id === "muse") return true; // Local reply files have no service floor.
     const until = Math.max(serviceRetryEnd(id),
@@ -555,7 +555,7 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
     if (until > now) {
       waits.set(id, until);
       const prior = saved.get(id);
-      if (prior && prior.profile === tags.profile) {
+      if (prior && prior.profile === tags.profile && !(prior.read?.result === "waiting" && !prior.metrics.length)) {
         const { profile, defaultLogin, noAgents, backend, ...reading } = prior;
         const row = { ...reading, ...tags };
         // Keep existing failures and advice. Only a successful reading needs
@@ -565,6 +565,11 @@ async function readBatch(owner: UsageOwner, force: boolean): Promise<{ snapshot:
           const stale = lastKnown(row, now, "transient", row);
           if (stale) held.set(id, stale);
         }
+      }
+      // A newly bound profile may have no previous reading. Show the wait
+      // without borrowing another login's meters or claiming a service read.
+      if (!held.has(id) && showWhileWaiting && owner.configKey !== null) {
+        held.set(id, deferred({ id, ...tags, status: "ok", metrics: [], transient: true }, now, until, serviceRetryEnd(id) > now));
       }
       return false;
     }
