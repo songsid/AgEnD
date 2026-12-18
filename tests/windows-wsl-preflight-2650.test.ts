@@ -45,7 +45,8 @@ describe("static", () => {
 
   });
   it("the WSL MSI download has a deadline", () => {
-    expect(code).toMatch(/Invoke-InstallDownload -Uri \$msiAsset\.browser_download_url -OutFile \$wslMsi -TimeoutSec \d+/);
+    const stage = code.slice(code.indexOf("function Invoke-WslUpdateStage"), code.indexOf("function Get-SetupPrompt"));
+    expect(stage.match(/Invoke-InstallDownload -Uri .+ -OutFile \$wslMsi -TimeoutSec \d+/g)).toHaveLength(2);
   });
 });
 
@@ -66,22 +67,21 @@ $r = Enable-WslFeatures $f
 Write-Output ('RESULT=' + $r + ' DISM=' + ($script:dism -join ','))` };
 }
 
-/** The MSI fallback for one machine architecture, with the release's assets. */
-function msiCase(batch: string, name: string, arch: string, assets: string[]): PsCase {
-  const list = assets.map(a => `[PSCustomObject]@{ name = '${a}'; browser_download_url = 'https://example.invalid/${a}' }`).join(", ");
+/** The MSI fallback selects the OS architecture for a resolved release tag. */
+function msiCase(batch: string, name: string, arch: string): PsCase {
   return { name, body: `$env:ProgramFiles = ${psq(join(batch, name))}; $env:TEMP = ${psq(join(batch, name))}
 $script:urls = @()
 function Get-WindowsArch { return '${arch}' }
 function Get-FileVersionString { return $null }
 function Invoke-Watched { param($Label, $Usually, $File, [string[]]$Arguments, $UpperMinutes, $Encoding, $OnLine) if ($File -eq 'msiexec.exe') { return 0 }; return 1 }
-function Invoke-RestMethod { return [PSCustomObject]@{ tag_name = '2.6.1'; assets = @(${list}) } }
+function Get-LatestWslReleaseTag { return '3.1.7' }
 function Invoke-InstallDownload { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) $script:urls += "$Uri timeout=$TimeoutSec" }
+function Get-AuthenticodeSignature { @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation, C=US' } } }
 function Invoke-BoundedWsl {return @{Code=0;Text=''}}
 $r = Invoke-WslUpdateStage
 Write-Output ('RESULT=' + $r + ' URLS=' + ($script:urls -join ','))` };
 }
 
-const BOTH = ["wsl.2.6.1.0.x64.msi", "wsl.2.6.1.0.arm64.msi"];
 const CASES = (batch: string): PsCase[] => [
   { name: "preflight", body: `function P($b, $a, $v) { return @{ Build = $b; Arch = $a; Virtualization = $v } }
 Write-Output ('OLD=' + (Test-WslPreflight (P 18363 'x64' $true)))
@@ -111,9 +111,9 @@ Write-Output ('BLANK=' + (V ([PSCustomObject]@{ HypervisorPresent = $false }) @(
   enableCase("enable-dism-50", ["Disabled", "Disabled"], { "Microsoft-Windows-Subsystem-Linux": 50 }, {}),
   enableCase("enable-reread-disabled", ["Enabled", "Disabled"], {}, { VirtualMachinePlatform: "Disabled" }),
   enableCase("enable-reread-unknown", ["Enabled", "Disabled"], {}, { VirtualMachinePlatform: "Unknown" }),
-  msiCase(batch, "msi-arm64", "arm64", BOTH),
-  msiCase(batch, "msi-x64", "x64", BOTH),
-  msiCase(batch, "msi-none", "arm64", ["wsl.2.6.1.0.x64.msi"]),
+  msiCase(batch, "msi-arm64", "arm64"),
+  msiCase(batch, "msi-x64", "x64"),
+  msiCase(batch, "msi-none", "x86"),
 ];
 
 describe.skipIf(!pwsh)("with pwsh: the preflight", { timeout: 90_000 }, () => {
@@ -176,10 +176,10 @@ describe.skipIf(!pwsh)("with pwsh: the preflight", { timeout: 90_000 }, () => {
   });
 
   it("the MSI fallback downloads the machine's architecture: arm64 on ARM64, x64 on x64, and says which when none matches", () => {
-    expect(caseOut(results, "msi-arm64")).toContain("RESULT=updated URLS=https://example.invalid/wsl.2.6.1.0.arm64.msi timeout=1800");
-    expect(caseOut(results, "msi-x64")).toContain("RESULT=updated URLS=https://example.invalid/wsl.2.6.1.0.x64.msi timeout=1800");
+    expect(caseOut(results, "msi-arm64")).toContain("RESULT=updated URLS=https://github.com/microsoft/WSL/releases/download/3.1.7/wsl.3.1.7.0.arm64.msi timeout=1800");
+    expect(caseOut(results, "msi-x64")).toContain("RESULT=updated URLS=https://github.com/microsoft/WSL/releases/download/3.1.7/wsl.3.1.7.0.x64.msi timeout=1800");
     const none = caseOut(results, "msi-none");
-    expect(none).toContain("找不到 arm64 的 MSI 下載連結");
+    expect(none).toContain("找不到 x86 的 MSI 下載連結");
     expect(none).toContain("RESULT=failed URLS=\n");
   });
 });
