@@ -16,7 +16,7 @@ import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
 import { antigravityCapKey, bindAntigravityLogin, retireAntigravityLogin } from "./provider-alerts.js";
 import { currentReading, loginCurrent } from "./codex-generation.js";
-import { redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
+import { agyReadingBinding, agyStoreStamp, redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
 import { hostFacts } from "../cli-registry.js";
 import { readFileSync, statSync } from "node:fs";
@@ -154,7 +154,7 @@ let lastForcedFetchStartedAt: number | null = null;
  * Last successful per-provider rows: a failed read shows these, marked (withStaleFallback). Kept on disk too
  * (usage-last-good.json in AGEND_HOME), so a restart with an expired token still shows the numbers it had.
  */
-type LastGood = { at: number; provider: ProviderUsage };
+type LastGood = { agyStore?: string; at: number; provider: ProviderUsage };
 const lastGood = new Map<string, LastGood>();
 /** Where lastGood persists (null: memory only, as in tests); read once, on first use. */
 let lastGoodFile: (() => string) | null = () => join(getAgendHome(), "usage-last-good.json");
@@ -229,10 +229,14 @@ function loadLastGood(now: number): void {
     const data = JSON.parse(readFileSync(lastGoodFile(), "utf8")) as { v?: number; rows?: Record<string, unknown> };
     if (data?.v !== 1 || !data.rows || typeof data.rows !== "object") return;
     for (const [id, entry] of Object.entries(data.rows)) {
-      // These readers bind the login in memory. Legacy disk rows have no such proof.
       const vendor = id.split(":")[0];
-      if (vendor === "codex" || vendor === antigravityCapKey(null)) continue;
+      if (vendor === "codex") continue;
       if (!isLastGood(entry, now) || entry.provider.id !== id || now - entry.at >= LAST_KNOWN_MAX_MS || lastGood.has(id)) continue;
+      if (vendor === antigravityCapKey(null)) {
+        const binding = agyReadingBinding(id);
+        if (!entry.agyStore || entry.agyStore !== binding[agyStoreStamp]) continue;
+        Object.assign(entry.provider, binding);
+      }
       lastGood.set(id, entry);
     }
   } catch { /* none yet, or unreadable: memory only until the next good read */ }
@@ -242,7 +246,9 @@ function loadLastGood(now: number): void {
 function saveLastGood(): void {
   if (!lastGoodFile) return;
   const path = lastGoodFile();
-  const body = JSON.stringify({ v: 1, rows: Object.fromEntries([...lastGood].filter(([, g]) => !g.provider[loginCurrent])) });
+  const rows = Object.fromEntries([...lastGood].filter(([id, g]) =>
+    id.split(":")[0] === antigravityCapKey(null) ? !!g.agyStore && currentReading(g.provider) : !g.provider[loginCurrent]));
+  const body = JSON.stringify({ v: 1, rows });
   lastGoodWrite = lastGoodWrite.then(async () => {
     const tmp = `${path}.${process.pid}.tmp`;
     await writeFile(tmp, body, { mode: 0o600 });
@@ -367,7 +373,7 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
   const providers = payload.providers.filter(currentReading).map(({ retryAfterSec, ...p }) => {
     if (retryAfterSec && retryAfterSec > 0) retryAfterUntil.set(p.id, now + Math.min(retryAfterSec * 1000, RETRY_AFTER_MAX_MS));
     if (p.status === "ok" && p.metrics.length > 0) {
-      lastGood.set(p.id, { at: now, provider: p });
+      lastGood.set(p.id, { at: now, provider: p, agyStore: p[agyStoreStamp] });
       recordQuotaReadings(p, now);                         // #3066 §1d: the weekly percent over time (only when it moved)
       changed = true;
       return p;
@@ -379,7 +385,9 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
     });
     // A pane cap is authoritative, even when the bucket API last said 0%.
     // Its localized reset must survive the generic "rate limited" matcher.
-    if (p.errorI18n?.key === "usage.error.agy_cap") return p;
+    if (p.errorI18n?.key === "usage.error.agy_cap") {
+      return lastKnown(p, now, "error", { hint: p.error, hintI18n: p.errorI18n }) ?? p;
+    }
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
@@ -526,9 +534,12 @@ function startBatch(owner: UsageOwner): Promise<UsagePayload> {
  * profile, fleet.yaml or the provider id. Forget only that slot. */
 export function forgetAntigravityUsage(profile: string | null) {
   const slot = antigravityCapKey(profile);
+  loadLastGood(Date.now());
   retireAntigravityLogin(slot);
   for (const id of retryAfterUntil.keys()) if (id.toLowerCase() === slot) retryAfterUntil.delete(id);
+  const before = lastGood.size;
   for (const id of lastGood.keys()) if (id.toLowerCase() === slot) lastGood.delete(id);
+  if (lastGood.size !== before) saveLastGood();
   return slot;
 }
 

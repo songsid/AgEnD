@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { clearProviderRateLimitsForTests, getProviderRateLimit, reportProviderRateLimit } from "../src/usage/provider-alerts.js";
 import { fetchAntigravityUsage, setUsageProvidersForTests } from "../src/usage/providers.js";
-import { getUsageSnapshot, refreshUsageAfterSignIn, setUsageFetcherForTests } from "../src/usage/usage-api.js";
+import { getUsageSnapshot, refreshUsageAfterSignIn, setUsageFetcherForTests, setUsageLastGoodFileForTests } from "../src/usage/usage-api.js";
 
 let dir: string;
 beforeEach(() => {
@@ -146,4 +146,71 @@ it("coalesces an expired batch with the Settings listener after a switch", async
     expect(read).toHaveBeenCalledTimes(2);
     expect(peer).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); }
+});
+
+it("restores real bucket readings under a cap after restart, without exposing the file binding", async () => {
+  const store = join(dir, "antigravity-cli");
+  mkdirSync(store);
+  writeFileSync(join(store, "antigravity-oauth-token"), JSON.stringify({
+    token: { access_token: "private-fixture", expiry_date: Date.now() + 3_600_000 },
+  }));
+  const api = vi.fn(async () => Response.json({ groups: [{ displayName: "Gemini Models", buckets: [
+    { bucketId: "gemini-5h", remainingFraction: 0.5, resetTime: "2030-01-01T00:00:00Z" },
+  ] }] }));
+  vi.stubGlobal("fetch", api);
+  setUsageProvidersForTests([{ id, name: "Antigravity", fetch: fetchAntigravityUsage }]);
+  const file = join(dir, "usage-last-good.json");
+  await setUsageLastGoodFileForTests(file);
+  const first = (await getUsageSnapshot()).providers[0]!;
+  expect(first.metrics[0]?.used).toBe(50);
+  await setUsageLastGoodFileForTests(null);
+  const disk = readFileSync(file, "utf8");
+  expect(disk).not.toContain(dir);
+  expect(disk).not.toContain("private-fixture");
+  const { at, agyStore } = JSON.parse(disk).rows[id];
+  expect(agyStore).toMatch(/^\d+(:\d+){4}$/);
+  setUsageFetcherForTests(null);
+  await setUsageLastGoodFileForTests(file);
+  api.mockClear();
+  reportProviderRateLimit(id, cap);
+  const row = (await getUsageSnapshot()).providers[0]!;
+  expect(row).toMatchObject({ stale: true, staleCause: "error", cachedAt: new Date(at).toISOString(),
+    hintI18n: { key: "usage.error.agy_cap", args: ["3d"] }, metrics: first.metrics });
+  expect(JSON.stringify(row)).not.toContain(agyStore);
+  expect(api).not.toHaveBeenCalled();
+});
+
+it.each(["rewrite", "Settings", "legacy"])("never restores a retired reading after %s, retaining a peer on transient failure", async mode => {
+  const file = join(dir, "usage-last-good.json");
+  const store = join(dir, "antigravity-cli");
+  const peer = join(dir, "credential-profiles", id, "work");
+  for (const path of [store, peer]) {
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "antigravity-oauth-token"), "fake-a");
+  }
+  const read = vi.fn().mockResolvedValueOnce(good(92)).mockResolvedValue(failed);
+  const other = vi.fn().mockResolvedValueOnce(good(23)).mockResolvedValue(failed);
+  setUsageProvidersForTests([{ id, name: "Antigravity", fetch: read }, { id: id + ":work", name: "Peer", fetch: other }]);
+  await setUsageLastGoodFileForTests(file);
+  await getUsageSnapshot();
+  await setUsageLastGoodFileForTests(null);
+  if (mode === "rewrite") {
+    writeFileSync(join(store, "new"), "fake-b");
+    renameSync(join(store, "new"), join(store, "antigravity-oauth-token"));
+  } else if (mode === "Settings") {
+    setUsageFetcherForTests(null);
+    await setUsageLastGoodFileForTests(file);
+    await refreshUsageAfterSignIn(undefined, null);
+    await setUsageLastGoodFileForTests(null);
+    expect(JSON.parse(readFileSync(file, "utf8")).rows[id]).toBeUndefined();
+  } else {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    delete data.rows[id].agyStore;
+    writeFileSync(file, JSON.stringify(data));
+  }
+  setUsageFetcherForTests(null);
+  await setUsageLastGoodFileForTests(file);
+  const rows = (await getUsageSnapshot()).providers;
+  expect(rows[0]).toMatchObject({ status: "error", metrics: [] });
+  expect(rows[1]).toMatchObject({ stale: true, staleCause: "transient", metrics: [{ used: 23 }] });
 });
