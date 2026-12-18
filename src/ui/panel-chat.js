@@ -286,6 +286,17 @@ import { AmbientMotionNote, ChatAmbient, ambientMenuItems } from "./chat-ambient
  */
 const HIDDEN_STOP = Object.freeze({ hidden: true, disabled: true, title: "", label: "", onClick: () => {} });
 
+/** #5500: the web chat's motion rules (the pill's fade, the chevrons), linked fresh: a tab keeping an older app.css gets them. */
+export function linkMotionCss(doc = typeof document !== "undefined" ? document : null) {
+  try {
+    if (!doc || !doc.head || doc.querySelector('link[data-chat-motion-css="1"]')) return;
+    const link = doc.createElement("link");
+    link.setAttribute("rel", "stylesheet"); link.setAttribute("href", assetUrl("/assets/chat-motion.css")); link.setAttribute("data-chat-motion-css", "1");
+    doc.head.appendChild(link);
+  } catch { /* the pill still shows and hides without it */ }
+}
+linkMotionCss();
+
 export function linkWorkBarCss(doc = typeof document !== "undefined" ? document : null) {
   try {
     if (!doc || !doc.head || doc.querySelector('link[data-chat-work-bar-css="1"]')) return;
@@ -1174,6 +1185,12 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
   // M-3492/M-3493: 最新 fades out JUMP_IDLE_MS after the last scroll (shared with the Hub's threads: jump-idle.js).
   const [ask, setAsk] = useState(null);
   const jumpIdle = useJumpIdle(scroller, jump.show, name);
+  // #5500: the pill stays mounted when it goes; a focused one lets focus go then, as an unmounted one did (its idle fade
+  // reads focus from the button, and a hidden, inert button must never hold it).
+  useLayoutEffect(() => {
+    const b = jumpIdle.ref.current;
+    if (!jump.show && b && b.ownerDocument.activeElement === b) b.blur();
+  }, [jump.show]);
   useLayoutEffect(() => { keptThreads.get(name)?.list.setAttribute("aria-label",t("chat.conversationWith",label)); },[name,label]);
   useLayoutEffect(() => {
     const doc = host.current.ownerDocument;
@@ -1288,11 +1305,14 @@ function Thread({ name, label = name, th, bindings, firstLine = "" }) {
     <div class="thread-host" ref=${host}></div>
     ${empty === "hidden" ? html`<${Empty} icon="chat" title=${t("chat.guestAllHidden")} hint=${t("chat.guestAllHiddenHint")} />`
       : empty ? html`<${Empty} icon="chat" title=${firstLine || t("chat.noMessages")} hint=${firstLine ? t("chat.noMessages") : undefined} />` : null}
-    </div><div class="jump-dock">${jump.show ? html`<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${jumpIdle.idle ? " is-idle" : ""}`} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
+    </div><div class="jump-dock">${/* #5500: always mounted, so it fades in and out (chat-motion.css) instead of popping; while not needed it is
+      hidden, inert and out of the tab order. It is idle too, so a tab with an app.css older than chat-motion.css still
+      hides it (unseen, untappable). */ ""}<button data-trust="thread-control" type="button" ref=${jumpIdle.ref} class=${`jump-latest${!jump.show ? " is-hidden is-idle" : jumpIdle.idle ? " is-idle" : ""}`}
+        inert=${!jump.show} aria-hidden=${jump.show ? undefined : "true"} tabIndex=${jump.show ? undefined : -1} onClick=${() => { const t2 = th.current; if (!t2) return; if (store.pagingState(name).detached) void store.backToLatest(name).then(() => t2.jumpLatest()); else t2.jumpLatest(); }}
         onFocus=${jumpIdle.onFocus} onBlur=${jumpIdle.onBlur}
         aria-label=${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}>
       <${Icon} name="down" size=${16} /><span class="jump-text">${jump.unseen > 0 ? t("chat.newBelow", jump.unseen) : t("chat.jumpLatest")}</span>${
-        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>` : null}${
+        /* The user (before 2.4.0-beta.3): no unread counts for now — a phone's round button has no badge. */ ""}</button>${
       /* M-4432: nothing on screen is for the person (and focus is off): the way into focus mode, above 最新. */
       offer && !focusOn ? html`<button data-trust="thread-control" type="button" class="focus-offer" onClick=${() => setFocus(true)}>${t("chatFocus.onlyForYou")}</button>` : null}</div>
   </${Fragment}>`;

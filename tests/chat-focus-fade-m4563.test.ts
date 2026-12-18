@@ -38,7 +38,7 @@ describe("M-4563 the focus strip shows and fades with 最新", () => {
     expect(src).toMatch(/<div class="scroller" ref=\$\{scroller\}>\s*<div class="focus-dock"><\$\{FocusStrip\} name=\$\{name\} hidden=\$\{hidden\} shown=\$\{!!jump\.show && !jumpIdle\.idle\} \/><\/div>/);
     // 最新 itself still takes the same hook and state (jump-idle-m3493 pins its timing).
     expect(src).toMatch(/const jumpIdle = useJumpIdle\(scroller, jump\.show, name\);/);
-    expect(src).toMatch(/class=\$\{`jump-latest\$\{jumpIdle\.idle \? " is-idle" : ""\}`\}/);
+    expect(src).toMatch(/class=\$\{`jump-latest\$\{!jump\.show \? " is-hidden is-idle" : jumpIdle\.idle \? " is-idle" : ""\}`\}/);   // #5500: always mounted, hidden while not needed
   });
 
   it("the fade is 最新's: 200 ms opacity, taps pass through, keyboard focus shows it, none under reduced motion; floating, so no row moves", () => {

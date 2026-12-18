@@ -167,6 +167,15 @@ export function createThread(list, scroller, opts) {
     // An attachment-only answer has no Markdown block to fade.
     return md?.firstElementChild || (md?.textContent ? md : node.querySelector(".body"));
   }
+  /** #5500: a motion token as the page has it (`--t-med` → ms, `--ease-out` → an easing); the fallback on a tab whose
+   *  tokens.css predates it. */
+  function motionToken(name, fallback) {
+    try {
+      const doc = list.ownerDocument, v = doc.defaultView.getComputedStyle(doc.documentElement).getPropertyValue(name).trim();
+      return v || fallback;
+    } catch { return fallback; }
+  }
+  const msOf = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? (/\ds$/.test(v) && !/ms$/.test(v) ? n * 1000 : n) : 150; };
   function enter(message) {
     const row = nodes.get(msgKey(message));
     if (!row || parked || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
@@ -174,10 +183,13 @@ export function createThread(list, scroller, opts) {
     const target = entryTarget(row.node, sent);
     if (!target?.animate) return;
     const key = sent && row.x.clientId ? "out:" + row.x.clientId : msgKey(message);
+    // #5500: on the motion tokens (an entry, out-eased), and an offset of at most 4px. Once per id, live arrivals only.
     const frames = sent
-      ? [{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
+      ? [{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]
       : [{ opacity: 0 }, { opacity: 1 }];
-    const anim = target.animate(frames, { duration: 150, easing: "ease-out" });
+    const duration = msOf(motionToken("--t-med", "200ms"));
+    if (!(duration > 0)) return;
+    const anim = target.animate(frames, { duration, easing: motionToken("--ease-out", "cubic-bezier(0.16, 1, 0.3, 1)") });
     entering.set(key, anim);
     anim.onfinish = anim.oncancel = () => entering.delete(key);
   }

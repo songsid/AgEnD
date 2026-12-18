@@ -63,7 +63,7 @@ describe("the theme blocks", () => {
     expect(DARK.col).toBe("768px");
     expect(DARK.tap).toBe("44px");
     // Reduced motion: the durations go to zero for everything that uses them.
-    expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{ --t-fast: 0ms; --t-med: 0ms; \}/);
+    expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{ --t-fast: 0ms; --t-med: 0ms; --t-exit: 0ms; --t-word: 0ms; --t-reveal: 0ms; --t-leave: 0ms; \}/);   // #5500: the new ones too
   });
 });
 

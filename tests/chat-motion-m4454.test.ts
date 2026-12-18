@@ -53,7 +53,7 @@ it.each([false, true])("only the local send and live reply enter (reduced=%s)", 
   on.delivery({ instance: "w", messageId: "m2", delivery: "delivered" });
   expect(animate).toHaveBeenCalledTimes(reduce ? 0 : 1);
   if (!reduce) {
-    expect(animate.mock.calls[0][0]).toEqual([{ transform: "translateY(6px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
+    expect(animate.mock.calls[0][0]).toEqual([{ transform: "translateY(4px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1 }]);
     expect(animate.mock.results[0].value.effect.target).toBe(pg.document.querySelector(".msg.user .body"));
   }
   const reply = { ...row, id: 3, text: "first\n\nsecond" };

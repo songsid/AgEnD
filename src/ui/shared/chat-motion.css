@@ -1,0 +1,21 @@
+/* #5500 (web chat motion A): the jump-to-latest pill's fade and the chevrons' turn, on the motion tokens (tokens.css),
+   each with its value as a fallback for a tab whose tokens.css predates them. Linked fresh by panel-chat.js (linkMotionCss).
+   Only opacity and transform move; the pill floats in its 0 px dock, so its fade never moves the thread. */
+
+/* The pill is always mounted: it fades and rises 4px in (out-eased) and out (in-eased), and stays hidden while not
+   needed. `translate` composes with each layout's own transform (centred on a desk, none on a phone). */
+.jump-latest {
+  transition: opacity var(--t-med, 200ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    translate var(--t-med, 200ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)), visibility 0s;
+}
+.jump-latest.is-hidden {
+  opacity: 0; translate: 0 4px; visibility: hidden; pointer-events: none;
+  transition: opacity var(--t-exit, 160ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)),
+    translate var(--t-exit, 160ms) var(--ease-in, cubic-bezier(0.7, 0, 0.84, 0)), visibility 0s linear var(--t-exit, 160ms);
+}
+/* The offer sits where the pill does when the pill isn't shown (app.css placed it by the pill's absence). */
+.jump-dock:has(.jump-latest.is-hidden) .focus-offer { bottom: var(--s-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .jump-latest, .jump-latest.is-hidden { transition: none; translate: none; }
+}
