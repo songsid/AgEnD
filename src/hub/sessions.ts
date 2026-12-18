@@ -14,6 +14,7 @@
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
+import { readHubSqlRow } from "./read-statement.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -192,8 +193,8 @@ export class HubSessions {
     if (!token) return null;
     const now = this.core.now();
     try { return this.core.atomic((db) => {
-      const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
-        FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`).get(digest(token)) as (SessionRow & { origin: string | null }) | undefined;
+      const row = readHubSqlRow(db, `SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
+        FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`, digest(token)) as (SessionRow & { origin: string | null }) | undefined;
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
       // M-4300: signed in at one of the Hub's other addresses that is no longer listed: that session ends.
       if (row.origin !== null && !hubAcceptsOrigin(row.origin, this.core.deps.config)) {

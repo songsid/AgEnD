@@ -2,6 +2,8 @@
  * AgEnD Hub P1, slice 3: the pieces every S3 service shares — the clock, one atomic unit with its audit, the person
  * rows and their directory answers (M-4143: kept per person, read again in the background; the read is bounded). No I/O on import.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { measureSyncWork } from "../../sync-work-attribution.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { HubProtocolError, person as personSchema, uuid, validated } from "../validation.js";
@@ -26,7 +28,27 @@ export type HubAuditEvent = Omit<HubAuditRecord, "id" | "sequence" | "at" | "pol
 export interface HubOperationPermit { readonly source?: HubGroupPermit["source"]; readonly grant?: HubGrantSubjectProof; assertCurrent(): void }
 const LEGACY_OPERATION: HubOperationPermit = Object.freeze({ source: "legacy", assertCurrent() {} });
 
+// Carry only the operation label across awaits. Never charge directory or network
+// waits to the main thread, or leave a detached timer labelled as its creator.
+const operation = new AsyncLocalStorage<{ caller?: string }>();
+export function withHubOperation<T>(caller: string, run: () => Promise<T>): Promise<T> {
+  const scope: { caller?: string } = { caller };
+  return operation.run(scope, run).finally(() => { delete scope.caller; });
+}
+
+/** Kept directory answers resolve in microtasks. Give I/O a turn on long
+ * lists, only between independent lookups, before the final authority fence. */
+export function listCheckpoint() {
+  let next = performance.now() + 16;
+  return async () => {
+    if (performance.now() < next) return;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    next = performance.now() + 16;
+  };
+}
+
 export class HubCore {
+  private measuring = false;
   readonly sendTiming: HubSendTiming | undefined;
   /** Captured at HTTP mount. A held continuation never silently adopts a newer directory epoch. */
   readonly directoryEpoch: number;
@@ -49,6 +71,13 @@ export class HubCore {
   }
   /** One synchronous unit of work on the Hub DB; a promise returned from `work` is refused. */
   atomic<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
+    // Nested savepoints are part of the outer transaction, not extra CPU time.
+    if (this.measuring) return this.transaction(work, permit);
+    this.measuring = true;
+    try { return measureSyncWork(operation.getStore()?.caller ?? "hub.atomic", () => this.transaction(work, permit)); }
+    finally { this.measuring = false; }
+  }
+  private transaction<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
     // S-346 F7: the liveness fence runs once, inside the transaction, before any work. A fenced Hub whose database is
     // already closed fails to open the transaction instead; that failure still reads as "unavailable".
     // The lifetime pre-check reads no SQL: a fenced process refuses before BEGIN IMMEDIATE takes the write lock.

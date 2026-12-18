@@ -1,4 +1,5 @@
 /** Durable group-derived resource lifecycle. Internal only; this is not a consent or HTTP authority adapter. */
+import { readHubSqlRow } from "../read-statement.js";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -65,7 +66,7 @@ export function createHubGroupResources(options: {
   };
   const capture = parseHubGroupResource;
   const row = (r: HubGroupResource): HubGroupResourceView | null => {
-    const raw = db.prepare("SELECT body, source, state, revision FROM hub_group_resources WHERE resource_key=?").get(keyOf(r)) as
+    const raw = readHubSqlRow(db, "SELECT body, source, state, revision FROM hub_group_resources WHERE resource_key=?", keyOf(r)) as
       { body: string; source: "manual" | "group" | "code"; state: "active" | "suspended"; revision: number } | undefined;
     if (!raw) return null;
     const { resource, code } = parseStoredHubGroupResource(parseStrictJson(raw.body), raw.source);

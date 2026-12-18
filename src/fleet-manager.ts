@@ -483,7 +483,7 @@ import { envFileKeys } from "./token-env-name.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { parseEnvText } from "./env-file.js";
 import { isDisallowedIntentsError, isRejectedTokenError } from "./discord-permissions.js";
-import { filterUsageProviders, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
+import { filterUsageProviders, forgetAntigravityUsage, formatDiscordUsageActivity, getUsageSnapshot, handleUsageRequest, isUsagePath, refreshUsageAccount, usagePayloadForKeys, refreshUsageAfterSignIn, setCapacityLookup, usageProviderIdForBackend } from "./usage/usage-api.js";
 import { LOGIN_FLOWS, checkAuthStatus, checkAuthSignedOut, checkAuthIdentity, authIdentitySupported, LOGIN_BACKEND_ALIASES, type LoginFlow, type AuthCheckResult } from "./login-flows.js";
 import { structuredSignInSupported } from "./structured-signin.js";
 import { proveFolderIsolation } from "./account-isolation.js";
@@ -29283,7 +29283,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, null);   // The list read before this sign-in (a signed-out CLI answers none) is not this account's
           this.keepAliveAfterSignIn(event.backend, null);   // its file changed, whoever is watching: a "needs sign-in" left from before is no longer the answer
-          this.usageAfterSignIn();   // the usage read before this sign-in is not this account's
+          this.usageAfterSignIn(event.backend, null);   // the usage read before this sign-in is not this account's
         }
         this.needsYou?.poke();
         if (!this.browserSignInOwnerCurrent(owner)) return;
@@ -29356,7 +29356,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.forgetSignInIdentities();   // a sign-in may be a different account now
           this.modelsAfterSignIn(event.backend, event.profile);
           this.keepAliveAfterSignIn(event.backend, event.profile);
-          this.usageAfterSignIn();
+          this.usageAfterSignIn(event.backend, event.profile);
         }
         this.needsYou?.poke();
         if (!this.browserSignInOwnerCurrent(owner)) return;
@@ -29620,9 +29620,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * AGEND-113: a dashboard sign-in just finished: read the usage once more now (the panel's own forced read, so its 30-second floor and Retry-After hold), instead of showing what was read
    * before it for up to five minutes, and tell the pages to read their view again when something really was fetched. Never awaited, never allowed to fail the sign-in's follow-up.
    */
-  private usageAfterSignIn(): void {
+  private usageAfterSignIn(backend?: string, profile: string | null = null): void {
     try {
-      void refreshUsageAfterSignIn(() => broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"))).catch(() => {});
+      void refreshUsageAfterSignIn(() => broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed")), backend === "antigravity" ? profile : undefined).catch(() => {});
     } catch { /* the usage shows itself within its own cache time */ }
   }
 
@@ -30378,6 +30378,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // AGEND-119: the audit record of a sign-out — who, which backend's account (a name, never a path or an e-mail) and how it ended.
     try { this.eventLog?.insert("login", "account_signout", { backend, profile: shown, by, ok: result.ok, ...(result.ok ? (result.unverified ? { unverified: true } : {}) : { refused: result.error }) }); } catch { /* safe metadata only */ }
     if (result.ok) {
+      if (backend === "antigravity") forgetAntigravityUsage(named);
       this.logger.info({ backend, profile: shown, by, ...(result.keychainLeft ? { keychainLeft: true } : {}), ...(result.unverified ? { unverified: true } : {}) }, "Account signed out from Settings → Accounts");
       this.forgetSignInIdentities();
       void this.backendAvailability.refresh([backend], { force: true }).catch(() => {});

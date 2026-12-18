@@ -56,7 +56,7 @@ import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
 import { clearPausedMarker, hasPausedMarker, isOpenCodeLimit, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
-import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
 import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
@@ -1234,6 +1234,8 @@ export class InstanceLifecycle {
     const hostBound = instance ? !isWindowsInstance(instance) : launch !== undefined;
     const launchedBackend = launch?.backend ?? this.backendOf(name);
     const launchedProfile = launch ? launch.profile : this.profileOf(name, launchedBackend);
+    const agySlot = launchedBackend === "antigravity" ? antigravityCapKey(launchedProfile) : null;
+    const sameAgyLogin = agySlot ? bindAntigravityLogin(agySlot) : undefined;
     if(daemon.usesNativePane?.())daemon.on("native_pane_exited",safeHandler((data:{name:string;snapshot:RuntimePaneSnapshot;owner:InteractionOwner})=>this.nativePaneExited(name,daemon as Daemon,data),this.ctx.logger,`daemon.native_pane_exited[${name}]`));
     daemon.on("capacity_nudge_cancelled", safeHandler((data: { reason: string; target: string }) => {
       const reason = data.reason === "the user cancelled" ? t("inst.codex_retry_cancel_reason_user")
@@ -1710,8 +1712,8 @@ export class InstanceLifecycle {
       // API keeps reporting its buckets as barely used while the CLI is blocked
       // (verified live — 0% used and "Individual quota reached" in the same
       // minute). Remember it so /usage can overlay the truth on that row.
-      if (data.type === "quota" && launchedBackend === "antigravity") {
-        reportProviderRateLimit(antigravityCapKey(launchedProfile), data.message);
+      if (data.type === "quota" && agySlot && sameAgyLogin?.()) {
+        reportProviderRateLimit(agySlot, data.message);
       }
 
       // Codex keeps old errors in pane scrollback. After a restart, the new
