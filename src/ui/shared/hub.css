@@ -109,6 +109,5 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-person-link:hover, .hub-person-link:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
 .hub-person-page .hub-row-text { overflow-wrap: anywhere; }
 .hub-person-page .hub-row-text h2 { font-size: var(--fs-lg); margin: 0; }
-.hub-person-connections, .hub-room-person-choice { display: flex; gap: var(--s-2); align-items: center; }
+.hub-person-connections { display: flex; gap: var(--s-2); align-items: center; }
 .hub-person-connections { flex-wrap: wrap; margin-top: var(--s-3); }
-.hub-room-person-choice { justify-content: space-between; padding: var(--s-2); }

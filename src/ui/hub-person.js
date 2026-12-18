@@ -3,9 +3,11 @@ import { html } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 
 register("hubPerson", {
-  en: { title: "Person", fleet: "AgEnD Fleet connected", app: "AI app connected", yes: "Yes", no: "No",
-    ask: "You can ask", start: "Start chat", mine: "My shared agents", empty: "No agents available to ask.", open: "Open person page" },
-  "zh-TW": { title: "個人頁面", fleet: "已連接 AgEnD Fleet", app: "已連接 AI App", yes: "是", no: "否",
+  en: { title: "Person", fleet: "AgEnD Fleet: connected", app: "AI app: connected",
+    fleetOff: "AgEnD Fleet: not connected", appOff: "AI app: not connected",
+    ask: "Agents you can ask", start: "Start chat", mine: "My shared agents", empty: "No agents available to ask.", open: "Open person page" },
+  "zh-TW": { title: "個人頁面", fleet: "AgEnD Fleet：已連接", app: "AI App：已連接",
+    fleetOff: "AgEnD Fleet：未連接", appOff: "AI App：未連接",
     ask: "你可以提問的 Agent", start: "開始聊天", mine: "我分享的 Agent", empty: "目前沒有你可以提問的 Agent。", open: "開啟個人頁面" },
 });
 export const personText = key => t("hubPerson." + key);

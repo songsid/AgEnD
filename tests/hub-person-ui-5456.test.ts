@@ -21,8 +21,8 @@ it("opens a directory link and checks the viewer's grant again at Start chat", a
     }}));
     await pg.mount(h(panel.HubPanel, { route: { tab: "ask" } })); await settle(10);
     const card = pg.root.querySelector(".hub-person-page");
-    expect(card.textContent).toContain("AgEnD Fleet connected · Yes");
-    expect(card.textContent).toContain("AI app connected · No");
+    expect(card.textContent).toContain("AgEnD Fleet: connected");
+    expect(card.textContent).toContain("AI app: not connected");
     expect(card.textContent).not.toContain("My shared agents");
     expect(card.querySelector("button.btn-primary").textContent).toBe("Start chat");
     fire(card.querySelector("button.btn-primary"), "click"); await settle(10);
