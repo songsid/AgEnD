@@ -24,7 +24,6 @@ import { ContactAuthorizations } from "./contact-authorizations.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
-import { TopNotice } from "/assets/top-notice.js";
 import { TabIcon } from "./fleet-tab-icons.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
@@ -37,48 +36,8 @@ import { BackendSelect, ModelSelect } from "./settings-dialogs.js";
 import { TaskBoardTab } from "./fleet-tasks.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
-/** #2015: one of the largest processes as text: "python3 18.1 GB (dev-a)". */
-export function memoryHogText(p) { return processText(p, false); }
-function processText(p, compact) {
-  const size = p.rssBytes >= 1024 ** 3 ? `${(p.rssBytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(p.rssBytes / 1024 ** 2)} MB`;
-  const owner = p.owner === "instance" && p.instance ? p.instance
-    : t(p.owner === "fleet" ? "fleet.hostMemory_ownerFleet" : p.owner === "tmux" ? "fleet.hostMemory_ownerTmux" : "fleet.hostMemory_ownerOther");
-  return compact ? `${p.name} ${size} · ${owner}` : `${p.name} ${size} (${owner})`;
-}
-
-register("memoryNotice", {
-  "en": {
-    elevated: "High memory use (largest: {0}). Agents start one at a time.",
-    critical: "Critical memory use (largest: {0}). New starts are on hold.",
-    elevatedShort: "High memory · One start at a time",
-    criticalShort: "Critical memory · Starts paused",
-  },
-  "zh-TW": {
-    elevated: "主機記憶體偏高（最大：{0}）。這段期間 Agent 會一個一個啟動。",
-    critical: "主機記憶體不足（最大：{0}）。暫停啟動新的 Agent。",
-    elevatedShort: "記憶體偏高，Agent 逐一啟動",
-    criticalShort: "記憶體不足，暫停啟動 Agent",
-  },
-});
-
-export function MemoryNotice({ level, processes }) {
-  if (!level) return null;
-  const first = processes?.[0];
-  const short = t(`memoryNotice.${level}Short`);
-  const largest = first && processText(first, true);
-  const mark = html`<span class=${`dot ${level === "critical" ? "bad" : "warn"}`} aria-hidden="true"></span>`;
-  return html`<${TopNotice} key=${level} cls=${`host-mem ${level}`} mark=${mark}
-    summary=${largest ? t(`memoryNotice.${level}`, largest) : short} narrow=${short}>
-    <div>${t(`fleet.hostMemory_${level}`)}</div>
-    ${first ? html`<div class="host-mem-top">${t("fleet.hostMemory_top", processes.map(memoryHogText).join(" · "))}</div>` : null}
-  </${TopNotice}>`;
-}
-
 register("fleet", {
   en: {
-    hostMemory_elevated: "Host memory pressure: elevated — new agents start one at a time, at least 5 s apart",
-    hostMemory_critical: "Host memory pressure: critical — new agents wait for memory to recover",
-    hostMemory_top: "Largest: {0}", hostMemory_ownerFleet: "the fleet", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "not an instance",
     title: "Fleet", tasks: "Tasks", schedules: "Schedules", teams: "Teams", org: "Org chart", cache: "Cache", usage: "Usage", "host-health": "Host health",
     docs: "Docs", docsNewTab: "Docs (opens in a new tab)",
     newSchedule: "New schedule", newTeam: "New team",
@@ -104,9 +63,6 @@ register("fleet", {
     fleetDefault: "Use the fleet default", notInstalled: "(not installed)", notSignedIn: "(not signed in — use /login)", tooOld: "(needs {0} or newer)", unchecked: "(not checked yet)", deprecated: "(deprecated)", instanceCreated: "Instance created",
   },
   "zh-TW": {
-    hostMemory_elevated: "主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒",
-    hostMemory_critical: "主機記憶體壓力嚴重：新的 agent 會等記憶體恢復再啟動",
-    hostMemory_top: "最大：{0}", hostMemory_ownerFleet: "fleet 本身", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "不屬於任何 Agent",
     title: "Fleet", tasks: "任務", schedules: "排程", teams: "團隊", org: "組織圖", cache: "快取", usage: "用量", "host-health": "主機狀態",
     docs: "文件", docsNewTab: "文件（在新分頁開啟）",
     newSchedule: "新增排程", newTeam: "新增團隊",
@@ -219,15 +175,6 @@ function useTabsInHeader(rootRef) {
   const check = () => setInHeader(!(mq()?.matches ?? false) && measureTabsFit(rootRef.current));
   useLayoutEffect(() => {
     check();
-    // A lazy panel can meet app.css cached before this fix. Re-link once, using the existing same-origin policy.
-    const warning = rootRef.current?.querySelector(".host-mem");
-    if (!warning || typeof getComputedStyle !== "function" || !document.head || document.getElementById("fleet-memory-css")) return;
-    const rev = getComputedStyle(warning).getPropertyValue?.("--fleet-memory-header");
-    if (rev === undefined || rev.trim() === "2") return;
-    const link = document.createElement("link"); link.id = "fleet-memory-css"; link.rel = "stylesheet";
-    link.href = "/assets/app.css?fleet-memory=2";
-    link.addEventListener("load", () => { if (rootRef.current) check(); }, { once: true });
-    document.head.appendChild(link);
   });
   useEffect(() => {
     const m = mq();
@@ -248,9 +195,6 @@ export function FleetPanel({ route, navKey }) {
   const admin=useCanCreate();
   const visibleTabs=FLEET_TABS.filter(k=>k!=="host-health"||admin);
   const Body = { tasks: TaskBoardTab, schedules: Schedules, teams: Teams, org: Org, cache: Cache, usage: UsageTab, authorizations: ContactAuthorizations, "host-health":admin?LazyHostHealth:HostAdminRequired }[tab] || TaskBoardTab;
-  // #1685: host memory pressure slowing or holding new agents — shown here, where macOS's routine "elevated" is not a chat notice.
-  const { hostMemory, hostMemoryTop } = useStore(appStore);
-  // #2015: and which processes hold the most, and whose — text only (never chat, #1712).
   const root = useRef(null);
   const wide = useTabsInHeader(root), phone = usePhoneWidth();
   // Keep the active tab visible after async administrator-only tabs arrive, on either tab row.
@@ -274,7 +218,6 @@ export function FleetPanel({ route, navKey }) {
          M-3722: eight tabs no longer fit beside ☰ at 390 px (Authorizations, Host health). On a phone the header is ☰ and
          this page's name, then every tab as an icon, each a whole touch target (app.css): nothing scrolls off. */ ""}
     <${PanelHeader} title=${phone && !wide ? t(`fleet.${tab}`) : t("fleet.title")} nav=${wide ? tabs("fleet-tabs") : phone ? tabs("seg fleet-phone-tabs") : null}><${DocsLink} /><${HeaderTools} navKey=${navKey} /></${PanelHeader}>
-    <${MemoryNotice} level=${hostMemory} processes=${hostMemoryTop} />
     ${wide || phone ? null : tabs("seg fleet-tabs-row")}
     <div data-trust="panel-content" class="panel-body"><div class=${`col${tab === "tasks" || tab === "org" || tab === "cache" || tab === "usage" || tab === "authorizations" || tab === "host-health" ? " col-wide" : ""}`}><${Body} lease=${lease} /></div></div>
   </div>`;

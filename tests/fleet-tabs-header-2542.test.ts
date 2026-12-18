@@ -73,11 +73,11 @@ describe("M-2542: Fleet's tab row", () => {
     const { appStore } = await import("/assets/app-store.js");
     expect(placement(pg)).toEqual([TABS, []]);
     appStore.set({ hostMemory: "critical", hostMemoryTop: [] }); await settle(4);
-    expect(pg.root.querySelector(".p-fleet .host-mem")).toBeTruthy();
-    expect(pg.root.querySelector(".panel-head .host-mem")).toBeNull();
+    expect(pg.root.querySelector(".notice-stack .host-mem")).toBeTruthy();
+    expect(pg.root.querySelector(".p-fleet .host-mem")).toBeNull();
     expect(placement(pg)).toEqual([TABS, []]);
     appStore.set({ hostMemory: null, hostMemoryTop: [] }); await settle(4);
-    expect(pg.root.querySelector(".p-fleet .host-mem")).toBeNull();
+    expect(pg.root.querySelector(".notice-stack .host-mem")).toBeNull();
     expect(placement(pg)).toEqual([TABS, []]);
   });
 

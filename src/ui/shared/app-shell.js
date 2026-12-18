@@ -1,3 +1,5 @@
+import { TopNotice } from "./top-notice.js";
+import { stripText } from "./strip-text.js";
 // #1408 §2/§7: the app's frame — the sidebar (a drawer on a phone), the main area with its panel, the bottom tabs on a
 // phone, the connection line, toasts. Panels render their own header through <PanelHeader>, so every panel's title,
 // status and ⋯ actions sit in the same place.
@@ -649,14 +651,71 @@ function BottomTabs({ route, viewOnly }) {
   </nav>`;
 }
 
+/** #2015: one of the largest processes as text: "python3 18.1 GB (dev-a)". */
+export function memoryHogText(p) { return processText(p, false); }
+function processText(p, compact) {
+  const size = p.rssBytes >= 1024 ** 3 ? `${(p.rssBytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(p.rssBytes / 1024 ** 2)} MB`;
+  const owner = p.owner === "instance" && p.instance ? p.instance
+    : t(p.owner === "fleet" ? "memoryNotice.hostMemory_ownerFleet" : p.owner === "tmux" ? "memoryNotice.hostMemory_ownerTmux" : "memoryNotice.hostMemory_ownerOther");
+  return compact ? `${p.name} ${size} · ${owner}` : `${p.name} ${size} (${owner})`;
+}
+
+register("memoryNotice", {
+  "en": {
+    hostMemory_elevated: "Host memory pressure: elevated — new agents start one at a time, at least 5 s apart",
+    hostMemory_critical: "Host memory pressure: critical — new agents wait for memory to recover",
+    hostMemory_top: "Largest: {0}", hostMemory_ownerFleet: "the fleet", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "not an instance",
+    elevated: "High memory use (largest: {0}). Agents start one at a time.",
+    critical: "Critical memory use (largest: {0}). New starts are on hold.",
+    elevatedShort: "High memory · One start at a time",
+    criticalShort: "Critical memory · Starts paused",
+  },
+  "zh-TW": {
+    hostMemory_elevated: "主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒",
+    hostMemory_critical: "主機記憶體壓力嚴重：新的 agent 會等記憶體恢復再啟動",
+    hostMemory_top: "最大：{0}", hostMemory_ownerFleet: "fleet 本身", hostMemory_ownerTmux: "tmux", hostMemory_ownerOther: "不屬於任何 Agent",
+    elevated: "主機記憶體偏高（最大：{0}）。這段期間 Agent 會一個一個啟動。",
+    critical: "主機記憶體不足（最大：{0}）。暫停啟動新的 Agent。",
+    elevatedShort: "記憶體偏高，Agent 逐一啟動",
+    criticalShort: "記憶體不足，暫停啟動 Agent",
+  },
+});
+
+export function MemoryNotice() {
+  const { hostMemory: level, hostMemoryTop: processes } = useStore(appStore);
+  if (!level) return null;
+  const first = processes?.[0];
+  const short = t(`memoryNotice.${level}Short`);
+  const largest = first && processText(first, true);
+  const mark = html`<span class=${`dot ${level === "critical" ? "bad" : "warn"}`} aria-hidden="true"></span>`;
+  return html`<${TopNotice} key=${level} cls=${`host-mem ${level}`} mark=${mark}
+    summary=${largest ? t(`memoryNotice.${level}`, largest) : short} narrow=${short}>
+    <div>${t(`memoryNotice.hostMemory_${level}`)}</div>
+    ${first ? html`<div class="host-mem-top">${t("memoryNotice.hostMemory_top", processes.map(memoryHogText).join(" · "))}</div>` : null}
+  </${TopNotice}>`;
+}
+
+// The Fleet's memory pressure belongs with the other page notices, never in a chat.
+export function NoticeStack({ route, viewOnly, guest, hub, banner: Banner }) {
+  return html`<div class="notice-stack">
+    ${viewOnly || guest || hub ? null : html`<${UpdateLine} />`}
+    ${!hub && !viewOnly && !guest && route?.panel === "fleet" ? html`<${MemoryNotice} />` : null}
+    <${ConnectionLine} />
+    <${StartupLine} />
+    ${viewOnly || guest || hub || !hubMarks().member || (route?.panel === "settings" && route.section === "hub") ? null : html`<${MemberPairingNoticesSlot} />`}
+    ${viewOnly || guest || hub ? null : html`<${OperationLine} route=${route} />`}
+    ${viewOnly || guest || hub ? null : html`<${RestartLine} />`}
+    ${viewOnly || guest || hub || !Banner ? null : html`<${Banner} />`}
+  </div>`;
+}
+
 export function ConnectionLine() {
   const { connection, hydration, retryHydration } = useStore(appStore);
   // A late catch-up that is not done: the chat may be missing what was open before it loaded (#1425 review).
   // M-2260: never a dead end — beside Try again, a reload reads everything current, whatever kept the catch-up from it.
   if (hydration === "retrying" || hydration === "failed") {
-    return html`<div data-trust="status" class="conn" role="status">${hydration === "failed" ? t("app.hydrateFailed") : t("app.hydrating")}
-      ${hydration === "failed" && retryHydration ? html` <button type="button" class="btn btn-sm" onClick=${() => retryHydration()}>${t("app.retry")}</button>` : null}
-      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => location.reload()}>${t("app.reloadPage")}</button>` : null}</div>`;
+    return html`<${TopNotice} cls="conn" summary=${stripText(hydration)} actions=${html`${hydration === "failed" && retryHydration ? html` <button type="button" class="btn btn-sm" onClick=${() => retryHydration()}>${t("app.retry")}</button>` : null}
+      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => location.reload()}>${t("app.reloadPage")}</button>` : null}`}>${hydration === "failed" ? t("app.hydrateFailed") : t("app.hydrating")}</${TopNotice}>`;
   }
   if (connection === "reconnecting") return html`<${Reconnecting} />`;
   // #1603: polling is a working transport (the public link polls by design; a buffering proxy makes a page poll), not
@@ -676,7 +735,7 @@ function Reconnecting() {
   const { retryAt } = useStore(appStore);
   useTick(true);
   const s = typeof retryAt === "number" ? Math.max(0, Math.ceil((retryAt - NOW()) / 1000)) : 0;
-  return html`<div data-trust="status" class="conn reconnecting" role="status">${s > 0 ? t("app.connReconnectingIn", s) : t("app.connReconnecting")}</div>`;
+  return html`<${TopNotice} cls="conn reconnecting" summary=${stripText(s > 0 ? "reconnect" : "reconnecting", s)}>${s > 0 ? t("app.connReconnectingIn", s) : t("app.connReconnecting")}</${TopNotice}>`;
 }
 
 const NOW = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -1297,10 +1356,15 @@ function OperationLine({ route }) {
     : op.phase === "posting" || op.phase === "watching" ? t("app.opApplying")
     : op.phase === "failed" ? t("app.opFailed") : unknown ? t("settings.applyLostJob")
     : restart ? t("app.opRestart") : failedRows ? t("app.opPartial") : t("app.opDone");
-  return html`<div data-trust="status" ref=${lineRef} class=${`conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`} role="status">
-    <span>${text}</span> <a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
+  const key = op.phase === "writing" && waiting ? "op-waiting"
+    : op.phase !== "done" ? null : unknown ? "op-lost" : failedRows ? "op-partial" : restart ? "op-restart" : null;
+  const actions = html`<a class="btn btn-sm" href=${settingsPath()}>${t("app.openSettings")}</a>
     ${busy ? null : html`<button type="button" class="icon-btn op-close" aria-label=${t("app.close")} title=${t("app.close")}
-      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}</div>`;
+      onClick=${() => hideOpLine(op.id, run)}><${Icon} name="close" size=${14} /></button>`}`;
+  const cls = `conn op-line${busy ? "" : op.phase === "failed" || unknown || restart || failedRows ? " bad" : " ok"}`;
+  if (key) return html`<${TopNotice} cls=${cls} summary=${stripText(key)} actions=${actions}>${text}
+    ${failedRows && restart ? html`<span>${t("app.opPartial")}</span>` : null}</${TopNotice}>`;
+  return html`<div data-trust="status" ref=${lineRef} class=${cls} role="status"><span>${text}</span> ${actions}</div>`;
 }
 
 /**
@@ -1355,12 +1419,10 @@ function RestartLine() {
       refreshRestartPending();
     }
   };
-  return html`<div data-trust="status" class="conn restart-line lbar" role="status">
-    <span>${t("app.restartWaiting", Math.max(1, pending.keys.length))}</span>
+  return html`<${TopNotice} cls="conn restart-line lbar" summary=${stripText(canRestart ? "restart-admin" : connections > 0 ? "restart-chat" : "restart-host", Math.max(1, pending.keys.length))} actions=${html`${canRestart ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${restart}>${t("app.restartNow")}</button>` : null}
+    <button type="button" class="btn btn-sm" onClick=${() => setLater(seen)}>${t("app.restartLater")}</button>`}><span>${t("app.restartWaiting", Math.max(1, pending.keys.length))}</span>
     ${pending.keys.length ? html`<span class="muted restart-keys">${pending.keys.join(", ")}</span>` : null}
-    ${hint ? html`<span class="muted">${hint}</span>` : null}
-    ${canRestart ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${restart}>${t("app.restartNow")}</button>` : null}
-    <button type="button" class="btn btn-sm" onClick=${() => setLater(seen)}>${t("app.restartLater")}</button></div>`;
+    ${hint ? html`<span class="muted">${hint}</span>` : null}</${TopNotice}>`;
 }
 
 /**
@@ -1777,13 +1839,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     ${popout ? null : html`<${Sidebar} route=${nav.route} onNewInstance=${onNewInstance} viewOnly=${viewOnly} />`}
     <div class="scrim" onClick=${closeDrawer} aria-hidden="true"></div>
     <main id="main" class="main" tabindex="-1" inert=${shell.drawer && narrow() ? true : undefined}>
-      <${ConnectionLine} />
-      <${StartupLine} />
-      ${viewOnly || guest || hub || !hubMarks().member || (nav.route?.panel === "settings" && nav.route.section === "hub") ? null : html`<${MemberPairingNoticesSlot} />`}
-      ${viewOnly || guest || hub ? null : html`<${OperationLine} route=${nav.route} />`}
-      ${viewOnly || guest || hub ? null : html`<${RestartLine} />`}
-      ${viewOnly || guest || hub ? null : html`<${UpdateLine} />`}
-      ${viewOnly || guest || hub || !shell.banner ? null : html`<${shell.banner} />`}
+      <${NoticeStack} route=${nav.route} viewOnly=${viewOnly} guest=${guest} hub=${hub} banner=${shell.banner} />
       ${shell.workspaceHost ? html`<${shell.workspaceHost} nav=${nav} panels=${panels} />` : html`<${Outlet} route=${nav.route} seq=${nav.seq} panels=${panels} />`}
     </main>
     ${hub || popout ? null : html`<${RightRail} route=${nav.route} />`}
