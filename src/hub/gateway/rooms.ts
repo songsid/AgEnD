@@ -54,10 +54,11 @@ export function enqueue(db:DB,agents:Agent[],room:string,parent:string,now:numbe
 export interface Question {
   id:string;agent_id:string;parent:string;room_id:string;expires:number;state:string;sequence:number;
   asker:string;askerName:string;roomName:string;content:string;owner:string;agentName:string;
+  answerRules:string|null;rulesVersion:number;
 }
 export function question(db:DB,app:string,agent:string,id:string,now:number) {
   return db.prepare(`SELECT q.*,p.author_subject asker,p.author_name askerName,p.content_ref content,
-      g.name roomName,a.owner,a.name agentName
+      g.name roomName,a.owner,a.name agentName,a.answer_rules answerRules,a.answer_rules_version rulesVersion
     FROM hub_gateway_questions q JOIN hub_external_agents a ON a.id=q.agent_id
     JOIN hub_external_rooms r ON r.agent_id=a.id AND r.room_id=q.room_id
     JOIN hub_room_members o ON o.id=r.owner_member AND o.subject=a.owner AND o.room_id=q.room_id

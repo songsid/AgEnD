@@ -1,10 +1,10 @@
 /** Hub-owned OAuth grants for a company person. No caller-selected identity or administrative context. */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { gatewayEnabled } from "../gateway/schema.js";
+import { ANSWER_RULES_LIMIT, gatewayEnabled } from "../gateway/schema.js";
 import { z } from "zod";
 import { personKeyString } from "../identity.js";
 import { personFromString, type HubCore, type HubOperationPermit } from "../http/core.js";
-import { HubProtocolError, plain, person as personSchema, validated } from "../validation.js";
+import { HubProtocolError, plain, person as personSchema, scalarString, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 
 export const HUB_MCP_SCOPES = ["rooms:read", "rooms:post", "agents:ask", "files:read", "files:write"] as const;
@@ -46,6 +46,12 @@ interface RequestRow { resource:string|null; manifest:string|null; id_hash: stri
 interface AppRow { id: string; client_id: string; person: string; scopes: string; resource: string; directory_epoch: number; created_at: number; seen_at: number; state: "active" | "ended" }
 interface CodeRow { code_hash: string; app_id: string; redirect_uri: string; challenge: string; expires_at: number }
 interface TokenRow { token_hash: string; app_id: string; kind: "access" | "refresh"; expires_at: number }
+/** M-4795: an app owner's own external agents, with their answer rules. Only the owner's AI-apps read calls this. */
+function ownAgents(db: import("better-sqlite3").Database, app: string) {
+  return (db.prepare("SELECT id,name,tool,answer_rules,answer_rules_version FROM hub_external_agents WHERE app_id=? AND enabled=1 ORDER BY name,id").all(app) as
+    {id:string;name:string;tool:string;answer_rules:string|null;answer_rules_version:number}[])
+    .map(a => ({id:a.id,name:a.name,tool:a.tool,answerRules:{text:a.answer_rules??"",version:a.answer_rules_version}}));
+}
 const authorityImage = (row: AppRow) => JSON.stringify([row.id,row.client_id,row.person,row.scopes,row.resource,row.directory_epoch,row.created_at,row.state]);
 
 export class HubMcpOAuthError extends Error {
@@ -349,7 +355,29 @@ export class HubMcpAuth {
     return this.core.atomic(db => { if(!actor.current()) throw new HubMcpOAuthError("access_denied");
       return (db.prepare("SELECT a.*,c.name FROM hub_mcp_apps a JOIN hub_mcp_clients c ON c.id=a.client_id WHERE a.person=? AND a.state='active' ORDER BY a.created_at DESC")
         .all(personKeyString(actor.person)) as (AppRow & {name:string})[]).filter(row => this.valid(row))
-        .map(row => ({id:row.id,name:row.name,scopes:JSON.parse(row.scopes) as HubMcpScope[],connectedAt:row.created_at,lastUsedAt:row.seen_at}));
+        .map(row => ({id:row.id,name:row.name,scopes:JSON.parse(row.scopes) as HubMcpScope[],connectedAt:row.created_at,lastUsedAt:row.seen_at,
+          ...(row.resource===this.gatewayResource?{agents:ownAgents(db,row.id)}:{})}));
+    });
+  }
+  /** M-4795: the owner sets (non-blank text) or clears (blank) one external agent's answer rules. `version` is the one the
+   *  editor read, so a save from a stale page is refused rather than overwriting a newer one. The audit row has no text. */
+  async setAnswerRules(ctx: HubRequestContext, agentId: string, input: unknown) {
+    const actor = await this.browser(ctx);
+    const value = z.strictObject({text:z.string().refine(s=>s.length<=ANSWER_RULES_LIMIT&&scalarString(s)&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s)),
+      version:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER-1)}).safeParse(input);
+    if(!value.success) throw new HubProtocolError("invalid");
+    const text = value.data.text.replace(/\r\n?/g,"\n"), clear = !text.trim();
+    return this.core.atomic((db,tx) => {
+      if(!actor.current()) throw new HubProtocolError("revoked");
+      const row = db.prepare(`SELECT a.answer_rules_version version FROM hub_external_agents a JOIN hub_mcp_apps c ON c.id=a.app_id
+        WHERE a.id=? AND a.owner=? AND a.enabled=1 AND c.person=a.owner AND c.state='active'`).get(agentId,personKeyString(actor.person)) as {version:number}|undefined;
+      if(!row) throw new HubProtocolError("denied");
+      if(row.version!==value.data.version) throw new HubProtocolError("conflict");
+      const version = row.version+1;
+      db.prepare("UPDATE hub_external_agents SET answer_rules=?,answer_rules_version=? WHERE id=?").run(clear?null:text,version,agentId);
+      this.core.audit(tx,{requestId:ctx.requestId,actor:{kind:"person",person:actor.person},action:clear?"external-agent.rules-cleared":"external-agent.rules-saved",
+        result:"completed",codeId:agentId,reasonCode:`v${version}`});
+      return {ok:true as const,answerRules:{text:clear?"":text,version}};
     });
   }
   async disconnect(ctx: HubRequestContext, id: string) {

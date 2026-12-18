@@ -144,7 +144,9 @@ export class AgentGateway {
         if(!text||Buffer.byteLength(text)>HUB_LIMITS.question)continue;
         if(!this.active(l,agent)||read()?.state!=="queued")continue;
         this.core.atomic(db=>db.prepare("UPDATE hub_gateway_questions SET state='sent' WHERE id=?").run(id));
-        this.send(l,"room.ask",{messageId:id,roomId:q.room_id,roomName:q.roomName,asker:q.askerName,text,expiresAt:q.expires},randomUUID(),agent);
+        // M-4795: the owner's answer rules as they stand at send time, a sibling of text; absent when unset or cleared.
+        const answerRules=q.answerRules?{answerRules:{version:q.rulesVersion,text:q.answerRules}}:{};
+        this.send(l,"room.ask",{messageId:id,roomId:q.room_id,roomName:q.roomName,asker:q.askerName,text,expiresAt:q.expires,...answerRules},randomUUID(),agent);
       }
     }
   }

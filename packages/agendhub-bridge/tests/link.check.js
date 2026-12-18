@@ -176,3 +176,52 @@ test('Orca status replies match only the original sender, recipient and live que
   journal.delivered('expired','term_bridge/'+token);
   assert.equal(journal.answer('a','term_bridge/'+token,'late'),undefined);
 });
+
+// M-4795: the answer rules reach the driver intact, the journal keeps their version (never their text),
+// and malformed rules are refused before admission.
+for(const variant of ['rules','none','malformed']){
+  test('room.ask answerRules: '+variant,async t=>{
+    const {socket,journal,calls}=peer(t);
+    const answerRules=variant==='rules'?{version:4,text:'Never give dates.'}:variant==='malformed'?{version:0,text:'x'}:undefined;
+    const ask={...q,...(answerRules?{answerRules}:{})};
+    const seen=[],rows=[];
+    let delivered;
+    const done=new Promise(resolve=>{delivered=resolve;setTimeout(resolve,300);});
+    const driver={
+      async deliver(address,question){
+        seen.push(question);
+        queueMicrotask(delivered);
+        rows.push(journal.pending('a')[0]);
+        return {mailbox:'m'};
+      },
+      async *replies(){socket.emit('message',JSON.stringify({type:'room.ask',v:1,linkEpoch:5,agentId:'a',payload:ask}));await done;}
+    };
+    await new Link(socket,[agent],driver,journal).start();
+    if(variant==='malformed'){
+      assert.equal(seen.length,0);
+      assert.equal(calls.some(c=>c.type==='authorize.request'),false);
+    }else{
+      assert.equal(seen.length,1);
+      assert.deepEqual(seen[0].answerRules,answerRules);
+      assert.equal(rows[0].rules,variant==='rules'?4:null);
+      assert.equal(JSON.stringify(rows[0]).includes('Never give dates'),false);
+      assert.equal(calls.find(c=>c.type==='receipt').payload.stage,'delivered');
+    }
+  });
+}
+test('a journal from 0.1.0-alpha.1 gains the rules column and keeps its rows',async t=>{
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {DatabaseSync}=await import('node:sqlite');
+  const dir=await mkdtemp(join(tmpdir(),'agendhub-journal-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'journal.db'),old=new DatabaseSync(file);
+  old.exec(`CREATE TABLE work(agent TEXT NOT NULL, mid TEXT PRIMARY KEY, expires INTEGER NOT NULL, mailbox TEXT, answer TEXT, UNIQUE(agent,mailbox));
+    INSERT INTO work(agent,mid,expires) VALUES('a','old',${Date.now()+60000});`);
+  old.close();
+  const journal=new Journal(file);
+  t.after(()=>journal.close());
+  assert.equal(journal.reserve('a','new',Date.now()+60000,7),true);
+  assert.deepEqual(journal.pending('a').map(r=>[r.mid,r.rules]).sort(),[['new',7],['old',null]]);
+});

@@ -49,7 +49,7 @@ export class HubMcpDoor {
     this.buckets.set(key,{window,used:(old?.used??0)+1});
   }
   handle(req:IncomingMessage,res:ServerResponse,url:URL):boolean {
-    const owned=paths.has(url.pathname)||url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/")||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);
+    const owned=paths.has(url.pathname)||url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/")||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/me\/external-agents\/[a-f0-9-]{36}\/answer-rules$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);
     if(!owned)return false;
     void this.route(req,res,url).catch(error=>{
       if(url.pathname==="/mcp"&&(error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable"||error instanceof HubProtocolError&&["denied","revoked"].includes(error.code)))return json(res,401,{error:"invalid_token",message:"Sign in again."},{"WWW-Authenticate":`Bearer resource_metadata="${this.core.deps.config.webOrigin}/.well-known/oauth-protected-resource/mcp"`});
@@ -119,6 +119,9 @@ export class HubMcpDoor {
       try{const permit=await this.policy.authorize(who,()=>ctx.isCurrent?.()===true);permit.assertCurrent();}catch(error){if(error instanceof HubProtocolError&&error.code==="denied")available=false;else throw error;}
       if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");return json(res,200,{apps,address:this.auth.resource,available});
     }
+    // M-4795: the owner's answer rules for one of their external agents; owner-only, no read route of its own.
+    const rules=/^\/hub\/v1\/me\/external-agents\/([a-f0-9-]{36})\/answer-rules$/.exec(path);
+    if(rules){if(method!=="PUT"||url.searchParams.size)throw new HubProtocolError("invalid");return json(res,200,await this.auth.setAnswerRules(ctx,rules[1]!,await body(req)));}
     if(path.startsWith("/hub/v1/me/ai-apps/")){if(method!=="DELETE"||url.searchParams.size)throw new HubProtocolError("invalid");await this.auth.disconnect(ctx,path.split("/").at(-1)!);return json(res,200,{ok:true});}
     if(path==="/hub/v1/admin/ai-apps/search") {
       if(method!=="GET")throw new HubProtocolError("invalid");return json(res,200,await this.policy.search(ctx,fields(url.searchParams)));

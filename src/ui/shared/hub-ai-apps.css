@@ -10,6 +10,9 @@
 .hub-ai-apps .s-disclosure-body { padding: var(--s-3); }
 .hub-ai-apps .hub-app-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .hub-ai-apps .hub-app-disconnect { justify-self: end; }
+.hub-ai-apps .hub-answer-rules { grid-column: 1 / -1; display: grid; gap: var(--s-2); min-width: 0; padding-top: var(--s-2); }   /* M-4795: the agent's answer rules under its app row, full width */
+.hub-ai-apps .hub-answer-rules textarea { font-family: inherit; }
+.hub-ai-apps .hub-answer-rules :is(label, p) { margin: 0; }
 
 @media (max-width: 600px) {
   .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
