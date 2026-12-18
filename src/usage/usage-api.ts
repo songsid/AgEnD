@@ -340,6 +340,9 @@ function lastKnown(p: ProviderUsage, now: number, cause: UsageStaleCause, hint: 
   const good = lastGood.get(p.id);
   if (!good || !currentReading(good.provider) || now - good.at >= LAST_KNOWN_MAX_MS) return null;
   try {
+    // An unbound error (including a pane cap) can stand alone. Two missing
+    // file identities never authorize attaching another reading to it.
+    if (p.id.split(":")[0] === antigravityCapKey(null) && (!good.agyStore || good.agyStore !== p[agyStoreStamp])) return null;
     const row = lastKnownRow(p, good, now, cause, hint);
     // Check the grant before caching or notifying observers, as well as at display time.
     if (p.via === "usage-signin" && (row.via !== p.via || redactManagedClaudeUsage(row, now) !== row)) return null;

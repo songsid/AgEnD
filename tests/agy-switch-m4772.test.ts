@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -57,6 +57,8 @@ it.each([null, "work"])("a completed Settings login replaces only the capped slo
 });
 
 it("preserves same-login fallback but never lends old meters or Retry-After to a replacement", async () => {
+  mkdirSync(join(dir, "antigravity-cli"));
+  writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token"), "fixture");
   const read = vi.fn().mockResolvedValueOnce(good(92)).mockResolvedValueOnce({ ...failed, retryAfterSec: 600 }).mockResolvedValue(failed);
   setUsageProvidersForTests([{ id, name: "Antigravity", fetch: read }]);
   await getUsageSnapshot();
@@ -213,4 +215,49 @@ it.each(["rewrite", "Settings", "legacy"])("never restores a retired reading aft
   const rows = (await getUsageSnapshot()).providers;
   expect(rows[0]).toMatchObject({ status: "error", metrics: [] });
   expect(rows[1]).toMatchObject({ stale: true, staleCause: "transient", metrics: [{ used: 23 }] });
+});
+
+it("does not reuse meters without positive login identity", async () => {
+  const read = vi.fn().mockResolvedValueOnce(good(92)).mockResolvedValue(failed);
+  setUsageProvidersForTests([{ id, name: "Antigravity", fetch: read }]);
+  await getUsageSnapshot();
+  expect((await getUsageSnapshot(true)).providers[0]).toMatchObject({ status: "error", metrics: [] });
+});
+
+it.skipIf(process.platform === "win32")("retargeting a token symlink fences both the previous meters and bearer", async () => {
+  vi.stubEnv("AGY_OAUTH_CLIENT_ID", "test-client");
+  vi.stubEnv("AGY_OAUTH_CLIENT_SECRET", "test-secret");
+  const store = join(dir, "antigravity-cli");
+  mkdirSync(store);
+  const link = join(store, "antigravity-oauth-token");
+  const pointAt = (name: string) => {
+    const target = join(dir, name);
+    writeFileSync(target, JSON.stringify({ token: { refresh_token: name } }));
+    rmSync(link, { force: true });
+    symlinkSync(target, link);
+  };
+  let exchanges = 0;
+  const auth = new Set<string>();
+  const api = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.includes("oauth2.googleapis.com")) return Response.json({ access_token: "test-" + ++exchanges });
+    auth.add(new Headers(init.headers).get("authorization")!);
+    return Response.json({ groups: [{ displayName: "Gemini Models", buckets: [
+      { bucketId: "gemini-5h", remainingFraction: 0.5, resetTime: "2030-01-01T00:00:00Z" },
+    ] }] });
+  });
+  vi.stubGlobal("fetch", api);
+  setUsageProvidersForTests([{ id, name: "Antigravity", fetch: fetchAntigravityUsage }]);
+  pointAt("fixture-a");
+  expect((await getUsageSnapshot()).providers[0]?.metrics[0]?.used).toBe(50);
+  expect([...auth]).toEqual(["Bearer test-1"]);
+  pointAt("fixture-b");
+  api.mockClear();
+  reportProviderRateLimit(id, cap);
+  const capped = (await getUsageSnapshot(true)).providers[0];
+  expect(api).not.toHaveBeenCalled();
+  expect.soft(capped).toMatchObject({ status: "error", metrics: [], errorI18n: { key: "usage.error.agy_cap", args: ["3d"] } });
+  clearProviderRateLimitsForTests();
+  auth.clear();
+  await fetchAntigravityUsage();
+  expect([...auth]).toEqual(["Bearer test-2"]);
 });

@@ -23,7 +23,7 @@ import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refres
 import { normalizeSubscriptionType } from "../claude-auth-status.js";
 import { readFile, writeFile, access, constants } from "node:fs/promises";
 import { bindLogin, loginCurrent } from "./codex-generation.js";
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { execFile } from "../child-process.js";
 import { getAgendHome } from "../paths.js";
@@ -1074,9 +1074,10 @@ function agyTokenFile(storeHome?: string): string {
 // vouch for a saved reading after restart. Never persist its path or contents.
 function agyFileStamp(file: string): string | undefined {
   try {
-    const st = lstatSync(file, { bigint: true });
+    // Follow links just like readFile so a retargeted login changes the stamp.
+    const st = statSync(file, { bigint: true });
     if (st.isFile()) return [st.dev, st.ino, st.size, st.ctimeNs, st.mtimeNs].join(":");
-  } catch { /* no disk fallback without a verifiable login */ }
+  } catch { /* no reuse without a verifiable login */ }
 }
 
 export function agyReadingBinding(id: string) {
@@ -1102,7 +1103,7 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
   const expiryMs = agyExpiryMs(t);
   if (t.access_token && expiryMs > Date.now() + 60_000) return { token: t.access_token };
   const cached = agyTokenCache.get(file);
-  if (cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
+  if (stamp && cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
 
   const client = agyOAuthClient();
   if (!t.refresh_token || !client) {
@@ -1131,7 +1132,11 @@ async function agyAccessToken(storeHome: string | undefined, current: () => bool
     if (!res.ok) return { error: "Google sign-in expired. Run `agy` once to log in again.", errorI18n: i18n("usage.error.agy_login_expired") };
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) return { error: "Google token refresh returned no token.", errorI18n: i18n("usage.error.agy_refresh_empty") };
-    if (current()) agyTokenCache.set(file, { current: () => current() && stamp === agyFileStamp(file), token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
+    if (stamp && current()) agyTokenCache.set(file, {
+      current: () => current() && stamp === agyFileStamp(file),
+      token: body.access_token,
+      until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000,
+    });
     return { token: body.access_token };
   } catch {
     return { error: "Could not reach oauth2.googleapis.com.", errorI18n: i18n("usage.error.unreachable", "oauth2.googleapis.com") };
