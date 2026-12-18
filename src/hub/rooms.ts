@@ -39,7 +39,7 @@ import type { HubLinkContext } from "./server.js";
 import { exposureOf, grantApplies, grantSubjectApplies, grantOf, readExposure, readGrant, readDirectAccess } from "./catalog.js";
 import { projectGrantList, type HubGrantSubjectProof } from "./grant-access.js";
 import { LEASE_MS, POSITIVE, QUESTION_LIFETIME_MS, TERMINAL, messageFacts, readMessage, type HubPolicyService, type MessageRow } from "./policy.js";
-import { listCheckpoint, personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
+import { withHubOperation, listCheckpoint, personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import { RoomReadPacer, ROOM_READ_BURST } from "./room-read-pacer.js";
 import { HubSharingPaused } from "./sharing.js";
 import { HubOpenQuestionsLimit, OPEN_QUESTIONS_PER_AGENT } from "./fairness.js";
@@ -889,7 +889,10 @@ export class HubRoomsService {
    * whose facts no longer hold are cancelled. Expired ones fail. Without a transport or a current link nothing moves.
    */
   /** Resolves false when a send was refused (the link not ready yet, or gone): the caller may try again shortly. */
-  async flush(fleetId: string): Promise<boolean> {
+  flush(fleetId: string): Promise<boolean> {
+    return withHubOperation("hub.queue.direct", () => this.flushDirect(fleetId));
+  }
+  private async flushDirect(fleetId: string): Promise<boolean> {
     if (this.flushing.has(fleetId)) return true;
     this.flushing.add(fleetId);
     const finishTiming = this.core.sendTiming?.start("relay");

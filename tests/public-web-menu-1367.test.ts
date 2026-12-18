@@ -316,6 +316,25 @@ describe("#named-link-ttl: no expiry and auto_open in the real dispatcher", () =
     await h.s.publicWebLink.close("test");
     expect(h.s.publicWebLink.liveNamedMarker(same)).toBeNull();
   });
+  it.each([false, true])("a fixed link waits for its owner alone and a trial leaves opening to commit (trial=%s)", async trial => {
+    const h = rig();
+    h.fm.fleetConfig!.web = NAMED({ auto_open: true });
+    await h.typed(); await h.click();
+    await h.s.publicWebLink.close("fleet shutdown", undefined, { keepNamedSessions: true });
+    h.s.healthServerListening = true;
+    h.s.updateTrial = trial ? {} : null;
+    let ownerReady!: () => void, peerReady!: () => void;
+    vi.spyOn(h.s, "startSingleAdapter").mockImplementation(() => new Promise<void>(resolve => { ownerReady = resolve; }));
+    vi.spyOn(h.s, "startAdditionalAdapter").mockImplementation(() => new Promise<void>(resolve => { peerReady = resolve; }));
+    const adapters = h.s.startSharedAdapter(h.fm.fleetConfig);
+    await flush();
+    expect(h.manager.start).toHaveBeenCalledTimes(1);
+    h.s.updateTrial = null; // even a trial login settling after commit cannot open a second time
+    ownerReady(); await flush();
+    expect(h.manager.start).toHaveBeenCalledTimes(trial ? 1 : 2);
+    peerReady(); await adapters;
+    expect(h.manager.start).toHaveBeenCalledTimes(trial ? 1 : 2);
+  });
   it("after a start, auto_open reopens it once for the remembered admin — nothing posted, no code issued", async () => {
     const h = rig(); h.fm.fleetConfig!.web = NAMED({ auto_open: true });
     await h.typed(); await h.click();

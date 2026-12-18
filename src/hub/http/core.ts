@@ -3,7 +3,9 @@
  * rows and their directory answers (M-4143: kept per person, read again in the background; the read is bounded). No I/O on import.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { measureSyncWork } from "../../sync-work-attribution.js";
+import { performance } from "node:perf_hooks";
+import { recordHubWork } from "../../hub-stall-work.js";
+import { noteSyncWork } from "../../sync-work-attribution.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { HubProtocolError, person as personSchema, uuid, validated } from "../validation.js";
@@ -34,6 +36,13 @@ const operation = new AsyncLocalStorage<{ caller?: string }>();
 export function withHubOperation<T>(caller: string, run: () => Promise<T>): Promise<T> {
   const scope: { caller?: string } = { caller };
   return operation.run(scope, run).finally(() => { delete scope.caller; });
+}
+
+/** Synchronous callback entry. Detached work gets its own scope at dispatch. */
+export function withHubCallback<T>(caller: string, run: () => T): T {
+  const scope: { caller?: string } = { caller };
+  try { return operation.run(scope, run); }
+  finally { delete scope.caller; }
 }
 
 /** Kept directory answers resolve in microtasks. Give I/O a turn on long
@@ -73,9 +82,16 @@ export class HubCore {
   atomic<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
     // Nested savepoints are part of the outer transaction, not extra CPU time.
     if (this.measuring) return this.transaction(work, permit);
+    const caller = operation.getStore()?.caller ?? "hub.atomic";
+    const start = performance.now();
     this.measuring = true;
-    try { return measureSyncWork(operation.getStore()?.caller ?? "hub.atomic", () => this.transaction(work, permit)); }
-    finally { this.measuring = false; }
+    try { return this.transaction(work, permit); }
+    finally {
+      this.measuring = false;
+      const end = performance.now();
+      noteSyncWork(caller, start, end);
+      recordHubWork(caller, end - start);
+    }
   }
   private transaction<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
     // S-346 F7: the liveness fence runs once, inside the transaction, before any work. A fenced Hub whose database is

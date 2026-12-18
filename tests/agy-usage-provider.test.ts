@@ -207,6 +207,7 @@ describe("fetchAntigravityUsage asks for the models' quotas beside the summary (
   const dirs: string[] = [];
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
   function login() {
+    if (dirs.length) return; // Changing the HTTP response must keep the same login within a test.
     const home = mkdtempSync(join(tmpdir(), "agy-2174-")); dirs.push(home);
     mkdirSync(join(home, "antigravity-cli"), { recursive: true });
     writeFileSync(join(home, "antigravity-cli", "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "test-token", expiry: new Date(Date.now() + 3_600_000).toISOString() } }));
@@ -252,12 +253,13 @@ describe("fetchAntigravityUsage asks for the models' quotas beside the summary (
     expect(await fetchAntigravityUsage()).toMatchObject({ status: "ok", metrics: [], hintI18n: { key: "usage.hint.no_quota" } });
   });
   describe.each([false, true])("quota fallback with cached usage = %s", cached => {
-    afterEach(() => { vi.useRealTimers(); setUsageFetcherForTests(null); });
+    afterEach(() => { vi.useRealTimers(); setUsageProvidersForTests(null); setUsageFetcherForTests(null); });
     async function snapshot(failure: () => ReturnType<typeof fetchAntigravityUsage>) {
       vi.useFakeTimers({ toFake: ["Date"] });
+      login();
       let read = failure;
-      setUsageFetcherForTests(async () => ({ fetchedAt: new Date().toISOString(),
-        providers: [{ id: "antigravity", name: "Antigravity", ...await read() }] }));
+      setUsageFetcherForTests(null);
+      setUsageProvidersForTests([{ id: "antigravity", name: "Antigravity", fetch: () => read() }]);
       if (cached) {
         summaries(() => json(summary142));
         read = () => fetchAntigravityUsage();
