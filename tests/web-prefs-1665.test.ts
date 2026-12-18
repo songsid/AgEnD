@@ -64,6 +64,7 @@ function setup(opts: { tier?: "admin" | "read"; publicLink?: boolean } = {}) {
 describe("the registry: each key validated on its own, unknown keys refused", () => {
   const VALID: Record<string, unknown> = {
     "chat.quickReplies": { "agent:a": ["👋".repeat(2000)] },
+    "chat.quickRepliesLimit": 7,   // M-4755
     theme: "dark", lang: "zh-TW",
     ...Object.fromEntries(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"].map(k => [k, "a".repeat(32)])),
     "nav.order": [{ item_type: "group", item_name: "Ops", sort_index: 0, group_name: null }, { item_type: "instance", item_name: "alpha", sort_index: 0, group_name: "Ops" }],
@@ -74,7 +75,9 @@ describe("the registry: each key validated on its own, unknown keys refused", ()
     "widget.sidebar": { spec: { v: 1, title: "Fleet", items: [{ type: "stat", label: "Idle", bind: "fleet.idle" }] }, data: {} },
   };
   const INVALID: Record<string, unknown[]> = {
-    "chat.quickReplies": [["  /stop"], [" "], [false], ["x".repeat(2001)], Array(4).fill("x"), "a"].map(list => ({ "agent:a": list })),
+    // M-4755: 10 is the most any limit allows (the limit in force is checked where a list is written: updateReplies).
+    "chat.quickReplies": [["  /stop"], [" "], [false], ["x".repeat(2001)], Array(11).fill("x"), "a"].map(list => ({ "agent:a": list })),
+    "chat.quickRepliesLimit": [0, 11, 3.5, "3", -1],
     theme: ["blue", "", 1],
     ...Object.fromEntries(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"].map(k => [k, ["", "bad", true, {}, "a".repeat(31)]])),
     lang: ["fr", "zh", true],

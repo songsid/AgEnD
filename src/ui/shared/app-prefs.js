@@ -82,10 +82,19 @@ const initial = typeof document !== "undefined" ? pageHost() : null;
 // #5444: keep private message text in this page only. Never migrate it from browser storage.
 const quickKey = "chat.quickReplies";
 const quickList = view => view?.values[quickKey] ?? {};
-let replies = quickList(initial);
+// M-4755: how many replies one list may hold — fleet-wide, an admin's choice (1–10); absent: 3.
+const limitKey = "chat.quickRepliesLimit";
+const quickLimit = view => { const n = view?.values[limitKey]; return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3; };
+let replies = quickList(initial), replyLimit = quickLimit(initial);
 export const quickReplies = {
   current: () => initial && !guestPage() ? replies : null,
   writable: () => prefsWritable(quickKey) && document.body.dataset.webTransport !== "poll",
+  limit: () => replyLimit,
+  /** The admin's limit for every list (3 is stored as no choice). Lists already longer stay as they are. */
+  async setLimit(n) {
+    if (!this.current() || !this.writable() || !Number.isInteger(n) || n < 1 || n > 10) return false;
+    try { return (await post({ [limitKey]: n === 3 ? null : n }, false)).ok; } catch { return false; }
+  },
   async save(key, next) {
     if (!this.current() || !this.writable()) return false;
     try {
@@ -165,9 +174,9 @@ function take(body) {
   rev = body.rev;
   host = hostValues(body.values);
   if (initial) {
-    const next = quickList(body);
-    if (JSON.stringify(next) !== JSON.stringify(replies)) {
-      replies = next;
+    const next = quickList(body), nextLimit = quickLimit(body);
+    if (JSON.stringify(next) !== JSON.stringify(replies) || nextLimit !== replyLimit) {
+      replies = next; replyLimit = nextLimit;
       apply(new Set([quickKey]));
     }
   }

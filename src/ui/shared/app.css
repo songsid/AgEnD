@@ -6261,6 +6261,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .qr-row { width: 100%; }
 .qr-row span { flex: 1 1 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qr-settings button { background: var(--surface-2); }
+/* M-4755: the admin's limit per list (a select, 1–10) and the note on a list already past it. */
+.qr-settings .qr-limit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.qr-settings .qr-limit select { min-height: var(--tap); }
+.qr-settings .qr-over { color: var(--warn); }
 @media (max-width: 899px), (pointer: coarse) {
   .qr { --qr-btn: 44px; }
   .qr button { min-width: 44px; }
