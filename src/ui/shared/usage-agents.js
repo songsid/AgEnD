@@ -55,6 +55,13 @@ export const AGENTS_SHOWN = 12;
  * profile; any other row of that CLI (the default login beside profiles, or the CLI's only row): those on its shared sign-in
  * ("default"), or on a CLI with no profiles at all (null).
  */
+/**
+ * M-4801: the one id a usage row and its Settings → AI accounts & keys row share: this host's login of one CLI (the
+ * default login's profile is empty). The panel links to `/settings/accounts#<id>`; Settings opens the panel at it.
+ */
+export function accountAnchor(backend, profile) {
+  return `account:${backend}:${typeof profile === "string" && profile ? profile : ""}`;
+}
 export function agentsOnRow(p, instances) {
   if (!p || typeof p.backend !== "string" || !p.backend || !Array.isArray(instances)) return null;
   if (!instances.some((i) => i && Object.prototype.hasOwnProperty.call(i, "credential_profile"))) return null;
@@ -143,13 +150,14 @@ function UsageTipTabs({ body, p, reportFor, name }) {
  * The row's ⓘ and its bubble. `name`: the row's name as the page shows it (for the button's label). Nothing (no ⓘ) when the
  * page cannot tell who is on the login and the server did not mark it unused.
  */
-export function AgentsTip({ p, name, reportFor }) {
+export function AgentsTip({ p, name, reportFor, manage = null }) {
   const { instances } = useStore(appStore);
   const agents = agentsOnRow(p, instances);
   const isDefault = !(typeof p.profile === "string" && p.profile);
   // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
   const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
-  const advice = p.needsUsageSignin ? html`<span class="u-signin-advice">${t("usagePanel.usageAddSignin")}</span>` : null;
+  const link = manage ? html`<a class="u-manage-account" href=${manage}>${t("usagePanel.manageAccount")}</a>` : null;   // M-4801
+  const advice = p.needsUsageSignin || link ? html`${p.needsUsageSignin ? html`<span class="u-signin-advice">${t("usagePanel.usageAddSignin")}</span>` : null}${link}` : null;
   if (!agents) {
     // As before (M-3248): the server's own mark, when this page cannot list the agents.
     return p.noAgents || advice ? html`<${InfoTip} text=${html`${p.noAgents ? word("none") : null}${advice}`} label=${p.noAgents ? word("none") : word("label", { name })} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;

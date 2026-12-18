@@ -11,6 +11,8 @@ import { Dialog } from "./ui-dialog.js";
 import { ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
 import { AgentsTip } from "./usage-agents.js";
+import { accountAnchor } from "./usage-agents.js";   // M-4801
+import { sectionPath } from "./app-route.js";
 import { accountUsageQuery, accountWindows } from "./usage-window.js";
 import "./view-strings.js";
 import * as meter from "./usage-meter.js";
@@ -52,6 +54,8 @@ register("usagePanel", {
     inProgress: "Another refresh is in progress.",
     reading: "Showing the reading from {0}.",
     usageAddSignin: "To see your plan and model limits, add a usage sign-in in Settings → AI accounts & keys → Accounts.",
+    manageAccount: "Manage this account",   // M-4801: the row's ⓘ → its Settings row
+    notListed: "AI subscription usage doesn't list this account.",   // M-4801: opened from Settings for an account it doesn't list
   },
   "zh-TW": {
     requested: "要求時間 {0}",
@@ -84,6 +88,8 @@ register("usagePanel", {
     inProgress: "另一次重新整理正在進行中。",
     reading: "顯示的是 {0} 的用量。",
     usageAddSignin: "要查看方案和模型限額，請到設定 →「AI 帳號與金鑰」→「帳號」新增用量登入。",
+    manageAccount: "管理這個帳號",   // M-4801: the row's ⓘ → its Settings row
+    notListed: "AI 訂閱用量沒有列出這個帳號。",   // M-4801: opened from Settings for an account it doesn't list
   },
 });
 
@@ -400,7 +406,7 @@ function rowNote(p) {
  * Numbers not current, a failed read or no login: one muted line in place of the bars, what is wrong as its tooltip.
  * Pressed, it opens its full card.
  */
-export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
+export function CompactRow({ p, onExpand, one = false, reportFor, refresh, manage = null }) {
   const title = providerTitle(p), failed = p.status === "error" || p.status === "no-credentials";
   // Last known numbers (stale, e.g. an expired token) show as the others do (the user, 2026-10-23; the full card has since
   // #2386), with a small "cached at 07:47" on the name line; a window that reset since is left out (compactSlots).
@@ -421,7 +427,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh }) {
   return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
-      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} />${refresh}
+      <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} manage=${manage} />${refresh}
       ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : usageHint(stale.mark)}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
@@ -550,7 +556,7 @@ function useAccountReports(providers, lease) {
   return useMemo(() => window => cache.get(windowKey(window)), [cache, version]);
 }
 
-export function UsageBody({ owner }) {
+export function UsageBody({ owner, focus = "" }) {
   const lease = useLease(owner);
   const [data, setData] = useState(undefined);       // undefined: loading; null: failed, with nothing read before
   const showReports = byAgent();
@@ -562,7 +568,9 @@ export function UsageBody({ owner }) {
   const [order, setOrder] = useState(() => { try { const a = JSON.parse(stored(USAGE_ORDER_KEY) || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string") : []; } catch { return []; } });
   const reads = useMemo(() => readStream(lease), [lease]);
   // Compact (one line per login): a line pressed opens its full card here, until folded or the mode changes.
-  const { compact } = useStore(usageViewStore);
+  // M-4801: opened from Settings at one account (`focus`, its accountAnchor): full cards, so that row is never in a folded group.
+  const { compact: compactPref } = useStore(usageViewStore);
+  const compact = focus ? false : compactPref;
   const { modes } = useStore(usageGroupStore);   // M-3241
   const [expanded, setExpanded] = useState(() => new Set());
   useEffect(() => { setExpanded(new Set()); }, [compact]);
@@ -637,6 +645,19 @@ export function UsageBody({ owner }) {
     return () => clearTimeout(timer);
   }, [data, failed]);
   const key = (p) => String(p.id || p.name || "");
+  // M-4801: the row's Settings → AI accounts & keys row, where the dashboard can manage it (an event row or Muse's relay has none).
+  const manageFor = (p) => showReports && !focus && typeof p.backend === "string" && p.backend && p.id !== "muse" && p.id !== "opencode2-ultra"
+    ? `${sectionPath("accounts")}#${encodeURIComponent(accountAnchor(p.backend, p.profile))}` : null;
+  const focused = (p) => !!focus && typeof p.backend === "string" && accountAnchor(p.backend, p.profile) === focus;
+  const focusDone = useRef(false);
+  useEffect(() => {
+    if (!focus || focusDone.current || !data || !Array.isArray(data.providers) || typeof document === "undefined") return;
+    focusDone.current = true;   // once: later polls never move the person's place or focus
+    const el = document.querySelector("[data-usage-focus]");
+    if (!el) return;            // not listed: the note says so
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
+  });
   const request = async (p, renew = false) => {
     if (!lease.current() || active.has(p.id)) return;
     // Invalidate a pending poll once. Independent presses may finish in either order.
@@ -713,14 +734,14 @@ export function UsageBody({ owner }) {
   else if (!data || !Array.isArray(data.providers)) content = html`<${ErrorState} message=${tn("usageFail")} onRetry=${() => load(true)} />`;
   else {
     const providers = ordered(data.providers);
-    const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"}>
-        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} />${refresh(p)}` : null}
+    const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"} data-usage-focus=${focused(p) ? "" : undefined} tabIndex=${focused(p) ? -1 : undefined}>
+        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).base} manage=${manageFor(p)} />${refresh(p)}` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
             <button type="button" class="icon-btn" disabled=${i === 0} aria-label=${tn("usageMoveUp")} title=${tn("usageMoveUp")} onClick=${() => move(key(p), -1, data.providers)}><${Icon} name="up" size=${14} /></button>
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
-        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} />${refresh(p)}</div>` : null}
+        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} reportFor=${reportFor} p=${p} name=${providerTitle(p).profile} manage=${manageFor(p)} />${refresh(p)}</div>` : null}
         ${p.stale ? html`<p class="note u-stale" title=${usageHint(staleNote(p).detail, true) || null}>${usageHint(staleNote(p).mark)}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${usageHint(staleNote(p).detail)}</p>` : null}` : null}
         ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
           : p.status === "error" && p.transient ? html`<p class="note">${usageHint(usageText(p.error || tn("usage.error_fallback"), p.errorI18n))}</p>`
@@ -729,8 +750,9 @@ export function UsageBody({ owner }) {
             ${p.usageSigninMismatch || (p.needsUsageSignin && !p.metrics?.length && !waitingForUsage(p)) ? null : !p.stale && p.hint ? html`<p class="note">${usageHint(usageText(p.hint, p.hintI18n))}</p>` : !(p.metrics || []).length ? html`<p class="note">${tn("usage.no_data")}</p>` : null}`}
       ${result(p)}</section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
+      ${focus && !providers.some(focused) ? html`<p class="note u-not-listed" role="status">${t("usagePanel.notListed")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}
@@ -746,6 +768,7 @@ export function UsageBody({ owner }) {
 const byAgent = () => !guestPage() && typeof location !== "undefined" && location.pathname.startsWith("/ui");
 
 /** `owner`: the navigation that opened it — its reads and the minute's timer live and end with it. */
-export function UsageDialog({ onClose, owner = "" }) {
-  return html`<${Dialog} title=${tn("usage.title")} tools=${html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} /></${Dialog}>`;
+export function UsageDialog({ onClose, owner = "", focus = "" }) {
+  // M-4801 `focus`: Settings' View usage — that account's card, scrolled to and focused (full cards: no compact toggle).
+  return html`<${Dialog} title=${tn("usage.title")} tools=${focus ? null : html`<${UsageCompactToggle} />`} onClose=${onClose} wide=${true}><${UsageBody} owner=${`usage-dialog:${owner}`} focus=${focus} /></${Dialog}>`;
 }

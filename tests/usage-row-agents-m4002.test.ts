@@ -67,6 +67,12 @@ async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[
 const rowOf = (p: AppPage, name: string) => [...p.root.querySelectorAll(".u-crow")].find((r: any) => r.querySelector(".u-crow-name")?.textContent === name) as any;
 const tipOf = (el: any) => el.querySelector(".u-agents-tip");
 const open = async (el: any) => { fire(tipOf(el).querySelector(".info-tip-btn"), "click"); await settle(); return tipOf(el).querySelector(".info-tip-body"); };
+// M-4801: a login whose agents the page can't list still has its ⓘ for "Manage this account" — and nothing about agents.
+const onlyManage = async (row: any) => {
+  const body = await open(row);
+  expect(body.querySelectorAll(".u-agents-row, .u-agents-title")).toHaveLength(0);
+  expect(body.textContent.trim()).toBe("Manage this account");
+};
 const rowsIn = (body: any) => [...body.querySelectorAll(".u-agents-row")].map((r: any) => [r.querySelector(".u-agents-name").textContent, r.querySelector(".u-agents-state")?.textContent ?? null]);
 const hourlyReport = (q: URLSearchParams, total: number, changes: Record<string, string | number> = {}) => ({
   range: { hours: { fromMs: Number(q.get("fromMs")), toMs: Number(q.get("toMs")), backend: q.get("backend"), profile: q.get("profile"), ...changes } },
@@ -227,7 +233,7 @@ describe("the bubble", () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));
     expect(guest.instances.some(i => "credential_profile" in i || "backend" in i)).toBe(false);
     const p = await mount("en", true, guest.instances);
-    expect(tipOf(rowOf(p, "Han2"))).toBeNull();
+    await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
   });
 });
@@ -250,7 +256,7 @@ describe("an agent whose account the fleet could not work out (Prism on #4659)",
   });
   it("on the page: the unknown CLI's rows show only the server's no-agents mark (if any); a guest's frame keeps neither field", async () => {
     const p = await mount("en", true, [...INSTANCES, unresolved]);
-    expect(tipOf(rowOf(p, "Han2"))).toBeNull();
+    await onlyManage(rowOf(p, "Han2"));
     expect(tipOf(rowOf(p, "spare")).querySelector(".info-tip-btn").getAttribute("aria-label")).toBe("No agents on this profile");
     expect(rowsIn(await open(rowOf(p, "wii")))).toEqual([["Codex dev", "Running"]]);
     const guest = guestStatus({ instances: [...INSTANCES, unresolved] }, new Set([...INSTANCES, unresolved].map(i => i.name)));

@@ -68,6 +68,9 @@ button.s-account-used { display: inline-flex; align-items: center; gap: var(--s-
 .s-account-used.has-users { color: var(--accent); background: var(--accent-dim); font-weight: var(--fw-semibold); }
 .s-account-used.has-users:hover { background: var(--surface-2); }
 .s-account-used.has-users:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* M-4801: the row the usage panel's "Manage this account" opened (focused by script: :focus, not only :focus-visible). */
+.s-accounts .s-account-row:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.s-accounts .s-account-gone { margin: 0 0 var(--s-3); }
 .s-account-used-menu .menu-list { left: 0; right: auto; min-width: 240px; max-width: min(380px, calc(100vw - 96px)); max-height: 280px; overflow-y: auto; }
 .s-account-used-menu .menu-list.menu-up { top: auto; bottom: calc(100% + var(--s-1)); }
 .s-account-used-menu .menu-list.menu-compact { max-height: 180px; }

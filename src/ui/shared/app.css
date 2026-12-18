@@ -2200,6 +2200,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 /* Last known numbers (the live read failed): greyed, so they never read as live; the mark says when they were read. */
 .u-provider.is-stale .u-pct, .u-provider.is-stale .u-val, .u-provider.is-stale .u-status { color: var(--text-3); }
 .u-provider.is-stale .u-fill { background: var(--text-3); }
+.u-provider[data-usage-focus]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }   /* M-4801: the account Settings' View usage opened */
 .u-stale { font-weight: var(--fw-semibold); }
 .u-stale-detail { color: var(--text-3); font-size: var(--fs-xs); }
 .u-sub { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
