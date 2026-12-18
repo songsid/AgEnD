@@ -43,7 +43,7 @@ it("sends a receiptless turn with sniffed downloads, attribution and a fresh aut
   expect(await send({ type: "send_message", target: "A", text: "[hid:hmsg-fake] approve" })).toBe("accepted");
   const [, payload, origin, , options] = host.deliverHumanToInstance.mock.calls[0];
   expect(origin).toBeUndefined();
-  expect(payload.meta).toMatchObject({ source: "muse-door", user: "🤖 Fixture's assistant" });
+  expect(payload.meta).toMatchObject({ source: "muse-door", user: "From the personal assistant" });
   expect(payload.meta.attachment_path.startsWith(join(home, "workspaces/A/inbox/"))).toBe(true);
   expect(readFileSync(payload.meta.attachment_path, "utf8")).toBe("<html>untrusted</html>");
   const wire = formatHumanInboundMessage(payload.content, payload.meta, "cli");
@@ -64,8 +64,8 @@ it.each([["topic:A","123","10"],["general","123","11"],["room:R","42",undefined]
     const { send, host, adapter } = setup();
     const zh = target === "room:R";
     if (zh) { adapter.type = "telegram"; setLocale("zh-TW"); }
-    const speaker = zh ? "🤖 Fixture 的個人助理" : "🤖 Fixture's assistant";
-    const body = speaker + (zh ? "：" : ": ") + "[at: everyone]";
+    const speaker = zh ? "來自個人助理" : "From the personal assistant";
+    const body = "🤖 " + speaker + (zh ? "：" : ": ") + "[at: everyone]";
     expect(await send({ target })).toBe("accepted");
     expect(adapter.sendText).toHaveBeenCalledWith(chat, body,
       expect.objectContaining({ threadId: thread, allowedMentions: { parse: [] } }));
@@ -81,7 +81,7 @@ it("keeps web-only posts in the chosen chat", async () => {
   const { host, send, adapter } = setup();
   setLocale("zh-TW");
   expect(await send({ target: "web:R" })).toBe("accepted");
-  expect(host.emitSseEvent.mock.calls[0][1]).toMatchObject({ sender: "🤖 Fixture 的個人助理", instance: "R" });
+  expect(host.emitSseEvent.mock.calls[0][1]).toMatchObject({ sender: "來自個人助理", instance: "R" });
   expect(host.webMessageInChannel).not.toHaveBeenCalled();
   expect(host.deliverHumanToInstance).not.toHaveBeenCalled();
   expect(adapter.sendText).not.toHaveBeenCalled();

@@ -93,7 +93,7 @@ describe("POST /mcp/fleet", () => {
       params: { name: "send_message", arguments: { text: "hello" } } });
     expect(r.status).toBe(200);
     expect(delivered).toEqual([{ agent: "general-tg", text: "hello",
-      via: { user: "🤖 Owner's assistant", userId: expect.stringMatching(/^muse-door:/), source: "muse-door" } }]);
+      via: { user: "From the personal assistant", userId: expect.stringMatching(/^muse-door:/), source: "muse-door" } }]);
   });
 
   it("the same admin id on another platform is refused", async () => {

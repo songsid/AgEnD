@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { classicWebEchoOn } from "../classic-channel-manager.js";
 import type { FleetManager } from "../fleet-manager.js";
 import { isGeneralInstance } from "../general-instance.js";
-import { getLocale } from "../locale.js";
 import type { MuseDoorTokenRecord } from "../muse-door-tokens.js";
-import { assistantSpeaker, neutralizeWebEchoText } from "../web-channel-echo.js";
+import { assistantLabelsForLocale, neutralizeWebEchoText } from "../web-channel-echo.js";
 import type { WebEchoCopy } from "../web-reactions.js";
 import { attachmentDelivery, publicAttachment, sniffUpload, uploadLimits, type UploadEntry } from "../web-upload.js";
 import type { AssistantRequest, AssistantMailbox } from "./assistant-messages.js";
@@ -64,9 +63,8 @@ export async function deliverAssistantRequest(host: FleetManager, owner: MuseDoo
     return r?.config === config && r.binding === route.binding && r.channel?.adapter === channel?.adapter &&
       r.channel?.adapterId === channel?.adapterId && r.channel?.chatId === channel?.chatId && r.channel?.threadId === channel?.threadId;
   };
-  const sender = assistantSpeaker(owner.personLabel);
-  const caption = neutralizeWebEchoText(sender);
-  const body = caption + (getLocale() === "zh-TW" ? "：" : ": ") + neutralizeWebEchoText(req.text);
+  const { sender, prefix } = assistantLabelsForLocale();
+  const body = prefix + neutralizeWebEchoText(req.text);
   const limits = uploadLimits(config.web, { publicLink: true });
   const discord = channel?.adapter.type === "discord";
   if (channel && (body.length > (discord ? 1800 : 4096) || (req.files.length && !channel.adapter.sendAssistantFile))) return "refused";
@@ -106,7 +104,7 @@ export async function deliverAssistantRequest(host: FleetManager, owner: MuseDoo
       }
       for (const [i, entry] of entries.entries()) {
         if (!live()) return "uncertain";
-        const sent = await adapter.sendAssistantFile!(chatId, threadId, caption, req.files[i].data, entry.name);
+        const sent = await adapter.sendAssistantFile!(chatId, threadId, sender, req.files[i].data, entry.name);
         copies.push({ ...channel, messageId: sent.messageId });
       }
     }

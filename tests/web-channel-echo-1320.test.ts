@@ -194,11 +194,11 @@ describe("web echo review boundaries (#1325 r2)", () => {
         type: "post", id: "test", target: "topic:worker", text: "hello",
         files: [{ name: "note.txt", data: Buffer.from("hello") }],
       }, () => true)).toBe("accepted");
-      expect(h.sent.map(m => m.text)).toEqual(["🤖 Pat's assistant: hello", "🤖 Pat's assistant"]);
-      expect(h.s.emitSseEvent).toHaveBeenCalledWith("message", expect.objectContaining({ sender: "🤖 Pat's assistant" }));
+      expect(h.sent.map(m => m.text)).toEqual(["🤖 From the personal assistant: hello", "From the personal assistant"]);
+      expect(h.s.emitSseEvent).toHaveBeenCalledWith("message", expect.objectContaining({ sender: "From the personal assistant" }));
       expect(h.received).toEqual([]);
     });
-    it.each(["🤖 Pat's assistant: hello", "🤖 Pat 的個人助理：hello", "🤖 Pat's assistant", "🤖 Pat 的個人助理"])(
+    it.each(["🤖 From the personal assistant: hello", "🤖 來自個人助理：hello", "From the personal assistant", "來自個人助理"])(
       `${type}: protects assistant copies while resolving identities and after replay: %s`, async echo => {
         const h = await harness(type, "888");
         h.primary.getBotUserId = () => undefined;
