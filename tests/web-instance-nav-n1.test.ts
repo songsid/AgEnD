@@ -32,7 +32,7 @@ const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${nam
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
 async function app(path: string, storage: Record<string, string> = {}, instances = INSTANCES) {
-  const pg = page({ url: `http://127.0.0.1:19280${path}`, storage: { agend_tour_done: "1", agend_nav_facets: '{"status":true,"cli":true}', ...storage } });   // both filter groups open (#1700: folded by default)
+  const pg = page({ url: `http://127.0.0.1:19280${path}`, storage: { agend_tour_done: "1", ...storage } });
   mounted.push(pg);
   (globalThis as { fetch?: unknown }).fetch = async (url: string) => { reads.push(url); return { ok: false, status: 404, json: async () => ({}) }; };
   const { startRouter } = await import("/assets/app-nav.js");
@@ -120,6 +120,7 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
 
   it("status chips: needs you, then working + idle; the count says it is filtered", async () => {
     const pg = await app("/ui/chat/web-dev");
+    (pg.root.querySelectorAll(".nav-facet-head")[0] as any).click(); await settle();
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
     expect(rowNames(pg)).toEqual(["api-server"]);
     // Three clicks before the list renders again: each one counts.
@@ -132,6 +133,7 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
 
   it("CLI chips list the backends present; text and chips combine", async () => {
     const pg = await app("/ui/chat/web-dev");
+    (pg.root.querySelectorAll(".nav-facet-head")[1] as any).click(); await settle();
     const labels = pg.root.querySelectorAll(".nav-facet").find((d: any) => d.querySelector(".nav-facet-label").textContent === "CLI")!
       .querySelectorAll(".nav-chip").map((c: any) => c.textContent);
     expect(labels).toEqual(["Claude Code", "Codex", "Grok Build", "Kiro CLI"]);
@@ -146,6 +148,7 @@ describe("the filter: text, status and CLI, the same on every page and kept by t
   it("a page load keeps the filter (this browser's storage); a corrupt or foreign value is ignored", async () => {
     const pg = await app("/ui/chat/web-dev");
     await typeFilter(pg, "doc");
+    (pg.root.querySelectorAll(".nav-facet-head")[0] as any).click(); await settle();
     fire(chip(pg, "Status", "idle"), "change"); await settle();
     const saved = pg.storage.get("agend_instance_filter") ?? null;
     expect(saved, "kept in this browser's storage").not.toBeNull();
@@ -201,6 +204,7 @@ describe("the open instance stays on top while a filter is on (#1936)", () => {
   });
   it("the same on View, Details and Log, and by status / CLI facets; a favorite open instance is pinned, not listed under Favorites", async () => {
     const pg = await app("/view/docs-writer");
+    (pg.root.querySelectorAll(".nav-facet-head")[1] as any).click(); await settle();
     fire(chip(pg, "CLI", "Codex"), "change"); await settle();
     expect([pinnedNames(pg), rowNames(pg), pinnedBlock(pg).querySelector("a.inst").getAttribute("href")]).toEqual([["docs-writer"], ["api-server"], "/ui/chat/docs-writer"]);
     await go("/ui/fleet/agent/qa-bot");
@@ -310,47 +314,37 @@ describe("#1776: the count is on the facet headers' row", () => {
     expect(shape(pg)).toEqual({ children: ["nav-facet-groups", "nav-facet-end"], groups: ["nav-facet"], count: "2 / 2", live: "polite", ownRow: false });
   });
 
-  it("the rules: the row does not wrap; the headers' box does, and may shrink; the count keeps its width at the right end", async () => {
+  it("the rules: the row does not wrap; the headers may shrink; the count keeps its width at the right end", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const css = readFileSync(join(process.cwd(), "src", "ui", "shared", "app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const decl = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1]!.split(",").map(s => s.trim()).includes(sel)).map(m => m[2]!).join(";");
-    expect(decl(".nav-facet-groups")).toMatch(/flex-wrap:\s*wrap/);
+    expect(decl(".nav-facets")).toMatch(/position:\s*relative/);
+    expect(decl(".nav-facet-list")).toMatch(/position:\s*absolute/);
+    expect(decl(".nav-facet-list")).toMatch(/overflow-y:\s*auto/);
     expect(decl(".nav-facet-groups")).toMatch(/min-width:\s*0/);
-    // #2401: the end column — the count, "shown" under it, Clear under that — at the row's right end, never shrunk
-    expect(decl(".nav-facet-end")).toMatch(/display:\s*flex/);
-    expect(decl(".nav-facet-end")).toMatch(/flex-direction:\s*column/);
     expect(decl(".nav-facet-end")).toMatch(/flex:\s*none/);
-    expect(decl(".nav-shown-word")).toMatch(/display:\s*block/);
-    // the word's width held by ::before, idle Clear's by itself: at no height, unseen and out of reach
-    expect(decl(".nav-facet-end::before")).toMatch(/content:\s*attr\(data-reserve\)/);
-    // compact: one cell — Clear over the transparent count (which lets the click through), the word for a screen reader
-    expect(decl(".nav-facets.compact .nav-facet-end")).toMatch(/display:\s*grid/);
-    expect(decl(".nav-facets.compact .nav-facet-end > *")).toMatch(/grid-area:\s*1\s*\/\s*1/);
-    for (const rule of [/opacity:\s*0/, /pointer-events:\s*none/]) expect(decl(".nav-facets.compact .nav-shown.is-set")).toMatch(rule);
-    for (const rule of [/position:\s*absolute/, /clip:/]) expect(decl(".nav-facets.compact .nav-shown-word")).toMatch(rule);
-    // a folded header's summary is never counted when the headers wrap; its header grows into what its line has left
-    expect(decl(".nav-facet-sum")).toMatch(/contain:\s*inline-size/);
-    expect(decl(".nav-facet.has-sum")).toMatch(/flex-grow:\s*1/);
-    for (const sel of [".nav-facet-end::before", ".nav-facet-end .is-idle"])
-      for (const rule of [/visibility:\s*hidden/, /(^|;)\s*height:\s*0/, /overflow:\s*hidden/]) expect(decl(sel), sel).toMatch(rule);
+    expect(decl(".nav-facet-end")).toMatch(/display:\s*grid/);
+    expect(decl(".nav-facet-end > *")).toMatch(/grid-area:\s*1\s*\/\s*1/);
+    for (const rule of [/opacity:\s*0/, /pointer-events:\s*none/]) expect(decl(".nav-shown.is-set")).toMatch(rule);
+    expect(decl(".nav-facet-end .is-idle")).toMatch(/visibility:\s*hidden/);
   });
 
-  it("#2401: Clear is always there — idle by a class (never a style attribute, #1300); the column holds the word's width", async () => {
+  it("#2401: Clear is always there — idle by a class (never a style attribute, #1300)", async () => {
     const pg = await app("/ui/chat/web-dev", { agend_nav_facets: '{"status":false,"cli":false}' });
     const end = () => pg.root.querySelector(".nav-facets .nav-facet-end") as any;
     const seen = () => {
       const reset = end().querySelector(".nav-facet-reset");
       return { reset: reset && { idle: reset.classList.contains("is-idle"), style: reset.getAttribute("style") },
-        word: end().querySelector(".nav-shown-word")?.textContent ?? null, reserve: end().getAttribute("data-reserve"), style: end().getAttribute("style") };
+        word: end().querySelector(".nav-shown-word")?.textContent ?? null, style: end().getAttribute("style") };
     };
-    expect(seen(), "no facet set").toEqual({ reset: { idle: true, style: null }, word: null, reserve: "shown", style: null });
+    expect(seen(), "no facet set").toEqual({ reset: { idle: true, style: null }, word: null, style: null });
     (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
-    expect(seen(), "a facet set").toEqual({ reset: { idle: false, style: null }, word: " shown", reserve: "shown", style: null });
+    expect(seen(), "a facet set").toEqual({ reset: { idle: false, style: null }, word: " shown", style: null });
     expect(pg.root.querySelector(".nav-facet-groups .nav-facet-reset"), "Clear is not in the headers' box").toBeNull();
     (pg.root.querySelector(".nav-facet-reset") as any).click(); await settle();
-    expect(seen(), "cleared").toEqual({ reset: { idle: true, style: null }, word: null, reserve: "shown", style: null });
+    expect(seen(), "cleared").toEqual({ reset: { idle: true, style: null }, word: null, style: null });
   });
 
   it("#2401 (Prism r1): with no open list beside it the column is compact — a facet set, Clear in the count's place", async () => {
@@ -358,12 +352,12 @@ describe("#1776: the count is on the facet headers' row", () => {
     const row = () => facetsRow(pg);
     const state = () => ({ compact: row().classList.contains("compact"), countSet: row().querySelector(".nav-shown").classList.contains("is-set"),
       count: row().querySelector(".nav-shown").textContent, title: row().querySelector(".nav-facet-reset").getAttribute("title") || null,  // Preact leaves "" once set: no tooltip
-      sum: [...row().querySelectorAll(".nav-facet")].map((g: any) => g.classList.contains("has-sum")) });
+      sum: [...row().querySelectorAll(".nav-facet")].map((g: any) => !!g.querySelector(".nav-facet-n")) });
     expect(state(), "all folded, nothing set").toEqual({ compact: true, countSet: false, count: "5 / 5", title: null, sum: [false, false] });
     (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
-    expect(state().compact, "Status open: stacked").toBe(false);
+    expect(state().compact, "Status open: still compact").toBe(true);
     fire(chip(pg, "Status", "needs you"), "change"); await settle();
-    expect(state(), "Status open, a facet set").toEqual({ compact: false, countSet: true, count: "1 / 5 shown", title: "1 / 5 shown", sum: [false, false] });
+    expect(state(), "Status open, a facet set").toEqual({ compact: true, countSet: true, count: "1 / 5 shown", title: "1 / 5 shown", sum: [true, false] });
     (pg.root.querySelector(".nav-facet-head") as any).click(); await settle();
     expect(state(), "folded again, the facet still set: compact, the summary on Status").toEqual({ compact: true, countSet: true, count: "1 / 5 shown", title: "1 / 5 shown", sum: [true, false] });
     (pg.root.querySelector(".nav-facet-reset") as any).click(); await settle();

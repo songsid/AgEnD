@@ -2036,44 +2036,33 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
   .side-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .v-filter { position: sticky; bottom: 0; z-index: 2; background: var(--bg-sidebar); }
 }
-/* alpha.2 (N1): status and CLI chips under the filter box — each a group of checkboxes under its header (#1700). */
-/* #1776: the "N / M" count is on the headers' row, at its right end — not a row of its own. The headers (and an open
-   group's list, the reset) wrap in their own box beside it, so a filter's summary or a narrow sidebar moves a header
-   down, never the count; the count is as tall as a header, so the row does not grow. */
-.nav-facets { display: flex; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) var(--s-1) 0; }
-.nav-facet-groups { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-1) var(--s-2); flex: 1 1 auto; min-width: 0; }
-/* #2401: the count, "shown" under it and Clear under that. The word's width is held by ::before (its text from
-   data-reserve) and idle Clear's by the button itself, both at no height, unseen and out of reach (visibility): the column —
-   and the headers' box beside it — is as wide with a facet set as without. */
-.nav-facet-end { flex: none; margin: 0 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; }
-.nav-facets .nav-shown { margin: 0; padding: 2px 0; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
-.nav-shown-word { display: block; }
-.nav-facet-end::before { content: attr(data-reserve); display: block; height: 0; overflow: hidden; visibility: hidden; font-size: var(--fs-xs); white-space: nowrap; }
-.nav-facet-end .is-idle { visibility: hidden; height: 0; min-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; border-bottom-width: 0; overflow: hidden; }
-/* No open list beside it (.compact): one cell of one line, as wide as the count or Clear; a facet set, Clear in the count's
-   place (the count transparent, still read; the word for a screen reader only, so its width is not held here). */
-.nav-facets.compact .nav-facet-end { display: grid; justify-items: end; align-items: center; }
-.nav-facets.compact .nav-facet-end > * { grid-area: 1 / 1; margin: 0; }
-.nav-facets.compact .nav-facet-end::before { display: none; }
-.nav-facets.compact .nav-shown.is-set { opacity: 0; pointer-events: none; }
-.nav-facets.compact .nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; max-width: 100%; }
-/* #1700: a facet group's header — the whole row toggles its list; folded with a filter set, a short summary. */
-.nav-facet-head { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; padding: 2px var(--s-2); border: 0; border-radius: var(--r-sm);
+/* M-4738: reserve the same row for both disclosures and the count/Clear slot, even with a menu open. */
+.nav-facets { position: relative; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 0 0; }
+.nav-facet-groups { display: flex; flex: 1; min-width: 0; }
+.nav-facet-end { flex: none; display: grid; justify-items: end; align-items: center; }
+.nav-facet-end > * { grid-area: 1 / 1; margin: 0; }
+.nav-facets .nav-shown { padding: 2px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nav-facet-end .is-idle { visibility: hidden; }
+.nav-shown.is-set { opacity: 0; pointer-events: none; }
+.nav-shown-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.nav-facet { font-size: var(--fs-xs); color: var(--text-2); min-width: 0; flex: 1; }
+.nav-facet-label { overflow: hidden; text-overflow: ellipsis; }
+.nav-facet-head { display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 28px; padding: 2px var(--s-1); border: 0; border-radius: var(--r-sm);
   background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
-.nav-facet-head:hover { background: var(--hover); }
+.nav-facet-head:hover, .nav-facet-head[aria-expanded="true"] { background: var(--hover); }
 .nav-facet-head:focus-visible { outline: 2px solid var(--accent); }
 .nav-facet-head .caret { color: var(--text-3); flex: none; }
-.nav-facet-sum { min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
-/* #2401: the summary takes only the room its line has left — never counted when the headers wrap (contain: inline-size,
-   its gap taken back), so a facet set never sends a header to a line of its own; the header holding it grows into the rest. */
-.nav-facet.has-sum { flex-grow: 1; }
-.nav-facet.has-sum .nav-facet-head { width: 100%; }
-.nav-facet-sum { contain: inline-size; flex: 1 1 0; margin-left: calc(-1 * var(--s-1)); padding-left: var(--s-1); }
-.nav-facet-n { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); text-align: center; font-variant-numeric: tabular-nums; }
-.nav-facet-list { display: flex; flex-direction: column; gap: 2px; padding: var(--s-1) var(--s-2); }
-.nav-chip { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; color: var(--text); }
-.nav-facet-reset { font-size: var(--fs-xs); flex: none; white-space: nowrap; margin-top: 2px; padding: 2px var(--s-1); }
+.nav-facet-n { flex: none; color: var(--accent); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.nav-facet-n::before { content: "· "; }
+.nav-facet-list { position: absolute; z-index: 30; bottom: 100%; left: 0; width: min(100%, 16rem);
+  padding: var(--s-1); border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow-2); overflow-y: auto; overscroll-behavior: contain; }
+.nav-facet-list.below { bottom: auto; top: calc(100% + 4px); }
+.nav-chip { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; color: var(--text); font-size: var(--fs-sm);
+  min-height: 34px; padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.nav-chip:hover, .nav-chip:focus-within { background: var(--hover); }
+.nav-chip input { flex: none; accent-color: var(--accent); }
+.nav-facet-reset { font-size: var(--fs-xs); white-space: nowrap; padding: 2px var(--s-1); }
 
 /* One gap on every page (View's, #1448): the header's controls are the same size on every tab. */
 .panel-actions .btn { gap: var(--s-1); }
@@ -5824,8 +5813,10 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side .side-nav, .sidebar.fleet-side .view-roster { display: contents; }
   .sidebar.fleet-side .side-head { order: 0; }
   .sidebar.fleet-side .v-filter { order: 1; position: relative; padding: var(--s-1) calc(var(--tap) + var(--s-3)) var(--s-2) var(--drawer-gutter, var(--s-3)); border: 0; }
-  .sidebar.fleet-side .v-filter .nav-facets { display: none; }
-  .sidebar.fleet-side .v-filter { display: flex; align-items: center; gap: var(--s-1); }
+  .sidebar.fleet-side .v-filter .nav-facets { flex: 0 0 100%; padding-top: 0; }
+  .sidebar.fleet-side .nav-facet-head, .sidebar.fleet-side .nav-chip { min-height: var(--tap); }
+  .sidebar.fleet-side .nav-facet-head { width: 100%; }
+  .sidebar.fleet-side .v-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
   .sidebar.fleet-side .v-filter-box { flex: 1; min-width: 0; }
   .sidebar.fleet-side .nav-sort-phone { display: block; flex: none; }
   .sidebar.fleet-side .nav-sort-phone > .icon-btn { min-width: var(--tap); min-height: var(--tap); }
@@ -5836,6 +5827,11 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:has(.v-filter-new) .v-filter { padding-right: var(--s-2); }
   .sidebar.fleet-side .side-nav > .side-row { order: 2; }
   .sidebar.fleet-side #instanceList { order: 3; flex: 1; min-height: 0; overflow-y: auto; }
+  /* Keep the whole drawer scrollable on short screens (#2865). With a Hub switch above
+     the filters there may be less than one row left for a separate list scrollport. */
+  @media (max-height: 500px) {
+    .sidebar.fleet-side #instanceList { flex: none; overflow: visible; }
+  }
   .sidebar.fleet-side .side-foot { order: 4; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }

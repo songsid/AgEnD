@@ -65,7 +65,7 @@
     "colour color: #f0f0f0": 1,
     "colour color: #ffd54a": 1,
     "colour color: #fff": 6,
-    "colour color: var(--on-accent, #fff)": 2,
+    "colour color: var(--on-accent, #fff)": 1,
     "colour mask-image: linear-gradient(to bottom, #000 70%, transparent)": 2,
     "colour mask-image: linear-gradient(to right, #000 calc(100% - var(--s-7)), transparent)": 1,
     "colour text-shadow: 0 1px 2px #000, 0 0 4px #000": 1,

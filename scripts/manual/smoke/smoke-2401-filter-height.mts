@@ -52,6 +52,7 @@ for (const c of [{ device: "desk", theme: "light", lang: "en" }, { device: "desk
       m[`${k}Active`] = await measure(`${k}-2-active`);
       await clear();                                                                 // Clear
       m[`${k}Cleared`] = await measure(`${k}-3-cleared`);
+      await heads.nth(n).click(); // Clear dismissed the menu.
       await firstChip.check();
       await heads.nth(n).click();                                                    // fold it: every group folded, a facet set
       m[`${k}FoldedActive`] = await measure(`${k}-4-folded-active`);
