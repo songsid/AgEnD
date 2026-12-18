@@ -62,7 +62,8 @@ import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
 import { setHubNotify } from "./hub-notify-keep.js";
 import { HubNotifyToggle, clearHubMeId, noteHubMeId, rememberedMeId, startHubRoomNotifier } from "./hub-room-notify.js";
-import { InstallAppButton, InstallAppSection } from "/assets/app-install.js";
+import * as install from "/assets/app-install.js";
+const { InstallAppButton, InstallAppSection } = install;
 import { PageHead } from "/assets/page-head.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha as hApps } from "./hub-ai-apps-strings.js";
@@ -345,6 +346,12 @@ export const errText = (r) => r.code === "open-questions" ? t("hubAskFairness.op
 
 /** The entry mounts no workspace chrome until the shared session read settles. */
 export function HubWorkspace({ children }) {
+  // Follow the reconciled list, including hidden sections and rooms outside a search.
+  useEffect(() => install.watchAppBadge?.(roomsStore, state => {
+    if (session === undefined) return null;
+    if (!session || !state.loaded) return 0;
+    return state.rooms.reduce((n, r) => n + (!r.hiddenFromList && unreadRow(r) ? Math.max(0, Number(r.unread) || 0) : 0), 0);
+  }), []);
   const s = useSession();
   const nav = useStore(navStore);
   if (s === undefined) return html`<${SessionLoading} />`;

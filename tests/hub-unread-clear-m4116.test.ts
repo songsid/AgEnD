@@ -28,7 +28,7 @@ beforeAll(async () => {
 const realES = g.EventSource, realFetch = g.fetch;
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } client.setHubClient(null); g.EventSource = realES; g.fetch = realFetch; vi.restoreAllMocks(); });
 
-type Opts = { refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; holdReadUncommitted?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
+type Opts = { appBadge?: number[]; refuseFirst?: boolean; hold?: () => boolean; holdRead?: () => boolean; holdReadUncommitted?: () => boolean; patchList?: (body: any) => any; csrf?: () => string | null };
 /** room-weekly open; `reads` every POST /read as [roomId, body]. `refuseFirst`: the page's first stream is refused (CLOSED). */
 async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   const reads: Array<[string, any]> = [], held: Array<() => void> = [], heldReads: Array<() => void> = [];
@@ -68,10 +68,16 @@ async function openRoom(fx = createHubRoomsFixture(), opts: Opts = {}) {
   }
   g.EventSource = Stream;
   const pg = page({ url: "http://127.0.0.1:19280/ui/hub?room=room-weekly", storage: { agend_tour_done: "1" } });
+  if (opts.appBadge) {
+    g.navigator.standalone = true;
+    g.navigator.setAppBadge = async (n: number) => { opts.appBadge!.push(n); };
+    g.navigator.clearAppBadge = async () => { opts.appBadge!.push(0); };
+  }
   pg.document.body.setAttribute("data-hub", "hub"); pg.document.body.setAttribute("data-hub-name", "Team Hub"); mounted.push(pg);
   i18n.setLang("en", { store: false });
   client.setHubClient(client.createHubWebClient()); hubPanel.resetHubSession(); router.startRouter(pg.window); store.applyStatus({ instances: [] });
-  await pg.mount(h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} }));
+  const tree = h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} });
+  await pg.mount(opts.appBadge ? h(hubPanel.HubWorkspace, {}, tree) : tree);
   await until(() => pg.root.querySelectorAll(".hub-room-page .thread .msg").length > 5 && reads.length > 0);
   const shell2 = () => h(shell.Shell, { panels: new Map([["hub", { Component: hubPanel.HubPanel }]]), onNewInstance() {} });
   return { pg, fx, reads, held, heldReads, remount: async () => { await pg.unmount(); hubPanel.resetHubSession(); await pg.mount(shell2()); } };
@@ -179,14 +185,19 @@ describe("M-4116: a room's unread clears at once, and can be cleared without ope
     const direct = fx.rooms.find((r: any) => r.kind === "direct" && !r.archived && r.messages.some((m: any) => m.author.kind === "agent" && m.text))!;
     expect(direct).toBeTruthy();
     direct.readUpTo = null;
-    const { pg, reads } = await openRoom(fx);
+    const appBadge: number[] = [];
+    const { pg, reads } = await openRoom(fx, { appBadge });
     await until(() => !!pg.root.querySelector(".hub-read-all-btn") && badge(pg, direct.id) !== null);
     expect(badge(pg, "room-rd")).toBe("1");
+    expect(appBadge.at(-1)).toBe(1 + Number(badge(pg, direct.id)));
+    const n = landInRd(fx, "new-unread");
+    expect(appBadge.at(-1)).toBe(n + Number(badge(pg, direct.id)));
     const btn = pg.root.querySelector(".hub-read-all-btn") as any;
     expect(btn.textContent.trim()).toBe("Mark all as read");
     const before = reads.length;
     btn.click();
     await until(() => !pg.root.querySelector(".hub-read-all-btn"));
+    expect(appBadge.at(-1)).toBe(0);
     expect(reads.slice(before).map(([id]) => id).sort()).toEqual([direct.id, "room-rd"].sort());
     expect(reads.slice(before).every(([, body]) => JSON.stringify(body) === "{}")).toBe(true);
     expect([badge(pg, "room-rd"), badge(pg, direct.id)]).toEqual([null, null]);

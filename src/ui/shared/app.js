@@ -8,7 +8,7 @@
 // #1665 first: the host's preferences go into this browser's cache before any module below reads its key.
 import { bootPrefs } from "./app-prefs.js";
 import { html, render } from "./app-html.js";
-import { Shell, Outlet, handleKey, handleSearchKey, showDialog, closeDrawer, openDrawer, shellStore, retryable, setNewInstanceOpener, isMacLike } from "./app-shell.js";
+import { Shell, Outlet, needsCount, handleKey, handleSearchKey, showDialog, closeDrawer, openDrawer, shellStore, retryable, setNewInstanceOpener, isMacLike } from "./app-shell.js";
 import { installSwipe } from "./app-swipe.js";
 import { installTextUndo } from "./text-undo.js";
 import { startRouter, navStore, navigate } from "./app-nav.js";
@@ -17,7 +17,7 @@ import { createStream } from "./app-stream.js";
 import { appStore, applyStatus, applyActivity, guestPage, guestTrusted, addNotice, createNoticesSync } from "./app-store.js";
 import { chatPath } from "./app-route.js";
 import { startNeedsNotifier } from "./app-needs.js";
-import { startInstall } from "./app-install.js";
+import * as install from "./app-install.js";
 import { toast } from "./ui-toast.js";
 import { showPromptResult } from "./prompt-words.js";
 import { t } from "./app-i18n.js";
@@ -46,7 +46,7 @@ const guest = guestPage();
 // who is signed in is the Hub's own session (/hub/v1/session), read by its pages.
 const hubPage = mode === "full" && !guest && String(boot.hub || "").split(/\s+/).includes("hub");
 // S-255: install as an app (the dashboard and the Hub, signed in; never a guest's or a reader's page).
-if (mode === "full" && !guest) startInstall();
+if (mode === "full" && !guest) install.startInstall();
 
 // A failed load can be retried (the panel's Retry): each retry asks for a fresh URL, since a browser may keep a failed
 // module import cached under the first one. boot() runs once, whichever attempt succeeds.
@@ -85,6 +85,13 @@ if (hubPage) {
   stream.on("hydration", (hydration) => appStore.set({ hydration }));
   appStore.set({ retryHydration: () => stream.catchUp() });
   appStore.set({ needsLoaded: false });
+  if (!guest) {
+    const endAppBadge = install.watchAppBadge?.(appStore, s => s.needsLoaded ? needsCount(s) : null);
+    if (endAppBadge) {
+      appStore.set({ endAppBadge });
+      window.AgendAuth?.onSessionEnd?.(endAppBadge);
+    }
+  }
   const endedPrompts = new Set();
   stream.on("needs", d => appStore.set({ needsLoaded: true,
     needs: Array.isArray(d?.items) ? d.items.filter(item => !endedPrompts.has(item.nonce)) : [],
