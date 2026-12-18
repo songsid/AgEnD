@@ -258,6 +258,48 @@ describe("FleetManager: what a usage sign-in may touch", () => {
       return { ...h, fetch, press: (warned = true, current = () => true) => h.fm.refreshAccountUsage(id, 1, current, warned) };
     };
 
+    // M-4801 (spec choice, user 12-18 via M-4767): a plain refresh never spends model quota. The one paid step, the fixed
+    // Haiku fallback, runs only for the explicit, labelled press (the eligible full-view ↻, or Settings' Renew now), and
+    // once however often it is pressed. Plain: the panel's poll and Refresh all (the dashboard GET, with and without force),
+    // get_usage and get_usage(force) (the same snapshot), and a row press without the explicit action (compact ↻, an
+    // expanded compact card, and an older tab's renewIfDue, which the route maps to a plain press).
+    it("a plain refresh never spends quota; only the explicit, labelled press may, once", async () => {
+      const h = await panel();   // the usage sign-in has expired: due for renewal
+      const dashboard = (query: string) => new Promise<void>((resolve) => {
+        const res = { writeHead: vi.fn(), end: () => resolve() };
+        handleUsageRequest({ method: "GET", headers: {} } as unknown as import("node:http").IncomingMessage,
+          res as unknown as import("node:http").ServerResponse, new URL("http://localhost/api/ai-usage?keys=1" + query), h.fm);
+      });
+      for (const force of [false, true, false, true]) {
+        await getUsageSnapshot(force, h.fm.getActiveUsageProviderIds());   // get_usage / get_usage(force)
+        await dashboard(force ? "&force=1" : "");                            // the poll / Refresh all
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      for (let i = 0; i < 3; i++) {
+        expect(await h.press(false)).not.toBeNull();   // compact ↻, expanded compact card, an older tab's renewIfDue
+        await vi.advanceTimersByTimeAsync(31_000);
+      }
+      expect(h.fallback).not.toHaveBeenCalled();
+      // The explicit press: twice at once, then again, still a single paid request. (The fallback renews the grant.)
+      h.fallback.mockImplementation(async () => { h.save(Date.now() + 8 * 3_600_000); return { code: 0 }; });
+      const [a, b] = await Promise.all([h.press(true), h.press(true)]);
+      expect([a?.result, b?.result].filter(Boolean)).toContain("renewed");
+      expect(h.fallback).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(31_000);
+      await h.press(false);
+      await getUsageSnapshot(true, h.fm.getActiveUsageProviderIds());
+      expect(h.fallback).toHaveBeenCalledOnce();
+      // Due again, and this time the fallback is slow and doesn't renew: Settings' Renew now and the row's explicit press
+      // overlapping still make one paid request (the account's reservation), not one each.
+      h.save(Date.now() - 1000);
+      await vi.advanceTimersByTimeAsync(31_000);
+      h.fallback.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ code: 0 }), 1_000)));
+      const both = Promise.all([h.renew(), h.press(true)]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await both;
+      expect(h.fallback).toHaveBeenCalledTimes(2);
+    });
+
     it("reports a healthy login's full-round cooldown without renewing or reading twice", async () => {
       const h = await panel();
       h.save(Date.now() + 3_600_000);
