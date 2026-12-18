@@ -18,13 +18,19 @@ import { settle } from "./helpers/app-harness.js";
 import { installDom, type MiniPage } from "./helpers/mini-dom.js";
 
 const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const archives: WebChatArchive[] = [];
+afterEach(async () => {
+  // Live messages can evict more history after the fixture's initial flush.
+  await Promise.all(archives.splice(0).map(archive => archive.flush()));
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 const T0 = Date.UTC(2026, 10, 17, 9, 0, 0);
 
 async function world(count: number) {
   const home = mkdtempSync(join(tmpdir(), "scrollback-3272-")); dirs.push(home);
   const archive = new WebChatArchive({ home, ownerOf: () => "dir:/w", logger: { warn() {} }, now: () => T0 });
   const history = new WebChatHistory({ boot: "b0" });                  // the real 500-message window
+  archives.push(archive);
   history.setArchive(archive);
   const say = (n: number) => history.record({ instance: "w", sender: "w", role: "agent", text: `m${n}`, ts: new Date(T0 + n).toISOString() } as never);
   for (let n = 1; n <= count; n++) say(n);

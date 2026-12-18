@@ -19,7 +19,12 @@ import { validateFleetConfig } from "../src/config-validator.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "chat-archive-3272-")); dirs.push(d); return d; };
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const archives: WebChatArchive[] = [];
+afterEach(async () => {
+  // Live messages can evict more history after the fixture's initial flush.
+  await Promise.all(archives.splice(0).map(archive => archive.flush()));
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 const log = { warn: vi.fn(), debug: vi.fn() };
 const NOV = Date.UTC(2026, 10, 17, 9, 0, 0), OCT = Date.UTC(2026, 9, 10, 9, 0, 0);
 const line = (n: number, extra: Record<string, unknown> = {}) => ({ key: `ab12-${n}`, boot: "ab12", id: n, instance: "alpha", role: "agent", sender: "atlas", text: `message ${n}`, ts: new Date(NOV).toISOString(), ...extra });
@@ -142,6 +147,7 @@ describe("the archive: append-only, a month a file, read backwards a page at a t
 function history() {
   const { a, home, dir } = archive();
   const h = new WebChatHistory({ perInstance: 5, boot: "b0" });
+  archives.push(a);
   h.setArchive(a);
   const say = (n: number, extra: Record<string, unknown> = {}) => h.record({ instance: "alpha", sender: "atlas", text: `m${n}`, ts: new Date(NOV + n * 1000).toISOString(), ...extra } as never);
   return { h, a, home, dir, say };
