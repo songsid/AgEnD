@@ -508,12 +508,14 @@ export function createChatStore(deps) {
     } }));
   }
   /** Send what the composer holds: its bubble at once, then out in this chat's order. */
-  function send(target) { return enqueue(target, null); }
-  function enqueue(target, review) {
-    const txt = review ? review.text : (s.drafts[target] || "").trim();
-    const files = review ? [] : (s.pendingFiles[target] || []).slice();
+  // A quick reply is an ordinary send with its own text. Leave the draft, quote and files together.
+  function send(target, quickReply) { return enqueue(target, null, quickReply); }
+  function enqueue(target, review, quickReply) {
+    const separate = review || quickReply !== undefined;
+    const txt = review ? review.text : (quickReply ?? s.drafts[target] ?? "").trim();
+    const files = separate ? [] : (s.pendingFiles[target] || []).slice();
     if ((!txt && !files.length) || !target) return;
-    const quote = review ? null : s.replies[target];
+    const quote = separate ? null : s.replies[target];
     const e = {
       // "You" until the server's copy (with the person's name) replaces it: no request is made for a name.
       boot: "out", id: ++outSeq, instance: target, role: "user", sender: t("chat.you"), text: txt,
@@ -523,7 +525,7 @@ export function createChatStore(deps) {
     };
     (s.outgoing[target] = s.outgoing[target] || []).push(e);
     if (review) e.finishReview = review.resolve;
-    else {
+    else if (!separate) {
       editDraft(target);
       s.drafts[target] = "";
       s.pendingFiles[target] = [];

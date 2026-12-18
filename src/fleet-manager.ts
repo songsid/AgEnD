@@ -6732,6 +6732,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get webSettings(): WebSettingsTools {
     return (this.webSettingsToolsService ??= new WebSettingsTools({
       prefs: this.webPrefs, ownerCss: this.ownerCss,
+      canWriteReplies: context => {
+        const root = this.deliveryOutbox?.requestContext(context.ref.rootContextId);
+        if (!root || root.ingress === "guest" || root.initiatingActor.kind !== "person" || root.initiatingActor.platform === "hub") return false;
+        if (root.sourceAudience.kind !== "web") return true;
+        const id = /^human:hmsg-([a-f0-9-]{36})$/.exec(root.rootEvidenceRef)?.[1];
+        const handle = id && this.deliveryOutbox?.requestContextHumans.read(id)?.route.sessionHandle;
+        const session = handle && this.webSessions?.findByHandle(handle);
+        return !!session && session.tier === "admin" && (session.surface !== "gateway" || !!publicLinkNamedHostname(this.fleetConfig?.web));
+      },
       instances: () => [...Object.keys(this.fleetConfig?.instances ?? {}),
         ...(this.classicChannels?.getAll() ?? []).map((ch) => ch.instanceName).filter((n) => !Object.hasOwn(this.fleetConfig?.instances ?? {}, n))],
       colour: (name) => personIdentityColour(this.dataDir, name),
@@ -6747,6 +6756,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   get webPrefs(): WebPrefsStore {
     // #1664: a favorite must be an instance of this fleet now — fleet.yaml's (own keys) or a ClassicBot room's.
     return (this.webPrefsStore ??= new WebPrefsStore(this.dataDir, {
+      teamExists: name => Object.hasOwn(this.fleetConfig?.teams ?? {}, name),
       exists: (name) => Object.hasOwn(this.fleetConfig?.instances ?? {}, name)
         || (this.classicChannels?.getAll() ?? []).some((ch) => ch.instanceName === name),
     }));
@@ -13760,6 +13770,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const verified = origin.platform === "web" && authority?.kind === "web-verified";
     const admitted={ ...payload, meta: { ...(payload.meta as Record<string, unknown> ?? {}),
+      ...(origin.platform === "web" && origin.ingress === "web" && authority?.kind !== "web-guest"
+        && !admittedHumanWebIngress(origin)?.guest ? { human_web_chat: "1" } : {}),
       human_receipt_id: row.receipt_id, verification_id: row.message_id, ...(verified ? { web_verified: "1" } : {}) } };
     if(this.requestContextBoot){const continuation=this.requestContextHumanContinuation(instanceName,row.receipt_id);if(continuation)requestPayloadContinuations.set(admitted,continuation);}
     return admitted;
@@ -13797,7 +13809,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (this.humanReceiptOwner(instanceName, daemon) !== owner) throw new Error("Human delivery ownership changed");
         return { wire, meta: { human_owner_key: owner, human_daemon_owner: daemonOwner,
           human_wire_sha256: row.wire_sha256!, human_wire_dialect: dialectMeta.human_wire_dialect } };
-      }, () => { this.deliveryOutbox?.markHumanReceiptUncertain(meta.human_receipt_id, instanceName); });
+      }, () => { this.deliveryOutbox?.markHumanReceiptUncertain(meta.human_receipt_id, instanceName); },
+      // Resolve again at the actual write: a queued message can outlive a settings change.
+      () => meta.human_web_chat === "1" && meta.source === "web" && meta.web_guest !== "1"
+        && !this.webPrefs.quickReplies(instanceName, instanceTeams(this.fleetConfig?.teams, instanceName)).length);
       return { ...payload, meta: { ...meta, human_prepare_token: token } };
     }
     const wire = daemon.humanReceiptWire(String(payload.content ?? ""), meta, String(payload.type));

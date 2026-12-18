@@ -10141,18 +10141,20 @@ export class Daemon extends EventEmitter {
     receiptId: string;
     prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> };
     abandon?: () => void;
+    emptyWebChat?: () => boolean;
     prepared?: { wire: string; meta: Record<string, string>; stamp: HumanReminderStamp };
   }>();
   private humanReminderAttempts = new Map<string, HumanReminderStamp>();
 
   /** Manager-owned admission capability. Never derived from a body marker. */
   registerHumanReceiptPreparation(receiptId: string,
-    prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> }, abandon?: () => void): string {
+    prepare: (presentation: HumanPresentation) => { wire: string; meta: Record<string, string> }, abandon?: () => void,
+    emptyWebChat?: () => boolean): string {
     this.humanPreparations ??= new Map();
     this.humanReminderAttempts ??= new Map();
     this.humanReminders ??= new HumanReminderState();
     const token = randomUUID();
-    this.humanPreparations.set(token, { receiptId, prepare, abandon });
+    this.humanPreparations.set(token, { receiptId, prepare, abandon, emptyWebChat });
     return token;
   }
 
@@ -10169,10 +10171,10 @@ export class Daemon extends EventEmitter {
     if (!meta.human_prepare_token) return fallback;
     const preparation = this.humanPreparations.get(meta.human_prepare_token);
     if (!preparation || preparation.receiptId !== meta.human_receipt_id) throw new Error("Human delivery preparation is unavailable");
-    const stamp = preparation.prepared?.stamp ?? this.humanReminders.prepare(preparation.receiptId);
+    const stamp = preparation.prepared?.stamp ?? this.humanReminders.prepare(preparation.receiptId, preparation.emptyWebChat?.());
     if (!this.humanReminders.current(stamp)) throw new Error("Human delivery context changed");
     const dialect = this.compactInboundInstructions ? "compact" : "legacy";
-    const prepared = preparation.prepared ?? { ...preparation.prepare({ dialect, replyHint: stamp.replyHint, escape: true,
+    const prepared = preparation.prepared ?? { ...preparation.prepare({ dialect, replyHint: stamp.replyHint, quickReplyHint: stamp.quickReplyHint, escape: true,
       ...(this.inboundCompatibilityPending ? { compatibilityNotice: "[system:headers] " + INBOUND_HEADER_RULE } : {}) }), stamp };
     preparation.prepared = prepared;
     Object.assign(meta, prepared.meta);

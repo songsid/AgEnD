@@ -54,6 +54,10 @@ them, exactly as the page changes it: the same checks, the same refusals. Custom
 URLs, assets only as `url("asset:<id>")`, at most 64 KiB. Other instances can't; they shape only their own look (the rest
 of this skill).
 
+Use `quick_replies` with scope `agent` for this chat or scope `team` with the team name. List the replies first.
+Suggest messages only from the requester’s own messages in this chat. Show the proposed list and save it only after
+they agree in chat. Use 1-based positions for edit, remove and reorder.
+
 1. **Read first:** `get_web_settings` returns a `summary` in plain words (tell the user from it), the values, and
    `people`: the host operator and everyone who has signed in. Host settings are everyone's on this host. Custom CSS is one person's own: pass `person` as the entry whose id is the user's (`person:<adapter>:<their id>`),
    else the host operator's are changed.

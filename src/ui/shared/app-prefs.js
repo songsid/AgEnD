@@ -57,6 +57,7 @@ export const SYNCED = {
 export const OWNER_EFFECT_PREF_KEYS = Object.freeze(["fx.sidebar", "fx.header", "fx.page", "fx.box", "fx.cursor"]);
 for (const spec of Object.values(SYNCED)) spec.scope = "host";
 for (const key of OWNER_EFFECT_PREF_KEYS) SYNCED[key] = Object.freeze({ scope: "person", ls: null });
+SYNCED["chat.quickReplies"] = { scope: "fleet", ls: null };
 for (const spec of Object.values(SYNCED)) Object.freeze(spec);
 Object.freeze(SYNCED);
 const HOST_KEYS = Object.keys(SYNCED).filter(key => SYNCED[key].scope === "host");
@@ -78,6 +79,21 @@ function pageHost() {
 }
 
 const initial = typeof document !== "undefined" ? pageHost() : null;
+// #5444: keep private message text in this page only. Never migrate it from browser storage.
+const quickKey = "chat.quickReplies";
+const quickList = view => view?.values[quickKey] ?? {};
+let replies = quickList(initial);
+export const quickReplies = {
+  current: () => initial && !guestPage() ? replies : null,
+  writable: () => prefsWritable(quickKey) && document.body.dataset.webTransport !== "poll",
+  async save(key, next) {
+    if (!this.current() || !this.writable()) return false;
+    try {
+      const { ok } = await post({ [quickKey]: { [key]: next } }, false);
+      return ok;
+    } catch { return false; }
+  },
+};
 let rev = initial ? initial.rev : null;
 let host = initial ? hostValues(initial.values) : null;
 const pending = new Map();     // key → value chosen here, not sent yet
@@ -148,6 +164,13 @@ function take(body) {
   if (!isView(body) || (rev !== null && body.rev < rev)) return false;
   rev = body.rev;
   host = hostValues(body.values);
+  if (initial) {
+    const next = quickList(body);
+    if (JSON.stringify(next) !== JSON.stringify(replies)) {
+      replies = next;
+      apply(new Set([quickKey]));
+    }
+  }
   return true;
 }
 

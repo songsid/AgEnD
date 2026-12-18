@@ -91,7 +91,7 @@ const BEFORE: Record<string, string[]> = {
     "update_fleet_defaults", "update_instance_config",
     // M-3694 S-265: asks only; a fleet admin's Confirm in General makes the update.
     "propose_update",
-    "get_web_settings", "set_web_settings",
+    "get_web_settings", "set_web_settings", "quick_replies",
     "migrate_kiro_instance", "reconcile_kiro_instance", "propose_contact_change", "contact_state",
     "update_decision",
     "task", "list_decisions", "post_decision",

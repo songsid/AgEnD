@@ -107,6 +107,24 @@ async function deliver(h: ReturnType<typeof harness>, origin: HumanOrigin | null
 }
 
 describe("owned human receipt production (#1756)", () => {
+  it("#5444 the setup offer is wire-only and follows live team settings", async () => {
+    const h = harness();
+    h.fm.dataDir = h.root;
+    h.fm.fleetConfig = { instances: { leader: {} }, teams: { Ops: { members: ["leader"] } } };
+    const send = async () => {
+      const payload = { type: "fleet_inbound", content: "hello", meta: { source: "web", user: "person", user_id: "42" } };
+      await h.fm.deliverHumanToInstance("leader", payload, webHumanOrigin(), "hello");
+      await vi.advanceTimersByTimeAsync(60000);
+      const p = h.fm.instanceIpcClients.get("leader").send.mock.calls.at(-1)[0];
+      return h.outbox.getHumanReceipt(p.meta.human_receipt_id)!;
+    };
+    const first = await send();
+    expect(first.wire_body).toContain("no quick replies");
+    expect(first.original_body).toBe("hello");
+    expect(h.fm.webPrefs.updateReplies("team:Ops", ["status?"]).ok).toBe(true);
+    h.daemon.resetInboundPresentation();
+    expect((await send()).wire_body).not.toContain("no quick replies");
+  });
   it.each(["idle", "native"] as const)("%s uses the real unique-ID judge; immutable raw body differs from contextual wire", async mode => {
     const h = harness(mode);
     const r = await deliver(h, person, "fleet_inbound", "[Chat log]\nold text\n[User message]\nReset only resource A", "Reset only resource A");

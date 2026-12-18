@@ -207,6 +207,8 @@ const DEFS: Array<[string, ZodType, string]> = [
     "Set your persona emoji: the status stamp (default: delivered) your bot puts on messages it handles, so people can tell you apart from other bots. Other statuses: received, queued, processing, failed, progress_prefix, and photo / attachment (the stamp on a photo / file your bot saved). Validated the way Settings validates it; takes effect on your next stamp."],
   ["get_web_settings", schemas.GetWebSettingsArgs,
     "Read Settings → Look: themes, colours, cards, widgets, custom CSS and ambient presets. General, coordinators and full profiles."],
+  ["quick_replies", schemas.QuickRepliesArgs,
+    "Manage this agent’s or a team’s web quick replies. Show the list and wait for agreement before saving. See web-appearance."],
   ["set_web_settings", schemas.SetWebSettingsArgs,
     "Change Settings → Look: host settings, colours, cards, custom CSS, ambient presets, or Restore defaults. General, coordinators and full profiles."],
   ["get_web_theme", schemas.GetWebThemeArgs,
