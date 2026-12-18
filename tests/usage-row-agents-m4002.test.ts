@@ -274,6 +274,7 @@ it.each([
     for (const text of [label, renew, cost]) expect(button.getAttribute(attr)).toContain(text);
   }
   expect(button.getAttribute("title")).toContain("Claude Haiku");
+  expect(button.getAttribute("title")).toContain(lang === "en" ? "quota. AgEnD" : "額度。AgEnD");
   expect(p.root.querySelector(".u-account-renew")).toBeNull();
   const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [a] }) }));
   (globalThis as any).fetch = post;

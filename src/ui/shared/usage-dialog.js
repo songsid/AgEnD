@@ -670,7 +670,7 @@ export function UsageBody({ owner }) {
       : tn("usageRefreshAccount", { account: p.name });
     const label = renew ? [refreshLabel, t("usagePanel.renew"), t("usagePanel.cost")].join(" · ") : refreshLabel;
     return html`<button type="button" class="icon-btn u-account-refresh" aria-label=${label}
-      title=${renew ? label + " " + t("usagePanel.renewHint") : label}
+      title=${renew ? label + (label.endsWith("。") ? "" : " ") + t("usagePanel.renewHint") : label}
       aria-busy=${busy.has(p.id)} disabled=${busy.has(p.id) || remaining(p, now) > 0} onClick=${e => { e.stopPropagation(); request(p, renew); }}>
       <${Icon} name="refresh" size=${15} /></button>`;
   };
