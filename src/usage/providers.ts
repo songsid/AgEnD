@@ -43,7 +43,7 @@ import {
 import { claudeConfigDirFor, claudeKeychainService } from "../backend/claude-code.js";
 import { readKiroUsageIdentity, type KiroStoredToken } from "../backend/kiro-auth-store.js";
 import { homedir, userInfo } from "node:os";
-import { antigravityCapKey, getProviderRateLimit } from "./provider-alerts.js";
+import { antigravityCapKey, bindAntigravityLogin, getProviderRateLimit } from "./provider-alerts.js";
 import { MUSE_USAGE_STALE_MS, readMuseUsageSnapshot } from "../muse-usage-relay.js";
 import {
   readStatuslineRateLimits,
@@ -835,7 +835,7 @@ function agyOAuthClient(env: NodeJS.ProcessEnv = process.env): { id: string; sec
 
 /** Refreshed bearer, cached until shortly before expiry. The CLI's token file is
  * never written back — it belongs to agy; refresh tokens are reusable. */
-const agyTokenCache = new Map<string, { token: string; until: number }>();
+const agyTokenCache = new Map<string, { token: string; until: number; current: () => boolean }>();
 
 /**
  * One quota bucket of `retrieveUserQuotaSummary` (agy's proto: QuotaSummaryBucket). `group` is not on the wire: it is
@@ -1063,7 +1063,7 @@ function agyExpiryMs(t: AgyStoredToken): number {
 }
 
 /** `storeHome` (AGEND-119): a named account's own folder, which holds its `antigravity-oauth-token`; none: the default sign-in's (`~/.gemini/antigravity-cli`). */
-async function agyAccessToken(storeHome?: string): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
+async function agyAccessToken(storeHome: string | undefined, current: () => boolean): Promise<{ token: string } | { error: string; errorI18n: UsageI18nRef } | null> {
   const home = process.env.GEMINI_HOME || join(homedir(), ".gemini");
   const file = storeHome ? join(storeHome, AGY_TOKEN_FILE[1]) : join(home, ...AGY_TOKEN_FILE);
   let raw: unknown;
@@ -1076,7 +1076,7 @@ async function agyAccessToken(storeHome?: string): Promise<{ token: string } | {
   const expiryMs = agyExpiryMs(t);
   if (t.access_token && expiryMs > Date.now() + 60_000) return { token: t.access_token };
   const cached = agyTokenCache.get(file);
-  if (cached && cached.until > Date.now()) return { token: cached.token };
+  if (cached && cached.current() && cached.until > Date.now()) return { token: cached.token };
 
   const client = agyOAuthClient();
   if (!t.refresh_token || !client) {
@@ -1105,7 +1105,7 @@ async function agyAccessToken(storeHome?: string): Promise<{ token: string } | {
     if (!res.ok) return { error: "Google sign-in expired. Run `agy` once to log in again.", errorI18n: i18n("usage.error.agy_login_expired") };
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) return { error: "Google token refresh returned no token.", errorI18n: i18n("usage.error.agy_refresh_empty") };
-    agyTokenCache.set(file, { token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
+    if (current()) agyTokenCache.set(file, { current, token: body.access_token, until: Date.now() + Math.max(60, (body.expires_in ?? 3600) - 120) * 1000 });
     return { token: body.access_token };
   } catch {
     return { error: "Could not reach oauth2.googleapis.com.", errorI18n: i18n("usage.error.unreachable", "oauth2.googleapis.com") };
@@ -1213,7 +1213,7 @@ export async function fetchAntigravityUsage(storeHome?: string, scope: ClaudeUsa
     };
   }
 
-  const auth = await agyAccessToken(storeHome);
+  const auth = await agyAccessToken(storeHome, bindAntigravityLogin(antigravityCapKey(scope.profile)));
   if (auth === null) {
     return { status: "no-credentials", hint: "Log in with the Antigravity CLI (`agy`).", hintI18n: i18n("usage.hint.login_agy"), metrics: [] };
   }
@@ -2237,6 +2237,7 @@ export async function fetchAllUsage(
     // The deadline can win before the provider returns. Keep the guard from
     // the actual request so a timeout cannot be attributed to a later login.
     const binding: Pick<ProviderUsage, typeof loginCurrent> = {};
+    if (p.id.split(":")[0] === "antigravity") binding[loginCurrent] = bindAntigravityLogin(p.id);
     const scope: UsageFetchScope = statusChecked ? { statusChecked: true } : {};
     if (p.id.split(":")[0] === "codex") {
       scope.onLoginBound = current => { binding[loginCurrent] = current; };
@@ -2253,7 +2254,7 @@ export async function fetchAllUsage(
           metrics: [],
         };
       }
-      return { id: p.id, name: p.name, ...rowTags(p), ...outcome };
+      return { id: p.id, name: p.name, ...rowTags(p), ...binding, ...outcome };
     } catch (err) {
       return { id: p.id, name: p.name, ...rowTags(p), ...binding, status: "error", error: String((err as Error)?.message ?? err), metrics: [] };
     }

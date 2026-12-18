@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FleetConfig } from "../types.js";
 import type { Logger } from "pino";
+import { antigravityCapKey, bindAntigravityLogin, retireAntigravityLogin } from "./provider-alerts.js";
 import { currentReading, loginCurrent } from "./codex-generation.js";
 import { redactManagedClaudeUsage, fetchAllUsage, isHostLoginUsageProvider, type ProviderUsage, type UsageMetric, type UsageStaleCause } from "./providers.js";
 import { museUsageRevision } from "../muse-usage-relay.js";
@@ -162,7 +163,7 @@ let lastGoodWrite: Promise<void> = Promise.resolve();
 /** Retry-After deadline per provider: do not fetch until after this timestamp. */
 const retryAfterUntil = new Map<string, number>();
 // Test seam: lets tests stub the network layer without real credentials.
-let fetcher: () => Promise<UsagePayload> = fetchAllUsage;
+let fetcher: typeof fetchAllUsage = fetchAllUsage;
 
 export function setUsageFetcherForTests(fn: (() => Promise<UsagePayload>) | null): void {
   fetcher = fn ?? fetchAllUsage;
@@ -228,7 +229,9 @@ function loadLastGood(now: number): void {
     const data = JSON.parse(readFileSync(lastGoodFile(), "utf8")) as { v?: number; rows?: Record<string, unknown> };
     if (data?.v !== 1 || !data.rows || typeof data.rows !== "object") return;
     for (const [id, entry] of Object.entries(data.rows)) {
-      if (id.split(":")[0] === "codex") continue; // No cross-process proof of the previous login.
+      // These readers bind the login in memory. Legacy disk rows have no such proof.
+      const vendor = id.split(":")[0];
+      if (vendor === "codex" || vendor === antigravityCapKey(null)) continue;
       if (!isLastGood(entry, now) || entry.provider.id !== id || now - entry.at >= LAST_KNOWN_MAX_MS || lastGood.has(id)) continue;
       lastGood.set(id, entry);
     }
@@ -374,6 +377,9 @@ function withStaleFallback(payload: UsagePayload): UsagePayload {
       hint: `cached ${ageMin()}m ago — ${why}`,
       hintI18n: { key: "usage.stale_rate_limited" as import("./i18n-keys.js").UsageI18nKey, args: [ageMin()] },
     });
+    // A pane cap is authoritative, even when the bucket API last said 0%.
+    // Its localized reset must survive the generic "rate limited" matcher.
+    if (p.errorI18n?.key === "usage.error.agy_cap") return p;
     if (isTransientEmpty(p)) return lastKnown(p, now, "transient", transientHint(p.hint ?? "")) ?? p;
     if (p.status === "error" && p.errorI18n?.key !== "usage.error.agy_access_denied" && /rate.?limit/i.test(p.error ?? "")) {
       // Parse Retry-After from the hint field (set by providers.ts on 429)
@@ -510,8 +516,61 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   return promise;
 }
 
+/** A completed Settings sign-in can replace a login without changing its
+ * profile, fleet.yaml or the provider id. Forget only that slot. */
+export function forgetAntigravityUsage(profile: string | null) {
+  const slot = antigravityCapKey(profile);
+  retireAntigravityLogin(slot);
+  for (const id of retryAfterUntil.keys()) if (id.toLowerCase() === slot) retryAfterUntil.delete(id);
+  for (const id of lastGood.keys()) if (id.toLowerCase() === slot) lastGood.delete(id);
+  return slot;
+}
+
+// A sign-in can queue behind another row read. Only the tail releases the slot.
+function trackAccountRead(read: Promise<void>) {
+  const pending = read.catch(() => {}).finally(() => { if (accountRead === pending) accountRead = null; });
+  accountRead = pending;
+  return pending;
+}
+
+// Serialize with the previous login's reads. A warm snapshot needs only the
+// replacement row, even inside the old login's cooldown. Leave the other
+// accounts' Retry-After windows, timestamps and manual budgets untouched.
+async function readNewAntigravityLogin(slot: string, profile: string | null, onFetched?: () => void): Promise<boolean> {
+  const current = bindAntigravityLogin(slot);
+  const prior = accountRead ?? inflight?.promise;
+  let fetched = false;
+  const read = Promise.resolve().then(async () => {
+    await prior?.catch(() => {});
+    const snapshot = cache;
+    if (!snapshot || !current()) return;
+    const owns = () => {
+      configKeyMemo = null;
+      return current() && snapshot === cache && sameOwner(snapshot.owner,
+        { configKey: usageConfigKey(), museRevision: museUsageRevision() });
+    };
+    if (!owns()) return;
+    const rows = snapshot.payload.providers;
+    const index = rows.findIndex(p => p.id.toLowerCase() === slot);
+    const id = rows[index]?.id ?? (profile ? `antigravity:${profile}` : slot);
+    const result = await fetcher(undefined, id);
+    if (!owns()) return;
+    const [fresh] = withStaleFallback({ ...result, providers: result.providers.filter(p => p.id === id) }).providers;
+    const providers = rows.slice();
+    providers.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, ...(fresh ? [fresh] : []));
+    snapshot.payload = { ...snapshot.payload, providers };
+    const until = retryAfterUntil.get(id);
+    if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
+    fetched = true;
+    try { onFetched?.(); } catch { /* the next poll sees the new row */ }
+  });
+  await trackAccountRead(read);
+  return fetched;
+}
+
 let signInRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 /**
+ * Antigravity replaces only the new login’s row. For other providers,
  * AGEND-113: a sign-in from the dashboard just finished. What the usage panel and the Accounts page hold was read before it (an account that was signed out then has no row; a
  * different account has the old one's numbers), and the 5-minute cache would keep saying so. This reads once more NOW — through the very same forced read the panel's refresh button
  * makes, so nothing is bypassed: not `FORCE_FLOOR_MS` (30 s between forced reads), not a Retry-After window (inside one the cache stands, and its TTL already reaches past it), and
@@ -520,7 +579,12 @@ let signInRefreshTimer: ReturnType<typeof setTimeout> | null = null;
  *  - Inside the floor, ONE retry is scheduled for when it ends (no Retry-After window, one timer at a time); the read then goes through the same checks again.
  * `onFetched` is told each time a vendor read really happened, so the page can read its view again. Never throws and is never awaited by the sign-in.
  */
-export async function refreshUsageAfterSignIn(onFetched?: () => void): Promise<boolean> {
+export async function refreshUsageAfterSignIn(onFetched?: () => void, agyProfile?: string | null): Promise<boolean> {
+  if (agyProfile !== undefined) {
+    const slot = forgetAntigravityUsage(agyProfile);
+    if (!inflight && !accountRead && !cache) return false;
+    return readNewAntigravityLogin(slot, agyProfile, onFetched);
+  }
   if (!cache && !inflight) return false;
   try {
     if (inflight) await inflight.promise.then(() => undefined, () => undefined);
@@ -645,7 +709,7 @@ export async function refreshUsageAccount(
     const until = retryAfterUntil.get(id);
     if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
   });
-  accountRead = read.catch(() => {}).finally(() => { accountRead = null; });
+  trackAccountRead(read);
   await read;
   const final = owns() && visible();
   if (!final) return null;

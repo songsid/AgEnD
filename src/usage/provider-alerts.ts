@@ -73,3 +73,18 @@ export function getProviderRateLimit(providerId: string, now = Date.now()):
 export function clearProviderRateLimitsForTests(): void {
   alerts.clear();
 }
+
+// A profile is a reusable login slot. A completed Settings sign-in retires
+// both old pane reports and reads already in flight, without touching peers.
+const agyLogins = new Map<string, symbol>();
+export function bindAntigravityLogin(id: string): () => boolean {
+  const key = id.toLowerCase();
+  const login = agyLogins.get(key);
+  return () => login === agyLogins.get(key);
+}
+
+export function retireAntigravityLogin(id: string): void {
+  const key = id.toLowerCase();
+  agyLogins.set(key, Symbol());
+  alerts.delete(key);
+}
