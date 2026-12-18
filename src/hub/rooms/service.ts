@@ -34,6 +34,7 @@ import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSc
 import type { HubLinkContext } from "../server.js";
 import { RoomAutomation } from "./automation.js";
 import { PersonAgentPacer } from "../fairness.js";
+import { finishExternalAnswer } from "./delivery-state.js";
 import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
@@ -137,7 +138,7 @@ export class HubGroupRooms {
     const parent=db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(q.parent) as PostRow;
     if(this.automation.admit(db,q.room_id,q.agent_id))throw new HubProtocolError("backpressure");
     const row=this.insert(db,tx,q.room_id,{kind:"agent",id:q.agent_id,subject:q.owner,name:q.agentName},text);
-    db.prepare("UPDATE hub_room_posts SET answer_to=?,stage='answered' WHERE id=?").run(parent.id,row.id);
+    finishExternalAnswer(db,row.id,parent.id,q.agent_id);
     this.automation.child(db,parent,row.id,q.agent_id);
     this.core.audit(tx,{requestId:q.id,actor:{kind:"person",person:personFromString(q.owner)},action:"room.message",result:"completed",roomId:q.room_id,messageId:row.id});
     return ()=>{
