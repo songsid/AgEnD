@@ -594,7 +594,8 @@ const RECENT_GROUP = "\u0000recent";
 
 // A disclosure with native checkboxes: Tab moves between filters, Space toggles without closing.
 // Only the filter values persist. A restored sidebar must never open a popup or steal focus.
-function FilterFacet({ id, values, label, text, selected, flip, open, setOpen }) {
+function FilterFacet({ id, values, label, text, selected, flip }) {
+  const [open, setOpen] = useState(false);
   const box = useRef(null);
   useLayoutEffect(() => {
     if (!open) return;
@@ -607,11 +608,11 @@ function FilterFacet({ id, values, label, text, selected, flip, open, setOpen })
       panel.style.maxHeight = `${Math.max(0, Math.max(rect.top, below) - 12)}px`;
     };
     const close = () => {
-      setOpen(null);
+      setOpen(false);
       button.focus({ preventScroll: true });
     };
     const outside = e => { if (!root.contains(e.target)) close(); };
-    const leave = e => { if (!root.contains(e.target)) setOpen(null); };
+    const leave = e => { if (!root.contains(e.target)) setOpen(false); };
     const escape = e => {
       if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
@@ -639,7 +640,7 @@ function FilterFacet({ id, values, label, text, selected, flip, open, setOpen })
     <button type="button" class="nav-facet-head" aria-expanded=${open ? "true" : "false"} aria-controls=${open ? `nav-facet-${id}` : undefined}
       aria-label=${count ? `${label} · ${tn("facetSelected", { n: count })}` : label}
       title=${count ? `${hint} (${selected.map(text).join(", ")})` : hint}
-      onClick=${() => setOpen(current => current === id ? null : id)}>
+      onClick=${() => setOpen(current => !current)}>
       <${Icon} name="chevron" size=${12} cls=${open ? "caret" : "caret folded"} /><span class="nav-facet-label">${label}</span>
       ${count ? html`<span class="nav-facet-n">${count}</span>` : null}
     </button>
@@ -787,7 +788,6 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   // #2179: the reply times and their highlight move on by themselves — the list is drawn again every 30 s.
   const [, setTick] = useState(0);
   useLayoutEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(id); }, []);
-  const [facetOpen, setFacetOpen] = useState(null);
   // #1664: "☆ Edit" — the stars on every row (on a phone the only way to them) and ↑ ↓ on the favorites — only on the
   // full list, as drag: in a filtered one the row above may not be the one above in the list (#1677 review).
   const [editing, setEditing] = useState(false);
@@ -906,7 +906,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     };
   };
   const chips = (key, values, label, text) => html`<${FilterFacet} key=${key} id=${key} values=${values}
-    label=${label} text=${text} selected=${f[key]} flip=${flip} open=${facetOpen === key} setOpen=${setFacetOpen} />`;
+    label=${label} text=${text} selected=${f[key]} flip=${flip} />`;
   const row = (name, g, i, count, depth = 0) => {
     const it = byName.get(name);
     const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;

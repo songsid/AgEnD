@@ -121,6 +121,22 @@ describe("folded with chips on, the header says what is on", () => {
     expect(head(pg, 1).getAttribute("title")).toBe("顯示CLI篩選 (Codex)");
   });
 
+  it("a disappearing CLI trigger cannot reopen or steal focus when a second backend returns", async () => {
+    const pg = await app();
+    const { applyStatus } = await import("/assets/app-store.js");
+    const pair = INSTANCES.slice(0, 2);
+    applyStatus({ instances: pair }); await settle();
+    await toggle(pg, 1);
+    expect(shown(pg, 1).expanded).toBe("true");
+    applyStatus({ instances: pair.slice(0, 1) }); await settle();
+    expect(facets(pg)).toHaveLength(1);
+    const search = pg.root.querySelector("#filterInput");
+    search.focus();
+    applyStatus({ instances: pair }); await settle();
+    expect(shown(pg, 1).expanded).toBe("false");
+    expect(pg.document.activeElement).toBe(search);
+  });
+
   it("never sent to the host: a toggle writes no /ui/prefs", async () => {
     const pg = await app();
     const calls: string[] = [];

@@ -5827,6 +5827,11 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .sidebar.fleet-side:has(.v-filter-new) .v-filter { padding-right: var(--s-2); }
   .sidebar.fleet-side .side-nav > .side-row { order: 2; }
   .sidebar.fleet-side #instanceList { order: 3; flex: 1; min-height: 0; overflow-y: auto; }
+  /* Keep the whole drawer scrollable on short screens (#2865). With a Hub switch above
+     the filters there may be less than one row left for a separate list scrollport. */
+  @media (max-height: 500px) {
+    .sidebar.fleet-side #instanceList { flex: none; overflow: visible; }
+  }
   .sidebar.fleet-side .side-foot { order: 4; }
   .sidebar.fleet-side .side-search, .sidebar.fleet-side .side-nav > a[href="/ui/notices"], .sidebar.fleet-side .inst-head { display: none !important; }
   .sidebar.fleet-side .side-new { position: absolute; top: calc(var(--header-h) + max(var(--s-1), env(safe-area-inset-top))); right: var(--s-2); width: var(--tap); height: var(--tap); padding: 0; justify-content: center; }
