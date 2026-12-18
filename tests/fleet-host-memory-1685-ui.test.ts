@@ -28,7 +28,7 @@ async function fleetPage(hostMemory: unknown, lang = "en") {
   await settle(4);
   return pg;
 }
-const indicator = (pg: AppPage) => pg.root.querySelector(".panel-head .host-mem");
+const indicator = (pg: AppPage) => pg.root.querySelector(".p-fleet .host-mem");
 
 describe("#1685: the Fleet page shows host memory pressure", () => {
   it.each([
@@ -36,9 +36,14 @@ describe("#1685: the Fleet page shows host memory pressure", () => {
     ["critical", "bad", "Host memory pressure: critical — new agents wait for memory to recover"],
   ])("%s: a status line in the header", async (level, dot, text) => {
     const pg = await fleetPage(level);
-    expect(indicator(pg)?.textContent).toBe(text);
+    expect(indicator(pg)?.querySelector(".notice-detail")?.textContent).toBe(text);
     expect(indicator(pg)?.querySelector(".dot")?.classList.contains(dot)).toBe(true);
     expect(indicator(pg)?.getAttribute("role")).toBe("status");
+    const toggle = indicator(pg)?.querySelector(".notice-trigger") as any;
+    expect(toggle.textContent).toContain(level === "critical" ? "Critical memory · Starts paused" : "High memory · One start at a time");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click(); await settle(3);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
   it("normal, absent or anything else: nothing", async () => {
     for (const v of [null, undefined, "normal", "unknown", 2]) {
@@ -49,7 +54,7 @@ describe("#1685: the Fleet page shows host memory pressure", () => {
   });
   it("zh-TW", async () => {
     const pg = await fleetPage("elevated", "zh-TW");
-    expect(indicator(pg)?.textContent).toBe("主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒");
+    expect(indicator(pg)?.querySelector(".notice-detail")?.textContent).toBe("主機記憶體壓力偏高：新的 agent 一次啟動一個，至少間隔 5 秒");
     (await import("/assets/app-i18n.js")).setLang("en");
   });
 });
