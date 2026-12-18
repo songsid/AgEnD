@@ -1293,11 +1293,19 @@ img.amb-p { object-fit: contain; }
 .pv-source:focus-visible { outline: 2px solid var(--accent); border-radius: var(--r-sm); }
 .pv-panel-bar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); flex-wrap: wrap; }
 .pv-panel-bar .grow { flex: 1; }
-/* The HTML panel alone shares the title row. Keep the frame outside this reflow. */
+/* The HTML panel alone shares the title row. Keep the frame outside this reflow.
+   M-4756: the toolbar never wraps inside the title row — a two-row toolbar there centred the title, Pages and ✕ against
+   its full height (three baselines, ⋯ alone on a row). It takes its own full row under the title instead when it does
+   not fit there (preview-panel.js measures it: [data-stack]), and always below 960px, the width the secondary actions
+   fold into ⋯ at — ⋯ at the row's end. The title keeps its 10rem when the toolbar is measured onto its own row: the
+   measure reserves exactly that, so stacking never changes what it measures (#5469 review). */
 .pv-html-head > .pv-panel-title { min-width: 10rem; }
-.pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; }
-@container (max-width: 759px) {
-  .pv-html-head { flex-wrap: wrap; }
+.pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; flex-wrap: nowrap; }
+.pv-html-head[data-stack] { flex-wrap: wrap; row-gap: var(--s-2); }
+.pv-html-head[data-stack] > .pv-panel-bar { order: 1; flex: 1 0 100%; flex-wrap: wrap; }   /* its gap unchanged: the measure holds */
+.pv-html-head[data-stack] > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
+@container (max-width: 959px) {
+  .pv-html-head { flex-wrap: wrap; row-gap: var(--s-2); }
   .pv-html-head > .pv-panel-title { min-width: 0; }
   .pv-html-head > .pv-panel-bar { order: 1; flex: 1 0 100%; gap: var(--s-1); flex-wrap: wrap; }
   .pv-html-head > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
