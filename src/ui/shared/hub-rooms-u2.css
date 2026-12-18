@@ -25,8 +25,8 @@
 .hub-room-settings fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-room-settings .hub-nowrap { white-space: nowrap; }
 .hub-settings-people, .hub-settings-agents, .hub-settings-invited, .hub-agent-rooms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.hub-settings-row > span { min-width: 0; overflow-wrap: anywhere; }
+li.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+li.hub-settings-row > span { min-width: 0; overflow-wrap: anywhere; }
 .hub-room-members { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-3); }
 .hub-room-members ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .hub-member, .hub-member-open { display: flex; flex-direction: column; gap: 2px; }
@@ -140,3 +140,17 @@
 .hub-room-members.compact .hub-member.hub-member-assistant { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; }
 .hub-room-members.compact .hub-member-assistant .hub-member-name { max-width: 100%; }
 .hub-room-members.compact .hub-member-assistant .hub-member-state { flex-wrap: wrap; padding-inline-start: 26px; }   /* under the name, past the 20 px disc and its 6 px */
+
+/* A window of history can begin mid-run. Always label its first visible post.
+   Keep individual times, delivery marks, and the accessible sender on each row. */
+.hub-room-page .msg + .hub-continuation { margin-block-start: calc(-1 * var(--s-4)); }
+.hub-room-page .msg + .hub-continuation > .meta > .sender {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+/* Copy stays reachable beside the body instead of reserving a blank line between posts. */
+.hub-room-page .msg-person:has(+ .hub-continuation) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-2);
+}
+.hub-room-page .msg-person:has(+ .hub-continuation) > :is(.meta, .msg-quote, .msg-reactions) { grid-column: 1 / -1; }
+.hub-room-page .msg-person:has(+ .hub-continuation) > .msg-reactions { order: 1; }
+.hub-room-page .msg-person:has(+ .hub-continuation) > .msg-tools { align-self: center; }
