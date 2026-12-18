@@ -3,6 +3,7 @@ import { z } from "zod";
 import { HubAudiencePolicy } from "../mcp/policy.js";
 import { previewPageSchema } from "../preview-share-source.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
+import { AccessRequests } from "../access-requests.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
@@ -298,6 +299,27 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
+  const access = new AccessRequests(core, catalog);
+  // One Needs you item opens the whole owner inbox. No request text or URL crosses the member link.
+  const accessLinks = new Map<string, HubLinkContext>();
+  const sent = new WeakMap<HubLinkContext, string>();
+  const refreshAccess = () => {
+    for (const [fleetId, link] of accessLinks) {
+      try {
+        if (!link.current()) { accessLinks.delete(fleetId); continue; }
+        const first = core.atomic(db => db.prepare("SELECT id,created AS since FROM hub_access_requests WHERE owner=? AND state='pending' AND expires>? ORDER BY created,id LIMIT 1")
+          .get(personKeyString(link.owner),core.now()) as { id: string; since: number } | undefined);
+        const key = first?.id ?? "";
+        const transport = deps.transport();
+        if (!transport || sent.get(link) === key) continue;
+        sent.set(link,key);
+        void transport.send(fleetId, { v:1, type:"access.pending", linkEpoch:link.linkEpoch, requestId:randomUUID(),
+          payload:{ first:first ?? null } }).catch(() => sent.delete(link));
+      } catch { sent.delete(link); }
+    }
+  };
+  const accessTimer = setInterval(refreshAccess, 60_000);
+  accessTimer.unref();
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
   const roomDiscovery = core.atomic(roomDiscoverySupported) ? new HubRoomAgentDiscovery(core) : null;
   const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); });
@@ -564,7 +586,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         send(res, 200, { fleets });
       });
     }
-    const offered = [...(previewPolicy && previewShares?.current() ? ["preview-shares-v1"] : []), "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = ["person-access-v1", ...(previewPolicy && previewShares?.current() ? ["preview-shares-v1"] : []), "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
@@ -846,6 +868,22 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       outcome(b.paused === true ? "Hub sharing paused" : "Hub sharing resumed", { exposureId, role: "owner" }, req);
       return send(res, 200, { ok: true });
     }
+    if (path === "/hub/v1/access-requests") {
+      signedIn();
+      if (method === "GET") return send(res, 200, await guard(() => access.list(ctx)));
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const input = await body();
+      const result = await guard(() => access.submit(ctx, input));
+      refreshAccess(); return send(res, 200, result);
+    }
+    if ((r = m(/^\/hub\/v1\/access-requests\/([^/]+)$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      csrf();
+      const id = uuid(r[1]), input = await body();
+      const result = await guard(() => access.decide(ctx, id, input));
+      refreshAccess(); return send(res, 200, result);
+    }
     if (path === "/hub/v1/person") {
       if (method !== "POST") throw new HttpError(405, "method");
       csrf();
@@ -872,6 +910,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (!found.eligible) throw new HubProtocolError(found.reason === "unavailable" ? "unavailable" : "not-found");
       if (personKeyString(found.person.key) !== id) throw new HubProtocolError("not-found");
       const { login, displayName, department, email } = found.person;
+      const accessRequest = await guard(() => access.status(ctx, id));
       const result = await guard(() => catalog.withVisible(ctx, (view, db) => {
         if (!ctx.isCurrent?.() || resolve(db) !== id) throw new HubProtocolError("revoked");
         // Use New chat's current grants, including owner access. Never include
@@ -880,7 +919,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         if (me === id) candidates.push(...view.mine.filter(e => e.canAskAsOwner));
         const agents = new Map<string, string>();
         for (const e of candidates) if (e.state === "published" && personKeyString(e.owner) === id) agents.set(e.id, e.displayName);
-        return { login, name: displayName || login, department, email, self: me === id,
+        return { accessRequest, login, name: displayName || login, department, email, self: me === id,
           fleetConnected: deps.store.read().fleets.some(f => f.status === "active" && personKeyString(f.owner) === id && fleetVersions.view(f.id, null, db).connected),
           appConnected: mcp.auth.hasConnectedApp(id, db),
           agents: [...agents].map(([id, name]) => ({ id, name })) };
@@ -1931,7 +1970,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
   return {
-    ...(roomAgentRequests ? { retainedContentRefs: () => roomAgentRequests.retainedNoteRefs() } : {}),
+    retainedContentRefs: () => [...(roomAgentRequests?.retainedNoteRefs() ?? []), ...access.retained()],
     refreshEligibility: () => closed ? Promise.resolve(0) : eligibilityRefresh.tick(),
     checkPerson: async (person) => (await core.readEligibility(person, false, "eligibility-refresh")) !== null,
     recordIneligible: (person) => { if (!closed) core.recordIneligible(person); },
@@ -1943,8 +1982,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       completeDirectoryRotation: (rotation, operationId) => sessions.completeDirectoryRotation(rotation, operationId),
     } satisfies HubDirectoryBrowserSessions),
     owner: (request, link) => closed ? Promise.resolve({ result: { ok: false as const, code: "unavailable" as const, retryable: true } }) : ownerManage.receive(request, link), ownerManageV1: true as const,
-    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
+    handle, receive,...(deps.issuer.signRoomAsker?{roomAskerIdentityV1:true as const}:{}), memberReady: link => { if (link.features.has("person-access-v1")) { accessLinks.set(link.fleetId,link); refreshAccess(); } recommendations.ready(link); fleetUpdates.ready(link); }, memberConnected: link => { fleetVersions.connected(link); agentCatalogs.connected(link); }, memberClosed: fleetId => { accessLinks.delete(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }, agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; clearInterval(accessTimer); accessLinks.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of streams) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

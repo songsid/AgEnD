@@ -515,22 +515,56 @@ export class HubCatalogService {
       const subject = selected.subject, subjectId = subject.kind === "team" ? subject.teamId : personKeyString(subject.kind === "person" ? subject.person : subject.group);
       impact?.assertCurrent();
       if (subject.kind === "group" && !impact && replacingNested(db, exposure.id, exposure.revision, subjectId, this.core.now())) throw new HubProtocolError("conflict");
+      const grant = this.writeGrant(db, tx, ctx.requestId, owner, exposure, subject, input.days, selected.label);
+      record?.(db, tx, grant);
+      return grant;
+    }, directoryPermit);
+  }
+
+  /** Only called inside the owner's checked transaction. Keep ordinary and requested grants identical. */
+  private writeGrant(db: Database.Database, tx: HubTx, requestId: string, owner: PersonKey, exposure: HubExposure,
+      subject: HubGrant["subject"], days: number, label?: string): HubGrant {
+      const me = personKeyString(owner);
+      const subjectId = subject.kind === "team" ? subject.teamId : personKeyString(subject.kind === "person" ? subject.person : subject.group);
       const now = this.core.now();
       const grant: HubGrant = { id: randomUUID(), revision: 1, owner, exposureId: exposure.id, exposureRevision: exposure.revision,
-        approvedBy: owner, approvedAt: now, subject, ...(selected.label ? { subjectLabel: selected.label } : {}), permissions: [...PERMISSIONS],
-        startsAt: now, expiresAt: now + input.days * 86_400_000, state: "active" };
+        approvedBy: owner, approvedAt: now, subject, ...(label ? { subjectLabel: label } : {}), permissions: [...PERMISSIONS],
+        startsAt: now, expiresAt: now + days * 86_400_000, state: "active" };
       for (const g of db.prepare("SELECT id FROM hub_grants WHERE exposure_id=? AND subject=? AND subject_kind=? AND state='active' AND exposure_revision=?").all(exposure.id, subjectId, subject.kind, exposure.revision) as { id: string }[]) {
         db.prepare("UPDATE hub_grants SET state='revoked', revision=revision+1 WHERE id=?").run(g.id);
         db.prepare("UPDATE hub_rooms SET state='closed' WHERE grant_id=?").run(g.id);
       }
       db.prepare(`INSERT INTO hub_grants(id, revision, owner, exposure_id, exposure_revision, approved_by, approved_at, subject, permissions, starts_at, expires_at, state, subject_kind, subject_label, include_nested)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?, 'active',?,?,?)`).run(grant.id, 1, me, exposure.id, exposure.revision, me, now, subjectId, JSON.stringify(grant.permissions), grant.startsAt, grant.expiresAt, subject.kind, selected.label ?? "", Number(subject.kind === "group" && !!subject.includeNested));
+        VALUES(?,?,?,?,?,?,?,?,?,?,?, 'active',?,?,?)`).run(grant.id, 1, me, exposure.id, exposure.revision, me, now, subjectId, JSON.stringify(grant.permissions), grant.startsAt, grant.expiresAt, subject.kind, label ?? "", Number(subject.kind === "group" && !!subject.includeNested));
       if (subject.kind === "person") reopenDirectRoom(db, grant.id, now);
-      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: owner }, action: "grant.created", result: "completed",
+      this.core.audit(tx, { requestId: requestId, actor: { kind: "person", person: owner }, action: "grant.created", result: "completed",
         fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: owner, grantId: grant.id, grantRevision: 1 });
-      record?.(db, tx, grant);
       return grant;
-    }, directoryPermit);
+  }
+
+  /** An owner decision and all its grants commit together, even when one choice goes stale. */
+  async grantRequested(ctx: HubRequestContext, recipient: PersonKey, login: string,
+      choices: { id: string; revision: number }[], days: number, record: HubOwnerRecord<HubGrant[]>) {
+    const owner = await ctx.requirePerson(), me = personKeyString(owner);
+    const selected = await this.core.lookupGrantRecipient(login);
+    if (!selected || personKeyString(selected) !== personKeyString(recipient)) throw new HubProtocolError("conflict");
+    const permits: HubOperationPermit[] = [];
+    for (const choice of choices) {
+      validated(grantInput, { exposureId: choice.id, exposureRevision: choice.revision, login, days });
+      permits.push(await this.core.groupExposure(choice.id, selected, this.core.groupContext(ctx)));
+    }
+    await ctx.current();
+    this.core.atomic((db, tx) => {
+      if (!ctx.isCurrent?.()) throw new HubProtocolError("revoked");
+      const grants = choices.map(choice => {
+        const row = readExposure(db, choice.id);
+        if (!row || row.owner !== me) throw new HubProtocolError("not-found");
+        const exposure = exposureOf(row);
+        if (exposure.state !== "published" || exposure.revision !== choice.revision) throw new HubProtocolError("conflict");
+        return this.writeGrant(db, tx, ctx.requestId, owner, exposure, { kind: "person", person: selected }, days);
+      });
+      record(db, tx, grants);
+    }, { assertCurrent: () => { for (const permit of permits) permit.assertCurrent(); } });
   }
 
   /** The owner withdraws a grant (narrowing: always allowed) against the revision they saw; its rooms close. */

@@ -12,7 +12,7 @@ it("person pages project only actionable agents and resolve room IDs for current
     const view = (browser: typeof own) => rig.call(browser, "POST", path, target);
     expect((await rig.call(null, "POST", path, target)).status).toBe(401);
     expect((await view(other)).json).toEqual({ name: "Example", login: "owner", department: "Design", email: "owner@example.test",
-      self: false, fleetConnected: true, appConnected: false, agents: [] });
+      accessRequest: { owner: owner.person.key, reason: null }, self: false, fleetConnected: true, appConnected: false, agents: [] });
     expect((await view(asker)).json.agents).toEqual([{ id: exposureId, name: "Atlas" }]);
     expect((await view(own)).json.self).toBe(true);
     const room = (await rig.call(await rig.signIn("admin"), "POST", "/hub/v1/rooms", { name: "Team", people: [personKeyString(owner.person.key), personKeyString(rig.people.get("asker")!.person.key)] })).json.room.id;

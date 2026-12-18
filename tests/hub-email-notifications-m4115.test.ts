@@ -702,3 +702,19 @@ it("keeps the display name on legacy saves, sends it with the original address a
   const cleared = { ...custom, senderName: " " };
   expect((await f.configure(cleared)).senderName).toBe("");
 });
+
+it("sends the need only to the owner, and the decision back to the requester", async () => {
+  const f = await fixture();
+  await f.configure();
+  const path = "/hub/v1/access-requests";
+  const ask = await f.r.call(f.aster,"POST",path,{owner:f.roseKey,days:1,need:"Review the plan"});
+  expect(ask.status).toBe(200);
+  await f.tick();
+  expect(f.mail.received[0]).toMatchObject({to:"<rose@example.test>",text:expect.stringContaining("Review the plan")});
+  expect(f.mail.received[0]!.text).toContain(ask.json.id);
+  expect((await f.r.call(f.rose,"POST",path+"/"+ask.json.id,{action:"decline"})).status).toBe(200);
+  await f.tick(); await f.tick();
+  expect(f.mail.received).toHaveLength(2);
+  expect(f.mail.received[1]).toMatchObject({to:"<aster@example.test>",text:expect.stringContaining("declined your request")});
+  expect(f.mail.received[1]!.text).not.toContain("Review the plan");
+});
