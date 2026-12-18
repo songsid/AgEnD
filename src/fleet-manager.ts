@@ -511,6 +511,7 @@ import { createRequire as createRequireForUpdate } from "node:module";
 import { attemptDir as updateAttemptDir, ownerState, readCurrent as readUpdateJournal, type AttemptRecord as UpdateAttemptRecord, type LivenessDeps } from "./update-journal.js";
 import { acquireInstallLock, type InstallLockDeps } from "./install-lock.js";
 import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
+import { channelMetadata, type UpdateLookup } from "./forced-update-table.js";
 import { compareSemver, installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
@@ -37900,7 +37901,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Tests only: where lookUpUpdateTarget looks for npm (M-2858); unset in production (the running install, process.env). */
   private updateNpmProbe?: { deps?: import("./update-dispatch.js").DispatchDeps; env?: NodeJS.ProcessEnv };
 
-  private async lookUpUpdateTarget(currentVersion: string): Promise<{ target: string; fromChannel: boolean }> {
+  private async lookUpUpdateTarget(currentVersion: string): Promise<UpdateLookup> {
     // Both npm lookups are async: as execSync they froze the fleet event loop for
     // up to 15s each, and on a beta build BOTH ran — 30s with no WATCHDOG ping,
     // past WatchdogSec's half-interval and enough for systemd to SIGABRT the fleet
@@ -37913,11 +37914,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { npmEnvForUpdate } = await import("./update-dispatch.js");
     const npmEnv = await npmEnvForUpdate(this.updateNpmProbe?.deps, this.updateNpmProbe?.env);
     if (!npmEnv.ok) throw new Error(npmEnv.reason);
-    const npmVersion = async (spec: string): Promise<string> => {
-      const { stdout } = await execFileP("npm", ["view", spec, "version"], { timeout: 15_000, env: npmEnv.env });
-      return stdout.toString().trim();
+    const npmVersion = async (tag: ReturnType<typeof installedChannel>) => {
+      const spec = `@songsid/agend@${tag}`;
+      const { stdout } = await execFileP("npm", ["view", spec, "version", "agend", "--json"], { timeout: 15_000, env: npmEnv.env });
+      return channelMetadata(stdout.toString(), tag);
     };
-    const latest = await npmVersion("@songsid/agend");
+    const { version: latest, rules: stableRules } = await npmVersion("latest");
+    let rules = stableRules;
     let target = latest;
     let fromChannel = false;
     // The same channel rule as `agend update` (#1259): an alpha follows @alpha, any other prerelease @beta.
@@ -37925,8 +37928,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (channel !== "latest") {
       let pre = "";
       try {
-        pre = await npmVersion(`@songsid/agend@${channel}`);
-      } catch { /* no such tag */ }
+        ({ version: pre, rules } = await npmVersion(channel));
+      } catch { rules = undefined; /* no such tag */ }
       // #1926: a beta install hears about @beta only: beta users stay on the beta line after a stable ships, so
       // @latest is not their target. Taking the higher of the two made a same-core stable (2.2.0 over beta.16) the
       // target, which the same-core guard then dropped, so the newer beta.17 was never announced.
@@ -37942,7 +37945,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         fromChannel = false;
       }
     }
-    return { target, fromChannel };
+    return { target, fromChannel, ...(rules ? { rules } : {}) };
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
