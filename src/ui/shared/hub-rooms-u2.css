@@ -149,7 +149,7 @@ li.hub-settings-row, .hub-agent-rooms li { display: flex; align-items: center; j
 }
 /* Copy stays reachable beside the body instead of reserving a blank line between posts. */
 .hub-room-page .msg-person:has(+ .hub-continuation) {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-2);
+  display: grid; grid-template-columns: minmax(0, max-content) auto; justify-content: start; column-gap: var(--s-2);
 }
 .hub-room-page .msg-person:has(+ .hub-continuation) > :is(.meta, .msg-quote, .msg-reactions) { grid-column: 1 / -1; }
 .hub-room-page .msg-person:has(+ .hub-continuation) > .msg-reactions { order: 1; }
