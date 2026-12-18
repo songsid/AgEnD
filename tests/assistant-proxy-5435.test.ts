@@ -22,6 +22,23 @@ it("uses proxy priority, suffix boundaries and port-aware bypasses", () => {
   expect(() => assistantProxy(origin, { HTTPS_PROXY: "bad proxy" })).toThrow(/^proxy$/);
 });
 
+// Parse protocol records separately from diagnostics. Keep the original bytes
+// for redaction checks, including warnings and malformed lines.
+function records(output: string): unknown[] {
+  const events: unknown[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    try { events.push(JSON.parse(line)); } catch { /* non-JSON diagnostic */ }
+  }
+  return events;
+}
+
+it("ignores warning lines without accepting quoted ready text as a record", () => {
+  const warning = '(node:1) ExperimentalWarning: SQLite';
+  const diagnostic = 'debug: {"type":"ready"}';
+  expect(records([warning, diagnostic, '{"error":"refused"}'].join("\n"))).toEqual([{ error: "refused" }]);
+  expect(records([warning, '{"type":"ready"}', diagnostic].join("\r\n"))).toEqual([{ type: "ready" }]);
+});
+
 // CI exercises the source. The release check uses the same cases with the compiled entry.
 const entry = process.env.AGEND_CHECK_BUILT_ASSISTANT === "1"
   ? ["dist/connect/assistant-daemon.js"] : ["--import", "tsx", "src/connect/assistant-daemon.ts"];
@@ -33,7 +50,7 @@ function run(home: string, address: string, env: NodeJS.ProcessEnv, stdin?: stri
       timeout: 12000, killSignal: "SIGKILL",
     }, (err, stdout, stderr) => {
       if (err?.killed) reject(Error("daemon timeout"));
-      else resolve(stdout + stderr);
+      else resolve(stdout + "\n" + stderr);
     });
     child.stdin?.end(stdin);
   });
@@ -61,9 +78,12 @@ it.each(["command", "stdin-bypass", "invalid-helper-output", "ticket-command"] a
   ws.on("connection", (socket, req) => {
     legs.push("ws:" + via.has(req.socket.remotePort!));
     socket.once("message", () => {
-      if (req.headers.authorization === "Bearer " + ticket)
-        socket.send(JSON.stringify({ type: "ready", epoch, high: 0, oldest: 0 }));
-      socket.close(); // reconnect once, then the ticket route refuses
+      if (req.headers.authorization !== "Bearer " + ticket) return socket.close();
+      socket.send(JSON.stringify({ type: "ready", epoch, high: 0, oldest: 0 }));
+      // A close immediately after send can race the proxied frame. A pong
+      // proves the client processed the preceding frame before we disconnect.
+      socket.once("pong", () => socket.close()); // reconnect once, then the ticket route refuses
+      socket.ping();
     });
   });
   try {
@@ -108,8 +128,8 @@ req.end(JSON.stringify({ mode: "messages" }));
       expect(output).not.toContain(token);
       expect(output).not.toContain(ticket);
       expect(output).not.toContain("private-helper-diagnostic");
-      expect(output).toContain('"type":"ready"');
-      expect(output).toContain('"error":"credential"');
+      expect(records(output)).toContainEqual({ type: "ready", epoch, high: 0, oldest: 0 });
+      expect(records(output)).toContainEqual({ error: "credential" });
       expect(legs).toEqual(["ticket:true", "ws:true", "ticket:true"]);
       return;
     }
@@ -121,7 +141,7 @@ req.end(JSON.stringify({ mode: "messages" }));
       const output = await run(root, address, { NODE_EXTRA_CA_CERTS: cert });
       expect(legs).toEqual([]);
       expect(output).not.toContain(token);
-      expect(output).toContain('"error":"credential"');
+      expect(records(output)).toContainEqual({ error: "credential" });
       return;
     }
     writeFileSync(helper, '#!/bin/sh\necho called >> "$HOME/calls"\necho ' + token + ' >&2\necho ' + token + '\n', { mode: 0o700 });
@@ -130,15 +150,15 @@ req.end(JSON.stringify({ mode: "messages" }));
       NO_PROXY: bypass ? "127.0.0.1" : "" }, bypass ? token : undefined);
     expect(output).not.toContain(token);
     expect(output).not.toContain(ticket);
-    expect(output).toContain('"type":"ready"');
-    expect(output).toContain('"error":"refused"');
+    expect(records(output)).toContainEqual({ type: "ready", epoch, high: 0, oldest: 0 });
+    expect(records(output)).toContainEqual({ error: "refused" });
     expect(legs).toEqual(["ticket:" + !bypass, "ws:" + !bypass, "ticket:" + !bypass]);
     if (!bypass) expect(readFileSync(join(root, "calls"), "utf8")).toBe("called\ncalled\n");
     else expect(via.size).toBe(0);
     writeFileSync(helper, "#!/bin/sh\necho " + token + "\necho " + token + " >&2\nexit 1\n");
     const failed = await run(root, address, {});
     expect(failed).not.toContain(token);
-    expect(failed).toContain('"error":"credential"');
+    expect(records(failed)).toContainEqual({ error: "credential" });
     expect(legs).toHaveLength(3);
   } finally {
     for (const client of ws.clients) client.terminate();
@@ -160,7 +180,7 @@ it("rejects mixed or missing credential sources before invoking a helper", async
     const a = ["--token-command", helper], b = ["--ticket-command", helper];
     for (const args of [[], [...a, ...b], [...b, ...b], [...a, ...a], a, b]) {
       const output = await run(home, origin.origin, {}, args.length === 2 ? token : "", args);
-      expect(output).toContain('"error":"arguments"');
+      expect(records(output)).toContainEqual({ error: "arguments" });
       expect(output).not.toContain(token);
     }
     expect(existsSync(join(home, "called"))).toBe(false);
@@ -180,7 +200,7 @@ it("rejects malformed, invalid or failed ticket output without logging it", asyn
       writeFileSync(helper, "#!/bin/sh\necho '" + body + "'\necho " + secret + " >&2\nexit " + status + "\n", { mode: 0o700 });
       const output = await run(home, "https://127.0.0.1:1", {}, undefined, ["--ticket-command", helper]);
       expect(output).not.toContain(secret);
-      expect(output).toContain(status ? '"error":"credential"' : '"error":"ticket"');
+      expect(records(output)).toContainEqual({ error: status ? "credential" : "ticket" });
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30000);
