@@ -273,16 +273,16 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       continue;
     }
     if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true }); continue; }
+    // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
+    // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
+    const quotedId = m.replyTo || m.answerTo || "";
+    const quoted = quotedId ? byId.get(quotedId) : null;
     // Compare adjacent displayed posts, never labels. A status, deletion, or delegated
     // post breaks the run. Agent and app source controls remain on every post.
     const previous = byId.get(out.at(-1)?.roomMessage);
     const continues = kind === "person" && !author.via && !!author.id &&
       previous?.author?.kind === "person" && !previous.author.via && previous.author.id === author.id &&
       Number.isFinite(previous.at) && Number.isFinite(m.at) && dayKey(previous.at) === dayKey(m.at);
-    // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
-    // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
-    const quotedId = m.replyTo || m.answerTo || "";
-    const quoted = quotedId ? byId.get(quotedId) : null;
     const state = askState(askOf(m, messages)), sourceBadge = roomSource(author);
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
     const child=direct&&mine?messages.find(x=>x.answerTo===m.id&&x.author?.kind==="agent"):null;
