@@ -29,9 +29,10 @@ describe("M-4756: the HTML preview header keeps one aligned row, or gives the to
     expect(css).not.toContain("@container (max-width: 759px) {\n  .pv-html-head");
   });
   it("the measure: the toolbar's own controls against the head less the title's minimum and the other buttons; safe without a browser", () => {
-    expect(js).toContain('head.toggleAttribute("data-stack", !toolbarFits(head, el))');
+    expect(js).toContain('head.toggleAttribute("data-stack", !toolbarFits(head, el, TITLE_RESERVE_REM * rem));');
     expect(js).toMatch(/typeof ResizeObserver !== "function"\s*\|\| typeof globalThis\.getComputedStyle !== "function"\) return undefined;/);
-    expect(js).toMatch(/function toolbarFits\(head, bar\) \{[\s\S]*?pv-panel-title[\s\S]*?minWidth[\s\S]*?\n\}/);
+    expect(js).toMatch(/function toolbarFits\(head, bar, titleReserve\) \{[\s\S]*?pv-panel-title"\) \? titleReserve :[\s\S]*?\n\}/);
+    expect(css, "a stacked head keeps the title's 10rem: the measure reserves exactly that").not.toMatch(/\[data-stack\] > \.pv-panel-title/);
   });
 });
 

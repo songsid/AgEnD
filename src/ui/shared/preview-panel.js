@@ -26,18 +26,20 @@ import { drawMarkdown, TEXT_CARD_MAX } from "/assets/chat-thread.js";
 import "/assets/chat-md-strings.js";   // M-2448: the Markdown panel's own words (an older cached chat-strings.js lacks them)
 
 /**
- * M-4756: does the toolbar fit beside the title, Pages and the head's buttons? Its own width is the sum of its controls
- * (the same whether it shares the row or has its own, so the answer never flips by itself); the title counts at its
- * minimum width. A control in a dialog or out of the flow does not count.
+ * M-4756: does the toolbar fit beside the title, Pages and the head's buttons? Every input is the same whether the
+ * toolbar shares the row or has its own, so the answer never flips by itself (#5469 review): its own width is the sum
+ * of its controls and gaps; the title counts at a fixed reservation (`titleReserve` px, the CSS's 10rem), never at its
+ * current min-width. A control in a dialog or out of the flow does not count.
  */
-function toolbarFits(head, bar) {
+export const TITLE_RESERVE_REM = 10;   // = .pv-html-head > .pv-panel-title { min-width: 10rem } (app.css)
+export function toolbarFits(head, bar, titleReserve) {
   const shown = (e) => e.offsetWidth > 0 && !e.classList.contains("pv-toolbar-dialog") && getComputedStyle(e).position !== "absolute" && getComputedStyle(e).position !== "fixed";
   const gapOf = (e) => parseFloat(getComputedStyle(e).columnGap) || 0;
   const mine = [...bar.children].filter(shown);
   const need = mine.reduce((w, e) => w + e.offsetWidth, 0) + gapOf(bar) * Math.max(0, mine.length - 1);
   const hs = getComputedStyle(head);
   const others = [...head.children].filter(e => e !== bar && shown(e));
-  const taken = others.reduce((w, e) => w + (e.classList.contains("pv-panel-title") ? (parseFloat(getComputedStyle(e).minWidth) || 0) : e.offsetWidth), 0)
+  const taken = others.reduce((w, e) => w + (e.classList.contains("pv-panel-title") ? titleReserve : e.offsetWidth), 0)
     + gapOf(head) * others.length;
   return need <= head.clientWidth - (parseFloat(hs.paddingLeft) || 0) - (parseFloat(hs.paddingRight) || 0) - taken;
 }
@@ -66,17 +68,25 @@ function PreviewToolbar({ panel, open, runState, versions, views, width, reload,
   useEffect(() => { setMore(false); }, [open.key, narrow]);
   // M-4756: the toolbar shares the title row only when all of it fits there; else it takes its own row (data-stack on
   // the head). Never wrapped inside the title row: that centred the title, Pages and ✕ against a two-row toolbar.
-  const bar = useRef(null);
+  // One observer for the toolbar's life (the head's and its own size); a remeasure after each render (its controls).
+  const bar = useRef(null), fitNow = useRef(null);
   useEffect(() => {
     const el = bar.current, head = el && el.parentElement;
     if (!head || !head.classList || !head.classList.contains("pv-html-head") || typeof ResizeObserver !== "function"
       || typeof globalThis.getComputedStyle !== "function") return undefined;
-    const fit = () => { try { head.toggleAttribute("data-stack", !toolbarFits(head, el)); } catch { /* the CSS layout stands */ } };
+    const fit = () => {
+      try {
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        head.toggleAttribute("data-stack", !toolbarFits(head, el, TITLE_RESERVE_REM * rem));
+      } catch { /* the CSS layout stands */ }
+    };
+    fitNow.current = fit;
     const observer = new ResizeObserver(fit);
     observer.observe(head); observer.observe(el);
     fit();
-    return () => observer.disconnect();
-  });
+    return () => { fitNow.current = null; observer.disconnect(); };
+  }, []);
+  useEffect(() => { fitNow.current?.(); });
   const actions = html`<${feedback.PanelActions} open=${open} run=${runState} picking=${picking} dismiss=${more ? () => setMore(false) : null} />${download}`;
   return html`<div class="pv-panel-bar" ref=${bar}>
     ${narrow && picking !== undefined ? html`${views}${reload}${run}${fullscreen}

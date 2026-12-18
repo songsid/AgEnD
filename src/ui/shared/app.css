@@ -1297,11 +1297,11 @@ img.amb-p { object-fit: contain; }
    M-4756: the toolbar never wraps inside the title row — a two-row toolbar there centred the title, Pages and ✕ against
    its full height (three baselines, ⋯ alone on a row). It takes its own full row under the title instead when it does
    not fit there (preview-panel.js measures it: [data-stack]), and always below 960px, the width the secondary actions
-   fold into ⋯ at — ⋯ at the row's end. */
+   fold into ⋯ at — ⋯ at the row's end. The title keeps its 10rem when the toolbar is measured onto its own row: the
+   measure reserves exactly that, so stacking never changes what it measures (#5469 review). */
 .pv-html-head > .pv-panel-title { min-width: 10rem; }
 .pv-html-head > .pv-panel-bar { min-width: 0; padding: 0; flex-wrap: nowrap; }
 .pv-html-head[data-stack] { flex-wrap: wrap; row-gap: var(--s-2); }
-.pv-html-head[data-stack] > .pv-panel-title { min-width: 0; }
 .pv-html-head[data-stack] > .pv-panel-bar { order: 1; flex: 1 0 100%; flex-wrap: wrap; }   /* its gap unchanged: the measure holds */
 .pv-html-head[data-stack] > .pv-panel-bar > .pv-toolbar-more { margin-inline-start: auto; }
 @container (max-width: 959px) {
