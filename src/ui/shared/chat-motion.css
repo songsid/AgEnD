@@ -24,14 +24,15 @@
    (panel-chat.js puts `motion-paused` on the root then). Reduced motion: no loop. */
 
 /* The work bar: the status dot pulses in steps, and "working" has a shimmer that sweeps across the text (a translucent
-   band of the surface colour, moved by transform; the text itself never moves). The bar keeps its one height. */
+   band of the surface colour, moved by transform; the text itself never moves). The band is light (35%): the text stays
+   readable at its peak. The bar keeps its one height. */
 @keyframes wb-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @keyframes wb-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .work-bar .pulse, .chat-meta .chat-meta-dot { animation: wb-pulse 1.2s steps(6) infinite; }
 .work-bar.working .lbl { position: relative; }
 .work-bar.working .lbl::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface, #fff) 60%, transparent), transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 35%, transparent), transparent);
   transform: translateX(-100%); animation: wb-shimmer 2.4s steps(24) infinite;
 }
 :root.motion-paused .work-bar .pulse, :root.motion-paused .chat-meta .chat-meta-dot, :root.motion-paused .work-bar.working .lbl::after { animation-play-state: paused; }
@@ -67,7 +68,7 @@
 .act-block.live .act-title.act-now { position: relative; overflow: hidden; }
 .act-block.live .act-title.act-now::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface, #fff) 60%, transparent), transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 35%, transparent), transparent);
   transform: translateX(-100%); animation: wb-shimmer 2.4s steps(24) infinite;
 }
 :root.motion-paused .act-block.live .act-spin, :root.motion-paused .act-block.live .act-title.act-now::after,

@@ -86,6 +86,8 @@ describe("#5501 the work bar", () => {
     expect(motion).not.toMatch(/\.work-bar[^{]*\{[^}]*(block-size|height|padding|margin)/);
     expect(motion).toContain("@keyframes wb-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }");
     expect(motion).toContain("@keyframes wb-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }");
+    // The shimmer's band is light enough that the text stays readable at its peak (the capture review: 60% was not).
+    for (const band of motion.matchAll(/color-mix\(in srgb, var\(--surface, #fff\) (\d+)%, transparent\)/g)) expect(Number(band[1])).toBeLessThanOrEqual(35);
   });
 });
 
