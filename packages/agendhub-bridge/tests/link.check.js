@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {Link} from '../src/link.js';
+import {Journal,digest} from '../src/journal.js';
+
+const agent={id:'a',address:'local'};
+const q={messageId:'q',expiresAt:Date.now()+60000,text:'hello'};
+
+function peer(t,state='answered'){
+  const socket=new EventEmitter();
+  const journal=new Journal(':memory:');
+  const calls=[];
+  socket.close=socket.terminate=()=>socket.emit('close');
+  socket.send=raw=>{
+    const msg=JSON.parse(raw);
+    calls.push(msg);
+    let {type,agentId,requestId,payload}=msg;
+    const answer={ok:true,messageId:'q',lease:'ticket',until:Date.now()+10000};
+    if(type==='hello'){
+      type='welcome';
+      Object.assign(answer,{selectedVersion:1,agents:[{agentId:'a',accepted:true}],capabilities:payload.capabilities});
+    }else if(type==='reconcile'){
+      Object.assign(answer,{agentId:'a',more:false,outstanding:[{messageId:'q',state}]});
+    }else if(type==='authorize.request')type='authorize.result';
+    else if(type==='room.answer')type='room.answer-ack';
+    queueMicrotask(()=>socket.emit('message',JSON.stringify({type,agentId,requestId,payload:answer,v:1,linkEpoch:5})));
+  };
+  t.after(()=>{socket.close();journal.close()});
+  return {socket,journal,calls};
+}
+
+test('only an admitted delivery and a reply from that exact mailbox may produce one answer',async t=>{
+  const {socket,journal,calls}=peer(t);
+  const driver={
+    async deliver(address,question){
+      assert.equal(address,'local');
+      assert.equal(question.text,'hello');
+      assert.equal(calls.at(-1).payload.phase,'admit');
+      assert.equal(journal.pending('a').length,1);
+      return {mailbox:'m'};
+    },
+    async *replies(){
+      socket.emit('message',JSON.stringify({type:'room.ask',v:1,linkEpoch:5,agentId:'a',payload:q}));
+      yield {sender:'other',replyTo:'m',text:'wrong'};
+      yield {sender:'local',replyTo:'wrong',text:'wrong'};
+      yield {sender:'local',replyTo:'m',text:'correct'};
+      yield {sender:'local',replyTo:'m',text:'duplicate'};
+    }
+  };
+  await new Link(socket,[agent],driver,journal).start();
+  assert.deepEqual(calls.map(c=>c.type),['hello','reconcile','authorize.request','receipt','authorize.request','room.answer','receipt','agent.state']);
+  assert.equal(calls[4].payload.digest,digest('correct'));
+  assert.equal(calls[5].payload.text,'correct');
+  assert.equal(calls[6].payload.stage,'answered');
+  assert.deepEqual(journal.pending('a'),[]);
+});
+for(const state of ['admitted','delivered','answered','cancelled']){
+  test('reconnect with Hub state '+state+' never repeats a local invocation',async t=>{
+    const {socket,journal,calls}=peer(t,state);
+    journal.reserve('a','q',q.expiresAt);
+    if(state!=='admitted'){
+      journal.delivered('q','m');
+      journal.answer('a','m','held');
+    }
+    await new Link(socket,[agent],{async *replies(){}},journal).start();
+    const phases=calls.slice(2).map(c=>c.payload.phase??c.payload.stage??c.type);
+    assert.deepEqual(phases,state==='admitted'?['uncertain']:state==='delivered'?['release-answer','room.answer','answered','agent.state']:[]);
+    assert.equal(journal.pending('a').length,state==='admitted'?1:0);
+  });
+}
+
+test('a local failure after admission is uncertain and cannot resend the same input',async t=>{
+  const {socket,journal,calls}=peer(t);
+  let attempts=0;
+  const link=new Link(socket,[agent],{
+    async *replies(){},
+    async deliver(){attempts++;throw Error('lost response')}
+  },journal);
+  await link.start();
+  await link.ask('a',q);
+  assert.equal(calls.at(-1).payload.stage,'uncertain');
+  await link.ask('a',q);
+  assert.equal(attempts,1);
+  assert.equal(journal.pending('a')[0].mailbox,null);
+});
+
+test('an unaccepted agent, expired work or a refused lease never enters the mailbox',async t=>{
+  const {socket,journal}=peer(t);
+  let attempts=0;
+  const link=new Link(socket,[agent],{
+    async *replies(){},
+    async deliver(){attempts++;return {mailbox:'wrong'}}
+  },journal);
+  await link.start();
+  socket.emit('message',JSON.stringify({type:'room.ask',v:1,linkEpoch:5,agentId:'other',payload:q}));
+  await link.ask('a',{...q,expiresAt:1});
+  link.rpc=async()=>({payload:{ok:false}});
+  await link.ask('a',q);
+  assert.equal(attempts,0);
+  assert.equal(journal.pending('a').length,0);
+});

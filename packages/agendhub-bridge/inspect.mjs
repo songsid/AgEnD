@@ -1,0 +1,35 @@
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {isBuiltin} from 'node:module';
+import {posix} from 'node:path';
+
+const pkg=JSON.parse(readFileSync('package.json'));
+const lock=JSON.parse(readFileSync('package-lock.json'));
+assert.equal(pkg.name,'@songsid/agendhub-bridge');
+assert.equal(pkg.license,'MIT');
+assert.deepEqual(pkg.files,['dist','LICENSE','README.md','package.json']);
+assert.deepEqual(Object.keys(pkg.scripts).sort(),['build','inspect','test']);
+assert.deepEqual(pkg.dependencies,{ws:'8.22.0'});
+for(const field of ['optionalDependencies','devDependencies','peerDependencies','bundledDependencies','publishConfig'])assert.equal(pkg[field],undefined);
+assert.deepEqual(Object.keys(lock.packages).sort(),['','node_modules/ws']);
+const dep=lock.packages['node_modules/ws'];
+assert.equal(dep.resolved,'https://registry.npmjs.org/ws/-/ws-'+pkg.dependencies.ws+'.tgz');
+assert.match(dep.integrity,/^sha512-/);
+if(process.env.GITHUB_REF_TYPE==='tag')assert.equal(process.env.GITHUB_REF_NAME,'bridge-v'+pkg.version);
+
+const allowed=['LICENSE','README.md','package.json','dist/cli.js','dist/journal.js','dist/link.js','dist/oauth.js','dist/drivers/orca.js','dist/drivers/mail.js','dist/drivers/command.js'];
+const [packed]=JSON.parse(execFileSync('npm',['pack','--json','--ignore-scripts','--offline']));
+const tar=(...args)=>execFileSync('tar',[...args],{encoding:'utf8'});
+assert.deepEqual(tar('-tzf',packed.filename).trim().split('\n').sort(),allowed.map(f=>'package/'+f).sort());
+for(const file of allowed){
+  const body=tar('-xOzf',packed.filename,'package/'+file);
+  assert.equal(body,readFileSync(file,'utf8'));
+  if(!file.endsWith('.js'))continue;
+  assert.doesNotMatch(body,/sourceMappingURL|\b(?:require|import)\s*\(/);
+  for(const [,name] of body.matchAll(/\b(?:from|import)\s*['"]([^'"]+)['"]/g)){
+    if(isBuiltin(name)||name==='ws')continue;
+    assert(name.startsWith('.')&&allowed.includes(posix.join(posix.dirname(file),name)),name);
+  }
+}
+console.log(packed.filename);

@@ -1,0 +1,23 @@
+# AgEnD Hub bridge
+
+This Linux CLI connects a local Orca agent to a Hub room. It requires Node.js 22.13 or later, a desktop Secret Service keyring with /usr/bin/secret-tool and Orca with orchestration enabled.
+
+An admin must enable external agents under AI apps. Choose the agents when connecting, then have a room manager approve each agent. Only a direct mention in a group room sends the question, room name and sender name. The Hub cannot restrict what an agent does on your computer. Use a dedicated Orca mailbox and an agent you trust.
+
+Refresh credentials stay in the keyring. The bridge keeps pending replies in a private SQLite journal until it sees confirmation or expires the request. If delivery is uncertain, the bridge avoids sending the question twice.
+
+## Development
+
+Run npm ci --ignore-scripts, npm test, npm run build and npm run inspect from this directory. Inspection produces a local tarball and checks its contents. This package uses the MIT license.
+
+## Commands
+
+Use one dedicated terminal for each running bridge. Use the HTTPS origin of the intended Hub, without a trailing slash.
+
+```sh
+agendhub-bridge login --hub https://hub.example.org --agent "$AGENT_ADDRESS"
+agendhub-bridge run --hub https://hub.example.org
+agendhub-bridge logout --hub https://hub.example.org
+```
+
+Repeat `--agent` for more than one target. Review the names in the browser before you approve. Stop the running process before signing out. Signing out revokes the connection and removes the saved credential. A restart reconciles pending answers with the Hub.
