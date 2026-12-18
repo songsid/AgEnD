@@ -268,7 +268,7 @@ it.each([
   ["zh-TW", "重新整理 Claude (Han2) 的用量", "立即更新用量登入", "這可能會用掉少量額度。"],
 ] as const)("discloses renewal and cost on the eligible refresh button (%s)", async (lang, label, renew, cost) => {
   const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
-  const p = await mount(lang, true, INSTANCES, [a]);
+  const p = await mount(lang, false, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
   for (const attr of ["title", "aria-label"]) {
     for (const text of [label, renew, cost]) expect(button.getAttribute(attr)).toContain(text);
@@ -283,7 +283,7 @@ it.each([
   expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id, action: "renew-usage-signin" });
 });
 
-it.each([true, false])("requests renewal on eligible refresh and shows both results (compact %s)", async compact => {
+it.each([true, false])("requests renewal only in full mode and keeps compact refresh free (compact %s)", async compact => {
   const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
   const p = await mount("en", compact, INSTANCES, [a]);
   const button = p.root.querySelector(".u-account-refresh")!;
@@ -299,18 +299,35 @@ it.each([true, false])("requests renewal on eligible refresh and shows both resu
   expect(button.hasAttribute("disabled")).toBe(true);
   expect(p.root.querySelector(".u-account-result")?.textContent).toBe("Updating…");
   release(); await settle(20);
-  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, { id: "claude:Han2", action: "renew-usage-signin" }]]);
+  expect(calls).toEqual([[`/ui/accounts/usage-refresh?keys=${USAGE_KEYS_GENERATION}`, compact ? { id: a.id } : { id: a.id, action: "renew-usage-signin" }]]);
+  for (const attr of ["title", "aria-label"]) {
+    expect(button.getAttribute(attr)?.includes("quota")).toBe(!compact);
+    expect(button.getAttribute(attr)?.includes("Renew usage sign-in")).toBe(!compact);
+  }
   expect(!!rowOf(p, "Han2")).toBe(compact);
   const result = p.root.querySelector(".u-account-result")!;
   expect(result.querySelector("button")).toBeFalsy();
   expect(result.textContent).toContain("No new usage reading.");
-  expect(result.textContent).toContain("Renewal is still pending");
+  expect(result.textContent?.includes("Renewal is still pending")).toBe(!compact);
 });
 
-it.each([true, false])("keeps brief renewal feedback on the right account across other presses and stale polls (compact %s)", async compact => {
+it("keeps a compact account free even after its individual card expands", async () => {
+  const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true };
+  const p = await mount("en", true, INSTANCES, [a]);
+  fire(rowOf(p, a.profile!).querySelector(".u-crow-open"), "click");
+  await settle(20);
+  const button = p.root.querySelector(".u-provider .u-account-refresh")!;
+  expect(button.getAttribute("title")).not.toContain("quota");
+  const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ providers: [a] }) }));
+  (globalThis as any).fetch = post;
+  fire(button, "click"); await settle(20);
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({ id: a.id });
+});
+
+it("keeps brief renewal feedback on the right account across other presses and stale polls", async () => {
   const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true }, b = PROVIDERS[2]!;
   const intervals = vi.spyOn(globalThis, "setInterval");
-  const p = await mount("en", compact, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
+  const p = await mount("en", false, INSTANCES, [a, b]).catch(error => { intervals.mockRestore(); throw error; });
   const tick = intervals.mock.calls.find(([, ms]) => ms === 60_000)?.[0] as () => void;
   intervals.mockRestore();
   const posts: unknown[] = [];
@@ -381,21 +398,21 @@ it("keeps the add sign-in note in the last account’s info bubble only", async 
   expect(p.root.querySelectorAll(".u-signin-advice")).toHaveLength(1);
 });
 
-it.each([true, false])("keeps the last usage sign-in meters and offers renewal without an add prompt (compact %s)", async compact => {
+it.each([true, false])("keeps the last usage sign-in meters and offers renewal only in full mode (compact %s)", async compact => {
   const row = { ...PROVIDERS[1]!, noAgents: true, via: "usage-signin", canRenewUsageSignin: true,
     stale: true, staleCause: "transient", cachedAt: new Date().toISOString() };
   const p = await mount("zh-TW", compact, [], [row]);
   expect(p.root.textContent).toContain("60%");
-  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("額度");
+  expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")?.includes("額度")).toBe(!compact);
   expect(p.root.textContent).not.toContain("新增用量登入");
   expect(p.root.textContent).not.toContain("還沒有讀數");
 });
 
-it.each([true, false])("replaces the no-meters hint from the renewal response without a poll (compact %s)", async compact => {
+it("replaces the no-meters hint from the renewal response without a poll", async () => {
   const a = { ...PROVIDERS[1]!, canRenewUsageSignin: true, metrics: [], hint: "Saved credentials have no subscription meters.", read: { source: "none", result: "empty" } };
-  const p = await mount("en", compact, INSTANCES, [a]);
+  const p = await mount("en", false, INSTANCES, [a]);
   expect(p.root.querySelector(".u-read-details")).toBeNull();
-  expect(p.root.textContent).toContain(compact ? "no data" : "no subscription meters");
+  expect(p.root.textContent).toContain("no subscription meters");
   expect(p.root.querySelector(".u-account-refresh")?.getAttribute("title")).toContain("quota");
   const post = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({
     providers: [{ ...PROVIDERS[1]!, via: "usage-signin", plan: "Team" }], result: "renewed", updated: true,

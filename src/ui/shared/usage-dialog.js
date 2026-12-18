@@ -665,7 +665,7 @@ export function UsageBody({ owner }) {
   };
   const refresh = p => {
     if (!showReports || !p.id) return null;
-    const renew = renewable(p) && t("usagePanel.cost") !== "usagePanel.cost" && t("usagePanel.renew") !== "usagePanel.renew";
+    const renew = !compact && renewable(p) && t("usagePanel.cost") !== "usagePanel.cost" && t("usagePanel.renew") !== "usagePanel.renew";
     const refreshLabel = recordOnly(p) ? t("usagePanel.checkRecord").replace("{account}", () => p.name)
       : tn("usageRefreshAccount", { account: p.name });
     const label = renew ? [refreshLabel, t("usagePanel.renew"), t("usagePanel.cost")].join(" · ") : refreshLabel;
@@ -678,19 +678,20 @@ export function UsageBody({ owner }) {
     ${outcome(p)}`;
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
+    const renewal = !compact && status?.renewal;
     if (p.usageSigninMismatch) {
       const time = p.metrics?.length && p.hintI18n?.key?.startsWith("usage.hint.statusline_token_") && readingTime(p.observedAt);
       const progress = status && ["view.usageRefreshing", "usagePanel.inProgress", "usagePanel.wait", "usagePanel.waitOne"].includes(status.message);
       return html`<div class="u-account-result note" role="status">
-        ${status?.renewal && t(status.renewal)}
+        ${renewal && t(renewal)}
         ${progress ? t(status.message, status.value) + " " : ""}${t("usagePanel.mismatch")}
         ${time ? t("usagePanel.agentReading", time) : ""}
       </div>`;
     }
     if (!status) return null;
-    if (!status.message && !status.renewal) return null;
+    if (!status.message && !renewal) return null;
     return html`<div class="u-account-result note" role="status">
-      ${status.renewal ? t(status.renewal) + " " : ""}${status.message && t(status.message, status.value)}
+      ${renewal ? t(renewal) + " " : ""}${status.message && t(status.message, status.value)}
     </div>`;
   };
   const ordered = (providers) => {

@@ -320,11 +320,39 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
   });
 
+  it.skipIf(process.platform === "darwin")("projects a new bound agent reading over saved sign-in meters on a cache hit", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const r = rig(44);
+    const file = join(r.home, "instances", "agent1", "statusline.json");
+    const statusline = readFileSync(file);
+    rmSync(file);
+    mkdirSync(join(r.home, "credential-profiles", "claude-code", "work"), { recursive: true });
+    login(r.usageDir, { expiresAt: NOW + H });
+    const service = stubApi(api(100));
+    setUsageSigninStatusRunnerForTests(async () => ({ code: 1 }));
+    setUsageFetcherForTests(() => fetchAllUsage(undefined, "claude:work"));
+    const first = (await getUsageSnapshot(true)).providers[0]!;
+    expect(meters(first)).toContain("Fable (weekly) 7");
+    vi.setSystemTime(NOW + H);
+    const saved = (await getUsageSnapshot(true)).providers[0]!;
+    expect(saved.stale).toBe(true);
+    expect(meters(saved)).toContain("Weekly 100");
+    writeFileSync(file, statusline);
+    utimesSync(file, new Date(), new Date());
+    const row = (await getUsageSnapshot()).providers[0]!;
+    expect(row.read?.source).toBe("statusline");
+    expect(meters(row)).toEqual(["Session 12", "Weekly 44"]);
+    expect(row.plan ?? null).toBeNull();
+    expect(row.stale).toBeFalsy();
+    expect(row.via).toBeUndefined();
+    expect(service).toHaveBeenCalledOnce();
+  });
+
   it.skipIf(process.platform === "darwin")("keeps a host-only account's last service reading while renewal is pending, only for the same grant", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     const r = rig();
     rmSync(join(r.home, "instances"), { recursive: true });
-    login(r.usageDir, { expiresAt: NOW + H });
+    login(r.usageDir, { expiresAt: NOW + H, endsAt: NOW + 2 * H });
     const service = stubApi(api(100));
     setUsageSigninStatusRunnerForTests(async () => ({ code: 1 }));
     mkdirSync(join(r.home, "credential-profiles", "claude-code", "work"), { recursive: true });
@@ -348,6 +376,9 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     rememberSeat("work", "different");
     expect((await getUsageSnapshot()).providers[0]!.metrics).toEqual([]);
     rememberSeat("work", "unknown");
+    vi.setSystemTime(NOW + 2 * H);
+    expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
+    vi.setSystemTime(NOW + H);
     login(r.usageDir, { access: "replacement", expiresAt: NOW });
     expect((await getUsageSnapshot(true)).providers[0]!.metrics).toEqual([]);
     rmSync(join(r.usageDir, ".credentials.json"));
