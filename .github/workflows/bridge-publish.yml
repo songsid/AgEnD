@@ -1,0 +1,47 @@
+name: Publish AgEnD Hub bridge
+on:
+  push:
+    tags: ['bridge-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    environment: bridge-release
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/agendhub-bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - run: npm run inspect
+      # The environment requires release approval. Only this step sees the
+      # granular npm token scoped to @songsid/agendhub-bridge.
+      - name: Publish the inspected tarball
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.BRIDGE_NPM_TOKEN }}
+        run: |
+          set -eu
+          test -n "$NODE_AUTH_TOKEN"
+          version=$(node -p 'require("./package.json").version')
+          test "$GITHUB_REF_NAME" = "bridge-v$version"
+          case "$version" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          npm publish "songsid-agendhub-bridge-$version.tgz" --access public --provenance --ignore-scripts --tag "$tag"
