@@ -111,3 +111,4 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-person-page .hub-row-text h2 { font-size: var(--fs-lg); margin: 0; }
 .hub-person-connections { display: flex; gap: var(--s-2); align-items: center; }
 .hub-person-connections { flex-wrap: wrap; margin-top: var(--s-3); }
+.hub-access-need { white-space: pre-wrap; overflow-wrap: anywhere; }

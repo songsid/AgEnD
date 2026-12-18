@@ -3,10 +3,11 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { personFromString, type HubCore } from "../http/core.js";
 import { personKeyString } from "../identity.js";
-import { exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
+import { accessNote, accessPerson, expireAccess, type AccessRow } from "../access-requests.js";
+import { grantApplies, exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
 import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
-import { defaultSenderName, renderNotice } from "./notice.js";
+import { defaultSenderName, line, renderNotice } from "./notice.js";
 import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
 
 type Kind = typeof kinds[number];
@@ -51,6 +52,13 @@ function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "fol
 function sameSettings(a: SettingsRow, b: SettingsRow) {
   return a.enabled === b.enabled && a.config === b.config && a.credential === b.credential;
 }
+// Some text-only mail clients make links automatically. Break schemes, host labels
+// and address separators in user text, leaving the Hub's own request URL intact.
+function mailText(value: string) {
+  return line(value, value.length).replace(/([a-z][a-z0-9+.-]*):(?=\S)/gi, "$1[:]")
+    .replace(/[.．｡](?=[\p{L}\p{N}-])/gu, "[.]").replaceAll("@", "[@]");
+}
+
 export class HubEmail {
   private readonly passwordKey: Buffer;
   private readonly unsubscribeKey: Buffer;
@@ -324,6 +332,64 @@ export class HubEmail {
     catch { if (!this.stopped) this.core.deps.log?.("warn", "Hub email queue could not be processed"); }
     finally { this.active = undefined; }
   }
+  /** Person requests are transactional mail, independent of room unread markers.
+   * The state in the WHERE clause makes an in-flight send unable to clear the next decision. */
+  private async sendAccess(row: SettingsRow, event: AccessRow) {
+    const incoming = event.state === "pending";
+    const person = incoming ? event.owner : event.requester;
+    const peer = incoming ? event.requester : event.owner;
+    const finish = (retry = false) => this.core.atomic(db => {
+      const due = retry && event.attempts + 1 < maxAttempts ? this.core.now() + cooldown : null;
+      db.prepare("UPDATE hub_access_requests SET mail_due=?,attempts=attempts+1 WHERE id=? AND state=?")
+        .run(due,event.id,event.state);
+    });
+    try {
+      const to = await this.recipient(person);
+      if (!to || !await this.core.eligibleOrUnavailable(personFromString(peer))) return finish();
+      const checks = new Map<string, Fence>();
+      const asker = personFromString(event.requester);
+      for (const id of JSON.parse(event.grants) as string[]) {
+        const grant = this.core.atomic(db => readDirectAccess(db,id));
+        if (!grant) continue;
+        try {
+          checks.set(id,await this.core.exposureGrant(grant.exposure_id,id,asker,{requestId:randomUUID(),current:()=>!this.stopped}));
+        } catch (e) {
+          if (!(e instanceof HubProtocolError && ["denied","revoked","not-found"].includes(e.code))) throw e;
+        }
+      }
+      if (this.stopped) return;
+      const cfg = configured(row);
+      const message = this.core.atomic(db => {
+        if (!sameSettings(row,settings(db))) throw new HubProtocolError("unavailable");
+        const p = prefs(db,person);
+        if (!p.enabled || !db.prepare("SELECT 1 FROM hub_access_requests WHERE id=? AND state=? AND mail_due IS NOT NULL")
+          .get(event.id,event.state) || (incoming && event.expires <= this.core.now())) return;
+        const names: string[] = [];
+        for (const [id,permit] of checks) {
+          permit.assertCurrent();
+          const g = readDirectAccess(db,id), e = g && readExposure(db,g.exposure_id);
+          if (g && e && e.owner === peer && exposureOf(e).state === "published" &&
+              grantApplies(grantOf(g),exposureOf(e),asker,this.core.now())) names.push(line(e.display_name));
+        }
+        const profile = accessPerson(db,peer);
+        if (!profile || (event.state === "allowed" && !names.length)) return;
+        const who = line(profile.name || profile.login);
+        const zh = (cfg.language === "follow" ? p.lang : cfg.language) === "zh-TW";
+        const subject = zh ? "開通申請" : "Access requests";
+        const summary = incoming
+          ? zh ? `${who} 申請開通 ${event.days} 天。` : `${who} asked for access for ${event.days} ${event.days === 1 ? "day" : "days"}.`
+          : event.state === "declined"
+            ? zh ? `${who} 拒絕了你的申請。` : `${who} declined your request.`
+            : zh ? `${who} 已開通 ${names.join("、")} 的提問權限。` : `${who} allowed access to ${names.join(", ")}.`;
+        const link = new URL("/ui/hub?view=notices&request=" + event.id,this.core.deps.config.webOrigin);
+        const text = [summary, ...(incoming ? [mailText(accessNote(this.core,event))] : []), link.href].join("\n\n");
+        return { to, subject, text };
+      });
+      if (message) await this.send(row,cfg,message);
+      finish();
+    } catch { finish(true); }
+  }
+
   private async drain() {
     const now = this.core.now();
     const { row, people } = this.core.atomic(db => {
@@ -337,6 +403,16 @@ export class HubEmail {
         WHERE q.at<=? AND COALESCE(d.next_at,0)<=? GROUP BY q.person ORDER BY oldest LIMIT 20`).all(now - wait, now) as { person: string }[];
       return { row, people };
     });
+    if (row.enabled) {
+      const due = this.core.atomic(db => {
+        expireAccess(db,now);
+        return db.prepare("SELECT * FROM hub_access_requests WHERE mail_due<=? ORDER BY mail_due LIMIT 20").all(now) as AccessRow[];
+      });
+      for (const event of due) {
+        if (this.stopped) break;
+        await this.sendAccess(row,event);
+      }
+    }
     for (const { person } of people) {
       if (this.stopped || !sameSettings(row, this.core.atomic(settings))) break;
       await this.sendPerson(person, row);
