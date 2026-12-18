@@ -133,3 +133,127 @@ it("a late onStart callback cannot restore readiness or emit started after the r
   expect(a.connectionEvidence()).toMatchObject({ ready: false, stopped: true }); expect(started).not.toHaveBeenCalled();
   release(); await a.stop();
 });
+
+it("#5444 keeps full-text keyboards local to each Fleet topic and removes a cleared list", async () => {
+  const r = await rig(), a = r.make(), fm = new FleetManager(r.root);
+  const primary = { id: "fixture", type: "telegram", group_id: String(GROUP) };
+  fm.fleetConfig = { channel: primary, channels: [primary, { id: "other", type: "telegram", group_id: "-100456" }],
+    teams: { Ops: { members: ["one", "two"] } }, instances: {
+      one: { topic_id: "11", channel_id: "fixture" }, two: { topic_id: "22", channel_id: "fixture" },
+      elsewhere: { topic_id: "11", channel_id: "other" }, general: { topic_id: "1", general_topic: true, channel_id: "fixture" },
+    } } as never;
+  fm.routing.rebuild(fm.fleetConfig);
+  fm.adapters.set(a.id, a);
+  (fm as any).bindQuickReplies(a, a.id);
+  const set = (key: string, list: string[]) => expect(fm.webPrefs.updateReplies(key, list).ok).toBe(true);
+  const full = "Please send the complete list of changes from the past week.";
+  set("team:Ops", ["B"]); set("agent:one", [full, "Another"]); set("agent:elsewhere", ["private"]); set("agent:general", ["General"]);
+  const send = async (threadId?: string, chatId = String(GROUP)) => {
+    await a.sendText(chatId, "hello", { threadId });
+    return r.calls.at(-1)!.body;
+  };
+  expect(await send("11")).toMatchObject({ message_thread_id: 11, reply_markup: { keyboard: [[{ text: full }], [{ text: "Another" }]] } });
+  const received = vi.fn();
+  a.on("message", received);
+  await a.getBot().init();
+  const tap = update(90, full);
+  await a.getBot().handleUpdate({ ...tap, message: { ...tap.message, message_thread_id: 11, is_topic_message: true } } as never);
+  expect(received).toHaveBeenCalledWith(expect.objectContaining({
+    userId: String(USER), threadId: "11", text: full, humanOrigin: expect.objectContaining({ ingress: "message" }),
+  }));
+  expect((await send("22")).reply_markup.keyboard).toEqual([[{ text: "B" }]]);
+  expect((await send("1")).reply_markup.keyboard).toEqual([[{ text: "General" }]]);
+  expect(await send("11", "-100456")).not.toHaveProperty("reply_markup");
+  expect(await send(undefined, "123")).not.toHaveProperty("reply_markup");
+  expect(await send("33")).not.toHaveProperty("reply_markup");
+  set("agent:one", ["edited"]);
+  await a.sendText(String(GROUP), "choose", { threadId: "11", replyButtons: [{ id: "yes", label: "Yes" }] });
+  expect(r.calls.at(-1)!.body.reply_markup).toHaveProperty("inline_keyboard");
+  expect((await send("11")).reply_markup.keyboard).toEqual([[{ text: "edited" }]]);
+  set("team:Ops", []);
+  expect((await send("22")).reply_markup).toEqual({ remove_keyboard: true });
+  expect(await send("22")).not.toHaveProperty("reply_markup");
+  expect((await send("11")).reply_markup.keyboard).toEqual([[{ text: "edited" }]]);
+  fm.adapters.clear();
+  expect(await send("11")).not.toHaveProperty("reply_markup");
+});
+
+it("#5444 synchronizes each topic on the first eligible send after restart, including offline clears", async () => {
+  const r = await rig(), before = r.make(), chat = String(GROUP);
+  before.topicReplies = () => ["old"];
+  await before.sendText(chat, "before", { threadId: "11" });
+  expect(r.calls.at(-1)!.body.reply_markup.keyboard).toEqual([[{ text: "old" }]]);
+  await before.stop();
+  const after = r.make();
+  let list: string[] = [];
+  after.topicReplies = (_, topic) => topic === "22" ? ["current"] : list;
+  const send = async (threadId: string) => {
+    await after.sendText(chat, "after", { threadId });
+    return r.calls.at(-1)!.body.reply_markup;
+  };
+  await after.sendText(chat, "choose", { threadId: "11", replyButtons: [{ id: "ok", label: "OK" }] });
+  expect(r.calls.at(-1)!.body.reply_markup).toHaveProperty("inline_keyboard");
+  expect(await send("11")).toEqual({ remove_keyboard: true });
+  expect(await send("11")).toBeUndefined();
+  expect(await send("22")).toMatchObject({ keyboard: [[{ text: "current" }]] });
+  expect(await send("33")).toEqual({ remove_keyboard: true });
+  list = ["new"];
+  expect(await send("11")).toMatchObject({ keyboard: [[{ text: "new" }]] });
+  list = [];
+  expect(await send("11")).toEqual({ remove_keyboard: true });
+});
+
+it.each(["late removal", "lost install response", "in-flight install"])(
+  "#5444 does not reuse an unproven keyboard removal after %s", async scenario => {
+    const r = await rig(), a = r.make();
+    let list: string[] = [];
+    a.topicReplies = () => list;
+    const send = () => a.sendText(String(GROUP), "message", { threadId: "11" });
+    const api = a.getBot().api;
+    const real = api.sendMessage.bind(api);
+    const transport = vi.spyOn(api, "sendMessage");
+    let release!: () => void, received!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const accepted = new Promise<void>(resolve => { received = resolve; });
+    const delayResponse = () => transport.mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      received();
+      await hold;
+      return result;
+    });
+    if (scenario === "late removal") {
+      delayResponse();
+      const removing = send();
+      await accepted;
+      list = ["B"];
+      await send();
+      release();
+      await removing;
+    } else {
+      await send();
+      list = ["B"];
+      if (scenario === "lost install response") {
+        transport.mockImplementationOnce(async (...args) => {
+          await real(...args);
+          throw new Error("lost response");
+        });
+        await expect(send()).rejects.toThrow("lost response");
+        expect(transport).toHaveBeenCalledTimes(2);
+      } else {
+        delayResponse();
+        const installing = send();
+        await accepted;
+        list = [];
+        await send();
+        expect(r.calls.at(-1)!.body.reply_markup).toEqual({ remove_keyboard: true });
+        release();
+        await installing;
+      }
+    }
+    expect(r.calls[1].body.reply_markup.keyboard).toEqual([[{ text: "B" }]]);
+    list = [];
+    await send();
+    expect(r.calls.at(-1)!.body.reply_markup).toEqual({ remove_keyboard: true });
+    await send();
+    expect(r.calls.at(-1)!.body).not.toHaveProperty("reply_markup");
+  });

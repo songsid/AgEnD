@@ -82,6 +82,7 @@ const EXPECTED: Record<string, Row> = {
   start: { fleet: refuse("classic.topic_bound"), general: refuse("classic.topic_bound"), classic: refuse("classic.already_active"), none: ALL },
   stop: classicOnly(CLASSIC_ADMIN, NO_AGENT),                                             // was: anyone (Discord; "the guild allowlist is the boundary"). Telegram always needed a ClassicBot admin — and ONLY that, not a fleet admin
   chat: classicOnly(ALL, NO_AGENT_START),
+  q: { general: ALL, fleet: ALL, classic: NO_AGENT, none: NO_AGENT },
   load: classicOnly(CLASSIC_ADMIN, NO_AGENT_START),                                       // unchanged: ClassicBot admins only
   pause: agentChannels(FLEET_ADMIN, CHANNEL_ADMIN_IN_CLASSIC, NO_AGENT),                  // Discord, in a ClassicBot channel: was classic admin only (a fleet admin was refused). Telegram still is.
   wake: agentChannels(FLEET_ADMIN, CHANNEL_ADMIN_IN_CLASSIC, NO_AGENT),
@@ -178,6 +179,7 @@ async function rig(opts: { primaryMode?: "open" | "locked"; ownerGone?: boolean;
   anyFm.handleClassicStartSlash = marks("start");
   anyFm.handleClassicStop = async () => { reached.push("stop"); return "ok:stop"; };
   anyFm.handlePauseWakeSlash = async (data: { command: string; respond(text: string): Promise<unknown> }) => { reached.push(data.command); await data.respond(`ok:${data.command}`); };
+  anyFm.handleQuickReplySlash = marks("q");
   anyFm.handleSlashSave = marks("save");
   anyFm.handleModelSlash = marks("model");
   anyFm.handleBackendSlash = marks("backend");
@@ -580,4 +582,38 @@ describe("/collab acts in the scope that was authorized (a channel in both the C
     await r.emit("discord", "collab", "fleetAdmin", "classic");
     expect(r.collab).toEqual({ fleet: [], classic: ["classic-1", "classic-1"] });      // once per admin
   });
+});
+
+it("#5444 /q resolves current choices for authorized speakers and delivers the full text through normal ingress", async () => {
+  const { fm } = await rig({ primaryMode: "locked" });
+  const adapter = fm.adapters.get("discord")!;
+  const choices = adapter.suggestReplies!;
+  const full = "A".repeat(2000);
+  expect(fm.webPrefs.updateReplies("agent:worker", [full]).ok).toBe(true);
+  expect(choices("G1", "T1", "stranger")).toEqual([]);
+  expect(choices("G2", "T1", "admin")).toEqual([]);
+  expect(choices("G1", "C1", "admin")).toEqual([]);
+  expect(fm.adapters.get("second")!.suggestReplies!("G2", "T1", "ops")).toEqual([]);
+  const [choice] = choices("G1", "T1", "admin");
+  expect(choice.name).toContain("A".repeat(40));
+  expect(choice.value.length).toBeLessThanOrEqual(100);
+  const receive = vi.fn(), respond = vi.fn(async () => "msg");
+  const f = fm as any;
+  delete f.handleQuickReplySlash; // Use the real handler instead of the command-table probe.
+  f.handleInboundMessage = receive;
+  const send = (message: string) => f.dispatchSlash({ command: "q", channelId: "T1", guildId: "G1", userId: "admin",
+    username: "Pat", options: { message }, respond, humanOrigin: { event_id: "123" } }, "discord", adapter);
+  await send("arbitrary text");
+  expect(receive).not.toHaveBeenCalled();
+  await send(choice.value);
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ source: "discord", adapterId: "discord", chatId: "G1",
+    threadId: "T1", userId: "admin", messageId: "msg", text: full, humanOrigin: { event_id: "123" } }));
+  respond.mockImplementationOnce(async () => { fm.webPrefs.updateReplies("agent:worker", ["updated"]); return "msg"; });
+  await send(choice.value);
+  await send(choice.value);
+  expect(receive).toHaveBeenCalledTimes(1);
+  expect(respond).toHaveBeenLastCalledWith(t("slash.q_current"));
+  expect(choices("G1", "T1", "admin")[0].name).toContain("updated");
+  fm.adapters.delete("discord");
+  expect(choices("G1", "T1", "admin")).toEqual([]);
 });

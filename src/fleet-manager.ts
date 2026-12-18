@@ -13817,7 +13817,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }, () => { this.deliveryOutbox?.markHumanReceiptUncertain(meta.human_receipt_id, instanceName); },
       // Resolve again at the actual write: a queued message can outlive a settings change.
       () => meta.human_web_chat === "1" && meta.source === "web" && meta.web_guest !== "1"
-        && !this.webPrefs.quickReplies(instanceName, instanceTeams(this.fleetConfig?.teams, instanceName)).length);
+        && !this.savedReplies(instanceName).length);
       return { ...payload, meta: { ...meta, human_prepare_token: token } };
     }
     const wire = daemon.humanReceiptWire(String(payload.content ?? ""), meta, String(payload.type));
@@ -14084,6 +14084,58 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * The door, the table and the start of the command run in one synchronous stretch (#1399 review): no await between
    * the check and the act, so the channel's instance cannot be rebound to another bot in between.
    */
+  private savedReplies(name: string): string[] {
+    return this.webPrefs.quickReplies(name, instanceTeams(this.fleetConfig?.teams, name));
+  }
+
+  private bindQuickReplies(adapter: ChannelAdapter, adapterId: string): void {
+    const current = () => this.adapters.get(adapterId) === adapter;
+    if (adapter.type === "telegram") {
+      adapter.topicReplies = (chatId, threadId) => {
+        if (!current() || String(this.getChannelConfig(adapterId)?.group_id) !== chatId) return;
+        const target = this.routing.resolveAll(threadId).find(r => r.kind !== "classic"
+          && this.getInstanceAdapterId(r.name) === adapterId);
+        if (target) return this.savedReplies(target.name);
+      };
+    } else if (adapter.type === "discord") {
+      adapter.suggestReplies = (guildId, channelId, userId) => {
+        if (!current()) return [];
+        const door = this.slashDoor({ command: "q", guildId, channelId, userId }, adapterId);
+        if (!("scope" in door) || (door.scope !== "fleet" && door.scope !== "general")) return [];
+        return this.quickReplyChoices(adapterId, channelId, userId).map(({ name, value }) => ({ name, value }));
+      };
+    }
+  }
+
+  private quickReplyChoices(adapterId: string, channelId: string, userId: string) {
+    const target = this.routing.resolve(channelId);
+    if (!target || target.kind === "classic" || this.getInstanceAdapterId(target.name) !== adapterId) return [];
+    // Discord choice values are limited to 100 characters. Bind the selection to
+    // the text and destination so a stale index cannot send a replacement message.
+    return this.savedReplies(target.name).map((text, i) => ({
+      name: (i + 1) + ". " + Array.from(text.replace(/\s+/g, " ")).slice(0, 40).join(""),
+      value: createHash("sha256").update(JSON.stringify([adapterId, channelId, userId, target.name, text])).digest("hex"),
+      text,
+    }));
+  }
+
+  private async handleQuickReplySlash(data: ClassicStartSlashData, adapterId: string, adapter: ChannelAdapter): Promise<void> {
+    const choice = () => this.quickReplyChoices(adapterId, data.channelId, data.userId)
+      .find(item => item.value === data.options?.message);
+    if (!choice()) { await data.respond(t("slash.q_current")); return; }
+    const status = this.resolveStatusEmojisFor(this.routing.resolve(data.channelId)!.name, adapterId, adapter);
+    const messageId = await data.respond(textForm(status.platform, status.received));
+    const door = this.slashDoor(data, adapterId);
+    const item = this.adapters.get(adapterId) === adapter && "scope" in door
+      && (door.scope === "fleet" || door.scope === "general") && choice();
+    if (!item) { await data.respond(t("slash.q_current")); return; }
+    await this.handleInboundMessage({
+      source: "discord", adapterId, chatId: data.guildId!, threadId: data.channelId,
+      messageId: messageId ?? "", userId: data.userId, username: data.username ?? data.userId,
+      text: item.text, timestamp: new Date(), humanOrigin: data.humanOrigin,
+    });
+  }
+
   private async dispatchSlash(slash: ClassicStartSlashData, adapterId: string, adapter: ChannelAdapter): Promise<void> {
     return withSpawnHoldReply(text => slash.respond(text), () => this.dispatchSlashCore(slash, adapterId, adapter));
   }
@@ -14151,6 +14203,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await data.respond(reply);
     } else if (data.command === "pause" || data.command === "wake") {
       await this.handlePauseWakeSlash(data, adapterId);
+    } else if (data.command === "q") {
+      await this.handleQuickReplySlash(data, adapterId, adapter);
     } else if (data.command === "chat") {
       const text = data.text ?? "";
       if (!text) { await data.respond(t("chat.usage")); return; }
@@ -14310,7 +14364,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * The door every Discord slash command goes through (src/slash-authz.ts has the rule and the reasoning): the scope
    * it lets the command into, or the reply that refuses it. Synchronous, so the dispatch acts on what it judged.
    */
-  private slashDoor(data: ClassicStartSlashData, adapterId: string): { scope: CommandScope } | { refusal: string } {
+  private slashDoor(data: Pick<ClassicStartSlashData, "command" | "channelId" | "guildId" | "userId" | "options">, adapterId: string): { scope: CommandScope } | { refusal: string } {
     const channelId = data.channelId;
     const classic = !!this.classicChannels?.isClassicChannel(channelId, adapterId);
     const fleetTarget = classic ? undefined : this.routing.resolve(channelId);
@@ -18911,6 +18965,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.worlds.set(adapterId, world);
     (this.adapters as Map<string, ChannelAdapter>).set(adapterId, adapter);
     this.bindAdapterHealth(adapter, adapterId);
+    this.bindQuickReplies(adapter, adapterId);
     const isCurrentAdapter = (): boolean => this.adapters.get(adapterId) === adapter;
 
     adapter.on("message", safeHandler(async (msg: InboundMessage) => {
@@ -19062,6 +19117,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.worlds.set(adapterId, world);
     (this.adapters as Map<string, ChannelAdapter>).set(adapterId, adapter);
     this.bindAdapterHealth(adapter, adapterId);
+    this.bindQuickReplies(adapter, adapterId);
     const isCurrentAdapter = (): boolean => this.adapters.get(adapterId) === adapter;
 
     // Wire up event handlers (same as primary, routes through shared handleInboundMessage)
