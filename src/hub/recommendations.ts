@@ -5,7 +5,7 @@ import { compareSemver, isExactVersion } from "../update-check.js";
 import { validated, HubProtocolError } from "./validation.js";
 import { createPublishedVersionLookup } from "./published-version.js";
 import { HUB_RECOMMENDATION_CAPABILITY, recommendationAckSchema, type HubRecommendationAck } from "./recommendation-model.js";
-import type { HubCore } from "./http/core.js";
+import { withHubOperation, type HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
 import type { HubLinkContext } from "./server.js";
 import type { HubFleetVersions } from "./fleet-versions.js";
@@ -114,7 +114,7 @@ export class HubVersionRecommendations {
   private wake(): void {
     if (this.closed) return;
     if (this.flushing) { this.dirty = true; return; }
-    clearTimeout(this.timer); this.timer = undefined; void this.flush();
+    clearTimeout(this.timer); this.timer = undefined; void withHubOperation("hub.queue.recommendations", () => this.flush());
   }
   private async flush(): Promise<void> {
     if (this.flushing || this.closed) return; this.flushing = true;

@@ -83,7 +83,7 @@ async function get(fm: any, path: string, method = "GET", authorized = true, hea
   });
 }
 
-async function heldBoot(holdListen = false, guests = false) {
+async function heldBoot(holdListen = false, guests = false, fixedLink = false) {
   const dir = mkdtempSync(join(tmpdir(), "early-dashboard-2398-"));
   vi.stubEnv("AGEND_HOME", dir); vi.stubEnv("HOME", dir);
   const general = join(dir, "workspaces/general"), worker = join(dir, "workspaces/worker");
@@ -95,7 +95,11 @@ async function heldBoot(holdListen = false, guests = false) {
     concurrency: 2
     stagger_delay_ms: 0
 web:
-  preview: false
+  preview: false${fixedLink ? `
+  public_link:
+    hostname: dashboard.example.com
+    tunnel_token_env: AGEND_CLOUDFLARE_TUNNEL_TOKEN
+    auto_open: true` : ""}
   guests:
     enabled: ${guests}
 channel:
@@ -112,7 +116,10 @@ instances:
     working_directory: ${worker}
     topic_id: 2
   paused:
-    working_directory: ${dir}/workspaces/paused
+    working_directory: ${dir}/workspaces/paused${fixedLink ? Array.from({ length: 86 }, (_, i) => `
+  agent${i}:
+    working_directory: ${dir}/workspaces/agent${i}
+    topic_id: ${i + 10}`).join("") : ""}
 `);
   // Mint on disk before constructing/booting the fleet: this is a returning cookie, not a new login during boot.
   const guestSession = guests ? new WebSessionStore({ dataDir: dir }).create({ tier: "guest", surface: "local",
@@ -133,7 +140,21 @@ instances:
     "refreshAllGuestRooms", "startNeedsYou", "announceToolPermissionsChange", "sendFleetStartCompletionFallback"]) {
     vi.spyOn(fm, name).mockImplementation(() => undefined);
   }
-  vi.spyOn(fm, "startSharedAdapter").mockResolvedValue(undefined);
+  const open = vi.fn(async () => "opened");
+  if (fixedLink) {
+    const { writePublicLinkOwner } = await import("../src/public-link-owner.js");
+    writePublicLinkOwner(dir, { adapterId: "telegram", chatId: "-123456", threadId: "1", userId: "123" });
+    vi.spyOn(fm, "hasFleetAdmins").mockReturnValue(true);
+    vi.spyOn(fm, "isFleetAdmin").mockReturnValue(true);
+    vi.spyOn(fm, "getPublicWebLink").mockReturnValue({ openUnattended: open });
+    vi.spyOn(fm, "startSingleAdapter").mockImplementation(async () => {
+      const adapter = { type: "telegram", stop: async () => {}, removeAllListeners() {} };
+      fm.adapters.set("telegram", adapter);
+      fm.worlds.set("telegram", { adapter, groupId: "-123456", stop: async () => {} });
+    });
+    vi.mocked(fm.lifecycle.isPaused).mockImplementation((name: unknown) =>
+      name === "paused" || Number(String(name).replace(/^agent/, "")) >= 41);
+  } else vi.spyOn(fm, "startSharedAdapter").mockResolvedValue(undefined);
   vi.spyOn(fm, "resolveKnowledgeWorkDir").mockImplementation((...args: unknown[]) => args[0]);
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
   vi.spyOn(fm.topicCommands, "autoCreateTopics").mockResolvedValue(undefined);
@@ -156,7 +177,7 @@ instances:
   const releaseAll = () => { release.resolve(); workerRelease.resolve(); listenRelease.resolve(); };
   fleets.push({ fm, dir, release: releaseAll, boot });
   await Promise.race([holdListen ? bound.promise : entered.promise, boot.then(() => { throw Error("boot did not reach the held startup boundary"); })]);
-  return { fm, boot, guestSession, release: releaseAll, releaseGeneral: release.resolve, workerEntered: workerEntered.promise,
+  return { fm, boot, open, guestSession, release: releaseAll, releaseGeneral: release.resolve, workerEntered: workerEntered.promise,
     releaseWorker: workerRelease.resolve, releaseListen: listenRelease.resolve, generalEntered: entered.promise };
 }
 
@@ -385,4 +406,23 @@ describe("dashboard before agents (#2398)", () => {
       expect(fm.publishStartupStatus).toHaveBeenCalledTimes(1);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+it("requests the fixed link once while General and the remaining 89-instance boot are held", async () => {
+  const h = await heldBoot(true, false, true);
+  expect(h.open).not.toHaveBeenCalled();
+  h.releaseListen();
+  await h.generalEntered;
+  expect(Object.keys(h.fm.fleetConfig.instances)).toHaveLength(89);
+  expect(h.fm.startupDashboard.snapshot().total).toBe(43);
+  expect((await get(h.fm, "/ui")).status).toBe(200);
+  expect(h.open).toHaveBeenCalledTimes(1);
+  expect(calls.notify).not.toContain("READY=1");
+  h.releaseGeneral();
+  await h.workerEntered;
+  expect(h.open).toHaveBeenCalledTimes(1);
+  h.releaseWorker();
+  await h.boot;
+  expect(h.open).toHaveBeenCalledTimes(1);
+  expect(calls.notify).toContain("READY=1");
 });
