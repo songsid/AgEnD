@@ -104,3 +104,46 @@ it("does not reuse an in-memory access token from the previous login at the same
   await refreshUsageAfterSignIn(undefined, null);
   expect([...auth]).toEqual(["Bearer test-2"]);
 });
+
+it.each([
+  { name: "normal", transient: false, peerWait: 0, due: 300 },
+  { name: "transient", transient: true, peerWait: 0, due: 30 },
+  { name: "peer wait", transient: false, peerWait: 600, due: 600 },
+])("drops the retired wait and keeps the original $name deadline", async ({ transient, peerWait, due }) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const start = Date.now();
+    const read = vi.fn().mockResolvedValueOnce({ ...failed, retryAfterSec: 900 }).mockResolvedValue(good(17));
+    const peer = vi.fn(async () => transient ? { status: "ok" as const, hint: "token refreshing", metrics: [] }
+      : { ...good(23), retryAfterSec: peerWait });
+    setUsageProvidersForTests([{ id, name: "Antigravity", fetch: read }, { id: "peer", name: "Peer", fetch: peer }]);
+    const original = await getUsageSnapshot();
+    vi.setSystemTime(start + 10_000);
+    await refreshUsageAfterSignIn(undefined, null);
+    vi.setSystemTime(start + due * 1000 - 1);
+    const warm = await getUsageSnapshot();
+    expect(warm.fetchedAt).toBe(original.fetchedAt);
+    expect(warm.providers[0]?.metrics[0]?.used).toBe(17);
+    expect(peer).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(start + due * 1000);
+    await getUsageSnapshot();
+    expect(peer).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("coalesces an expired batch with the Settings listener after a switch", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const read = vi.fn().mockResolvedValueOnce(good(92)).mockResolvedValue(good(17));
+    const peer = vi.fn(async () => good(23));
+    setUsageProvidersForTests([{ id, name: "Antigravity", fetch: read }, { id: "peer", name: "Peer", fetch: peer }]);
+    await getUsageSnapshot();
+    vi.setSystemTime(Date.now() + 301_000);
+    let listener: ReturnType<typeof getUsageSnapshot> | undefined;
+    await refreshUsageAfterSignIn(() => { listener = getUsageSnapshot(); }, null);
+    expect((await listener)?.providers[0]?.metrics[0]?.used).toBe(17);
+    await getUsageSnapshot();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(peer).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});

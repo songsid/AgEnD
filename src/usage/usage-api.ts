@@ -115,7 +115,7 @@ const LAST_KNOWN_MAX_MS = 7 * 24 * 60 * 60 * 1000;
  * require a larger refactor; this is an accepted trade-off. */
 const RETRY_AFTER_MAX_MS = 15 * 60 * 1000; // 15 minutes
 
-let cache: { at: number; ttlMs: number; payload: UsagePayload; owner: UsageOwner } | null = null;
+let cache: { at: number; baseUntil: number; payload: UsagePayload; owner: UsageOwner } | null = null;
 
 /**
  * #1585: which fleet config a snapshot was taken under — fleet.yaml's and classicBot.yaml's size and mtime. A snapshot
@@ -433,6 +433,12 @@ function json(res: ServerResponse, code: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+// Keep the batch clock independent of account waits. Retiring a login
+// removes its extension immediately without shifting any other deadline.
+function batchFresh(snapshot: { baseUntil: number }, now: number) {
+  return now < snapshot.baseUntil || [...retryAfterUntil.values()].some(until => now < until);
+}
+
 async function usage(force: boolean, allowStale = false): Promise<UsagePayload> {
   while (accountRead) await accountRead;
   // A user's first force refresh must work even immediately after an automatic
@@ -449,7 +455,7 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   );
   const owner: UsageOwner = { configKey: usageConfigKey(now), museRevision: museUsageRevision() };
   const ownCache = cache && sameOwner(cache.owner, owner) ? cache : null;
-  if (!effectiveForce && ownCache && now - ownCache.at < ownCache.ttlMs) {
+  if (!effectiveForce && ownCache && batchFresh(ownCache, now)) {
     // A login rotated after this round. Allow a later poll to replace the
     // missing row, still respecting the existing transient floor and backoff.
     if (anyBackoffActive || accountCooling || now - ownCache.at < TRANSIENT_CACHE_MS
@@ -457,7 +463,7 @@ async function usage(force: boolean, allowStale = false): Promise<UsagePayload> 
   }
   // An unknown config is served nothing cached, and vendors are still called no more often than the TTL allows: within
   // the last fetch's TTL such a read fails (every caller reports a failed read) instead of starting another round.
-  if (owner.configKey === null && !effectiveForce && cache && now - cache.at < cache.ttlMs) {
+  if (owner.configKey === null && !effectiveForce && cache && batchFresh(cache, now)) {
     throw new Error("the fleet config cannot be read: usage is not shown for an unknown config");
   }
   // #1585, stale-while-revalidate (the dashboard panel only): an expired snapshot of this same config and Muse
@@ -489,18 +495,18 @@ function fetchFor(owner: UsageOwner, effectiveForce: boolean, again: () => Promi
   // Another config's fetch: wait it out, then decide again (its result is never this read's).
   if (inflight) return inflight.promise.then(() => undefined, () => undefined).then(again);
   if (effectiveForce) lastForcedFetchStartedAt = Date.now();
+  return startBatch(owner);
+}
+
+function startBatch(owner: UsageOwner): Promise<UsagePayload> {
   const promise = fetcher()
     .then(payload => {
       const transient = hasTransientEmpty(payload) || !payload.providers.every(currentReading);
       const resolved = currentSnapshot(withStaleFallback(payload));
-      // Extend cache TTL to the longest Retry-After deadline so we don't
-      // hammer vendor endpoints during a backoff window.
-      const maxRetryAfterMs = retryAfterUntil.size > 0
-        ? Math.max(0, Math.max(...retryAfterUntil.values()) - Date.now())
-        : 0;
+      const at = Date.now();
       cache = {
-        at: Date.now(),
-        ttlMs: Math.max(transient ? TRANSIENT_CACHE_MS : CACHE_MS, maxRetryAfterMs),
+        at,
+        baseUntil: at + (transient ? TRANSIENT_CACHE_MS : CACHE_MS),
         payload: resolved,
         owner,
       };
@@ -549,18 +555,23 @@ async function readNewAntigravityLogin(slot: string, profile: string | null, onF
       return current() && snapshot === cache && sameOwner(snapshot.owner,
         { configKey: usageConfigKey(), museRevision: museUsageRevision() });
     };
-    if (!owns()) return;
-    const rows = snapshot.payload.providers;
-    const index = rows.findIndex(p => p.id.toLowerCase() === slot);
-    const id = rows[index]?.id ?? (profile ? `antigravity:${profile}` : slot);
-    const result = await fetcher(undefined, id);
-    if (!owns()) return;
-    const [fresh] = withStaleFallback({ ...result, providers: result.providers.filter(p => p.id === id) }).providers;
-    const providers = rows.slice();
-    providers.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, ...(fresh ? [fresh] : []));
-    snapshot.payload = { ...snapshot.payload, providers };
-    const until = retryAfterUntil.get(id);
-    if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
+    if (!owns() || inflight) return;
+    // This task already owns the account-read slot, so calling usage()
+    // here would wait on itself. Run the ordinary due batch directly.
+    if (!batchFresh(snapshot, Date.now())) {
+      await startBatch(snapshot.owner);
+      if (!current()) return;
+    } else {
+      const rows = snapshot.payload.providers;
+      const index = rows.findIndex(p => p.id.toLowerCase() === slot);
+      const id = rows[index]?.id ?? (profile ? `antigravity:${profile}` : slot);
+      const result = await fetcher(undefined, id);
+      if (!owns()) return;
+      const [fresh] = withStaleFallback({ ...result, providers: result.providers.filter(p => p.id === id) }).providers;
+      const providers = rows.slice();
+      providers.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, ...(fresh ? [fresh] : []));
+      snapshot.payload = { ...snapshot.payload, providers };
+    }
     fetched = true;
     try { onFetched?.(); } catch { /* the next poll sees the new row */ }
   });
@@ -706,8 +717,6 @@ export async function refreshUsageAccount(
     if (result.providers.length && (!fresh || !currentReading(fresh))) return;
     snapshot.payload = { ...snapshot.payload, providers: snapshot.payload.providers.flatMap(p =>
       p.id !== id ? [p] : fresh ? [fresh] : []) };
-    const until = retryAfterUntil.get(id);
-    if (until) snapshot.ttlMs = Math.max(snapshot.ttlMs, until - snapshot.at);
   });
   trackAccountRead(read);
   await read;
