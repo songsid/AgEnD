@@ -1911,7 +1911,7 @@ const SharedAgentsCrumb = () => html`<a class="hub-crumb" href="/ui/hub/exposure
 
 register("hubAccess", {
   en: { ask:"Ask for access", need:"What do you need?", hint:"Up to 1,000 characters.", send:"Send request",
-    confirmDecline:"Decline", declineBody:"Decline the request from {0}? They’ll be notified and can ask again in 24 hours.",
+    declineTitle:"Decline request", confirmDecline:"Decline", declineBody:"Decline the request from {0}? They’ll be notified and can ask again in 24 hours.",
     empty:"Share an agent before allowing access.", duration:"For how long",
     agents:"Choose agents", expiredNotice:"Your request to {0} expired.",
     title:"Access requests", pending:"Requested", allowed:"Allowed", declined:"Declined", expired:"Expired",
@@ -1919,8 +1919,8 @@ register("hubAccess", {
     cooldown:"You can ask again 24 hours after a decline.", one:"{0} asked for access for 1 day.", many:"{0} asked for access for {1} days.",
     yes:"{0} allowed access to {1}.", no:"{0} declined your request." },
   "zh-TW": { ask:"申請開通", need:"你需要什麼協助？", hint:"最多 1,000 字。", send:"送出申請",
-    confirmDecline:"拒絕", declineBody:"要拒絕 {0} 的申請嗎？對方會收到通知，24 小時後才能再次申請。",
-    empty:"請先分享 Agent，才能開通提問權限。", duration:"申請期限",
+    declineTitle:"拒絕申請", confirmDecline:"拒絕", declineBody:"要拒絕 {0} 的申請嗎？對方會收到通知，24 小時後才能再次申請。",
+    empty:"請先分享 Agent，才能開通提問權限。", duration:"開通多久",
     agents:"選擇 Agent", expiredNotice:"你向 {0} 提出的申請已到期。",
     title:"開通申請", pending:"已申請", allowed:"已開通", declined:"已拒絕", expired:"已到期",
     group:"你的群組權限不允許你與 Agent 聊天。", limit:"你已有五筆待回覆的申請。",
@@ -1985,7 +1985,7 @@ function AccessNotice({ row, refresh, target }) {
         return;
       }
       if (action === "decline" && !await confirmDialog({
-        title: hroom("decline"), message: accessText("declineBody", row.name),
+        title: accessText("declineTitle"), message: accessText("declineBody", row.name),
         confirmLabel: accessText("confirmDecline"), danger: true,
       })) return;
       const result = await c.decideAccess(row.id, action === "decline" ? { action } :
@@ -2004,7 +2004,7 @@ function AccessNotice({ row, refresh, target }) {
     ${row.state === "pending" ? html`<p class="hub-access-need" dir="auto">${row.need}</p>
       <div class="field-row">
         <button class="btn btn-primary" disabled=${busy} onClick=${() => act("pick")}>${ho("allow")}</button>
-        <button class="btn" disabled=${busy} onClick=${() => act("decline")}>${hroom("decline")}</button>
+        <button class="btn" disabled=${busy} onClick=${() => act("decline")}>${accessText("confirmDecline")}</button>
       </div>` : null}
     ${choices ? html`<${Dialog} title=${ho("allowGo")} onClose=${close}
       actions=${html`<button class="btn" disabled=${busy} onClick=${close}>${hw("pickCancel")}</button>
