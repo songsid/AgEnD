@@ -718,3 +718,25 @@ it("sends the need only to the owner, and the decision back to the requester", a
   expect(f.mail.received[1]).toMatchObject({to:"<aster@example.test>",text:expect.stringContaining("declined your request")});
   expect(f.mail.received[1]!.text).not.toContain("Review the plan");
 });
+
+it("names only grants still open at mail delivery and at notice read", async () => {
+  const f = await fixture();
+  await f.configure();
+  const owner = f.roseKey, fleetId = randomUUID(), link = f.r.link(fleetId, owner);
+  const exposures = ["Visible", "Withdrawn"].map(displayName => ({
+    id: randomUUID(), fleetId, owner, displayName, revision: 1, state: "published", dataViewId: "v",
+    allowedTools: [], policyDigest: "b".repeat(64),
+  }));
+  await f.r.http.receive(f.r.frame("exposure.snapshot", {revision: 1, exposures}, link) as never, link);
+  const path = "/hub/v1/access-requests";
+  const ask = await f.r.call(f.aster, "POST", path, { owner, days: 7, need: "Review my work" });
+  expect(ask.status).toBe(200);
+  const agents = exposures.map(({ id, revision }) => ({ id, revision }));
+  expect((await f.r.call(f.rose, "POST", path + "/" + ask.json.id, { action: "allow", days: 1, agents })).status).toBe(200);
+  f.r.db.prepare("UPDATE hub_grants SET expires_at=1 WHERE exposure_id=?").run(exposures[1]!.id);
+  await f.tick();
+  expect(f.mail.received).toHaveLength(1);
+  expect(f.mail.received[0]).toMatchObject({ to: "<aster@example.test>", text: expect.stringContaining("Visible") });
+  expect(f.mail.received[0]!.text).not.toContain("Withdrawn");
+  expect((await f.r.call(f.aster, "GET", path)).json.requests).toMatchObject([{ state: "allowed", agents: ["Visible"] }]);
+});

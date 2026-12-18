@@ -1911,18 +1911,24 @@ const SharedAgentsCrumb = () => html`<a class="hub-crumb" href="/ui/hub/exposure
 
 register("hubAccess", {
   en: { ask:"Ask for access", need:"What do you need?", hint:"Up to 1,000 characters.", send:"Send request",
+    declineBody:"Decline the request from {0}? They’ll be notified and can ask again in 24 hours.",
+    empty:"Share an agent before allowing access.", duration:"For how long",
+    agents:"Choose agents", expiredNotice:"Your request to {0} expired.",
     title:"Access requests", pending:"Requested", allowed:"Allowed", declined:"Declined", expired:"Expired",
     group:"Your group permissions don’t allow you to chat with agents.", limit:"You already have five open requests.",
     cooldown:"You can ask again 24 hours after a decline.", one:"{0} asked for access for 1 day.", many:"{0} asked for access for {1} days.",
     yes:"{0} allowed access to {1}.", no:"{0} declined your request." },
   "zh-TW": { ask:"申請開通", need:"你需要什麼協助？", hint:"最多 1,000 字。", send:"送出申請",
+    declineBody:"要拒絕 {0} 的申請嗎？對方會收到通知，24 小時後才能再次申請。",
+    empty:"請先分享 Agent，才能開通提問權限。", duration:"申請期限",
+    agents:"選擇 Agent", expiredNotice:"你向 {0} 提出的申請已到期。",
     title:"開通申請", pending:"已申請", allowed:"已開通", declined:"已拒絕", expired:"已到期",
     group:"你的群組權限不允許你與 Agent 聊天。", limit:"你已有五筆待回覆的申請。",
     cooldown:"申請遭拒後需等 24 小時才能再次申請。", one:"{0} 申請開通 1 天。", many:"{0} 申請開通 {1} 天。",
     yes:"{0} 已開通 {1} 的提問權限。", no:"{0} 拒絕了你的申請。" },
 });
 const accessText = (key, ...args) => t("hubAccess." + key, ...args);
-const durationField = (days, setDays) => html`<label class="field"><span>${ho("allowDays")}</span>
+const durationField = (days, setDays, label = ho("allowDays")) => html`<label class="field"><span>${label}</span>
   <select value=${String(days)} onChange=${e => setDays(Number(e.target.value))}>
   ${OWNER_DAYS.map(d => html`<option value=${String(d)}>${ownerDays(d)}</option>`)}
   </select></label>`;
@@ -1930,6 +1936,7 @@ const durationField = (days, setDays) => html`<label class="field"><span>${ho("a
 function AskAccess({ target, request, refresh }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [need, setNeed] = useState(""), [days, setDays] = useState(7);
+  const count = [...need].length;
   const submit = async () => {
     if (busy || request.reason) return;
     setBusy(true);
@@ -1946,18 +1953,23 @@ function AskAccess({ target, request, refresh }) {
     ${!request.reason ? html`<button class="btn" type="button" onClick=${() => { setError(""); setOpen(true); }}>${accessText("ask")}</button>` : null}
     ${open && !request.reason ? html`<${Dialog} title=${accessText("ask")} onClose=${() => setOpen(false)}
       actions=${html`<button class="btn" disabled=${busy} onClick=${() => setOpen(false)}>${hw("pickCancel")}</button>
-        <button class="btn btn-primary" disabled=${busy || !need.trim() || [...need].length > 1000} onClick=${submit}>${accessText("send")}</button>`}>
+        <button class="btn btn-primary" disabled=${busy || !need.trim() || count > 1000} onClick=${submit}>${accessText("send")}</button>`}>
       <div class="form hub-grant">
         <label class="field"><span>${accessText("need")}</span><textarea rows="5" value=${need} onInput=${e => setNeed(e.target.value)}></textarea>
-          <small class="note">${accessText("hint")} · ${[...need].length}</small></label>
-        ${durationField(days,setDays)}
+          <small class="note">${count} / 1,000</small>
+          ${count > 1000 ? html`<small class="err" role="alert">${accessText("hint")}</small>` : null}</label>
+        ${durationField(days,setDays,accessText("duration"))}
         ${error ? html`<p class="err" role="alert">${error}</p>` : null}
       </div>
     </${Dialog}>` : null}
   </div>`;
 }
 
-function AccessNotice({ row, refresh }) {
+function AccessNotice({ row, refresh, target }) {
+  const card = useRef(null);
+  useEffect(() => {
+    if (target) card.current?.scrollIntoView?.({ block: "nearest" });
+  }, [target]);
   const [choices, setChoices] = useState(null), [days, setDays] = useState(row.days);
   const [picked, setPicked] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const close = () => { setChoices(null); setPicked([]); };
@@ -1972,6 +1984,10 @@ function AccessNotice({ row, refresh }) {
         else setChoices(cat.mine.filter(e => e.state === "published"));
         return;
       }
+      if (action === "decline" && !await confirmDialog({
+        title: hroom("decline"), message: accessText("declineBody", row.name),
+        confirmLabel: hroom("decline"), danger: true,
+      })) return;
       const result = await c.decideAccess(row.id, action === "decline" ? { action } :
         { action, days, agents:choices.filter(e => picked.includes(e.id)).map(({id,revision}) => ({id,revision})) });
       close();
@@ -1981,8 +1997,8 @@ function AccessNotice({ row, refresh }) {
   };
   const status = row.state === "pending" ? accessText(row.days === 1 ? "one" : "many", row.name, row.days)
     : row.state === "allowed" && row.agents.length ? accessText("yes",row.name,row.agents.join(", "))
-    : row.state === "declined" ? accessText("no",row.name) : accessText(row.state);
-  return html`<article class="card" data-request=${row.id}>
+    : row.state === "declined" ? accessText("no",row.name) : row.state === "expired" ? accessText("expiredNotice",row.name) : accessText(row.state);
+  return html`<article ref=${card} class="card" data-request=${row.id}>
     <strong>${personLink(row.person,row.name)}</strong><p>${status}</p>
     ${error ? html`<p role="alert" class="err">${error}</p>` : null}
     ${row.state === "pending" ? html`<p class="hub-access-need" dir="auto">${row.need}</p>
@@ -1995,10 +2011,13 @@ function AccessNotice({ row, refresh }) {
         <button class="btn btn-primary" disabled=${busy || !picked.length} onClick=${() => act("allow")}>${ho("allowGo")}</button>`}>
       <div class="form hub-grant">
         <strong>${row.name} · ${row.login}</strong>
-        ${!choices.length ? html`<a href=${MY_AGENTS_PATH}>${personText("mine")}</a>` : null}
+        <p class="hub-access-need" dir="auto">${row.need}</p>
+        ${!choices.length ? html`<p>${accessText("empty")}</p><a href=${MY_AGENTS_PATH}>${personText("mine")}</a>` : html`
+        <fieldset><legend>${accessText("agents")}</legend>
         ${choices.map(e => html`<label key=${e.id}><input type="checkbox" checked=${picked.includes(e.id)}
           onChange=${ev => setPicked(ev.target.checked ? [...picked,e.id] : picked.filter(id => id !== e.id))} /> ${e.displayName}</label>`)}
-        ${durationField(days,setDays)}
+        </fieldset>
+        ${durationField(days,setDays)}`}
       </div>
     </${Dialog}>` : null}
   </article>`;
@@ -2010,7 +2029,7 @@ function AccessNotices() {
   const rows = [...(data?.requests || [])].sort((a,b) => Number(b.id === target) - Number(a.id === target));
   if (data?.error) return html`<${ErrorState} message=${data.error} onRetry=${refresh} />`;
   return rows.length ? html`<section class="hub-notices-col"><h3>${accessText("title")}</h3>
-    ${rows.map(row => html`<${AccessNotice} key=${row.id} row=${row} refresh=${refresh}/>`)}
+    ${rows.map(row => html`<${AccessNotice} key=${row.id} row=${row} target=${row.id === target} refresh=${refresh}/>`)}
   </section>` : null;
 }
 
