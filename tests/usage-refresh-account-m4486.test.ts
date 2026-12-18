@@ -169,7 +169,7 @@ it("does not carry a renewal across a change of fleet configuration", async () =
   try {
     const { rows } = await fixture();
     const result = await refreshUsageAccount("one:a", () => ["one:a"], () => true, async (_row, current) => {
-      switchProfile("personal");
+      writeFileSync(join(home, "fleet.yaml"), "instances: {}\n");
       vi.setSystemTime(Date.now() + 301_000);
       await getUsageSnapshot();
       expect(current()).toBe(false);
