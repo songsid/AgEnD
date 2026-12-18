@@ -24,4 +24,6 @@ Repeat `--agent` for more than one target. Review the names in the browser befor
 
 ## Reply matching
 
-Orca 1.4.313 sends a notice to the agent, which must read its mailbox and reply with `orca orchestration reply --id`. Keep the bridge running in the same dedicated terminal. A new question has a random subject token. The bridge matches the echoed subject, original agent terminal and bridge mailbox against one unexpired pending question. It drops unrelated mail and prints only `orca.unmatched_reply`. A busy agent can receive the notice during its turn and reply later. A new session in the same terminal keeps its address.
+Orca 1.4.313 sends a notice to the agent, which must read its mailbox and reply with `orca-ide orchestration reply --id`. Keep the bridge running in the same dedicated terminal. A new question has a random subject token. The bridge matches the echoed subject, original agent terminal and bridge mailbox against one unexpired pending question. It drops unrelated mail and prints only `orca.unmatched_reply`. A busy agent can receive the notice during its turn and reply later. A new session in the same terminal keeps its address.
+
+Add this to the agent's instructions in Orca: when you get an orchestration notice, run `orca-ide orchestration check`, then answer with `orca-ide orchestration reply --id <id>` and keep the subject unchanged.
