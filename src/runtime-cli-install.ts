@@ -73,23 +73,24 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.351",
-    // M-4725: 2.1.351, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.351 and of @anthropic-ai/claude-code-win32-x64@2.1.351
-    // (its optional dependency), verified 2026-12-17 against both tarballs and the signed claude.exe at the same path.
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.352",
+    // M-4787: 2.1.352, the registry's dist.integrity of @anthropic-ai/claude-code@2.1.352 and of @anthropic-ai/claude-code-win32-x64@2.1.352
+    // (its optional dependency), read 2026-12-18; each equals its downloaded tarball's sha512, and the win32 package still holds claude.exe,
+    // its signature block naming Anthropic, PBC. (2.1.351 was M-4725.)
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-zYExm0jknt9dseKfx9Mt39uy7iZq31lchxP1Vxh4sIk0ZOV0qaCCdqA8UNN9zRZ9NA8YpntVtbevpgMrxbismQ==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-mmG7/OsMRturMyFpJQZ1EcTpXwWSLLoEnFI69XGgtcyR9S9Hl7xsAQwyh7BE1nuYv19BOA2J08o6mIpNm/7QfA==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-SJ3an3uMjSlPEeon8Gwn1y0fv8/tyV8KJue8NJyrY8OvsSZEodkoBW4C7I2M6d/PJhxRI20U8Kv5O1Bf0XA9xQ==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-24We+st8vJQCn+EaOp6Op7gbS50yFU+ulHUaBdTDup0T2aTEdyz9UzGLyIalFUhG+x0Pmk1F72jW1x20vaoZYA==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
   codex: {
-    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.178.0",
-    // M-4657: 0.178.0, the registry's dist.integrity of @openai/codex@0.178.0 and of its win32-x64 build
-    // (npm:@openai/codex@0.178.0-win32-x64), read 2026-12-16; each equals its downloaded tarball's sha512 (and Sentinel's values), and the package still holds
-    // vendor/x86_64-pc-windows-msvc/bin/codex.exe. (0.177.4 was M-4551.)
+    id: "codex", kind: "npm", spec: "@openai/codex", version: "0.179.0",
+    // M-4783: 0.179.0, the registry's dist.integrity of @openai/codex@0.179.0 and of its win32-x64 build
+    // (npm:@openai/codex@0.179.0-win32-x64), read 2026-12-18; each equals its downloaded tarball's sha512, the package still holds
+    // vendor/x86_64-pc-windows-msvc/bin/codex.exe, and its signature block names OpenAI OpCo, LLC. (0.178.0 was M-4657.)
     integrity: {
-      "node_modules/@openai/codex": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
-      "node_modules/@openai/codex-win32-x64": "sha512-/U9I4O4fMDw6NHxvFhgtWnE0LVnQHIOz/dE8ktVFCH/K6dE/3AeDTa2/02KJ9/Itle7zxIyTjYepypJJmLnzAg==",
+      "node_modules/@openai/codex": "sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA==",
+      "node_modules/@openai/codex-win32-x64": "sha512-+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3InEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg==",
     },
     native: { path: "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", signer: { cn: "OpenAI OpCo, LLC", o: "OpenAI OpCo, LLC" } },
   },
@@ -129,9 +130,11 @@ export const INSTALLABLE_CLIS = Object.freeze({
   // M-4646: 1.5.32, the windows_amd64 manifest read 2026-12-16 (version 1.5.32, this url, this sha512): the file downloaded is 310732544 bytes (the bucket's
   // stored length) with that sha512 (checked by download on the host; the signer check is at install).
   antigravity: {
-    id: "antigravity", kind: "download", version: "1.5.32",
-    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/windows-x64/cli_windows_x64.exe", bytes: 310732544,
-    sha512: "4a5492fed2cf8ee1b1fd3918c8ea321652847832eacbe7140ae5a66f168303e5b9ed3da0383789e705b58c0048dd1f164839e26219a08e61e0c6670d16e3a3e9",
+    // M-4787: 1.6.0 from agy's windows_amd64 release manifest (read 2026-12-18): the file downloaded is 322088240 bytes with this sha512
+    // (the manifest's), and its signature block names Google LLC. (1.5.32 was M-4646.)
+    id: "antigravity", kind: "download", version: "1.6.0",
+    url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/windows-x64/cli_windows_x64.exe", bytes: 322088240,
+    sha512: "46ee993d922181586014b1a216a3463fd7fab42e6d13403bd3a6211472284ba4ecf61bb6c7d26aa3fa1c5f885a2fcfb1e5c27e6886800a86a5ca782d3881d130",
     native: { path: "agy.exe", signer: { cn: "Google LLC", o: "Google LLC" } },
   },
   // AGEND-133 (#3521): OpenCode — npm `opencode-ai` (published from GitHub Actions by npm trusted publishing) and its per-platform packages. npm installs BOTH Windows x64

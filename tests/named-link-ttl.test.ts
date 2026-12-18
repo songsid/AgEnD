@@ -213,7 +213,7 @@ describe("PublicLinkAutoOpen: once after start, named only", () => {
 });
 
 describe("carry of #2450 (Fable's review P2-3): auto_open is started by the fleet's own start", () => {
-  it("startAll calls it once, after 'fleet ready' and before READY=1, in the same method; an update trial leaves it to the commit", () => {
+  it("startAll keeps a guarded late fallback for a recovered owner; an update trial leaves it to the commit", () => {
     const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
     const calls = [...src.matchAll(/\n\s+(?:if \([^\n]*\) )?this\.startPublicLinkAutoOpen\(\);/g)].map(m => m.index!);
     const ready = src.indexOf('sdNotify("READY=1");');
@@ -226,10 +226,10 @@ describe("carry of #2450 (Fable's review P2-3): auto_open is started by the flee
     expect([announce > 0 && announce < inStart, inStart < ready, methodStart.test(between(announce, ready))]).toEqual([true, true, false]);
     // M-3770 2.5: a trial may be abandoned (the old fleet opens its own links), so startAll skips it there and the commit
     // opens it once the agents are up — never both, never neither.
-    expect(src.slice(inStart, inStart + 80)).toContain("if (!this.updateTrial) this.startPublicLinkAutoOpen();");
+    expect(src.slice(inStart, inStart + 110)).toContain("if (!this.updateTrial && !this.publicLinkAutoOpen) this.startPublicLinkAutoOpen();");
     const commit = src.slice(src.indexOf("  private startAgentsAfterTrial("), src.indexOf("  private async announceUpdateCommitted("));
     expect(commit.indexOf("this.startPublicLinkAutoOpen();")).toBeGreaterThan(commit.indexOf("await this.announceUpdateCommitted("));
-    expect(calls.length).toBe(2);
+    expect(calls.length).toBe(3); // normal owner binding, late fallback, trial commit
   });
 
 });
