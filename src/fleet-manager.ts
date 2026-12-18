@@ -18301,7 +18301,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     (this.requestContextControl as RequestContextController|undefined)?.changed();
     this.finishStartup(bootUpdateMarker);
-    this.runCompatibilityCheck();
+    this.runCompatibilityCheck(undefined, true);
     // Resume a pending idle deadline with a fresh tag lookup after restart.
     if (this.compatibility?.needsMetadata) void this.checkUpdateNow().catch(() => undefined);
     this.startupDashboard = null;
@@ -31448,6 +31448,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           mode === "install" ? "Dashboard install ended" : mode === "update" ? "Dashboard update ended" : mode === "native" ? "Dashboard switch to Claude's native install ended" : "Dashboard removal of the npm Claude Code ended");
         // Fable note 2 on #4163: what the page is told names no user — paths are shown `~`-abbreviated (the log above keeps them whole, on this computer).
         const shown = claude ? { ...claude, path: displayHostPath(claude.path, homedir()), npmLeftover: displayHostPath(claude.npmLeftover, homedir()) } : undefined;
+        if (backend === "codex" && mode === "update" && ok && verified) {
+          try { this.compatibility?.verifiedInstall("Codex", versionOf(version)); }
+          catch (err) { this.logger.warn({ err }, "Could not clear Codex compatibility failure"); }
+        }
         try { reporter.done({ ok, detail, cleanupFailed, verified, version, signIn: mode === "install" && !!LOGIN_FLOWS[backend] && dashboardSignInSupported(backend), ...(shown ? { claude: shown } : {}) }); } catch { /* a view never stops the install */ }
       },
     }, execution);
@@ -38275,6 +38279,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-2738: record a look's answer for the web — the same offer the card keeps. */
   private compatibility?: ForcedUpdates;
 
+  compatibilityReenabled(): void {
+    this.compatibilityUpdates().clearFailure();
+  }
+
   private compatibilityUpdates(): ForcedUpdates {
     return this.compatibility ??= new ForcedUpdates(this.dataDir, {
       now: Date.now,
@@ -38321,6 +38329,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           });
         } finally { execution.close(); }
       },
+      changed: () => this.needsYou?.poke(),
       notify: text => {
         this.needsYou?.poke();
         const general = this.webOnlyPromptPlace() ? null : this.findGeneralInstance();
@@ -38331,10 +38340,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
   }
 
-  private runCompatibilityCheck(found?: UpdateLookup | null) {
+  private runCompatibilityCheck(found?: UpdateLookup | null, boot = false) {
     if (!this.startupComplete || this.shuttingDown || this.updateTrial || this.updateTrialLeaving) return;
     try {
       const controller = this.compatibilityUpdates();
+      if (boot) controller.verifiedInstall("AgEnD", this.runningAgendVersion());
       if (found === undefined && !controller.pending) return;
       const run = found === undefined ? controller.tick() : controller.check(found?.rules);
       void run.catch(err => this.logger.error({ err }, "Compatibility update stopped"));

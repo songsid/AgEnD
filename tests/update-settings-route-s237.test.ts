@@ -82,6 +82,22 @@ describe("PUT /api/settings/fleet/updates (M-3770 1.4; #4487 review P1)", () => 
     expect(isSettingsMutation("PUT", UPDATES)).toBe(true);
     expect(isSettingsMutation("GET", UPDATES)).toBe(false);
   });
+  it("only rearms stopped updates on a confirmed off-to-on transition", async () => {
+    const h = harness({ updates: { compatibility: true } });
+    const failure = { product: "Codex", minimum: "0.176.0", at: 123 };
+    const path = join(h.fm.dataDir, "forced-updates.json");
+    writeFileSync(path, JSON.stringify({ stopped: failure, notices: [{ product: "Codex", at: 123, text: "failed" }] }));
+    const saved = () => JSON.parse(readFileSync(path, "utf8"));
+    expect((await h.request({ compatibility: true })).status).toBe(200);
+    expect(saved().stopped).toEqual(failure);
+    expect((await h.request({ compatibility: false })).status).toBe(200);
+    const held = await h.request({ compatibility: true });
+    expect(held.status).toBe(202);
+    expect(saved().stopped).toEqual(failure);
+    expect((await h.store.decide(held.body.pending_change.id, "confirm", confirmer()))?.state).toBe("applied");
+    expect(saved()).toEqual({ notices: [] });
+    expect(h.fm.compatibilityUpdates().notices).toEqual([]);
+  });
   it("only a confirmed administrator can opt in to compatibility updates", async () => {
     const h = harness();
     h.who.admin = false;

@@ -7,12 +7,12 @@ import { t } from "./locale.js";
 
 const WAIT = 6 * 60 * 60 * 1000;
 type Failure = "busy" | "install" | "verify";
-type Job = { product: "AgEnD" | "Codex"; to: string; reason: string; at: number };
+type Job = { product: "AgEnD" | "Codex"; to: string; minimum: string; reason: string; at: number };
 type State = {
   wait?: { since: number; current: string };
   active?: Job;
   follow?: string;
-  stopped?: boolean;
+  stopped?: Pick<Job, "product" | "minimum" | "at">;
   notices: { at: number; text: string; product: string }[];
 };
 export interface ForcedDeps {
@@ -27,6 +27,7 @@ export interface ForcedDeps {
   outcome(version: string, at: number): "pending" | "done" | "failed";
   codex(allowed: () => boolean): Promise<Failure | null>;
   notify(text: string): void;
+  changed?(): void;
 }
 
 /** One fleet writer. Persist intent before dispatch. A crash cannot replay an
@@ -50,7 +51,7 @@ export class ForcedUpdates {
   get notices() { return this.state.notices; }
   get needsMetadata() { return !!this.state.wait && !this.rules; }
   get pending() { return !!(this.state.wait || this.state.active || this.state.follow); }
-  private save() { atomicWriteFileSync(this.file, JSON.stringify(this.state), { mode: 0o600 }); }
+  private save(state = this.state) { atomicWriteFileSync(this.file, JSON.stringify(state), { mode: 0o600 }); }
 
   private report(job: Job, result?: Failure | null) {
     const { product, to, at, reason } = job;
@@ -62,11 +63,30 @@ export class ForcedUpdates {
     if (result === undefined) s.active = job;
     else {
       delete s.active;
-      if (result) s.stopped = true;
+      if (result) s.stopped = { product, minimum: job.minimum, at };
       else if (product === "AgEnD") s.follow = to;
     }
     this.save();
     this.d.notify(text);
+  }
+
+  /** Called only after a confirmed off-to-on settings write, or after a
+   * fresh installed version proves the failed rule has been satisfied. */
+  clearFailure() {
+    const failure = this.state.stopped;
+    if (!failure) return;
+    const next = { ...this.state, notices: this.state.notices.filter(n =>
+      n.product !== failure.product || n.at !== failure.at) };
+    delete next.stopped;
+    this.save(next);
+    this.state = next;
+    this.d.changed?.();
+  }
+
+  verifiedInstall(product: Job["product"], installed: string | null) {
+    const failure = this.state.stopped;
+    if (failure?.product === product && installed && failure.minimum
+        && (compareSemver(installed, failure.minimum) ?? -1) >= 0) this.clearFailure();
   }
 
   check(rules?: ChannelRules) {
@@ -99,7 +119,13 @@ export class ForcedUpdates {
       if (s.wait || s.follow) { delete s.wait; delete s.follow; this.save(); }
       return;
     }
-    if (s.stopped) return;
+    if (s.stopped) {
+      // Neither a new tag nor an unrelated upgrade absolves the old failure.
+      const failure = s.stopped;
+      const installed = failure.product === "AgEnD" ? d.current() : await d.version("codex");
+      if (this.state === s && d.enabled()) this.verifiedInstall(failure.product, installed);
+      return;
+    }
     // A pause window is an explicit scheduling constraint. The six hours
     // bound only the wait for idle, never an installer lock or a pin.
     if (d.paused() && s.follow) return;
@@ -118,7 +144,7 @@ export class ForcedUpdates {
         if (!s.wait || s.wait.current !== current) { s.wait = { current, since: d.now() }; this.save(); }
         if (d.paused() || (!d.idle() && d.now() - s.wait.since < WAIT)) return;
         delete s.wait;
-        const job: Job = { product: "AgEnD", at: d.now(), to: rules.version, reason: t("compat.claude", claude!, impact.minAgend) };
+        const job: Job = { product: "AgEnD", at: d.now(), to: rules.version, minimum: impact.minAgend, reason: t("compat.claude", claude!, impact.minAgend) };
         this.report(job);
         const failure = await d.update(job.to, job.at, allowed).catch(() => "install" as const);
         if (failure) this.report(job, failure);
@@ -139,7 +165,7 @@ export class ForcedUpdates {
     }
     // Transfer the follow-up to the Codex receipt in a single atomic write.
     delete s.follow;
-    const job: Job = { product: "Codex", at: d.now(), to,
+    const job: Job = { product: "Codex", at: d.now(), to, minimum: follow ? to : minimum!,
       reason: follow ? t("compat.follow") : t("compat.codex", codex, minimum!) };
     this.report(job);
     const result = await d.codex(allowed).catch(() => "install" as const);

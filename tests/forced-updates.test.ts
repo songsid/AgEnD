@@ -196,3 +196,98 @@ it("does not replay an interrupted Codex install", async () => {
   complete(null);
   await pending;
 });
+
+it("defers launch if a pause starts during the final Claude probe after six hours", async () => {
+  const { c, d, host } = world();
+  await c.check(rules);
+  host.now += 6 * 3600_000 + 1;
+  d.version = async () => {
+    d.paused = () => true;
+    return host.claude;
+  };
+  await c.tick();
+  expect(d.update).not.toHaveBeenCalled();
+  expect(c.pending).toBe(true);
+  d.paused = () => false;
+  d.version = async () => host.claude;
+  await c.tick();
+  expect(d.update).toHaveBeenCalledTimes(1);
+});
+
+it("revokes admission when a concurrent check withdraws the policy during launch", async () => {
+  const { c, d, host } = world();
+  host.idle = true;
+  const admission: boolean[] = [];
+  d.update = async (_version, _at, allowed) => {
+    admission.push(allowed());
+    await c.check(undefined);
+    admission.push(allowed());
+    return "install";
+  };
+  await c.check(rules);
+  expect(admission).toEqual([true, false]);
+});
+
+it.each([
+  { verified: false, wrongVersion: false },
+  { verified: true, wrongVersion: true },
+])("stops after a clean Codex exit with verified=$verified and wrongVersion=$wrongVersion", async ({ verified, wrongVersion }) => {
+  const { FleetManager } = await import("../src/fleet-manager.js");
+  const { auditedVersion } = await import("../src/cli-audited.js");
+  const { t } = await import("../src/locale.js");
+  const { restart } = world();
+  const fm = Object.create(FleetManager.prototype);
+  Object.assign(fm, {
+    dataDir: dirs[0], startupComplete: true, fleetConfig: { updates: { compatibility: true } },
+    runningAgendVersion: () => "2.5.0-alpha.2", webOnlyPromptPlace: () => true, recordWebNotice: vi.fn(),
+    availabilityStore: { freshVersion: async () => ({ version: "0.1.0" }) },
+    startWebInstall: vi.fn(async (_backend, reporter) => {
+      reporter.done({ ok: true, verified, version: wrongVersion ? "0.1.0" : auditedVersion("codex") });
+      return { started: true };
+    }),
+  });
+  const controller = fm.compatibilityUpdates() as ForcedUpdates;
+  await controller.check(rules);
+  const failure = t("compat.failed", "Codex", t("compat.verify"));
+  expect(controller.notices[0].text).toContain(failure);
+  expect(fm.recordWebNotice).toHaveBeenLastCalledWith("update", expect.stringContaining(failure));
+  await controller.check(rules);
+  expect(fm.startWebInstall).toHaveBeenCalledTimes(1);
+  expect(restart().notices[0].text).toContain(failure);
+}, 30_000);
+
+it("recovers from an AgEnD failure only once the running version meets the original minimum", async () => {
+  const { c, host, d, restart } = world();
+  host.idle = true;
+  d.update = vi.fn(async () => "install" as const);
+  await c.check(rules);
+  expect(c.notices[0].text).toMatch(/Version and update|版本與更新/);
+  c.verifiedInstall("Codex", "9.9.9");
+  expect(c.notices).toHaveLength(1);
+  host.current = "2.5.0-alpha.4";
+  await restart().check(rules);
+  expect(restart().notices).toHaveLength(1);
+  expect(d.update).toHaveBeenCalledOnce();
+  host.current = "2.5.0-alpha.5"; // adequate even though the offered tag was alpha.6
+  await restart().tick();
+  expect(restart().notices).toEqual([]);
+  expect(d.codex).not.toHaveBeenCalled();
+});
+
+it("a verified manual Codex upgrade clears the failure without replaying the failed install", async () => {
+  const { c, host, d, restart } = world();
+  host.claude = "2.1.3";
+  d.codex = vi.fn(async () => "verify" as const);
+  await c.check(rules);
+  for (host.codex of ["", "0.175.9"]) {
+    await restart().check(rules);
+    expect(restart().notices).toHaveLength(1);
+  }
+  host.codex = "0.176.0";
+  await restart().check(rules);
+  expect(restart().notices).toEqual([]);
+  expect(d.codex).toHaveBeenCalledOnce();
+  host.codex = "0.175.0";
+  await restart().check(rules);
+  expect(d.codex).toHaveBeenCalledTimes(2);
+});
