@@ -309,6 +309,7 @@ export function withFleetLabel(description: string, label: string | undefined): 
 }
 
 export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
+  suggestReplies?: ChannelAdapter["suggestReplies"];
   readonly type = "discord";
   readonly topology = "channels" as const;
   readonly id: string;
@@ -806,6 +807,13 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           console.info(`[discord:${this.id}] ignored an interaction on a replaced gateway client`);
           return;
         }
+        if (interaction.isAutocomplete?.() && interaction.commandName === "q") {
+          const choices = interaction.guildId && !interaction.user.bot
+            ? this.suggestReplies?.(interaction.guildId, interaction.channelId, interaction.user.id) ?? [] : [];
+          const query = interaction.options.getFocused().toLowerCase();
+          await interaction.respond(choices.filter(c => c.name.toLowerCase().includes(query)));
+          return;
+        }
         // Buttons: acknowledge IMMEDIATELY, before any guild/channel filtering.
         // A button has a 3s ack window; any early return (unknown guild/channel)
         // or a downstream no-op (e.g. the cancel button was already cleared) would
@@ -903,7 +911,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           // /update progress must survive the fleet process restart. A public
           // bot message can be re-fetched and edited by the new process;
           // Discord ephemeral interaction replies cannot.
-          const ephemeral = interaction.commandName !== "chat" && interaction.commandName !== "update"
+          const ephemeral = interaction.commandName !== "chat" && interaction.commandName !== "q" && interaction.commandName !== "update"
             && !(interaction.commandName === "restart" && interaction.options.getString("mode") === "full");
           try {
             await interaction.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
@@ -1407,6 +1415,10 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           {
             name: "chat", description: slashLock("chat") + t("slash.chat"),
             options: [{ name: "message", description: t("slash.option.message"), type: 3, required: true }],
+          },
+          {
+            name: "q", description: slashLock("q") + t("slash.q"),
+            options: [{ name: "message", description: t("slash.q_message"), type: 3, required: true, autocomplete: true }],
           },
           { name: "status", description: slashLock("status") + t("slash.status") },
           { name: "sysinfo", description: slashLock("sysinfo") + t("slash.sysinfo") },

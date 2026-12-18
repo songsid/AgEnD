@@ -1129,6 +1129,31 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   /** #1266: this adapter puts a reply's buttons (an inline keyboard) on its last message. */
   get supportsReplyButtons(): boolean { return true; }
 
+  topicReplies?: ChannelAdapter["topicReplies"];
+  private readonly keyboardTopics = new Set<string>();
+
+  /** Only ordinary Fleet topic messages may carry a reply keyboard. A Telegram
+   * text button sends its caption verbatim. Never translate a typed label. */
+  private async withTopicKeyboard<T>(chatId: string, threadId: string | undefined,
+    send: (extra: { reply_markup?: { keyboard: { text: string }[][]; resize_keyboard: true } | { remove_keyboard: true } }) => Promise<T>): Promise<T> {
+    if (!threadId || !this.topicReplies) return send({});
+    const list = this.topicReplies(chatId, threadId);
+    const key = chatId + ":" + threadId;
+    if (!list || (!list.length && !this.keyboardTopics.has(key))) return send({});
+    try {
+      const result = await send({ reply_markup: list.length
+        ? { keyboard: list.map(text => [{ text }]), resize_keyboard: true }
+        : { remove_keyboard: true } });
+      if (list.length) this.keyboardTopics.add(key);
+      else this.keyboardTopics.delete(key);
+      return result;
+    } catch (error) {
+      // A rejected button must not lose the reply. Never retry uncertain delivery.
+      if (!(error instanceof GrammyError && error.error_code === 400 && /keyboard|button|reply markup/i.test(error.description))) throw error;
+      return send({});
+    }
+  }
+
   async sendText(chatId: string, text: string, opts?: SendOpts): Promise<SentMessage> {
     text = stripPlaceRefs(text);
     if (opts?.replyPoll) return this.sendTextWithReplyButtons(chatId, text, opts, telegramPollKeyboard(opts.replyPoll, Date.now()));
@@ -1138,9 +1163,9 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     // nothing in the text needs escaping). A longer text is sent as below, without them.
     const links = plainTextLinks(text, opts);
     if (links && text.length <= (opts?.chunkLimit ?? 4096)) {
-      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.bot.api.sendMessage(Number(chatId), text, {
-        ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply,
-      }), opts?.replyStrict);
+      const msg = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.bot.api.sendMessage(Number(chatId), text, {
+        ...threadOptions(opts?.threadId), entities: links, link_preview_options: { is_disabled: true }, ...reply, ...keyboard,
+      })), opts?.replyStrict);
       return { messageId: String(msg.message_id), chatId, threadId: opts?.threadId };
     }
     // Try rich message for content with tables, code blocks, headings, etc.
@@ -1150,12 +1175,12 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         console.warn("[telegram] sendRichMessage is unavailable; falling back to sendMessage");
       } else {
         try {
-          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => sendRichMessage.call((this.bot.api as any).raw, {
+          const result: any = await this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => sendRichMessage.call((this.bot.api as any).raw, {
             chat_id: Number(chatId),
             rich_message: { markdown: text },
             ...threadOptions(opts?.threadId),
-            ...reply,
-          }), opts?.replyStrict);
+            ...reply, ...keyboard,
+          })), opts?.replyStrict);
           return { messageId: String(result.message_id), chatId, threadId: opts?.threadId };
         } catch (err) {
           if (!isDefiniteTelegramRejection(err)) {
@@ -1192,11 +1217,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       }
 
       // Send first chunk directly to get the messageId; enqueue the rest
-      this.replyOrPlain(opts?.replyTo, (reply) => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
+      this.replyOrPlain(opts?.replyTo, (reply) => this.withTopicKeyboard(chatId, opts?.threadId, keyboard => this.sendFormattedChunk(chatId, chunks[0], opts?.format, {
         ...threadOptions(threadId),
         ...(opts?.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
-        ...reply,
-      }), opts?.replyStrict)
+        ...reply, ...keyboard,
+      })), opts?.replyStrict)
         .then((msg) => {
           const result: SentMessage = {
             messageId: String(msg.message_id),
