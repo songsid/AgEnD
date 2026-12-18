@@ -73,6 +73,11 @@ export class Link {
       });
     }finally{clearTimeout(timer);this.waiting.delete(id);}
   }
+  async drain(){
+    // The mailbox reader and each admitted send are independent. After
+    // close, wait for all of them before reopening or closing the journal.
+    await Promise.allSettled(this.serial.values());
+  }
   async start(){
     const welcome=await this.rpc('hello',{bridgeBootId:boot,supportedVersions:[1],capabilities,
       agentIds:this.offered.map(a=>a.id)},undefined,'welcome');
@@ -173,7 +178,7 @@ export async function run(hub,vault,driver,journal){
         const link=new Link(socket,credentials.agents,driver,journal);
         task=link.start().then(()=>{
           if(!link.closed.signal.aborted)socket.terminate();
-        }).catch(()=>socket.terminate());
+        }).catch(()=>socket.terminate()).finally(()=>link.drain());
       });
     });
     // Let a cancelled local command finish before another socket reads

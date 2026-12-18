@@ -118,3 +118,29 @@ test('a withdrawal ends local work before notifying only the original mailbox',a
   assert.deepEqual(notices,[['local','m',0]]);
   assert.deepEqual(calls.map(c=>c.type),['hello','reconcile','reconcile']);
 });
+
+test('a disconnect waits for the last local send to settle before reconnect',async t=>{
+  const {socket,journal}=peer(t);
+  const started=Promise.withResolvers();
+  const pending=Promise.withResolvers();
+  const driver={
+    async deliver(){
+      started.resolve();
+      return pending.promise;
+    },
+    async *replies(){
+      socket.emit('message',JSON.stringify({type:'room.ask',v:1,linkEpoch:5,agentId:'a',payload:q}));
+      await started.promise;
+      socket.close();
+    }
+  };
+  const link=new Link(socket,[agent],driver,journal);
+  await link.start();
+  let done=false;
+  const drained=link.drain().then(()=>{done=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(done,false);
+  pending.resolve({mailbox:'msg_late'});
+  await drained;
+  assert.equal(journal.pending('a')[0].mailbox,'msg_late');
+});
